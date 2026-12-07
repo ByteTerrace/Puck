@@ -651,7 +651,7 @@ commands [
   each a letter then letters, digits, `-` or `_`. A name is matched ignoring
   case, is unique within the document, and never takes a registered verb's or
   alias's name. `commands` is a keyed list (by `name`), so each imported
-  document authors its own rows and a basis's rows are refined by name.
+  document authors its own rows and a defaults import's rows are refined by name.
 - **Parameters** are positional, in declared order, at most 16. A parameter
   with a `default` (written as it would be typed, as a string) is optional; a
   required one never follows an optional one, and every parameter appears in
@@ -982,10 +982,29 @@ or drawn.
 Scene diagnostics are operator commands: their authority-wide counters,
 revisions and causal findings are not recipient observations.
 
+`world.map [<file.png>] [pixels:<n>] [field:<row>] [bounds:<minX,minZ,maxX,maxZ>] [scatter:off]`
+draws the running world from above, the map `puck map` draws from the
+documents, with every live body over it, from the same cached ground heights. It
+draws on two workers beside the frame and answers at once; `world.map status` reads the last map's size, the
+seconds it took and its legend. `world.map trail on` samples each live body's
+drawn position four times a second, so the next map draws the trail each has
+walked; `trail off` stops and forgets.
+
 Run `world.debug-view report colliders --json` or
 `world.debug-view report contacts --json` to inspect a world without enabling
 an overlay. `report all` evaluates both categories. These commands also work
-headless. Each finding names its snapshot, tick, view, subject and revision;
+headless.
+
+`world.debug-view report coincident [<tolerance-mm>]` finds surfaces that
+z-fight. It scans every drawn static mesh for two draws whose surfaces lie on
+one another facing the same way, within the tolerance (2 mm by default). It
+needs a windowed or offscreen World with its bakes settled. Each finding names
+both creations, the area they share, a witness point on it, and each draw's
+piece and tier. `coincident-surfaces` findings are authoring overlaps between
+two creations, such as a trim's face lying in a wall's cut. `goto <id>` frames
+the witness. `piece-seam-duplicates` findings are two pieces of one baked
+mesh holding the same triangles: they draw twice but don't fight, and the
+bake's chunking owns them. `report all` leaves this scan out. Each finding names its snapshot, tick, view, subject and revision;
 its expected relation, separation in metres, precision components and
 witness; its first/last seen ticks and resolved state; and its authored stamp,
 creation, node and operation. The report carries tested/eligible counts and
@@ -1110,6 +1129,38 @@ glass, fog, exposure and temporal resolve. Capture the studio dais near
 `47.5, -48.7`, a deliberate box/round-solid mismatch, a grounded contact and an
 occluded/off-screen witness; verify overflow, calipers, camera-only navigation
 and the PNG/JSON triplet. This is a GPU check, separate from the headless audit.
+
+## Camera tracks
+
+`world.view.trace` is the one presentation observer. While it is armed, the
+frame presenter offers it every composed frame, and it keeps the first frame
+presenting each tick in a preallocated entry: clock, interpolation and view
+signatures, and the composed camera of one seat. Nothing in the observation
+depends on lockstep; a headless World composes no frames and records none.
+
+| Form | Effect |
+|---|---|
+| `begin now <seconds> [player <n>]` | Arms from the tick the World is at for that many seconds of simulation time (at most 65 536 ticks). The ticks are counted on the client the frames present, so no tick arithmetic can miss the window. |
+| `begin <firstTick> <lastTick> [measureFirstTick] [player <n>]` | Arms an absolute inclusive window. The answer names the tick the World is at. |
+| `mark [<label>]` | Flags the next observed tick as a key the author picked, with an optional label. |
+| `status` | Reads whether it is armed, the ticks observed, how many frames were offered and the tick of the latest, against the window. An armed window that no frame reached shows as no frames offered, or as offered ticks outside the window. |
+| `end` | Stops observing and keeps the snapshot. |
+| `write <path>` | Publishes the snapshot atomically as one `puck.presentation.trace.v1` document (`--json` answers the same text). |
+
+The document (schema `src/Puck.World.Schema/Schemas/puck.presentation.trace.v1.schema.json`,
+checked by `puck schema --check`) carries the coverage (missing, duplicate and
+out-of-order ticks), and one sample per observed tick: the signatures, `seconds`
+since arming on the presentation's monotonic clock, `alphaBits` (the
+interpolation fraction as float bits), the optional `mark`, and `camera`. A camera holds `eye`, `forward`, `up` and
+`target` in world metres, `fieldOfView` in radians (vertical), `view`
+(`first` or `third`), `source` (`seat`, `framing` or `override`), and the
+`camera` and `framing` names when one holds. It is the view
+`world.view.camera` reads. A tick is observed by the first frame that presents
+it, so a frame slower than the tick leaves that tick missing, and a frame rate
+above the tick rate gives one pose per tick; `alphaBits` is the interpolation
+fraction that frame presented. `capture.start` arms the same
+observation over a recording and writes it as `<video path>.camera.json`
+([recording](recording.md#camera-track)).
 
 ## Core types
 

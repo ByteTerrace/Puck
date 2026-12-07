@@ -132,6 +132,54 @@ public readonly record struct PhysicalDimension(sbyte Length = 0, sbyte Time = 0
         }
     }
 }
+/// <summary>The unit contract of a schema destination member: whether it admits unit-bearing values, which
+/// physical dimension those values must have, and whether angles write in degrees rather than radians.</summary>
+/// <param name="Dimension">The required physical dimension when <paramref name="AdmitsUnits"/> is
+/// <see langword="true"/>.</param>
+/// <param name="Degrees">Whether angle values convert to degrees instead of radians.</param>
+/// <param name="AdmitsUnits"><see langword="true"/> when the member accepts unit-bearing values of
+/// <paramref name="Dimension"/>; <see langword="false"/> when the member is a schema field that admits no unit
+/// (PUCK024).</param>
+public readonly record struct FieldUnit(PhysicalDimension Dimension, bool Degrees = false, bool AdmitsUnits = true) {
+    /// <summary>A schema member that admits no unit-bearing values (PUCK024).</summary>
+    public static FieldUnit RefuseUnits => new(Dimension: PhysicalDimension.None, Degrees: false, AdmitsUnits: false);
+    /// <summary>A length member, written in metres.</summary>
+    public static FieldUnit Meters => new(Dimension: new PhysicalDimension(Length: 1));
+    /// <summary>A time member, written in seconds.</summary>
+    public static FieldUnit Seconds => new(Dimension: new PhysicalDimension(Time: 1));
+    /// <summary>An angle member, written in degrees.</summary>
+    public static FieldUnit DegreesAngle => new(Dimension: new PhysicalDimension(Angle: 1), Degrees: true);
+    /// <summary>An angle member, written in radians.</summary>
+    public static FieldUnit RadiansAngle => new(Dimension: new PhysicalDimension(Angle: 1));
+    /// <summary>A dimensionless fraction member (<c>%</c>, <c>pct</c>, or bare number).</summary>
+    public static FieldUnit Fraction => new(Dimension: PhysicalDimension.None);
+
+    /// <summary>Converts a legacy <see cref="UnitDimension"/> into its <see cref="FieldUnit"/> contract.</summary>
+    /// <param name="dimension">The field class.</param>
+    /// <returns>The equivalent contract.</returns>
+    public static FieldUnit FromDimension(UnitDimension dimension) => (UnitConversion.DimensionOf(dimension: dimension) is { } measured)
+        ? new FieldUnit(Dimension: measured, Degrees: (dimension == UnitDimension.Degrees), AdmitsUnits: true)
+        : RefuseUnits;
+
+    /// <summary>Parses a model member's unit string (such as <c>m</c>, <c>m/s</c>, <c>deg</c>, <c>%</c>) into its
+    /// destination contract.</summary>
+    /// <param name="unit">The unit spelling.</param>
+    /// <param name="result">The parsed contract, on success.</param>
+    /// <returns><see langword="true"/> when <paramref name="unit"/> is a valid unit spelling.</returns>
+    public static bool TryParse(string? unit, out FieldUnit result) {
+        if (string.IsNullOrEmpty(value: unit)) {
+            result = RefuseUnits;
+            return false;
+        }
+        var degrees = unit.StartsWith(value: "deg", comparisonType: StringComparison.OrdinalIgnoreCase);
+        if (!UnitConversion.TryRead(degrees: degrees, unit: unit, value: out var parsed)) {
+            result = RefuseUnits;
+            return false;
+        }
+        result = new FieldUnit(Dimension: parsed.Dimension, Degrees: degrees, AdmitsUnits: true);
+        return true;
+    }
+}
 /// <summary>A unit an author wrote after a number or in an annotation: what it measures and what one of it is worth in
 /// the canonical units (metres, seconds, radians or degrees, lumens, candela, kelvin).</summary>
 /// <param name="Dimension">What the unit measures.</param>
@@ -199,8 +247,16 @@ public static class UnitConversion {
     /// <param name="dimension">The dimension to describe.</param>
     /// <returns>The suffixes that measure it, or an empty array for <see cref="UnitDimension.None"/>.</returns>
     public static string[] AcceptedUnits(UnitDimension dimension) => ((DimensionOf(dimension: dimension) is { } measured)
-        ? [.. Atoms.Where(predicate: atom => (atom.Value.Dimension == measured)).Select(selector: static atom => atom.Key)]
+        ? AcceptedUnits(dimension: measured)
         : []);
+    /// <summary>Returns the unit spellings that measure <paramref name="dimension"/> on their own, for a diagnostic
+    /// or hover message.</summary>
+    /// <param name="dimension">The physical dimension to describe.</param>
+    /// <returns>The suffixes that measure it, or the canonical compound spelling when no single suffix does.</returns>
+    public static string[] AcceptedUnits(PhysicalDimension dimension) {
+        var matching = Atoms.Where(predicate: atom => (atom.Value.Dimension == dimension)).Select(selector: static atom => atom.Key).ToArray();
+        return ((matching.Length > 0) ? matching : (dimension.IsNone ? [] : [dimension.ToString()]));
+    }
     /// <summary>Reads a unit as written: one suffix, or suffixes joined by <c>/</c>, each optionally raised to a whole
     /// power with <c>^</c> (<c>m</c>, <c>m/s</c>, <c>m/s^2</c>, <c>m^2</c>).</summary>
     /// <param name="unit">The unit as written.</param>
@@ -349,19 +405,13 @@ public static class UnitConversion {
             return false;
         }
 
-        converted = Scale(crossesAngleUnits: (read.Exact is null), factor: read.Factor, value: numericValue);
+        converted = Scale(factor: read.Factor, value: numericValue);
 
         return true;
     }
-    /// <summary>Returns a number times a unit's worth. A value whose angle crossed between degrees and radians rounds to
-    /// six places, so a document holds the same decimal however often it is compiled.</summary>
+    /// <summary>Returns a number times a unit's worth.</summary>
     /// <param name="value">The number.</param>
     /// <param name="factor">The unit's worth.</param>
-    /// <param name="crossesAngleUnits">Whether the worth crossed between degrees and radians, which no decimal holds
-    /// exactly.</param>
     /// <returns>The scaled number.</returns>
-    public static double Scale(double value, double factor, bool crossesAngleUnits) => (crossesAngleUnits
-        ? Math.Round(digits: 6, value: (value * factor))
-        : (value * factor)
-    );
+    public static double Scale(double value, double factor) => value * factor;
 }

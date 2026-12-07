@@ -51,9 +51,17 @@ let mothBodyScreenShape = {
 }
 let mothBodyWornScreen = wornScreenMount(mount: mothBodyWristMount, screens: { left: 27, right: 28 })
 
-// How long every form's mantle takes, seconds: the move's own length, and the span her mantle pose (moth.puck's
-// `mantlePose`) plays its catch, pull, tuck and step out over.
+// How long every form's mantle takes, seconds: the move's own length, and the span her rigs' mantle move layer plays
+// its catch, pull, tuck and step out over.
 let mothMantleSeconds = 0.3
+
+// Every form's turn-around: a tenth of a second's skid, then a spin onto the push in a little more, so she reverses on
+// the spot. `mothTurnSeconds` is the whole move, the span her rigs' turn move layer plays its plant, spin and push away
+// over.
+let mothTurnSkid = 0.1
+let mothTurnSpin = 0.13
+let mothTurnSeconds = mothTurnSkid + mothTurnSpin
+let mothTurnAround = turnAroundAction(skid: mothTurnSkid, spin: mothTurnSpin)
 
 // The suits' chase camera offsets: a waist pivot, close targets at her head (fade) and just below it (cutaway, which
 // keeps her solid), and a first-person eye in her face.
@@ -75,6 +83,7 @@ let mothBody = playerForm(
   wornScreen: mothBodyWornScreen,
   actions: [
     sprintAction()
+    mothTurnAround
     jumpAction(speed: 3.7)
     mantleAction(height: 1.5, depth: 0.4, seconds: mothMantleSeconds)
     climbAction()
@@ -96,6 +105,7 @@ let mothMechSuit = playerForm(
   wornScreen: mothWornScreen,
   actions: [
     sprintAction()
+    mothTurnAround
     jumpAction(speed: 5.1, airJumps: 1, when: [notFlying])
     dashAction(speed: 15, duration: 0.2, cooldown: 0.8)
     mantleAction(height: 1.9, seconds: mothMantleSeconds, when: [notFlying])
@@ -119,6 +129,7 @@ let mothScoutSuit = playerForm(
   wornScreen: mothWornScreen,
   actions: [
     sprintAction()
+    mothTurnAround
     jumpAction(speed: 6)
     dashAction(speed: 12, duration: 0.15, cooldown: 0.6)
     mantleAction(height: 2.2, seconds: mothMantleSeconds)

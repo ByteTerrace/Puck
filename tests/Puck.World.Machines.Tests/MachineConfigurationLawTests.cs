@@ -687,7 +687,6 @@ public sealed class MachineConfigurationLawTests {
         Assert.False(condition: WorldModuleExports.TryCheckLayers(
             "host.world.json",
             host,
-            new JsonObject(),
             [("private.world.json", imported, new WorldExports())],
             out _,
             out var reason,

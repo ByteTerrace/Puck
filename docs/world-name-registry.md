@@ -859,6 +859,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `render.indirect.apply.contact` | State | Binding | Binding | `WorldRenderIndirectApply.Contact` |
 | `render.indirect.apply.contact.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.indirect.apply.contact{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.indirect.window.middleSpacing` | State | Binding | Binding | `WorldRenderIndirectWindow.MiddleSpacing` |
 | `render.exposure.ev100` | State | Binding | Binding | `WorldRenderExposure.Ev100` |
 | `render.exposure.ev100.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.exposure.ev100{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -3794,6 +3795,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `state.lattices[][field].travelResistance{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
 | `state.lattices[][field].name` | Topology | Declares |  | `LatticeTopology.Name` |
 | `state.lattices[][field].origin` | State | Binding | Binding | `LatticeTopology.Origin` |
+| `state.families[].name` | State | Declares |  | `StateFamily.Name` |
 | `state.families[].members` | State | Names | Read | `StateFamily.Members` |
 | `state.records[].name` | Record | Declares |  | `StateRecord.Name` |
 | `state.records[].fields[].advance.by` | State | Names | Read | `StateAdvance.By` |
@@ -6544,6 +6546,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `probes[].inputs{*}[view].cameraName` | Camera | Names | Read | `WorldScreenSource.View.CameraName` |
 | `probes[].bindings[][parameter].range` | State | Binding | Binding | `WorldProbeBinding.Parameter.Range` |
 | `curves[].knots[].position` | State | Binding | Binding | `WorldCurveKnot.Position` |
+| `curves[].points` | State | Binding | Binding | `WorldCurveRow.Points` |
 | `navigation.domains[].region` | Placement | Names | Read | `WorldNavigationDomain.Region` |
 | `navigation.domains[].medium` | Field | Names | Read | `WorldNavigationDomain.Medium` |
 | `navigation.domains[].parent` | Placement | Names | Read | `WorldNavigationDomain.Parent` |
@@ -6921,6 +6924,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].motion.shaping[].when[compareValue].right{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `kits.rows[].motion.shaping[].when[timerElapsed].state` | `WorldPredicate.TimerElapsed.State` | a per-body slot name |
 | `kits.rows[].motion.shaping[].when[held].channel` | `WorldPredicate.Held.Channel` | logical input channels |
+| `kits.rows[].motion.facing.turnAround.timer` | `WorldTurnAround.Timer` | a per-body slot name |
 | `kits.rows[].motion.holds[].name` | `WorldHold.Name` | a hold name, local to its kit |
 | `kits.rows[].motion.holds[].release` | `WorldHold.Release` | logical input channels |
 | `kits.rows[].motion.holds[].spend.state` | `WorldHoldSpend.State` | a per-body slot name |
@@ -7278,6 +7282,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | a spatial program output (density, scale, yaw, tilt, variant, materialOffset, offset) |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.mount.socket` | `WorldPlacementMount.Socket` | a socket name |
+| `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.mount.plug` | `WorldPlacementMount.Plug` | a socket name |
 | `kits.rows[].actions{*}.onPress.effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onPress.effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `kits.rows[].actions{*}.onPress.effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -7760,6 +7766,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | a spatial program output (density, scale, yaw, tilt, variant, materialOffset, offset) |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.mount.socket` | `WorldPlacementMount.Socket` | a socket name |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.mount.plug` | `WorldPlacementMount.Plug` | a socket name |
 | `kits.rows[].actions{*}.onRelease.effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onRelease.effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `kits.rows[].actions{*}.onRelease.effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -8242,6 +8250,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | a spatial program output (density, scale, yaw, tilt, variant, materialOffset, offset) |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.mount.socket` | `WorldPlacementMount.Socket` | a socket name |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.mount.plug` | `WorldPlacementMount.Plug` | a socket name |
 | `kits.rows[].actions{*}.onFact[].effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onFact[].effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `kits.rows[].actions{*}.onFact[].effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -8565,6 +8575,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `prototypes[].lights[][tube].anchor[seat].partId` | `WorldAnchor.Seat.PartId` | a part id local to a creation |
 | `prototypes[].lights[][tube].anchor[recentSpeaker].partId` | `WorldAnchor.RecentSpeaker.PartId` | a part id local to a creation |
 | `prototypes[].lights[][tube].name` | `WorldRenderLight.Tube.Name` | a light name a section key addresses |
+| `prototypes[].sockets[].name` | `WorldSocket.Name` | a socket name |
+| `prototypes[].sockets[].kind` | `WorldSocket.Kind` | a socket kind |
+| `prototypes[].sockets[].accepts` | `WorldSocket.Accepts` | a socket kind |
+| `prototypes[].dig.brushes[].name` | `WorldDigBrush.Name` | a brush name |
 | `placements.rows[].distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `placements.rows[].emission.patchId` | `WorldEmission.PatchId` | a synth patch id |
 | `placements.rows[].solid.passes` | `WorldSolid.Passes` | a per-body slot name |
@@ -8607,6 +8621,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `placements.rows[].scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | a spatial program output (density, scale, yaw, tilt, variant, materialOffset, offset) |
 | `placements.rows[].scatter.program.outputs[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
 | `placements.rows[].scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
+| `placements.rows[].mount.socket` | `WorldPlacementMount.Socket` | a socket name |
+| `placements.rows[].mount.plug` | `WorldPlacementMount.Plug` | a socket name |
 | `speakers[].name` | `WorldSpeaker.Name` | a speaker name |
 | `speakers[].feed.source[machine].output` | `WorldSpeakerSource.Machine.Output` | a selector in the machine provider vocabulary |
 | `speakers[].feed.source[tune].tuneId` | `WorldSpeakerSource.Tune.TuneId` | a tune id |
@@ -8774,6 +8790,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `state.world[].field.paint[][rect].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |
 | `state.world[].field.paint[][noise].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |
 | `state.world[].field.paint[][scatter].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |
+| `state.world[].field.paint[][stroke].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |
 | `state.world[].field.paint[][draw].generator.start` | `StateGenerator.Start` | a context key is local to its generator |
 | `state.world[].field.paint[][draw].generator.contexts[].key` | `GeneratorContext.Key` | a context key is local to its generator |
 | `state.world[].field.paint[][draw].generator.contexts[].alternatives[].token` | `GeneratorAlternative.Token` | literal text |
@@ -8824,7 +8841,6 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `state.spaces[].scale` | `StateSpace.Scale` | the size of one component step, in the author's units; a coordinate spans ±127 × scale |
 | `state.enums[].name` | `StateEnum.Name` | an enum name declares a symbolic value domain local to the document |
 | `state.enums[].members` | `StateEnum.Members` | an enum member name is local to its enum |
-| `state.families[].name` | `StateFamily.Name` | a family name declares a row range local to the document |
 | `state.records[].fields[].name` | `StatePoolField.Name` | a field local to its record |
 | `state.records[].fields[].enum` | `StatePoolField.Enum` | an enum name is local to the document |
 | `state.records[].fields[].space` | `StatePoolField.Space` | a vector-space identifier, not a module declaration |
@@ -9088,6 +9104,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | a spatial program output (density, scale, yaw, tilt, variant, materialOffset, offset) |
 | `rules[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
 | `rules[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
+| `rules[].effects[][upsertPlacement].placement.mount.socket` | `WorldPlacementMount.Socket` | a socket name |
+| `rules[].effects[][upsertPlacement].placement.mount.plug` | `WorldPlacementMount.Plug` | a socket name |
 | `rules[].effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `rules[].effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `rules[].effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -9587,6 +9605,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | a spatial program output (density, scale, yaw, tilt, variant, materialOffset, offset) |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.mount.socket` | `WorldPlacementMount.Socket` | a socket name |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.mount.plug` | `WorldPlacementMount.Plug` | a socket name |
 | `rules[].decision.options[].effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `rules[].decision.options[].effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `rules[].decision.options[].effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -10104,6 +10124,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | a spatial program output (density, scale, yaw, tilt, variant, materialOffset, offset) |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.mount.socket` | `WorldPlacementMount.Socket` | a socket name |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.mount.plug` | `WorldPlacementMount.Plug` | a socket name |
 | `rules[].decision.onNoChoice[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `rules[].decision.onNoChoice[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `rules[].decision.onNoChoice[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -10596,6 +10618,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.outputs[].name` | `SdfSpatialOutput.Name` | a spatial program output (density, scale, yaw, tilt, variant, materialOffset, offset) |
 | `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
 | `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
+| `interactions.interactions[].effects[][upsertPlacement].placement.mount.socket` | `WorldPlacementMount.Socket` | a socket name |
+| `interactions.interactions[].effects[][upsertPlacement].placement.mount.plug` | `WorldPlacementMount.Plug` | a socket name |
 | `interactions.interactions[].effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `interactions.interactions[].effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `interactions.interactions[].effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -10812,6 +10836,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `admission[].subject` | `WorldAdmissionEntry.Subject` | a principal identifier |
 | `admission[].algorithm` | `WorldAdmissionEntry.Algorithm` | a signature algorithm |
 | `admission[].publicKey` | `WorldAdmissionEntry.PublicKey` | a public key |
+| `admission[].endpoint` | `WorldAdmissionEntry.Endpoint` | a network endpoint |
 | `adjacencies[].destination` | `WorldAdjacency.Destination` | a destination name |
 | `adjacencies[].counterpart` | `WorldAdjacency.Counterpart` | a counterpart in the destination world |
 | `adjacencies[].onUnavailable` | `WorldAdjacency.OnUnavailable` | logical input channels |
@@ -11017,7 +11042,6 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `shades{*}.values[].name` | `SdfShadeValue.Name` | a value local to its shade program |
 | `shades{*}.values[].value.op` | `SdfShadeExpression.Op` | a shading instruction |
 | `shades{*}.values[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
-| `basis` | `WorldDefinition.Basis` | a path or document locator |
 | `documentId` | `WorldDefinition.DocumentId` | a path or document locator |
 | `imports[].document` | `WorldImport.Document` | a path or document locator |
 | `imports[].as` | `WorldImport.As` | a module alias |

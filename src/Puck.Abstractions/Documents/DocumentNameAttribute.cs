@@ -114,3 +114,13 @@ public sealed class DocumentTextAttribute(string purpose) : Attribute {
     /// <summary>Gets the meaning of this text in its document.</summary>
     public string Purpose { get; } = purpose;
 }
+
+/// <summary>Declares the physical unit of a document property's numeric value (such as <c>m</c>, <c>s</c>,
+/// <c>deg</c>, <c>rad</c>, <c>m/s</c>, <c>rad/s</c>, <c>%</c>, <c>lx</c>, <c>lm</c>, <c>cd</c>, <c>nit</c>, or
+/// <c>K</c>). An empty string explicitly opts the property out of any implicit suffix-derived unit.</summary>
+/// <param name="unit">The unit spelling in the document's own unit grammar, or empty for none.</param>
+[AttributeUsage(AttributeTargets.Property)]
+public sealed class DocumentUnitAttribute(string unit) : Attribute {
+    /// <summary>Gets the unit spelling, or empty when the property explicitly admits no unit.</summary>
+    public string Unit { get; } = unit;
+}

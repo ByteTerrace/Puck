@@ -3,10 +3,21 @@ using Xunit;
 namespace Puck.State.Rules.Tests;
 
 public sealed class NumericPromotionTests {
-    [Fact]
-    public void AKindFreeFoldKeepsAQuotientWhoseFixedReadingHasAFraction() {
-        Assert.Null(RuleCompiler.FoldKindFree(ExpressionProgram.Parse("6 / 24")));
-        Assert.Equal(30L, RuleCompiler.FoldKindFree(ExpressionProgram.Parse("6 + 24")));
+    [Theory]
+    [InlineData("6 / 24", false, CellKind.Int, 0L)]
+    [InlineData("6 + 24", true, CellKind.Int, 30L)]
+    [InlineData("4.5 * 1 + 0.05", true, CellKind.Fixed, 298189L)]
+    [InlineData("7 / 2 + 0.5", true, CellKind.Fixed, 262144L)]
+    [InlineData("toFixed(3) / 2", true, CellKind.Fixed, 98304L)]
+    [InlineData("toInt(0.5 + 0.5)", true, CellKind.Int, 1L)]
+    [InlineData("0.5 * 4", true, CellKind.Fixed, 131072L)]
+    [InlineData("toFixed(7 / 2)", false, CellKind.Int, 0L)]
+    public void AContextFreeFoldKeepsOnlyWhatNoPlaceDecides(string program, bool folds, CellKind kind, long raw) {
+        Assert.Equal(folds, RuleCompiler.TryFoldContextFree(ExpressionProgram.Parse(program), out var folded, out var foldedKind));
+        if (folds) {
+            Assert.Equal(kind, foldedKind);
+            Assert.Equal(raw, folded);
+        }
     }
 
     [Fact]
@@ -22,6 +33,12 @@ public sealed class NumericPromotionTests {
     }
 
     [Theory]
+    [InlineData("score", CellKind.Fixed, 327680L)]
+    [InlineData("score + ratio", CellKind.Fixed, 327680L)]
+    [InlineData("minimum(score, ratio)", CellKind.Fixed, 0L)]
+    [InlineData("score > 0 ? score : ratio", CellKind.Fixed, 327680L)]
+    [InlineData("score < 0 ? score : ratio + 0.5", CellKind.Fixed, 32768L)]
+    [InlineData("squareRoot(score * 5)", CellKind.Fixed, 327680L)]
     [InlineData("score / 2", CellKind.Fixed, 163840L)]
     [InlineData("score / 2", CellKind.Int, 2L)]
     [InlineData("(score / 2) + ratio", CellKind.Fixed, 163840L)]
@@ -78,17 +95,6 @@ public sealed class NumericPromotionTests {
         var compiled = RuleCompiler.CompileExpression(ExpressionProgram.Parse(text), CellKind.Fixed, "promotion", "write", RulesFixture.Context());
         Assert.True(RuleExpressions.EvaluateDetached(null, compiled, CellKind.Fixed).TryFinite(out var raw));
         Assert.Equal(expected, raw);
-    }
-
-    [Theory]
-    [InlineData("score")]
-    [InlineData("score + ratio")]
-    [InlineData("minimum(score, ratio)")]
-    [InlineData("score > 0 ? score : ratio")]
-    [InlineData("squareRoot(score)")]
-    public void LiveIntReadsPromoteInsideFixedExpressions(string text) {
-        var compiled = RuleCompiler.CompileExpression(ExpressionProgram.Parse(text), CellKind.Fixed, "promotion", "write", RulesFixture.Context());
-        Assert.Contains(compiled, token => token.Operation == ExpressionOp.ToFixed);
     }
 
     [Fact]

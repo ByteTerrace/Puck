@@ -23,9 +23,13 @@ A blend's bound is a property of the composition, not of the operands' authored
 chains, and the two differ whenever a blend can exceed both of its inputs.
 
 Every min, max, and lerp arm carries `max(La, Lb)`. That is idempotent and
-order-free, so folding it once per chain and taking a maximum computes it.
+order-free, so folding it once per chain and taking a maximum computes it. A
+round seam (the round fillet, the groove, the pipe and the tube) has a unit
+vector of partials, so it carries `hypot(La, Lb)`; N of them chained in one
+scope charge `√(N + 1)` to its step, so scope each joint and the pop's `1/L`
+rescale stays local. `SdfBlendLipschitzAction` names each blend's class.
 
-The chamfer family does not fit that shape. Its bevel arm is `(a ± b ± r)·√½`,
+The chamfer family (the chamfer and the V section) does not fit that shape. Its bevel arm is `(a ± b ± r)·√½`,
 whose gradient is `(∇a ± ∇b)/√2`, so the composed bound is
 
     L = max(La, Lb, (La + Lb)/√2)
@@ -46,6 +50,82 @@ implementation of the recurrence:
   segments is not a bound on how many chamfer compositions can nest. A scope
   pop composing with a chamfer is the same composition as a chamfer shape
   blend, not a separate program-wide factor.
+
+## Blends: a role read through a seam profile
+
+A blend (`SdfBlendOp`) joins the running field `a` and the candidate `b`. Each
+value is a cell of `SdfFieldFormulas.BlendCells`: a **role**, which says how the
+two solids join, read through a **seam profile**, which says what happens where
+their surfaces meet. The generator (`SdfFieldCatalogueGenerator`) emits the enum
+and every reader and dispatch (fixed point, interval, both duals and the shader
+arms) from that table, and `SdfFieldBlends` derives every facet a cull, a bound or
+the step scale reads from the cell's profile and role, so no facet has a line per
+blend.
+
+A role is a pair of signs `(σa, σb)`: union `(+, +)`, intersection `(−, −)` and
+subtraction `(−, +)`. It reads its profile's union form `H` at `x = σa·a`,
+`y = σb·b` and answers `σa·H(x, y)`; subtraction is `−H(−a, b)`, the union taken
+through the subject's complement.
+
+A profile writes `H` once in `SdfFieldFormulas`, over its radius `r` and, for the
+stairs, a step count. There are four kinds:
+
+- A **join** fills the frame's concave corner, `H ≤ min(x, y)`: hard, the
+  quadratic, cubic and circular smooth minimums, the round fillet, the chamfer and
+  the stairs. Its union fills the corner; its intersection and subtraction round
+  the edge they cut.
+- A **seam feature** is the role's hard join with a round channel (groove) cut or
+  a bead (pipe) laid along the circle `|(a, b)| = r`. It does what its name says in
+  every role, so its form takes the role's outer sign.
+- A **guide** reads the candidate only as a guide surface: a square or 45°
+  section of size `r` along it is raised on the subject by the union and cut into
+  it by the subtraction. It reads `|b|`, so it has no intersection.
+- Xor and the tube (`|(a, b)| − r`, the seam alone) have one role each, and the
+  morph is a scope pop that reads its own weight.
+
+Each profile declares, in its frame and in multiples of `r`, what its form does,
+and `BlendCellLawTests` checks every claim against the field's own readers at the
+tightest raw it admits:
+
+- its slope class (`SdfBlendLipschitzAction`): a convex pair, a unit vector, or
+  the chamfer's diagonal;
+- its reach (`SdfSeamReach`): `H(x, y) = x` to the raw, with `x`'s slope and
+  material, wherever `y ≥ max(x + α·r, γ·r, β·r − x)`;
+- its lower envelope, `H ≥ min(x, y) − D·r` and
+  `H ≥ min(min(x, y), max(x, y) − R·r)`, and, in its complement frame, its upper
+  envelope, `H ≤ x` to the raw or `H ≤ max(x, R′·r − y)`;
+- its depth, the most `min(x, y) − H` reaches where `H ≥ 0`, and its halo, how far
+  past the candidate's surface the composed solid can differ from the hard role's;
+- whether it rises with both operands and falls with `r`, and its rounding
+  allowance.
+
+From these `SdfFieldBlends` derives:
+
+- the material winner: the role's nearer, farther or cut rule, a guide's section,
+  the tube's candidate always, the morph's weight. Only a union's winner hands its
+  frame slot on;
+- the chain guard (`GuardOf`), past which a skipped shape leaves the answer, its
+  slope and its material bitwise: the union's reach, the subtraction's with its
+  margins mirrored, and none for an intersection, whose far candidate is its
+  answer;
+- the lower bound (`LoweringOf`), which the instance certificates and the distance
+  gain read: a union's envelope, a role's subject where `H ≤ x`, or its rise;
+- the growth (`GrowthScaleOf`) and the halo the instance bounds take;
+- the interval rule: the cell's formula lowered to outward-rounded intervals and,
+  for a monotone profile, intersected with its two corners read by the point
+  reader and widened by twice the allowance.
+
+The smooth minimums share one gap form, `min(a, b) − k·w(h)` with
+`h = 1 − min(|a − b|, k)/k`, over the quadratic `w = h²/4`, the cubic `h³/6` and
+the circular `½(1 + h − √(1 + 2h − h²))` (written cancellation-free), whose depths
+are `k/4`, `k/6` and `k(1 − √½)`. Out of the band `h` is zero and the answer is
+`min(a, b)` to the raw, so the reach needs no margin past `k`. Every kernel's
+weights `(1 − w′, w′)` are a convex pair, `w′ ≤ ½`, and the subtracted term is a
+product of non-negative factors, so the blend never reads above `min(a, b)` and a
+smooth intersection or subtraction never reads below its subject.
+
+The chamfer and the round fillet sag without bound deep inside both operands, so a
+scope holding one in its union role is not instance-cullable.
 
 ## Query seams
 

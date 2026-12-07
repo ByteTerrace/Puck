@@ -39,13 +39,16 @@ public sealed partial record FamilyMemberNode(
 /// <param name="Length">The character length of the node span.</param>
 /// <param name="Line">The 1-based line number in source text.</param>
 /// <param name="Column">The 1-based column number in source text.</param>
+/// <param name="Bare">Whether the modifier was written as a bare flag without parentheses (e.g. <c>evicts</c>,
+/// <c>ruleOwned</c>).</param>
 public sealed partial record StateModifierNode(
     string Name,
     IReadOnlyList<ArgumentNode> Arguments,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
-    int Column = 1
+    int Column = 1,
+    bool Bare = false
 ) : SyntaxNode(
     Offset,
     Length,
@@ -109,7 +112,7 @@ public sealed partial record StateTableDeclarationNode(
     string Name,
     string Kind,
     IReadOnlyList<StateModifierNode> Modifiers,
-    IReadOnlyList<StatementNode> Cells,
+    [property: SyntaxBody(nameof(StateTableDeclarationNode.Initializer))] IReadOnlyList<StatementNode> Cells,
     ExpressionNode? FamilySize = null,
     IReadOnlyList<FamilyMemberNode>? FamilyMembers = null,
     ExpressionNode? Initializer = null,
@@ -272,7 +275,7 @@ public sealed partial record StateGridDeclarationNode(
     string Name,
     string Kind,
     IReadOnlyList<StateModifierNode> Modifiers,
-    IReadOnlyList<StatementNode> Cells,
+    [property: SyntaxBody] IReadOnlyList<StatementNode> Cells,
     bool HasBody,
     ExpressionNode? FamilySize = null,
     IReadOnlyList<FamilyMemberNode>? FamilyMembers = null,
@@ -314,11 +317,12 @@ public sealed partial record EnumMemberNode(
 /// <summary><c>enum Name { Member1, Member2, ... }</c>. Lowers to integer constants and validation bounds.</summary>
 public sealed partial record EnumDeclarationNode(
     string Name,
-    IReadOnlyList<EnumMemberNode> Members,
+    [property: SyntaxBody] IReadOnlyList<EnumMemberNode> Members,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
-    int Column = 1
+    int Column = 1,
+    ExpressionNode? NameExpression = null
 ) : StatementNode(
     Offset,
     Length,
@@ -351,6 +355,7 @@ public sealed partial record RecordFieldNode(
 /// <param name="Length">The character length of the node span.</param>
 /// <param name="Line">The 1-based line number in source text.</param>
 /// <param name="Column">The 1-based column number in source text.</param>
+/// <param name="NameExpression">The interpolated name expression, or <see langword="null"/> when written literally.</param>
 public sealed partial record StatePoolDeclarationNode(
     string Name,
     string RecordName,
@@ -359,7 +364,8 @@ public sealed partial record StatePoolDeclarationNode(
     int Offset = 0,
     int Length = 0,
     int Line = 1,
-    int Column = 1
+    int Column = 1,
+    ExpressionNode? NameExpression = null
 ) : StatementNode(
     Offset,
     Length,
@@ -378,16 +384,18 @@ public sealed partial record StatePairPoolDeclarationNode(
     int Offset = 0,
     int Length = 0,
     int Line = 1,
-    int Column = 1
+    int Column = 1,
+    ExpressionNode? NameExpression = null
 ) : StatementNode(Offset, Length, Line, Column);
 /// <summary><c>record Name { field1: Type1 ... }</c>. Lowers to columnar state row sets (Structure of Arrays).</summary>
 public sealed partial record RecordDeclarationNode(
     string Name,
-    IReadOnlyList<RecordFieldNode> Fields,
+    [property: SyntaxBody] IReadOnlyList<RecordFieldNode> Fields,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
-    int Column = 1
+    int Column = 1,
+    ExpressionNode? NameExpression = null
 ) : StatementNode(
     Offset,
     Length,

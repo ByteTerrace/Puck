@@ -1,0 +1,542 @@
+// The gallery's introduction flight, a prototype to be abstracted into the standard once it reads well: on
+// `gallery.intro`, seat 1 stands at the entrance threshold and its companion flies a tour of the hall's first exhibits
+// while the seat sees through the companion's own eye, then hands the view back. Nothing starts it on its own yet: what
+// starts it in play (a first crossing of the threshold, say) is decided when it moves into the standard, and must not
+// fire while a route plays. A module library: it hands its importers a template and emits no document.
+//
+// The flight is the companion's own: its driver (../standard/addons/companion.wat) chases a guide point that a rule
+// walks by distance along the engine's curve through the tour's keys (a `curves` row in its points form, a centripetal
+// Catmull-Rom spline). The guide moves at the tour's pace, easing in from rest and out to rest, and waits while the
+// companion falls behind, so the companion is never left behind. The companion turns its whole body to face its gaze
+// (the walk program's `faceAt`), and the seat's camera rides it, looking at that gaze: the path ahead between subjects,
+// and each key's subject, eased on before the key and held while the flight carries on past it.
+//
+// `gallery.intro` replays the flight from the threshold; `gallery.intro.stop` ends it.
+
+import "../standard/companion"
+import "../standard/paths"
+import "building/layout"
+import "building/shell"
+
+// One key of a tour: `at`, the point the companion flies through, and, when it has one, `look`, what the companion turns
+// its gaze to there: a point, or "ahead" for the path before it. The gaze leaves what it held `lead` metres of the flight
+// before the key (after it, for a negative lead) and settles on the new subject over the next `ramp` metres, and holds it
+// until a later key's look takes over. A key's ramp ends before the next look's begins. `pace`, when a key has one, is
+// the flight's pace in metres a second from that key on, eased in over the `paceRamp` metres centred on the key, so a
+// tight arc slows and a long sweep speeds up; a key's pace ramp ends before the next pace's begins. `lift`, when a key
+// has one, is how far above the path the gaze ahead rests from that key on (the tour's `aheadLift` before the first),
+// eased over the same ramp: a low ceiling wants a look a little down. A `steady` key is one the companion threads (an
+// opening in a net): it stills its hovering breath and sway as it nears the key, so it passes through the point itself.
+function tourKey(at, look = null, lead = 3, ramp = 4, pace = null, paceRamp = 6, lift = null, steady = false) = {
+  at: at
+  look: look
+  lead: lead
+  ramp: ramp
+  pace: pace
+  paceRamp: paceRamp
+  lift: lift
+  steady: steady
+}
+
+// The value at distance `s` along curve `path` of a run of eased windows (`{ key, ramp, value }` in key order): each
+// window's value is eased in over its ramp centred on its key, from the value before it (`before` ahead of the first).
+// `at` is how many windows have begun by `s` (`windowsBegun`), which the caller counts once.
+function windowedValue(path, s, windows, before, at) = first(
+  range(0, length(windows)),
+  k => (at == (k + 1)),
+  k => (((k == 0) ? before : windows[k - 1].value) +
+    (easedShare((((s - curveStation(path, windows[k].key)) / windows[k].ramp) + 0.5)) *
+      (windows[k].value - ((k == 0) ? before : windows[k - 1].value)))),
+  before
+)
+function windowsBegun(path, s, windows) = count(windows, w => (s >= (curveStation(path, w.key) - (w.ramp / 2))))
+
+// The centre, in world metres, of the opening in level 1's rope net across bay `bay`'s `edge` ("south" or "north")
+// nearest the world point `near`, from the same values that string the net's knots (shell.puck's lattice placements,
+// architecture.puck's `latticeNetGrid`): a key there threads the mesh, where a key at the bay's centre meets its middle
+// strand.
+function galleryNetOpening(bay, edge, near) = galleryMeshOpening(
+  grid: latticeNetGrid(
+    cells: shellLatticeBayCells,
+    pitch: toyLatticePitch,
+    height: shellLatticeHeight,
+    net: toyLatticeNet,
+    sill: 0
+  ),
+  width: (shellLatticeBayCells * toyLatticePitch),
+  base: galleryWorld(bayX(bay), galleryFloor[1], shellEdgeZ(edge)),
+  near: near
+)
+function galleryMeshOpening(grid, width, base, near) = [
+  (base[0] + ((floor(((near[0] - base[0]) / (width / (grid.columns - 1)))) + 0.5) * (width / (grid.columns - 1))))
+  ((base[1] + grid.foot) +
+    ((floor((((near[1] - base[1]) - grid.foot) / ((grid.top - grid.foot) / (grid.rows - 1)))) + 0.5) *
+      ((grid.top - grid.foot) / (grid.rows - 1))))
+  base[2]
+]
+// The three keys that thread a net's opening: `reach` metres before it, in it, and `reach` metres past it along `along`,
+// the way the flight passes through (any length, in world axes), the companion steadied through all three. A slant
+// toward the turn the path makes after the net keeps the turn from kinking; the opening passes the companion's body
+// up to about 40 degrees off square.
+function netCrossing(opening, along, reach = 1.2) = [
+  tourKey((opening - (vectorUnit(along) * reach)), steady: true)
+  tourKey(opening, steady: true)
+  tourKey((opening + (vectorUnit(along) * reach)), steady: true)
+]
+
+// A share of a ramp eased in and out, sinusoidally: 0 at the ramp's start, 1 at its end, level at both.
+function easedShare(x) = ((1 - cosine((pi * clamp(x, 0, 1)))) / 2)
+
+// The tour for seat `owner` (0-based) and its companion, whose body inhabits population slot `slot` in a world of
+// `population` bodies. `keys` are the tour's (`tourKey`), `start` the spawn `gallery.intro` poses the seat at. `cruise`
+// is the flight's pace in metres a second. The flight's speed changes as a flier's does, gaining at most `accel` metres a
+// second each second and shedding at most `brake`, whatever its pace asks, so a change of pace, a companion waited for or
+// a start never jolts the view. It sets off at `launch` metres a second and comes in to land at `land` at the end (its
+// pace at distance s from either end is at most the square root of that speed² + 2·accel·s); `settle` is how long the
+// view holds there before it cuts back to the seat's own camera and the companion rejoins the seat at its shoulder.
+// `steady` is how far, in metres, before and after a steady key the companion stills its breath and sway.
+// `lookAhead` is how far ahead along the path the gaze looks between subjects, `aheadPitch` the share of the path's climb
+// or dive that gaze takes (a steep climb looking straight along itself stares at the ceiling), `aheadLift` how far above
+// the path that gaze rests (a tall hall reads from a look a few degrees up, not one level across its floor), `gaze` the
+// critically
+// damped response the camera's look eases through (a damping a little under 1, so a turn of the head overshoots a
+// hair and settles, as a living head does), `eyeOffset` the eye's place in world axes from the companion's root, `fov`
+// its vertical field of view in radians, and `near` the eye's near clip.
+// The hand-over into the companion's eye: the start stands the companion at the seat's `shoulder` ([right, up, forward]
+// metres from the start spawn, in its facing) and the path blends from there onto the tour's first keys over `leadIn`
+// metres, so the companion simply flies off from beside the player. The seat keeps its own camera for `catchDelay`
+// while the companion sets off, then eases after it on the `catch` response: the camera keeps the companion in frame as
+// it closes on it, passes through its body into its eye and takes up its gaze there, the body dissolving within
+// `hideRadius` metres of the lens (the framing's `hideRadius`) rather than being cut open by the near plane.
+// `alive` is what keeps the flight from reading as a camera on rails: a hovering breath (`bob` metres up and down at
+// `bobHz`, with a faster overtone), a sway across the way it flies (`sway` metres at `swayHz`), and an eye that drifts
+// round what it holds (by an angle of `wander` metres in `lookAhead`, at `wanderHz`, so a near subject drifts no more
+// than the far way ahead) rather than locking dead on it, and a pace that surges and eases
+// (by a share `surge` of it, at `surgeHz`); the frequencies share no ratio, so the motion never visibly repeats. They
+// are read on the world's clock, so a pause in the flight still breathes, and all but the wander still at a steady key.
+// `follow` is how the tour waits for its companion: at full pace while the body trails the guide by no more than
+// `slack` metres (its driver's ordinary lag at speed), slowing to a stop as it falls `reach` metres behind; a body held
+// there for `stall` (snagged on something its guided flight cannot steer round) ends the tour, so a stuck companion
+// never holds the view. A press of the seat's `skip` channel ends it at once.
+template galleryIntroduction(
+  owner,
+  slot,
+  population,
+  keys,
+  start,
+  follow = { slack: 1.0, reach: 2.0 },
+  stall = 3s,
+  skip = "jump",
+  cruise = 3.6,
+  launch = 0.8,
+  accel = 2.0,
+  brake = 6.0,
+  land = 0.3,
+  settle = 2.5s,
+  steady = 2.5,
+  lookAhead = 9,
+  aheadPitch = 0.35,
+  aheadLift = 0.7,
+  gaze = {
+    f: 1.3
+    zeta: 0.85
+  },
+  alive = {
+    bob: 0.07
+    bobHz: 0.43
+    sway: 0.1
+    swayHz: 0.27
+    wander: 0.45
+    wanderHz: 0.19
+    surge: 0.12
+    surgeHz: 0.09
+  },
+  shoulder = [0.45, 1.55, 0.3],
+  leadIn = 5,
+  catchDelay = 0.5s,
+  catch = { f: 0.5, zeta: 1 },
+  hideRadius = 0.45,
+  eyeOffset = [
+    0, 0.13, 0
+  ],
+  fov = 1.0,
+  near = 0.08,
+  rateHz = 30
+) {
+  // The seat's number as input reads name it, counted from 1.
+  let seat = (owner + 1)
+  // The start spawn's facing (a yaw of 0 faces -z, 270 faces +x) and the shoulder in world axes.
+  let turn = ((start.yawDegrees * pi) / 180)
+  let shoulderAt = (start.position + [
+    ((shoulder[0] * cos(turn)) - (shoulder[2] * sin(turn)))
+    shoulder[1]
+    ((-shoulder[0] * sin(turn)) - (shoulder[2] * cos(turn)))
+  ])
+  let bobRate = (((2 * pi) * alive.bobHz) / rateHz)
+  let swayRate = (((2 * pi) * alive.swayHz) / rateHz)
+  let wanderRate = (((2 * pi) * alive.wanderHz) / rateHz)
+  let surgeRate = (((2 * pi) * alive.surgeHz) / rateHz)
+  // The tour's path, the engine's curve through the keys (a centripetal Catmull-Rom `curves` row), which the flight
+  // walks by distance: `curvePoint`, `curveDirection` and `curveLength` read it, and `curveStation` the distance at which
+  // it passes each key, which places every gaze and pace window by the key that authors it.
+  let path = $"intro{owner}Path"
+  let windows = map(
+    filter(range(0, length(keys)), i => not isAbsent(keys[i].look)),
+    i => {
+      key: i
+      lead: keys[i].lead
+      ramp: keys[i].ramp
+      ahead: (keys[i].look == "ahead")
+      at: ((keys[i].look == "ahead") ? [0, 0, 0] : keys[i].look)
+    }
+  )
+  let nw = length(windows)
+  // The subject each window eases from: the window before it, or the path ahead before the first.
+  let froms = concat([{ ahead: true, at [0, 0, 0] }], windows)
+  let paces = map(
+    filter(range(0, length(keys)), i => not isAbsent(keys[i].pace)),
+    i => {
+      key: i
+      ramp: keys[i].paceRamp
+      value: keys[i].pace
+    }
+  )
+  let lifts = map(
+    filter(range(0, length(keys)), i => not isAbsent(keys[i].lift)),
+    i => {
+      key: i
+      ramp: keys[i].paceRamp
+      value: keys[i].lift
+    }
+  )
+  // The keys the companion threads, which still its breath and sway.
+  let steadies = filter(range(0, length(keys)), i => keys[i].steady)
+  let firstAhead = ((keys[0].at + (vectorUnit((keys[1].at - keys[0].at)) * lookAhead)) + [0, aheadLift, 0])
+
+  curves [{ name: path, closed: false, points: map(keys, k => k.at), alpha: 0.5 }]
+
+  companionDesign(population: population)
+  companion(owner: owner, slot: slot, position: (start.position + [0.8, 1.5, 0.8]), roster: true)
+
+  spawnPoints [
+    { id: start.id, position: start.position, yawDegrees: start.yawDegrees }
+    { id: $"{start.id}-companion", position: shoulderAt, yawDegrees: start.yawDegrees }
+  ]
+
+  dynamics [
+    { name: $"intro{owner}-gaze", f: gaze.f, zeta: gaze.zeta, r: 0 }
+    { name: $"intro{owner}-catch", f: catch.f, zeta: catch.zeta, r: 0 }
+  ]
+
+  state {
+    world {
+      // A request to play the tour from its start: `gallery.intro` writes it 1, and the start rule answers it and clears it.
+      slot $"intro{owner}Start" = 0 bounds(0..1)
+      slot $"intro{owner}On" = 0 bounds(0..1)
+      slot $"intro{owner}Ending" = 0 bounds(0..1)
+      slot $"intro{owner}EndAt" = 0
+      // When the seat's camera sets off after the companion; 0 once it has.
+      slot $"intro{owner}FrameAt" = 0
+      // When a companion held `follow.reach` behind its guide ends the tour (after `stall`); 0 while it keeps up.
+      slot $"intro{owner}StallAt" = 0
+      slot $"intro{owner}Distance": Fixed = 0
+      // The guide's speed along the path, in metres a second, which changes by at most `accel` or `brake` a second.
+      slot $"intro{owner}Speed": Fixed = 0
+      // The seat a tour frames, keyed by its body: the framing below reads it.
+      table introSeat
+      // The gaze, eased for the camera through the `gaze` response; rules read the gaze as written.
+      slot $"intro{owner}GazeX": Fixed = firstAhead[0] dynamics(row: $"intro{owner}-gaze")
+      slot $"intro{owner}GazeY": Fixed = firstAhead[1] dynamics(row: $"intro{owner}-gaze")
+      slot $"intro{owner}GazeZ": Fixed = firstAhead[2] dynamics(row: $"intro{owner}-gaze")
+    }
+  }
+
+  // A start stands the seat at the threshold and its companion at the seat's shoulder, wherever either was, and plays
+  // the tour from its beginning, the seat's camera setting off after `catchDelay`. The poses are the world's own (the
+  // standard fall recovery's `pose`), so a seat that asks for the tour needs no authority over its companion's body.
+  rule $"intro{owner}-start" {
+    when $"intro{owner}Start" == 1
+    mode: Level
+    $"intro{owner}Start" = 0
+    pose(key: owner, spawnPoint: start.id)
+    pose(key: slot, spawnPoint: $"{start.id}-companion")
+    $"intro{owner}Distance" = 0
+    $"intro{owner}Speed" = launch
+    $"intro{owner}Ending" = 0
+    $"intro{owner}StallAt" = 0
+    $"intro{owner}On" = 1
+    introSeat[owner] = 0
+    schedule $"intro{owner}FrameAt" in catchDelay
+  }
+
+  // The seat's camera sets off after its companion.
+  rule $"intro{owner}-frame" {
+    when $"intro{owner}On" == 1 and $"intro{owner}FrameAt" > 0 and $tick >= $"intro{owner}FrameAt"
+    mode: Level
+    $"intro{owner}FrameAt" = 0
+    introSeat[owner] = 1
+  }
+
+  // The flight: where along the curve the guide stands, the point there and the way ahead, the gaze, and the pace.
+  rule $"intro{owner}-fly" {
+    local s = $"intro{owner}Distance"
+    local total = curveLength(path)
+    local cx = curvePoint(path, x, s)
+    local cy = curvePoint(path, y, s)
+    local cz = curvePoint(path, z, s)
+    local dx = curveDirection(path, x, s)
+    local dy = curveDirection(path, y, s)
+    local dz = curveDirection(path, z, s)
+    local lift = windowedValue(path, s, lifts, aheadLift, windowsBegun(path, s, lifts))
+    local ax = (cx + (dx * lookAhead))
+    local ay = ((cy + ((dy * lookAhead) * aheadPitch)) + lift)
+    local az = (cz + (dz * lookAhead))
+    local lead = easedShare((s / leadIn))
+    local px = (shoulderAt[0] + (lead * (cx - shoulderAt[0])))
+    local py = (shoulderAt[1] + (lead * (cy - shoulderAt[1])))
+    local pz = (shoulderAt[2] + (lead * (cz - shoulderAt[2])))
+    local ex = (bodyPosition(body, slot, x) - px)
+    local ey = (bodyPosition(body, slot, y) - py)
+    local ez = (bodyPosition(body, slot, z) - pz)
+    local behind = squareRoot(((ex * ex) + (ey * ey)) + (ez * ez))
+    local calm = (
+      1 - minimum(1, sum(steadies, k => easedShare((1 - (absolute((s - curveStation(path, k))) / steady)))))
+    )
+    local here = (
+      windowedValue(path, s, paces, cruise, windowsBegun(path, s, paces)) *
+      (1 + ((calm * alive.surge) * sin((surgeRate * $tick))))
+    )
+    local pace = (
+      minimum(
+        here,
+        minimum(
+          squareRoot(((launch * launch) + ((2 * accel) * s))),
+          squareRoot(((land * land) + ((2 * accel) * maximum(0, (total - s)))))
+        )
+      ) *
+      clamp(((follow.reach - behind) / (follow.reach - follow.slack)), 0, 1)
+    )
+    local speed = clamp(pace, ($"intro{owner}Speed" - (brake / rateHz)), ($"intro{owner}Speed" + (accel / rateHz)))
+    local cur = count(windows, w => (s >= (curveStation(path, w.key) - w.lead)))
+    local share = first(
+      range(0, nw),
+      k => (cur == (k + 1)),
+      k => easedShare((((s - curveStation(path, windows[k].key)) + windows[k].lead) / windows[k].ramp)),
+      0
+    )
+    local fx = first(range(0, nw), k => (cur == (k + 1)), k => (froms[k].ahead ? ax : froms[k].at[0]), ax)
+    local fy = first(range(0, nw), k => (cur == (k + 1)), k => (froms[k].ahead ? ay : froms[k].at[1]), ay)
+    local fz = first(range(0, nw), k => (cur == (k + 1)), k => (froms[k].ahead ? az : froms[k].at[2]), az)
+    local tx = first(range(0, nw), k => (cur == (k + 1)), k => (windows[k].ahead ? ax : windows[k].at[0]), ax)
+    local ty = first(range(0, nw), k => (cur == (k + 1)), k => (windows[k].ahead ? ay : windows[k].at[1]), ay)
+    local tz = first(range(0, nw), k => (cur == (k + 1)), k => (windows[k].ahead ? az : windows[k].at[2]), az)
+    local hx = (fx + (share * (tx - fx)))
+    local hy = (fy + (share * (ty - fy)))
+    local hz = (fz + (share * (tz - fz)))
+    local wander = (
+      (alive.wander / lookAhead) *
+      squareRoot(((((hx - px) * (hx - px)) + ((hy - py) * (hy - py))) + ((hz - pz) * (hz - pz))))
+    )
+    local gx = (hx + (wander * sin((wanderRate * $tick))))
+    local gz = (hz + (wander * cos(((wanderRate * 0.83) * $tick))))
+    local bob = ((calm * alive.bob) * (sin((bobRate * $tick)) + (0.4 * sin((((bobRate * 2.37) * $tick) + 1.3)))))
+    local flat = maximum(squareRoot(((dx * dx) + (dz * dz))), 0.0001)
+    local sway = ((calm * alive.sway) * sin((swayRate * $tick)))
+    when $"intro{owner}On" == 1
+    mode: Level
+    if s < total {
+      $"intro{owner}Distance" = minimum(total, (s + (speed / rateHz)))
+      $"intro{owner}Speed" = speed
+    } else if $"intro{owner}Ending" == 0 {
+      $"intro{owner}Ending" = 1
+      schedule $"intro{owner}EndAt" in settle
+    }
+    if behind >= follow.reach and $"intro{owner}StallAt" == 0 {
+      schedule $"intro{owner}StallAt" in stall
+    } else if behind < follow.reach {
+      $"intro{owner}StallAt" = 0
+    }
+    $"companionGuide{owner}"["x"] = (px - (sway * (dz / flat)))
+    $"companionGuide{owner}"["y"] = ((py - 0.45) + bob)
+    $"companionGuide{owner}"["z"] = (pz + (sway * (dx / flat)))
+    $"companionGuiding{owner}"["body"] = -1
+    $"companionGuiding{owner}"["ping"] = 0
+    $"companionGuiding{owner}"["mode"] = 1
+    $"intro{owner}GazeX" = gx
+    $"intro{owner}GazeY" = (hy + ((wander * 0.6) * sin((((wanderRate * 1.37) * $tick) + 2))))
+    $"intro{owner}GazeZ" = gz
+    setBodyState(key: slot, state: "faceAt", expression: 1)
+    setBodyState(key: slot, state: "faceAtX", expression: gx)
+    setBodyState(key: slot, state: "faceAtZ", expression: gz)
+  }
+
+  // A cut ends the tour now, through the end below: the seat's skip press, or a companion held behind its guide past
+  // `stall`.
+  rule $"intro{owner}-skip" {
+    forEach: inputEvents(seat)
+    maxFirings: 1
+    when $"intro{owner}On" == 1 and $"intro{owner}Ending" == 0 and inputEdge(seat, skip, Press, each)
+    mode: Level
+    $"intro{owner}Ending" = 1
+    $"intro{owner}EndAt" = $tick
+  }
+  rule $"intro{owner}-stalled" {
+    when ($"intro{owner}On" == 1 and
+      $"intro{owner}Ending" == 0 and
+      $"intro{owner}StallAt" > 0 and
+      $tick >= $"intro{owner}StallAt")
+    mode: Level
+    $"intro{owner}Ending" = 1
+    $"intro{owner}EndAt" = $tick
+  }
+
+  // The end: the view holds `settle` at the last key, then cuts back to the seat's own camera (the framing's `cutBack`)
+  // and the companion rejoins the seat at its shoulder, wherever the tour left it.
+  rule $"intro{owner}-end" {
+    when $"intro{owner}On" == 1 and $"intro{owner}Ending" == 1 and $tick >= $"intro{owner}EndAt"
+    mode: Level
+    $"intro{owner}On" = 0
+    $"intro{owner}FrameAt" = 0
+    introSeat[owner] = 0
+    $"companionGuiding{owner}"["mode"] = 0
+    setBodyState(key: slot, state: "faceAt", expression: 0)
+    pose(key: slot, spawnPoint: $"{start.id}-companion")
+  }
+
+  // While a tour holds, the seat sees through the companion's eye: standing at its root, looking at its gaze, the
+  // nearest few centimetres clipped so its own body stays out of the shot.
+  views {
+    framings [
+      {
+        id: $"intro{owner}"
+        program: $"intro{owner}-eye"
+        when: "state.introSeat.$body"
+        near: near
+        hideRadius: hideRadius
+        cutBack: true
+      }
+    ]
+    programs [
+      {
+        name: $"intro{owner}-eye"
+        version: "puck.camera.program.v1"
+        operations [
+          anchor(subject: entity(index: slot))
+          offset(value: eyeOffset, worldAxes: true)
+          lookAt(
+            subject: boundPoint(
+              x: $"state.intro{owner}GazeX",
+              y: $"state.intro{owner}GazeY",
+              z: $"state.intro{owner}GazeZ"
+            ),
+            worldAxes: true
+          )
+          fieldOfView(fieldOfViewRadians: fov)
+          dynamics(row: $"intro{owner}-catch")
+        ]
+      }
+    ]
+  }
+
+  commands [
+    {
+      name: "gallery.intro"
+      help: "Poses seat 1 and its companion at the entrance threshold and plays the introduction flight from its start."
+      lines [$"world.state.cell.set intro{owner}Start $value 1"]
+    }
+    {
+      name: "gallery.intro.stop"
+      help: "Ends the introduction flight and hands the view back to seat 1's own camera."
+      lines [
+        $"world.state.cell.set intro{owner}On $value 0"
+        $"world.state.cell.set introSeat {owner} 0"
+        $"world.state.cell.set companionGuiding{owner} mode 0"
+      ]
+    }
+  ]
+}
+
+// The gallery's tour, from the owner's flown rough (a recorded camera trace) and the owner's account of it. The
+// companion's gaze rests on one thing only, the forms station's plinth, the first thing a player should want to touch;
+// everything else is seen because the flight carries the view past it. In along the nave at a brisk pace; slowing as
+// the gaze settles on the plinth; the gaze turning forward and up, the climb cresting and slowing over the nest with
+// eggs on the tree's north fork, so the eggs peek up into the frame and slide out beneath (the nest is where a secret
+// will one day be); quick through the hall's east end, the climbing wall passing through the sweep; through level 1's
+// rope netting on a curve (bay 12's net, whose mesh passes a body the companion's size, crossed near square to it), which
+// shows a player such a crossing can be made; along the toybox aisle past its machines and out through bay 8's net (bay
+// 7, the tree's gate, is barred by its magic pane); up into level 2's south aisle in a loop over the chess boards; and up
+// through the tree's boughs on its east side to level 3's north portals, ending before a mirror.
+// Crossings: each arcade arch springs 1.82 m over its floor and rises 2.08 m more at its bay's centre (x 24.5 + 5k), a
+// balcony's rail stands 1.1 m over its floor, and the floors stand at 0, 4.55, 9.05 and 13.55 m. Places are world
+// points in metres (the nave running east along z 36, the tree's trunk at x 44.5).
+// The companion rises off the player's shoulder as it sets out, so the nave reads from above a person's head rather
+// than across its floor; it comes at the plinth from a little above it, so the gaze looks down onto the station's panel
+// with the sculpture rising over it, and trucks past it on an arc that holds the distance at which both read, then lets
+// it go along the line of travel as it veers away and climbs. The two net crossings thread an opening of the mesh
+// (`galleryNetOpening`) slowly, slanted toward the turn that follows; the loop on level 2 enters heading west along the
+// aisle, so its turn faces the window wall only briefly.
+let galleryIntroSubjects = {
+  plinth [34.5, 1.6, 47.25]
+  portal [49.5, 15.0, 58.6]
+}
+let galleryIntroSouthNet = galleryNetOpening(bay: 12, edge: "south", near: [69.6, 6.2, 20.3])
+let galleryIntroAisleNet = galleryNetOpening(bay: 8, edge: "south", near: [49.3, 7.2, 20.3])
+let galleryIntroKeys = concat(
+  [
+    tourKey([6.0, 1.8, 36.0])
+    tourKey([13.0, 2.3, 36.1])
+    tourKey([20.5, 2.7, 36.6])
+    tourKey([26.6, 2.7, 38.4], look: galleryIntroSubjects.plinth, lead: 5, ramp: 7, pace: 2.6, paceRamp: 8)
+    tourKey([30.0, 2.7, 40.6])
+    tourKey([32.5, 2.7, 41.7])
+    tourKey([34.5, 2.75, 41.35])
+    tourKey([36.5, 2.8, 41.7], look: "ahead", lead: 4, ramp: 10, pace: 3.2)
+    tourKey([39.2, 3.1, 42.8])
+    tourKey([41.8, 4.7, 44.2])
+    tourKey([46.4, 7.9, 45.6], pace: 2.4)
+    tourKey([49.6, 7.9, 46.2])
+    tourKey([53.8, 8.4, 46.6], pace: 4.0)
+    tourKey([59.0, 8.6, 46.9])
+    tourKey([64.4, 8.1, 45.6])
+    tourKey([68.6, 7.3, 41.6])
+    tourKey([71.4, 6.8, 36.0])
+    tourKey([72.4, 6.5, 30.5], pace: 3.6, paceRamp: 8)
+    tourKey([71.4, 6.3, 25.8], pace: 2.2)
+  ],
+  netCrossing(galleryIntroSouthNet, along: [-0.28, 0, -1], reach: 2.0),
+  [
+    tourKey([66.6, 6.0, 16.6], pace: 3.4)
+    tourKey([61.4, 6.1, 15.9])
+    tourKey([56.5, 6.5, 16.0], pace: 4.0)
+    tourKey([53.4, 6.8, 16.3], pace: 2.2)
+    tourKey([51.4, 6.95, 17.0])
+  ],
+  netCrossing(galleryIntroAisleNet, along: [-0.3, 0, 1], reach: 2.0),
+  [
+    tourKey([46.6, 8.0, 24.0], pace: 3.0)
+    tourKey([43.0, 9.6, 24.6])
+    tourKey([40.6, 10.8, 22.9], pace: 2.5)
+    tourKey([39.6, 11.5, 21.0])
+    tourKey([38.6, 11.8, 18.8], lift: -0.5)
+    tourKey([35.8, 11.9, 17.6], pace: 1.8)
+    tourKey([34.2, 11.9, 17.6])
+    tourKey([32.93, 11.9, 17.07])
+    tourKey([32.4, 11.9, 15.8])
+    tourKey([32.93, 11.9, 14.53])
+    tourKey([34.2, 11.9, 14.0])
+    tourKey([37.2, 11.9, 14.1], pace: 3.0)
+    tourKey([42.6, 11.8, 16.4], pace: 3.6)
+    tourKey([44.6, 12.0, 20.2], lift: 0.7)
+    tourKey([46.0, 13.1, 23.0])
+    tourKey([47.3, 13.9, 26.0])
+    tourKey([47.6, 14.6, 29.0])
+    tourKey([48.2, 15.2, 32.2], look: galleryIntroSubjects.portal, lead: 0, ramp: 9)
+    tourKey([47.5, 15.5, 35.6])
+    tourKey([47.8, 15.6, 39.2])
+    tourKey([48.6, 15.8, 43.2])
+    tourKey([49.3, 15.75, 47.4])
+    tourKey([49.6, 15.5, 51.2])
+    tourKey([49.6, 15.35, 54.6])
+  ]
+)
+let galleryIntroStart = { id: "intro-threshold", position [3.6, 0, 36], yawDegrees: 270 }

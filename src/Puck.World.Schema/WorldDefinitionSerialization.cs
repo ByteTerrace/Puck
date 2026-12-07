@@ -122,7 +122,7 @@ namespace Puck.World;
 // than borrowed from Puck.Commands.BindingProfileJsonContext (a source-gen context cannot delegate a type to
 // another context), but the two agree by construction: every bespoke spelling in that graph — CommandValue,
 // ChannelRef, DocumentIdentifier, and each binding enum — is declared on the TYPE, so neither context is free to
-// spell one differently. Puck.World.Schema.Tests pins the agreement on the shipped basis world's own bindings.
+// spell one differently. Puck.World.Schema.Tests pins the agreement on a shipped world's own bindings.
 [JsonSerializable(typeof(WorldBindingOverlay))]
 [JsonSerializable(typeof(BindingProfileDocument))]
 // The creation/placement rows (the world.row.set creations / world.row.set placements payload shapes). The embedded
@@ -224,6 +224,7 @@ namespace Puck.World;
 [JsonSerializable(typeof(WorldQrSettings))]
 [JsonSerializable(typeof(WorldColorSettings))]
 [JsonSerializable(typeof(WorldTestPatternSettings))]
+[JsonSerializable(typeof(WorldMapSettings))]
 // The host-section defaults row (the world.row.set host payload shape + the document `host` section). WorldBackendPreference
 // and the surface format ride explicit name-map converters (below) rather than the camelCase enum policy, which would emit
 // "directX" / "r8G8B8A8Unorm"; PresentMode keeps the generic camelCase converter (immediate/adaptive/…).
@@ -1398,19 +1399,16 @@ public static partial class WorldDefinitionSerialization {
         return bytes.LongLength;
     }
     /// <summary>Writes a definition to <paramref name="path"/>, preserving the derivation of the file it overwrites:
-    /// when that file exists and names a <c>basis</c> and/or <c>imports</c>, the write is the delta whose merge over
-    /// the composed basis-plus-imports stack reproduces <paramref name="definition"/> exactly
-    /// (<see cref="WorldDocumentBasis.Diff"/>, with the preserved <c>basis</c>/<c>imports</c> members first), so a
-    /// derived or composed world's save stays derived. The computed delta is proved by re-merging before anything is
-    /// written; a delta that cannot reproduce the document — or a stack that cannot be peeked or composed —
-    /// degrades to the flat <see cref="Save"/> with <paramref name="note"/> naming why. A target file that does not
-    /// exist, or declares neither, is the ordinary flat save. Either write goes through
+    /// when that file exists and names <c>imports</c>, the write is the delta whose merge over the composed imports
+    /// reproduces <paramref name="definition"/> exactly (<see cref="WorldDocumentBasis.Diff"/>, with the preserved
+    /// <c>imports</c> member first), so a composed world's save stays composed. The computed delta is proved by
+    /// re-merging before anything is written; a delta that cannot reproduce the document — or imports that cannot be
+    /// peeked or composed — degrades to the flat <see cref="Save"/> with <paramref name="note"/> naming why. A target
+    /// file that does not exist, or names no imports, is the ordinary flat save. Either write goes through
     /// <see cref="Puck.Confinement.AtomicFile.WriteAllBytesDurably"/>, so a failed write leaves the previous file complete
     /// and a save that returns is on stable storage.</summary>
     /// <param name="definition">The definition to write.</param>
     /// <param name="path">The destination file path — also the file whose derivation is preserved.</param>
-    /// <param name="basisPath">The absolute basis path the write preserved, or <see langword="null"/> when the
-    /// target declares none or the save degraded to flat.</param>
     /// <param name="imports">The absolute import paths the write preserved, in authored order, or empty when the
     /// target declares none or the save degraded to flat.</param>
     /// <param name="note">The one-line reason a derived target degraded to a flat save, or empty.</param>
@@ -1419,11 +1417,10 @@ public static partial class WorldDefinitionSerialization {
     /// <returns>The number of bytes written.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="path"/> is <see langword="null"/> or empty.</exception>
-    public static long SavePreservingBasis(WorldDefinition definition, string path, out string? basisPath, out IReadOnlyList<string> imports, out string note, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null) {
+    public static long SavePreservingImports(WorldDefinition definition, string path, out IReadOnlyList<string> imports, out string note, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentException.ThrowIfNullOrEmpty(argument: path);
 
-        basisPath = null;
         imports = [];
         note = string.Empty;
 
@@ -1435,7 +1432,6 @@ public static partial class WorldDefinitionSerialization {
         }
 
         if (!WorldDefinitionFileSource.TryPeekComposition(
-            basisPath: out var peekedBasis,
             imports: out var peekedImports,
             path: path,
             reason: out var peekReason
@@ -1448,10 +1444,7 @@ public static partial class WorldDefinitionSerialization {
             );
         }
 
-        if (
-            (peekedBasis is null) &&
-            (peekedImports.Count == 0)
-        ) {
+        if (peekedImports.Count == 0) {
             return Save(
                 definition: definition,
                 path: path
@@ -1490,18 +1483,11 @@ public static partial class WorldDefinitionSerialization {
             written: (WorldDefinitionFileSource.ParseJson(bytes: File.ReadAllBytes(path: path)) as JsonObject)
         );
 
-        // `basis`/`imports` lead the written document so a reader knows it is composed before reading anything
-        // else. Each is written as the document name relative to the target, with forward slashes (WorldDocumentName)
-        // — portable across the checked-in assets and a copied state directory alike.
+        // `imports` leads the written document so a reader knows it is composed before reading anything else. Each
+        // entry is written as the document name relative to the target, with forward slashes (WorldDocumentName) —
+        // portable across the checked-in assets and a copied state directory alike.
         var targetDirectory = (Path.GetDirectoryName(path: Path.GetFullPath(path: path)) ?? ".");
         var output = new JsonObject();
-
-        if (peekedBasis is { } basis) {
-            output[propertyName: WorldDocumentBasis.BasisMemberName] = WorldDocumentName.OfDocumentFile(path: Puck.Abstractions.PuckPaths.Relative(
-                path: basis,
-                relativeTo: targetDirectory
-            ));
-        }
 
         if (peekedImports.Count > 0) {
             var importsArray = new JsonArray();
@@ -1539,7 +1525,7 @@ public static partial class WorldDefinitionSerialization {
             target: targetBytes,
             written: bytes
         )) {
-            note = $"saved flat: the computed delta could not reproduce the document over its basis/imports stack{((proofReason.Length > 0)
+            note = $"saved flat: the computed delta could not reproduce the document over its imports{((proofReason.Length > 0)
                 ? $" ({proofReason})"
                 : "")}.";
 
@@ -1553,13 +1539,12 @@ public static partial class WorldDefinitionSerialization {
             bytes: bytes,
             path: path
         );
-        basisPath = peekedBasis;
         imports = [.. peekedImports.Select(selector: static import => import.Document)];
 
         return bytes.LongLength;
     }
 
-    // The canonical form of a composed basis/imports layer, or null when the layer is not a document the model parses
+    // The canonical form of a composed imports layer, or null when the layer is not a document the model parses
     // on its own. A layer of imports alone carries no schema tag of its own, so the tag is supplied for the parse and
     // left out of the result, where the delta then carries it.
     private static JsonObject? CanonicalTree(JsonObject tree) {
@@ -1574,7 +1559,7 @@ public static partial class WorldDefinitionSerialization {
             definition: out var parsed,
             json: candidate.ToJsonString(),
             reason: out _,
-            sourceName: "the basis/imports stack"
+            sourceName: "the imports layer"
         )) {
             return null;
         }
@@ -1596,6 +1581,7 @@ public static partial class WorldDefinitionSerialization {
         if (!WorldDefinitionFileSource.TryComposeChainWithImports(
             catalog: catalog,
             catalogFingerprint: catalogFingerprint,
+            chain: out _,
             composed: out var composed,
             reason: out reason,
             rootBytes: written,

@@ -57,6 +57,17 @@ public interface IInputBindings {
     bool HoldsSource(int slot, string source) {
         return false;
     }
+    /// <summary>Returns whether <paramref name="slot"/>'s active context binds <paramref name="source"/> to
+    /// <paramref name="command"/> — a physical source for a hold, <c>$toggle:&lt;command&gt;</c> for a toggle, or
+    /// <c>$binding:&lt;command&gt;</c> for a chord or active-page activator. Used by <see cref="InputRouter"/> on a
+    /// context switch to retain still-bound held actions and cancel only those the new context no longer binds. Must
+    /// not create or mutate slot state.</summary>
+    /// <param name="slot">The logical player slot.</param>
+    /// <param name="source">The physical or synthetic ownership source id.</param>
+    /// <param name="command">The bound command name.</param>
+    /// <returns><see langword="true"/> when the active context binds the pair. Default is <see langword="true"/> for
+    /// stateless resolvers with no context groups.</returns>
+    bool Binds(int slot, string source, string command) => true;
     /// <summary>Returns the immutable active binding context's identity without creating or mutating state.
     /// A resolver with pages returns a different identity when its active page changes. The router uses
     /// transitions to discard relative samples captured across a page boundary in the same snapshot.</summary>

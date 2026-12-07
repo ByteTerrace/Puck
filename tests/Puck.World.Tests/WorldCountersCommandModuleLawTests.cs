@@ -241,7 +241,7 @@ public sealed class WorldCountersCommandModuleLawTests {
             ).Output
         );
         Assert.Equal(
-            expected: (("""[world.counters: {"sources":[],"gpu":{"device":{"backend":"vulkan","adapter":"Example GPU","vendor":4318,"device":10118,"driver":"566.36","driver.raw":2374860800,"api":"1.4.303","driver.name":"","driver.id":0,"conformance":"","pipeline-cache.uuid":""},"capabilities":null,"nodes":[]},"kinds":{""" + GpuLegend) + "}}]"),
+            expected: (("""[world.counters: {"sources":[],"gpu":{"device":{"backend":"vulkan","adapter":"Example GPU","vendor":4318,"device":10118,"driver":"566.36","driver.raw":2374860800,"api":"1.4.303","driver.name":"","driver.id":0,"conformance":"","pipeline-cache.uuid":"","runtime":""},"capabilities":null,"nodes":[]},"kinds":{""" + GpuLegend) + "}}]"),
             actual: Run(
                 gpu: registry,
                 line: "world.counters gpu --json"
@@ -278,7 +278,7 @@ public sealed class WorldCountersCommandModuleLawTests {
             ).Output
         );
         Assert.Equal(
-            expected: (("""[world.counters: {"sources":[],"gpu":{"device":{"backend":"directx","adapter":"Example GPU","vendor":4318,"device":10118,"driver":"32.0.15.6636","driver.raw":1,"api":"12_2","driver.name":"","driver.id":0,"conformance":"","pipeline-cache.uuid":""},"capabilities":{"constant-buffer-bytes":65536,"backend":"directx","descriptor-sets":0,"root-signature-words":64,"push-constant-bytes":256,"stage.samplers":2048,"stage.uniform-buffers":1000000,"stage.storage-buffers":1000000,"stage.sampled-images":1000000,"stage.storage-images":1000000,"stage.resources":0,"binding-tier":3,"root-signature":"1.1","shader-model":"6.8","heap.views":1000000,"heap.samplers":2048,"heap.samplers-static":2048,"backing":null,"reserved.tier":0,"reserved.address-bits":0,"sparse.address-space":0,"storage-buffer.offset-alignment":0,"execute-indirect-tier":0,"optional":"none","withheld":"none","raytracing-tier":0},"nodes":[]},"kinds":{""" + GpuLegend) + "}}]"),
+            expected: (("""[world.counters: {"sources":[],"gpu":{"device":{"backend":"directx","adapter":"Example GPU","vendor":4318,"device":10118,"driver":"32.0.15.6636","driver.raw":1,"api":"12_2","driver.name":"","driver.id":0,"conformance":"","pipeline-cache.uuid":"","runtime":""},"capabilities":{"constant-buffer-bytes":65536,"backend":"directx","descriptor-sets":0,"root-signature-words":64,"push-constant-bytes":256,"stage.samplers":2048,"stage.uniform-buffers":1000000,"stage.storage-buffers":1000000,"stage.sampled-images":1000000,"stage.storage-images":1000000,"stage.resources":0,"binding-tier":3,"root-signature":"1.1","shader-model":"6.8","heap.views":1000000,"heap.samplers":2048,"heap.samplers-static":2048,"backing":null,"reserved.tier":0,"reserved.address-bits":0,"sparse.address-space":0,"storage-buffer.offset-alignment":0,"execute-indirect-tier":0,"optional":"none","withheld":"none","raytracing-tier":0},"nodes":[]},"kinds":{""" + GpuLegend) + "}}]"),
             actual: Run(
                 gpu: registry,
                 line: "world.counters gpu --json"

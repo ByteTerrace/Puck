@@ -1382,7 +1382,7 @@ internal sealed class CreationFrameMigration : PuckMigration {
         _ => null,
     };
 
-    private static ExpressionNode Operand(ExpressionNode expression) => ((expression is BinaryExpressionNode or ConditionalExpressionNode or UnaryExpressionNode) && !expression.Parenthesized)
+    private static ExpressionNode Operand(ExpressionNode expression) => ((expression is BinaryExpressionNode or ChainExpressionNode or ConditionalExpressionNode or UnaryExpressionNode or PrefixChainExpressionNode) && !expression.Parenthesized)
         ? (expression with { Parenthesized = true })
         : expression;
 

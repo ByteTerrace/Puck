@@ -167,7 +167,7 @@ public static class WorldGaitDrivers {
                 reads: reads
             );
             var level = (holds
-                ? CurveLevel(curve: compiled.WeightCurve, definition: definition, driver: compiled.WeightBy, phases: phases)
+                ? CurvesLevel(curves: compiled.WeightBy, definition: definition, phases: phases)
                 : 0f
             );
             var weight = EaseWeight(
@@ -186,14 +186,7 @@ public static class WorldGaitDrivers {
 
             continues |= ((weights[index] != previousWeight) || ((driverBlend <= 0f) && (weights[index] != level)));
 
-            var cadence = (driver.Cadence.Value * ((compiled.CadenceCurve is { } cadenceCurve)
-                ? CurveOf(
-                    curve: cadenceCurve,
-                    definition: definition,
-                    phase: PhaseOf(driver: compiled.CadenceBy, phases: phases)
-                )
-                : 1f
-            ));
+            var cadence = (driver.Cadence.Value * CurvesScale(curves: compiled.CadenceBy, definition: definition, phases: phases));
 
             if (CreationDriverDocument.TryDriverSignalName(
                 name: out _,
@@ -214,12 +207,12 @@ public static class WorldGaitDrivers {
                 var guessLevel = 0f;
                 var guessed = ((compiled.Lead is { } lead) && (reads is not null) && reads.TryLead(level: out guessLevel, read: lead, seconds: compiled.LeadSeconds));
                 var stateTarget = (guessed
-                    ? (cadence * guessLevel)
+                    ? (cadence * driver.Reading(signal: guessLevel))
                     : (((reads is not null) && reads.TryNumber(
                         read: signal,
                         value: out var stateValue
                     ))
-                        ? (cadence * stateValue)
+                        ? (cadence * driver.Reading(signal: stateValue))
                         : 0f
                     ));
 
@@ -244,7 +237,7 @@ public static class WorldGaitDrivers {
                     continue;
                 }
 
-                var target = (cadence * (driver.Signal switch {
+                var target = (cadence * driver.Reading(signal: driver.Signal switch {
                     CreationDriverDocument.SignalSpeed => MathF.Min(
                         x: (groundTravel * perSecond),
                         y: MaxRate
@@ -472,6 +465,36 @@ public static class WorldGaitDrivers {
     public static float CurveLevel(CreationRigRead? curve, int driver, ReadOnlySpan<float> phases, WorldDefinition? definition) => ((curve is null)
         ? 1f
         : Math.Clamp(max: 1f, min: 0f, value: CurveOf(curve: curve, definition: definition, phase: PhaseOf(driver: driver, phases: phases))));
+    /// <summary>Returns the factor a driver's <c>cadenceBy</c> curves scale its cadence by: the product of their heights
+    /// at their drivers' phases, unclamped, or one with none.</summary>
+    /// <param name="curves">The curves the cadence reads.</param>
+    /// <param name="phases">The per-driver phases this frame.</param>
+    /// <param name="definition">The live definition whose curve rows are read, or <see langword="null"/>, which reads one.</param>
+    /// <returns>The factor.</returns>
+    public static float CurvesScale(IReadOnlyList<CreationRigCurveRead> curves, ReadOnlySpan<float> phases, WorldDefinition? definition) {
+        var scale = 1f;
+
+        for (var index = 0; (index < curves.Count); index++) {
+            scale *= CurveOf(curve: curves[index].Curve, definition: definition, phase: PhaseOf(driver: curves[index].Driver, phases: phases));
+        }
+
+        return scale;
+    }
+    /// <summary>Returns the level a driver's weight eases toward while its gate holds: the product of its
+    /// <c>weightBy</c> curves' levels (<see cref="CurveLevel"/>), or one with none.</summary>
+    /// <param name="curves">The curves the weight reads.</param>
+    /// <param name="phases">The per-driver phases this frame.</param>
+    /// <param name="definition">The live definition whose curve rows are read, or <see langword="null"/>, which reads one.</param>
+    /// <returns>The level in [0, 1].</returns>
+    public static float CurvesLevel(IReadOnlyList<CreationRigCurveRead> curves, ReadOnlySpan<float> phases, WorldDefinition? definition) {
+        var level = 1f;
+
+        for (var index = 0; (index < curves.Count); index++) {
+            level *= CurveLevel(curve: curves[index].Curve, definition: definition, driver: curves[index].Driver, phases: phases);
+        }
+
+        return level;
+    }
     /// <summary>Returns a weight eased one frame toward its level: an exponential approach over the rise's time constant
     /// while the level is above the weight and the fall's while below, each <see cref="CreationDriverDocument.WeightSeconds"/>
     /// when not authored. A driver's weight and an effector's both ease through it; each snaps its own ends.</summary>

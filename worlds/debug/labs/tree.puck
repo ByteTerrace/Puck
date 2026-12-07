@@ -7,10 +7,10 @@
 // Its document id is `lab-tree`.
 
 schema: "puck.world.definition.v1"
-basis: "../../gallery/set"
 documentId: "lab-tree"
 
 // The Moth walks the tree, noclip ahead of her so its kit selector reads before her suits'.
+import "../../gallery/set" defaults
 import "../../standard/noclip"
 import "../../gallery/player"
 import "../../gallery/day-alone"

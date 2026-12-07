@@ -38,8 +38,8 @@ public enum WorldHudElementKind : byte {
     /// <summary>A scrolling recent series in an authored range, with an optional reference line.</summary>
     Plot,
 
-    /// <summary>A sampled frame: the element rect shows the frame a <see cref="WorldFrameSource"/> produces
-    /// (camera/view/probe/capture) — the picture-in-picture element kind (e.g. a face-cam overlay).</summary>
+    /// <summary>A sampled frame: the element rect shows the frame a <see cref="WorldFrameSource"/> produces (a view, a
+    /// probe, or an image producer such as a camera, a capture or the world map): a face cam, a minimap.</summary>
     Frame,
 }
 /// <summary>A <see cref="WorldHudPanel"/>'s chrome recipe — the authored twin of <c>Puck.Overlays.OverlayPanelStyle</c>
@@ -117,7 +117,8 @@ public sealed record WorldHudFrameCandidate(WorldFrameSource Source, [property: 
 /// <see cref="WorldHudElementKind.Gauge"/> (a gauge's fill is one fraction; it has no composed string to show).
 /// Omitted from the wire when null.</param>
 /// <param name="Source">A <see cref="WorldHudElementKind.Frame"/> element's sampled frame — the same
-/// <see cref="WorldFrameSource"/> vocabulary a screen row or probe socket plugs into (camera/view/probe/capture).
+/// <see cref="WorldFrameSource"/> vocabulary a screen row or probe socket plugs into: a view, a probe, or any image
+/// producer (a camera, a capture, a map, a pattern), each read through the image a screen showing it reads.
 /// Required for <see cref="WorldHudElementKind.Frame"/>; refused on every other kind. Omitted from the wire when
 /// null.</param>
 /// <param name="Fit">A <see cref="WorldHudElementKind.Frame"/> element's aspect-fit policy. Ignored for every other

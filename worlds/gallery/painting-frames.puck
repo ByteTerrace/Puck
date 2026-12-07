@@ -1,5 +1,5 @@
-// The painting wing's frames and the faces they hang on: what the wing's room (painting-room.puck) and the debug
-// world's showcase paintings (../debug/paintings.puck) share. A module library: it hands its importers lets and emits no
+// The painting wing's frames and the faces they hang on, which the wing's room (painting-room.puck) and any world
+// that hangs paintings share. A module library: it hands its importers lets and emits no
 // document.
 //
 // Every wall painting is the standard's portal module (../standard/portal.puck) hung on a wall, as level 3's routed
@@ -50,15 +50,18 @@ let brass = {
 // the painting's foot on the wall it hangs on, in the building's frame, `yaw` turns its front (yaw 0 faces -Z, 180 faces
 // +Z, 90 faces -X, 270 faces +X), `to` is where it leads and `title` and `note` its plaque, the route's own unless the
 // row says otherwise.
-function paintingPortals(paintings) = map(paintings, painting => portalOf(
-  id: $"painting-{painting.name}",
-  x: painting.x,
-  y: wingFloor,
-  z: painting.z,
-  yaw: painting.yaw,
-  site: galleryFrame,
-  parent: "gallery",
-  look: painting.look,
-  to: painting.to,
-  plaque: ({ title: painting.to.title, note: painting.to.note } with painting)
-))
+function paintingPortals(paintings) = map(
+  paintings,
+  painting => portalOf(
+    id: $"painting-{painting.name}",
+    x: painting.x,
+    y: wingFloor,
+    z: painting.z,
+    yaw: painting.yaw,
+    site: galleryFrame,
+    parent: "gallery",
+    look: painting.look,
+    to: painting.to,
+    plaque: ({ title: painting.to.title, note: painting.to.note } with painting)
+  )
+)

@@ -29,7 +29,7 @@ public sealed class CartridgeVocabulary : IDocumentVocabulary {
 
     /// <inheritdoc />
     /// <remarks>Cartridge numeric fields use literal hardware units and admit no unit suffix; suffixed values are PUCK024.</remarks>
-    public UnitDimension ClassifyField(string fieldKey) => UnitDimension.None;
+    public FieldUnit? ClassifyDestination(object? context, string? memberName, DocumentScope scope) => ((memberName is not null) ? FieldUnit.RefuseUnits : null);
     /// <inheritdoc />
     public string? NameCallArgument(string callName, int positionalIndex) {
         ArgumentNullException.ThrowIfNull(callName);

@@ -67,7 +67,10 @@ public sealed partial class WorldCompileSession {
     /// collides with nothing. A composition carries the worlds it declares, each a carrier sharing its file, and its
     /// own stem only when it declares a world of that name.</summary>
     /// <remarks>Nothing is compiled: each source is parsed to read what it declares. A source that does not parse
-    /// cannot say what it emits, so it carries its stem, and the door that compiles it reports why.</remarks>
+    /// cannot say what it emits, so it carries its stem, and the door that compiles it reports why. A recursive walk
+    /// stays inside the checkout it starts in: it does not descend into a directory that is another checkout's root
+    /// (one holding a <c>Puck.slnx</c>, such as a worktree under <c>.claude/worktrees</c>), whose documents belong to
+    /// another build, and it follows no link (a junction or symbolic link), whose target may lie anywhere.</remarks>
     /// <param name="directory">The directory to enumerate.</param>
     /// <param name="option">Whether subdirectories are enumerated.</param>
     /// <param name="carriers">On success, one carrier per document, in ordinal order of its path, then its name.</param>
@@ -83,14 +86,17 @@ public sealed partial class WorldCompileSession {
         var directories = new List<string> { directory };
 
         if (option == SearchOption.AllDirectories) {
-            directories.AddRange(collection: System.IO.Directory.EnumerateDirectories(
-                enumerationOptions: new EnumerationOptions {
-                    AttributesToSkip = 0,
-                    RecurseSubdirectories = true,
-                },
-                path: directory,
-                searchPattern: "*"
-            ));
+            // Hidden directories are walked; links and other checkouts are not.
+            var level = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, RecurseSubdirectories = false };
+            var pending = new Stack<string>(collection: [directory]);
+
+            while (pending.TryPop(result: out var parent)) {
+                foreach (var child in System.IO.Directory.EnumerateDirectories(enumerationOptions: level, path: parent, searchPattern: "*")) {
+                    if (File.Exists(path: Path.Combine(path1: child, path2: "Puck.slnx"))) { continue; }
+                    directories.Add(item: child);
+                    pending.Push(item: child);
+                }
+            }
         }
 
         foreach (var listed in directories) {
@@ -146,24 +152,9 @@ public sealed partial class WorldCompileSession {
         passed = null;
 
         var index = WorldSourceIndex.Index(directory: directory);
-        var claims = index.Carrying(name: leaf);
+        if (!index.TrySelectDocument(name: leaf, carrier: out carrier, reason: out reason)) { return false; }
 
-        if (!WorldDocumentName.TryCarriers(
-            carriers: out var carriers,
-            claims: claims,
-            reason: out reason
-        )) {
-            // The refusal names the colliding files, so it is worded over their names alone: the directory they are in is the host's.
-            _ = WorldDocumentName.TryCarriers(
-                carriers: out _,
-                claims: claims.Select(selector: static claim => (claim with { Path = WorldDocumentLabel.Of(path: claim.Path) })),
-                reason: out reason
-            );
-
-            return false;
-        }
-
-        if (carriers.Count == 0) {
+        if (carrier is not { } found) {
             if (index.PassedSource(name: leaf) is { } file) {
                 passed = ((file.Names.Count == 0)
                     ? $"its source {WorldDocumentLabel.Of(path: file.Path)} is a module library, which emits no document"
@@ -174,13 +165,11 @@ public sealed partial class WorldCompileSession {
             return true;
         }
 
-        carrier = carriers[0];
-
-        if (carriers[0].IsSource) {
+        if (found.IsSource) {
             _ = TryCompileSource(
                 compiled: out compiled,
                 failure: out failure,
-                path: carriers[0].Path
+                path: found.Path
             );
         }
 
@@ -285,6 +274,32 @@ public sealed partial class WorldCompileSession {
         WorldDocumentOrigins? origins = null,
         WorldCompiledSource? sourceCompilation = null,
         bool retainRoot = true
+    ) => TryComposeWithChain(catalog: catalog, catalogFingerprint: catalogFingerprint, chain: out _, composed: out composed, origins: origins, reason: out reason, retainRoot: retainRoot,
+        rootBytes: rootBytes, rootResolvedPath: rootResolvedPath, sourceCompilation: sourceCompilation);
+    /// <summary>Composes as <see cref="TryCompose"/> does, and hands back every document the composition read.</summary>
+    /// <param name="rootResolvedPath">The root's resolved path.</param>
+    /// <param name="rootBytes">The root document's bytes.</param>
+    /// <param name="composed">The composed tree.</param>
+    /// <param name="chain">Every document the composition read, the root first, or <see langword="null"/> when nothing
+    /// composed.</param>
+    /// <param name="reason">The refusal, or empty on success.</param>
+    /// <param name="catalogFingerprint">The stable metadata fingerprint for the selected host catalog.</param>
+    /// <param name="catalog">The selected host machine catalog, or <see langword="null"/>.</param>
+    /// <param name="origins">Collects authored origins, or <see langword="null"/>.</param>
+    /// <param name="sourceCompilation">The compile of the root's own source, or <see langword="null"/>.</param>
+    /// <param name="retainRoot">Whether to retain the root image after composition.</param>
+    /// <returns><see langword="true"/> when the graph composed.</returns>
+    public bool TryComposeWithChain(
+        string rootResolvedPath,
+        byte[] rootBytes,
+        out JsonObject? composed,
+        out IReadOnlyList<WorldComposedLink>? chain,
+        out string reason,
+        string catalogFingerprint = "",
+        IMachineValidationCatalog? catalog = null,
+        WorldDocumentOrigins? origins = null,
+        WorldCompiledSource? sourceCompilation = null,
+        bool retainRoot = true
     ) {
         // Every import is resolved, compiled and its held image proved through the same directories' files: one pass
         // reads each once.
@@ -293,6 +308,7 @@ public sealed partial class WorldCompileSession {
         return WorldDefinitionFileSource.TryComposeChainWithImports(
             origins: origins,
             retainRoot: retainRoot,
+            chain: out chain,
             composed: out composed,
             reason: out reason,
             rootBytes: rootBytes,
@@ -301,6 +317,49 @@ public sealed partial class WorldCompileSession {
             catalogFingerprint: catalogFingerprint,
             catalog: catalog
         );
+    }
+    /// <summary>Returns the documents a composition read, each as the composition read it: the bytes its link kept,
+    /// else a source's held compile of the one document it emits, else a document file's bytes, each read again only
+    /// while its digest is the one the link recorded. Every document must be had, or none is answered.</summary>
+    /// <param name="chain">The chain a composition handed back.</param>
+    /// <returns>The documents, or <see langword="null"/> when one cannot be had as it was read (it changed since, a
+    /// source no longer compiles, or a source that declares several worlds kept no bytes).</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="chain"/> is <see langword="null"/>.</exception>
+    public WorldComposedReads? ComposedReads(IReadOnlyList<WorldComposedLink> chain) {
+        ArgumentNullException.ThrowIfNull(argument: chain);
+
+        var documents = new (string Path, byte[] Json)[chain.Count];
+
+        try {
+            for (var index = 0; (index < chain.Count); index++) {
+                var link = chain[index];
+
+                if (link.Bytes is { } kept) {
+                    documents[index] = (link.Path, kept);
+
+                    continue;
+                }
+
+                byte[] bytes;
+
+                if (WorldDocumentName.IsSourceFile(path: link.Path)) {
+                    if (!TryCompile(compiled: out var compiled, failure: out _, path: link.Path) || (compiled!.Worlds.Count > 0) || (compiled.Document is not { } document)) {
+                        return null;
+                    }
+                    bytes = document;
+                } else {
+                    bytes = CompileInputs.ReadAllBytes(path: link.Path);
+                }
+                if (!new WorldComposedLink(bytes: bytes, path: link.Path).Digest.AsSpan().SequenceEqual(other: link.Digest)) {
+                    return null;
+                }
+                documents[index] = (link.Path, bytes);
+            }
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
+            return null;
+        }
+
+        return new WorldComposedReads(documents: documents);
     }
     /// <inheritdoc />
     public bool TryRead(string name, string referrerName, out string resolvedName, out byte[]? content, out string reason) {
@@ -420,7 +479,7 @@ public sealed partial class WorldCompileSession {
                     (ParseObject(bytes: content!) is not { } found)) {
                     continue;
                 }
-                var composed = (((found["basis"] is not null) || (found["imports"] is not null)) &&
+                var composed = ((found["imports"] is not null) &&
                     TryCompose(composed: out var layered, reason: out _, rootBytes: content!, rootResolvedPath: resolved) && (layered is not null))
                     ? layered
                     : found;

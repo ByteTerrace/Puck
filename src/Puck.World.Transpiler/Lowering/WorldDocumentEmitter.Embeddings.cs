@@ -6,27 +6,12 @@ using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Lowering;
-using Puck.World.Transpiler.Embeddings;
 
 namespace Puck.World.Transpiler.Lowering;
 
 public static partial class WorldDocumentEmitter {
-    internal static string? FindDefaultSpace(JsonObject parent) {
-        if ((parent["state"]?["spaces"] is JsonArray spacesArr) && (spacesArr.Count == 1)) {
-            return spacesArr[0]?["name"]?.ToString();
-        }
-        return null;
-    }
-    internal static string? FindRowSpace(JsonObject? rootObj, string rowName) {
-        if ((rootObj is not null) && (rootObj["state"]?["world"] is JsonArray worldArr)) {
-            foreach (var row in worldArr) {
-                if ((row is JsonObject obj) && string.Equals(a: obj["name"]?.ToString(), b: rowName, comparisonType: StringComparison.Ordinal)) {
-                    return obj["space"]?.ToString();
-                }
-            }
-        }
-        return null;
-    }
+    internal static string? FindRowSpace(DocumentScope scope, string rowName) =>
+        WorldDocumentView.Row(array: "world", field: "space", name: rowName, scope: scope, section: "state")?.ToString();
 
     private static int ReadDimensions(JsonNode? node) {
         if (node is JsonValue v) {
@@ -54,27 +39,16 @@ public static partial class WorldDocumentEmitter {
         );
     }
 
-    internal static EmbeddingIdentity? FindSpaceIdentity(JsonObject? parent, string? spaceName) =>
-        ((FindSpace(parent: parent, spaceName: spaceName) is { } space) ? ReadSpaceIdentity(space: space) : null);
+    private static JsonObject? ResolveSpace(DocumentScope scope, ref string? name) {
+        var declaration = FindSpace(scope: scope, spaceName: name);
+
+        if (string.IsNullOrEmpty(value: name)) { name = declaration?["name"]?.ToString(); }
+        return declaration;
+    }
 
     // The lowered declaration of the named space, or of the only one declared when no name is given.
-    internal static JsonObject? FindSpace(JsonObject? parent, string? spaceName) {
-        if ((parent is null) || (parent["state"]?["spaces"] is not JsonArray spacesArr)) {
-            return null;
-        }
-
-        if (string.IsNullOrEmpty(value: spaceName)) {
-            return (((spacesArr.Count == 1) && (spacesArr[0] is JsonObject defaultObj)) ? defaultObj : null);
-        }
-
-        foreach (var node in spacesArr) {
-            if ((node is JsonObject obj) && string.Equals(a: obj["name"]?.ToString(), b: spaceName, comparisonType: StringComparison.Ordinal)) {
-                return obj;
-            }
-        }
-
-        return null;
-    }
+    internal static JsonObject? FindSpace(DocumentScope scope, string? spaceName) =>
+        WorldDocumentView.Row(array: "spaces", name: (string.IsNullOrEmpty(value: spaceName) ? null : spaceName), scope: scope, section: "state") as JsonObject;
 
     /// <summary>Reads the metric a lowered document's <c>state.spaces</c> entry declares and, for a euclidean space, its
     /// scale.</summary>
@@ -97,9 +71,8 @@ public static partial class WorldDocumentEmitter {
     // as many components as the space it lands in has dimensions. A literal with no space to hold it against — none
     // named and more than one declared — is held to its encoding alone.
     internal static bool TryAdmitVectorLiteral(string text, string? space, DocumentScope scope, SourceSpan span) {
-        var root = ((scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rootNode) && (rootNode is JsonObject rootObj)) ? rootObj : null);
         string? error;
-        var declaration = FindSpace(parent: root, spaceName: space);
+        var declaration = FindSpace(spaceName: space, scope: scope);
         var metric = ((declaration is null) ? VectorMetric.Euclidean : ReadSpaceMetric(space: declaration).Metric);
         var admitted = (((declaration is not null) && (ReadSpaceIdentity(space: declaration) is { Dimensions: > 0 } info))
             ? StateVector.TryParseBase64Url(dimensions: info.Dimensions, error: out error, metric: metric, text: text, vector: out _)
@@ -118,15 +91,9 @@ public static partial class WorldDocumentEmitter {
         base64 = "";
         var resolvedSpace = space;
 
-        if (string.IsNullOrEmpty(value: resolvedSpace)) {
-            if (scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var pObj) && (pObj is JsonObject parent)) {
-                resolvedSpace = FindDefaultSpace(parent: parent);
-            }
-        }
-
+        var declaration = ResolveSpace(scope: scope, name: ref resolvedSpace);
         if (!string.IsNullOrEmpty(value: resolvedSpace) &&
-            scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rootNode) &&
-            (FindSpace(parent: (rootNode as JsonObject), spaceName: resolvedSpace) is { } declaration) &&
+            (declaration is not null) &&
             (ReadSpaceMetric(space: declaration).Metric == VectorMetric.Euclidean)) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.VectorOperandMismatch,
@@ -140,7 +107,7 @@ public static partial class WorldDocumentEmitter {
             RecordDiscoveredEmbeddingText(scope: scope, spaceName: resolvedSpace, text: text);
         }
 
-        if (!scope.Annotations.TryGetValue(key: "EmbeddingLock", value: out var lockObj) || (lockObj is not EmbeddingLock lockFile)) {
+        if (EmbeddingLockAnnotation.Read(scope: scope) is not { } lockFile) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.EmbeddingLockMissing,
                 message: DiagnosticText.Compose(fix: "Run 'puck embed lock <path>' on the source to resolve its embed(...) texts into the committed lock file", problem: $"The embedding lock has no entry for \"{text}\""),
@@ -172,20 +139,14 @@ public static partial class WorldDocumentEmitter {
             return false;
         }
 
-        // Check if space is stale against document declaration
-        if (scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rootObj) && (rootObj is JsonObject rootParent) &&
-            (rootParent["state"]?["spaces"] is JsonArray spacesArr)) {
-            foreach (var spNode in spacesArr) {
-                if ((spNode is JsonObject spObj) && string.Equals(a: spObj["name"]?.ToString(), b: resolvedSpace, comparisonType: StringComparison.Ordinal)) {
-                    if (lockFile.IsSpaceStale(identity: ReadSpaceIdentity(space: spObj), spaceName: resolvedSpace)) {
-                        scope.Diagnostics.ReportError(
-                            code: PuckDiagnosticCodes.EmbeddingLockStale,
-                            message: DiagnosticText.Compose(fix: "Run 'puck embed lock <path>' again to refresh the lock file", problem: $"The embedding lock was made for a different definition of the space '{resolvedSpace}' (its model, revision or dimensions changed)"),
-                            span: span
-                        );
-                        return false;
-                    }
-                }
+        foreach (var spaceRow in WorldDocumentView.RowsNamed(array: "spaces", name: resolvedSpace, scope: scope, section: "state")) {
+            if (lockFile.IsSpaceStale(identity: ReadSpaceIdentity(space: spaceRow), spaceName: resolvedSpace)) {
+                scope.Diagnostics.ReportError(
+                    code: PuckDiagnosticCodes.EmbeddingLockStale,
+                    message: DiagnosticText.Compose(fix: "Run 'puck embed lock <path>' again to refresh the lock file", problem: $"The embedding lock was made for a different definition of the space '{resolvedSpace}' (its model, revision or dimensions changed)"),
+                    span: span
+                );
+                return false;
             }
         }
 
@@ -214,10 +175,20 @@ public static partial class WorldDocumentEmitter {
 
         var seenSpaceNames = new HashSet<string>(comparer: StringComparer.Ordinal);
 
-        foreach (var stmt in block.Statements) {
+        foreach (var existing in spacesArr) {
+            if ((existing is JsonObject existingObj) && (existingObj["name"]?.ToString() is { Length: > 0 } existingName)) {
+                _ = seenSpaceNames.Add(item: existingName);
+            }
+        }
+
+        foreach (var (stmt, stmtScope) in DocumentLowering.ExpandBody(
+            statements: block.Statements,
+            scope: scope,
+            inRuleBody: false
+        )) {
             if ((stmt is BlockNode spaceBlock) && string.Equals(a: spaceBlock.Identifier, b: "space", comparisonType: StringComparison.OrdinalIgnoreCase)) {
                 if (spacesArr.Count >= 16) {
-                    scope.Diagnostics.ReportError(
+                    stmtScope.Diagnostics.ReportError(
                         code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
                         message: DiagnosticText.Compose(fix: "Merge spaces that share a model and revision, or declare the spaces in separate documents", problem: "The document declares more than 16 embedding spaces, the most one document may hold"),
                         span: spaceBlock.Span
@@ -225,10 +196,10 @@ public static partial class WorldDocumentEmitter {
                     continue;
                 }
 
-                var resolvedName = DocumentLowering.ResolveBlockName(block: spaceBlock, scope: scope);
+                var resolvedName = DocumentLowering.ResolveBlockName(block: spaceBlock, scope: stmtScope);
 
                 if (string.IsNullOrEmpty(value: resolvedName) || !CellName.TryParse(candidate: resolvedName, name: out _, reason: out _)) {
-                    scope.Diagnostics.ReportError(
+                    stmtScope.Diagnostics.ReportError(
                         code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
                         message: $"Embedding space name '{resolvedName}' is invalid — expected a valid cell name.",
                         span: spaceBlock.Span
@@ -237,7 +208,7 @@ public static partial class WorldDocumentEmitter {
                 }
 
                 if (!seenSpaceNames.Add(item: resolvedName!)) {
-                    scope.Diagnostics.ReportError(
+                    stmtScope.Diagnostics.ReportError(
                         code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
                         message: $"Embedding space '{resolvedName}' is declared more than once.",
                         span: spaceBlock.Span
@@ -247,97 +218,98 @@ public static partial class WorldDocumentEmitter {
 
                 var spaceIdx = spacesArr.Count;
                 var spacePointer = DocumentJsonPointer.Child(index: spaceIdx, pointer: spacesPointer);
-                var oldPointer = scope.CurrentPointer;
+                var oldPointer = stmtScope.CurrentPointer;
 
-                scope.SourceMap?.Register(
+                stmtScope.SourceMap?.Register(
                     jsonPointer: spacePointer,
                     span: spaceBlock.Span
                 );
-                scope.CurrentPointer = spacePointer;
+                stmtScope.CurrentPointer = spacePointer;
 
-                var spaceObj = LowerBlockToObject(block: spaceBlock, scope: scope);
+                var spaceObj = DocumentLowering.At(
+                    context: WorldDocumentVocabulary.Relaxed(modelType: typeof(StateSpace)),
+                    lower: () => LowerBlockToObject(block: spaceBlock, scope: stmtScope),
+                    scope: stmtScope
+                );
 
-                scope.CurrentPointer = oldPointer;
+                stmtScope.CurrentPointer = oldPointer;
 
                 spaceObj["name"] = resolvedName;
 
-                // A field written with an invalid value is refused for its value, never again as missing.
+                // Validate lowered JSON fields so `let` bindings, arithmetic, `if` and templates work identically to literals.
                 var model = false;
                 var revision = false;
                 var dimensions = false;
                 var scale = false;
                 var euclidean = false;
 
-                foreach (var s in spaceBlock.Statements) {
-                    if (s is PropertyNode prop) {
-                        switch (prop.Name) {
-                            case "metric":
-                                var metricName = prop.Value switch {
-                                    IdentifierExpressionNode metricIdent => metricIdent.Name,
-                                    LiteralExpressionNode { Value: string metricText } => metricText,
-                                    _ => null,
-                                };
+                foreach (var (fieldName, fieldValue) in spaceObj) {
+                    var fieldSpan = (stmtScope.SourceMap?.OriginOf(jsonPointer: DocumentJsonPointer.Child(name: fieldName, pointer: spacePointer))?.Span ?? spaceBlock.Span);
+
+                    switch (fieldName) {
+                        case "metric": {
+                                var metricName = ((fieldValue is JsonValue mv) && mv.TryGetValue<string>(value: out var mText) ? mText : null);
 
                                 if (string.Equals(a: metricName, b: "euclidean", comparisonType: StringComparison.OrdinalIgnoreCase)) {
                                     euclidean = true;
                                 } else if (!string.Equals(a: metricName, b: "cosine", comparisonType: StringComparison.OrdinalIgnoreCase)) {
-                                    scope.Diagnostics.ReportError(
+                                    stmtScope.Diagnostics.ReportError(
                                         code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
                                         message: "Vector space 'metric' must be 'cosine' or 'euclidean'.",
-                                        span: prop.Span
+                                        span: fieldSpan
                                     );
                                 }
                                 break;
-                            case "scale":
-                                scale = true;
-                                if (!((prop.Value is LiteralExpressionNode { Unit: null, Value: long or double or decimal } scaleLit) && (Convert.ToDecimal(value: scaleLit.Value, provider: CultureInfo.InvariantCulture) > 0m))) {
-                                    scope.Diagnostics.ReportError(
-                                        code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
-                                        message: "Vector space 'scale' must be a positive number: the size of one component step in the author's units.",
-                                        span: prop.Span
-                                    );
-                                }
-                                break;
-                            case "model":
-                                model = true;
-                                if (!((prop.Value is LiteralExpressionNode { Value: string mStr }) && (mStr.Length is > 0 and <= 128))) {
-                                    scope.Diagnostics.ReportError(
-                                        code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
-                                        message: "Embedding space 'model' must be a non-empty string of at most 128 characters.",
-                                        span: prop.Span
-                                    );
-                                }
-                                break;
-                            case "revision":
-                                revision = true;
-                                if (!((prop.Value is LiteralExpressionNode { Value: string rStr }) && (rStr.Length is > 0 and <= 128))) {
-                                    scope.Diagnostics.ReportError(
-                                        code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
-                                        message: "Embedding space 'revision' must be a non-empty string of at most 128 characters.",
-                                        span: prop.Span
-                                    );
-                                }
-                                break;
-                            case "dimensions":
-                                dimensions = true;
-                                if (!((prop.Value is LiteralExpressionNode { Value: long dVal }) && (dVal is >= 8 and <= 1024))) {
-                                    scope.Diagnostics.ReportError(
-                                        code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
-                                        message: "Embedding space 'dimensions' must be an integer in [8, 1024].",
-                                        span: prop.Span
-                                    );
-                                }
-                                break;
-                            case "name":
-                                break;
-                            default:
-                                scope.Diagnostics.ReportError(
+                            }
+                        case "scale":
+                            scale = true;
+                            if (!DocumentLowering.TryReadNumber(node: fieldValue, number: out var scaleNum) || (scaleNum <= 0d)) {
+                                stmtScope.Diagnostics.ReportError(
                                     code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
-                                    message: $"Embedding space declares unrecognized field '{prop.Name}'.",
-                                    span: prop.Span
+                                    message: "Vector space 'scale' must be a positive number: the size of one component step in the author's units.",
+                                    span: fieldSpan
                                 );
-                                break;
-                        }
+                            }
+                            break;
+                        case "model":
+                            model = true;
+                            if (!((fieldValue is JsonValue modVal) && modVal.TryGetValue<string>(value: out var mStr) && (mStr.Length is > 0 and <= 128))) {
+                                stmtScope.Diagnostics.ReportError(
+                                    code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
+                                    message: "Embedding space 'model' must be a non-empty string of at most 128 characters.",
+                                    span: fieldSpan
+                                );
+                            }
+                            break;
+                        case "revision":
+                            revision = true;
+                            if (!((fieldValue is JsonValue revVal) && revVal.TryGetValue<string>(value: out var rStr) && (rStr.Length is > 0 and <= 128))) {
+                                stmtScope.Diagnostics.ReportError(
+                                    code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
+                                    message: "Embedding space 'revision' must be a non-empty string of at most 128 characters.",
+                                    span: fieldSpan
+                                );
+                            }
+                            break;
+                        case "dimensions":
+                            dimensions = true;
+                            if (!DocumentNumbers.TryInteger(node: fieldValue, number: out var dVal) || (dVal is < 8 or > 1024)) {
+                                stmtScope.Diagnostics.ReportError(
+                                    code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
+                                    message: "Embedding space 'dimensions' must be an integer in [8, 1024].",
+                                    span: fieldSpan
+                                );
+                            }
+                            break;
+                        case "name":
+                            break;
+                        default:
+                            stmtScope.Diagnostics.ReportError(
+                                code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
+                                message: $"Embedding space declares unrecognized field '{fieldName}'.",
+                                span: fieldSpan
+                            );
+                            break;
                     }
                 }
 
@@ -345,42 +317,42 @@ public static partial class WorldDocumentEmitter {
                 // cosine space is an embedding space, identified by its model and revision.
                 if (euclidean) {
                     if (model || revision) {
-                        scope.Diagnostics.ReportError(
+                        stmtScope.Diagnostics.ReportError(
                             code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
                             message: $"Euclidean space '{resolvedName}' holds positions, not embeddings: it takes no 'model' or 'revision'.",
                             span: spaceBlock.Span
                         );
                     }
                     if (!scale) {
-                        scope.Diagnostics.ReportError(
+                        stmtScope.Diagnostics.ReportError(
                             code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
                             message: $"Euclidean space '{resolvedName}' requires a 'scale': the size of one component step in the author's units.",
                             span: spaceBlock.Span
                         );
                     }
                 } else if (scale) {
-                    scope.Diagnostics.ReportError(
+                    stmtScope.Diagnostics.ReportError(
                         code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
                         message: $"Embedding space '{resolvedName}' takes a 'scale' only with 'metric: euclidean'.",
                         span: spaceBlock.Span
                     );
                 }
                 if (!model && !euclidean) {
-                    scope.Diagnostics.ReportError(
+                    stmtScope.Diagnostics.ReportError(
                         code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
                         message: $"Embedding space '{resolvedName}' requires a 'model' field.",
                         span: spaceBlock.Span
                     );
                 }
                 if (!revision && !euclidean) {
-                    scope.Diagnostics.ReportError(
+                    stmtScope.Diagnostics.ReportError(
                         code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
                         message: $"Embedding space '{resolvedName}' requires a 'revision' field.",
                         span: spaceBlock.Span
                     );
                 }
                 if (!dimensions) {
-                    scope.Diagnostics.ReportError(
+                    stmtScope.Diagnostics.ReportError(
                         code: PuckDiagnosticCodes.EmbeddingSpaceInvalid,
                         message: $"Embedding space '{resolvedName}' requires a 'dimensions' field in [8, 1024].",
                         span: spaceBlock.Span
@@ -388,6 +360,13 @@ public static partial class WorldDocumentEmitter {
                 }
 
                 spacesArr.AppendNode(item: spaceObj);
+            } else {
+                ReportUnrecognizedSectionStatement(
+                    admitted: "'space' blocks",
+                    scope: stmtScope,
+                    section: "spaces",
+                    stmt: stmt
+                );
             }
         }
     }
@@ -395,9 +374,7 @@ public static partial class WorldDocumentEmitter {
     // spelling, the base64url of its components quantized by the space's scale (StateSpace.TryQuantize's rule: each value
     // divided by the scale, rounded half to even, exactly).
     private static JsonNode? LowerEuclideanPoint(ArrayExpressionNode point, string context, string spaceName, DocumentScope scope) {
-        var root = ((scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rootNode) && (rootNode is JsonObject rootObj)) ? rootObj : null);
-
-        if ((FindSpace(parent: root, spaceName: spaceName) is not { } declaration) ||
+        if ((FindSpace(spaceName: spaceName, scope: scope) is not { } declaration) ||
             (ReadSpaceMetric(space: declaration) is not { Metric: VectorMetric.Euclidean, ScaleRaw: > 0L } metric)) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.VectorOperandMismatch,
@@ -421,10 +398,10 @@ public static partial class WorldDocumentEmitter {
         var raw = new long[dimensions];
 
         for (var index = 0; (index < dimensions); index++) {
-            if (!TryReadAuthoredNumber(expr: point.Elements[index], rawBits: out raw[index])) {
+            if (!TryReadAuthoredNumber(expr: point.Elements[index], rawBits: out raw[index], scope: scope)) {
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.VectorLiteralInvalid,
-                    message: $"A position in {context} takes numeric literals; value {index} is not one.",
+                    message: $"A position in {context} takes numbers; value {index} is not one.",
                     span: point.Elements[index].Span
                 );
                 return null;
@@ -444,18 +421,31 @@ public static partial class WorldDocumentEmitter {
 
         return JsonValue.Create(value: StateVector.CreateUnchecked(components: components).ToBase64Url());
     }
-    // A numeric literal, optionally negated, as raw Q48.16 bits read from the author's own digits.
-    private static bool TryReadAuthoredNumber(ExpressionNode expr, out long rawBits) {
-        var negate = false;
+    // Resolves a name-taking argument (a bare name, a quoted string, an interpolated string, a `let` binding, or a
+    // template parameter) to the text it denotes.
+    internal static string? ResolveNameArgument(ExpressionNode expr, DocumentScope scope) =>
+        ((DocumentLowering.LowerValue(expr: expr, scope: scope) is JsonValue value) && value.TryGetValue<string>(value: out var text) && (text.Length > 0))
+            ? text
+            : null;
+    // Evaluates a compile-time numeric expression to raw Q48.16 bits.
+    private static bool TryReadAuthoredNumber(ExpressionNode expr, DocumentScope scope, out long rawBits) {
+        var lowered = DocumentLowering.LowerValue(expr: expr, scope: scope);
 
-        if (expr is UnaryExpressionNode { Operator: "-", Operand: var operand }) {
-            negate = true;
-            expr = operand;
-        }
-        if ((expr is LiteralExpressionNode { Unit: null, Value: long or double or decimal } literal) &&
-            FixedQ4816.TryParse(s: (literal.RawText ?? Convert.ToString(value: literal.Value, provider: CultureInfo.InvariantCulture)), provider: CultureInfo.InvariantCulture, result: out var value)) {
-            rawBits = (negate ? -value.Value : value.Value);
-            return true;
+        if (lowered is JsonValue value) {
+            if (value.TryGetValue<long>(value: out var integer) &&
+                FixedQ4816.TryParse(s: integer.ToString(provider: CultureInfo.InvariantCulture), provider: CultureInfo.InvariantCulture, result: out var fixedInt)) {
+                rawBits = fixedInt.Value;
+                return true;
+            }
+            if (value.TryGetValue<decimal>(value: out var exact) &&
+                FixedQ4816.TryParse(s: exact.ToString(provider: CultureInfo.InvariantCulture), provider: CultureInfo.InvariantCulture, result: out var fixedExact)) {
+                rawBits = fixedExact.Value;
+                return true;
+            }
+            if (value.TryGetValue<double>(value: out var number) && double.IsFinite(d: number)) {
+                rawBits = FixedQ4816.FromDouble(value: number).Value;
+                return true;
+            }
         }
 
         rawBits = 0L;
@@ -495,10 +485,8 @@ public static partial class WorldDocumentEmitter {
                     var spaceArg = (call.Arguments.FirstOrDefault(predicate: a => string.Equals(a: a.Name, b: "space", comparisonType: StringComparison.OrdinalIgnoreCase))
                                    ?? call.Arguments[1]);
 
-                    if (spaceArg.Value is LiteralExpressionNode { Value: string spVal }) {
-                        embedSpace = spVal;
-                    } else if (spaceArg.Value is IdentifierExpressionNode ident) {
-                        embedSpace = ident.Name;
+                    if (ResolveNameArgument(expr: spaceArg.Value, scope: scope) is { } resolvedSpace) {
+                        embedSpace = resolvedSpace;
                     }
                 }
 
@@ -573,7 +561,6 @@ public static partial class WorldDocumentEmitter {
         IReadOnlyList<(StateCellEntryNode Cell, DocumentScope Scope)> textCells,
         StateModifierNode embedsMod,
         JsonObject textRowObj,
-        JsonObject rootObj,
         DocumentScope scope,
         ref long totalVectorBytes
     ) {
@@ -586,13 +573,7 @@ public static partial class WorldDocumentEmitter {
             return null;
         }
 
-        string? companionName = null;
-
-        if (embedsMod.Arguments[0].Value is IdentifierExpressionNode ident) {
-            companionName = ident.Name;
-        } else if (embedsMod.Arguments[0].Value is LiteralExpressionNode { Value: string strName }) {
-            companionName = strName;
-        }
+        var companionName = ResolveNameArgument(expr: embedsMod.Arguments[0].Value, scope: scope);
 
         if (string.IsNullOrEmpty(value: companionName) || !CellName.TryParse(candidate: companionName, name: out _, reason: out _)) {
             scope.Diagnostics.ReportError(
@@ -609,17 +590,10 @@ public static partial class WorldDocumentEmitter {
             var spaceArg = (embedsMod.Arguments.FirstOrDefault(predicate: a => string.Equals(a: a.Name, b: "space", comparisonType: StringComparison.OrdinalIgnoreCase))
                            ?? embedsMod.Arguments[1]);
 
-            if (spaceArg.Value is IdentifierExpressionNode spIdent) {
-                spaceName = spIdent.Name;
-            } else if (spaceArg.Value is LiteralExpressionNode { Value: string spStr }) {
-                spaceName = spStr;
-            }
+            spaceName = ResolveNameArgument(expr: spaceArg.Value, scope: scope);
         }
 
-        if (string.IsNullOrEmpty(value: spaceName)) {
-            spaceName = FindDefaultSpace(parent: rootObj);
-        }
-
+        var declaration = ResolveSpace(scope: scope, name: ref spaceName);
         if (string.IsNullOrEmpty(value: spaceName)) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.EmbeddingSpaceUnknown,
@@ -629,9 +603,7 @@ public static partial class WorldDocumentEmitter {
             return null;
         }
 
-        var spaceInfo = FindSpaceIdentity(parent: rootObj, spaceName: spaceName);
-
-        if (!spaceInfo.HasValue) {
+        if (declaration is null) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.EmbeddingSpaceUnknown,
                 message: $"Embedding space '{spaceName}' declared on companion row '{companionName}' was not found in 'spaces'.",
@@ -639,6 +611,7 @@ public static partial class WorldDocumentEmitter {
             );
             return null;
         }
+        var spaceInfo = ReadSpaceIdentity(space: declaration);
 
         var companionObj = new JsonObject {
             ["name"] = companionName,
@@ -677,7 +650,7 @@ public static partial class WorldDocumentEmitter {
 
         int? capInt = (((textRowObj["capacity"] is JsonValue cv) && cv.TryGetValue<int>(value: out var ci)) ? ci : null);
 
-        ValidateVectorCeilings(companionName!, capInt, cellsArr.Count, spaceInfo.Value.Dimensions, scope, embedsMod.Span, ref totalVectorBytes);
+        ValidateVectorCeilings(companionName!, capInt, cellsArr.Count, spaceInfo.Dimensions, scope, embedsMod.Span, ref totalVectorBytes);
 
         return companionObj;
     }
@@ -758,11 +731,8 @@ public static partial class WorldDocumentEmitter {
                         if (string.Equals(a: prop.Name, b: "from", comparisonType: StringComparison.OrdinalIgnoreCase)) {
                             fromStr = FormatTransformOperand(expr: prop.Value, scope: scope);
                         } else if (string.Equals(a: prop.Name, b: "weight", comparisonType: StringComparison.OrdinalIgnoreCase)) {
-                            if (prop.Value is LiteralExpressionNode { Value: long wVal }) {
+                            if (DocumentNumbers.TryInteger(node: DocumentLowering.LowerValue(expr: prop.Value, scope: scope), number: out var wVal)) {
                                 weight = ((int)wVal);
-                                hasWeight = true;
-                            } else if (prop.Value is UnaryExpressionNode { Operator: "-", Operand: LiteralExpressionNode { Value: long posW } }) {
-                                weight = -((int)posW);
                                 hasWeight = true;
                             }
                         }
@@ -809,13 +779,8 @@ public static partial class WorldDocumentEmitter {
             } else if (string.Equals(a: arg.Name, b: "from", comparisonType: StringComparison.OrdinalIgnoreCase)) {
                 if (arg.Value is ArrayExpressionNode values) {
                     foreach (var value in values.Elements) {
-                        from.Add(item: WorldExpressionJson.Node(
-                            diagnostics: scope.Diagnostics,
-                            text: DocumentExpression(text: BindOperand(
-                                operand: Puck.Transpiler.Parsing.PuckParser.CreateOperand(expression: value, form: DocumentValueForm.Expression),
-                                scope: scope
-                            ))
-                        ));
+                        from.Add(ExpressionProgramJsonConverter.ToNode(BindOperand(
+                            Puck.Transpiler.Parsing.PuckParser.CreateOperand(value, DocumentValueForm.Expression), scope)));
                     }
                 } else {
                     scope.Diagnostics.ReportError(
@@ -1013,7 +978,7 @@ public static partial class WorldDocumentEmitter {
 
         if (expr is LiteralExpressionNode { Value: string literalText }) { return literalText; }
         var operand = Puck.Transpiler.Parsing.PuckParser.CreateOperand(expr, DocumentValueForm.Expression);
-        return BindOperand(operand, scope);
+        return ExpressionSpelling.Print(BindOperand(operand, scope));
     }
     private static string? GetStringOrIdent(ExpressionNode? expr, DocumentScope scope) => expr switch {
         LiteralExpressionNode { Value: string s } => s,
@@ -1052,13 +1017,11 @@ public static partial class WorldDocumentEmitter {
                     string? leftRowSpace = null;
                     string? rightRowSpace = null;
 
-                    if (scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rObj) && (rObj is JsonObject root)) {
-                        if (left is VectorOperand.Cell lc) {
-                            leftRowSpace = FindRowSpace(rootObj: root, rowName: lc.Name.Spelling);
-                        }
-                        if (right is VectorOperand.Cell rc) {
-                            rightRowSpace = FindRowSpace(rootObj: root, rowName: rc.Name.Spelling);
-                        }
+                    if (left is VectorOperand.Cell lc) {
+                        leftRowSpace = FindRowSpace(rowName: lc.Name.Spelling, scope: scope);
+                    }
+                    if (right is VectorOperand.Cell rc) {
+                        rightRowSpace = FindRowSpace(rowName: rc.Name.Spelling, scope: scope);
                     }
 
                     if (left is VectorOperand.Embed leftEmbed) {

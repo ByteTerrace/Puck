@@ -81,7 +81,6 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     private bool m_fitOwed;
     // The copies an upload recorded that its residency has not submitted yet, and those submitted and not yet complete.
     private int m_unsubmitted;
-    private int m_inFlight;
     // The residencies that uploaded since the latest moves were recorded: a second upload by any of them releases the
     // words the moves left.
     private readonly HashSet<SdfWorldTables> m_moveWitnesses = new(comparer: ReferenceEqualityComparer.Instance);
@@ -229,6 +228,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     internal void Detach(SdfWorldTables client, List<(SdfMesh Mesh, bool Product)> ahead) {
         lock (m_gate) {
             if (m_disposed || !m_clients.Remove(item: client)) { return; }
+            PruneExchanges(client, ahead: null);
             m_scratch.Clear();
             foreach (var (mesh, use) in m_uses) { if (use.IndexOf(client: client) >= 0) { m_scratch.Add(item: mesh); } }
             // Each mesh's own count goes, one name at a time: a mesh a renumbered one draws its geometry from is listed
@@ -375,6 +375,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             foreach (var (mesh, product) in held) { m_arena.UnnameAhead(mesh: mesh, product: product); }
             held.Clear();
             for (var index = 0; (index < m_scratch.Count); index++) { held.Add(item: (m_scratch[index], (index >= floors))); }
+            PruneExchanges(client, held);
             m_standing.Clear();
             m_scratch.Clear();
             Plan(planner: client);
@@ -395,11 +396,16 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     /// naming it, and measures the planner's own rows again for the meshes it ranks; any other plan ranks by what each
     /// residency last measured.</param>
     internal void Plan(SdfWorldTables? planner, bool measures = false) {
+        Span<long> marks = stackalloc long[PlanSteps.Length + 1];
+        var measured = 0;
+
         lock (m_gate) {
             if (m_disposed) { return; }
+            marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
             PrepareLimit();
             m_measurer = null;
-            if (measures && (planner is not null)) { BeginMeasures(planner: planner); }
+            measured = ((measures && (planner is not null)) ? BeginMeasures(planner: planner) : 0);
+            marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
             try {
                 m_arena.Plan(priorityOf: (m_priorityOf ??= PriorityOf));
             } finally {
@@ -407,10 +413,16 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 // ranks measure through m_measurer.
                 m_measurer = null;
             }
+            marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
             Apply(planner: planner);
             m_grant.RegionNamed(bytes: NamedBytes);
+            marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         }
+        LongSteps.Note(marks: marks, steps: PlanSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long plan", countName: "rows-measured", count: measured);
     }
+    // The parts of a plan its diagnostic line names: the limit and the staging's new measures, the arena's placing (each
+    // placed mesh's priority measured), and applying the placements to the region and the residencies.
+    private static readonly string[] PlanSteps = ["measure", "place", "apply"];
     // The residency whose own staging runs the plan in progress, or null; the epoch the latest measuring plan began,
     // which every measure in that staging is stamped with; the residencies' uses named since their staging last
     // measured; and the arena's rank of a mesh, made once.
@@ -424,19 +436,21 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     // (SdfWorldTables.StageMeshRegion), and that staging holds the gate from its names through this, its plan's first
     // step, so no plan in between can rank the use. A use another residency created stays listed until that residency's
     // staging measures it.
-    private void BeginMeasures(SdfWorldTables planner) {
+    private int BeginMeasures(SdfWorldTables planner) {
         m_measureEpoch++;
         m_measurer = planner;
 
         var kept = 0;
+        var rows = 0;
 
         for (var index = 0; (index < m_unmeasured.Count); index++) {
             var (mesh, client) = m_unmeasured[index];
 
             if (!ReferenceEquals(objA: client, objB: planner)) { m_unmeasured[kept++] = m_unmeasured[index]; continue; }
-            if (m_uses.TryGetValue(key: mesh, value: out var use)) { _ = MeasureUse(best: out _, client: planner, first: out _, mesh: mesh, use: use); }
+            if (m_uses.TryGetValue(key: mesh, value: out var use)) { rows += MeasureUse(best: out _, client: planner, first: out _, mesh: mesh, use: use); }
         }
         m_unmeasured.RemoveRange(count: (m_unmeasured.Count - kept), index: kept);
+        return rows;
     }
     // A named mesh's priority among those a plan places (MeasureUse): the planning residency measures its own rows now
     // where the plan runs in its staging. Under the gate, inside a plan.
@@ -475,8 +489,12 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     private long NamedBytes => (m_arena.NamedWords * sizeof(uint));
     // Brings the store's own state to the arena's latest plan, clip or trim.
     private void Apply(SdfWorldTables? planner) {
+        Span<long> marks = stackalloc long[ApplySteps.Length + 1];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (m_arena.Changed) { m_version++; }
         ForgetArenaMeshes(planner: planner);
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         // A fit waits for the copies of moved meshes, which read words past the arena's end until they run. An arena the
         // plan emptied fits too, to the least region, so a region whose meshes all left gives its buffer back. A
         // forgetting owes a fit wherever it ran (ForgetArenaMeshes).
@@ -485,12 +503,16 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             m_fitOwed = false;
             Fit(bytes: (((ulong)m_arena.Words) * sizeof(uint)));
         }
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (m_arena.Words > 0L) {
             EnsureCapacity(bytes: (((ulong)m_arena.Words) * sizeof(uint)), planner: planner);
+            marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
             Cover();
         } else {
+            marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
             m_grant.Kept();
         }
+        marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
         foreach (var mesh in m_arena.Placed) {
             if (!m_arena.Placements.TryGetValue(key: mesh, value: out var word)) { continue; }
             // A mesh placed again within one plan held another place until now: nothing of it stands at this one.
@@ -510,13 +532,21 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
         }
         if (m_arena.Moved.Count > 0) { m_moveWitnesses.Clear(); }
         m_standing.Clear();
+        marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
         RefreshPages();
+        marks[6] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (m_arena.Changed) {
             m_refusals += m_arena.Refused.Count;
             // An owed mesh the names let go of lets its need go, and one named again takes it back.
             m_owed.Sync();
         }
+        marks[7] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: ApplySteps, source: "Puck.SdfVm", tag: "[sdf.pack] long apply", countName: "placed", count: m_arena.Placed.Count);
     }
+    // The parts of applying a plan its diagnostic line names: forgetting what left, fitting the region, growing it,
+    // covering the placements with backing, owing and moving the placed meshes, refreshing the pages and syncing the
+    // owed set.
+    private static readonly string[] ApplySteps = ["forget", "fit", "grow", "cover", "meshes", "pages", "sync"];
     // A placement of a mesh's words from a first word: its vertex section, triangle materials, indices and skin, in that
     // order.
     private static SdfMeshRegionMesh PlacementAt(SdfMesh mesh, int vertexWord) {
@@ -676,42 +706,35 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     internal bool Lands(SdfMesh mesh) {
         lock (m_gate) { return (LandsOne(mesh: mesh) || ((mesh.GeometrySource is { } source) && LandsOne(mesh: source))); }
     }
-    private bool LandsOne(SdfMesh mesh) => (m_arena.Placements.ContainsKey(key: mesh) && m_owed.Contains(mesh: mesh));
-    /// <summary>Returns whether a draw names a mesh the arena refuses under its limit, so its draws wait out of the frame
-    /// until a later plan fits it.</summary>
+    private bool LandsOne(SdfMesh mesh) => m_arena.Placements.ContainsKey(mesh) && m_owed.Contains(mesh) && !m_owed.IsSetAside(mesh);
+    /// <summary>Returns whether a draw names a mesh the region refuses: the arena found no room for it under its limit,
+    /// its words could not be written (set aside), or the device refused memory for the chunk it was placed in. Its
+    /// draws wait out of the frame until a later plan fits it. A chunk whose backing only waits for the provisioning
+    /// thread refuses nothing: the mesh is still landing.</summary>
     /// <param name="mesh">The mesh.</param>
-    /// <returns><see langword="true"/> while the arena refuses it.</returns>
+    /// <returns><see langword="true"/> while the region refuses it.</returns>
     internal bool Refuses(SdfMesh mesh) {
-        lock (m_gate) { return (m_arena.Refused.Contains(item: mesh) || ((mesh.GeometrySource is { } source) && m_arena.Refused.Contains(item: source))); }
+        lock (m_gate) { return RefusesOne(mesh) || (mesh.GeometrySource is { } source && RefusesOne(source)); }
     }
+    private bool RefusesOne(SdfMesh mesh) => m_arena.Refused.Contains(mesh) || m_owed.IsSetAside(mesh) || HasNoBacking(mesh);
+
+    // Whether the latest fit was refused memory, not only deferred to the provisioning thread (m_backingDeferred).
+    private bool MemoryRefused => m_backingRefused && !m_backingDeferred;
+    private bool HasNoBacking(SdfMesh mesh) => MemoryRefused && m_arena.Placements.TryGetValue(mesh, out var word) &&
+        !m_region.IsBacked(bytes: (long)SdfMeshRegion.PlacedWordsOf(mesh) * sizeof(uint), offset: (long)word * sizeof(uint));
+
     /// <summary>Returns whether the region found no room for a mesh named ahead beside the meshes the draws read: the
     /// arena placed it nowhere, or the device refused to back the words it was placed in (a mapped region's chunk).
-    /// Either way it can land only in the memory the mesh it replaces gives up, so it takes the draws first.</summary>
+    /// The bake can exchange it for an exclusive predecessor or settle at a coarser tier.</summary>
     /// <param name="mesh">The mesh.</param>
     /// <returns><see langword="true"/> when the mesh is named ahead and refused.</returns>
     internal bool RefusesAhead(SdfMesh mesh) {
         lock (m_gate) { return (RefusesAheadOne(mesh: mesh) || ((mesh.GeometrySource is { } source) && RefusesAheadOne(mesh: source))); }
     }
-    private bool RefusesAheadOne(SdfMesh mesh) {
-        return (m_arena.AheadRefused.Contains(item: mesh) || (m_backingRefused && m_arena.Placements.TryGetValue(key: mesh, value: out var word) &&
-            !m_region.IsBacked(bytes: (((long)SdfMeshRegion.PlacedWordsOf(mesh: mesh)) * sizeof(uint)), offset: (((long)word) * sizeof(uint)))));
-    }
-    /// <summary>Gets how many meshes draws name that the arena refuses under its limit.</summary>
-    internal int RefusedCount { get { lock (m_gate) { return m_arena.Refused.Count; } } }
-    /// <summary>Gets whether every copy the region owed has been recorded, submitted and completed: no move or carry
-    /// waits for an upload, and none an upload recorded is still in flight. An upload slot whose submission the queue's
-    /// timeline shows completed comes back first, so the answer follows the queue rather than the last service; reading
-    /// the timeline never waits.</summary>
-    internal bool CopiesComplete {
-        get {
-            lock (m_gate) {
-                if (!m_disposed && (m_inFlight > 0) && (m_retired.Count > 0)) {
-                    m_retired.Poll(timeline: m_device.Services.QueueSubmitter.Timeline, release: static replaced => replaced.Dispose());
-                }
-                return (!m_region.OwesMoves && !m_region.OwesCarry && (m_unsubmitted == 0) && (m_inFlight == 0));
-            }
-        }
-    }
+    private bool RefusesAheadOne(SdfMesh mesh) => m_arena.AheadRefused.Contains(mesh) || RefusesOne(mesh);
+    /// <summary>Gets whether any mesh may be refused now (<see cref="Refuses"/>), so a reader with nothing refused skips
+    /// asking mesh by mesh.</summary>
+    internal bool HasRefusals { get { lock (m_gate) { return m_arena.Refused.Count != 0 || m_owed.HasSetAside || MemoryRefused; } } }
 
     // Called only during a background admission on the frame thread. An owed geometry is never bound. `unplaced` tells a
     // refusal for the scene's own meshes (one the region does not place or whose words do not stand, which only a scene
@@ -773,11 +796,12 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                 m_moveSlotMisses++;
                 return false;
             }
-            m_region.Flush(slot: slot);
+            // The carry and the moves are device copies, recorded whether or not the words owed beside them could be
+            // staged: a refused flush leaves those words owed for a later flush.
+            try { m_region.Flush(slot: slot); } catch (GpuMemoryRefusedException) { m_refusals++; }
             GpuRegionCopyRecording.RecordFlushed(commandBuffer: commandBuffer, readers: readers, recorder: recorder, region: m_region, slot: slot);
             m_unsubmitted++;
             m_retired.Hold(item: new UploadSlot(store: this, slot: slot), pendingUse: () => (m_unsubmitted > 0));
-            m_inFlight++;
             return true;
         }
     }
@@ -791,7 +815,6 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             if (store.m_disposed) { return; }
             store.m_region.Retire(slot: slot);
             store.m_freeUploadSlots.Push(item: slot);
-            store.m_inFlight--;
         }
     }
 
@@ -812,7 +835,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                     // A trim lets no published mesh's planes go before their idle window (SdfMesh.IdleSeconds): the reads
                     // that follow a landing (the irradiance scene's build, the trace judge, a coarser product's bake)
                     // would restore them at once, so an early release frees nothing and costs a store read and decode.
-                    m_refusedGrowthBytes = -1L;
+                    m_heldGrowthBytes = -1L;
                     _ = ForgetUnused();
                     // A mapped region gives the forgotten meshes' chunks back now, under the pressure that asked.
                     m_version++;
@@ -821,6 +844,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
                     MemoryAccount.Shared.CompleteDeferredTrim();
                 }
             }
+            ReapExchanges();
             if (m_backingRefused) { Cover(); }
         } finally {
             m_gate.Exit();
@@ -855,6 +879,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             m_disposed = true;
             if (m_trimListening) { MemoryAccount.Shared.TrimRequested -= RequestTrim; m_trimListening = false; }
             if (Interlocked.Exchange(location1: ref m_trimRequested, value: 0) != 0) { MemoryAccount.Shared.CompleteDeferredTrim(); }
+            DisposeExchanges();
             DisposeLanding();
             m_owed.Clear();
             m_arena.Dispose();
@@ -908,6 +933,24 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     }
     /// <summary>Gets the probe scenes once created, without creating them, or <see langword="null"/>.</summary>
     internal SdfMeshProbeScenes? ProbeScenesIfCreated { get { lock (m_gate) { return (m_disposed ? null : m_probeScenes); } } }
+    /// <summary>Gets whether the region's device copies are owed or in flight: a compaction's moves or a grown or
+    /// replaced region's carry not yet recorded (<see cref="RecordOwed"/>), or recorded into an upload the device has not
+    /// completed. The meshes stand at the words those copies write, so a residency's readiness waits on them; a still
+    /// frame opens an upload for owed copies (<see cref="OwesUploadCopies"/>), so they always complete. Safe to read from
+    /// any thread.</summary>
+    internal bool CopiesOutstanding {
+        get {
+            lock (m_gate) {
+                if (m_disposed) { return false; }
+                if (m_region.OwesMoves || m_region.OwesCarry) { return true; }
+                if (m_freeUploadSlots.Count == UploadSlots) { return false; }
+                // A slot comes back once the upload that recorded into it has completed; this read polls for it, so it
+                // answers without waiting for the next service.
+                m_retired.Poll(timeline: m_device.Services.QueueSubmitter.Timeline, release: static replaced => replaced.Dispose());
+                return (m_freeUploadSlots.Count < UploadSlots);
+            }
+        }
+    }
     /// <summary>Gets whether the store owes copies only a residency's upload carries (<see cref="RecordOwed"/> and
     /// <see cref="SdfMeshProbeScenes.RecordOwed"/>): a compaction's moves, a grown region's carry, or the probe scenes'
     /// words. Nothing a view's signature reads moves while they wait, so a frame whose views all stand still opens an

@@ -38,9 +38,21 @@ import "player-rows"
 // taken, `share` how far toward the target the camera aims, `aimHeight` how high above each root it aims; `distance`,
 // `pitch`, `pivotOffset` and `fieldOfView` the lock framing's boom and lens. The standard binds no key to the `lock` and `lockCycle` channels (`body.press lock` presses
 // one). The framing eases on the seat rig's own response, as every seat framing without one does.
-template lockOn(targets = [], reach = 14, halfAngle = 50, keep = 20, share = 0.4, aimHeight = 1.2, hold = false, distance = 4.8, pitch = 0.3, pivotOffset = [
-  0, 1.2, 0
-], fieldOfView = 0.96) {
+template lockOn(
+  targets = [],
+  reach = 14,
+  halfAngle = 50,
+  keep = 20,
+  share = 0.4,
+  aimHeight = 1.2,
+  hold = false,
+  distance = 4.8,
+  pitch = 0.3,
+  pivotOffset = [
+    0, 1.2, 0
+  ],
+  fieldOfView = 0.96
+) {
   channels [
     { composition: true, name: "lock", shape: Binary }
     { composition: true, name: "lockCycle", shape: Binary }

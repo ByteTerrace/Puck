@@ -56,8 +56,8 @@ public class StringIndexTests {
     }
     [InlineData("_cells: \"abc\"[3]", "is outside the string, which holds 3 characters")]
     [InlineData("_cells: \"abc\"[-1]", "is outside the string, which holds 3 characters")]
-    [InlineData("_cells: \"abc\"[\"x\"]", "index into a string is not a whole number")]
-    [InlineData("_cells: 4[0]", "is not an array, an object or a string known at compile time")]
+    [InlineData("_cells: \"abc\"[\"x\"]", "is text, which has no member 'x'")]
+    [InlineData("_cells: 4[0]", "is the number 4, which has no element")]
     [Theory]
     public void AnIndexAStringCannotAnswerIsRefusedByName(string body, string refusal) {
         var diagnostic = Assert.Single(collection: Compile(body: body).Diagnostics, predicate: item => (item.Code == PuckDiagnosticCodes.IndexRefused));

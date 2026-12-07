@@ -4,6 +4,7 @@ using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.State;
 using Puck.Transpiler.Lowering;
+using static Puck.Assets.BinaryCacheEntry;
 
 namespace Puck.World.Transpiler.Lowering;
 
@@ -17,31 +18,35 @@ public static partial class WorldDocumentEmitter {
         IReadOnlyList<int> Indices
     );
 
-    internal static Dictionary<string, T> GetOrCreateScopeDictionary<T>(DocumentScope scope, string key) {
-        if (!scope.Annotations.TryGetValue(key: key, value: out var obj) || (obj is not Dictionary<string, T> dict)) {
-            dict = new Dictionary<string, T>(comparer: StringComparer.Ordinal);
-            scope.Annotations[key] = dict;
-        }
+    // The family catalog of the scope's document. A value can depend on a family's absence as much as on its members, so
+    // a kept evaluation's record holds each question it asked of the catalog (DocumentCatalog).
+    internal static readonly DocumentCatalogEncoding<StateFamilyInfo> StateFamilies = new(
+        name: "StateFamilies", digest: static family => DocumentCatalogDigests.Texts(texts: [
+            family.Name,
+            family.Size.ToString(provider: System.Globalization.CultureInfo.InvariantCulture),
+            .. family.MemberNames,
+            "|",
+            .. family.Indices.Select(selector: static index => index.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)),
+        ]),
+        write: static (writer, family) => {
+            writer.Write(value: family.Name);
+            writer.Write(value: family.Size);
+            writer.Write(value: family.MemberNames.Count);
+            foreach (var member in family.MemberNames) { writer.Write(value: member); }
+            writer.Write(value: family.Indices.Count);
+            foreach (var index in family.Indices) { writer.Write(value: index); }
+        },
+        read: static reader => {
+            var name = reader.ReadString();
+            var size = reader.ReadInt32();
+            var members = ReadTexts(reader: reader);
+            var indices = new int[ReadCount(reader: reader)];
+            for (var index = 0; index < indices.Length; index++) { indices[index] = reader.ReadInt32(); }
+            return new StateFamilyInfo(Name: name, Size: size, MemberNames: members, Indices: indices);
+        });
 
-        return dict;
-    }
-    internal static Dictionary<string, StateFamilyInfo> GetOrCreateStateFamilies(DocumentScope scope) =>
-        GetOrCreateScopeDictionary<StateFamilyInfo>(key: "StateFamilies", scope: scope);
-    // Families written where the scope already knows their names are indexed before anything lowers, so a reference
-    // written above its declaration resolves. A family a loop or a computed name declares is registered when its
-    // section expands it (`ExpandFamily`), before any of its members lower.
-    internal static void IndexStateFamilies(IReadOnlyList<StatementNode> statements, DocumentScope scope) {
-        var families = GetOrCreateStateFamilies(scope: scope);
-
-        foreach (var stmt in statements) {
-            if (FamilyOf(statement: stmt) is { NameExpression: null } family) {
-                RegisterFamily(members: family.Members, name: family.Name, sizeExpr: family.Size, span: stmt.Span, families: families, scope: scope);
-            } else if (stmt is BlockNode block) {
-                IndexStateFamilies(statements: block.Statements, scope: scope);
-            }
-        }
-    }
-
+    internal static DocumentCatalogView<StateFamilyInfo> GetOrCreateStateFamilies(DocumentScope scope) =>
+        DocumentCatalog<StateFamilyInfo>.Of(encoding: StateFamilies, scope: scope);
     // What a row declaration says about the family it declares, or null for a single row.
     private sealed record FamilyDeclaration(string Name, ExpressionNode? NameExpression, ExpressionNode? Size, IReadOnlyList<FamilyMemberNode>? Members, string? MemberIndex);
 
@@ -58,7 +63,7 @@ public static partial class WorldDocumentEmitter {
     }
 
     private static bool IsFamily(ExpressionNode? size, IReadOnlyList<FamilyMemberNode>? members) => ((size is not null) || (members is { Count: > 0 }));
-    private static void RegisterFamily(string name, ExpressionNode? sizeExpr, IReadOnlyList<FamilyMemberNode>? members, SourceSpan span, Dictionary<string, StateFamilyInfo> families, DocumentScope scope) {
+    private static void RegisterFamily(string name, ExpressionNode? sizeExpr, IReadOnlyList<FamilyMemberNode>? members, SourceSpan span, DocumentCatalogView<StateFamilyInfo> families, DocumentScope scope) {
         if (members is { Count: > 0 }) {
             if (ExpandFamilyMembers(items: members, name: name, scope: scope, span: span) is { } declared) {
                 families[name] = declared;
@@ -321,45 +326,55 @@ public static partial class WorldDocumentEmitter {
     }
 
     // A row position a rule resolves live rather than by name: `$zones[i]`, or `<family>[i]`. The head is the whole
-    // bracketed spelling and the remainder, if any, is the cell key inside the selected row.
+    // bracketed spelling and the remainder, if any, is the cell key inside the selected row, split from the parsed
+    // operand tree so nested brackets (`fam[idx[a]].k`) never truncate at an inner `]`.
     internal static bool TryLiveRowHead(string text, DocumentScope scope, out string head, out string? key) {
         head = text;
         key = null;
 
-        var bracket = text.IndexOf(value: '[');
-
-        if (bracket < 0) {
+        if (!ExpressionSpelling.TryParseSyntax(atoms: [], error: out _, syntax: out var syntax, text: text) || (syntax is null)) {
             return false;
         }
 
-        var name = text[..bracket];
+        var node = ExpressionSpelling.Ungrouped(node: syntax);
+        ExpressionSpelling.SyntaxNode? headNode = null;
+        ExpressionSpelling.SyntaxNode? keyNode = null;
+        string? accessKey = null;
 
-        if (!text.StartsWith(comparisonType: StringComparison.Ordinal, value: RuleFacts.LiveZonePrefix)) {
-            if (!GetOrCreateStateFamilies(scope: scope).ContainsKey(key: name)) {
-                return false;
+        if (node is ExpressionSpelling.SourceIndex outerIndex) {
+            if (IsLiveHead(candidate: outerIndex.Target, scope: scope)) {
+                headNode = outerIndex.Target;
+                keyNode = outerIndex.Index;
+            } else if (IsLiveHead(candidate: outerIndex, scope: scope)) {
+                headNode = outerIndex;
             }
+        } else if ((node is ExpressionSpelling.SourceAccess outerAccess) && IsLiveHead(candidate: outerAccess.Target, scope: scope)) {
+            headNode = outerAccess.Target;
+            accessKey = outerAccess.Member;
         }
 
-        var close = text.IndexOf(value: ']');
-
-        if (close < 0) {
+        if (headNode is null) {
             return false;
         }
 
-        head = text[..(close + 1)];
+        head = ExpressionSpelling.PrintSyntax(atom: static _ => string.Empty, syntax: headNode);
+        if (accessKey is not null) {
+            key = accessKey;
+        } else if (keyNode is not null) {
+            var keyExpr = ExpressionSpelling.Ungrouped(node: keyNode);
 
-        if ((close + 1) >= text.Length) {
-            return true;
+            key = ((keyExpr is ExpressionSpelling.SourceName { Quoted: false } bareKey)
+                ? bareKey.Name
+                : (RuleFacts.ExpressionKeyPrefix + ExpressionSpelling.PrintSyntax(atom: static _ => string.Empty, syntax: keyNode)));
         }
-        if (text[(close + 1)] != '[') {
-            return false;
-        }
-
-        var last = text.LastIndexOf(value: ']');
-
-        key = ((last > (close + 1)) ? text[(close + 2)..last] : text[(close + 2)..]);
 
         return true;
+
+        static bool IsLiveHead(ExpressionSpelling.SyntaxNode candidate, DocumentScope scope) =>
+            (ExpressionSpelling.Ungrouped(node: candidate) is ExpressionSpelling.SourceIndex { Target: var target }) &&
+            (ExpressionSpelling.Ungrouped(node: target) is ExpressionSpelling.SourceName { Name: var name }) &&
+            (string.Equals(a: name, b: "$zones", comparisonType: StringComparison.Ordinal) ||
+             GetOrCreateStateFamilies(scope: scope).ContainsKey(key: name));
     }
 
     // Row references already carry their row/key split. Only a reference whose head names a declared family needs
@@ -384,6 +399,8 @@ public static partial class WorldDocumentEmitter {
             text: text
         );
 
-        return DocumentReference(text: BindOperand(operand: operand, scope: scope));
+        var bound = BindSyntax(operand, scope);
+        return bound is ExpressionSpelling.SourceName name
+            ? name.Name : ExpressionSpelling.PrintSyntax(bound, static _ => string.Empty);
     }
 }

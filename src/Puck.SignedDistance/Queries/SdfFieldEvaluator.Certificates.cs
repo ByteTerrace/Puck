@@ -302,13 +302,13 @@ public sealed partial class SdfFieldEvaluator {
     // Every shape's certificate, by instruction; none for a shape whose chain or geometry admits none. The chain state
     // starts from the world point at the stream's start, at every ResetPoint and at every instance boundary: the
     // program refuses a segment that reads a point moved before it (SdfProgram.RequireSegmentsStartAtTheWorldPoint).
-    private static ShapeReach?[] BuildShapeReaches(SdfProgram program, CompiledInstruction[] compiled) {
+    private static ShapeReach?[] BuildShapeReaches(ISdfFieldSource source, CompiledInstruction[] compiled) {
         var reaches = new ShapeReach?[compiled.Length];
         CountArrayPayload(rows: reaches, work: PointWork, arrays: CertificateArraysCreated, bytes: CertificatePayloadCreated);
         var boundary = new bool[(compiled.Length + 1)];
         var chain = ChainCertificate.Identity;
 
-        foreach (var instance in program.Instances) {
+        foreach (var instance in source.Instances) {
             boundary[instance.First] = true;
             boundary[instance.End] = true;
         }

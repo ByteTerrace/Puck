@@ -30,7 +30,7 @@ compilation add their own target requirements.
 
 ## Positioning composed rows
 
-When extending a basis's keyed list, a row may carry `$before: "target-name"`
+When extending an imported keyed list, a row may carry `$before: "target-name"`
 to precede a surviving row. For example, an imported fragment can add
 `swimHold() with { $before: "ground" }` to a kit's holds. The ordinary keyed
 merge consumes the position after merging rows; absent targets and cycles
@@ -132,7 +132,7 @@ world east = patch(origin: [12m, 0m, 0m])
 border west.east, east.west { height: 6m  hysteresis: 2m }
 ```
 
-Each `world` becomes `<name>.world.json`, and a basis or import elsewhere names it
+Each `world` becomes `<name>.world.json`, and an import elsewhere names it
 by that name, whatever the source file is called. Declare each world at the top
 level of the source under a written name, never inside a `for` or computed, so a
 reader finds it without compiling the source. Write one of them `entry world west = patch(...)` to name the world

@@ -23,9 +23,9 @@
 // `--world worlds/debug/labs/physics.puck`; its `test` blocks at the end are its determinism proof.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-physics"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "../../standard/displays"

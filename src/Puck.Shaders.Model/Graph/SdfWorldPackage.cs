@@ -36,6 +36,10 @@ public static partial class SdfWorldPackage {
     public const string MeshDraws = "meshDraws";
     /// <summary>The pass-group value holding the view's camera position in world space (<c>float3</c>).</summary>
     public const string ViewPosition = "viewPosition";
+    /// <summary>The pass-group value holding the position a pass thins thinned draws from (<c>float4</c>, <c>sdfMeshThinScale</c>):
+    /// a camera view's position with <c>w</c> one, so every pass that draws or reconstructs what the view shows thins it
+    /// alike; zero for a pass that reads the world whole (a shadow cascade).</summary>
+    public const string ThinViewer = "thinViewer";
     /// <summary>The pass-group value holding the view's unit right axis in world space (<c>float3</c>).</summary>
     public const string ViewRight = "viewRight";
     /// <summary>The pass-group value holding the view's unit up axis in world space (<c>float3</c>).</summary>
@@ -277,8 +281,10 @@ public static partial class SdfWorldPackage {
     /// <summary>The preceding consumed frame's mesh matrices, four float4 rows per draw.</summary>
     public const string PreviousMeshTransforms = "sdfPreviousMeshTransforms";
     /// <summary>The preceding rendered camera: position and validity, right and tangent, up and aspect, forward,
-    /// extent, and near distance with jittered frustum offset.</summary>
+    /// extent, and near distance with jittered frustum offset. Forward W holds the preceding flow clock.</summary>
     public const string PreviousView = "previousView";
+    /// <summary>The preceding rendered view's world render lanes for flow deformation.</summary>
+    public const string PreviousFlowLanes = "previousFlowLanes";
     /// <summary>The bake lattices' instance masks, read by the bake.</summary>
     public const string InstanceMasks = "sdfInstanceMasks";
     /// <summary>The bake lattices' instance masks, written by the mask pass.</summary>
@@ -402,6 +408,7 @@ public static partial class SdfWorldPackage {
         Value(name: ViewBase, type: ShaderValueType.Uint),
         Value(name: ViewportCount, type: ShaderValueType.Uint),
         Value(name: ViewPosition, type: ShaderValueType.Float3),
+        Value(name: ThinViewer, type: ShaderValueType.Float4),
         Value(name: ViewRight, type: ShaderValueType.Float3),
         Value(name: ViewUp, type: ShaderValueType.Float3),
         Value(name: ViewForward, type: ShaderValueType.Float3),
@@ -414,6 +421,7 @@ public static partial class SdfWorldPackage {
         Value(name: TemporalMoved, type: ShaderValueType.Uint),
         Value(name: HistoryTrail, type: ShaderValueType.Float2),
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: 6, name: PreviousView, type: ShaderValueType.Float4),
+        Value(name: PreviousFlowLanes, type: ShaderValueType.Float4),
         Value(name: NearDistance, type: ShaderValueType.Float),
         Value(name: ViewClip, type: ShaderValueType.Float4),
         Value(name: FarDistance, type: ShaderValueType.Float),
@@ -606,6 +614,8 @@ public static partial class SdfWorldPackage {
         Written(element: ShaderValueType.Uint, name: ShadeTilesWritten),
         Written(element: ShaderValueType.Uint, name: ShadeArgumentsWritten),
         Read(element: ShaderValueType.Uint, name: HistorySurface),
+        Read(element: ShaderValueType.Uint, name: ViewsRateTiles),
+        Written(element: ShaderValueType.Uint, name: ViewsRateTilesWritten),
         Read(element: ShaderValueType.Uint, name: ViewsProbeHistory),
         Written(element: ShaderValueType.Uint, name: ViewsProbeHistoryWritten),
         Read(element: ShaderValueType.Uint4, name: ViewsReflections),

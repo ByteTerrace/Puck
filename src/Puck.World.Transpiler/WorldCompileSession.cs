@@ -74,6 +74,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         public Lock PersistLock { get; } = new();
         public PuckSourceTable Sources { get; } = sources;
         public Puck.Transpiler.Lowering.DocumentKeptEvaluations Kept { get; } = new();
+        public KeptDirectory? KeptIndex;
     }
     // An editor buffer's latest compile: the text and vocabulary it compiled, and the compilation, whose diagnostics are
     // the session's own copy.
@@ -135,7 +136,8 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
             ("Puck.World.Transpiler", "Puck.World.Transpiler.WorldCompileSession", null),
             ("Puck.World.Transpiler", "Puck.World.Transpiler.Composition.WorldSourceIndex", null),
         ],
-        stopTypes: new HashSet<string>(collection: [typeof(CodeClosure).FullName!, typeof(CodeIdentity).FullName!], comparer: StringComparer.Ordinal)
+        stopTypes: new HashSet<string>(collection: [typeof(CodeClosure).FullName!, typeof(CodeIdentity).FullName!, typeof(WorldCacheIdentity).FullName!], comparer: StringComparer.Ordinal),
+        neutralHidden: WorldCacheIdentity.Compiler
     ));
     // A served compilation reports into a bag of its caller's own, so nothing a caller reports reaches the held one.
     private static WorldCompilation WithOwnDiagnostics(WorldCompilation compilation) {
@@ -190,7 +192,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     /// <summary>Writes this session's compiles, composed images and layers to its directory off the thread that made them
     /// from now on, one at a time in the order they came: a long-lived host whose reload must not wait for the disk (the
     /// World) calls this once at startup. A read of the directory waits for the writes queued before it, and the process
-    /// waits for them as it exits; a session that never calls this writes each product as it is held.</summary>
+    /// gives them a bounded drain at exit. Kept evaluations use their own publication schedule in every session.</summary>
     public void DeferWrites() => Volatile.Write(location: ref m_state.DeferWrites, value: true);
     /// <summary>Compiles <paramref name="source"/> to its canonical world document through this session: its import
     /// walk reads every library through <see cref="Sources"/>, and a basis read for its enums or a test's composed
@@ -363,6 +365,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
             return true;
         }
 
+        using var publishing = BeginKeptCompile();
         var gate = m_state.Compiling.GetOrAdd(key: key, valueFactory: static _ => new Lock());
         // A cold top-level reader can wait for another reader of the same source. A nested read of a source
         // held by another thread cannot wait: an invalid composition can point back to the source we hold.
@@ -483,12 +486,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         return (compiled is not null);
     }
     private void WriteCompile(string key, WorldCompiledSource compiled) => ScheduleWrite(key: key, write: writer => {
-        writer.Write(value: compiled.Inputs.Count);
-        foreach (var input in compiled.Inputs) {
-            writer.Write(value: input.ContentHash);
-            writer.Write(value: ((byte)input.Kind));
-            writer.Write(value: input.Path);
-        }
+        WriteInputs(inputs: compiled.Inputs, writer: writer);
         writer.Write(value: (compiled.Document is not null));
         if (compiled.Document is { } document) {
             writer.Write(value: document.Length);
@@ -520,16 +518,19 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
             writer.Write(value: WorldTestForeign.ToJson(expectations: test.Foreign));
         }
     });
-    // A compile entry's file facts, the first thing it holds after its identity and key (WriteCompile).
+    // A compile entry's file facts, the first thing it holds after its identity and key (WriteCompile), as ReadInputs
+    // reads them back.
+    private static void WriteInputs(BinaryWriter writer, IReadOnlyList<CompileInput> inputs) {
+        writer.Write(value: inputs.Count);
+        foreach (var input in inputs) {
+            Puck.Assets.BinaryCacheEntry.WriteInput(writer: writer, input: input);
+        }
+    }
     private static CompileInput[] ReadInputs(BinaryReader reader) {
         var inputs = new CompileInput[Puck.Assets.BinaryCacheEntry.ReadCount(reader: reader)];
 
         for (var index = 0; (index < inputs.Length); index++) {
-            inputs[index] = new CompileInput(
-                ContentHash: reader.ReadString(),
-                Kind: ((CompileInputKind)reader.ReadByte()),
-                Path: reader.ReadString()
-            );
+            inputs[index] = Puck.Assets.BinaryCacheEntry.ReadInput(reader: reader);
         }
         return inputs;
     }

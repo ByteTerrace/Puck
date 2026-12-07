@@ -269,9 +269,9 @@ public class AuthoringSugarTests {
                 id: "hero"
                 name: "Hero"
                 color: "#ffffff"
-                moveSpeedState: motion.move
-                turnSpeedState: motion.turn
-                travel [{ pool: identity.profile, class: Crossing }]
+                moveSpeedState: moveSpeed
+                turnSpeedState: turnSpeed
+                travel [{ pool: profile, class: Crossing }]
             }
             """);
 
@@ -279,8 +279,58 @@ public class AuthoringSugarTests {
 
         var entry = Assert.IsType<JsonObject>(@object: Assert.IsType<JsonArray>(@object: Assert.IsType<JsonObject>(@object: json["identity"])["travel"])[0]);
 
-        Assert.Equal("identity.profile", entry["pool"]?.ToString());
+        Assert.Equal("profile", entry["pool"]?.ToString());
         Assert.Equal("Crossing", entry["class"]?.ToString());
+    }
+    [Fact]
+    public void ADottedPoolFieldReadIsRefusedWhereTheMemberNamesARow() {
+        var (_, diag) = WorldSources.Lower(body: """
+            state {
+                record Profile { hp: Int }
+                pool profile of Profile capacity(1)
+            }
+            identity {
+                id: "hero"
+                name: "Hero"
+                color: "#ffffff"
+                moveSpeedState: moveSpeed
+                turnSpeedState: turnSpeed
+                travel [{ pool: profile.hp, class: Crossing }]
+            }
+            """);
+        var error = Assert.Single(collection: diag, predicate: static diagnostic => (diagnostic.Severity == Puck.Transpiler.Diagnostics.DiagnosticSeverity.Error));
+
+        Assert.Contains("'profile.hp'", error.Message, StringComparison.Ordinal);
+    }
+    [Fact]
+    public void EveryAdvanceSpellingCompilesToTheRateInLowestTerms() {
+        var compilation = WorldCompileSession.Shared.Compile(cancellationToken: TestContext.Current.CancellationToken, source: """
+            schema: "puck.world.definition.v1"
+            state {
+                world [
+                    {
+                        name: "block"
+                        kind: "Int"
+                        value: 0
+                        advance { perSecondNumerator: 1000, perSecondDenominator: 5000 }
+                    }
+                ]
+                world {
+                    slot arguments = 0 advance(perSecondNumerator: 1000, perSecondDenominator: 5000)
+                    slot decimal = 0 advance(perSecond: 0.2)
+                }
+            }
+            """);
+
+        Assert.False(condition: compilation.Diagnostics.HasErrors, userMessage: compilation.Diagnostics.FormatReport(""));
+
+        var rows = WorldRows(json: compilation.RequireJson());
+
+        foreach (var row in rows) {
+            var advance = Assert.IsType<JsonObject>(@object: Assert.IsType<JsonObject>(@object: row)["advance"]);
+
+            Assert.Equal((1L, 5L), (advance["perSecondNumerator"]!.GetValue<long>(), advance["perSecondDenominator"]!.GetValue<long>()));
+        }
     }
     [Fact]
     public void TableFamilyExpandsToNumberedTables() {

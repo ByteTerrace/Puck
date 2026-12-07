@@ -79,3 +79,59 @@ case SDF_BLEND_CUBIC_SMOOTH_SUBTRACTION:
 {
     result = sdfBlendCubicSmoothSubtraction(current, candidate, smoothRadius); break;
 }
+case SDF_BLEND_CIRCULAR_SMOOTH_UNION:
+{
+    result = sdfBlendCircularSmoothUnion(current, candidate, smoothRadius); break;
+}
+case SDF_BLEND_CIRCULAR_SMOOTH_INTERSECTION:
+{
+    result = sdfBlendCircularSmoothIntersection(current, candidate, smoothRadius); break;
+}
+case SDF_BLEND_CIRCULAR_SMOOTH_SUBTRACTION:
+{
+    result = sdfBlendCircularSmoothSubtraction(current, candidate, smoothRadius); break;
+}
+case SDF_BLEND_ROUND_UNION:
+{
+    result = sdfBlendRoundUnion(current, candidate, smoothRadius); break;
+}
+case SDF_BLEND_ROUND_INTERSECTION:
+{
+    result = sdfBlendRoundIntersection(current, candidate, smoothRadius); break;
+}
+case SDF_BLEND_ROUND_SUBTRACTION:
+{
+    result = sdfBlendRoundSubtraction(current, candidate, smoothRadius); break;
+}
+case SDF_BLEND_STAIRS_INTERSECTION:
+{
+    result = sdfBlendStairsIntersection(current, candidate, smoothRadius, operand); break;
+}
+case SDF_BLEND_GROOVE_INTERSECTION:
+{
+    result = sdfBlendGrooveIntersection(current, candidate, smoothRadius); break;
+}
+case SDF_BLEND_PIPE_INTERSECTION:
+{
+    result = sdfBlendPipeIntersection(current, candidate, smoothRadius); break;
+}
+case SDF_BLEND_SQUARE_UNION:
+{
+    result = sdfBlendSquareUnion(current, candidate, smoothRadius); break;
+}
+case SDF_BLEND_SQUARE_SUBTRACTION:
+{
+    result = sdfBlendSquareSubtraction(current, candidate, smoothRadius); break;
+}
+case SDF_BLEND_VEE_UNION:
+{
+    result = sdfBlendVeeUnion(current, candidate, smoothRadius); break;
+}
+case SDF_BLEND_VEE_SUBTRACTION:
+{
+    result = sdfBlendVeeSubtraction(current, candidate, smoothRadius); break;
+}
+case SDF_BLEND_TUBE:
+{
+    result = sdfBlendTube(current, candidate, smoothRadius); break;
+}

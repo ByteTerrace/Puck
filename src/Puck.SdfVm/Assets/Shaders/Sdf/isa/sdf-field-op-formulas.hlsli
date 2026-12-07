@@ -17,11 +17,10 @@ precise float sdfScaleDistance(float distanceScale, float factor) {
 
 precise float3 sdfRotatePlanePoint(float3 p, uint u, uint v, float rate, uint driver, float offset) {
     precise float angle = (rate * (puckComponent(p, driver) - offset));
-    precise float c = cos(angle);
-    precise float s = sin(angle);
+    precise float2 sinCos = sdfSinCos(angle);
     precise float pu = puckComponent(p, u);
     precise float pv = puckComponent(p, v);
-    return puckWithComponent(puckWithComponent(p, u, ((c * pu) + (s * pv))), v, ((c * pv) - (s * pu)));
+    return puckWithComponent(puckWithComponent(p, u, ((sinCos.y * pu) + (sinCos.x * pv))), v, ((sinCos.y * pv) - (sinCos.x * pu)));
 }
 
 precise float3 sdfElongatePoint(float3 p, float3 extents) {

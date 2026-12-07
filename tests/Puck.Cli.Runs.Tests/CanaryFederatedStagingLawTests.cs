@@ -36,8 +36,8 @@ public sealed class CanaryFederatedStagingLawTests {
             path2: "delta.world.json"
         );
         var document = new JsonObject {
-            ["basis"] = "../../shipped/worlds/island",
             ["imports"] = new JsonArray(
+                new JsonObject { ["document"] = "../../shipped/worlds/island", ["defaults"] = true },
                 new JsonObject { ["document"] = "sibling" },
                 new JsonObject { ["document"] = "../../shipped/worlds/modules/arcade" }
             ),
@@ -62,7 +62,7 @@ public sealed class CanaryFederatedStagingLawTests {
         var imports = written["imports"]!.AsArray();
 
         Assert.Equal(
-            actual: written["basis"]!.GetValue<string>(),
+            actual: imports[0]!["document"]!.GetValue<string>(),
             expected: Path.GetFullPath(path: Path.Combine(
                 path1: sourceDirectory,
                 path2: "../../shipped/worlds/island"
@@ -72,11 +72,11 @@ public sealed class CanaryFederatedStagingLawTests {
             )
         );
         Assert.Equal(
-            actual: imports[0]!["document"]!.GetValue<string>(),
+            actual: imports[1]!["document"]!.GetValue<string>(),
             expected: "sibling"
         );
         Assert.Equal(
-            actual: imports[1]!["document"]!.GetValue<string>(),
+            actual: imports[2]!["document"]!.GetValue<string>(),
             expected: Path.GetFullPath(path: Path.Combine(
                 path1: sourceDirectory,
                 path2: "../../shipped/worlds/modules/arcade"

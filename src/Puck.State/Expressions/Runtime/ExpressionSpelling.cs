@@ -77,34 +77,19 @@ public static partial class ExpressionSpelling {
         _ => ExpressionOp.Sum,
     };
 
-    // Whether the printer in flight writes the source dialect. It is set for the length of one TryPrintSource call
-    // on the calling thread and read where a state read and a key print.
-    [ThreadStatic]
-    private static bool SourceDialect;
-    // The binder of the fold whose body is printing on this thread: a key reading the fold member
-    // (RuleFacts.FoldMemberKey) prints as it.
-    [ThreadStatic]
-    private static string? PrintBinder;
-    // The locals of the rule whose text is being lowered on this thread; see WithLocals.
-    [ThreadStatic]
-    private static IReadOnlySet<string>? AmbientLocals;
-
-    private sealed class LocalsScope(IReadOnlySet<string>? previous) : IDisposable {
-        public void Dispose() => AmbientLocals = previous;
-    }
+    internal readonly record struct PrintContext(bool Source = false, IReadOnlySet<string>? Locals = null, string? Binder = null, string? LetPrefix = null);
 
     private static bool IsReduceSugar(string name) => (name is "count" or "sum" or "max" or "min");
     // A channel argument prints bare when the lexer reads it back as one word or one number.
     private static void AppendArgument(StringBuilder into, ChannelArgument argument) {
         switch (argument) {
             case ChannelArgument.Expression expression:
-                into.Append(value: Reprint(infix: expression.Infix));
+                into.Append(value: TryPrintSource(program: expression.Program, text: out var printed) ? printed : expression.Spelling);
 
                 break;
             case ChannelArgument.Zone zone:
-                // The document spells a live zone's index in its own dialect; in source the brackets hold an ordinary
-                // expression, whose literal keys read differently.
-                into.Append(value: RuleFacts.LiveZonePrefix).Append(value: (SourceDialect ? Reprint(infix: zone.Index) : zone.Index)).Append(value: ']');
+                // The bracketed selector lexes as part of the reserved name. Its local reads keep the channel spelling.
+                into.Append(value: zone.Spelling);
 
                 break;
             default:
@@ -149,11 +134,9 @@ public static partial class ExpressionSpelling {
         }
         if (
             (call.Channel == "local") &&
-            (call.Count == 1) &&
-            IdentifierSpelling.IsName(text: call.Text(index: 0)) &&
-            !call.Text(index: 0).Contains(value: '.')
+            (call.Count == 1)
         ) {
-            into.Append(value: call.Text(index: 0));
+            into.Append(value: PrintName(name: call.Text(index: 0)));
 
             return true;
         }
@@ -183,10 +166,7 @@ public static partial class ExpressionSpelling {
 
             if (shaped) {
                 into.Append(value: call.Text(index: 0)).Append(value: '(');
-                AppendArgument(
-                    argument: call.Arguments[1],
-                    into: into
-                );
+                AppendReductionRow(into: into, name: call.Text(index: 1));
                 into.Append(value: options).Append(value: ')');
 
                 return true;
@@ -200,51 +180,35 @@ public static partial class ExpressionSpelling {
                 into.Append(value: ", ");
             }
 
-            AppendArgument(
-                argument: call.Arguments[index],
-                into: into
-            );
+            if (call.Channel == "reduce" && index == 1) {
+                AppendReductionRow(into: into, name: call.Text(index: index));
+            } else {
+                AppendArgument(argument: call.Arguments[index], into: into);
+            }
         }
 
         into.Append(value: ')');
 
         return true;
     }
-    // A name that is one whole live zone selector prints with its index in the source dialect, where the brackets hold
-    // an ordinary expression; the document spells the index in its own dialect.
-    private static bool TryAppendLiveZone(StringBuilder into, string name) {
-        if (
-            !name.StartsWith(
-                comparisonType: StringComparison.Ordinal,
-                value: RuleFacts.LiveZonePrefix
-            ) ||
-            (LiveZoneIndexEnd(
-                bracket: (RuleFacts.LiveZonePrefix.Length - 1),
-                start: 0,
-                text: name
-            ) != (name.Length - 1))
-        ) {
-            return false;
+    private static void AppendReductionRow(StringBuilder into, string name) {
+        if (!TryAppendLiveSelection(into: into, name: name, respellIndex: false)) {
+            into.Append(value: PrintName(name: name));
         }
-
-        into.Append(value: RuleFacts.LiveZonePrefix)
-            .Append(value: Reprint(infix: name[RuleFacts.LiveZonePrefix.Length..^1]))
-            .Append(value: ']');
-
-        return true;
     }
     // A cell read's row chosen live by a family index (`pile[$member]`, read as `pile[$member][card]`) prints its index
     // in the source dialect, as a live zone does.
-    private static bool TryAppendLiveSelection(StringBuilder into, string name) {
+    private static bool TryAppendLiveSelection(StringBuilder into, string name, bool respellIndex = true) {
         var bracket = name.IndexOf(value: '[');
 
         if ((bracket <= 0) || !name.EndsWith(value: ']') || !IsBareName(name: name[..bracket]) || (MatchingBracket(open: bracket, text: name) != (name.Length - 1))) {
             return false;
         }
 
+        var index = name[(bracket + 1)..^1];
         into.Append(value: name[..bracket])
             .Append(value: '[')
-            .Append(value: Reprint(infix: name[(bracket + 1)..^1]))
+            .Append(value: (respellIndex ? Reprint(infix: index) : index))
             .Append(value: ']');
 
         return true;
@@ -320,9 +284,11 @@ public static partial class ExpressionSpelling {
 
         return true;
     }
-    // An infix operator binds as its table row says (ExpressionOperator.Binding); the ternary is looser than every
-    // row, and a unary operator and a primary tighter.
-    private static int Level(string symbol) => (ExpressionOperators.TryFindSymbol(
+    /// <summary>Returns the level an infix operator binds at: its table row's <see cref="ExpressionOperator.Binding"/>.
+    /// The ternary is looser than every row, and a unary operator and a primary tighter.</summary>
+    /// <param name="symbol">The operator's symbol.</param>
+    /// <returns>The level; the primary level for a symbol the table does not spell as an infix operator.</returns>
+    public static int Level(string symbol) => (ExpressionOperators.TryFindSymbol(
         descriptor: out var row,
         symbol: symbol
     )
@@ -357,8 +323,17 @@ public static partial class ExpressionSpelling {
 
         return MatchingBracket(open: bracket, text: text);
     }
-    private static SyntaxNode? Lower(Instruction instruction, Stack<SyntaxNode> stack, IReadOnlyList<Subprogram> subprograms, string? binder) {
+    private static SyntaxNode? Lower(Instruction instruction, Stack<SyntaxNode> stack, IReadOnlyList<Subprogram> subprograms, PrintContext context) {
         switch (instruction) {
+            case { Payload: InstructionPayload.LetRead read } when read.Index >= 0:
+                return new BoundLetRead(read.Index);
+            case { Payload: InstructionPayload.Let let } when let.Index >= 0 &&
+                    (uint)let.Value < (uint)subprograms.Count && (uint)let.Body < (uint)subprograms.Count &&
+                    let.Value < let.Body:
+                var visible = subprograms.Take(let.Body).ToArray();
+                var value = LowerBody(subprograms[let.Value], context, visible);
+                var scope = LowerBody(subprograms[let.Body], context, visible);
+                return value is null || scope is null ? null : new BoundLet(new BoundLetRead(let.Index), value, scope);
             case { Payload: InstructionPayload.Constant constant }:
                 return new Literal(Value: constant.Value);
             case { Payload: InstructionPayload.State state }:
@@ -368,16 +343,17 @@ public static partial class ExpressionSpelling {
                 return new StateRead(
                     Key: state.Key?.Spelling,
                     Name: state.Name.Spelling,
-                    TypedName: ((state.Name.PoolField is null) ? null : state.Name),
+                    TypedName: state.Name.PoolField is not null || state.Name.Call?.Channel == "family" ? state.Name : null,
+                    TypedKey: state.Key,
                     Quoted: (
                         string.Equals(
                             a: state.Name.Spelling,
-                            b: binder,
+                            b: context.Binder,
                             comparisonType: StringComparison.Ordinal
                         ) ||
                         (
                             (state.Key is null) &&
-                            (AmbientLocals?.Contains(item: state.Name.Spelling) == true)
+                            (context.Locals?.Contains(item: state.Name.Spelling) == true)
                         )
                     )
                 );
@@ -425,7 +401,7 @@ public static partial class ExpressionSpelling {
                     IsBinderName(name: fold.Binder) &&
                     (((uint)fold.Subprogram) < ((uint)subprograms.Count)) &&
                     (LowerBody(
-                    binder: fold.Binder,
+                    context: context with { Binder = fold.Binder },
                     body: subprograms[fold.Subprogram],
                     subprograms: subprograms
                 ) is { } body))
@@ -438,7 +414,7 @@ public static partial class ExpressionSpelling {
                     : null
                 );
             case { Operation: ExpressionOp.Member }:
-                return ((binder is { } bound)
+                return ((context.Binder is { } bound)
                     ? new Member(Name: bound)
                     : null
                 );
@@ -502,12 +478,12 @@ public static partial class ExpressionSpelling {
         return null;
     }
     // A fold body is a whole program of its own, so it lowers through the same walk against a fresh stack.
-    private static SyntaxNode? LowerBody(Subprogram body, string binder, IReadOnlyList<Subprogram> subprograms) {
+    private static SyntaxNode? LowerBody(Subprogram body, PrintContext context, IReadOnlyList<Subprogram> subprograms) {
         var stack = new Stack<SyntaxNode>();
 
         foreach (var instruction in body.Instructions) {
             var node = Lower(
-                binder: binder,
+                context: context,
                 instruction: instruction,
                 stack: stack,
                 subprograms: subprograms
@@ -569,7 +545,9 @@ public static partial class ExpressionSpelling {
     /// <param name="into">The builder to append to.</param>
     /// <param name="key">The key as the document carries it.</param>
     /// <param name="brackets">Whether this key appears inside an evaluated source index.</param>
-    public static void AppendKey(StringBuilder into, string key, bool brackets = false) {
+    public static void AppendKey(StringBuilder into, string key, bool brackets = false) => AppendKey(into, key, brackets, default);
+
+    private static void AppendKey(StringBuilder into, string key, bool brackets, PrintContext context) {
         ArgumentNullException.ThrowIfNull(argument: into);
         ArgumentNullException.ThrowIfNull(argument: key);
 
@@ -582,7 +560,7 @@ public static partial class ExpressionSpelling {
             // of those prints parenthesized, which is the one spelling that reads back as an expression key.
             var text = key[RuleFacts.ExpressionKeyPrefix.Length..];
 
-            if (SourceDialect) {
+            if (context.Source) {
                 text = Reprint(infix: text);
                 if (brackets) {
                     into.Append(value: text);
@@ -613,8 +591,8 @@ public static partial class ExpressionSpelling {
                 (colon > 0) &&
                 (colon < (rest.Length - 1))
             ) {
-                if (SourceDialect) {
-                    new StateRead(Name: rest[..colon], Key: (rest[(colon + 1)..] == StateRow.SlotKey.Value ? null : rest[(colon + 1)..])).PrintBare(into: into);
+                if (context.Source) {
+                    new StateRead(Name: rest[..colon], Key: (rest[(colon + 1)..] == StateRow.SlotKey.Value ? null : rest[(colon + 1)..])).PrintBare(into, context);
                     return;
                 }
                 into.Append(value: PrintName(name: rest[..colon])).Append(value: '[');
@@ -626,8 +604,13 @@ public static partial class ExpressionSpelling {
                 return;
             }
         }
+        if (context.Source && !brackets && key.StartsWith(value: RuleFacts.LocalPrefix, comparisonType: StringComparison.Ordinal)) {
+            // In a named key argument a bare word is a literal key. Parentheses make it a local read.
+            into.Append('(').Append(value: PrintName(name: key[RuleFacts.LocalPrefix.Length..])).Append(')');
+            return;
+        }
         if (
-            SourceDialect &&
+            context.Source &&
             TryAppendChannel(
                 into: into,
                 name: key
@@ -636,7 +619,7 @@ public static partial class ExpressionSpelling {
             return;
         }
 
-        if (SourceDialect && brackets && !key.StartsWith(value: '$') && !IsNumberLexeme(text: key)) {
+        if (context.Source && brackets && !key.StartsWith(value: '$') && !IsNumberLexeme(text: key)) {
             into.Append(value: '"').Append(value: key.Replace(oldValue: "\\", newValue: "\\\\", comparisonType: StringComparison.Ordinal)
                 .Replace(oldValue: "\"", newValue: "\\\"", comparisonType: StringComparison.Ordinal)).Append(value: '"');
             return;
@@ -733,9 +716,11 @@ public static partial class ExpressionSpelling {
             // name so its reader refuses it by name. A reserved name's argument segment may also carry a generated
             // name's joiner (a module instance's `alias$name`, GeneratedName.Joiner, the sigil's own character), so
             // the reserved spelling stays one bare name. The channel's own name before the first colon is an
-            // identifier and carries no joiner: `$a$b` is not one bare name.
+            // identifier and carries no joiner: `$a$b` is not one bare name. Two dots (`..`) open a range operator
+            // rather than a dotted segment, so a dot followed by another dot ends the bare name here.
             if (
-                IsNamePart(character: character) ||
+                IdentifierSpelling.IsPart(character: character) ||
+                ((character == '.') && (((index + 1) >= text.Length) || (text[(index + 1)] != '.'))) ||
                 ((character == IdentifierSpelling.Sigil) && (segmented || (text[(index - 1)] == '.')))
             ) {
                 index++;
@@ -833,7 +818,7 @@ public static partial class ExpressionSpelling {
     /// <returns><see langword="true"/> when <paramref name="text"/> is a well-formed expression.</returns>
     public static bool TryParse(string? text, out ExpressionProgram program, out string error) => TryParse(
         error: out error,
-        locals: AmbientLocals,
+        locals: null,
         program: out program,
         text: text
     );
@@ -841,7 +826,7 @@ public static partial class ExpressionSpelling {
     // a parenthesis, the spacing) stays as written. A name that is the whole of a bracket is a cell key, where a
     // bare name would read as a literal key, so it is written through the key's own spelling.
     /// <summary>Returns expression text with every reserved colon spelling respelled as an author writes it
-    /// (<see cref="TryPrintSource"/>), each where it stands, and everything else as written.</summary>
+    /// (<see cref="TryPrintSource(ExpressionProgram, out string)"/>), each where it stands, and everything else as written.</summary>
     /// <param name="text">The expression text.</param>
     /// <returns>The respelled text, or <paramref name="text"/> itself when it spells no colon channel.</returns>
     public static string ToSourceDialect(string text) {
@@ -952,45 +937,13 @@ public static partial class ExpressionSpelling {
         return into.ToString();
     }
 
-    /// <summary>Gets the locals in force on the calling thread (<see cref="WithLocals"/>), or
-    /// <see langword="null"/>.</summary>
-    public static IReadOnlySet<string>? CurrentLocals => AmbientLocals;
-
-    /// <summary>Writes a cell key as an author writes it: <see cref="AppendKey"/> in the source dialect
-    /// (<see cref="TryPrintSource"/>).</summary>
+    /// <summary>Writes a cell key as an author writes it.</summary>
     /// <param name="into">The builder to append to.</param>
-    /// <param name="key">The key spelling a document holds.</param>
+    /// <param name="key">The key spelling.</param>
     /// <param name="brackets">Whether the key is inside an evaluated bracket expression.</param>
-    public static void AppendSourceKey(StringBuilder into, string key, bool brackets = false) {
-        var dialect = SourceDialect;
+    public static void AppendSourceKey(StringBuilder into, string key, bool brackets = false) =>
+        AppendKey(into, key, brackets, new PrintContext(Source: true));
 
-        SourceDialect = true;
-
-        try {
-            AppendKey(
-                into: into,
-                key: key,
-                brackets: brackets
-            );
-        } finally {
-            SourceDialect = dialect;
-        }
-    }
-    /// <summary>Names the locals of the rule whose expressions the calling thread parses until the returned scope is
-    /// disposed, so every <see cref="TryParse(string?, out ExpressionProgram, out string)"/> in between reads a bare
-    /// local's name as that local. Text a document holds is never read this way: a print, and every parse inside
-    /// one, sees no locals.</summary>
-    /// <param name="locals">The rule's local names.</param>
-    /// <returns>The scope; disposing it restores what was in force.</returns>
-    public static IDisposable WithLocals(IReadOnlySet<string> locals) {
-        ArgumentNullException.ThrowIfNull(argument: locals);
-
-        var scope = new LocalsScope(previous: AmbientLocals);
-
-        AmbientLocals = locals;
-
-        return scope;
-    }
     /// <summary>Parses an infix expression written inside a rule, where a bare name that is one of the rule's
     /// locals reads that local.</summary>
     /// <param name="text">The infix spelling.</param>
@@ -1008,31 +961,16 @@ public static partial class ExpressionSpelling {
             locals: locals,
             text: text
         );
-        // A parse prints the expression keys it meets, and those live in a document, so it never prints in the
-        // source dialect, whatever its caller is printing.
-        var dialect = SourceDialect;
-
-        SourceDialect = false;
-
         try {
             var root = parser.ParseExpression();
 
             parser.ExpectEnd();
-            var builder = new ProgramBuilder();
-            var list = new List<Instruction>();
-
-            root.Emit(
-                builder: builder,
-                into: list
-            );
-            program = new ExpressionProgram(Instructions: list) { Subprograms = builder.Subprograms };
+            program = EmitProgram(root);
             error = string.Empty;
             return true;
-        } catch (SyntaxException failure) {
+        } catch (Exception failure) when (failure is SyntaxException or FormatException) {
             error = failure.Message;
             return false;
-        } finally {
-            SourceDialect = dialect;
         }
     }
     /// <summary>Renders a program as an author writes it: a reserved channel as a call
@@ -1041,20 +979,18 @@ public static partial class ExpressionSpelling {
     /// <param name="program">The postfix program.</param>
     /// <param name="text">The spelling, when the program is well formed.</param>
     /// <returns><see langword="true"/> when the program is a well-formed postfix expression.</returns>
-    public static bool TryPrintSource(ExpressionProgram program, out string text) {
-        var dialect = SourceDialect;
+    public static bool TryPrintSource(ExpressionProgram program, out string text) =>
+        TryPrintSource(program, locals: null, out text);
 
-        SourceDialect = true;
+    /// <summary>Renders a program as source in the presence of the enclosing rule's local names.</summary>
+    /// <param name="program">The program to print.</param>
+    /// <param name="locals">Names that would shadow a row in the source.</param>
+    /// <param name="text">The printed source.</param>
+    /// <param name="comparisonOperand">Whether the enclosing comparison supplies the next operator.</param>
+    /// <returns>Whether the program can be printed.</returns>
+    public static bool TryPrintSource(ExpressionProgram program, IReadOnlySet<string>? locals, out string text, bool comparisonOperand = false) =>
+        TryPrint(program, comparisonOperand ? ComparisonOperandLevel : 0, out text, new PrintContext(Source: true, Locals: locals));
 
-        try {
-            return TryPrint(
-                program: program,
-                text: out text
-            );
-        } finally {
-            SourceDialect = dialect;
-        }
-    }
     /// <summary>Parses the text between a name's brackets as a cell key, on the same terms as a key inside
     /// <see cref="TryParse(string?, out ExpressionProgram, out string)"/>: <c>row[key]</c> spells a <c>$cell:</c> indirection, a bare name or reserved token
     /// (<c>$each</c>, <c>$local:&lt;name&gt;</c>, <c>$cell:&lt;row&gt;:&lt;key&gt;</c>) passes through, and any other
@@ -1079,7 +1015,7 @@ public static partial class ExpressionSpelling {
             parser.ExpectEnd();
             error = string.Empty;
             return true;
-        } catch (SyntaxException failure) {
+        } catch (Exception failure) when (failure is SyntaxException or FormatException) {
             error = failure.Message;
             return false;
         }
@@ -1107,7 +1043,7 @@ public static partial class ExpressionSpelling {
             token = ConvertToVectorOperand(node: root);
             error = string.Empty;
             return true;
-        } catch (SyntaxException failure) {
+        } catch (Exception failure) when (failure is SyntaxException or FormatException) {
             error = failure.Message;
             return false;
         }
@@ -1137,49 +1073,24 @@ public static partial class ExpressionSpelling {
             program: program,
             text: out text
         );
-    /// <summary>Renders a program as one operand of a comparison, as an author writes it
-    /// (<see cref="TryPrintSource(ExpressionProgram, out string)"/>), parenthesized on
-    /// <see cref="TryPrintComparisonOperand"/>'s terms.</summary>
-    /// <param name="program">The program.</param>
-    /// <param name="text">The spelling, when the program is well-formed.</param>
-    /// <returns><see langword="false"/> on <see cref="TryPrint(ExpressionProgram, out string)"/>'s terms.</returns>
-    public static bool TryPrintSourceComparisonOperand(ExpressionProgram program, out string text) {
-        var dialect = SourceDialect;
+    private static bool TryPrint(ExpressionProgram program, int parentLevel, out string text, PrintContext context = default) {
+        ArgumentNullException.ThrowIfNull(program);
 
-        SourceDialect = true;
-
-        try {
-            return TryPrint(
-                parentLevel: ComparisonOperandLevel,
-                program: program,
-                text: out text
-            );
-        } finally {
-            SourceDialect = dialect;
+        if (context.LetPrefix is null && (HasLet(program.Instructions) ||
+            program.Subprograms.Any(static body => HasLet(body.Instructions)))) {
+            var prefix = LetNamePrefix;
+            while (NamesStartWith(program, prefix) ||
+                context.Binder?.StartsWith(prefix, StringComparison.Ordinal) == true ||
+                context.Locals?.Any(name => name.StartsWith(prefix, StringComparison.Ordinal)) == true) {
+                prefix += "_";
+            }
+            context = context with { LetPrefix = prefix };
         }
-    }
-
-    private static bool TryPrint(ExpressionProgram program, int parentLevel, out string text) {
-        ArgumentNullException.ThrowIfNull(argument: program);
-
-        // The document dialect never spells a bare local, so it prints under no locals at all. The source dialect
-        // prints under whatever locals WithLocals put in force for the rule in flight — a decompiler names them
-        // before printing a rule's body, and they stay visible through every operand and nested reprint that rule
-        // prints, so a plain row read a local shadows backquotes correctly at the place it prints.
-        using var noLocals = (SourceDialect
-            ? null
-            : new LocalsScope(previous: AmbientLocals)
-        );
-
-        if (noLocals is not null) {
-            AmbientLocals = null;
-        }
-
         var stack = new Stack<SyntaxNode>();
 
         foreach (var instruction in program.Instructions) {
             var node = Lower(
-                binder: null,
+                context: context,
                 instruction: instruction,
                 stack: stack,
                 subprograms: program.Subprograms
@@ -1200,10 +1111,38 @@ public static partial class ExpressionSpelling {
         stack.Pop().Print(
             into: builder,
             parentLevel: parentLevel,
-            rightOperand: false
+            rightOperand: false,
+            context: context
         );
         text = builder.ToString();
         return true;
+
+        static bool HasLet(IReadOnlyList<Instruction> instructions) =>
+            instructions.Any(static instruction => instruction?.Operation == ExpressionOp.Let);
+
+        static bool NamesStartWith(ExpressionProgram program, string prefix) =>
+            Conflicts(program.Instructions, prefix) || program.Subprograms.Any(body => Conflicts(body.Instructions, prefix));
+
+        static bool Conflicts(IReadOnlyList<Instruction> instructions, string prefix) {
+            foreach (var instruction in instructions) {
+                if (instruction?.Payload switch {
+                    InstructionPayload.Fold fold => fold.Binder.StartsWith(prefix, StringComparison.Ordinal),
+                    InstructionPayload.State state => Mentions(state.Name, prefix) || Mentions(state.Key, prefix),
+                    _ => false,
+                }) { return true; }
+            }
+            return false;
+        }
+
+        static bool Mentions(StateChannelRef? channel, string prefix) =>
+            channel?.Name?.StartsWith(prefix, StringComparison.Ordinal) == true ||
+            (channel is { PoolField: not null } && channel.Spelling.StartsWith(prefix, StringComparison.Ordinal)) ||
+            channel?.Call?.Arguments.Any(argument => argument switch {
+                ChannelArgument.Expression computed => NamesStartWith(computed.Program, prefix),
+                ChannelArgument.Zone zone => NamesStartWith(zone.Program, prefix),
+                ChannelArgument.Word word => word.Text.StartsWith(prefix, StringComparison.Ordinal),
+                _ => false,
+            }) == true;
     }
 
     /// <summary>Renders an instruction list in the infix spelling, on <see cref="TryPrint(ExpressionProgram, out string)"/>'s terms.</summary>
@@ -1235,18 +1174,58 @@ public static partial class ExpressionSpelling {
         internal abstract int Level { get; }
 
         internal abstract void Emit(List<Instruction> into, ProgramBuilder builder);
-        internal void Print(StringBuilder into, int parentLevel, bool rightOperand) {
+        internal void Print(StringBuilder into, int parentLevel, bool rightOperand, PrintContext context) {
             var parenthesize = ((Level < parentLevel) || (rightOperand && (Level == parentLevel)));
 
             if (parenthesize) {
                 into.Append(value: '(');
             }
-            PrintBare(into: into);
+            PrintBare(into, context);
             if (parenthesize) {
                 into.Append(value: ')');
             }
         }
-        internal abstract void PrintBare(StringBuilder into);
+        internal abstract void PrintBare(StringBuilder into, PrintContext context);
+    }
+
+    private const string LetNamePrefix = "__puckLet";
+
+    /// <summary>A reference to a lexical binding whose identity is shared with its declaration.</summary>
+    /// <param name="Index">The identifier assigned when the tree is emitted.</param>
+    public sealed record BoundLetRead(int Index = -1) : SyntaxNode {
+        internal override int Level => PrimaryLevel;
+        internal string PrintedName(PrintContext context) =>
+            (context.LetPrefix ?? LetNamePrefix) + Index.ToString(CultureInfo.InvariantCulture);
+        internal override void Emit(List<Instruction> into, ProgramBuilder builder) {
+            if (Index < 0) { throw new SyntaxException("a let read has no enclosing declaration"); }
+            into.Add(new Instruction(ExpressionOp.LetRead, new InstructionPayload.LetRead(Index)));
+        }
+        internal override void PrintBare(StringBuilder into, PrintContext context) => into.Append(PrintedName(context));
+    }
+
+    /// <summary>A lexical binding whose initializer runs at the first read in each kind.</summary>
+    /// <param name="Binding">The identity shared by its reads.</param>
+    /// <param name="Value">The initializer in the declaring scope.</param>
+    /// <param name="Body">The body in which the binding is visible.</param>
+    public sealed record BoundLet(BoundLetRead Binding, SyntaxNode Value, SyntaxNode Body) : SyntaxNode {
+        internal override int Level => TernaryLevel - 1;
+        internal override void Emit(List<Instruction> into, ProgramBuilder builder) {
+            var initializer = EmitBody(Value);
+            var body = EmitBody(Body);
+            into.Add(new Instruction(ExpressionOp.Let, new InstructionPayload.Let(Binding.Index, initializer, body)));
+
+            int EmitBody(SyntaxNode node) {
+                var instructions = new List<Instruction>();
+                node.Emit(instructions, builder);
+                return builder.Add(string.Empty, 0, instructions);
+            }
+        }
+        internal override void PrintBare(StringBuilder into, PrintContext context) {
+            into.Append("let ").Append(Binding.PrintedName(context)).Append(" = ");
+            Value.Print(into, 0, false, context);
+            into.Append(" in ");
+            Body.Print(into, 0, false, context);
+        }
     }
     /// <summary>An exact scalar literal.</summary>
     /// <param name="Value">The scalar value.</param>
@@ -1254,17 +1233,24 @@ public static partial class ExpressionSpelling {
         internal override int Level => PrimaryLevel;
 
         internal override void Emit(List<Instruction> into, ProgramBuilder builder) => into.Add(item: Instruction.Constant(value: Value));
-        internal override void PrintBare(StringBuilder into) => into.Append(value: Value.ToString(provider: CultureInfo.InvariantCulture));
+        internal override void PrintBare(StringBuilder into, PrintContext context) => into.Append(value: Value.ToString(provider: CultureInfo.InvariantCulture));
     }
 
-    private sealed record StateRead(string Name, string? Key, bool Quoted = false, StateChannelRef? TypedName = null) : SyntaxNode {
+    private sealed record StateRead(string Name, string? Key, bool Quoted = false, StateChannelRef? TypedName = null, StateChannelRef? TypedKey = null) : SyntaxNode {
         internal override int Level => PrimaryLevel;
 
-        internal override void Emit(List<Instruction> into, ProgramBuilder builder) => into.Add(item: ((TypedName is { } typed)
-            ? Instruction.Operand(name: typed)
-            : Instruction.Operand(key: Key, name: Name)
-        ));
-        internal override void PrintBare(StringBuilder into) {
+        public StateChannelRef Reference => TypedName ?? StateChannelRef.Parse(Name);
+        public StateChannelRef? ReferenceKey => TypedKey ?? StateChannelRef.OfNullable(Key);
+
+        internal override void Emit(List<Instruction> into, ProgramBuilder builder) =>
+            into.Add(Instruction.Operand(name: Reference, key: ReferenceKey));
+        internal override void PrintBare(StringBuilder into, PrintContext context) {
+            if (TypedName?.Call is { Channel: "family", Arguments: [ChannelArgument.Word family, ChannelArgument.Expression index] } &&
+                TryPrint(index.Program, 0, out var selector, context)) {
+                into.Append(PrintName(family.Text)).Append('[').Append(selector).Append(']');
+                if (Key is { } selectedKey) { PrintIndex(into, selectedKey, context); }
+                return;
+            }
             if (TypedName is { } typed) {
                 into.Append(value: typed.Spelling);
                 return;
@@ -1279,11 +1265,8 @@ public static partial class ExpressionSpelling {
             );
             if (
                 Quoted ||
-                !SourceDialect ||
+                !context.Source ||
                 !(TryAppendChannel(
-                    into: into,
-                    name: name
-                ) || TryAppendLiveZone(
                     into: into,
                     name: name
                 ) || ((key is not null) && TryAppendLiveSelection(
@@ -1297,22 +1280,27 @@ public static partial class ExpressionSpelling {
                 ));
             }
             if (key is { } spelled) {
-                if ((PrintBinder is { } binder) && string.Equals(a: spelled, b: RuleFacts.FoldMemberKey, comparisonType: StringComparison.Ordinal)) {
+                if ((context.Binder is { } binder) && string.Equals(a: spelled, b: RuleFacts.FoldMemberKey, comparisonType: StringComparison.Ordinal)) {
                     into.Append(value: '[').Append(value: binder).Append(value: ']');
                     return;
                 }
-                if (SourceDialect && !Quoted && IdentifierSpelling.IsIdentifier(text: name) && IdentifierSpelling.IsIdentifier(text: spelled)) {
+                if (context.Source && !Quoted && IdentifierSpelling.IsIdentifier(text: name) && IdentifierSpelling.IsIdentifier(text: spelled)) {
                     into.Append(value: '.').Append(value: spelled);
                     return;
                 }
-                into.Append(value: '[');
-                AppendKey(
-                    into: into,
-                    key: spelled,
-                    brackets: true
-                );
-                into.Append(value: ']');
+                PrintIndex(into, spelled, context);
             }
+        }
+
+        private void PrintIndex(StringBuilder into, string key, PrintContext context) {
+            into.Append('[');
+            if (context.Source && TypedKey?.Call is { Channel: "expr", Arguments: [ChannelArgument.Expression computed] } &&
+                TryPrint(computed.Program, 0, out var expression, context)) {
+                into.Append(expression);
+            } else {
+                AppendKey(into, key, brackets: true, context);
+            }
+            into.Append(']');
         }
     }
     private sealed record VectorLiteral(string Value) : SyntaxNode {
@@ -1320,7 +1308,7 @@ public static partial class ExpressionSpelling {
 
         internal override void Emit(List<Instruction> into, ProgramBuilder builder) =>
             throw new SyntaxException(message: "a vector literal cannot appear as a scalar expression operand");
-        internal override void PrintBare(StringBuilder into) {
+        internal override void PrintBare(StringBuilder into, PrintContext context) {
             into.Append(value: "vector(\"").Append(value: Value).Append(value: "\")");
         }
     }
@@ -1329,7 +1317,7 @@ public static partial class ExpressionSpelling {
 
         internal override void Emit(List<Instruction> into, ProgramBuilder builder) =>
             throw new SyntaxException(message: "an embed literal cannot appear as a scalar expression operand");
-        internal override void PrintBare(StringBuilder into) {
+        internal override void PrintBare(StringBuilder into, PrintContext context) {
             // KEEP IN SYNC with the lexer's double-quoted string rule: it unescapes exactly \\ and \".
             into.Append(value: "embed(\"").Append(value: Text.Replace(newValue: "\\\\", oldValue: "\\").Replace(newValue: "\\\"", oldValue: "\"")).Append(value: '"');
             if (Space is not null) {
@@ -1354,7 +1342,7 @@ public static partial class ExpressionSpelling {
                 "-" => ExpressionOp.Negate, "not" => ExpressionOp.Not, _ => ExpressionOp.BitNot,
             }));
         }
-        internal override void PrintBare(StringBuilder into) {
+        internal override void PrintBare(StringBuilder into, PrintContext context) {
             into.Append(value: Operator);
             if (Operator == "not") { into.Append(value: ' '); }
             // A unary or negative-literal operand is parenthesized so "- -a" never prints as "--a".
@@ -1364,7 +1352,7 @@ public static partial class ExpressionSpelling {
             Operand.Print(
                 into: into,
                 parentLevel: Level,
-                rightOperand: false
+                rightOperand: false, context: context
             );
             if (wrap) { into.Append(value: ')'); }
         }
@@ -1391,28 +1379,31 @@ public static partial class ExpressionSpelling {
                 into.Add(BinaryToken(binary.Operator));
             }
         }
-        internal override void PrintBare(StringBuilder into) {
+        internal override void PrintBare(StringBuilder into, PrintContext context) {
             if (Left is not Binary) {
-                Left.Print(into, Level, rightOperand: false);
+                Left.Print(into, Level, rightOperand: false, context: context);
                 into.Append(' ').Append(Operator).Append(' ');
-                Right.Print(into, Level, rightOperand: true);
+                Right.Print(into, Level, rightOperand: true, context: context);
                 return;
             }
             var spine = LeftSpine(out var first);
             for (var outer = this; outer.Left is Binary inner; outer = inner) {
-                if (inner.Level < outer.Level) { into.Append('('); }
+                if (inner.GroupsAsLeftOperandOf(outer)) { into.Append('('); }
             }
             var parent = spine.Peek();
 
-            first.Print(into, parent.Level, rightOperand: false);
+            first.Print(into, parent.Level, rightOperand: false, context: context);
             while (spine.TryPop(out var binary)) {
-                var wrap = spine.TryPeek(out parent) && binary.Level < parent.Level;
+                var wrap = spine.TryPeek(out parent) && binary.GroupsAsLeftOperandOf(parent);
 
                 into.Append(' ').Append(binary.Operator).Append(' ');
-                binary.Right.Print(into, binary.Level, rightOperand: true);
+                binary.Right.Print(into, binary.Level, rightOperand: true, context: context);
                 if (wrap) { into.Append(')'); }
             }
         }
+        private bool GroupsAsLeftOperandOf(Binary parent) =>
+            Level < parent.Level || (Level == parent.Level && ExpressionOperators.IsComparisonChain(Operator, parent.Operator));
+
         private Stack<Binary> LeftSpine(out SyntaxNode first) {
             var spine = new Stack<Binary>();
             first = this;
@@ -1445,23 +1436,23 @@ public static partial class ExpressionSpelling {
             );
             into.Add(item: Instruction.Of(operation: ExpressionOp.Select));
         }
-        internal override void PrintBare(StringBuilder into) {
+        internal override void PrintBare(StringBuilder into, PrintContext context) {
             Condition.Print(
                 into: into,
                 parentLevel: (TernaryLevel + 1),
-                rightOperand: false
+                rightOperand: false, context: context
             );
             into.Append(value: " ? ");
             WhenTrue.Print(
                 into: into,
                 parentLevel: (TernaryLevel + 1),
-                rightOperand: false
+                rightOperand: false, context: context
             );
             into.Append(value: " : ");
             WhenFalse.Print(
                 into: into,
                 parentLevel: TernaryLevel,
-                rightOperand: false
+                rightOperand: false, context: context
             );
         }
     }
@@ -1524,7 +1515,7 @@ public static partial class ExpressionSpelling {
                 _ => Instruction.Of(operation: Calls[Name].Operation),
             }));
         }
-        internal override void PrintBare(StringBuilder into) {
+        internal override void PrintBare(StringBuilder into, PrintContext context) {
             if (ChainsCall(Name) && Names.Length == 0) {
                 var starts = new Stack<Call>();
                 var first = this;
@@ -1533,7 +1524,7 @@ public static partial class ExpressionSpelling {
                     first = inner;
                 }
                 into.Append(Name).Append('(');
-                first.Arguments[0].Print(into, 0, rightOperand: false);
+                first.Arguments[0].Print(into, 0, rightOperand: false, context: context);
                 WriteTail(first);
                 foreach (var call in starts) { WriteTail(call); }
                 into.Append(')');
@@ -1545,7 +1536,7 @@ public static partial class ExpressionSpelling {
                 Arguments[index].Print(
                     into: into,
                     parentLevel: 0,
-                    rightOperand: false
+                    rightOperand: false, context: context
                 );
             }
             foreach (var name in Names) {
@@ -1556,7 +1547,7 @@ public static partial class ExpressionSpelling {
             void WriteTail(Call call) {
                 for (var index = 1; index < call.Arguments.Length; index++) {
                     into.Append(", ");
-                    call.Arguments[index].Print(into, 0, rightOperand: false);
+                    call.Arguments[index].Print(into, 0, rightOperand: false, context: context);
                 }
             }
         }
@@ -1567,7 +1558,7 @@ public static partial class ExpressionSpelling {
         internal override int Level => PrimaryLevel;
 
         internal override void Emit(List<Instruction> into, ProgramBuilder builder) => into.Add(item: Instruction.Of(operation: ExpressionOp.Member));
-        internal override void PrintBare(StringBuilder into) => into.Append(value: Name);
+        internal override void PrintBare(StringBuilder into, PrintContext context) => into.Append(value: Name);
     }
     private sealed record FoldCall(string Name, string Family, string Binder, SyntaxNode Body) : SyntaxNode {
         internal override int Level => PrimaryLevel;
@@ -1590,27 +1581,16 @@ public static partial class ExpressionSpelling {
                 )
             ));
         }
-        internal override void PrintBare(StringBuilder into) {
+        internal override void PrintBare(StringBuilder into, PrintContext context) {
             into.Append(value: Name).Append(value: '(').Append(value: PrintName(name: Family)).Append(value: ", ").Append(value: Binder).Append(value: " -> ");
 
-            var outer = PrintBinder;
-
-            PrintBinder = Binder;
-            try {
-                Body.Print(
-                    into: into,
-                    parentLevel: 0,
-                    rightOperand: false
-                );
-            } finally {
-                PrintBinder = outer;
-            }
+            Body.Print(into, 0, rightOperand: false, context with { Binder = Binder });
             into.Append(value: ')');
         }
     }
 
     private static VectorOperand ConvertToVectorOperand(SyntaxNode node) => node switch {
-        StateRead state => new VectorOperand.Cell(Name: (state.TypedName ?? StateChannelRef.Parse(spelling: state.Name)), Key: StateChannelRef.OfNullable(spelling: state.Key)),
+        StateRead state => new VectorOperand.Cell(Name: state.Reference, Key: state.ReferenceKey),
         VectorLiteral vec => new VectorOperand.Literal(Value: vec.Value),
         EmbedLiteral embed => new VectorOperand.Embed(Text: embed.Text, Space: embed.Space),
         _ => throw new SyntaxException(message: $"argument to vector function must be a state read, vector literal, or embed literal, found '{node.GetType().Name}'")
@@ -1626,7 +1606,7 @@ public static partial class ExpressionSpelling {
     private enum Lexeme : byte { End, Number, Name, Punctuation, String, Atom }
     // A recursive-descent parser over a one-token lookahead lexer; the grammar is small enough that the two live in
     // one class and the token stream is never materialized.
-    private sealed partial class Parser(string text, IReadOnlySet<string>? locals = null, SourceAtomSpan[]? atoms = null, bool sourceSyntax = false) {
+    private sealed partial class Parser(string text, IReadOnlySet<string>? locals = null, SourceRange[]? atoms = null, bool sourceSyntax = false) {
         // Longest first, so ">>>" wins over ">>" over ">".
         private static readonly string[] Punctuations = [">>>", "<<", ">>", "==", "!=", "<=", ">=", "<", ">", "+", "->", "=>", "-", "*", "/", "%", "&", "|", "^", "~", "??", "?", ":", "(", ")", "[", "]", ",", "."];
 
@@ -1829,10 +1809,11 @@ public static partial class ExpressionSpelling {
             };
         }
         private bool KeyEnds() => ((m_kind == Lexeme.End) || ((m_kind == Lexeme.Punctuation) && (m_value == "]")));
-        // Precedence climbing over the binary table: every operator is left-associative.
+        // Each pass sees consecutive operators at its precedence. Parentheses start a separate pass.
         private SyntaxNode ParseBinary(int minimumLevel) {
             var left = ParseUnary();
             var spine = 0;
+            string? previous = null;
 
             while (true) {
                 Prime();
@@ -1851,9 +1832,14 @@ public static partial class ExpressionSpelling {
 
                     return left;
                 }
+                if (previous is not null && ExpressionOperators.IsComparisonChain(previous, symbol)) {
+                    throw Fail(message: ExpressionOperators.ComparisonChainDiagnostic(previous, symbol));
+                }
+                previous = symbol;
                 Advance();
-                // Each operator of a run puts what came before it one level further down the left of the tree.
-                if (sourceSyntax) {
+                // A run of operators is one level, however long: it is the nesting an author wrote, and the tree's left
+                // spine it builds is walked in a loop where it is printed (PrintSource) and emitted (Binary.Emit).
+                if (sourceSyntax && (spine == 0)) {
                     Descend();
                     spine++;
                 }
@@ -2301,11 +2287,19 @@ public static partial class ExpressionSpelling {
                             m_position = (selected + 1);
                             Advance();
                         }
+                        Prime();
+
+                        var open = m_start;
+
                         if (Accept(punctuation: "[")) {
                             if (typedName is not null) {
                                 throw Fail(message: $"'{name}' already names a lexical pool field and does not also take '[...]'");
                             }
                             key = ParseKey();
+                            Prime();
+
+                            var close = m_start;
+
                             Expect(punctuation: "]");
                             if (Accept(punctuation: ".")) {
                                 Prime();
@@ -2322,8 +2316,12 @@ public static partial class ExpressionSpelling {
                                     key = null;
                                 } else {
                                     // A family member chosen live, then its literal cell: `move[$member].from` reads
-                                    // `move[$member]["from"]`, as `pile[$member][card]` reads a computed one.
-                                    stateName = $"{stateName}[{key}]";
+                                    // `move[$member]["from"]`, as `pile[$member][card]` reads a computed one. A
+                                    // computed index stays as the brackets spell it, as the second form keeps it, since
+                                    // a row's brackets already hold an expression.
+                                    stateName = (key.StartsWith(value: RuleFacts.ExpressionKeyPrefix, comparisonType: StringComparison.Ordinal)
+                                        ? $"{stateName}[{text[(open + 1)..close].Trim()}]"
+                                        : $"{stateName}[{key}]");
                                     key = m_value;
                                 }
                                 Advance();
@@ -2347,7 +2345,7 @@ public static partial class ExpressionSpelling {
                         }
                         if (
                             (key is null) &&
-                            !quoted &&
+                            (!quoted || NeedsBackquotes(name: stateName)) &&
                             (channel is null) &&
                             (locals?.Contains(item: stateName) == true)
                         ) {

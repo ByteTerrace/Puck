@@ -151,16 +151,42 @@ public static class RuleBounds {
 
     // The distinct reads of a program and the programs its locals bind, each with its declared values. Two reads the
     // context names as one variable are one, so a program that reads a value twice is evaluated with it held equal.
-    private sealed class Assignments(RuleCompileContext context) {
+    private sealed class Assignments(RuleCompileContext context) : IStateReader {
         private readonly List<object> m_variables = [];
         private readonly List<long[]> m_domains = [];
+        private readonly Dictionary<(CellKind Kind, int Index, Template? Local), AssignmentRead> m_reads = [];
         private long m_count = 1L;
+
+        internal ProgramGraph Programs => context.Programs;
+
+        internal AssignmentRead Read(CellKind kind, int index, Template? local) {
+            var key = (kind, index, local);
+            if (!m_reads.TryGetValue(key, out var read)) {
+                m_reads.Add(key, read = new AssignmentRead(kind, index, local));
+            }
+            return read;
+        }
 
         // Each local's template, built once however many reads of it the programs hold; null for one that cannot be.
         public Dictionary<CompiledRuleLocal, Template?> Locals { get; } = new(comparer: ReferenceEqualityComparer.Instance);
         // The assignment being evaluated, which a template's answer is kept for, so a local read at many sites is
         // evaluated once an assignment.
         public long Assignment { get; private set; }
+        internal long[] Values { get; private set; } = [];
+
+        StateArena IStateReader.Arena => throw new InvalidOperationException("A bounds assignment owns no arena.");
+        CellKey IStateReader.BoundEachKey { get; set; }
+        CellKey IStateReader.BoundMemberKey { get; set; }
+        CellKey IStateReader.BoundPreviousKey { get; set; }
+        CellKey IStateReader.BoundTokenKey { get; set; }
+        ulong IStateReader.EngineTick => 0;
+        ulong IStateReader.Tick => 0;
+        Span<long> IStateReader.PatternWord => [];
+        int IStateReader.BoundIndex(BoundKey key) => -1;
+
+        internal bool AlwaysHeld(StateCellOperand cell) => cell is { KeyFrom: null, RowFrom: null } &&
+            context.FindRowAt(cell.RowOrdinal) is { IsSlot: true, HostOwned: false } &&
+            context.Catalog.Keys.TryGetName(cell.Key, out var name) && name == StateRow.SlotKey;
 
         // The variable a read is, or -1 when its declared values are no finite set or the product outgrows the limit.
         public int Variable(IRuleOperand operand) {
@@ -189,7 +215,7 @@ public static class RuleBounds {
         // number.
         public ValueBounds Enumerate(Template template) {
             var at = new int[m_domains.Count];
-            var values = new long[m_domains.Count];
+            var values = Values = new long[m_domains.Count];
             var answers = new List<long>();
 
             while (true) {
@@ -197,7 +223,7 @@ public static class RuleBounds {
                     values[variable] = m_domains[variable][at[variable]];
                 }
                 Assignment++;
-                if (!template.Evaluate(assignment: Assignment, values: values).TryFinite(raw: out var answer)) {
+                if (!template.Evaluate(this).TryFinite(raw: out var answer)) {
                     return ValueBounds.Unbounded;
                 }
 
@@ -214,57 +240,32 @@ public static class RuleBounds {
             }
         }
     }
-    // A program whose reads are patched to constants before each evaluation: a copy of its tokens and of every body
-    // it calls, and the places a read stood. A local's read is patched to what the local's own template answers.
-    private sealed class Template {
-        private readonly CellKind m_kind;
-        private readonly List<(CompiledExpressionToken[] Tokens, int Index, int Variable, Template? Local)> m_sites = [];
-        private readonly CompiledExpressionToken[] m_tokens;
-
-        private Template(CompiledExpressionToken[] tokens, CellKind kind) {
-            m_kind = kind;
-            m_tokens = tokens;
-        }
+    // The ordinary evaluator runs a graph whose reads take values from the active assignment.
+    private sealed class Template(CompiledProgram program, CellKind kind) {
 
         // Null when the program holds something no assignment of declared values describes: a fold over a row's
         // cells, a read through a computed address, a read with no finite declared values, or too many assignments.
         public static Template? Build(ReadOnlySpan<CompiledExpressionToken> program, CellKind kind, Assignments assignments) {
-            var template = new Template(kind: kind, tokens: program.ToArray());
-
-            return (template.Collect(assignments: assignments, tokens: template.m_tokens) ? template : null);
+            var tokens = program.ToArray();
+            var bodies = new Dictionary<CompiledProgram, CompiledProgram>();
+            return Substitute(tokens, kind, assignments, bodies)
+                ? new Template(assignments.Programs.Intern(tokens, kind, result: null), kind)
+                : null;
         }
         // The answer at the assignment last evaluated, kept so a template read at many sites runs once an assignment.
         private long m_assignment;
         private Outcome m_answer;
 
-        public Outcome Evaluate(long assignment, ReadOnlySpan<long> values) {
-            if (m_assignment == assignment) { return m_answer; }
-            foreach (var (tokens, index, variable, local) in m_sites) {
-                var raw = 0L;
-
-                if (local is null) {
-                    raw = values[variable];
-                } else {
-                    var bound = local.Evaluate(assignment: assignment, values: values);
-
-                    if (!bound.TryFinite(raw: out raw)) {
-                        return Keep(answer: bound);
-                    }
-                }
-
-                tokens[index] = new CompiledExpressionToken(Constant: raw, Operation: ExpressionOp.Constant);
+        public Outcome Evaluate(Assignments assignments) {
+            if (m_assignment != assignments.Assignment) {
+                m_answer = RuleExpressions.EvaluateDetached(assignments, program, kind);
+                m_assignment = assignments.Assignment;
             }
-
-            return Keep(answer: RuleExpressions.EvaluateDetached(kind: m_kind, program: new ReadOnlySpan<CompiledExpressionToken>(array: m_tokens), reader: null));
-
-            Outcome Keep(Outcome answer) {
-                m_assignment = assignment;
-                m_answer = answer;
-                return answer;
-            }
+            return m_answer;
         }
 
-        private bool Collect(CompiledExpressionToken[] tokens, Assignments assignments) {
+        private static bool Substitute(CompiledExpressionToken[] tokens, CellKind kind, Assignments assignments,
+            Dictionary<CompiledProgram, CompiledProgram> bodies) {
             for (var index = 0; (index < tokens.Length); index++) {
                 var token = tokens[index];
 
@@ -272,13 +273,13 @@ public static class RuleBounds {
                     return false;
                 }
                 if (token.Call is { } call) {
-                    var body = call.Body.ToArray();
-
-                    if (!Collect(assignments: assignments, tokens: body)) {
+                    var body = SubstituteBody(call.Body);
+                    var alternative = call.Alternative is { } other ? SubstituteBody(other) : null;
+                    if (body is null || (call.Alternative is not null && alternative is null)) {
                         return false;
                     }
 
-                    tokens[index] = token with { Call = call with { Body = new CompiledProgram(tokens: body) } };
+                    tokens[index] = token with { Call = call with { Body = body, Alternative = alternative } };
                 }
                 if (token.Operation != ExpressionOp.Operand) {
                     continue;
@@ -286,9 +287,9 @@ public static class RuleBounds {
 
                 var operand = token.Operand!;
 
-                // A Bool read lands through a conversion a constant skips, and a fed address is values the operand
-                // token consumes.
-                if (((token.CarrierKind ?? m_kind) == CellKind.Bool) || (operand.ValueKind == CellKind.Bool) || (RuleExpressions.FeedCount(operand: operand) != 0)) {
+                if ((token.CarrierKind ?? kind) == CellKind.Bool || operand.ValueKind == CellKind.Bool ||
+                    (operand is StateCellOperand { UnheldAbsent: true } cell && !assignments.AlwaysHeld(cell)) ||
+                    RuleExpressions.FeedCount(operand) != 0) {
                     return false;
                 }
                 if (operand is LocalOperand local) {
@@ -303,7 +304,7 @@ public static class RuleBounds {
                         return false;
                     }
 
-                    m_sites.Add(item: (tokens, index, -1, bound));
+                    tokens[index] = token with { Operand = assignments.Read(operand.ValueKind, -1, bound) };
 
                     continue;
                 }
@@ -314,18 +315,46 @@ public static class RuleBounds {
                     return false;
                 }
 
-                m_sites.Add(item: (tokens, index, variable, null));
+                tokens[index] = token with { Operand = assignments.Read(operand.ValueKind, variable, null) };
             }
 
             return true;
+            CompiledProgram? SubstituteBody(CompiledProgram program) {
+                if (bodies.TryGetValue(program, out var body)) { return body; }
+                var nested = program.ToArray();
+                if (!Substitute(nested, kind, assignments, bodies)) { return null; }
+                bodies.Add(program, body = assignments.Programs.Intern(nested, kind, result: null));
+                return body;
+            }
+        }
+    }
+
+    private sealed class AssignmentRead(CellKind kind, int index, Template? local) : RuleOperand(kind) {
+        public override RuleWork Cost(IRuleCostContext context) => 1L;
+        public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) {
+            var assignments = (Assignments)frame.Reader;
+            return local is null ? Fact.Finite(assignments.Values[index], ValueKind) :
+                new Fact(local.Evaluate(assignments), ValueKind);
         }
     }
 
     // The range form: one walk of the program over closed intervals of the real values its slots hold (a whole number
     // for an Int slot, the Q48.16 value for a Fixed one), so one interval algebra serves both kinds.
     private static ValueBounds Range(ReadOnlySpan<CompiledExpressionToken> program, CellKind kind, RuleCompileContext context, Dictionary<CompiledRuleLocal, ValueBounds> locals) {
-        if (program.IsEmpty) {
+        var (answer, answered) = Interval(program: program, kind: kind, context: context, locals: locals);
+
+        if (answer.IsUnbounded) {
             return ValueBounds.Unbounded;
+        }
+        // A whole-number slot's endpoints are whole: every rule below maps whole endpoints to whole endpoints.
+        return ((answered == CellKind.Fixed)
+            ? ValueBounds.Between(lower: answer.Lower.Value, upper: answer.Upper.Value)
+            : ValueBounds.Between(lower: (answer.Lower.Value >> FixedQ4816.FractionBitCount), upper: (answer.Upper.Value >> FixedQ4816.FractionBitCount)));
+    }
+
+    private static (FixedInterval Value, CellKind Kind) Interval(ReadOnlySpan<CompiledExpressionToken> program, CellKind kind, RuleCompileContext context, Dictionary<CompiledRuleLocal, ValueBounds> locals, Dictionary<CompiledProgram, (FixedInterval Value, CellKind Kind)>? bodies = null) {
+        if (program.IsEmpty) {
+            return (FixedInterval.Entire, kind);
         }
 
         var stack = new (FixedInterval Value, CellKind Kind)[program.Length];
@@ -335,17 +364,18 @@ public static class RuleBounds {
         foreach (var token in program) {
             var carrier = (token.CarrierKind ?? kind);
             var arity = (token.Operation switch {
-                ExpressionOp.Constant or ExpressionOp.Operand => 0,
+                ExpressionOp.Constant or ExpressionOp.Operand or ExpressionOp.Let or ExpressionOp.LetRead => 0,
                 ExpressionOp.Not => ((token.Call is null) ? 1 : 0),
-                ExpressionOp.Negate or ExpressionOp.Absolute or ExpressionOp.Sign or ExpressionOp.IsAbsent or ExpressionOp.And or ExpressionOp.Or or ExpressionOp.ToFixed or ExpressionOp.ToInt => 1,
-                ExpressionOp.Clamp or ExpressionOp.Select => 3,
-                ExpressionOp.Add or ExpressionOp.Subtract or ExpressionOp.Multiply or ExpressionOp.Divide or ExpressionOp.Minimum or ExpressionOp.Maximum or ExpressionOp.Coalesce or
+                ExpressionOp.Negate or ExpressionOp.Absolute or ExpressionOp.Sign or ExpressionOp.IsAbsent or ExpressionOp.And or ExpressionOp.Or or
+                    ExpressionOp.ToFixed or ExpressionOp.ToInt or ExpressionOp.Select or ExpressionOp.Coalesce => 1,
+                ExpressionOp.Clamp => 3,
+                ExpressionOp.Add or ExpressionOp.Subtract or ExpressionOp.Multiply or ExpressionOp.Divide or ExpressionOp.Minimum or ExpressionOp.Maximum or
                     ExpressionOp.Equal or ExpressionOp.NotEqual or ExpressionOp.Less or ExpressionOp.LessOrEqual or ExpressionOp.Greater or ExpressionOp.GreaterOrEqual => 2,
                 _ => -1,
             });
 
-            if ((arity < 0) || (top < arity) || (token.Fold is not null) || ((token.Call is not null) && (token.Operation is not (ExpressionOp.Not or ExpressionOp.And or ExpressionOp.Or)))) {
-                return ValueBounds.Unbounded;
+            if ((arity < 0) || (top < arity) || (token.Consumes != arity) || (token.Fold is not null) || (token.Step == ExpressionStep.Call)) {
+                return (FixedInterval.Entire, kind);
             }
 
             top -= arity;
@@ -354,6 +384,7 @@ public static class RuleBounds {
             var pushed = (token.Operation switch {
                 ExpressionOp.Constant => (Real(kind: carrier, lower: token.Constant, upper: token.Constant), carrier),
                 ExpressionOp.Operand => Read(context: context, locals: locals, operand: token.Operand!),
+                ExpressionOp.Let or ExpressionOp.LetRead when token.Call is { } lexical => BodyBound(lexical.Body),
                 ExpressionOp.Add => ((a.Value + b.Value), a.Kind),
                 ExpressionOp.Subtract => ((a.Value - b.Value), a.Kind),
                 ExpressionOp.Multiply => ((a.Value * b.Value), a.Kind),
@@ -366,29 +397,40 @@ public static class RuleBounds {
                 ExpressionOp.ToFixed => (a.Value, CellKind.Fixed),
                 ExpressionOp.ToInt => (new FixedInterval(lower: FixedQ4816.Truncate(a.Value.Lower), upper: FixedQ4816.Truncate(a.Value.Upper)), CellKind.Int),
                 ExpressionOp.Clamp => (FixedInterval.Min(first: FixedInterval.Max(first: a.Value, second: b.Value), second: c.Value), a.Kind),
-                ExpressionOp.Select => (FixedInterval.Union(first: b.Value, second: c.Value), b.Kind),
-                ExpressionOp.Coalesce => (FixedInterval.Union(first: a.Value, second: b.Value), a.Kind),
+                ExpressionOp.Select when token.Call is { Alternative: { } alternative } choice => (Select(a.Value, choice.Body, alternative), carrier),
+                ExpressionOp.Coalesce when token.Call is { } coalesce => (FixedInterval.Union(first: a.Value, second: Body(coalesce.Body)), carrier),
                 ExpressionOp.Sign => (new FixedInterval(lower: -FixedQ4816.One, upper: FixedQ4816.One), CellKind.Int),
                 _ => truth,
             });
 
             if (pushed.Item1.IsUnbounded) {
-                return ValueBounds.Unbounded;
+                return (FixedInterval.Entire, kind);
             }
 
             stack[top++] = pushed;
         }
 
-        if (top != 1) {
-            return ValueBounds.Unbounded;
+        return ((top == 1) ? stack[0] : (FixedInterval.Entire, kind));
+
+        (FixedInterval Value, CellKind Kind) BodyBound(CompiledProgram body) {
+            if (!(bodies ??= []).TryGetValue(body, out var bound)) {
+                bound = Interval(body, kind, context, locals, bodies);
+                bodies.Add(body, bound);
+            }
+            return bound;
         }
 
-        var (answer, answered) = stack[0];
+        FixedInterval Body(CompiledProgram body) => BodyBound(body).Value;
 
-        // A whole-number slot's endpoints are whole: every rule above maps whole endpoints to whole endpoints.
-        return ((answered == CellKind.Fixed)
-            ? ValueBounds.Between(lower: answer.Lower.Value, upper: answer.Upper.Value)
-            : ValueBounds.Between(lower: (answer.Lower.Value >> FixedQ4816.FractionBitCount), upper: (answer.Upper.Value >> FixedQ4816.FractionBitCount)));
+        FixedInterval Select(FixedInterval condition, CompiledProgram whenTrue, CompiledProgram whenFalse) {
+            if (!condition.Contains(value: FixedQ4816.Zero)) {
+                return Body(whenTrue);
+            }
+            if (condition == FixedInterval.FromPoint(value: FixedQ4816.Zero)) {
+                return Body(whenFalse);
+            }
+            return FixedInterval.Union(first: Body(whenTrue), second: Body(whenFalse));
+        }
 
         static (FixedInterval, CellKind) Read(IRuleOperand operand, RuleCompileContext context, Dictionary<CompiledRuleLocal, ValueBounds> locals) {
             if (RuleExpressions.FeedCount(operand: operand) != 0) {

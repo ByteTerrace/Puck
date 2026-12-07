@@ -142,6 +142,222 @@
         "type": "boolean",
         "default": false
       },
+      "sockets": {
+        "description": "The named frames other creations mount on and by (WorldSocket), or null for none: what makes the creation a building module or a grid.",
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "description": "One named mounting frame on a creation (Sockets): a point and a heading in the creation\u0027s own frame where another creation\u0027s socket mates with it. A socket plugs in as its Kind, takes the kinds it Accepts, and with Cells is a lattice of mounting points, which is what a building grid is. A mounted placement (WorldPlacementMount) names one socket of its parent\u0027s creation and one of its own, and its pose is derived from the two (WorldSocketMount).",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "name": {
+              "description": "The socket\u0027s name, unique within its creation.",
+              "type": "string"
+            },
+            "position": {
+              "description": "The socket\u0027s point in the creation\u0027s frame, in creation units.",
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "yawDegrees": {
+              "description": "The socket\u0027s heading about the creation\u0027s \u002BY, in degrees.",
+              "type": "number",
+              "default": 0
+            },
+            "kind": {
+              "description": "What the socket plugs in as, an author\u0027s label matched against another socket\u0027s Accepts; null for a socket that mounts on nothing.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "accepts": {
+              "description": "The kinds of plug the socket takes; null or empty takes none.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "default": null
+            },
+            "turns": {
+              "description": "How many evenly spaced headings a module may take in the socket about \u002BY (4 is quarter turns); null is one, no turning.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "default": null
+            },
+            "cells": {
+              "description": "The socket\u0027s lattice of mounting points, or null for the one point.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "count": {
+                  "description": "The points along each axis, three counts of at least one.",
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                },
+                "step": {
+                  "description": "The distance between neighbouring points along each axis, in creation units.",
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              },
+              "required": [
+                "count",
+                "step"
+              ],
+              "additionalProperties": false,
+              "default": null,
+              "title": "WorldSocketCells"
+            },
+            "clear": {
+              "description": "Whether the authority refuses a module mounted here that would meet a body or another mounted module other than its parent and its own children.",
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "required": [
+            "name",
+            "position"
+          ],
+          "additionalProperties": false,
+          "title": "WorldSocket"
+        },
+        "default": null
+      },
+      "dig": {
+        "description": "Whether and how the creation is cut into and filled in play (WorldPrototypeDig), or null, the default, for a creation that takes no stroke.",
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "quantum": {
+            "description": "The lattice a stroke\u0027s centre stands on, in creation units.",
+            "type": "number"
+          },
+          "bounds": {
+            "description": "The box every stroke stays inside, brush and all, in the creation\u0027s frame.",
+            "type": "object",
+            "properties": {
+              "min": {
+                "description": "The box\u0027s least corner, in creation units.",
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "max": {
+                "description": "The box\u0027s greatest corner, in creation units.",
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ],
+            "additionalProperties": false,
+            "title": "WorldDigBounds"
+          },
+          "brushes": {
+            "description": "The brushes a stroke may take, by index.",
+            "type": "array",
+            "items": {
+              "description": "One brush a stroke may take (Brushes): a sphere or a box of the creation vocabulary\u0027s own primitives.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "name": {
+                  "description": "The brush\u0027s name, which a seat\u0027s tool selects it by.",
+                  "type": "string"
+                },
+                "type": {
+                  "$ref": "./common.schema.json#/$defs/SdfSolidPrimitive",
+                  "description": "The primitive: Sphere (its radius every component of Scale) or Box (half extents)."
+                },
+                "scale": {
+                  "description": "The primitive\u0027s scale, in creation units.",
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "depth": {
+                  "description": "How far past the aimed surface, along the aim, a seat\u0027s tool centres the brush, in creation units; negative stands it out of the surface. The authority reads only the cell a stroke names.",
+                  "type": "number",
+                  "default": 0
+                }
+              },
+              "required": [
+                "name",
+                "type",
+                "scale"
+              ],
+              "additionalProperties": false,
+              "title": "WorldDigBrush"
+            }
+          },
+          "material": {
+            "description": "The palette slot a cut\u0027s faces and a fill show.",
+            "type": "integer"
+          },
+          "strokes": {
+            "description": "The most strokes the creation holds; a stroke past it is refused.",
+            "type": "integer"
+          },
+          "clear": {
+            "description": "Whether the authority refuses material a stroke would close onto a body (a fill, or the undo of a cut).",
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "quantum",
+          "bounds",
+          "brushes",
+          "material",
+          "strokes"
+        ],
+        "additionalProperties": false,
+        "default": null,
+        "title": "WorldPrototypeDig"
+      },
       "document": {
         "description": "Gets the creation document as it arrived: normalized when a mutation upserted it (the compose boundary canonicalizes), the author\u0027s own bytes when the world loaded it. Consumers read EngineDocument and Rig, which are normalized whichever way the row arrived.",
         "title": "CreationDocument",
@@ -1095,6 +1311,35 @@
                   "null"
                 ],
                 "default": null
+              },
+              "flowBend": {
+                "description": "The presentation bend of a mesh template copy, or null for a rigid copy.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "slot": {
+                    "description": "The creation palette slot supplying the shared flow.",
+                    "type": "integer"
+                  },
+                  "height": {
+                    "description": "The positive local height above the root at which the bend reaches full weight.",
+                    "type": "number"
+                  },
+                  "distance": {
+                    "description": "The maximum lateral offset in creation units. Zero keeps the copy rigid.",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "slot",
+                  "height",
+                  "distance"
+                ],
+                "additionalProperties": false,
+                "default": null,
+                "title": "CreationFlowBendDocument"
               }
             },
             "additionalProperties": false,
@@ -1456,13 +1701,25 @@
                   "default": null
                 },
                 "cadenceBy": {
-                  "$ref": "./common.schema.json#/$defs/CreationDriverCurveDocument",
-                  "description": "Scales Cadence each frame by a curve of an earlier driver\u0027s phase, or null to keep it fixed. A stride on planar travel that takes its radians per metre from a curve of the body\u0027s speed lengthens its stride as the body speeds up, so its step rate rises less than its speed does.",
+                  "description": "Scales Cadence each frame by the product of one or more curves, each of an earlier driver\u0027s phase, or null to keep it fixed; authored as one curve or an array of them, as WeightBy is. A stride on planar travel that takes its radians per metre from a curve of the body\u0027s speed lengthens its stride as the body speeds up, so its step rate rises less than its speed does; a second curve of the travel direction shortens it for a sidestep.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "$ref": "./common.schema.json#/$defs/CreationDriverCurveDocument"
+                  },
                   "default": null
                 },
                 "weightBy": {
-                  "$ref": "./common.schema.json#/$defs/CreationDriverCurveDocument",
-                  "description": "Sets the level the weight eases toward while the gate holds, from a curve of an earlier driver\u0027s phase clamped to [0, 1], or null for 1. Two drivers reading one stride\u0027s phase through SignalDriverPrefix, one weighted by a falling curve of speed and one by a rising one, cross-fade a walk into a run without their legs ever leaving step.",
+                  "description": "Sets the level the weight eases toward while the gate holds: the product of one or more curves, each of an earlier driver\u0027s phase and clamped to [0, 1], or null for 1. Authored as one curve or an array of them; a single curve canonicalizes to the array form. Two drivers reading one stride\u0027s phase through SignalDriverPrefix, one weighted by a falling curve of speed and one by a rising one, cross-fade a walk into a run without their legs ever leaving step; a second curve of the travel direction blends a forward stride with a sidestep and a backpedal the same way, so a cycle authored for each direction plays where the body travels.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "$ref": "./common.schema.json#/$defs/CreationDriverCurveDocument"
+                  },
                   "default": null
                 },
                 "parts": {
@@ -1501,6 +1758,19 @@
                     "number",
                     "null"
                   ],
+                  "default": null
+                },
+                "limit": {
+                  "description": "The largest magnitude an instantaneous signal reads, in the signal\u0027s own units, before its cadence and Dynamics (null = unlimited): a hip that trails an ordinary turn but must not wind itself round a pivot reads its turn rate through a limit, as a body\u0027s own reach bounds how far it leans. Finite and positive; refused on an integrating signal and on a SignalDriverPrefix signal.",
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "range": {
+                  "$ref": "./common.schema.json#/$defs/DocumentVector2",
+                  "description": "The signal\u0027s values [from, to] that read as zero and one, before its cadence (null = the signal as it is): the reading is (signal \u2212 from) / (to \u2212 from), after Limit, held at zero and one beyond them. A move\u0027s countdown, state.bodyState.\u003Ctimer\u003E read over [its seconds, 0], reads the share of the move gone, so a progress layer plays from the move\u0027s start to its end at whatever moment a frame presents. Two finite, different numbers, literal; refused on an integrating signal and on a SignalDriverPrefix signal.",
                   "default": null
                 }
               },
@@ -1566,6 +1836,11 @@
                     "standoff": {
                       "$ref": "./common.schema.json#/$defs/DocumentScalar",
                       "description": "KindSurface: how far off the hit surface, along its normal, the tip is placed, in creation units as Reach is (null = 0 \u2014 the tip lands on the surface). The thickness of a boot\u0027s sole or the gap a claw keeps.",
+                      "default": null
+                    },
+                    "lift": {
+                      "$ref": "./common.schema.json#/$defs/DocumentScalar",
+                      "description": "KindSurface: how far back against Direction from the tip the probe starts, in creation units as Reach is (null = 0 \u2014 the probe starts at the tip); it still searches Reach past the tip. A tip the pose carries into a surface finds that surface\u0027s face rather than the inside of the solid: a foot that swings into a stair\u0027s next riser finds the top of its tread. Below zero, or beyond MaxLift, is refused.",
                       "default": null
                     },
                     "index": {
@@ -1672,6 +1947,14 @@
                         "height": {
                           "description": "The arc\u0027s peak lift, in creation units as Distance is, in [0, MaxHeight].",
                           "type": "number"
+                        },
+                        "stride": {
+                          "description": "The drift that starts a step while the driver runs, in creation units as Distance is, in (0, MaxDistance]; longer than the slip an ordinary stride leaves. Omitted (null), a moving stance holds its point for its whole window.",
+                          "type": [
+                            "number",
+                            "null"
+                          ],
+                          "default": null
                         }
                       },
                       "required": [

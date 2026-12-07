@@ -43,7 +43,7 @@ public class LambdaBuiltinTests {
         Assert.Contains(
             collection: WorldSources.Diagnose(body: "_cells: map(3, i => i)"),
             filter: diagnostic =>
-            ((diagnostic.Code == PuckDiagnosticCodes.BuiltinRefused) && diagnostic.Message.Contains(value: "first argument is an array"))
+            ((diagnostic.Code == PuckDiagnosticCodes.BuiltinRefused) && diagnostic.Message.Contains(value: "first argument must be an array or a string"))
         );
 
         Assert.Contains(

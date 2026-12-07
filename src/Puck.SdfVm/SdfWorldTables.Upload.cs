@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 
 namespace Puck.SdfVm;
@@ -46,15 +47,22 @@ public sealed partial class SdfWorldTables {
     /// <see cref="HandOffUpload"/> and <see cref="PublishUpload"/> do, for uploads handed over together), in that order,
     /// once each.</summary>
     /// <exception cref="ObjectDisposedException">The tables are disposed.</exception>
+    // The parts of opening an upload its diagnostic line names: publishing finished uploads, waiting for the upload two
+    // frames back, completing its shadow readbacks and ending the background leases on the ring slot.
+    private static readonly string[] OpenUploadSteps = ["poll", "fence", "shadows", "leases"];
+
     internal void OpenUpload() {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
             instance: this
         );
         using var attribution = GpuQueueWork.Attribute(category: GpuQueueCategory.Upload);
+        Span<long> marks = stackalloc long[OpenUploadSteps.Length + 1];
 
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         // Publishes the newest upload whose fence has already signaled.
         m_work.Poll();
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
 
         var slot = ((int)(m_uploads % FrameRingSize));
 
@@ -66,10 +74,14 @@ public sealed partial class SdfWorldTables {
             m_frameFences[((int)((m_uploads - 1UL) % FrameRingSize))].Wait();
             m_completedUploads = m_uploads;
         }
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         // Every earlier upload is complete, the slot's last among them: what its shadow selections read back is ready.
         m_shadows?.Completed(slot: slot);
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         // The flush below rewrites the slot's buffers, which a background job that leased the slot may still read.
         m_gpuWork.EndLeases(ringSlot: slot);
+        marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: OpenUploadSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long open");
         m_uploadPreviousSlot = m_currentSlot;
         m_currentSlot = slot;
 
@@ -188,6 +200,10 @@ public sealed partial class SdfWorldTables {
         // The buffer this upload posed now holds the vertices of what its posing read.
         m_posedRing.Commit(slot: slot);
         m_uploads = checked((m_uploads + 1UL));
+        if (m_meshPublicationOwed) {
+            m_meshPublicationUpload = m_uploads;
+            m_meshPublicationOwed = false;
+        }
         if (m_meshStoreCopies) { m_meshStoreCopies = false; m_meshStore.SubmittedOwed(); }
         if (m_probeSceneCopies) { m_probeSceneCopies = false; m_meshStore.ProbeScenesIfCreated?.SubmittedOwed(); }
         m_uploadedBindingRevision = m_bindingRevision;
@@ -211,7 +227,7 @@ public sealed partial class SdfWorldTables {
     /// after this call.</param>
     /// <param name="released">The callback run once the object is disposed, or <see langword="null"/> for none.</param>
     public void RetireBackgroundResource(GpuRegion replaced, Action? released = null) {
-        var item = ((released is null) ? (IDisposable)replaced : new ReleasedRegion(Region: replaced, Released: released));
+        var item = new ReleasedRegion(Region: replaced, Released: released, Work: m_gpuWork);
         var buffer = replaced.Buffer(slot: 0);
 
         if (!ReferenceEquals(objA: m_meshIrradiance, objB: buffer)) {
@@ -225,13 +241,29 @@ public sealed partial class SdfWorldTables {
         m_meshIrradianceUnbinding = unbinding;
         m_retired.Hold(item: item, pendingUse: () => (m_uploadedBindingRevision < unbinding.Revision));
     }
-    // A retired region whose owner waits to hear it was disposed.
-    private sealed record ReleasedRegion(GpuRegion Region, Action Released) : IDisposable {
+    // A retired background region. Its release is a cause that can give the quiescent background work something to take
+    // (a client that waited for the room or the retirement, as the probe service's relayout does), so it wakes the work
+    // after its owner hears: the one door every background retirement passes, so none releases without the wake
+    // (SdfGpuWork's quiescence invariant).
+    private sealed record ReleasedRegion(GpuRegion Region, Action? Released, SdfGpuWork Work) : IDisposable {
         public void Dispose() {
             Region.Dispose();
-            Released();
+            Released?.Invoke();
+            Work.Wake();
         }
     }
+
+    // The highest binding revision a retirement waits for an upload to carry (OweUploadThrough): the unbinding of a
+    // retired irradiance table (SettleMeshIrradiance) or of replaced light masks (BindMeshIrradianceLights).
+    private long m_retiredThroughRevision = -1;
+
+    private void OweUploadThrough(long revision) => m_retiredThroughRevision = Math.Max(val1: m_retiredThroughRevision, val2: revision);
+
+    /// <summary>Gets whether a retirement waits for an upload of these tables that has not been submitted: a retired
+    /// irradiance table no preparation has unbound yet, or a binding a retirement waits on that no upload has carried.
+    /// Until one does, the retired buffer stays held and the background work stays unbound, so a frame stages such
+    /// tables whether or not a view renders them (<see cref="SdfWorldPasses.ReadsPrepared"/>).</summary>
+    internal bool RetirementOwesUpload => ((m_meshIrradianceUnbinding is not null) || (m_uploadedBindingRevision < m_retiredThroughRevision));
 
     // Device teardown after drain/loss releases even unsubmitted carries.
     private void DisposeRetired(ulong completed) => m_retired.Release(completed: completed, release: static replaced => replaced.Dispose());

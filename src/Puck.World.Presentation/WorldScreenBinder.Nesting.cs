@@ -133,7 +133,11 @@ public sealed partial class WorldScreenBinder {
         }
         // Keep an observed level across held refreshes, just as the host keeps a parked portal's storage.
         // Rebuilding its children on every low-rate refresh would recompose the graph every few frames.
-        if (expand) { feed.NestingHold = WorldViewGraphHost.ParkedShrinkFrames; } else if (feed.NestingHold > 0) { feed.NestingHold--; expand = true; }
+        // A window drawing its world's far product, or waiting on it, shows none of that world's screens (FarWindowOf).
+        if (feed.FarDraw != FarWindow.Whole) {
+            expand = false;
+            feed.NestingHold = 0;
+        } else if (expand) { feed.NestingHold = WorldViewGraphHost.ParkedShrinkFrames; } else if (feed.NestingHold > 0) { feed.NestingHold--; expand = true; }
         return moved | ReconcileLevel(
             expand: expand,
             screens: screens,

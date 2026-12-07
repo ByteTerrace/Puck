@@ -13,21 +13,16 @@ namespace Puck.Platform.Windows;
 /// returns it, and the consumer's submission waits for that value on the GPU. A device that cannot open the fence, or a
 /// producer offered none, keeps the CPU wait: <see cref="Complete()"/> signals a fence of the context's own, arms an
 /// operating-system event on it (<c>ID3D11Fence::SetEventOnCompletion</c>) and blocks on that event, so the thread sleeps
-/// until the write has finished and returns zero. The wait is bounded by <see cref="CompletionTimeout"/>, after which it
-/// throws a <see cref="COMException"/> naming the device's removal reason or <c>DXGI_ERROR_DEVICE_HUNG</c> rather than
-/// wait forever. <see cref="Order"/> says which way the writes are ordered. Affine to the producer's thread; the caller
-/// holds the device's critical section when the context is shared.
+/// until the write has finished and returns zero. The wait lasts however long the device takes (<see cref="GpuFenceWait"/>):
+/// only the device's removal ends it early, with a <see cref="COMException"/> naming the removal reason.
+/// <see cref="Order"/> says which way the writes are ordered. Affine to the producer's thread; the caller holds the
+/// device's critical section when the context is shared.
 /// </summary>
 [SupportedOSPlatform("windows8.0")]
 public sealed unsafe class Win32D3D11CompletionSignal : IDisposable {
     internal const int Windows10CreatorsUpdateBuild = 15063;
 
-    private const int DeviceHungHResult = unchecked((int)0x887A0006);
-
-    /// <summary>The longest the CPU wait blocks before it reports a removed or hung device: Windows' own timeout
-    /// detection resets a device whose work has not retired within two seconds, so a wait that outlasts five times that
-    /// has no GPU work behind it.</summary>
-    public static readonly TimeSpan CompletionTimeout = TimeSpan.FromSeconds(10);
+    private const int DeviceRemovedHResult = unchecked((int)0x887A0005);
 
     private readonly ID3D11Device* m_device;
     private readonly ID3D11DeviceContext* m_context;
@@ -92,9 +87,8 @@ public sealed unsafe class Win32D3D11CompletionSignal : IDisposable {
     /// <returns>The fence value the writes signal, which the consumer's submission waits for; zero when they finished
     /// before this call returned.</returns>
     /// <exception cref="ObjectDisposedException">The signal was disposed.</exception>
-    /// <exception cref="COMException">The device was removed, or its work did not finish within
-    /// <see cref="CompletionTimeout"/>.</exception>
-    public ulong Complete() => Complete(value: (m_lastValue + 1UL));
+    /// <exception cref="COMException">The device was removed.</exception>
+    public ulong Complete() =>Complete(value: (m_lastValue + 1UL));
     /// <summary>Completes the writes recorded on the immediate context so far for another device to read, signalling a
     /// value another counter hands out: the ring the writes land in, when more than one producer signals its fence over
     /// time (<see cref="LatestSlotPublication.NextFenceValue"/>).</summary>
@@ -103,8 +97,7 @@ public sealed unsafe class Win32D3D11CompletionSignal : IDisposable {
     /// <returns><paramref name="value"/>, which the consumer's submission waits for; zero when the writes finished before
     /// this call returned.</returns>
     /// <exception cref="ObjectDisposedException">The signal was disposed.</exception>
-    /// <exception cref="COMException">The device was removed, or its work did not finish within
-    /// <see cref="CompletionTimeout"/>.</exception>
+    /// <exception cref="COMException">The device was removed.</exception>
     public ulong Complete(ulong value) {
         ObjectDisposedException.ThrowIf(
             condition: (m_fence is null),
@@ -114,12 +107,12 @@ public sealed unsafe class Win32D3D11CompletionSignal : IDisposable {
         using var attribution = GpuQueueWork.Attribute(category: GpuQueueCategory.Transfer);
 
         if (Order.SharedFence) {
-            m_lastValue = value;
             GpuQueueWork.Process.Signal();
             m_context4->Signal(
                 Value: value,
                 pFence: m_fence
             );
+            m_lastValue = value;
             m_context->Flush();
 
             return value;
@@ -140,11 +133,10 @@ public sealed unsafe class Win32D3D11CompletionSignal : IDisposable {
     }
 
     // Signals the context's own fence behind everything recorded so far and sleeps on an event the fence sets once that
-    // value is reached. The event is armed after the signal is queued: a value already reached sets it at once. On a
-    // timeout the device's removal reason names the fault, and a device still alive is reported hung. Issued on a
-    // producer's thread at its cadence, never on the render thread.
+    // value is reached, however long the device takes (GpuFenceWait). The event is armed after the signal is queued: a
+    // value already reached sets it at once. Issued on a producer's thread at its cadence, never on the render thread.
     private void WaitForCompletion() {
-        var value = ++m_lastValue;
+        var value = (m_lastValue + 1UL);
         var completed = m_completed!;
 
         _ = completed.Reset();
@@ -153,32 +145,54 @@ public sealed unsafe class Win32D3D11CompletionSignal : IDisposable {
             Value: value,
             pFence: m_fence
         );
+        m_lastValue = value;
         m_context->Flush();
         m_fence->SetEventOnCompletion(
             Value: value,
             hEvent: new HANDLE(value: ((void*)completed.SafeWaitHandle.DangerousGetHandle()))
         );
 
-        if (completed.WaitOne(timeout: CompletionTimeout)) {
-            return;
-        }
-
-        // The generated wrapper throws the removal reason as a failed HRESULT and returns when the device is alive.
-        var reason = 0;
-
-        try {
-            m_device->GetDeviceRemovedReason();
-        } catch (COMException removal) {
-            reason = removal.HResult;
-        }
-
-        throw new COMException(
-            errorCode: ((0 != reason) ? reason : DeviceHungHResult),
-            message: ((0 != reason)
-                ? $"the Direct3D 11 device was removed (0x{reason:X8}) before its writes finished"
-                : $"the Direct3D 11 device's writes did not finish within {CompletionTimeout.TotalSeconds:0} seconds"
-            )
+        var slices = new CompletionSlices(
+            completed: completed,
+            device: m_device,
+            fence: m_fence,
+            value: value
         );
+
+        GpuFenceWait.Until(fence: ref slices, source: "Puck.Platform.Windows");
+    }
+
+    // One completion wait's slices: sleeps on the armed event, then reads the fence and, while it is short of the value,
+    // the device's removal reason. A removed device's fence reads UINT64_MAX.
+    private readonly struct CompletionSlices(ManualResetEvent completed, ID3D11Device* device, ID3D11Fence* fence, ulong value) : IGpuFenceSlices {
+        public ulong? Completed => fence->GetCompletedValue();
+
+        public string Describe() => $"d3d11 fence 0x{((nuint)fence):X} for value {value}";
+        public bool WaitSlice(TimeSpan slice) {
+            _ = completed.WaitOne(timeout: slice);
+
+            var reached = fence->GetCompletedValue();
+
+            if ((reached != ulong.MaxValue) && (reached >= value)) {
+                return true;
+            }
+
+            // The generated wrapper throws the removal reason as a failed HRESULT and returns while the device is alive.
+            // Its HRESULT mapping throws some results as types other than COMException (E_OUTOFMEMORY as an
+            // OutOfMemoryException, E_INVALIDARG as an ArgumentException), so every failed result is the removal.
+            try {
+                device->GetDeviceRemovedReason();
+            } catch (Exception removal) when (removal.HResult < 0) {
+                throw new COMException(
+                    errorCode: removal.HResult,
+                    message: $"the Direct3D 11 device was removed (0x{removal.HResult:X8}) before its writes finished"
+                );
+            }
+
+            return ((reached == ulong.MaxValue)
+                ? throw new COMException(errorCode: DeviceRemovedHResult, message: "the Direct3D 11 device's fence read a removed device before its writes finished")
+                : false);
+        }
     }
 
     // Opens a Direct3D 12 shared fence on a Direct3D 11 device, or creates a fence of the device's own, with the

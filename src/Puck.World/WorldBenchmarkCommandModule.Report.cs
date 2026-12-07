@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Puck.Abstractions;
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Memory;
 using Puck.Commands;
 using Puck.Hosting;
@@ -141,28 +142,27 @@ public sealed partial class WorldBenchmarkCommandModule {
     }
 
     // The run's provenance over its chapters, from the first chapter's opening (settled or not, as it was stamped then) to
-    // now; a run that opened no chapter covers no window and reads unsettled at its opening.
+    // the run's closing mark. A run that opened no chapter covers no window and reads unsettled at its opening.
     private ReadingProvenance Provenance() {
         var first = ((m_chapters.Count > 0) ? m_chapters[0] : null);
         var opening = (first?.SettledAtBegin ?? "the run opened no chapter");
         var settled = new SettledEnds(
             Applies: true,
-            Closing: SettledEnds.Moving(state: measurement),
-            Opening: (string.Equals(a: opening, b: Puck.Abstractions.Counting.MeasurementState.Settled, comparisonType: StringComparison.Ordinal) ? null : opening)
+            Closing: (m_closingStamp == MeasurementState.Settled ? null : m_closingStamp),
+            Opening: (opening == MeasurementState.Settled ? null : opening)
         );
 
         return ReadingProvenance.Since(device: deviceProfile?.Current.Profile, from: (first?.BeginStamp ?? System.Diagnostics.Stopwatch.GetTimestamp()), settled: settled, timing: true);
     }
     // Writes the run's report and frames, whole or partial, and answers with the summary it also narrates on standard error.
     private CommandResult Finish(string? reason, int dropped, HostFrameRecording? recording) {
-        var settledStamp = Puck.Abstractions.Counting.MeasurementState.Stamp(state: measurement);
         var provenance = Provenance();
         var text = new StringBuilder();
         var report = new JsonObject {
             ["schema"] = "puck.benchmark.run.v2",
             ["route"] = m_route,
             ["routeIdentity"] = m_routeIdentity,
-            ["settled"] = settledStamp,
+            ["settled"] = m_closingStamp,
             ["settledAtStart"] = ((m_chapters.Count > 0) ? m_chapters[0].SettledAtBegin : null),
             ["complete"] = (reason is null),
             ["ended"] = (reason ?? "the last chapter ended"),
@@ -194,7 +194,7 @@ public sealed partial class WorldBenchmarkCommandModule {
 
         gpuTiming?.RequireRecording(false);
 
-        _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"[world.benchmark: '{m_route}' {((reason is null) ? "finished" : $"ended early ({reason}; {dropped} armed line(s) dropped)")}; {settledStamp}; {provenance.Quiet!.Stamp}; {m_entry}");
+        _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"[world.benchmark: '{m_route}' {((reason is null) ? "finished" : $"ended early ({reason}; {dropped} armed line(s) dropped)")}; {m_closingStamp}; {provenance.Quiet!.Stamp}; {m_entry}");
         if (report["preparation"] is JsonObject prepared) {
             _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"; {prepared["what"]} prepared in {prepared["seconds"]!.GetValue<double>():0.0} s before the run, outside its frames");
         }
@@ -312,6 +312,7 @@ public sealed partial class WorldBenchmarkCommandModule {
             ["endPlaces"] = PlacesOf(read: chapter.EndPlaces),
             ["placesVisited"] = (chapter.Driven ? Strings(values: chapter.Visited.Select(selector: static visit => visit.Place)) : Visited(chapter: chapter)),
             ["stateHash"] = chapter.Hash?.Answer,
+            ["stateComponents"] = chapter.Components?.Answer,
             ["stateCheck"] = chapter.StateCheck?.DeepClone(),
             ["disturbed"] = Strings(values: Disturbances(chapter: chapter, statistics: statistics)),
             ["ticksShed"] = chapter.Shed,

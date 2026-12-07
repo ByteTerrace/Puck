@@ -131,13 +131,17 @@ public sealed partial class SdfPassPlanLawTests {
             _ = Assert.Throws<ArgumentException>(testCode: () => SdfWorldPackage.WithGlass(fragment: glassed));
         }
     }
-    // Every glass fragment a view can select compiles: each base fragment, binned or not, with the display stage or
-    // without, glass added where SdfWorldPasses adds it (after the bins, before the display).
+    // Every glass fragment a view can select compiles: each base fragment, binned or not, the binned temporal one also
+    // deciding a rate, with the display stage or without, glass added where SdfWorldPasses adds it (after the bins and the
+    // rate, before the display).
     [Fact]
     public void EveryGlassFragmentAViewSelectsCompiles() {
-        foreach (var source in new[] { SdfWorldPackage.NativeFragment, SdfWorldPackage.Fragment, SdfWorldPackage.TemporalFragment, SdfWorldPackage.RateFragment }) {
-            foreach (var binned in new[] { source, SdfWorldPackage.WithBins(fragment: source) }) {
-                var glassed = SdfWorldPackage.WithGlass(fragment: binned);
+        foreach (var source in new[] { SdfWorldPackage.NativeFragment, SdfWorldPackage.Fragment, SdfWorldPackage.TemporalFragment }) {
+            var binned = SdfWorldPackage.WithBins(fragment: source);
+            var variants = (SdfWorldPackage.IsTemporal(fragment: source) ? new[] { source, binned, SdfWorldPackage.WithRate(fragment: binned) } : [source, binned]);
+
+            foreach (var variant in variants) {
+                var glassed = SdfWorldPackage.WithGlass(fragment: variant);
 
                 Assert.NotNull(@object: FragmentPlan(fragment: glassed));
                 Assert.NotNull(@object: FragmentPlan(fragment: SdfWorldPackage.WithDisplay(fragment: glassed, quality: Puck.Hosting.BloomQuality.High)));

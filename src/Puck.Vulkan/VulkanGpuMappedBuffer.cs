@@ -87,6 +87,8 @@ public sealed unsafe class VulkanGpuMappedBuffer : IGpuMappedBuffer {
     public ulong MappedBytes => m_mapped;
     /// <inheritdoc/>
     public ulong SpareBytes => m_arena.SparePageBytes(memoryTypeIndex: m_memoryType);
+    /// <inheritdoc/>
+    public void EnsureRoom(ulong bytes) => m_arena.EnsurePageRoom(bytes: bytes, family: m_family, memoryTypeIndex: m_memoryType);
 
     /// <summary>Returns the bytes one mapping of a sparse buffer on a device covers (<see cref="ChunkBytes"/>), or zero
     /// where the device enabled no sparse buffers.</summary>
@@ -169,7 +171,12 @@ public sealed unsafe class VulkanGpuMappedBuffer : IGpuMappedBuffer {
         }
     }
     /// <inheritdoc/>
+    /// <exception cref="DeviceLostException">The buffer's device is being destroyed.</exception>
     public void Map(ulong offset, ulong bytes) {
+        // A chunk's pages may need a new allocation on the device, made on whichever thread maps (a residency lane beside
+        // the frame included), so the buffer's own device is held while they are placed and bound.
+        using var hold = m_device.Hold();
+
         lock (m_gate) {
             ObjectDisposedException.ThrowIf(condition: m_disposed, instance: this);
             GpuMappedChunks.RequireRange(bytes: bytes, offset: offset, sizeBytes: SizeBytes);
@@ -177,6 +184,13 @@ public sealed unsafe class VulkanGpuMappedBuffer : IGpuMappedBuffer {
 
             var (first, last) = GpuMappedChunks.Touched(bytes: bytes, chunkBytes: MappingBytes, offset: offset);
             var taken = new List<(int Chunk, VulkanPagePlacement Pages)>();
+            var wanted = 0UL;
+
+            for (var chunk = first; (chunk <= last); chunk++) {
+                if (m_chunks[chunk] is null) { wanted += MappingBytes; }
+            }
+            // A thread that defers block creation asks for every block the burst lacks at once, before it takes any run.
+            m_arena.EnsurePageRoom(bytes: wanted, family: m_family, memoryTypeIndex: m_memoryType);
 
             // Every run is placed before any binding is queued, so a refusal gives back what it took and binds nothing.
             try {

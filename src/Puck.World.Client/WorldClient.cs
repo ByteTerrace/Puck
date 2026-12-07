@@ -318,9 +318,9 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     private int m_solidHoldingRevision;
     private WorldDocumentVersion m_documentVersion;
 
-    // The field and document rows a snapshot's cell writes moved, handed to the state mirror.
-    private readonly int[] m_movedCells = new int[StateCapacity.MaxRows];
-    private readonly int[] m_movedBodyState = new int[WorldDocumentStateView.MaxMovedBodyState];
+    // The rows a snapshot moved, handed to the state mirror's one refresh: the field and document rows its cell writes
+    // moved, then the action-state rows its entries moved.
+    private readonly int[] m_movedRows = new int[StateCapacity.MaxRows + WorldDocumentStateView.MaxMovedBodyState];
 
     // The accepted-lever applier (see WorldSessionLeverSink). Optional so a client composed without the presentation
     // services — a headless or test host — simply drops accepted levers rather than failing to construct.
@@ -418,8 +418,16 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// with a snapshot, so every frame read in it reads that snapshot's poses; read it before <see cref="Tick"/>.</summary>
     public WorldStreamSpan Span => new(Closed: false, Generation: Volatile.Read(location: ref m_spanGeneration), Ordinal: 0L, Stream: m_spanStream);
 
+    /// <summary>Gets the client's image revision: the ordinal of the latest record of <see cref="Span"/> whose content the
+    /// client has applied, a document, rows, values or a snapshot; zero before any, and from the moment a span ends until
+    /// the next span's first snapshot is applied. It moves only after a record's content is applied, so a reader that
+    /// reads <see cref="Span"/>, then this, then the content reads content at least as new as the revision
+    /// (<see cref="WorldFrameDelivery.Revision"/>).</summary>
+    public long Revision => Interlocked.Read(location: ref m_revision);
+
     private ulong m_spanStream;
     private long m_spanGeneration;
+    private long m_revision;
     // The client's one door: every record passes it on its stamp before anything the record carries is applied, so a
     // record of a replaced timeline never moves the client, and the first record of the next one runs WithdrawSpan
     // before it is applied.
@@ -433,7 +441,9 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
 
     private long m_arrivalTimestamp;
 
-    /// <summary>The last delivered snapshot's step width, in engine ticks.</summary>
+    /// <summary>Gets the engine ticks the authority's clock advanced between the latest image that advanced the tick and
+    /// the image before it: the interval the interpolation spans, a sampled stream's whole interval rather than one
+    /// tick's width. An image at the tick already held leaves it as it was.</summary>
     public ulong StepTicks { get; private set; }
     /// <summary>The presentation fraction since the last snapshot arrived, shared with session views.</summary>
     public float InterpolationAlpha => WorldSessionMirror.ResolveInterpolationAlpha(
@@ -619,18 +629,18 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// rows (already summed by <see cref="SeatController.HeldIntent"/>), rotated by the frame the world declared on
     /// its MoveAdvance/MoveStrafe pair (<see cref="WorldChannelTable.MoveFrame"/> — <see cref="ChannelFrame.Camera"/>
     /// by the camera yaw, <see cref="ChannelFrame.Heading"/> by the body's authoritative HEADING off the wire
-    /// (<see cref="WorldAuthorityEndpoint.TryEntityHeading(int, out float)"/> — never the drawn attitude, which the sim's facing snap
-    /// angles toward the travel), <see cref="ChannelFrame.World"/> not at all), and the stick's <c>player.move</c> or
-    /// <c>player.move.strafe</c> sample, camera-framed by those verbs' definition. A movement-facing stick or
-    /// camera-framed channel row latches its camera yaw when movement begins (<see cref="SeatController.CameraFrameYaw"/>),
-    /// while action-strafe deliberately follows the live look yaw every tick so holding forward and turning bends
-    /// the trajectory with the character. Held free look temporarily resolves that stick against authoritative body
+    /// (<see cref="WorldAuthorityEndpoint.TryEntityHeading(int, out float)"/> — never the drawn attitude),
+    /// <see cref="ChannelFrame.World"/> not at all), and the stick's <c>player.move</c> or <c>player.move.strafe</c>
+    /// sample, camera-framed by those verbs' definition. A <c>player.move</c> stick or a camera-framed channel row
+    /// latches its camera yaw when movement begins (<see cref="SeatController.CameraFrameYaw"/>) and turns it only with
+    /// the look the player turns, so a camera following the body never bends the push, while
+    /// <c>player.move.strafe</c> follows the live look yaw every tick. Held free look temporarily resolves that stick against authoritative body
     /// heading instead, fully decoupling camera orbit from locomotion. Each pair is clamped to the
     /// unit disc before its rotation (two full keys are one direction at full speed), the two are summed and clamped
-    /// once per axis (the fold's rule). A movement-facing camera contribution also turns the body's HEADING to the way
-    /// it moves: <c>player.move</c> writes its world direction to FaceX/FaceZ, while <c>player.move.strafe</c> preserves
-    /// heading; camera-framed channel rows retain their authored movement-facing behavior;
-    /// <c>player.steer</c> or <c>player.look.steer</c> composes after this and wins. Under a kit on the sim's own
+    /// once per axis (the fold's rule). Nothing here writes the body's facing: a kit with
+    /// <see cref="WorldMotion.Facing"/> turns the body toward its push in the simulation, and
+    /// <c>player.steer</c>, <c>player.look.steer</c> or a first-person look composes the FaceX/FaceZ aim after this,
+    /// which outranks it there. Under a kit on the sim's own
     /// <see cref="MotionMoveFrame.Heading"/> arm nothing rotates (the validator keeps such a world's pair
     /// World-framed) — the stick folds in raw beside the rows. The kit is the body's own, as its authority last
     /// delivered it. Under <see cref="MotionMoveFrame.Aim"/>, while the delivered body is held up by a free hold
@@ -643,9 +653,8 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// <param name="endpoint">The authority that owns the body and supplies its current orientation.</param>
     /// <param name="definition">The definition of the instance receiving the intent.</param>
     /// <param name="intent">The seat's held-row intent (no stick sample in it).</param>
-    /// <returns><paramref name="intent"/> with <c>MoveAdvance</c>/<c>MoveStrafe</c> (and, for a camera-framed
-    /// movement-facing contribution, <c>FaceX</c>/<c>FaceZ</c>) composed into world axes; unchanged when nothing moves or the body
-    /// pose the frame needs is unavailable.</returns>
+    /// <returns><paramref name="intent"/> with <c>MoveAdvance</c>/<c>MoveStrafe</c> composed into world axes; unchanged when
+    /// nothing moves or the body pose the frame needs is unavailable.</returns>
     private PlayerIntent ComposeMoveFrame(int slot, int bodyIndex, WorldAuthorityEndpoint endpoint, WorldDefinition definition, PlayerIntent intent) {
         if (m_roster.Seat(slot: slot) is not { } seat) {
             return intent;
@@ -667,7 +676,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         var stickStrafe = ((float)stick.X);
         var rowsMove = ((rowForward != 0f) || (rowStrafe != 0f));
         var stickMoves = ((stickForward != 0f) || (stickStrafe != 0f));
-        var facesTravel = (stickMoves && (move.Behavior == SeatMoveBehavior.FaceTravel));
+        var stickLatches = (stickMoves && (move.Behavior == SeatMoveBehavior.LatchedCamera));
 
         if (
             !rowsMove &&
@@ -728,7 +737,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         );
 
         if (onFace) {
-            facesTravel = false;
+            stickLatches = false;
 
             if (frame == ChannelFrame.Camera) {
                 frame = ChannelFrame.Heading;
@@ -795,7 +804,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         var latchedCameraYaw = (seat.CameraFrameYaw ?? liveCameraYaw);
         var latchesCameraYaw = (
             ((frame == ChannelFrame.Camera) && rowsMove) ||
-            facesTravel
+            stickLatches
         );
 
         seat.CameraFrameYaw = (latchesCameraYaw
@@ -810,7 +819,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         });
         var stickYaw = (headingFramed
             ? bodyHeading
-            : (facesTravel
+            : (stickLatches
                 ? latchedCameraYaw
                 : liveCameraYaw
         ));
@@ -862,36 +871,6 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
                 stickForward: stickForward,
                 stickStrafe: stickStrafe,
                 stickYaw: stickYaw
-            );
-        }
-
-        // A camera-framed contribution turns the heading to the way it moves — the stick's direction when it moves,
-        // else the rows' when THEY are camera-framed. Heading-framed rows never turn the heading: the Turn role owns
-        // that (the sim's facing snap still angles the drawn attitude toward the travel).
-        var (faceForward, faceStrafe) = (facesTravel
-            ? (stickWorldForward, stickWorldStrafe)
-            : (((frame == ChannelFrame.Camera) && rowsMove)
-                ? (rowWorldForward, rowWorldStrafe)
-                : (0f, 0f)
-        ));
-
-        if (
-            ((faceForward != 0f) || (faceStrafe != 0f)) &&
-            (roles.FaceX >= 0) &&
-            (roles.FaceZ >= 0)
-        ) {
-            // The sim reads planar movement as (MoveStrafe, -MoveAdvance) in world X/Z and a facing as the direction
-            // (FaceX, FaceZ) — the same vector, so the body faces its own travel exactly.
-            var length = MathF.Sqrt(x: ((faceForward * faceForward) + (faceStrafe * faceStrafe)));
-
-            intent = WriteFacing(
-                facing: new Vector3(
-                    x: (faceStrafe / length),
-                    y: 0f,
-                    z: (-faceForward / length)
-                ),
-                intent: intent,
-                roles: roles
             );
         }
 
@@ -1206,7 +1185,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         yawPerTick = ((-preference.StickLookRate / definition.SimulationRateHz) * (preference.InvertYaw ? -1f : 1f));
         latchedMoveYaw = ((seat.FreeLooking && route.Endpoint.TryEntityHeading(heading: out var freeHeading, index: route.EntityIndex))
             ? freeHeading
-            : ((seat.Move.Behavior == SeatMoveBehavior.FaceTravel) ? seat.CameraFrameYaw : null));
+            : ((seat.Move.Behavior == SeatMoveBehavior.LatchedCamera) ? seat.CameraFrameYaw : null));
         return true;
     }
     /// <summary>Consumes each seat's right-stick and toggled motion-control samples into its seat-owned view state
@@ -1220,9 +1199,8 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     /// <param name="carried">Whether a tick of the authority behind an endpoint is about to execute beside the frame
     /// and carry this step: a seat routed to such an endpoint holds its step until <see cref="PresentSeatLook"/>
     /// names the endpoint (<see cref="WorldSeatViewState.CompleteTick"/>).</param>
-    /// <param name="remoteInPlaceTurn">Receives any yaw turn applied from a remote authority's in-place portal carry.</param>
     /// <exception cref="ArgumentNullException"><paramref name="carried"/> is <see langword="null"/>.</exception>
-    public void AdvanceSeatViews(float deltaSeconds, Func<WorldAuthorityEndpoint, bool> carried, Action<int, FixedQ4816>? remoteInPlaceTurn = null) {
+    public void AdvanceSeatViews(float deltaSeconds, Func<WorldAuthorityEndpoint, bool> carried) {
         ArgumentNullException.ThrowIfNull(argument: carried);
         SeatClockSeconds += deltaSeconds;
 
@@ -1234,7 +1212,6 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             seat.View.BeginTick();
             AdvanceSeatView(
                 deltaSeconds: deltaSeconds,
-                remoteInPlaceTurn: remoteInPlaceTurn,
                 seat: seat,
                 slot: slot
             );
@@ -1255,7 +1232,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         }
     }
 
-    private void AdvanceSeatView(SeatController seat, int slot, float deltaSeconds, Action<int, FixedQ4816>? remoteInPlaceTurn) {
+    private void AdvanceSeatView(SeatController seat, int slot, float deltaSeconds) {
         var route = m_seatRouter.Route(slot: slot);
         var definition = route.Endpoint.Definition;
 
@@ -1284,28 +1261,27 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             routeEpoch: route.Epoch,
             yawReference: definition.Views.SeatControl.YawReference
         );
-        if (inPlaceTurn != FixedQ4816.Zero) {
-            if ((definition.Views.SeatControl.YawReference == WorldSeatYawReference.World) && (seat.CameraFrameYaw is { } carriedFrame)) {
-                seat.CameraFrameYaw = VectorFunctions.WrapAngle(radians: (carriedFrame + ((float)inPlaceTurn)));
-            }
-            remoteInPlaceTurn?.Invoke(arg1: slot, arg2: inPlaceTurn);
+        if (inPlaceTurn != 0f) {
+            seat.TurnCameraFrame(turn: inPlaceTurn, yawReference: definition.Views.SeatControl.YawReference);
         }
 
-        // A body posed or teleported to a new heading carries a world-referenced look with it, ahead of this tick's nudge.
+        // A body that jumped (posed, teleported, or handed to another authority) carries the look with it, ahead of
+        // this tick's nudge.
         if (route.Endpoint.TryEntityHeading(
             index: route.EntityIndex,
             heading: out var observedHeading,
             poseEpoch: out var observedEpoch
         ) && seat.View.ObserveBody(
+            control: definition.Views.SeatControl,
             heading: observedHeading,
+            keptTurn: out var keptTurn,
             poseEpoch: observedEpoch,
-            routeEpoch: route.Epoch,
-            yawReference: definition.Views.SeatControl.YawReference
+            routeEpoch: route.Epoch
         )) {
-            seat.CameraFrameYaw = null;
+            seat.TurnCameraFrame(turn: keptTurn, yawReference: definition.Views.SeatControl.YawReference);
         }
 
-        seat.View.Nudge(
+        seat.TurnLook(
             input: lookRate,
             yawScale: deltaSeconds,
             pitchScale: deltaSeconds,
@@ -1414,6 +1390,15 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             engineTick: m_engineTick,
             tick: m_tick
         );
+        Applied(stream: in stream);
+    }
+    // Publishes the revision a record's applied content stands at, after it is applied, while the record belongs to the
+    // span frames read (Span). A record of a span Span has not moved to yet leaves the revision where the span's end put
+    // it, zero, until the snapshot that moves Span publishes its own.
+    private void Applied(in WorldStreamStamp stream) {
+        if ((stream.Stream == m_spanStream) && (stream.Generation == Volatile.Read(location: ref m_spanGeneration))) {
+            _ = Interlocked.Exchange(location1: ref m_revision, value: stream.Ordinal);
+        }
     }
     /// <inheritdoc/>
     /// <remarks>Rows that move placements alone are judged as a state delivery that moved them is
@@ -1434,6 +1419,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             NotePlacementChange(change: change, holdings: holdings, solid: solid);
         }
         BeginVersion(version);
+        Applied(stream: in stream);
     }
     // Moves the revision a placement change asks for: a sweep that moved only holdings leaves the composition to the
     // scene, which presents a row whose every response it keeps at hand by its copies and composes again only for the
@@ -1468,6 +1454,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     // Frames read until that snapshot keep the old poses under the old span (Span moves with the snapshot), so no
     // frame pairs a pose of one timeline with the other.
     private void WithdrawSpan() {
+        _ = Interlocked.Exchange(location1: ref m_revision, value: 0L);
         m_poses.Restart();
         m_solidScales.Restart();
         m_nets.Restart();
@@ -1500,23 +1487,20 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
     public void DeliverSnapshot(in WorldSnapshot snapshot, in WorldStreamStamp stream) {
         if (!m_ingress.Admit(opens: false, stream: in stream)) { return; }
         m_solidScaleAlpha = 1f;
-        m_solidScales.Deliver(sizes: snapshot.SolidScales.Span);
-        m_nets.Deliver(nodes: snapshot.Nets.Span);
-        m_poses.Begin();
+        // The one decision every per-image endpoint of this delivery reads: the poses, the sampled sizes, the nets, the
+        // easers' decay, the interval and its arrival.
+        var elapsed = WorldSessionMirror.StartsInterval(heldTick: m_tick, started: (StepTicks != 0UL), tick: snapshot.Tick);
+
+        m_solidScales.Deliver(sizes: snapshot.SolidScales.Span, startsInterval: elapsed);
+        m_nets.Deliver(nodes: snapshot.Nets.Span, startsInterval: elapsed);
+        m_poses.Begin(startsInterval: elapsed);
 
         // Field and document row cells are state the snapshot carries beside the document; the mirror re-reads the
-        // rows they moved.
-        var movedCells = m_stateView.ApplyFieldCells(
+        // rows they moved in the image's one refresh, below.
+        var movedRows = m_stateView.ApplyFieldCells(
             deltas: snapshot.FieldCells.Span,
-            moved: m_movedCells
+            moved: m_movedRows
         );
-
-        if ((movedCells > 0) && !m_pendingStateInstall) {
-            m_stateMirror.RefreshRows(ordinals: m_movedCells.AsSpan(
-                length: movedCells,
-                start: 0
-            ));
-        }
 
         // Another authority's snapshot moves every entity's address.
         m_bodyChangesWhole |= (m_authority != snapshot.Authority);
@@ -1601,17 +1585,10 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         }
 
         // A body's action state is likewise carried beside the document, on its entry.
-        var movedBodyState = m_stateView.TakeMovedBodyState(moved: m_movedBodyState);
-
-        if ((movedBodyState > 0) && !m_pendingStateInstall) {
-            m_stateMirror.RefreshRows(ordinals: m_movedBodyState.AsSpan(
-                length: movedBodyState,
-                start: 0
-            ));
-        }
+        movedRows += m_stateView.TakeMovedBodyState(moved: m_movedRows.AsSpan(start: movedRows));
 
         var peers = 0;
-        var stepSeconds = ((float)FixedTickConversion.ToSeconds(ticks: snapshot.StepTicks));
+        var stepSeconds = (elapsed ? ((float)FixedTickConversion.ToSeconds(ticks: snapshot.StepTicks)) : 0f);
 
         m_poses.Complete();
         m_posesDelivered = true;
@@ -1643,16 +1620,22 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             // Published after the tick, so a reader that sees the new span sees the span's own tick.
             Volatile.Write(location: ref m_spanGeneration, value: stream.Generation);
         }
+        // After the span, so a reader that sees this snapshot's revision sees its span.
+        _ = Interlocked.Exchange(location1: ref m_revision, value: stream.Ordinal);
         m_engineTick = snapshot.EngineTick;
-        StepTicks = snapshot.StepTicks;
-        m_arrivalTimestamp = WorldDeliveryClock.Arrival;
+        if (elapsed) {
+            StepTicks = snapshot.StepTicks;
+            m_arrivalTimestamp = WorldDeliveryClock.Arrival;
+        }
         m_authority = snapshot.Authority;
         if (m_pendingStateInstall) {
+            // The install reads every slot, the moved rows among them.
             m_pendingStateInstall = false;
             m_stateMirror.Install(completingDelivery: true, engineTick: m_engineTick, tick: m_tick);
         } else {
-            // A tick no state delivery refreshed still moves every bound cell whose value-over-time trait has not rested.
-            m_stateMirror.Advance(engineTick: m_engineTick, tick: m_tick);
+            // The image's one mirror refresh: the rows its cells and action state moved, and every bound cell whose
+            // value-over-time trait has not rested, under one interval decision (WorldStateMirror.Advance).
+            m_stateMirror.Advance(engineTick: m_engineTick, moved: m_movedRows.AsSpan(length: movedRows, start: 0), tick: m_tick);
         }
         var cues = WorldPresentationCueFeed.Capture(snapshot);
         if (cues.Cues.Length != 0) { CueFrames.Publish(cues); }
@@ -1684,6 +1667,7 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
 
         BeginVersion(version: version);
         m_stateMirror.Refresh(notifyDelivery: false, stamp: in stamp);
+        Applied(stream: in stream);
     }
 
     // Records the version a document was delivered at. A different activation is a different world: the state mirror

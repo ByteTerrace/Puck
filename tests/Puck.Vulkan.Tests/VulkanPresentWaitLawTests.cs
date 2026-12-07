@@ -25,7 +25,7 @@ public sealed unsafe class VulkanPresentWaitLawTests {
         using var capture = EngineDiagnostics.Capture(sink: diagnostics);
         var device = new VulkanDeviceCommands(17, Procedures(), deviceFaultEnabled: false);
         using var logical = new VulkanLogicalDevice(device, default, new VkQueue(familyIndex: 0, handle: 31), new VkQueue(familyIndex: 0, handle: 32), new LogicalApi());
-        var sync = new SynchronizationApi();
+        var sync = new SignaledFences();
         var api = new PresentationApi();
         var presenter = new VulkanFramePresenter(framePresentationApi: api, frameSynchronizationApi: sync);
         var resources = new VulkanCommandResources(device, [41], 40, new CommandResourcesApi());
@@ -110,20 +110,10 @@ public sealed unsafe class VulkanPresentWaitLawTests {
             return ((presentId <= Displayed) ? VkResult.Success : VkResult.Timeout);
         }
     }
-    private sealed class SynchronizationApi : IVulkanFrameSynchronizationApi {
-        public VkResult CreateFence(VulkanFrameSynchronizationCreateRequest request, out nint fenceHandle) => throw new NotSupportedException();
-        public VkResult CreateSemaphore(VulkanFrameSynchronizationCreateRequest request, out nint semaphoreHandle) => throw new NotSupportedException();
-        public void DestroyFence(VulkanDeviceCommands device, nint fenceHandle) { }
-        public void DestroySemaphore(VulkanDeviceCommands device, nint semaphoreHandle) { }
-        public VkResult GetFenceStatus(VulkanDeviceCommands device, nint fenceHandle) => VkResult.Success;
-        public VkResult ResetFence(VulkanDeviceCommands device, nint fenceHandle) => VkResult.Success;
-        public VkResult WaitForFence(VulkanDeviceCommands device, nint fenceHandle, ulong timeout) => VkResult.Success;
-    }
     private sealed class LogicalApi : IVulkanLogicalDeviceApi {
         public VkResult CreateLogicalDevice(VulkanLogicalDeviceCreateRequest request, out VulkanDeviceCommands? device) => throw new NotSupportedException();
         public void DestroyDevice(VulkanDeviceCommands device) { }
         public nint GetDeviceQueue(VulkanDeviceCommands device, uint queueFamilyIndex, uint queueIndex) => throw new NotSupportedException();
-        public VkResult WaitIdle(VulkanDeviceCommands device) => VkResult.Success;
     }
     private sealed class CommandResourcesApi : IVulkanCommandResourcesApi {
         public VkResult AllocateCommandBuffers(VulkanCommandBufferAllocateRequest request, nint buffer, uint commandBufferCount) => throw new NotSupportedException();

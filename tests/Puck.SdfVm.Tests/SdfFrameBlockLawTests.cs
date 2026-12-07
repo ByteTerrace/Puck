@@ -62,14 +62,15 @@ public sealed class SdfFrameBlockLawTests {
     // The values the writer leaves as their zero default on every frame: the extent, which the node writes, the view
     // base, since each instance renders its one view at row zero, and the mesh path's values, which the pass recorder
     // writes per pass after it.
-    private static readonly string[] ZeroValues = [ShaderFrameInterface.Extent, SdfWorldPackage.ViewBase, SdfWorldPackage.PreviousView,
+    // The preceding view and its flow lanes are written together by WritePreviousView, which this fixture does not call.
+    private static readonly string[] ZeroValues = [ShaderFrameInterface.Extent, SdfWorldPackage.ViewBase, SdfWorldPackage.PreviousView, SdfWorldPackage.PreviousFlowLanes,
         // This fixture reads neither clock, lanes nor edges; the targeted read-flag law covers their nonzero cases.
         SdfWorldPackage.FlowClock, SdfWorldPackage.WorldLanes, SdfWorldPackage.InkEdges,
         SdfWorldPackage.ShadePrograms, SdfWorldPackage.ShadeDefault, SdfWorldPackage.ShadeView, SdfWorldPackage.ShadeIdentity, SdfWorldPackage.ShadeDemand,
         // The fixture's view carries no clip, and keeps no trail, which the recorder's temporal values carry.
         SdfWorldPackage.ViewClip, SdfWorldPackage.HistoryTrail,
-        // The bins pass alone reads the widths, and its recorder writes them from the frame's plan just before it dispatches
-        // (SdfFrameBlock.WriteShadeBins).
+        // The views filter and bins passes alone read the widths, and their recorder writes them from the frame's plan
+        // just before each dispatches (SdfFrameBlock.WriteShadeBins).
         SdfWorldPackage.ShadeBinWidths,
         // The reflection pass's cell and step budget are its recorder's, which follows the pass's records
         // (SdfFrameBlock.WriteScreenReflections).
@@ -90,8 +91,8 @@ public sealed class SdfFrameBlockLawTests {
         // sky composes it in nits and exposes it with its own layers.
         SdfWorldPackage.ExposeShare];
     // The values whose trailing components no reader takes, which the writer leaves zero: the debug options' tolerance,
-    // bodies and band fill three of its four, and the views rate's coarsest rate and tile size two of its four.
-    private static readonly Dictionary<string, int> UsedComponents = new(StringComparer.Ordinal) { [SdfWorldPackage.DebugOptions] = 3, [SdfWorldPackage.ViewsRate] = 2 };
+    // bodies and band fill three of its four, and the views rate's coarsest rate one of its four.
+    private static readonly Dictionary<string, int> UsedComponents = new(StringComparer.Ordinal) { [SdfWorldPackage.DebugOptions] = 3, [SdfWorldPackage.ViewsRate] = 1 };
     // A camera basis none of whose components is zero.
     private static readonly Quaternion Basis = Quaternion.CreateFromYawPitchRoll(pitch: 0.4f, roll: 0.5f, yaw: 0.3f);
     // A grid none of whose components is zero.

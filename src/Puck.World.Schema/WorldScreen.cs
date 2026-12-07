@@ -136,9 +136,10 @@ public abstract record WorldScreenSource {
     /// <c>DefaultSessionHeight</c>). Each axis is validated within
     /// <c>1..WorldDefinitionValidator.MaxSurfaceDimension</c>. Refused under <see cref="WorldScreenProjection.Window"/>,
     /// which renders at the extent its glass covers on screen. Omitted from the wire when null.</param>
-    /// <param name="Fallback">The colour the face shows, as <c>#RRGGBB</c>, when the screen is as many screens deep as
-    /// the presentation nests (<c>views.nestingDepth</c>), so two portals facing each other end on it; or
-    /// <see langword="null"/> for black. Omitted from the wire when null.</param>
+    /// <param name="Fallback">The colour the face shows, as <c>#RRGGBB</c>, whenever it has no view of its destination to
+    /// draw: when the screen is as many screens deep as the presentation nests (<c>views.nestingDepth</c>), so two
+    /// portals facing each other end on it, and while the destination refuses the session (<c>world.screens</c> names
+    /// why); or <see langword="null"/> for black. Omitted from the wire when null.</param>
     /// <param name="Ripple">The opening's authored refraction and contact-ring style (<see cref="WorldOpeningRipple"/>).
     /// Presentation only (the shading reads the contacts and clock; nothing in the simulation depends on it). Requires
     /// <see cref="WorldScreenProjection.Window"/>. Absent disables rippling.</param>
@@ -148,6 +149,12 @@ public abstract record WorldScreenSource {
     /// <param name="WindowAdaptation">The share, in [0, 1], of its own exposure the opening carries: zero shows the
     /// physical unadapted radiance beyond the glass under the viewer's exposure, one shows the destination at its own
     /// exposure. Requires <see cref="WorldScreenProjection.Window"/>. Absent is zero.</param>
+    /// <param name="FarProductBelow">The display pixels, finite and positive, under which the glass draws its
+    /// destination's far product (the destination's <c>render.farProduct</c>) instead of the destination itself, so a
+    /// window seen small from afar holds no residency of the world it shows. It is measured as the height the whole glass
+    /// spans from the viewer's eye, and the window draws the world itself again once the glass spans this many pixels.
+    /// Requires <see cref="WorldScreenProjection.Window"/>. Absent never draws the far product. Omitted from the wire
+    /// when null.</param>
     public sealed record Session(
         [property: DocumentText("a destination name")] string Destination,
         [property: DocumentText("a camera name")]
@@ -158,7 +165,8 @@ public abstract record WorldScreenSource {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Fallback = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldOpeningRipple? Ripple = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSessionAttention? Attention = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float WindowAdaptation = 0f
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float WindowAdaptation = 0f,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? FarProductBelow = null
     ) : WorldScreenSource;
     /// <summary>Authored reading text on the screen face, rendered through the engine's glyph-decal tier
     /// (<c>Puck.SdfVm.SdfWorldTables.SetScreenDecal</c>): a fixed monospace cell grid sampled from the world's packed
@@ -621,19 +629,19 @@ public enum WorldScreenCarryFace : byte {
 /// importers the subjects their visitors need. Omitted from the wire when null.</param>
 public sealed record WorldScreen(
     int Index,
-    DocumentVector3 Origin,
+    [property: DocumentUnit("m")] DocumentVector3 Origin,
     DocumentVector3 Right,
     DocumentVector3 Up,
-    float HalfWidth,
-    float HalfHeight,
-    float HalfDepth,
-    float Round,
+    [property: DocumentUnit("m")] float HalfWidth,
+    [property: DocumentUnit("m")] float HalfHeight,
+    [property: DocumentUnit("m")] float HalfDepth,
+    [property: DocumentUnit("m")] float Round,
     WorldScreenSource Source,
     WorldScreenRoute Route,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldSolid? Solid = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldScreenMagazine? Magazine = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] GpuSamplerFilter Filter = GpuSamplerFilter.Nearest,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Luminance = null,
+    [property: DocumentUnit("nit")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Luminance = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldScreenCarry? Carry = null,
     [property: DocumentName(WorldNameKind.ScreenMaterial, WorldNameRole.Names, WorldExportFacet.Binding)]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Material = null,

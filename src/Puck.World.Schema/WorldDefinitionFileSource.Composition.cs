@@ -4,100 +4,85 @@ using Puck.Abstractions.Machines;
 namespace Puck.World;
 
 public static partial class WorldDefinitionFileSource {
-    /// <summary>Composes <paramref name="rootBytes"/>' basis chain over <paramref name="source"/> — the same merge,
-    /// cycle-refusal, and depth-cap (<see cref="WorldDocumentBasis.MaxChainDepth"/>) logic a directory load runs,
-    /// generalized onto any <see cref="IWorldDocumentSource"/>. The caller has already read the root document's own
-    /// bytes (a directory caller via <c>File.ReadAllBytes</c>, a storage caller via its own blob read) — this
-    /// composes everything ABOVE the root in the chain.</summary>
-    /// <param name="source">The document byte source basis references resolve against.</param>
+    /// <summary>Composes <paramref name="rootBytes"/>' imports over <paramref name="source"/> as a load composes them,
+    /// with no machine catalog, and hands back every document the composition read. The caller has already read the
+    /// root document's own bytes (a directory caller via <c>File.ReadAllBytes</c>, a storage caller via its own blob
+    /// read).</summary>
+    /// <param name="source">The document byte source import references resolve against.</param>
     /// <param name="rootResolvedName">The root's own canonical resolved name (see
     /// <see cref="IWorldDocumentSource.TryRead"/>'s <c>resolvedName</c> contract) — seeds cycle detection.</param>
     /// <param name="rootBytes">The root document's own already-read raw bytes.</param>
-    /// <param name="composed">The composed tree (basis member stripped) when the root named a basis and every
-    /// ancestor composed; <see langword="null"/> when the root names no basis, or its bytes are not a parseable JSON
-    /// object at all — in either case the caller's own strict parse of its own already-decoded bytes owns the
-    /// refusal wording, and must never dereference this as non-null.</param>
-    /// <param name="chainBytes">The ordered raw bytes, root first then each basis ancestor in resolution order; a
-    /// single-element list (just the root) whenever <paramref name="composed"/> is <see langword="null"/>.</param>
+    /// <param name="composed">The composed tree (imports member stripped) when the root names imports and every
+    /// document composed; <see langword="null"/> when the root names none, or its bytes are not a parseable JSON object
+    /// at all — in either case the caller's own strict parse of its own already-decoded bytes owns the refusal wording,
+    /// and must never dereference this as non-null.</param>
+    /// <param name="chain">Each document the composition read, once, by its resolved name: the root first, then each
+    /// imported document in the order it was first read. Just the root whenever <paramref name="composed"/> is
+    /// <see langword="null"/>.</param>
     /// <param name="reason">The one-line refusal reason, or empty on success.</param>
-    /// <returns><see langword="true"/> when the chain composed (or the root carries no basis).</returns>
-    public static bool TryComposeChain(IWorldDocumentSource source, string rootResolvedName, byte[] rootBytes, out JsonObject? composed, out IReadOnlyList<byte[]> chainBytes, out string reason) {
+    /// <returns><see langword="true"/> when the imports composed (or the root names none).</returns>
+    public static bool TryComposeChain(IWorldDocumentSource source, string rootResolvedName, byte[] rootBytes, out JsonObject? composed, out IReadOnlyList<(string Name, byte[] Bytes)> chain, out string reason) {
         ArgumentNullException.ThrowIfNull(argument: source);
 
-        composed = null;
-
-        if (!TryWalkChain(
-            chain: out var chain,
+        // The recorder resolves no files, so the composition holds no image and serves none: every document it reaches
+        // is read through the recorder, which therefore sees each one.
+        var recorder = new RecordingDocumentSource(inner: source);
+        var composedOk = TryComposeGraph(
+            catalog: null,
+            catalogFingerprint: string.Empty,
+            chain: out _,
+            composed: out composed,
+            composedJson: out _,
+            origins: null,
+            parse: true,
             reason: out reason,
+            retainRoot: false,
             rootBytes: rootBytes,
             rootResolvedName: rootResolvedName,
-            source: source
-        )) {
-            chainBytes = [rootBytes];
+            source: recorder
+        );
 
-            return false;
-        }
+        chain = (((composed is null) || !composedOk) ? [(rootResolvedName, rootBytes)] : [(rootResolvedName, rootBytes), .. recorder.Read]);
+        if (!composedOk) { composed = null; }
 
-        chainBytes = [.. chain.Select(selector: static link => link.Bytes)];
+        return composedOk;
+    }
 
-        if (chain.Count == 1) {
+    // Reads through another source, keeping each document it reads once, by resolved name, in first-read order.
+    private sealed class RecordingDocumentSource(IWorldDocumentSource inner) : IWorldDocumentSource {
+        private readonly HashSet<string> m_seen = new(comparer: StringComparer.OrdinalIgnoreCase);
+
+        public List<(string Name, byte[] Bytes)> Read { get; } = [];
+
+        public bool TryRead(string name, string referrerName, out string resolvedName, out byte[]? content, out string reason) {
+            if (!inner.TryRead(content: out content, name: name, reason: out reason, referrerName: referrerName, resolvedName: out resolvedName)) { return false; }
+            if (m_seen.Add(item: resolvedName)) { Read.Add(item: (resolvedName, content!)); }
             return true;
         }
-
-        var objects = new JsonObject[chain.Count];
-
-        for (var index = 0; (index < chain.Count); index++) {
-            objects[index] = chain[index].Parsed!;
-        }
-
-        var mergedFromTop = objects[^1];
-
-        for (var index = (chain.Count - 2); (index >= 0); index--) {
-            // Each link's tree was parsed for this walk alone, so the merge consumes it.
-            var overlay = objects[index];
-
-            overlay.Remove(propertyName: WorldDocumentBasis.BasisMemberName);
-
-            if (!WorldDocumentBasis.TryMergeInto(
-                consume: true,
-                target: mergedFromTop,
-                overlay: overlay,
-                reason: out var mergeReason
-            )) {
-                reason = $"{chain[index].ResolvedName} over {chain[(index + 1)].ResolvedName}: {mergeReason}";
-                composed = null;
-
-                return false;
-            }
-
-        }
-
-        composed = mergedFromTop;
-
-        return true;
     }
-    /// <summary>Composes <paramref name="rootBytes"/>' whole basis-and-imports graph over <paramref name="source"/>
-    /// — the generalization of <see cref="TryComposeChain"/> that additionally resolves the root's (and every
-    /// ancestor's) own <c>imports</c> list (see <see cref="WorldDocumentBasis"/>'s remarks). The caller has already
-    /// read the root document's own bytes.</summary>
-    /// <param name="source">The document byte source basis/import references resolve against.</param>
+    /// <summary>Composes <paramref name="rootBytes"/>' whole imports graph over <paramref name="source"/>, resolving
+    /// the root's (and every imported document's) own <c>imports</c> list (see <see cref="WorldDocumentBasis"/>'s
+    /// remarks). The caller has already read the root document's own bytes.</summary>
+    /// <param name="source">The document byte source import references resolve against.</param>
     /// <param name="rootResolvedName">The root's own canonical resolved name — seeds cycle detection.</param>
     /// <param name="rootBytes">The root document's own already-read raw bytes.</param>
-    /// <param name="composed">The composed tree (basis/imports members stripped) when the root named either and
-    /// every reference composed; <see langword="null"/> when the root names neither, or its bytes are not a
-    /// parseable JSON object at all — in either case the caller's own strict parse of its own already-decoded bytes
-    /// owns the refusal wording, and must never dereference this as non-null.</param>
+    /// <param name="composed">The composed tree (imports member stripped) when the root names imports and every
+    /// reference composed; <see langword="null"/> when the root names none, or its bytes are not a parseable JSON
+    /// object at all — in either case the caller's own strict parse of its own already-decoded bytes owns the refusal
+    /// wording, and must never dereference this as non-null.</param>
+    /// <param name="chain">Every document the composition read, each once, the root first, or <see langword="null"/>
+    /// when nothing composed (the root names no imports, or does not parse).</param>
     /// <param name="reason">The one-line refusal reason, or empty on success.</param>
     /// <param name="catalogFingerprint">Stable metadata fingerprint used to partition the composition cache.</param>
     /// <param name="catalog">The explicit machine catalog used for metadata rewriting, or <see langword="null"/> for structural composition without provider metadata rewriting.</param>
-    /// <returns><see langword="true"/> when the graph composed (or the root names neither basis nor imports).</returns>
+    /// <returns><see langword="true"/> when the graph composed (or the root names no imports).</returns>
     /// <param name="origins">Optional authored scalar origins. A flat root returns its tracked tree when supplied;
     /// reused images must carry origins so every retained scalar identifies the document and value that authored it.</param>
-    /// <param name="retainRoot">Whether to retain the root image after composition. Shared imports and bases are retained either way.</param>
-    public static bool TryComposeChainWithImports(IWorldDocumentSource source, string rootResolvedName, byte[] rootBytes, out JsonObject? composed, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null, WorldDocumentOrigins? origins = null, bool retainRoot = true) => TryComposeGraph(
+    /// <param name="retainRoot">Whether to retain the root image after composition. Imported documents are retained either way.</param>
+    public static bool TryComposeChainWithImports(IWorldDocumentSource source, string rootResolvedName, byte[] rootBytes, out JsonObject? composed, out IReadOnlyList<WorldComposedLink>? chain, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null, WorldDocumentOrigins? origins = null, bool retainRoot = true) => TryComposeGraph(
         catalog: catalog,
         catalogFingerprint: catalogFingerprint,
-        chain: out _,
+        chain: out chain,
         composed: out composed,
         composedJson: out _,
         origins: origins,
@@ -108,26 +93,26 @@ public static partial class WorldDefinitionFileSource {
         rootResolvedName: rootResolvedName,
         source: source
     );
-    /// <summary>Composes <paramref name="rootBytes"/>' whole basis-and-imports graph exactly as
+    /// <summary>Composes <paramref name="rootBytes"/>' whole imports graph exactly as
     /// <see cref="TryComposeChainWithImports"/> does, and hands back the composed document as its compact UTF-8 JSON:
     /// the held image's own bytes when one answers, never parsed into a tree, and otherwise the composed tree written
     /// once. A loader reads the document from these bytes.</summary>
-    /// <param name="source">The document byte source basis/import references resolve against.</param>
+    /// <param name="source">The document byte source import references resolve against.</param>
     /// <param name="rootResolvedName">The root's own canonical resolved name — seeds cycle detection.</param>
     /// <param name="rootBytes">The root document's own already-read raw bytes.</param>
-    /// <param name="composedJson">The composed document's compact UTF-8 JSON when the root named a basis or imports
-    /// and every reference composed; <see langword="null"/> exactly where <see cref="TryComposeChainWithImports"/>'s
-    /// tree is. A held image's array is shared and is never to be written.</param>
+    /// <param name="composedJson">The composed document's compact UTF-8 JSON when the root names imports and every
+    /// reference composed; <see langword="null"/> exactly where <see cref="TryComposeChainWithImports"/>'s tree is. A
+    /// held image's array is shared and is never to be written.</param>
     /// <param name="reason">The one-line refusal reason, or empty on success.</param>
     /// <param name="catalogFingerprint">Stable metadata fingerprint used to partition the composition cache.</param>
     /// <param name="catalog">The explicit machine catalog used for metadata rewriting, or <see langword="null"/>.</param>
-    /// <returns><see langword="true"/> when the graph composed (or the root names neither basis nor imports).</returns>
+    /// <returns><see langword="true"/> when the graph composed (or the root names no imports).</returns>
     public static bool TryComposeChainBytes(IWorldDocumentSource source, string rootResolvedName, byte[] rootBytes, out byte[]? composedJson, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null) =>
         TryComposeChainBytes(catalog: catalog, catalogFingerprint: catalogFingerprint, composedJson: out composedJson, contentPin: out _, reason: out reason, rootBytes: rootBytes, rootResolvedName: rootResolvedName, source: source);
     /// <summary>Composes <paramref name="rootBytes"/>' graph exactly as the overload without a pin does, and hands back
     /// the composition's content pin: what a reload compares to learn that a source still composes to the revision it
     /// holds.</summary>
-    /// <param name="source">The document byte source basis/import references resolve against.</param>
+    /// <param name="source">The document byte source import references resolve against.</param>
     /// <param name="rootResolvedName">The root's own canonical resolved name — seeds cycle detection.</param>
     /// <param name="rootBytes">The root document's own already-read raw bytes.</param>
     /// <param name="composedJson">The composed document's compact UTF-8 JSON, as the overload without a pin hands it
@@ -138,7 +123,7 @@ public static partial class WorldDefinitionFileSource {
     /// <param name="reason">The one-line refusal reason, or empty on success.</param>
     /// <param name="catalogFingerprint">Stable metadata fingerprint used to partition the composition cache.</param>
     /// <param name="catalog">The explicit machine catalog used for metadata rewriting, or <see langword="null"/>.</param>
-    /// <returns><see langword="true"/> when the graph composed (or the root names neither basis nor imports).</returns>
+    /// <returns><see langword="true"/> when the graph composed (or the root names no imports).</returns>
     public static bool TryComposeChainBytes(IWorldDocumentSource source, string rootResolvedName, byte[] rootBytes, out byte[]? composedJson, out string contentPin, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null) {
         ArgumentNullException.ThrowIfNull(argument: rootBytes);
 
@@ -182,7 +167,7 @@ public static partial class WorldDefinitionFileSource {
             return true;
         }
 
-        if (!members.Any(predicate: static member => member.Name is WorldDocumentBasis.BasisMemberName or WorldDocumentBasis.ImportsMemberName)) {
+        if (!members.Any(predicate: static member => member.Name is WorldDocumentBasis.ImportsMemberName)) {
             if ((origins is not null) && (ParseJson(bytes: rootBytes) is JsonObject root)) {
                 origins.Capture(node: root, documentPath: rootResolvedName);
                 composed = root;

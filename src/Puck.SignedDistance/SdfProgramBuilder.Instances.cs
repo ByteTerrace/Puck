@@ -96,7 +96,10 @@ public sealed partial class SdfProgramBuilder {
     /// <paramref name="boundRadius"/> is not finite and non-negative.</exception>
     /// <exception cref="InvalidOperationException">An instance is already open, or a bake union is open and a world row
     /// was emitted since its last instance.</exception>
-    public SdfProgramBuilder BeginInstance(Vector3 boundCenter, float boundRadius, float detail = 0f, (Vector3 Low, Vector3 High)? box = null, IReadOnlyList<SdfInstancePart>? parts = null, bool apart = false) {
+    /// <param name="core">A ball certified wholly inside the solid the instance's object draws
+    /// (<see cref="SdfInstanceRange.Core"/>); <see langword="null"/> for none. A ball with a non-finite center or a radius
+    /// that is not finite and positive reads as none.</param>
+    public SdfProgramBuilder BeginInstance(Vector3 boundCenter, float boundRadius, float detail = 0f, (Vector3 Low, Vector3 High)? box = null, IReadOnlyList<SdfInstancePart>? parts = null, bool apart = false, SdfSolidCore? core = null) {
         RequireInstanceBound(
             center: boundCenter,
             centerParamName: nameof(boundCenter),
@@ -113,6 +116,7 @@ public sealed partial class SdfProgramBuilder {
         m_openInstanceDetail = ((float.IsFinite(f: detail) && (detail > 0f)) ? detail : 0f);
         m_openInstanceBox = (((box is { } value) && float.IsFinite(f: value.Low.X) && float.IsFinite(f: value.Low.Y) && float.IsFinite(f: value.Low.Z) && float.IsFinite(f: value.High.X) && float.IsFinite(f: value.High.Y) && float.IsFinite(f: value.High.Z) && (value.Low.X <= value.High.X) && (value.Low.Y <= value.High.Y) && (value.Low.Z <= value.High.Z)) ? box : null);
         m_openInstanceParts = ((parts is { Count: > 0 }) ? [.. parts.Where(predicate: static part => (part.IsValid && (part.Slot == SdfInstancePart.StaticSlot)))] : []);
+        m_openInstanceCore = (((core is { } ball) && float.IsFinite(f: ((ball.Center.X + ball.Center.Y) + ball.Center.Z)) && float.IsFinite(f: ball.Radius) && (ball.Radius > 0f)) ? core : null);
 
         return this;
     }
@@ -214,7 +218,23 @@ public sealed partial class SdfProgramBuilder {
     }
     /// <summary>Closes the currently open instance (see <see cref="BeginInstance"/>/<see cref="BeginInstanceDynamic"/>).</summary>
     /// <exception cref="InvalidOperationException">No instance is open.</exception>
-    public SdfProgramBuilder EndInstance() {
+    public SdfProgramBuilder EndInstance() => CloseInstance(hasClosingBox: false);
+
+    /// <summary>Intersects a static instance's open field scope with its declared box, then closes both.</summary>
+    /// <param name="material">The material of the box's faces.</param>
+    /// <returns>This builder.</returns>
+    public SdfProgramBuilder EndBoxedInstance(int material) {
+        if (m_openInstanceIsDynamic || m_openInstanceBox is not { } box ||
+            m_fieldScopes is not { Count: 1 } || m_fieldScopes.Peek().Blend != SdfBlendOp.Union) {
+            throw new InvalidOperationException(message: "A boxed instance needs a static box and one open union scope.");
+        }
+        _ = ResetPoint().Translate(offset: ((box.Low + box.High) * 0.5f)).Box(
+            blend: SdfBlendOp.Intersection, halfExtents: ((box.High - box.Low) * 0.5f), material: material, round: 0f
+        ).PopField();
+        return CloseInstance(hasClosingBox: true);
+    }
+
+    private SdfProgramBuilder CloseInstance(bool hasClosingBox) {
         if (m_openInstanceFirst < 0) {
             throw new InvalidOperationException(message: "EndInstance was called with no open instance (unbalanced Begin/EndInstance).");
         }
@@ -259,7 +279,7 @@ public sealed partial class SdfProgramBuilder {
             Active: m_openInstanceActive,
             BakeUnion: m_openInstanceBakeUnion,
             Detail: m_openInstanceDetail
-        ) { BakesSeparately = m_openInstanceBakesSeparately, BoundInSlotFrame = m_openInstanceBoundInSlotFrame, Box = box, Fitted = fitted, Glyphs = glyphSpan, Displacement = m_openInstanceDisplacement, JoinsPreviousObject = (m_objectInstances > 0), Operands = m_openInstanceOperands, Part = PartKey(objectKey: m_objectKey, ordinal: m_objectInstances), Parts = parts, RestPoseSkin = m_openInstanceRestPoseSkin });
+        ) { BakesSeparately = m_openInstanceBakesSeparately, BoundInSlotFrame = m_openInstanceBoundInSlotFrame, Box = box, Fitted = fitted, Glyphs = glyphSpan, Displacement = m_openInstanceDisplacement, HasClosingBox = hasClosingBox, JoinsPreviousObject = (m_objectInstances > 0), Operands = m_openInstanceOperands, Part = PartKey(objectKey: m_objectKey, ordinal: m_objectInstances), Parts = parts, RestPoseSkin = m_openInstanceRestPoseSkin, Core = m_openInstanceCore });
 
         if (m_objectInstances >= 0) {
             m_objectInstances++;
@@ -396,6 +416,7 @@ public sealed partial class SdfProgramBuilder {
     private void ResetOpenInstance() {
         m_openInstanceFirst = -1;
         m_openInstanceBox = null;
+        m_openInstanceCore = null;
         m_openInstanceGlyphs = null;
         m_openInstanceDisplacement = null;
         m_openInstanceBakesSeparately = false;

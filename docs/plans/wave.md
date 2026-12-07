@@ -12,7 +12,7 @@ health.
 
 By its end:
 
-1. **The ship path is green** (networking). `lead/winter` passes the Azure
+1. **The ship path is green** (networking). `pair-integration` passes the Azure
    validation run, deploys, and goes to `main`, and a partner's clean player
    install of the official world runs both alone and joined to the hosted
    authority.
@@ -21,17 +21,18 @@ By its end:
    admission safe because the withdrawal reset is built.
 3. **The moon is a world of its own** (cross-world composition). A moon
    package exists, and a world other than the gallery links it and shows it.
-4. **A row's kind reads as authors write it** (the language). `table x:
-   Fixed` and `toFixed(...)` both lower to one form, with only a
-   contradiction refused, and `lane/dsl-defects`' other fixes land on that
-   rule.
-5. **Each machine lands a leap** (general health), a structural change on a
+4. **Each machine lands a leap** (general health), a structural change on a
    fundamental with its figure read before and after in a quiet window
    ([orchestration](../../.claude/skills/orchestration/SKILL.md#work-as-one-team)):
    - **Lead machine: the cold bake.** The fresh debug world, moon included,
      baked from an empty store on the RTX 4070 in about a minute per backend,
      from roughly half an hour today, with the World's own memory inside its
-     bar and no mesh released only to be restored.
+     bar and no mesh released only to be restored. The minute is a forcing
+     figure for the debug world, not a law for every scene. A bigger scene
+     such as the gallery can earn its time (owner). A bake is judged by its
+     cost per unit of content (seconds per group, per million fine samples,
+     per triangle landed) and by its waste: time spent waiting on admission,
+     an idle GPU, work done twice. Content justifies time; waiting never does.
    - **RTX 2060: a far world costs a far tier.** A world seen only in the sky
      or through a window holds no full residency; its far product builds from
      the coarsest bake levels.
@@ -43,24 +44,139 @@ A finding that serves none of these is fixed at its cause if it is a flaw
 
 ## Each machine's first moves
 
-Every lead starts these from the rows below without waiting to be briefed,
-and reports at the first landing window. Only the lead merges into
-`lead/winter`; a partner pushes its branch and says so.
+At the restart, every machine first takes a quiet reading on its own
+hardware (owner): the same worlds, the same route, the same window, after
+the defects that could skew a reading are fixed. Those readings are the
+baseline every leap is judged against.
 
-- **Lead machine:** read the Azure release run on the final tip, fix what is
-  red, and deploy. Then the menu-rules fix, the moon package and the
-  language rule, with at least one Codex and one Antigravity lane whenever
-  there is coding work.
-- **Steam Machine:** the withdrawal reset, then a remote seat joined to the
-  lead's gallery authority, then the admission-facts follow-ups.
-- **RTX 2060:** check `p2060/release-shipment-ci` against the release item
-  and push it for landing, then the official world's clean player install
-  against the hosted authority.
+The baseline so far:
+- **The benchmark legs** (official world, in-process authority, quiet lease):
+  - **RTX 4070, 2560×1440.**
+    - `gallery-quick` settled at both ends: the first verdict, a miss. Its p50 is 33.3 ms on D3D12 (avg 30.1, p99 50.0) and 27.9 ms on Vulkan. Frames lock to every other refresh because the GPU frame runs past 16.7 ms: views 8.5–13.8 ms, surface 1.8–3.5, views-filter 2.8–3.6, resolve 1.7–2.0.
+    - The frame thread takes 6.4–12.3 ms an iteration (capture 1.8–4.6, record 1.5–3.7, pump 1.9–2.5), and the host working set is 10.8–11.1 GB against an 8 GB bar.
+    - `gallery` is partial, with no verdict: a tier is still baking at the close, and on D3D12 an overlay read its frame before it committed. Its averages are 24.8 ms on D3D12 and 28.1 ms on Vulkan.
+  - **Steam Machine, RADV, 1920×1080:** partial on both routes, the moved camera's geometry refill trailing its bound. p50 is 30–39 ms per chapter. The views pass takes 9–14 ms.
+  - **RTX 2060, 1920×1080,** each leg in the foreground with nothing else open: partial on every leg, baking and relighting through the whole route, GPU-bound at 23–34 iterations a second.
+    - `gallery-quick`, D3D12: 25.3/s, interval avg 39.6 ms, p99 59.8; chapter p50s 30.9–41.7 ms.
+    - `gallery`, D3D12: 34.0/s, interval avg 29.4 ms, p99 58.5; chapter p50s 16.6–38.5 ms, worst 365 ms in the toybox.
+    - `gallery-quick`, Vulkan: 23.1/s, interval avg 43.3 ms, p99 65.3. Vulkan settles in 236 s against D3D12's 71 s.
+    - `gallery`, Vulkan: not taken; settling and the route exceed a ten-minute foreground command, so it is run by hand.
+- **Gallery spawn, RTX 4070, 2560×1440, quiet:** GPU-bound at 15–17 ms busy at 100 % utilisation, so 38 (D3D12) and 59 (Vulkan) of 600 refreshes are missed; `host.frames` 17.7 / 18.3 ms average, p99 33.4 / 34.5; the frame thread's work 3.2 ms. Views 5.8 / 5.3, views-filter 2.3 / 1.9, surface 1.9 / 1.8, resolve 1.7 / 1.3, composite 0.6 / 1.6, sky 0.4 / 0.7 ms (D3D12 / Vulkan).
+- **Cold bake of the fresh debug world from an empty store:**
+  - RTX 4070, `puck bench startup --bake`, quiet: 70.9 s on D3D12 and 66.0 s on Vulkan;
+  - Steam Machine, RADV: done at 132 s and every group landed at 134 s, of which 107 s is admission wait;
+  - RTX 2060, D3D12: 319 s.
+
+  The GPU is busy for 7–13 % of each bake.
+- **Gallery spawn, GPU-bound on both bar devices:**
+  - Steam Machine: 18.4 ms GPU and 20.8 ms frames (partial: the relight falls behind under the moving sun);
+  - RTX 2060, settled: 19.5–20.4 ms GPU and 20.3 ms frames, at a 75 % grid.
+
+  On both, the views pass (about 7 ms) and resolve (2–3 ms) lead.
+
+The restart runs in this order (owner):
+1. **Every machine takes the benchmark legs.** The instrument now warms up at
+   the route's first pose, keeps one settledness test with the clock in it,
+   holds owed work within its age bound under motion as steady, and runs a leg
+   the device itself cannot settle stamped partial with the reason. The Steam
+   Machine's legs are taken.
+2. **Two tracks in parallel:**
+   - the partners take the GPU frame leap (views and resolve, with lighting
+     headroom for the relight), keeping headroom for construction's load;
+   - the lead machine takes construction's research pass and then its lab on
+     the stock path, measuring an edit's cost end to end.
+3. **The cold bake, designed for edits** from what construction found:
+   admission and its estimates, pacing, then the per-axis lattice and the
+   sparse index. One early fix needs nothing from construction: while no
+   gameplay frame is presented, background work takes the whole GPU.
+4. **The RTX 2060's clean player install,** so its readings become bar
+   verdicts.
+5. **The sharing reshape:** the two disclosure defects, then the
+   viewer-relative windows.
+
+### How the work folds into leaps
+
+The rows below are not separate projects. Most answer one of a few questions
+that several systems now each answer for themselves, so each leap builds the
+one answer and lets its rows fall out of it ([AGENTS.md](../../AGENTS.md#how-the-engine-is-built),
+systems that answer the same question become one). [The system map](system-map.md)
+and [its engine-wide duplicates](system-map/engine-duplicates.md) name the
+confirmed overlaps and the order to merge them; its merges come first, so each
+leap builds on the merged form. Its first action, pricing a bake job by what
+its bounds counted, opens the admission leap; its scatter findings open the
+level-of-detail row; its verification requests go to the machine whose leap
+needs them.
+
+- **What is this surface, and what changed? (the ground and edits leap, lead
+  machine).** Construction, the cold bake and the height-function question are
+  one design:
+  - ground proven a height function takes a displacement grid, and the rest
+    keeps the contoured mesh;
+  - an edit writes a delta layer and the bake's one dirty set, which the bake,
+    the lighting, shadows and the far product all read;
+  - the levelling primitive and an edit's signed volume serve every
+    construction tool.
+
+  The moon's 50.8 million triangles are the opening evidence; the research
+  pass decides the split before the lattice is rebuilt.
+
+  Construction is built so that it makes the engine faster for worlds that
+  never dig, because each mechanism it needs answers a question today's
+  systems answer badly or several times. Each expectation is measured before
+  it is claimed:
+  - **Refusing tiles proven solid or empty** is needed so edits re-mesh only
+    real surface; it also cuts the cold bake of every world.
+  - **One change record** (a box, the dirty pages, the certificate change) is
+    what an edit needs. It is also what the frame leap's per-draw moved bit
+    answers each frame (`SdfMovedTransforms`), what an author's edit needs
+    instead of a whole install (`WorldInstallKind.Full`), and what lighting
+    (`ChangedBoxes`) and navigation (`TryDifference`) each answer for
+    themselves today; the distant shadow map reads it
+    ([the change record](change-record.md)). It is one
+    "what changed" answer at two granularities, a draw per frame and a box per
+    edit, built once for both leaps. Built for edits, it makes moving bodies,
+    author edits and the relight cheaper too.
+  - **Height grids** are needed so a dig shows in a frame. They also hold
+    ground in a fraction of the contoured triangles' memory, morph exactly
+    between levels, and give the far product and the lighting trace a cheaper
+    floor.
+  - **Interval derivatives** certify height tiles, and the same primitive gives
+    field programs their safe steps.
+- **What does work cost, and what memory is held? (the bake's admission,
+  RTX 2060 then lead).** One measured answer replaces the guesses:
+  - the allocator decommits what the bake frees, and the physical pool reads
+    resident bytes;
+  - admission prices jobs from measured timestamps, not estimates;
+  - while no gameplay frame is presented, background work takes the whole GPU.
+
+  The cold bake's admission wait, refusals and GPU occupancy are read before
+  and after on every machine.
+- **What does this screen tile need, and what does the viewer need at what
+  detail? (the GPU frame leap, the partners).** Views (Steam Machine) and resolve (RTX 2060) lead on every device:
+  - one per-tile survey, paid once, feeds the shading rate, the light lists,
+    reflections and the filter;
+  - level of detail conserves what it replaces (scatter coverage, an aggregate
+    rung the far product holds, the crack and opacity laws);
+  - the pop instrument judges every hand-over in motion.
+
+  The relight that trails a moving sun is measured inside the same frame
+  budget.
+- **Is the state the same everywhere? (determinism and the language, RTX 2060
+  and Steam Machine).** The route's per-run hash split, the `let` division
+  meaning, generated identities for every stored format, labelled seeds,
+  particles as events, and kind and frame in the language all keep one
+  document and one input giving one state on every seat and machine.
+- **Later, on the same answers:** the sharing reshape's viewer-relative
+  windows read the frame leap's one viewer demand, and its shared products
+  read the bake's content keys.
+
+Only the lead merges into `pair-integration`; a partner pushes its branch and says
+so.
 
 ## Landing
 
 Whatever has reached `origin` at a landing time lands together in one batch
-on `lead/winter`. Windows open every three hours on US Central time, starting at
+on `pair-integration`. Windows open every three hours on US Central time, starting at
 03:00 (03:00, 06:00, 09:00 and so on).
 
 ## Items
@@ -71,20 +187,94 @@ the owner column names the branch where work has begun.
 
 | Goal | Item | Owner | Depends on |
 |---|---|---|---|
-| 1 | A green Azure validation run on `lead/winter`, then a deploy and `main`. The lead produces the player channel's mesh cache sets before pushing `main` | lead | nothing |
+| 1 | A green Azure validation run on `pair-integration`, then a deploy and `main`. The lead produces the player channel's mesh cache sets before pushing `main` | lead | nothing |
 | 1 | The official world's clean player install, run alone and against the hosted authority | RTX 2060 | a green deploy |
-| 2 | The hosted world admits seats again once the withdrawal boundary is sound: a frame's stamp taken with the inputs it reads and a proof published with the state it covers (a Fable design, reviewed by Codex before any code), then a remote seat across a custody-keeping checkpoint restore (a remote-endpoint seat harness, since history defers keyframes while a traveller's transfer depends on its timeline) | Steam Machine | nothing |
-| 2 | A peer's or session's grants live exactly as long as its connection: an authority held about 410 `control/all` rows from dead connection attempts | Steam Machine, admission-sessions | nothing |
-| 2 | Cross-family review of the 2060's arena, custody and session-determinism chain and the Steam Machine's irradiance era (`review-r3`), then of the frame-provenance design | lead machine, Antigravity then Codex | nothing |
-| 3 | The moon, landed as its own package: the lead's windowed boots of the fresh debug world on both backends (moon lit over the door, the glass shows the pad, crossings land on the named faces, `day` and `moonBeacon` follow, the moon's sky holds no full residency), then the world-link lab's return-route and standing-read checks | lead | nothing |
-| 3 | A traveller returns to an origin on another host, proven across two hosts and then across machines | RTX 2060, `p2060/cross-host-return` and `p2060/federate-stage` | nothing |
-| health | The arena-growth fix's verification: a two-seat gallery boot reading `world.rule.failures`, and `puck bench rules` in a quiet window to recalibrate the growth price | lead | a quiet window for the bench |
-| 5 | The cold-bake leap: the fresh debug world from an empty store in about a minute per backend on the RTX 4070. Before, with the thrash fix, on a shared machine (no verdict): the world's 1,460 groups land in roughly five to six minutes, with the GPU dispatching about 4 s of the first 265 s, the authoring room at 0 (649 refusals, 332 forced jobs) and a quarter GPU share; the linked moon's 518 groups are baked by two residencies (`routed` and `sky`) and form the tail past six minutes. Quiet-window readings before and after each step | lead, `lane/bake-leap` | nothing |
-| 5 | The far-tier leap: a sky or window view of another world holds no full residency | RTX 2060, `p2060-sky-far-tier` | nothing |
-| 5 | The Steam Machine's leap, figure named here when chosen | Steam Machine | nothing |
-| health | The gallery's missed refreshes: frames of 33 ms at about 3.5 ms of work, read without the quiet lease, so no verdict. Read again in the first quiet window | lead | a quiet window |
+| 2 | Viewer-relative windows: a short design section, then the build ([the owner's ruling](disclosure/frame-provenance.md#the-owners-ruling), step 2) | a lane on the lead machine | nothing |
+| 2 | The hosted world admits seats again once the withdrawal boundary is sound: frame provenance's steps 1–3, revised for both reviews, after the viewer-relative windows and the lead's readings; then static products shared by input digest and one wire stream per disclosure class; then a remote seat across a custody-keeping checkpoint restore | lead machine | the viewer-relative windows |
+| 2 | A live fixture for a restricted sky: a session screen whose own session is handed less than the whole scene, while its world's sky asks for a far product. It must draw that world as the session delivers it (`[world.far: …]` reads "whole as its session delivers it"), and sky entries must stay apart per viewer (`InfinityContent` keyed by root access). The code holds both (`WorldDisclosureClass.Holds`, `RootAccessOf`, `ReplanInfinity`); no lab exercises them live | lead machine | nothing |
+| 2 | Return custody for direct links: the 2060's direct-only design (its answers to K1–K10) reviewed by Codex before any code; the open question whether a remote client's seat is minted by the authority it joins | RTX 2060, `p2060/custody-design` | Codex's review |
+| 2 | Cross-family reviews of landed silent-invariant work: the blend algebra's new skips (`SegmentGuard`, `JoinLeavesAccumulator`, the generated interval reader), the far-disclosure door (`WorldScreenBinder.Availability.cs`, the far and infinity binders, `TransferResolution.cs`) and the admission stack. Also due:
+  - the kept expansions' composed records (`DocumentKeptEvaluations`: a child door read and its re-entry in `Stands`, recorded heights judged by `HasRoomFor`, `DocumentBindings.Set`'s refusal during proof);
+  - every start's reservation owned by its launch (`HostStartTracker.Epoch` and `readingEpoch`, `HostAdmission` reserving only with a sink) | lead machine, Codex or Antigravity | nothing |
+| health | Lane builds and corpus validations run outside host admission, so they can exhaust the lead machine together: the harness stopped three Codex lanes and the lead's landing check for low memory (31 GB machine). Each lane was running Release builds and `puck compile --validate --measure` over every root, listed twice in one process, and the lead's check added a third load. Admission prices Worlds and heavy verbs (`WorldAdmission`, `HeavyLease`). `dotnet build` and a whole-corpus `puck compile --validate` are unpriced holders. Price them: `compile --validate` over many roots takes the heavy admission with a measured profile, and the delegate skill's build step takes `puck lease heavy` for a solution or World build | unassigned | nothing |
+| health | Memory pressure in the mesh region's landing worker still faults the shared job (`LandingJob.PackWords`, `TryTakePackedLanding`), so sustained pressure can renew residencies one after another. The job should wait and retry | unassigned | nothing |
+| 3 | The moon's pole reads wrong from the pad: the neighbouring face (`moon-north-c`, 43 m off) rises as a dark wall around the arrival on `moon-north-d`, with a black gap between the faces where the sky shows through, on both backends. Find whether the faces fail to meet on the sphere or the pole's ground is not where the faces put it. The rest of the windowed check passes on both backends: the door's glass shows the moon, a walk through lands on `moon-north-d`, `day` and `moonBeacon` read, and the routed moon residency holds no groups until a view shows it. The world-link lab's return-route and standing-read checks remain | lead | nothing |
+| 3 | A traveller returns to an origin on another host, proven across two hosts and then across machines | RTX 2060 | nothing |
+| health | The collapse chain's cost is its tries, which measure the mesh's own vertices and line points against triangles (no field is sampled), about 34 M samples on the official set. Cutting those measurements does not cut the stage: a branch that removed 13 % of measures and 46 % of stray-nearest searches left the collapse stage's worker wall unchanged on a quiet cold bake (242.9 → 244.8 s), so it was dropped. A CPU trace of a World's cold bake of the official world shows why: the collapse is about 17 % of bake work, spread across many steps, and measuring is a quarter of it (`TryCollapse` ≈ half of `TryPlace`; `ListSources`, `KindOf`, `FeatureDistances` and `Prices` the rest). The 54 % of tries that refuse at the cheap turn or facing tests still pay for listing and pricing their sources first. Next: fewer tries, by ordering or pricing candidates so a refused one never reaches a try. The offline CPU audit is no stand-in for this stage, since its own field evaluation dominates | lead machine | nothing |
+| health | A step-up onto a riser met at an angle is refused for one step (`FixedStepUp.Attempt` carries only the step's planar move, so its first lowering lands on the riser's edge, normal y 0.417, and `TrySnap` reports NoLanding), and the body slides along the riser before climbing on the next step. Carry far enough to clear an edge landing; it moves hashes and changes feel, so it lands with a felt check on the tree walk | unassigned | nothing |
+| health | The CPU audit's own memory (Steam Machine, now that the CLI bakes on the platform allocator): `MeshCommand.Run` keeps every group's `Outcome.Field` evaluator and mesh (about 1.3 GB unpriced) though only `--history`, `--images` and `--field-levels` read them; `MeshCpuBake.Bake` keeps every group's `SdfMeshCpuField` until the bake ends and builds every evaluator before filtering; the audit builds the whole scene before it filters `--prototype`; `HostMemory.LowMemorySignaled` is always false on Linux though `/proc/pressure/memory` exists; and the heavy lease admitted the audit at its 2.9 GB lone-start fallback against an 8 GB peak | lead machine | nothing |
+| health | Display light: a screen's face light never bounces (`SdfLight.Face` sets `Bounce: 0`), and its visibility resolves only at probe spacing, which streaks the walls beside a screen (the session-cut lab). Both are steps of the illumination plan | unassigned | nothing |
+| health | `pendantLamp` is assembled by hand in `worlds/debug/labs/light.puck` and `worlds/gallery/building/building.puck`: one standard fixture beside `hangingBulb` (`worlds/standard/architecture.puck`) that both compose, with no change to how either looks | unassigned | nothing |
+| health | Confirm on the Steam Machine (Vulkan, RADV) that a still view stays planned. On the RTX 4070, D3D12 and Vulkan both hold `retiers-after-settle=[moved:0,bias:0,still-finer:0,still-coarser:0]` and `tiers-owed=0` through a still view in the gallery and the debug world. Run 600 ticks after `world.wait bakes` on the official world from a clean player install, reading `world.residency` before and after | Steam Machine | nothing |
+| health | The seat's two input streams: a cross-family review confirmed twelve defects (a rejected kit step that keeps its producer, non-monotonic capture order in the shared history, `$script:` handle collisions, a non-owner's Release in the owner's history, scoped replay feeding the live script stream, an uncheckpointed accept flag, and six more). They are rebuilt around one written door rather than patched | lead machine | nothing |
+| health | `rule-faults-tests` "implicit promotion preserves an unheld cell for coalesce" fails in the reproduce sweep: the values are right but no rule effect writes the row ("no firing stamp"). It fails on the tip's own sources | unassigned | nothing |
+| health | Sun bleeds through a 0.3 m wall under a grazing sun: the cascade filter reaches past the wall in light space onto the sunlit ground outside. Closing it needs a per-tap exit layer, at home with the transmission plan's per-texel body identity | unassigned | nothing |
+| leap | One change record ([change record](change-record.md)). Static caster changes now enter through one door with their boxes, and the distant shadow map follows them by rectangles instead of a whole redraw (`StaticDrawRevision` deleted). In the construction lab's `dig-front`, all 98 caster changes were bounded, 19 rectangles were drawn and there was no whole redraw, on D3D12 and Vulkan. Remaining, in the design's order: an edit still names about 16 caster changes, which reads like the whole install (`WorldInstallKind.Full`) handing the client fresh copies; `SdfMeshIrradiance.ChangedBoxes` once the trace scene builds incrementally; and on Vulkan the distant entry reports `tri0` where D3D12 reports its whole draw, to explain. The edit-cost factorial (before `8c53c7d2b7`, after this landing; distant map and indirect light as factors) picks the next step | lead machine, after the quiet window | the factorial |
+| leap | One answer to "which views count, and how near" ([system map](system-map.md)): mesh demand, the lighting windows, scatter, body update rates, exposure, the far window switch and background weights, with construction's aim reading it from the start, and the tier keep (`SdfMeshPathBake.Retier`) as one of its readers. Owned by the residency redesign's demand snapshot (`SdfMeshDemand.Display`, documented in the [residency plan](residency.md)). The mesh tiers and probe lighting read it. Scatter, body update rates, exposure, the far window switch, background weights and construction's aim still work it out themselves | lead machine | nothing |
+| health | A refused session one window deep still shows an unbound slot without a reason. Pass the refusal through `WorldNestedScreens`. A remote mirror fallback also needs the refusal reason in its relay. | lead machine | nothing |
+| health | The private draw key's review findings (Antigravity, confirmed): a JSON-fallback reload merge drops `DrawInstallCount` to 0 so spent private words can replay; a full `world.reload` resets the ordinal counter while `NameReloadEdit` restores old declarations with colliding ordinals; `WorldSiloHost` reuses one `WorldPrivateDrawKeys` at generation 0 for the recovery fill and the checkpoint restore; a restore missing `DrawPositions` allocates ordinals without a new generation; and four lesser ones. Latent today, since no world declares `privateStream`, but the generation must be advanced through one door before any world does | lead machine, after the quiet window | nothing |
+| health | A refused `Release` signal on a D3D12 mapped buffer leaks the arena's tile accounting (safe, but never returned): the tiles come back after a drain or a later fence that covers them | RTX 2060 | nothing |
+| health | `GpuQueueBreadcrumbs` run only under `--debug-layers` or `--software-gpu`. Their cost on the RTX 4070's benchmark route, forced on against off, decides whether they are on by default, so a player's hang names its pass | lead machine, the next quiet window | nothing |
+| health | Probe lighting's readings after its publication door, readiness verdict and lockstep drain landed ([probe lighting](probe-lighting.md)). Remaining:
+- the quiet-window relight and arrival timing, base against head through `puck measure`;
+- the readiness check under a small relight grant (the plan's step 2), which needs a quality table whose `indirectBudget` is small, since a device's table replaces the world's budget;
+- the frame time and relight age on the benchmark route;
+- on the Steam Machine (RADV), the settle time and a settled still after a `body.pose`. On the RTX 2060 a pose settles in about 20 s on both backends once no unwritten slot nobody reads holds the geometry term under a running day; both follow the frame with the background share at its floor (`gpu-share` 0.06, 1 ms a period), and Vulkan's gallery frame costs more GPU time (40 ms against 31 ms at 1920×1080), so its lighting settles slower | RTX 2060, Steam Machine | nothing |
+| next | Landed work waiting on lead-machine readings:
+- The resolve leap (the survey's unmoved bit, the bounded sample tile, the glass window's one barrier) on the Turing fix: on the RTX 2060 (D3D12, 1920×1080, light lab, quiet, one boot a side, no verdict) `resolve` 3.18–3.31 ms against 3.44–3.94; probes find both shortcuts exact. Needs the quiet ABAB pair on the RTX 4070 at the gallery spawn, the gallery-quick route in motion, and RADV statistics for `sdf-resolve`.
+- One door for every device-object creation, which the memory provisioning thread's blocks hold too: needs the cost of the per-call hold on the RTX 4070 route (the door holds every descriptor write and creation on the frame thread) and a device-removal recovery on Vulkan with pipelines building (D3D12 recovered on its first attempt on the RTX 2060).
+- The field walk restructure and per-dispatch steps. On the RTX 2060 under Vulkan (far-disclosure lab, cold, no verdict, two runs against one before): the value bake kernel costs about 15 to 20 % less per unit of work, the gradient kernel about 29 % more and the surface kernel about 60 % more, so the bake's GPU time rose from 2.4 s to about 3.0 s of an 80 s cold bake; NVIDIA Vulkan registers are unchanged but for the gradient kernel (128 and 32 bytes spilled before, 168 and none after). A cold D3D12 bake of the light lab on the RTX 2060 runs clean through it. The bake is not repeatable run to run (the world residency's triangles ranged 4.39 to 4.54 million across three boots), so mesh equality wants an exact comparison, not counts. Still needed: a quiet bake-time comparison on the RTX 4070, which decides whether the gradient and surface kernels keep the walk; RADV register counts; and the breadcrumb cost with per-dispatch steps on the benchmark route.
+- The opt-in Agility SDK: needs the `direct3dAgility` boot check.
+- The integration branch itself: a cold-bake wall-time pair for the bake-memory pool, base against head. It is blocked by the settle defect below | lead machine | a quiet window |
+| health | Under `bench startup --bake` (paused lockstep), `world.wait bakes` never settles on the fresh debug world. Both residencies finish (the world at 123 s, the moon's routed residency at 117 s), but the moon's sky residency (`sky$moon`, `groups=0`) keeps reading "still baking: (no part holds now)", so every cold-bake sample runs to its timeout. It reproduces before and after the bake-memory merge, and it blocks every cold-bake timing. Fix it at its cause: an empty residency is settled | lead machine | nothing |
+| next | A content census: rank every creation in the debug world, the moon and the gallery by bake time, peak memory, crossings, compiled program size and groups that bake to nothing (74 of the moon's 504; about 120 in the official world). Classify each outlier as content (fix the `.puck`), spelling (a compiler defect) or scale (an engine limit, such as contouring in chunks) | lead machine | nothing |
+| first (owner) | [Residency](residency.md) uses one draw decision for replacement, empty results, and terminal outcomes. Remaining live readings are an edit to empty, a repeated bake failure, empty and hidden handoffs, a long still view, the debug portal walk, lowered placement budgets, and a disclosed sky sharing a transport mirror. Probe lighting still reads `frame.Views` until its readiness and viewer adapters move onto display demand. | lead machine and partner devices | probe publication's landing, for its adapters |
+| first (owner) | Bake memory, on every machine ([bake memory](bake-memory.md)): one budget from the OS's available memory, every byte the bake holds in the account, a job admitted once through to completion with no refusal after admission and no GPU work thrown away, and every admission reading the same answer. Diagnosis done; one design, then built through, by one owner. Partner lanes change no memory admission code meanwhile.
+
+The pool, now landed, meets the failure bars on the RTX 4070's cold D3D12 debug bake:
+- no refused, forced, readmitted, discarded or failed work;
+- 0 play refusals;
+- the contour inside its estimate;
+- the same `levels:` output as base on the light, Moth and physics labs and on the moon.
+
+It does not yet meet the accounting bar. At the private-resident peak, the native allocator holds about 2 GB that no owner names (`allocator-unnamed` 1.96–2.67 GB, against a baseline of 33 MB), so the slots can't bound what the bake really holds.
+
+Next, a diagnosis rather than a fourth design round: attribute every native allocation to its owner by call site, through mimalloc's per-heap statistics or an allocation trace, and bring each into an owner or a slot. Also open:
+- the crossings stage's storage, outside both `PeakOf` and the contour door;
+- the mesh store's write queue, with no slot;
+- contouring in chunks, so the largest job fits a slot | lead machine, after the pause | the owner's go |
+| health | One refused `vkQueueBindSparse` kills the Vulkan device's timeline: `VulkanQueueTimeline` sets `m_bindingFailed`, `Certifies` reads false from then on, later sparse operations get no value, every later page release strands in `m_sparseStranded` until `FreeAll`, and `RequireOrdered` throws on every later timeline signal or read. The bind and its signal are one call, so after a refusal the join's semaphore state is unknown. Needs a short design (prove completion by a drain, or rebuild the timeline) and a GPU check | RTX 2060 | nothing |
+| health | `puck_world_start` builds a World with none of the caller's build properties, so a shader-compiler setting (such as the RTX 2060's `PuckDxilOptimization`, to test a kernel at -O0) can only be tried by editing `build/Shaders.targets`. The start takes named build properties from an allowed set and folds them into the build's identity | unassigned | nothing |
+| health | Portal plaques reach no live world: `portalPlaqueRuns` (`worlds/standard/portal.puck`) draws text only for `paintingPortals` (`worlds/gallery/painting-frames.puck`), which nothing calls, and the gallery's level-3 portals ask for a `post` plaque with no content. Wire a plaque into the portals lab so the capability is shown and checked by look; the gallery's use waits for the owner | unassigned | nothing |
+| health | The session-cut lab is nearly black at spawn: the character is barely lit and the left wall shows streaky, blocky shading, short of the labs' "visually clean" bar | RTX 2060 | its resolve fix verified |
+| health | `puck compile --validate` of the gallery takes about 21 s on the Steam Machine, most of the half-minute edit loop before any bake: find where the time goes (parse, lowering, imports compiled again) and cut it at its cause ([the iteration plan](iteration.md)) | unassigned | nothing |
+| health | The views pass doubles at night: 18.8 ms mean (max 24.1) in the `gallery-quick` "arcade at night" chapter on the Steam Machine against 9.4–9.9 elsewhere, and about 12 ms against 2 at the RTX 2060's spawn by night. Find what night adds to the views pass (light count, lists or shadowed lights) and fix it at its cause | parked until a RADV machine returns to the wave (the Steam Machine is pairing with the owner) | nothing |
+| health | A physical device can still reach a seat the benchmark route drives, since `puck benchmark` boots with devices: a driven seat takes input only from the route | unassigned | nothing |
+| health | A gamepad player in first person loses a held run whenever the reticle crosses a pointer surface: the seat's `pointer` context flips per frame, and each flip resets the seat's bindings (`WorldSeatBindings`), cancelling held actions. A context change keeps held actions that both contexts bind | unassigned | nothing |
+| 4 | The cold-bake leap: the fresh debug world from an empty store in about a minute per backend on the RTX 4070. The latest quiet reading (D3D12, empty store, `puck measure`, three ABAB pairs): the fresh debug world at 66.6 s, the moon package at 74.5 s. The debug world is still above its minute. The bake's held host memory is the groups' own workspace, which [bake memory](bake-memory.md) now schedules, so shrinking that workspace is the next bake step, beside making the transition ring's fine walk proportional to the surface it crosses ([field programs](field-programs.md#the-sparse-final-lattice)). Steam Machine evidence still open: cost estimates off by 5,600× for bakes, 235× for probes and 154× for uploads; about 120 groups that bake to no crossed cell; and 24 GB of managed allocation per cold bake (`SdfInstruction[]` 4.8 GB, `RigidLeafPlan[]` 3.2 GB) | lead | nothing || 4 | The far-tier leap: a sky or window view of another world holds no full residency | RTX 2060, `p2060-sky-far-tier` | nothing |
+| 4 | The Steam Machine's leap: the gallery's GPU frame on the Steam Machine (Vulkan on RADV, 1920×1080, highest quality, in-process authority) under 16.7 ms, aiming at 13. Before, at the gallery spawn, quiet, partial (the relight trails the moving sun), no verdict: `host.frames` 20.83 ms average and 24.76 ms p99, GPU-bound at 18.4 ms busy (100 %, 2431 MHz): views 6.80, surface 2.44, views-filter 2.35, resolve 2.21, views-probes 1.05, composite 0.78. The benchmark legs read 30–39 ms p50 in motion, views 9–14 ms. The plan is a coarse shading rate decided per tile in the filter pass ([frame budget](frame-budget.md#the-views-pass-shades-still-tiles-at-quarter-rate)), then motion in the sample record. Landed through the quarter gate. On the RTX 4070 (Direct3D 12, 2560×1440, gallery spawn, quiet), quarter rate against full: `views` 8.38 → 6.71 ms, `views-filter` flat, `surface` +0.31 ms, a net 1.36 ms. The survey restructure has landed (the rate survey starts before the occlusion phase on the existing barriers, one `WaveActiveBitOr` a tile and one tail barrier, and a `surface rate-survey` counter row). Its bar is a survey under 0.1 ms (+0.31 at frame-leap-4), read as the 4070's D3D12 surface timing at views-rate 1 and 2, the `rate-survey` counter, `puck kernel-statistics` for `sdf-world-surface` on RADV, and a Vulkan boot. The survey fails its bar on both machines: on the RTX 4070 (gallery spawn, quiet, views-rate 1 against 2) `surface` rises 0.31–0.33 ms on D3D12 and 0.27 on Vulkan while `views` falls 1.0–1.1 and 1.4, a net 0.7–1.1 ms; on RADV it costs 0.43–0.55 ms against a views saving of 0.85–1.21, with registers unchanged and no spills. The sub-tile light lists (16 lanes a tile, four tiles a filter group) are designed in [frame budget](frame-budget.md) and not built | parked until a RADV machine returns to the wave (the Steam Machine is pairing with the owner) | the lead's readings of frame-leap-5 |
 | health | End-of-wave backstop sweep: deduplication and cleanup over the areas the wave touched. For each duplicate found, the lead fixes why its lane missed it (brief, skill or `puck scan`), so the sweeps can stop | a Codex or Claude lane on the lead machine | the wave's last landing |
 | health | The tree-wide `puck format` sweep: thousands of C# files drift (member spacing, whitespace, named arguments). It runs once, after a Release build of the whole solution so no project goes unchecked, in a window when no lane on any machine is editing, and every machine merges it at once | lead | the wave's last landing |
 | health | One rendered kernel host on Windows: the device kernel host Linux now uses replaces the D3D11 host for view and probe triggers, retiring the shared rings and the headless D3D12 export device | a lane on the lead machine | nothing |
+| feature | Construction and terrain editing in play ([construction](construction.md)), started soon because it shapes the bake and renderer work (owner): the research pass across families first, then the lab on the stock path, measured. What remains is in the construction row below | lead machine | nothing |
+| health | Cell folds with a key, the field algebra campaign's step 2 ([field programs](field-programs.md#the-field-algebra-campaign)): built on `lane/cell-folds` and held because a regression it showed is unexplained. Merge the tip into it, find the regression's cause, then land | the desktop RTX 2060 (`pair-desktop-2060`), `lane/cell-folds` | nothing |
+| health | The benchmark's remaining instrument gaps: a camera that only turns never counts as moving (its windows stay put); a table with no age target never reports owed work as behind; the refill of a moved camera's windows is held to the finest level's lighting age bound, which may need its own authored bound; `partial(…)` is spelled in both `WorldMeasurementReasons.Spell` and `MeasurementState.Stamp`; a chapter with no starting pose that follows a failed one plays from where the failure left the body, and reads as a second failure | unassigned | nothing |
+| health | A benchmark World follows saves in its checkout (`world.watch` is on), and a comment-only edit is not "nothing changed": it reinstalls the World (2.6 s) mid-run | unassigned | nothing |
+| health | Lighting motion edge cases: an exposure keyed on the day or altitude enters the capture key (`BrightestGain`), so each capture may relight the whole window; and a light placed at a body takes its direction from the viewer, so camera parallax near a close body reads as moving lighting | unassigned | nothing |
+| health | `WorldGpuTiming`'s summary comment says the adapter reader starts only for readings; `UpdateClock` starts it for the allowance too | unassigned | nothing |
+| health | Two detail-transition laws from the terrain-to-trail proof, checked against the engine (unverified there): a finer level's vertices morph toward the coarser level's actual triangle, never a bilinear guess, so a tier change opens no crack; and a semi-transparent aggregate (foliage, glass, thinned scatter) keeps its optical depth across a level change, which cross-fading two opacities does not. Read whether the mesh tiers, the far products and scatter thinning hold each, and fix the one that does not | unassigned | nothing |
+| health | Level of detail conserves what it replaces (after Moppe's ensemble continuity): scatter thinning (`sdfMeshThinScale`) drops copies by metres and nothing carries their coverage; gate it by projected pixels, widen survivors to carry the coverage, and give a scatter placement an aggregate rung (its density program, the variants' mean colour and cover) that the far product can hold, since the far product leaves scatter out and a distant forest vanishes. A design section first; it lands with visibility's V2a | unassigned | nothing |
+| health | A distance-banded temporal instrument: the resolve's motion-compensated residual binned by depth along the benchmark route, so pop at a tier hand-over, the `farProductBelow` switch or a far-product swap is measured in motion rather than judged from stills | unassigned | nothing |
+| health | The language types quantity kind and frame beside dimension (after Moppe's typed quantities): point, difference or direction, in the world, creation-local `u`, body or seam-face frame, so a cross-world offset in the wrong frame is a diagnostic, starting with the creation-local `u` open item | unassigned | nothing |
+| health | Labelled seed derivation: the leaf salts (`WorldScatter` XOR constants, `shade-flow.hlsli`, `shade-weathering.hlsli`) become one `Puck.Maths` derive step with its law and its generated HLSL twin | unassigned | nothing |
+| health | The cold bake is no longer held by admission; it is bound by host CPU in its own stages. On the Steam Machine (official world, Vulkan on RADV, cold), idle workers giving back their pages (`MemoryAccount.WaitIdle`) and the host pool reading resident bytes took admission wait from 17.8 s to 0, refusals from 442 to 85 and forced jobs from 222 to 37. The GPU is never held (every budget, deadline and turn hold 0) and is 35 % busy, while the workers run about twelve stages at once on twelve threads: land 362 s, crossings 242, contour 162, prepare 143 and answer 142 of worker wall in a 97 s bake. So the bake's seconds move with the CPU cost of landing, crossings and contouring per group: construction's tile refusal and height grids, and the bake leap's per-axis lattice and sparse index, are where the time is; the cost estimator is right on its merits but moves no bake seconds here. `land` is simplification: the planar merge (`SdfMeshPlanarMerge.Merge`, linear in the contour's triangles, about 43 million on the official world) and the level chain (`SdfMeshCollapse.Levels`, up to eight levels of up to 48 passes each, from the 18.9 million triangles the merge leaves); uploads and the store write are outside it. So `land` falls at least in proportion to the triangles tile refusal and height grids remove. Later levels keep 1.40, 1.38 and 1.38 million triangles summed over every mesh, and a level that keeps more than 75 % of the one before is dropped only after paying its passes (`KeptShare`), so stopping the chain before such a level may cut `land` without waiting on construction. The bake report now times `merge` and `collapse` as separate stages and prints the `sdf.collapse.*` totals in its done line, `dropped-passes` among them (the passes paid by levels then dropped). A dropped level's collapses stand, since the next level continues from them, so stopping early changes every later level and is judged on those totals and the mesh, not on time alone. A level stops after the pass whose projection of its remaining passes shows it will end above `KeptShare` (`Collapser.Short`, counted as `stopped`); on CPU bakes of official-world creations that halved `dropped-passes` and moved the kept levels by a few triangles either way. Remaining: read `collapse`, `dropped-passes` and `stopped` at the next cold bake, and the census of owners at the bake's peak | lead machine | nothing |
+| health | Two instruments disagree on quiet: `bench startup`'s lease stamp read quiet while the World's own bake line read no verdict (a file indexer used 44.8 s of CPU during the bake). The bench's provenance takes the World's own verdict when the two differ, and the lease watches the whole run, not only its opening | unassigned | nothing |
+| health | The `let` division's readings: re-record the hashes the one-arithmetic change and its follow-ups (deferred no-value lets, collection elements carried into kinded places, the inferred kind that holds its value) moved (`puck test --reproduce`: chess, the board-games labs, the gallery, the game station, the learn panel, `rising`) and measure compile time on arithmetic-heavy documents, since a let now folds at each use | lead machine | nothing |
+| health | One multivariate cost estimator (owner: multivariate statistics should pay off heavily): `RobustDecayedRegression` in `Puck.Maths` prices the bake through `SdfGpuWorkRate` ([the bake's price](system-map.md#the-bakes-price-and-what-the-gpu-measures)). Remaining: a cold bake before and after on the Steam Machine judges it by the bench's estimate percentiles, admission wait and refusals; then probes, uploads and host admission move onto the fit, each with its own features | lead machine | nothing |
+| health | The Linux memory walk classifies no mapped views (`regions=0`), so `host.memory` prints no `walk-mapped-by` or `walk-mapped-largest` there, and memory outside the account (tmpfs, the runtime's double-mapped code) can only be read by hand from `/proc/<pid>/smaps`. The walk should read `smaps` as the Windows walk reads `VirtualQueryEx` | lead machine | nothing |
+| feature | Construction's surface-edit door (order step 5) built as one mechanism with the frame leap's change record (`GpuChangedRows`): an edit's padded box is one more kind in that journal, with a cursor for each reader (lighting, the distant shadows, navigation's `TryDifference`, the bake's dirty set), replacing the whole install an edit takes today (`WorldInstallKind.Full`) | lead machine with the Steam Machine | `resolve-leap` landing |
+| health | An author edit rebuilds whole categories: one prototype change rebuilt the world's solids, add-ons, population and input (`WorldDocument.Products`). An edit rebuilds only what it changes, measured as an edit's time to show | unassigned | nothing |
+| health | The upstream reports are the lead's (owner): every page under [upstream bugs](../upstream/README.md) made ready to file, with its version, hardware and the smallest reproduction (the NVIDIA Vulkan page has none of the three yet), each checked again on current drivers. Filing stays the owner's | lead | nothing |
+| feature | The construction lab stands (`worlds/debug/labs/construction.puck`): placing on sockets, cutting and filling, undo and redo through the authority, and per-product install timings on `[world.products]`. Modules on different sockets refuse an overlap when their socket asks for clearance. Remaining: a held module's ghost needs a seat-local presentation placement the engine lacks (the lab shows the target lattice instead); the edit-cost readings split by consumer, taken by the lead in a quiet window; a remote seat placing and digging through the lab's visitor grants, and `world.undo` from a peer (Steam Machine) | lead machine | nothing |
 | later | Expand the Sudoku lab (`worlds/debug/labs/sudoku.puck`, a rules-only probe whose 7 verdicts pass) into a played table | lead | the owner says how |
 | later | Portals from the gallery to the labs (the owner's ruling) | the owner, pairing with agents | world linking |

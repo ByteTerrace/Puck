@@ -845,37 +845,26 @@ public sealed class AgbCartridgeCompiler : ICartridgeCompiler {
 
             emitter.Push(includeLinkRegister: false, registers: LowRegisterMask.R4 | LowRegisterMask.R5);
 
-            var depth = 0;
-
-            foreach (var token in expression.Instructions) {
-                if (token.Payload is InstructionPayload.Constant or InstructionPayload.State) {
-                    if (depth > 0) {
-                        emitter.Push(includeLinkRegister: false, registers: LowRegisterMask.R0);
-                    }
-
-                    Payload(guard: guard, register: LowRegister.R0, token: token);
-                    ++depth;
-
-                    continue;
-                }
-
-                var operation = ExpressionVocabulary.Operation(instruction: token)!.Value;
-                var arity = ExpressionVocabulary.Arity(operation: operation);
-
-                switch (arity) {
-                    case 1: Unary(operation: operation); break;
-                    case 2: Binary(operation: operation); break;
-                    default: Ternary(operation: operation); break;
-                }
-
-                depth -= (arity - 1);
-            }
+            CartridgeExpressions.Emit(expression: expression, load: token => Payload(guard: guard, register: LowRegister.R0, token: token),
+                push: () => emitter.Push(includeLinkRegister: false, registers: LowRegisterMask.R0), unary: Unary, binary: Binary, clamp: Clamp,
+                newLabel: emitter.NewLabel, branchIfZero: WhenZero, jump: JumpAcrossArm, mark: emitter.MarkLabel);
 
             emitter.Pop(includeProgramCounter: false, registers: LowRegisterMask.R4 | LowRegisterMask.R5);
             if (register != LowRegister.R0) {
                 emitter.MoveRegister(destination: register, source: LowRegister.R0);
             }
         }
+
+        void WhenZero(int label) {
+            var nonzero = emitter.NewLabel();
+
+            emitter.CompareImmediate(register: LowRegister.R0, value: 0);
+            emitter.Branch(condition: ThumbCondition.NotEqual, label: nonzero);
+            JumpAcrossArm(label);
+            emitter.MarkLabel(label: nonzero);
+        }
+
+        void JumpAcrossArm(int label) => emitter.BranchAbsolute(label: label, scratch: LowRegister.R3);
 
         void Payload(Instruction token, LowRegister register, bool guard) {
             if (token.Payload is InstructionPayload.Constant literal) {
@@ -1037,25 +1026,10 @@ public sealed class AgbCartridgeCompiler : ICartridgeCompiler {
         }
 
         // Three operands: the last is in r0 and the first two are on the stack, deepest first.
-        void Ternary(ExpressionOp operation) {
+        void Clamp() {
             emitter.MoveRegister(destination: LowRegister.R3, source: LowRegister.R0);
             emitter.Pop(includeProgramCounter: false, registers: LowRegisterMask.R1);
             emitter.Pop(includeProgramCounter: false, registers: LowRegisterMask.R0);
-            if (operation == ExpressionOp.Select) {
-                var otherwise = emitter.NewLabel();
-                var done = emitter.NewLabel();
-
-                emitter.CompareImmediate(register: LowRegister.R0, value: 0);
-                emitter.Branch(condition: ThumbCondition.Equal, label: otherwise);
-                emitter.MoveRegister(destination: LowRegister.R0, source: LowRegister.R1);
-                emitter.Branch(label: done);
-                emitter.MarkLabel(label: otherwise);
-                emitter.MoveRegister(destination: LowRegister.R0, source: LowRegister.R3);
-                emitter.MarkLabel(label: done);
-
-                return;
-            }
-
             var above = emitter.NewLabel();
             var below = emitter.NewLabel();
 

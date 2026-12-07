@@ -12,9 +12,9 @@ Claude.
 
 | Launch | Network | Git writes | Push | GPU | MCP | Hooks | Skills |
 |---|---|---|---|---|---|---|---|
-| Claude worktree agent | Harness permissions | Own-branch commits; own-tree isolation | Refused | None for a lane | Shared `puck` server | Project registration | `.claude/skills` |
-| Antigravity `agy -p` | Web search (summaries) only; no page reader, no terminal network | Own-branch commits | Refused by git-safety | None for a lane | Workspace plugin registration (server `puck_operator`) | `.agents/hooks.json`; hooks start in `.agents/` | `.agents/skills.json` |
-| Native `codex exec` | Configured on | Own-branch commits; checkout and common Git directory granted by profile | Refused for a lane | None for a lane | Project `puck` registration | Current definitions trusted through `/hooks` | `.agents/skills` link |
+| Claude worktree agent | Harness permissions | Own-branch commits; own-tree isolation | Own branch only | None for a lane | Shared `puck` server | Project registration | `.claude/skills` |
+| Antigravity `agy -p` | Web search (summaries) only; no page reader, no terminal network | Own-branch commits | Own branch only (git-safety) | None for a lane | Workspace plugin registration (server `puck_operator`) | `.agents/hooks.json`; hooks start in `.agents/` | `.agents/skills.json` |
+| Native `codex exec` | Configured on | Own-branch commits; checkout and common Git directory granted by profile | Own branch only (git-safety and `git.rules`) | None for a lane | Project `puck` registration | Current definitions trusted through `/hooks` | `.agents/skills` link |
 | Codex companion `task --write` | Sandbox has no network | `workspace-write` excludes Git; lead commits | Refused | No sandbox GPU | Project `puck` registration | Same per-user trust, on supported tool paths | Same link |
 
 Codex and Antigravity resolve hooks, skills and rules from the worktree they run in, so before

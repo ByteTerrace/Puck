@@ -38,70 +38,11 @@ public sealed class CanaryAccountingLawTests {
         Verb: verb
     );
 
-    [Fact]
-    public void ANarratedMutationVerbNeverMatchesADifferentMutationKindsNarration() {
-        var lines = new[] {
-            Line(
-            sequence: 1,
-            stream: CliProcessOutputStream.Stderr,
-            text: "[world.mutation: UpsertKit 'wren' applied]"
-        ),
-        };
-        var events = CanaryCommand.ResponseEvents(
-            outputLines: lines,
-            verb: "world.generate"
-        );
-
-        Assert.Empty(collection: events);
-    }
-    [Fact]
-    public void ANarratedMutationVerbReadsTheUniversalNarrationByItsDescribePrefix() {
-        var lines = new[] {
-            Line(
-            sequence: 1,
-            stream: CliProcessOutputStream.Stderr,
-            text: "[world.mutation: Generate 'tiles' applied]"
-        ),
-            Line(
-            sequence: 2,
-            stream: CliProcessOutputStream.Stderr,
-            text: "[world.mutation rejected: Generate 'tiles' - no draw paint]"
-        ),
-        };
-        var events = CanaryCommand.ResponseEvents(
-            outputLines: lines,
-            verb: "world.generate"
-        );
-
-        Assert.Equal(
-            expected: 2,
-            actual: events.Count
-        );
-    }
-    [Fact]
-    public void ANarratedVerbsAcceptedClaimDefaultsToStderrNotStdout() {
-        var commands = new[] { Accepted(
-            occurrence: 1,
-            verb: "world.generate"
-        ) };
-        var lines = new[] { Line(
-            sequence: 1,
-            stream: CliProcessOutputStream.Stderr,
-            text: "[world.mutation: Generate 'tiles' applied]"
-        ) };
-        var results = CanaryCommand.EvaluateCommandAccounting(
-            commands: commands,
-            outputLines: lines
-        );
-
-        Assert.Contains(
-            collection: results,
-            filter: result => ((result.Detail == "world.generate occurrence 1 was accepted") && result.Passed)
-        );
-    }
     [Theory]
     [InlineData("world.row.set")]
     [InlineData("world.state.cell.set")]
+    [InlineData("world.generate")]
+    [InlineData("world.state.cell.remove")]
     public void ARegisteredVerbsAcceptedClaimDefaultsToStdout(string verb) {
         var commands = new[] { Accepted(
             occurrence: 1,

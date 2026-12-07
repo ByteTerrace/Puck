@@ -396,6 +396,8 @@ public sealed partial class WorldBody {
         // The axis is re-seated rather than steered: the rate limit that keeps a walked reorientation continuous is
         // exactly wrong here, because nothing continuous happened.
         m_grounded = false;
+        m_groundNormal = FixedVector3.Zero;
+        m_groundLine = default;
         m_lastContactCount = 0;
         m_obstructionWitness = FixedVector3.Zero;
         m_obstructionWitnessGraceTicks = 0;
@@ -477,7 +479,30 @@ public sealed partial class WorldBody {
                 CapKind: PressHoldCapKind.None
             );
         }
+        var outcome = PressHold(holdSeconds: holdSeconds, authoredMaximum: authoredMaximum, holdTicks: out var holdTicks);
 
+        if (outcome.CapKind == PressHoldCapKind.Ignored) { return outcome; }
+        // A press is input: the body's program must run to read it, so a sleeping body wakes.
+        WakeIfResting();
+        MergeLaneTimer(
+            actor: actor,
+            holdTicks: holdTicks,
+            ordinal: ordinal,
+            value: value
+        );
+        return outcome;
+    }
+    /// <summary>Resolves a timed press's effective hold: the requested seconds clamped to the deciding grant's ceiling and
+    /// the <see cref="MaxActionHoldSeconds"/> engine backstop, and which of them, if either, decided it. Every timed
+    /// press resolves its hold here, whether the body holds it (<see cref="PressChannel(int, FixedQ4816, float, FixedQ4816, Principal)"/>)
+    /// or its actor's own input owner does (<see cref="WorldInputRuntime.TryPress"/>).</summary>
+    /// <param name="holdSeconds">The requested hold, in sim seconds.</param>
+    /// <param name="authoredMaximum">The deciding Drive grant row's compiled timed-press ceiling.</param>
+    /// <param name="holdTicks">The effective hold in engine ticks; zero for an ignored request.</param>
+    /// <returns>The effective hold and its cap; <see cref="PressHoldCapKind.Ignored"/> for a non-positive or NaN request,
+    /// which presses nothing.</returns>
+    public static PressOutcome PressHold(float holdSeconds, FixedQ4816 authoredMaximum, out ulong holdTicks) {
+        holdTicks = 0;
         if (
             float.IsNaN(f: holdSeconds) ||
             (holdSeconds <= 0f)
@@ -519,17 +544,8 @@ public sealed partial class WorldBody {
                 ? PressHoldCapKind.GrantBudget
                 : PressHoldCapKind.EngineCeiling
         ));
-        var holdTicks = FixedTickConversion.DurationEngineTicks(seconds: hold);
 
-        // A press is input: the body's program must run to read it, so a sleeping body wakes.
-        WakeIfResting();
-        MergeLaneTimer(
-            actor: actor,
-            holdTicks: holdTicks,
-            ordinal: ordinal,
-            value: value
-        );
-
+        holdTicks = FixedTickConversion.DurationEngineTicks(seconds: hold);
         return new PressOutcome(
             CapKind: capKind,
             EffectiveHoldSeconds: hold

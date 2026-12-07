@@ -2,6 +2,8 @@ using System.Numerics;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 
+using Puck.Abstractions.Compilation;
+
 namespace Puck.SignedDistance;
 
 public sealed partial class SdfProgram {
@@ -27,7 +29,8 @@ public sealed partial class SdfProgram {
     // A part is one complete hard-union field scope. Its direct leaf program is shared by geometry identity;
     // poses/materials stay in a separate binding run per placement. Original instructions remain the CPU/dual
     // reference and supply canonical primitive payloads, including the packed polygon profile pointer.
-    // KEEP IN SYNC with sdfComposePartProgram in field/sdf-parts.hlsli and the instance-header .y pointer mapCore reads.
+    // KEEP IN SYNC with sdfPartLeafPoint in field/sdf-parts.hlsli, mapCore's part phase and the instance-header .y
+    // pointer mapCore reads.
     private PartProgramPlan CompilePartPrograms() {
         var assets = new List<PartLeafPlan[]>();
         var instances = new PartInstancePlan?[m_instances.Length];
@@ -168,11 +171,11 @@ public sealed partial class SdfProgram {
                 data0.X = 0f;
                 signature.Add(item: ((uint)vertices.Length));
                 foreach (var vertex in vertices) {
-                    SdfStructuralKey.AddBits(value: vertex, words: signature);
+                    StructuralKey.AddBits(value: vertex, words: signature);
                 }
             }
-            SdfStructuralKey.AddBits(value: data0, words: signature);
-            SdfStructuralKey.AddBits(value: shape.Data1, words: signature);
+            StructuralKey.AddBits(value: data0, words: signature);
+            StructuralKey.AddBits(value: shape.Data1, words: signature);
             signature.Add(item: ((domain < 0)
                 ? 0u
                 : (uint)InstructionRows[domain].Op));
@@ -181,8 +184,8 @@ public sealed partial class SdfProgram {
 
                 signature.Add(item: operation.Shape);
                 signature.Add(item: operation.Blend);
-                SdfStructuralKey.AddBits(value: operation.Data0, words: signature);
-                SdfStructuralKey.AddBits(value: operation.Data1, words: signature);
+                StructuralKey.AddBits(value: operation.Data0, words: signature);
+                StructuralKey.AddBits(value: operation.Data1, words: signature);
             }
 
             program.Add(item: new PartLeafPlan(
@@ -214,10 +217,12 @@ public sealed partial class SdfProgram {
     // may stand at the root.
     // Scope validation bounds nesting and forbids crossing instance ownership, so each scope is a complete root operand;
     // cuts and field edits inside one stay inside it.
-    internal bool ComposesByHardUnion(bool parts) {
+    internal bool ComposesByHardUnion(bool parts) => ComposesByHardUnion(instructions: InstructionRows, parts: parts);
+
+    internal static bool ComposesByHardUnion(ReadOnlySpan<SdfInstruction> instructions, bool parts) {
         var depth = 0;
 
-        foreach (var instruction in InstructionRows) {
+        foreach (var instruction in instructions) {
             switch (SdfFieldOps.CullInstancesOf(value: instruction.Op)) {
                 case SdfCullInstancesAction.PushField: {
                         depth++;
@@ -259,28 +264,28 @@ public sealed partial class SdfProgram {
 
         return (depth == 0);
     }
-    private void PackPartPrograms(int offset, int instanceOffset, PartProgramPlan plan) {
+    private void PackPartPrograms(Span<uint> words, int offset, int instanceOffset, PartProgramPlan plan) {
         if (plan.CompiledCount == 0) {
             return;
         }
-        PackedWords[((instanceOffset * WordsPerVector) + InstancePartProgramsLane)] = ((uint)offset);
+        words[((instanceOffset * WordsPerVector) + InstancePartProgramsLane)] = ((uint)offset);
         var header = (offset * WordsPerVector);
 
-        PackedWords[header] = ((uint)plan.CompiledCount) | (InstancesComposable
+        words[header] = ((uint)plan.CompiledCount) | (InstancesComposable
             ? IndependentPartTracingFlag
             : 0u
         );
-        PackedWords[(header + 1)] = ((uint)plan.Assets.Count);
-        PackedWords[(header + 2)] = ((uint)plan.LeafCount);
-        PackedWords[(header + 3)] = ((uint)plan.BindingCount);
+        words[(header + 1)] = ((uint)plan.Assets.Count);
+        words[(header + 2)] = ((uint)plan.LeafCount);
+        words[(header + 3)] = ((uint)plan.BindingCount);
         var cursor = ((offset + 1) + plan.Instances.Length);
         var assetOffsets = new int[plan.Assets.Count];
 
         for (var asset = 0; (asset < plan.Assets.Count); asset++) {
             assetOffsets[asset] = cursor;
             foreach (var leaf in plan.Assets[asset]) {
-                PackedWords[(cursor * WordsPerVector)] = ((uint)leaf.ShapeInstruction);
-                PackedWords[((cursor * WordsPerVector) + 1)] = ((uint)(leaf.DomainInstruction + 1));
+                words[(cursor * WordsPerVector)] = ((uint)leaf.ShapeInstruction);
+                words[((cursor * WordsPerVector) + 1)] = ((uint)(leaf.DomainInstruction + 1));
                 cursor++;
             }
         }
@@ -292,7 +297,7 @@ public sealed partial class SdfProgram {
             // leaf count keeps it on the generic walk.
             var gainBits = (EncodePartDistanceGain(gain: InstanceDistanceGain(index: index)) << PartDistanceGainShift);
 
-            PackedWords[(entry + 2)] = gainBits;
+            words[(entry + 2)] = gainBits;
 
             if (plan.Instances[index] is not { } placement) {
                 continue;
@@ -302,19 +307,19 @@ public sealed partial class SdfProgram {
                 throw new InvalidOperationException(message: $"A compiled part holds at most {PartLeafCountMask} leaves; instance {index} has {placement.Bindings.Length}.");
             }
 
-            PackedWords[entry] = ((uint)assetOffsets[placement.Asset]);
-            PackedWords[(entry + 1)] = ((uint)cursor);
+            words[entry] = ((uint)assetOffsets[placement.Asset]);
+            words[(entry + 1)] = ((uint)cursor);
             // A non-world shader without pose bindings must leave a dynamic part on its existing fallback path.
-            PackedWords[(entry + 2)] = ((uint)placement.Bindings.Length) | gainBits
+            words[(entry + 2)] = ((uint)placement.Bindings.Length) | gainBits
                 | (placement.Bindings.Any(predicate: binding => (binding.DynamicSlot != NoDynamicTransformSlot))
                 ? 0x80000000u
                 : 0u
             );
-            PackedWords[(entry + 3)] = BitConverter.SingleToUInt32Bits(value: placement.Scale);
+            words[(entry + 3)] = BitConverter.SingleToUInt32Bits(value: placement.Scale);
             foreach (var binding in placement.Bindings) {
-                PackedWords[(cursor * WordsPerVector)] = PackTransformSlot(slot: binding.DynamicSlot);
-                PackedWords[((cursor * WordsPerVector) + 1)] = binding.Material;
-                PackedWords[((cursor * WordsPerVector) + 2)] = ((uint)binding.ShapeInstruction);
+                words[(cursor * WordsPerVector)] = PackTransformSlot(slot: binding.DynamicSlot);
+                words[((cursor * WordsPerVector) + 1)] = binding.Material;
+                words[((cursor * WordsPerVector) + 2)] = ((uint)binding.ShapeInstruction);
                 cursor++;
             }
         }

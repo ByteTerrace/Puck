@@ -13,14 +13,17 @@ namespace Puck.Hosting;
 /// real-number unit it needs at the point of use.
 /// </summary>
 /// <param name="Host">The host capability seam exposed to the node, through which it resolves the device context and any host-published service.</param>
-/// <param name="ElapsedTicks">The fixed-step simulation clock: engine ticks consumed by whole update steps since the host loop started.</param>
+/// <param name="ElapsedTicks">The fixed-step simulation clock: engine ticks consumed by whole update steps since the host
+/// loop started. A root whose client delivers snapshots (the World's) replaces it with the engine tick of the image its
+/// interpolation starts from, so <see cref="RenderTicks"/> is where the interpolated poses stand.</param>
 /// <param name="DeltaTicks">The engine ticks the simulation advances this frame — always a whole multiple of <see cref="StepTicks"/>.</param>
 /// <param name="FrameDeltaTicks">The interval this frame's presentation spans, for presentation animation and frame-rate
 /// observation only: the clamped wall interval between presented frames on a host paced to a display, and the
 /// simulation time the frame advanced (<paramref name="DeltaTicks"/>) on the offscreen host, whose time is its tick count.
 /// Authoritative simulation must use <paramref name="DeltaTicks"/> / fixed steps.</param>
 /// <param name="AccumulatorTicks">The presentation offset through the last delivered step; the render interpolation
-/// numerator. The World fills it from snapshot arrival, independently of the pump's scheduling accumulator.</param>
+/// numerator. The World fills it from snapshot arrival, independently of the pump's scheduling accumulator, as the part
+/// of the interpolated interval the frame has covered.</param>
 /// <param name="Tick">The simulation tick this frame shows, the host's own count; a root whose client delivers snapshots (the
 /// World's) replaces it with the delivered snapshot's tick.</param>
 /// <param name="PresentedTicks">The presentation time the root has presented through this frame, the sum of every

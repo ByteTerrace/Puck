@@ -13,18 +13,21 @@ public static partial class PuckParser {
         var cursor = context.Scanner.Cursor;
 
         SkipWhiteSpace(context: context);
-        if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var name)) {
+        if (!TryReadName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, spelling: out var nameSpelling, text: out var rawName)) {
             throw CreateException(context: context, message: "Expected a pool name after 'pool'");
         }
+        var nameExpression = (nameSpelling.Expression as InterpolatedStringNode);
+        var name = ((nameExpression is null) ? rawName : string.Empty);
+        var displayName = nameSpelling.Shown(text: rawName);
 
         SkipWhiteSpace(context: context);
         if (!TryMatchKeyword(context: context, keyword: "of")) {
-            throw CreateException(context: context, message: $"Expected 'of' and a record type after 'pool {name}'");
+            throw CreateException(context: context, message: $"Expected 'of' and a record type after 'pool {displayName}'");
         }
 
         SkipWhiteSpace(context: context);
         if (!TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out var recordName)) {
-            throw CreateException(context: context, message: $"Expected a record type after 'pool {name}:'");
+            throw CreateException(context: context, message: $"Expected a record type after 'pool {displayName}:'");
         }
 
         ExpressionNode? capacity = null;
@@ -33,12 +36,12 @@ public static partial class PuckParser {
         if (TryMatchKeyword(context: context, keyword: "capacity")) {
             SkipWhiteSpace(context: context);
             if (!TryConsume(c: '(', context: context)) {
-                throw CreateException(context: context, message: $"Expected '(' after pool '{name}' capacity");
+                throw CreateException(context: context, message: $"Expected '(' after pool '{displayName}' capacity");
             }
             capacity = ParseExpression(context: context);
             SkipWhiteSpace(context: context);
             if (!TryConsume(c: ')', context: context)) {
-                throw CreateException(context: context, message: $"Expected ')' closing pool capacity for '{name}'");
+                throw CreateException(context: context, message: $"Expected ')' closing pool capacity for '{displayName}'");
             }
         }
 
@@ -56,6 +59,7 @@ public static partial class PuckParser {
             Length: (cursor.Offset - startOffset),
             Line: line,
             Name: name,
+            NameExpression: nameExpression,
             Offset: startOffset,
             RecordName: recordName
         );
@@ -76,7 +80,12 @@ public static partial class PuckParser {
                 throw CreateException(context: context, message: message);
             }
         }
-        var name = ReadName(message: "Expected a pair-pool name after 'pairPool'");
+        SkipWhiteSpace(context: context);
+        if (!TryReadName(admitted: NameForms.Identifier | NameForms.Interpolated, context: context, spelling: out var pairNameSpelling, text: out var rawPairName)) {
+            throw CreateException(context: context, message: "Expected a pair-pool name after 'pairPool'");
+        }
+        var pairNameExpression = (pairNameSpelling.Expression as InterpolatedStringNode);
+        var name = ((pairNameExpression is null) ? rawPairName : string.Empty);
 
         ReadKeyword(keyword: "record", message: "Expected 'record <Record>' after a pair-pool name");
         var record = ReadName(message: "Expected a record name after 'record'");
@@ -108,7 +117,7 @@ public static partial class PuckParser {
             cursor.ResetPosition(position: saved);
             break;
         }
-        return new StatePairPoolDeclarationNode(name, record, leftPool, rightPool, maxLive, directed, allowSelf, startOffset, (cursor.Offset - startOffset), line, col);
+        return new StatePairPoolDeclarationNode(name, record, leftPool, rightPool, maxLive, directed, allowSelf, startOffset, (cursor.Offset - startOffset), line, col, pairNameExpression);
     }
     private static bool ReadBoolean(ParseContext context, string message) {
         SkipWhiteSpace(context: context);
@@ -121,31 +130,7 @@ public static partial class PuckParser {
         throw CreateException(context: context, message: message);
     }
     // Skips bracketed span on the current line.
-    private static bool TrySkipBracketedSpanOnLine(ParseContext context) {
-        var cursor = context.Scanner.Cursor;
 
-        if (cursor.Eof || (cursor.Current != '[')) {
-            return false;
-        }
-
-        cursor.Advance(count: 1);
-        var depth = 1;
-
-        while (!cursor.Eof && (cursor.Current != '\n') && (cursor.Current != '\r')) {
-            if (cursor.Current == '[') {
-                depth++;
-            } else if (cursor.Current == ']') {
-                depth--;
-                if (depth == 0) {
-                    cursor.Advance(count: 1);
-                    return true;
-                }
-            }
-            cursor.Advance(count: 1);
-        }
-
-        return false;
-    }
     // Skips horizontal whitespace (spaces and tabs) on the current line.
     private static bool SkipSpacesOnLine(ParseContext context) {
         var cursor = context.Scanner.Cursor;
@@ -163,11 +148,16 @@ public static partial class PuckParser {
     private static string ReadDeclarationName(ParseContext context, string keyword, out ExpressionNode? expression, out string display) {
         SkipWhiteSpace(context: context);
         if (!TryReadName(admitted: (NameForms.Identifier | NameForms.Interpolated), context: context, spelling: out var spelling, text: out var name)) {
-            throw CreateException(context: context, message: $"Expected a row name after '{keyword}'");
+            var token = Tokens(context).At(context.Scanner.Cursor.Offset);
+            if (token.Kind == SourceLexemes.Kind.String) {
+                context.Scanner.Cursor.Advance(token.End - token.Start);
+                throw Tokens(context).Fault(token.Start, $"A '{keyword}' row name must be an identifier or an interpolated string. Remove the quotes from an identifier.", length: token.End - token.Start);
+            }
+            throw CreateException(context, $"Expected a row name after '{keyword}'");
         }
         if (spelling.Expression is { } interpolation) {
             expression = interpolation;
-            display = $"$\"{name}\"";
+            display = context.Scanner.Buffer[interpolation.Offset..(interpolation.Offset + interpolation.Length)];
 
             return string.Empty;
         }
@@ -307,7 +297,7 @@ public static partial class PuckParser {
             return ParseForStatement(body: Body, col: col, context: context, diagnostics: diagnostics, line: line, startOffset: startOffset, vocabulary: vocabulary);
         }
         if (TryMatchStatementKeyword(context: context, keyword: "if")) {
-            return ParseConditionalStatement(body: Body, col: col, context: context, diagnostics: diagnostics, line: line, schema: null, startOffset: startOffset, vocabulary: vocabulary);
+            return ParseIfStatement(body: Body, col: col, context: context, diagnostics: diagnostics, line: line, startOffset: startOffset, vocabulary: vocabulary);
         }
 
         return ParseStateCellEntry(context: context, diagnostics: diagnostics, keyword: keyword, vocabulary: vocabulary);
@@ -443,39 +433,6 @@ public static partial class PuckParser {
 
         return new StateSlotDeclarationNode(Column: col, Enum: enumName, FamilyMembers: familyMembers, FamilySize: familySize, Kind: kind, Length: len, Line: line, MemberIndex: memberIndex, Modifiers: modifiers, Name: name, NameExpression: nameExpression, Offset: startOffset, Value: value) { EnumSpan = enumSpan };
     }
-    // `pile` opens a declaration only when a row name and the bare keyword 'of' follow on the same line, mirroring
-    // `TryMatchKeywordFollowedByName`'s guard — an ordinary `pile: ...` property still parses as it always has.
-    private static bool TryMatchPileKeyword(ParseContext context) {
-        var cursor = context.Scanner.Cursor;
-        var saved = cursor.Position;
-
-        if (TryMatchKeyword(context: context, keyword: "pile") && SkipSpacesOnLine(context: context)) {
-            if (TryReadName(admitted: (NameForms.Identifier | NameForms.Interpolated), context: context, spelling: out _, text: out _)) {
-                SkipSpacesOnLine(context: context);
-
-                if (!cursor.Eof && (cursor.Current == '[')) {
-                    TrySkipBracketedSpanOnLine(context: context);
-                    SkipSpacesOnLine(context: context);
-
-                    // A family's member index binder stands between the bracket and 'of'.
-                    if (TryMatchKeyword(context: context, keyword: "as") && SkipSpacesOnLine(context: context)) {
-                        _ = TryReadName(admitted: NameForms.Identifier, context: context, spelling: out _, text: out _);
-                        SkipSpacesOnLine(context: context);
-                    }
-                }
-
-                if (TryMatchKeyword(context: context, keyword: "of")) {
-                    cursor.ResetPosition(position: saved);
-
-                    return TryMatchKeyword(context: context, keyword: "pile");
-                }
-            }
-        }
-
-        cursor.ResetPosition(position: saved);
-
-        return false;
-    }
     private static StatementNode ParseStatePileDeclaration(ParseContext context, int startOffset, int line, int col, DiagnosticBag? diagnostics, IDocumentVocabulary? vocabulary) {
         var cursor = context.Scanner.Cursor;
 
@@ -604,7 +561,7 @@ public static partial class PuckParser {
             SkipWhiteSpace(context: context);
             if (cursor.Current != '(') {
                 if ((vocabulary is not null) && vocabulary.IsBareModifier(keyword: keyword, modifier: modifierName)) {
-                    modifiers.Add(item: new StateModifierNode(Arguments: [], Column: col, Length: (cursor.Offset - startOffset), Line: line, Name: modifierName, Offset: startOffset));
+                    modifiers.Add(item: new StateModifierNode(Arguments: [], Bare: true, Column: col, Length: (cursor.Offset - startOffset), Line: line, Name: modifierName, Offset: startOffset));
                     continue;
                 }
 

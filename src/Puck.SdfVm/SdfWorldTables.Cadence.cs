@@ -16,10 +16,11 @@ namespace Puck.SdfVm;
 // members without spelling HLSL offsets. Temporal sampling is the instance's, and graph versions check last writes.
 // A pass signs with the revision of its motion scope (SdfMotionScope), which moves only for the draws and slots the pass
 // can show, so a body moving where a pass draws nothing leaves that pass standing. The whole view signs with the
-// revisions of every scope the tables hold for it, and the static draws' revision the distant map signs with, in place of
-// the residency's (m_dynamicTransformRevision, m_meshRevision): every pass of the view signs with one of those scopes or
-// with the distant map's own inputs, so no change a pass can show leaves the whole view standing. A view the tables hold
-// no scope for yet signs with the residency's revisions.
+// revisions of every scope the tables hold for it in place of the residency's (m_dynamicTransformRevision,
+// m_meshRevision), and with what it reads of the shared shadow layers (SdfWorldShadows.ContentRevisionOf), which moves
+// when the distant map draws a changed static caster again: every pass of the view signs with one of those scopes or with
+// the layers it reads, so no change a pass can show leaves the whole view standing. A view the tables hold no scope for
+// yet signs with the residency's revisions.
 // Whole-view coverage:
 //   - m_programRevision  : changed program words and every kernel reload. The geometry signature uses the separate
 //                          m_programGeometryRevision, which excludes only palette values with identical bindings.
@@ -194,8 +195,10 @@ public sealed partial class SdfWorldTables {
         if (!ReferenceEquals(objA: inputs.MaskFrame, objB: frame) || (inputs.MaskEpoch != m_viewInputsEpoch)
             || (BitConverter.SingleToUInt32Bits(value: inputs.MaskExposure) != BitConverter.SingleToUInt32Bits(value: exposure))) {
             SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.LightSelections);
-            var camera = frame.Views[index].Camera;
-            var count = SdfLightSelection.Select(camera: in camera, destination: ref inputs.SelectedLights, exposure: exposure, far: frame.FarDistance, lights: m_shadedLights);
+            var snapshot = frame.Views[index];
+            var camera = snapshot.Camera;
+            var far = snapshot.FarDistanceOf(frame.FarDistance);
+            var count = SdfLightSelection.Select(camera: in camera, destination: ref inputs.SelectedLights, exposure: exposure, far: far, lights: m_shadedLights);
             var frameCount = 0;
 
             while ((frameCount < count) && (inputs.SelectedLights[frameCount] < m_faceLightBase)) {
@@ -205,7 +208,7 @@ public sealed partial class SdfWorldTables {
             inputs.SelectedLightCount = count;
             inputs.SelectedFrameLightCount = frameCount;
             inputs.OccluderMask = ((frame.Occluders.Count > 0)
-                ? SdfLightSelection.SelectOccluders(camera: in camera, exposure: exposure, far: frame.FarDistance, selectedLights: inputs.SelectedLights.AsSpan(start: 0, length: count), lights: m_shadedLights, occluders: frame.Occluders)
+                ? SdfLightSelection.SelectOccluders(camera: in camera, exposure: exposure, far: far, selectedLights: inputs.SelectedLights.AsSpan(start: 0, length: count), lights: m_shadedLights, occluders: frame.Occluders)
                 : UInt128.Zero);
             inputs.MaskFrame = frame;
             inputs.MaskEpoch = m_viewInputsEpoch;
@@ -322,7 +325,12 @@ public sealed partial class SdfWorldTables {
         inputs.Shadow = shadow.Value;
         ClearMembers(block: scratch, members: ShadowValues);
         ClearMembers(block: scratch, members: LightingValues);
-        inputs.Geometry = ProbeHash.Compute(values: scratch);
+        var geometry = ProbeHash.Create();
+        geometry.Add(values: scratch);
+        // A bent draw's shape reads its flow material's rows, so the program signs its geometry; the flow's own ticks reach
+        // only the views whose scopes keep the bent casters (NoteBentFlow).
+        if (frame.HasMeshBend) { geometry.Add(value: m_programRevision); }
+        inputs.Geometry = geometry.Value;
         inputs.Values = values;
         inputs.Exposures = exposures;
         inputs.Shadows = shadows;
@@ -533,6 +541,7 @@ public sealed partial class SdfWorldTables {
         hash.Add(value: inputs.Whole);
         hash.Add(value: unchecked((ulong)inputs.Shadows));
         hash.AddBits(value: frame.Views[view].Quality.SkyFieldFraction);
+        hash.AddBits(value: frame.Views[view].FarDistance);
         var bloom = frame.Views[view].Bloom;
 
         hash.AddBits(value: (bloom?.Scatter ?? 0f));
@@ -646,7 +655,7 @@ public sealed partial class SdfWorldTables {
         hash.Add(values: MemoryMarshal.AsBytes(span: values));
         m_tablesSignature = hash.Value;
         // As a pass signs, the draw count stands as none or some, and the poses and records as the view's scopes.
-        values[2] = unchecked((ulong)m_staticDrawRevision);
+        values[2] = 0UL;
         values[3] = 0UL;
         values[4] = Math.Min(val1: m_meshDrawCount, val2: 1u);
         m_tablesStillSignature = ProbeHash.Compute(values: MemoryMarshal.AsBytes(span: values));

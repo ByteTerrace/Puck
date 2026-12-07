@@ -16,13 +16,14 @@ namespace Puck.Cli;
 /// changes what the same sources build into.
 /// </para>
 /// <para>
-/// A change anywhere outside the closure, such as documentation, tests or a project the World does not reference,
-/// leaves the key unchanged. Two worktrees whose closures hold identical content produce the same key.
+/// Nothing outside the closure enters the key, the checkout's commit and its uncommitted edits elsewhere included: a
+/// commit or an edit that leaves the closure's content unchanged reuses the build, a frozen tree and a checkout with the
+/// same closure content share one, and the binary keeps the stamp of the tree it was built from as provenance.
 /// </para>
 /// </summary>
 public static class WorldArtifactKey {
     // The schema name distinguishes the keying rule, so a build keyed under another rule cannot name these inputs.
-    private const string Schema = "puck.world-artifact-key.v3";
+    private const string Schema = "puck.world-artifact-key.v4";
 
     /// <summary>Computes the key of the checkout's current World sources.</summary>
     /// <param name="repositoryRoot">The checkout, which must be a git working tree with a <c>HEAD</c> commit.</param>

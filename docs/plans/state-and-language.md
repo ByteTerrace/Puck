@@ -38,13 +38,13 @@ Remaining gaps on `test` blocks and `puck test`:
 
 Wave 1 (`with`, `function`, compound assignment, one expression language, one bracket rule, computed writes, `derivedFaceScreens` derivation) is largely built. Remaining work:
 - **Wave 1 follow-ups:** convert Moth per-slot `weathering`, gallery text runs and emboss runs to `with`; replace hand-summed `bodies.capacity` and index-computed grants (`body:{goTop - 1 - i}`) by addressing pieces through their placements (`reserve + inhabitants`).
-- **Wave 2:** unify every condition as an expression (HUD visibility, placement responses, element text) with no JSON showing through; strip remaining noise fields (`mode: Level` default, single hash spelling).
+- **Wave 2:** unify every condition as an expression (HUD visibility, placement responses, element text, action gates, view and camera weights) with no JSON showing through, reading the subject as `self` and writing action effects as assignments; name a seat's bindings and HUD in `playerDefaults` and delete the positional choice in `WorldIdentity` ([the rulings](../decisions/state-and-language.md#the-authoring-consensus)); strip remaining noise fields (`mode: Level` default, single hash spelling).
 - **Wave 3:** names for bodies and identities with dot reads; one composition construct; typed test steps with `eventually`.
 - **Wave 4:** complete state sugar; one rule grammar for cartridges; one authorization declaration; creation axes and rotations (owned by [modeling authoring](modeling-authoring.md)).
 
 ### S11 — Ergonomic is optimal
 
-The owner's ruling ([AGENTS.md](../../AGENTS.md#puck-is-pre-release)): cost
+The owner's ruling ([AGENTS.md](../../AGENTS.md#how-the-engine-is-built)): cost
 follows what a document means, never how it is spelled, and every spelling
 lowers to one canonical form. An audit of the debug world's sources listed the
 gaps; this package holds the designs the owner chose and what they leave open.

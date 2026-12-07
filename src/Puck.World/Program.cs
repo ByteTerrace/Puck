@@ -31,10 +31,17 @@ _ = WorldJsonContext.StartPreparing();
 // Under `dotnet watch`, each edit the runtime applies says what it changed; the caches it invalidated derive again on
 // their next read (CodeRevision). An edit the runtime refuses never reaches here: dotnet watch rebuilds and reboots.
 CodeRevision.Applied += static types => Console.Error.WriteLine(value: $"[world.hot-reload] applied revision {CodeRevision.Current}: {((types is null) ? "the runtime named no types" : string.Join(separator: ", ", values: types.Take(count: 8).Select(selector: static type => type.FullName)))}{(((types?.Length ?? 0) > 8) ? $" and {(types!.Length - 8)} more" : "")}; derived presentation and camera rigs rebuild on the next frame");
-if ((args.Length == 4) && (args[0] == "--devices") && (args[1] == "none") && (args[2] == "--test-batch")) {
+// A test worker runs one batch of scenarios (`--test-batch <legs.json>`), or serves batch after batch named on its
+// standard input (`--test-serve`), warm across them.
+if ((args.Length >= 3) && (args[0] == "--devices") && (args[1] == "none") && WorldTestWorker.IsWorkerFlag(argument: args[2])) {
     var batchHost = new WorldTestHost();
+    Task<int> Boot(string[] arguments, string? script) => RunWorldAsync(args: arguments, batchHost: batchHost, script: script);
 
-    return await WorldTestBatch.RunAsync(path: args[3], host: batchHost, boot: (arguments, script) => RunWorldAsync(args: arguments, batchHost: batchHost, script: script));
+    return ((args.Length, args[2]) switch {
+        (4, WorldTestWorker.BatchFlag) => await WorldTestBatch.RunAsync(path: args[3], host: batchHost, boot: Boot),
+        (3, WorldTestWorker.ServeFlag) => await WorldTestBatch.ServeAsync(requests: Console.In, host: batchHost, boot: Boot),
+        _ => 2,
+    });
 }
 return await RunWorldAsync(args: args, script: null);
 static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHost? batchHost = null) {
@@ -219,6 +226,12 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         DefaultValueFactory = static _ => null,
         Description = "The subject this world signs its federation claims under, which its admitted peers' rows name: its own namespace in the federation, never the authority's. Requires --federation-key-file. Absent uses the document's host.authorityNamespace, else the boot instance's name.",
     };
+    // The remote authority's transport key, for a federation-keyed --connect run: the destination is then authenticated by
+    // the key it listens with, as a signed-in player's connection is, rather than by a row this run's document must carry.
+    var connectKeyOption = new Option<string?>(name: "--connect-key") {
+        DefaultValueFactory = static _ => null,
+        Description = "The lowercase SHA-256 fingerprint of the remote authority's transport key (the peer= value of its [world.listen: bound …] line). With --connect and --federation-key-file, the destination is authenticated by that key alone.",
+    };
     var peerJitterMsOption = new Option<int?>(name: "--peer-jitter-ms") {
         CustomParser = static result => {
             if ((result.Tokens.Count == 1) && int.TryParse(s: result.Tokens[0].Value, provider: System.Globalization.CultureInfo.InvariantCulture, result: out var jitter) && (jitter >= 0) && (jitter <= 2000)) {
@@ -287,6 +300,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         devicesOption,
         federationKeyFileOption,
         federationSubjectOption,
+        connectKeyOption,
         peerJitterMsOption,
         peerJitterSeedOption,
         authenticationConfigFileOption,
@@ -363,6 +377,12 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         return 1;
     }
     var connectAuthority = ((connectTarget is not null) ? authorityNamespace : null);
+    var connectKey = parseResult.GetValue(option: connectKeyOption);
+
+    if ((connectKey is not null) && ((connectTarget is null) || (parseResult.GetValue(option: federationKeyFileOption) is null) || !Puck.Abstractions.ContentDigest.IsHex(text: connectKey) || !string.Equals(a: connectKey, b: connectKey.ToLowerInvariant(), comparisonType: StringComparison.Ordinal))) {
+        Console.Error.WriteLine(value: "[world.authority: --connect-key names the remote authority's lowercase SHA-256 transport key fingerprint, and needs --connect and --federation-key-file]");
+        return 1;
+    }
     Puck.World.Server.WorldExtensionConfiguration? extensionsConfiguration = null;
 
     if (parseResult.GetValue(option: extensionsConfigFileOption) is { } extensionsPath) {
@@ -628,6 +648,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
             Console.Error.WriteLine(value: $"[world.federation: authority={oracle.AuthorityIdentity} domain={oracle.Domain} publicKey={Convert.ToBase64String(inArray: oracle.PublicKeySubjectPublicKeyInfo)}]");
             authenticator = new Puck.World.Protocol.WorldAttestedAuthenticator(
                 oracle: oracle,
+                remoteKeyHash: connectKey,
                 // Read on network threads while a tick runs, so it reads the policy the last install published. An
                 // issuer's root is trusted beside the document's own key-bearing rows.
                 trustEntries: () => {
@@ -798,10 +819,6 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     // meanwhile) instead of drawing on headroom the player never offered. Anywhere else (a checkout, a player folder's own
     // baking boots) authoring draws on the machine's headroom.
     Puck.Hosting.Jobs.MemoryAccount.Shared.SetAuthoringOnPlayBar(onPlayBar: (runsAsPlayer || (caches.MeshPolicy == Puck.SdfVm.SdfMeshCachePolicy.Stored)));
-    // A reclaim returns the native allocator's unused pages with the collector's (MemoryAccount.Reclaims).
-    Puck.Hosting.Jobs.MemoryAccount.Shared.ReclaimRequested += static () => (Puck.Memory.Allocator.Current as Puck.Abstractions.Memory.IAllocatorStatistics)?.Collect();
-    // A worker going idle returns its own heap's free pages, which only its own thread can give back.
-    Puck.Hosting.Jobs.MemoryAccount.Shared.ThreadMemoryReturnRequested += static () => (Puck.Memory.Allocator.Current as Puck.Abstractions.Memory.IAllocatorStatistics)?.ReturnThreadPages();
     // Everything the boot resolved above becomes the one service collection its shape needs; the composition laws build
     // the same collection through the same method.
     services.AddWorldBoot(inputs: new WorldBootInputs(

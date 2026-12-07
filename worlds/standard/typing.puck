@@ -60,9 +60,28 @@ function typingFamily(suspendedBy = []) = {
 
 // `words` is the tiers of the word list, easiest first, every tier the same length and every word lower-case letters no
 // longer than `typingSpan`. `seat` is the local seat that plays (its body is its number minus one).
-template typingPlay(music, bench, words, seat = 1, radius = 1.8, lanes = 3, steps = 10, lives = 3, perWave = 6, streakCap = 10, heats = [
-  3, 6
-], respawnSeconds = 1.5, overSeconds = 6, missSeconds = 0.3, keysPerStep = 8, leaveSources = ["gamepad.buttonEast"], restEffect = "caret", missEffect = "shake") {
+template typingPlay(
+  music,
+  bench,
+  words,
+  seat = 1,
+  radius = 1.8,
+  lanes = 3,
+  steps = 10,
+  lives = 3,
+  perWave = 6,
+  streakCap = 10,
+  heats = [
+    3, 6
+  ],
+  respawnSeconds = 1.5,
+  overSeconds = 6,
+  missSeconds = 0.3,
+  keysPerStep = 8,
+  leaveSources = ["gamepad.buttonEast"],
+  restEffect = "caret",
+  missEffect = "shake"
+) {
   let bodyIndex = seat - 1
   let tiers = length(words)
   let perTier = length(words[0])
@@ -146,18 +165,14 @@ template typingPlay(music, bench, words, seat = 1, radius = 1.8, lanes = 3, step
           $"first{lane}" = 0
         }
       }
-      row {
-        name: "typingDraw"
-        kind: Int
-        draw {
-          timing: Event
-          generator {
-            source: UniformRange
-            rangeMin: 0
-            rangeMax: perTier - 1
-          }
+      slot typingDraw: Int draw(
+        timing: Event,
+        generator: {
+          source: UniformRange
+          rangeMin: 0
+          rangeMax: perTier - 1
         }
-      }
+      )
     }
   }
 

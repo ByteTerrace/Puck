@@ -7,8 +7,9 @@
 // may run; any answer that differs between two variants is a verb that reads what seat2 cannot.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "verbs-disclosure"
+
+import "stage" defaults
 
 bodies {
   localSeats: 2
@@ -18,11 +19,8 @@ bodies {
 
 state {
   world {
-    row {
-      name: "pile"
-      kind: "Int"
-      capacity: 8
-      cells [{ key: "top", value: 0 }]
+    table pile capacity(8) {
+      top = 0
     }
   }
 }

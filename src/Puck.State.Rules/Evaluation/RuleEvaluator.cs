@@ -247,7 +247,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         m_readScratch.Clear();
 
         var needs = new RuleNeedsBuilder();
-        var deadline = RuleDeadline.Find(gate: rule.Gate);
+        var deadline = rule.Gate.Deadline;
 
         RuleDataflow.CollectJudgement(
             deadline: deadline,
@@ -999,36 +999,12 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             Decided: !faulted,
             Faulted: faulted,
             Open: opens,
-            WakeTick: ((!faulted && (schedule?.Deadline is { } deadline)) ? WakeTick(deadline: deadline, gate: rule.Gate, open: opens, tick: tick) : ulong.MaxValue)
+            WakeTick: ((!faulted && (schedule?.Deadline is { } deadline)) ? WakeTick(deadline: deadline, gate: rule.Gate, tick: tick) : ulong.MaxValue)
         );
     }
-    // The first tick a verdict judged now may no longer hold while every other read holds. A closed verdict: never once
-    // the deadline has passed (the tick only grows), else the first tick its comparison holds. An open one (an Edge held
-    // across ticks): the next tick for an equality, which stops holding as the tick leaves X, and never for an ordering,
-    // which keeps holding. X is read on its own, since the gate may have closed before reading it, and a fault in it is
-    // its whole answer; a fault, or a tick side that does not read as the deadline expects, gives tick 0, which no skip
-    // trusts.
-    private ulong WakeTick(RuleDeadline deadline, GateToken[] gate, bool open, ulong tick) {
-        if (open) {
-            return (deadline.Exact ? (tick + 1UL) : ulong.MaxValue);
-        }
-
-        var token = gate[deadline.Token];
-        var frame = new EvaluationFrame(reader: m_host);
-        var x = RuleEvaluation.ReadSource(frame: ref frame, kind: token.ValueKind, source: (deadline.TickOnLeft ? token.RightSource : token.LeftSource));
-        var now = RuleEvaluation.ReadSource(frame: ref frame, kind: token.ValueKind, source: (deadline.TickOnLeft ? token.LeftSource : token.RightSource));
-
-        if (
-            (x.Outcome.Case == FaultCase.Faulted) ||
-            !now.Outcome.TryFinite(raw: out var nowRaw) ||
-            (nowRaw != unchecked((((long)tick) * deadline.Scale)))
-        ) {
-            return 0UL;
-        }
-
-        var first = deadline.FirstHoldingTick(x: in x);
-
-        return ((tick >= first) ? ulong.MaxValue : first);
+    private ulong WakeTick(RuleDeadline deadline, CompiledGate gate, ulong tick) {
+        var frame = new EvaluationFrame(m_host);
+        return deadline.Wake(ref frame, gate[deadline.Token], tick);
     }
     private RuleOutcome EvaluateOnceCore(CompiledRule rule, RuleLatch latch, RuleLatch.RuleState state, LatchKey binding, ulong stepTicks, out bool applied) {
         ArgumentNullException.ThrowIfNull(argument: state);
@@ -1095,7 +1071,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
         var judged = (((trace is null) && GuardCloses(rule: rule))
             ? new Judgement(Decided: true, Faulted: false, Open: false, WakeTick: ((schedule?.Deadline is { } guardDeadline)
-                ? WakeTick(deadline: guardDeadline, gate: rule.Gate, open: false, tick: tick)
+                ? WakeTick(deadline: guardDeadline, gate: rule.Gate, tick: tick)
                 : ulong.MaxValue))
             : Judge(
                 firesWhenOpen: ((rule.Mode != ActionTriggerMode.Edge) || !wasOpen),

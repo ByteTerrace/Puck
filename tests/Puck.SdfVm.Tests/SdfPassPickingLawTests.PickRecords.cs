@@ -25,8 +25,8 @@ public sealed partial class SdfPassPickingLawTests : SdfWorldPassesTestBase {
                 kernels: SdfTestPipelines.Kernels(), name: SdfTestView.Instance, pipelines: pipelines, width: Extent));
         var context = ContextOf(gpu: gpu);
 
-        TestLiveness.Until(step: () => view.Produce(context: in context),
-            reason: () => (view.Runtime.Node(instance: 0).LastSwapError?.ToString() ?? view.NotReadyReason), wait: view.Residency.WaitPipelineBuilds);
+        view.Residency.Until(step: () => view.Produce(context: in context),
+            reason: () => (view.Runtime.Node(instance: 0).LastSwapError?.ToString() ?? view.NotReadyReason));
         // The records lead the buffer; the tint and barycentric planes, a word a pixel each, follow them
         // (VisibilityPixelByteLength).
         var records = gpu.DeviceLocal(part: "sdf.world$visibility", sizeBytes: ((((ulong)Extent) * Extent) * SdfWorldPackage.VisibilityPixelByteLength));

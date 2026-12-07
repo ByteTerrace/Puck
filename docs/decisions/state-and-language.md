@@ -92,13 +92,65 @@ the folded form. `compareState` and `compareValue` are two spellings of one
 comparison. No shipped source compared fractionally against an Int cell, so
 nothing argued for a looser rule.
 
-**D7 — One expression IR.** `ExpressionProgram`, a postfix program, is what a
-world document holds; the `.puck` grammar and infix strings are front ends that
-parse to it. Operator metadata (spelling, arity, kinds,
-cost, fold) lives in one table the parser, compiler, folder, printer, and
-evaluator consume. `puck.cartridge.v1` stays outside: its forge reads its
-vocabulary as text, so it spells a program as infix through one converter
-that writes the canonical spelling.
+**D7 — One expression IR.** Operand syntax binds to `ExpressionProgram`, the
+postfix program a world document holds. A kinded constant fold compiles the
+same syntax to that program and uses the rule compiler's arithmetic.
+
+The rule compile context owns a typed program graph for its catalog. `ProgramGraph`
+interns operations by kind, immediate, resolved operands and ordered children.
+`CompiledProgram` derives the postfix view for analysis from those nodes.
+`ProgramClosures` emits executable nodes from the graph. `ProgramReuse` assigns
+a frame slot when an earlier evaluation of a stable subexpression dominates a
+later use and the subexpression costs more than the store and load replacing it:
+three or more nodes, or one cell read that resolves its key through the key
+table. The slot carries the raw result, halt and absence provenance.
+Branch bodies, bound calls, and fold members open their own regions. The gate
+can reuse a completed expression across the two sides of one comparison.
+`RuleEvaluator.ReadSources` can reuse a completed source while gathering the
+inputs to one effect. A fresh set of source reads follows every effect, since
+proposals can change arena values before the firing commits.
+A rule `local` is a slot the evaluator fills before the gate, or when the
+firing opens, and lowering always emits it as written. A `let` read more than
+once, or inside a fold, keeps its binding too. The rule compiler alone places a
+*bound read*, one pass for both spellings (`RuleCompiler.CompilePlaced`), because
+only it holds the facts that decide whether a read may move: every arm's write
+set (`IRuleEffect.CollectWrites`, which reaches every cell of a row that evicts),
+the rows an arena recomputes from a written row (`StateCatalog.DerivedRows`), how
+a read selects its row and key, and its absence and fault policy. A bound read is
+one read of a fixed document row's cell, under a literal key or the binding's own
+`$each` or `$member` key, that no effect of the rule can write. It is never
+absent and never faults, and no write lands between the setup and any read, so
+it answers the same at every use. A `local` or a `let` holding one bound read,
+and a `local` or a `let` holding another binding (an alias, propagated first),
+compile alike: the compiler writes every such read in place (the canonical
+program both spellings reach), then gives a read one slot, ahead of every
+authored local, where its uses cost more than that slot's fill and loads
+(`CompiledRule.CostBreakdown`, which runs a fold's body once per cell its row can
+hold). Each read is priced across all its uses, in an order fixed by row and key,
+and a slot is taken only when the check does not rise and the check or the total
+falls. The price is therefore a function of the meaning, never of the spelling,
+and it must be: the tick allowance carries rules by price
+(`RuleTickAllowance`, `WorldRuleHost.Spread`), so a unit between two spellings of
+one rule would change which rules fire on a metered tick. A local over a read
+that can be absent or fault (a computed key, a family selection) is not a `let`'s
+meaning: absence idles the rule at its setup, where the `let`'s read refuses its
+effect, so it keeps its slot. A substituted read is the local's own compiled
+operand, never reprinted syntax, so no enclosing binder captures it, and a
+consumer that answers absence (`??`, `isAbsent`) reads it as the local's own read
+does, an unheld cell as zero; a `let` whose program answers absence is never
+given a slot. A key binding that reads a local's slot keeps it, and so does a
+document project's own compile beside the rule (`RuleExtension`, a world's
+decision), which declares what it reads and writes against the rule as written
+and is compiled once, over the rule as placed. Placement runs after composition
+and after every authored local compiled, so a malformed local is refused first.
+Every price follows the path its evaluation takes: a literal read is free only
+where the arena plans its slot (`StateCatalog.PlansReads`), a key fact prices
+its own resolution (`IRuleKey.ResolveCost`), and a live row the rule selects
+before its gate is priced with the check.
+`ExpressionOperators` supplies operator spelling, arity, kinds and cost to
+the parser, compiler, folder, printer and evaluator. The world decompiler
+prints programs as source through `ExpressionSpelling`. The cartridge format
+uses canonical infix at its document boundary.
 
 **D8 — Projects by concern, one layer.** `Puck.State` holds the model, arena,
 catalog, reader, hash, the authored rule vocabulary, the expression IR's data
@@ -511,11 +563,25 @@ winner would make moving an import change unrelated settings. Marking individual
 values as defaults in their defining module would require authors to change that
 module before reusing it in a new context. Explicit tiers keep the neutral
 default. Peers must agree or the importing body must settle the named conflict.
-The mechanism supplies no look or setting. It uses the existing basis overlay
-rules between tiers, including keyed row refinement.
+The mechanism supplies no look or setting. It uses the ordinary overlay rules
+between tiers, including keyed row refinement.
+
+An import is a module that binds only what it exports, whichever tier it
+sits in, so a world composing another world's pieces reaches only their exports
+(the authors' worlds compose the gallery that way). The exception is a
+`defaults` import of a world by a document that is that world: the imported
+document writes a `documentId`, and the importer writes the same one or none.
+That is the world refined (its tests, its saved deltas, the resume wrapper),
+which reads the world's own names, so it lends the importer, and the imports
+beside it, every name it declares. Identity marks the relationship rather than
+the tier, because a `defaults` import of another world's pieces only orders
+values and must keep their encapsulation. A fragment such as `gallery/set`
+writes no `documentId`, so no importer, with an identity or without one,
+reaches past its exports. One import form with two tiers carries both relationships,
+so a document names everything it composes in one ordered list.
 
 Enums travel with the document that defines them. Before lowering a world, the
-compiler reads the enum definitions supplied by its basis and imports, so the
+compiler reads the enum definitions supplied by its imports, so the
 ordinal used by a rule comes from the vocabulary the world composes. Keeping
 each enum declaration in its owning fragment lets chess and its callers share
 one member order. See [document imports](../reference/dsl.md#composing-document-imports).
@@ -532,16 +598,47 @@ lives there, so it never constrains expression, and a capability is removed
 only when nothing an author could want is lost. A spelling that costs more is a
 compiler or engine defect, never a style note.
 
+After lowering finishes, compiled JSON puts each object's `$type` discriminator
+first and orders its other members by ordinal name. Arrays retain their order.
+
 Confidence comes from three instruments:
 
 - a spelling-equivalence corpus, in which pairs that mean the same compile to
-  identical documents, identities and counted work;
+  identical documents, identities and counted work. A pair whose canonical form
+  is decided by the rule compiler compares compiled rules and their prices
+  instead (a `rule-` pair): a `local` stays in the document as written, and the
+  compiler decides whether its read is written in place, so a `local` and a
+  `let` over one cell's read differ as documents and agree as programs;
 - cost attributed in `world.budget` to what the author wrote;
 - a log of where authors (the games, the debug world, agents authoring from
   prompts) hit walls or reach for clumsy forms.
 
 [The state and language plan](../plans/state-and-language.md)
 holds the open designs chosen under it.
+
+### One arithmetic
+
+A compile-time expression means what the same expression means written where
+it lands. The language has one arithmetic, the rule evaluator's
+(`ExpressionArithmetic`), run at compile time by the rule compiler's constant
+folder in the kind of the place: `7 / 2` is 3 where an Int is read and 3.5
+where a Fixed is, whether it is written there or read through a `let`. A `let`
+therefore carries its expression, and each place that reads it gives it a kind:
+a rule operand receives the expression itself, so the rule compiler decides it
+as it decides one written in place, and a cell's value in a row of kind Int or
+Fixed folds in that kind. A rule operand evaluates a binding once per kind,
+at the first read of that kind in each evaluation of the declaring scope.
+An element of a compile-time array or record read
+into such a place carries its expression the same way. Every place the document
+itself reads (a size, a range bound, an index) holds a real and keeps the
+document's real arithmetic, so a count computed from real geometry floors a real
+quotient. A let whose real arithmetic has no value is no error until a place
+reads it, since a place of a kind may give it a value or fault differently; and
+a row that writes no kind takes Int from a whole value only where Int arithmetic
+gives that value, so the kind inferred holds the value it was inferred from. The
+enforcer is structural: every kinded fold goes through
+`RuleCompiler.TryFoldConstant`, so there is no second evaluator to disagree with
+the first.
 
 ### A function is passed and inlined
 
@@ -575,14 +672,12 @@ the function it stands for. `InlineCall` guards expansion by declaration.
   follows the destination's rules for a direct call.
 - *Ruling.* Ergonomic is optimal, above.
 
-**Expansion and expression evaluation have depth limits.**
+**Expansion, expression evaluation and binding evaluation share a nesting budget.**
 `DocumentEvaluationBudget.Expand` counts active expansions of templates,
-loops and conditionals. `Enter` bounds nested expression evaluation, including
-inlined functions and lazy bindings. Mono AOT's probe checks the C stack in
-linear memory and the interpreter's stack. WebAssembly uses a separate
-execution stack, so the compiler also counts evaluation levels.
-[Mono stack probe](https://github.com/dotnet/runtime/blob/v11.0.0/src/mono/mono/metadata/icall.c#L1121-L1142),
-[WebAssembly AOT stack layout](https://github.com/dotnet/runtime/blob/v11.0.0/docs/design/mono/wasm-aot.md#gc-support).
+loops and conditionals. `Enter` counts nested expression evaluation and
+`Detach` adds a binding level to the same budget. Memoized bindings and
+inferred dimensions report the additional depth their evaluation reached.
+`RunLowering` reserves the stack needed to enforce those limits on every host.
 
 ### The authoring consensus
 
@@ -603,15 +698,32 @@ work and its order are [S9](../plans/state-and-language.md#s9--the-authoring-con
   unknown bare word is an error, never a literal key.
 - **Every condition is that expression**: HUD visibility, placement responses
   and element text included.
+- **`self` is the body a condition is for (owner).** In an action it is the
+  actor, in a HUD or binding the seat's body, in a camera or view the body it
+  follows; a sweep's binding stays `each`, and a binding of the same name
+  shadows it. It replaces `$body` and the `"state.<row>.$body"` path, and an
+  action's effects are rule assignments (`space = 0` lowers to `setState`).
+- **A seat's bindings and HUD are named, never chosen by position (owner).**
+  `playerDefaults { bindings: <overlay> hud: <panel> }` names them; with one
+  overlay or panel declared it is the one, and with several and none named
+  the compile refuses, listing them. Import order decides nothing, as the
+  defaults tiers below already rule for values.
 - **Compound assignment in world rules.** `-=` lowers to `addState` with a
   negated operand, keeping `+=`'s envelope; the destination key is evaluated
   once.
 - **Names, not numbers.** Bodies, spawns, kits, cameras, machines and screens
   are named by the feature that declares them and allocated by the compiler;
   built-in reads become dot reads on named subjects (`liftCar.y`).
-- **One composition construct.** `template` folds into `module`; `use`
+- **One composition construct (owner).** `template` folds into `module`; `use`
   instantiates and `import` brings declarations only. A feature is one module,
-  owning its sections and identities, and can be instantiated twice.
+  owning its sections and identities, and can be instantiated twice. The owner
+  confirmed it ("Template folds into module."): the corpus's templates become
+  modules and the `template` keyword goes.
+- **A compile-time `if` is decided by what it reads (owner).** An `if` in a rule
+  body whose condition reads only compile-time names expands at compile time,
+  as `for` does, and may hold locals and nested rule statements; one whose
+  condition reads state stays a runtime conditional. No keyword marks the
+  difference ("Allowed implicitly.").
 - **Tests say what a player does and when a claim holds.** Steps are typed
   calls on the existing verbs, checked against their signatures; a bare
   expectation holds at the end and `eventually` marks one that holds on some
@@ -693,10 +805,11 @@ is PUCK024, and two dimensions meeting where they must agree are PUCK137.
   radians everywhere else, which is the only unit a field's context decides).
 - **Where it stops.** Anything the rules do not cover (a member read, a record,
   a call to an author's `function`, a collection builtin) infers as unknown and
-  is never refused, so the check refuses only what it has proven wrong. Template
-  and function parameters take no annotation yet, and the field table
-  (`WorldDocumentEmitterUnits`) still classifies fields by name and holds no
-  compound dimension; both are [open items](../plans/open-items.md#authoring-units).
+  is never refused, so the check refuses only what it has proven wrong. Each
+  model member's dimension (including compound dimensions such as `m/s` and
+  `rad/s`) comes from `WorldModelShape` / `[DocumentUnit]` carried through
+  lowering; template and function parameter annotations and creation-local unit
+  `u` remain [open items](../plans/open-items.md#authoring-units).
 - **Door.** `DocumentDimensions` is the one judge, called by
   `DocumentLowering.Evaluate` once per expression a field receives;
   `UnitConversion` is the one table of what a unit measures and is worth.
@@ -781,11 +894,11 @@ and truth operators yield Int even when they read Fixed operands. An unconstrain
 integral expression infers Int; a decimal spelling such as `1.0` selects Fixed
 for an unconstrained expression. A gate converts its result to truth without
 a kind annotation.
-Rule locals run in declaration order before the rule's gate and effects.
-Declarations after a gate or effect are refused: move the declaration before
-the gate to request that pre-effect read. A local may read earlier locals,
-never a later declaration. This keeps the runtime's existing evaluation
-model visible in the source.
+Rule locals run in declaration order before the rule's gate and effects, so a
+local may stand anywhere in the body and the gate and every effect read every
+local. A local may read earlier locals, never a later declaration or itself
+(PUCK146, which names both locals as written), which keeps the runtime's
+evaluation order visible where it matters: between locals.
 
 ### Numeric kinds
 
@@ -1014,8 +1127,11 @@ dropped at any time without moving a hash.
 - A replaced arena, or a latch whose scheduler caches were forgotten
   (`RuleLatch.SchedulerEpoch`), marks every rule due.
 - A deadline is a gate conjunct whose falsehood alone closes the gate
-  (`RuleDeadline.Find`); its wake is checked against the live tick read at
-  capture, and any doubt gives tick 0, which no skip trusts.
+  (`RuleDeadline.Find`). The affine proof bounds every varying intermediate's
+  carrier and keeps an absent input closed until a dependency moves or a
+  carrier runs out. An unproven wake gives tick 0, which no skip trusts. An
+  affine tick equality can fire for a single tick, so the firing allowance
+  always judges it on the tick it is due.
 
 **Considered, and set aside.**
 
@@ -1111,7 +1227,9 @@ members in the same order (rule 4).
 
 **The state a member keeps follows the same set.** A row keyed by the bodies
 players hold declares no cell and no capacity: the rule that sweeps `$players`
-reads `row[$each] ?? <resting value>` and writes `row[$each]`, and the write mints
+reads `row[$each] ?? <resting value>` (a cell read on the left of `??` reads a cell
+the row does not hold as absent, so the resting value stands until the first
+write, where every other read takes it as 0) and writes `row[$each]`, and the write mints
 the body's cell, for a number and for a text alike (`ArenaEffectHost.ApplyCell`
 reaches `StateArena.TryWriteOrMint` for a text and `TryWriteLiveOrMint` for a
 number, both minting through one arm), growing the row when it is full. A row seeded for a count of
@@ -1299,7 +1417,7 @@ which is priced as if it had landed.
 
 Enforcement: `RowCapacity` is the only room a price reads, and no context can be
 pointed at a live layout. What it does not cover: growth work and memory
-admission (`ArenaReservation.Work`, which prices only the rows a growth changes,
+admission (`ArenaReservation.Price`, which prices only the rows a growth changes,
 the arena byte and retained-journal ceilings, and the validator's vector-byte and
 undo-byte checks) still read reservations, the remaining instance of the class
 ([disclosure](../plans/disclosure.md)).

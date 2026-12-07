@@ -2,8 +2,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
-using Puck.Abstractions.Jobs;
-using Puck.Abstractions.Memory;
 using Puck.Maths;
 using BakeGate = Puck.SdfVm.SdfMeshBakeReport.Gate;
 using BakeStage = Puck.SdfVm.SdfMeshBakeReport.Stage;
@@ -47,6 +45,18 @@ public sealed partial class SdfMeshPathBake {
     private double m_restartMilliseconds;
     // Whether the frame thread has seen every group resident since the groups or a mesh last changed.
     private bool m_allResident;
+    private SdfWorldTables? m_observedTables;
+
+    internal void ForgetTables(SdfWorldTables tables) {
+        using (EnterGate(site: BakeGate.Observe)) {
+            if (ReferenceEquals(m_aheadTables, tables)) { m_aheadTables = null; }
+            if (ReferenceEquals(m_observedTables, tables)) {
+                tables.Grant.Selector.ForgetDemand(tables.Grant);
+                m_observedTables = null;
+                m_allResident = false;
+            }
+        }
+    }
     // The listed groups that have landed and whose mesh has not yet stood in the mesh region, which ObserveResidency walks
     // in place of the whole list: a group joins through Group.AwaitResidency, queued by whichever thread changed it and
     // taken into the set under the gate, and leaves once it stands, is unlisted or is drawn again. The invariant, that
@@ -60,41 +70,6 @@ public sealed partial class SdfMeshPathBake {
     // Prioritize measured them; the holes of a bake before its meshes land (ObserveResidency counts the rest).
     private int m_unshown;
 
-    // The work waiting off the frame's thread (a store load, a contour stage, a landing) for every bake in the process,
-    // each for its group; the lattice answers, which every later stage of their groups waits on, taken first in the
-    // order they arrived; and the workers taking them. One pool serves every residency's bake, so residencies baking
-    // together share the processors rather than each taking all of them. The workers are threads of the pool's own, one
-    // a processor at normal priority, started with the first work queued: a bake's stages run for seconds, and held as
-    // shared thread-pool items they kept the process's other pool work waiting while the runtime injected threads. An
-    // idle worker blocks on an operating-system semaphore, so nothing spins.
-    private static readonly Lock WorkGate = new();
-    // Every change a bake's groups see happens inside a pool work item (a stage, a contour or an answer) or a batch's
-    // reader (Progressed), so their completions are the producer signal an offline caller waits on (WaitForProgress). A
-    // System.Threading.Lock has no Monitor.Wait, so the count has its own monitor.
-    private static readonly object ProgressGate = new();
-
-    private static long ProgressCount;
-
-    // Each queued stage with its size: the triangles of a mesh piece it levels (LandPieces), zero for any other stage.
-    private static readonly List<(Group Group, Action Work, int Size)> WorkQueue = [];
-    private static readonly Queue<Action> AnswerQueue = new();
-    // The work items taken and not yet finished, under WorkGate: with both queues empty, the pool holds no work when this
-    // is zero (PoolIdle).
-    private static int RunningItems;
-
-    // The workers: one a processor.
-    private static readonly int Workers = Math.Max(val1: 1, val2: Environment.ProcessorCount);
-    // The workers' threads, started with the first work queued, and the semaphore an idle worker waits on. Under
-    // WorkGate: the workers waiting for work, and the wakes released that no worker has taken yet, never more than the
-    // queued work an idle worker could take.
-    private static Thread[]? WorkerThreads;
-    private static readonly Semaphore WorkWake = new(initialCount: 0, maximumCount: int.MaxValue);
-    private static int IdleWorkers;
-    private static int PendingWakes;
-    // Whether a worker waits with no wake on its way, read without the gate as a hint: a stage's forks (the contour's
-    // placement, the surface rows) take helpers only then, since while every worker is busy the runtime's thread pool
-    // reads idle but its threads would only take processors from the workers.
-    private static readonly Func<bool> WorkersIdle = static () => (Volatile.Read(location: ref IdleWorkers) > Volatile.Read(location: ref PendingWakes));
     // What the bake counts for its done line, and what that line says (SdfMeshBakeReport, outside the bake's code identity):
     // the stage ticks, the samples of each kind, the takes made while a group still owed a lattice and what ended each
     // take's batch, the groups waiting on a dispatch, in flight and on the workers, and the frame thread's waits on the
@@ -165,13 +140,18 @@ public sealed partial class SdfMeshPathBake {
         private readonly long HeldAt(long now) => Math.Max(val1: 0L, val2: ((now - m_entered) - Math.Max(val1: 0L, val2: (m_owner.m_accounts.GateNestedTicks - m_nested))));
     }
     // Adds a stage that began on this thread to its account; the report names a stage that held one group's worker for
-    // seconds, so the bake's long poles can be found.
-    private void Account(BakeStage stage, SdfMeshBakeReport.StageStart since, Group? group = null, SdfMeshBakeReport.Detail detail = default) {
+    // seconds, so the bake's long poles can be found, and the stage whose group held most past its slot, so an
+    // estimate's error is found at the stage that made it (a group's stages run one at a time, so the most its owner held
+    // past its slot since its last stage ended is this stage's).
+    // A stage that took its group's span itself (the contour, which measures its own peak) passes what it held past its slot.
+    private long Account(BakeStage stage, SdfMeshBakeReport.StageStart since, Group? group = null, SdfMeshBakeReport.Detail detail = default, long? overrun = null) {
         var ticks = m_accounts.Add(since: since, stage: stage);
 
         if (group is not null) {
             SdfMeshBakeReport.Slow(detail: detail, dynamic: group.Dynamic, instances: group.Instances, residency: Residency, selector: group.Selector, stage: stage, ticks: ticks);
+            m_accounts.Overran(bytes: (overrun ?? group.Memory.TakeSpanPeaks().PastReservation), selector: group.Selector, stage: stage);
         }
+        return ticks;
     }
     // The measure of every group still baking by its demand box, spread over SdfMeshTier.MeasureFrames frames
     // (Prioritize), and the epoch the groups' recorded holes are counted in (CountHoles).
@@ -195,7 +175,7 @@ public sealed partial class SdfMeshPathBake {
                 m_holeEpoch++;
                 Volatile.Write(location: ref m_owedGroups, value: 0);
                 Volatile.Write(location: ref m_unshown, value: 0);
-                m_finishedOnce = true;
+                Volatile.Write(location: ref m_finishedOnce, value: true);
                 EndAwaited();
                 return;
             }
@@ -301,11 +281,8 @@ public sealed partial class SdfMeshPathBake {
     private void FollowDone(Group group, Group leader) {
         if (group.Done || !ReferenceEquals(objA: group.Leader, objB: leader)) { return; }
         group.Leader = null;
-        if (leader.Mesh is null) {
-            group.Outcome = leader.Outcome;
-            group.Done = true;
-            // A follower rebaking keeps drawing its previous mesh until the result lands; an empty one lands too.
-            Draw(group: group, mesh: null);
+        if (leader.CpuOutcome is SdfProductOutcome.Empty or SdfProductOutcome.ShapeRefused or SdfProductOutcome.Failed) {
+            CompleteDraw(group, leader.CpuOutcome, reason: leader.Outcome);
             return;
         }
         // Renumbering the mesh for the follower's materials copies arrays as large as the mesh, so it runs on the
@@ -314,9 +291,9 @@ public sealed partial class SdfMeshPathBake {
         ScheduleFollowed(group: group);
     }
     // The closure lives here so that Follow's visit of a follower allocates none unless it schedules.
-    private void ScheduleFollowed(Group group) => Schedule(group: group, work: () => TakeLanded(group: group, share: null));
+    private void ScheduleFollowed(Group group) => ScheduleStage(group: group, work: () => TakeLanded(group: group, share: null));
     // Queues the take of a waiter whose share resolved, on the pool, off the leader's gate; false for a waiter retired since.
-    private bool ScheduleJoined(Group group, SdfMeshBakeShare share) => Schedule(group: group, work: () => TakeLanded(group: group, share: share));
+    private bool ScheduleJoined(Group group, SdfMeshBakeShare share) => ScheduleStage(group: group, work: () => TakeLanded(group: group, share: share));
     // Takes the mesh another group of the group's geometry landed, renumbered for the group's materials, or the empty
     // result it found: a follower's leader in this bake (no share), or the leader of the share the group waits on. A group
     // whose leader left nothing in the library (it retired or failed, or the library let its mesh go) starts its geometry
@@ -337,14 +314,16 @@ public sealed partial class SdfMeshPathBake {
             group.Contouring = false;
             group.Joined = null;
             group.Waiter = null;
-
+            if (!taken && share?.Outcome is SdfProductOutcome.ShapeRefused or SdfProductOutcome.Failed) {
+                CompleteDraw(group, share.Outcome, reason: $"shared bake: {share.Outcome}");
+                return;
+            }
             var empty = (!taken && Library.HoldsEmpty(geometry: group.Sealed, identity: group.Identity));
 
             if (taken || empty) {
                 if (empty) { group.FoundNoSurface(how: ", as another group baked it"); }
-                group.Done = true;
                 group.Stored = taken;
-                Draw(group: group, mesh: mesh);
+                CompleteDraw(group, mesh is null ? SdfProductOutcome.Empty : SdfProductOutcome.Ready, mesh);
                 if (share is not null) {
                     Library.Shares.Count(kind: SdfMeshBakeShare.Landed);
                     m_accounts.JoinedLanded++;
@@ -366,19 +345,10 @@ public sealed partial class SdfMeshPathBake {
     // bake of its geometry through the library (SdfMeshLibrary.Share).
     private enum Started : byte { Baking, Loading, Joined }
 
-    // The groups waiting on a share another group leads (Group.Joined), which DesertStalled watches; an entry no longer
-    // waiting is dropped there. Under the gate.
-    private readonly List<Group> m_joined = [];
-    // The takes asked of the bake with its program bound (TryTake), which a waiter on its share reads to tell a bake its
-    // residency's frames drive from one no frame does.
-    private long m_asks;
-
-    // The takes this bake's waiter sees asked of itself, and the seconds that span at least, while its leader's bake is
-    // asked none, before it deserts that leader: a few frames' pumps, past a hitch that holds every bake alike.
-    private const int StallAsks = 64;
-    private const double StallSeconds = 1.0;
-
-    internal long Asks => Interlocked.Read(location: ref m_asks);
+    // A display can ask for a mesh whose ticket another scene currently drives.
+    private int m_sharedDemand;
+    internal bool HasSharedDemand => Volatile.Read(ref m_sharedDemand) > 0;
+    internal void ChangeSharedDemand(int delta) => Interlocked.Add(ref m_sharedDemand, delta);
 
     // Begins a group the library holds no mesh of: it waits on the bake of its geometry another group of any bake holding
     // the library already runs, or begins that bake itself (Begin) and names it in the library for later groups to wait
@@ -401,10 +371,6 @@ public sealed partial class SdfMeshPathBake {
         group.Joined = share;
         group.Waiter = waiter;
         waiter.Priority = group.Priority;
-        group.LeaderAsks = share.Bake.Asks;
-        group.StillAsks = Asks;
-        group.StillSince = Stopwatch.GetTimestamp();
-        m_joined.Add(item: group);
         Library.Shares.Count(kind: SdfMeshBakeShare.Joined);
         // A share that landed between the group's library miss and its start has no leader to hand it back.
         if (landed) { _ = ScheduleJoined(group: group, share: share); }
@@ -414,98 +380,15 @@ public sealed partial class SdfMeshPathBake {
     private void CountStarted(Started how) {
         if (how == Started.Joined) { m_accounts.Joined++; }
     }
-    // Starts its geometry itself each waiter whose leader's bake has been asked no take while this bake was asked
-    // StallAsks takes over StallSeconds: the leader's residency renders no view, so its background work never binds and
-    // its bake never lands, and a waiter never waits on a bake no frame drives. Deserting closes the share to later
-    // groups, which then wait on the deserter. Under the gate, on the frame's thread, from a take this bake was asked.
-    private void DesertStalled() {
-        var asks = Asks;
-        var now = Stopwatch.GetTimestamp();
+    internal static void Progressed() => BakeWorkers.Progressed();
 
-        for (var at = (m_joined.Count - 1); (at >= 0); at--) {
-            var group = m_joined[at];
-
-            if ((group.Joined is not { } share) || (group.Waiter is not { } waiter) || group.Done || group.Retired) {
-                m_joined.RemoveAt(index: at);
-                continue;
-            }
-            var leaderAsks = share.Bake.Asks;
-
-            if (leaderAsks != group.LeaderAsks) {
-                group.LeaderAsks = leaderAsks;
-                group.StillAsks = asks;
-                group.StillSince = now;
-                continue;
-            }
-            if (((asks - group.StillAsks) < StallAsks) || (Stopwatch.GetElapsedTime(startingTimestamp: group.StillSince, endingTimestamp: now).TotalSeconds < StallSeconds)) { continue; }
-            m_joined.RemoveAt(index: at);
-            Library.Leave(desert: true, share: share, waiter: waiter);
-            group.Joined = null;
-            group.Waiter = null;
-            Library.Shares.Count(kind: SdfMeshBakeShare.Stalled);
-            m_accounts.JoinedStalled++;
-            CountStarted(how: Start(group: group));
-        }
-    }
-    // Queues a group's work off the frame's thread, taken by priority (TakeWork) or, urgent, before any other in the
-    // order it came, and starts a worker for it if one is free. Work that takes the bake's gate waits while a caller
-    // holds it, as a restart does.
-    private bool Schedule(Group group, Action work, int size = 0) {
-        if (!group.QueueWork()) { return false; }
-        // The first stage queued after a group's admission ends its lead.
-        EndLead(group: group);
-        Enqueue(group: group, size: size, urgent: false, work: work);
-        return true;
-    }
-
-    // Advances Progress and wakes its waiters: a pool worker finishing a work item does, and so does a batch's reader
-    // (SdfMeshBakeGpuWork) once it has answered the batch, since a field slice's answer queues no work item.
-    internal static void Progressed() {
-        lock (ProgressGate) {
-            ProgressCount++;
-            Monitor.PulseAll(obj: ProgressGate);
-        }
-    }
-
-    // Queues work for which the group's job count is already taken (Group.QueueWork). A stage the host memory account
-    // refused starts its group's final lattice again under a larger admission (Readmit); any other stage that throws
-    // finishes its group with no new mesh (Fail), so its reservation and workspace are released and the bake still
-    // settles. An urgent answer runs even once its group retires, since it holds its answered samples and lets them go.
-    private void Enqueue(Group group, Action work, bool urgent, int size = 0) {
-        void Run() {
-            try {
-                if (urgent || !group.Retired) { work(); }
-            } catch (Exception exception) {
-                if (HostMemoryRefusedException.Of(exception: exception) is { } refused) {
-                    Readmit(group: group, refused: refused);
-                } else {
-                    Fail(exception: exception, group: group);
-                }
-            } finally {
-                group.EndWork();
-                Offer();
-                // A stage that ended may have given room back (a group done lets its reservation go), which the
-                // refinement queue's head may be waiting for.
-                Refinement.Start();
-            }
-        }
-        lock (WorkGate) {
-            if (urgent) {
-                AnswerQueue.Enqueue(item: Run);
-            } else {
-                WorkQueue.Add(item: (group, Run, size));
-            }
-            StartWorkers();
-        }
-    }
-    // Finishes a group whose stage threw: it keeps drawing the mesh it drew before, if any, and a later program plans it
-    // again rather than keeping the failure (Keeps).
+    // A worker reports the failed stage and hands its outcome to the draw decision under the bake gate.
     private void Fail(Group group, Exception exception) {
         SdfMeshBakeReport.Failed(
             exception: exception,
             geometry: group.Sealed,
             high: group.High,
-            lattice: ((group.Final is { } final) ? (final.Lattice, FactorOf(final: final)) : null),
+            lattice: ((group.Final is { } final) ? (final.Lattice, FactorOf(final: final).Split) : null),
             low: group.Low,
             refinements: group.Refinements,
             residency: Residency,
@@ -515,49 +398,13 @@ public sealed partial class SdfMeshPathBake {
             group.Contouring = false;
             group.InFlight = false;
             if (group.Done || !GroupList.Holds(group: group)) { return; }
-            group.Failed = true;
-            group.Outcome = $"failed: {exception.GetType().Name}";
-            group.Next = null;
-            group.Done = true;
+            CompleteDraw(group, SdfProductOutcome.Failed, reason: $"failed: {exception.GetType().Name}");
         }
     }
-    // The pool's queued stages, every residency's.
-    private static int QueuedStages() {
-        lock (WorkGate) { return WorkQueue.Count; }
-    }
-    // Whether the pool's stages, those queued and those of groups admitted and still on their way (awaiting), fill the
-    // rounds of the workers an admission's lead is priced at (SdfMeshBakeBacklog): a group admitted beyond that would only
-    // hold its lattice in the queue. Counts only, so the answer is the same on a fast frame or a slow one.
-    private static bool Backlogged(int queued, int awaiting) => SdfMeshBakeBacklog.Holds(stages: (queued + awaiting), workers: Workers);
-    // Whether the pool holds no work: nothing queued, answered or running.
-    private static bool PoolIdle() {
-        lock (WorkGate) { return ((WorkQueue.Count + AnswerQueue.Count + RunningItems) == 0); }
-    }
-    // Wakes idle workers for the queued work no woken worker will take, starting the workers on the first call. Called
-    // only with WorkGate held, after work is queued.
-    private static void StartWorkers() {
-        if (WorkerThreads is null) {
-            WorkerThreads = new Thread[Workers];
-            for (var index = 0; (index < WorkerThreads.Length); index++) {
-                WorkerThreads[index] = HostThreads.Start(start: Work, name: $"Puck mesh bake worker {index}", threadClass: HostThreadClass.Background);
-            }
-        }
-
-        var wakes = (Math.Min(val1: IdleWorkers, val2: (WorkQueue.Count + AnswerQueue.Count)) - PendingWakes);
-
-        if (wakes <= 0) { return; }
-        PendingWakes += wakes;
-        _ = WorkWake.Release(releaseCount: wakes);
-    }
-
     /// <summary>Gets a count that advances each time a pool worker finishes a work item of any bake. Read it before
     /// asking the bake what it owes, then pass it to <see cref="WaitForProgress"/>, so a completion between the read and
     /// the wait is never missed.</summary>
-    public static long Progress {
-        get {
-            lock (ProgressGate) { return ProgressCount; }
-        }
-    }
+    public static long Progress => BakeWorkers.Progress;
 
     /// <summary>Sleeps until a pool worker has finished a work item since <paramref name="since"/>, or the timeout
     /// elapses.</summary>
@@ -565,13 +412,7 @@ public sealed partial class SdfMeshPathBake {
     /// <param name="timeout">The longest time to wait.</param>
     /// <returns><see langword="true"/> when work finished since <paramref name="since"/>; <see langword="false"/> on
     /// timeout.</returns>
-    public static bool WaitForProgress(long since, TimeSpan timeout) {
-        lock (ProgressGate) {
-            if (ProgressCount != since) { return true; }
-
-            return (Monitor.Wait(obj: ProgressGate, timeout: timeout) && (ProgressCount != since));
-        }
-    }
+    public static bool WaitForProgress(long since, TimeSpan timeout) => BakeWorkers.WaitForProgress(since: since, timeout: timeout);
     // Whether the bake's residency is letting it go (EndReports, Retire): its groups end from then on because they were
     // let go, so the bake reports no done line (SettleCompletion). Under the gate.
     private bool m_retiring;
@@ -586,7 +427,7 @@ public sealed partial class SdfMeshPathBake {
     /// work is dropped before it runs, a stage running for one queues no further stage, an answer arriving for one is
     /// dropped, and each group frees its workspace when its last running job ends.</summary>
     public void Retire() {
-        RetireMeasure();
+        m_measure.Retire();
         using (EnterGate(site: BakeGate.Read)) {
             m_retiring = true;
             foreach (var group in m_groups.Concat(second: m_retiredGroups)) {
@@ -595,87 +436,31 @@ public sealed partial class SdfMeshPathBake {
             }
             foreach (var (_, _, room, _) in m_parked) { room.Dispose(); }
             m_parked.Clear();
+            m_drawRetries.Clear();
             // Pool work still reading the program holds a claim of its own (ClaimProgram).
             Puck.SignedDistance.SdfProgram.Exchange(held: ref m_program, next: null);
             RetireReadback();
         }
-        lock (WorkGate) { _ = WorkQueue.RemoveAll(match: item => { if (!item.Group.Retired) { return false; } item.Group.EndWork(); return true; }); }
+        BakeWorkers.DropRetired();
         Refinement.Drop(bake: this);
     }
 
-    // A worker: runs the queued work, answers first, then the highest priority, and waits for more once none is queued.
-    // It never waits on the memory account: work the account has no room for waits in a queue holding no worker (the
-    // refinement queue, a parked copy, a declined load's reload), so the account's one waiting door answers at once here.
-    private static void Work() {
-        Puck.Hosting.Jobs.MemoryAccount.NeverWaitOnThisThread();
-        while (true) {
-            if (TakeWork() is not { } work) {
-                // Idle only with nothing queued, under the gate the queuing side wakes idle workers under, so no work
-                // queued meanwhile goes unwoken.
-                lock (WorkGate) {
-                    if ((WorkQueue.Count + AnswerQueue.Count) > 0) { continue; }
-                    IdleWorkers++;
-                }
-                // The jobs this worker ran freed their native workspace into its own heap, which only this thread can
-                // give back to the allocator's arenas.
-                Puck.Hosting.Jobs.MemoryAccount.Shared.ReturnThreadMemory();
-                _ = WorkWake.WaitOne();
-                lock (WorkGate) {
-                    IdleWorkers--;
-                    PendingWakes--;
-                }
-                continue;
-            }
+    // The weight of the residency's views on the display (SdfGpuWorkBudget.WeightOf of its frame's display share), which
+    // orders this bake's work against every other residency's on what they share: the pool's workers (TakeWork), the
+    // refinement door (Refinement.Enqueue) and the account's room, within it and past it (HeavierWantsRoom, WantsRoom). A world shown through a window,
+    // a sky or a portal weighs its share of the display, so its bake fills the capacity the world the player stands in
+    // leaves and never stands on that world's critical path. One until a frame is prepared. Set on the frame thread,
+    // read anywhere; it orders work and never changes a mesh.
+    private double m_weight = 1.0;
 
-            // A work item that throws has already settled what it owns (a group's stage fails its group; an answer
-            // returns its batch's unanswered lattices), so the line names the fault, out of memory included, and the
-            // worker carries on rather than ending silently.
-            try {
-                work();
-            } catch (Exception exception) {
-                SdfMeshBakeReport.WorkFailed(exception: exception);
-            } finally {
-                lock (WorkGate) { RunningItems--; }
-                Progressed();
-            }
-        }
+    /// <summary>Gets or sets the weight of the residency's views on the display, between
+    /// <see cref="SdfGpuWorkBudget.LeastWeight"/> and one, by which the bake's work is ordered against other residencies'
+    /// on the workers, the refinement door and the memory account's room; set each prepared frame.</summary>
+    internal double Weight {
+        get => Volatile.Read(location: ref m_weight);
+        set => Volatile.Write(location: ref m_weight, value: SdfGpuWorkBudget.WeightOf(share: value));
     }
-    // Takes the earliest queued answer, else the queued work whose group ranks highest (RankOf: in view first, then by
-    // priority), the largest (a mesh piece's triangles, LandPieces) and then the earliest queued among equals, or null when
-    // none is queued. A taken item counts as running (RunningItems) until its worker finishes it. A group's rank is read
-    // as the frame thread last left it.
-    private static Action? TakeWork() {
-        lock (WorkGate) {
-            if (AnswerQueue.TryDequeue(result: out var answer)) {
-                if ((AnswerQueue.Count + WorkQueue.Count) > 0) { SdfMeshBakeReport.PoolSaturated(); }
-                RunningItems++;
-                return answer;
-            }
 
-            var best = -1;
-
-            // Work of a group its bake no longer plans (a program replaced it, or its residency was released) is dropped
-            // before it runs.
-            _ = WorkQueue.RemoveAll(match: static item => { if (!item.Group.Retired) { return false; } item.Group.EndWork(); return true; });
-            var bestRank = float.NegativeInfinity;
-
-            for (var index = 0; (index < WorkQueue.Count); index++) {
-                var rank = RankOf(group: WorkQueue[index].Group);
-
-                if ((best < 0) || (rank > bestRank) || ((rank == bestRank) && (WorkQueue[index].Size > WorkQueue[best].Size))) { (best, bestRank) = (index, rank); }
-            }
-            if (best < 0) { return null; }
-
-            var work = WorkQueue[best].Work;
-
-            WorkQueue.RemoveAt(index: best);
-            // Work still queued behind this take means every worker is busy: the tail the done line reports starts
-            // after the last such take.
-            if (WorkQueue.Count > 0) { SdfMeshBakeReport.PoolSaturated(); }
-            RunningItems++;
-            return work;
-        }
-    }
     // A group's demand box in world space: a dynamic group's carried out of its slot's frame by the slot's transform, as
     // the world-axis box about the turned one.
     private (Vector3 Center, Vector3 Half) WorldBox(Group group) {
@@ -731,6 +516,11 @@ public sealed partial class SdfMeshPathBake {
         var scope = EnterGate(site: BakeGate.Observe);
 
         try {
+            if (!ReferenceEquals(m_observedTables, tables)) {
+                m_observedTables = tables;
+                m_allResident = false;
+                foreach (var group in m_groups) { group.ResidentAt = 0; }
+            }
             // The grant is the tables', read once: its budget and bias are the selector's from then on (Retier).
             if (!ReferenceEquals(objA: m_detail, objB: tables.Grant)) {
                 m_detail = tables.Grant;
@@ -738,15 +528,16 @@ public sealed partial class SdfMeshPathBake {
             }
             // The region's account is read every frame: the next frame's tiers are budgeted by it (Retier).
             m_regionNamedBytes = ((long)tables.MeshRegionNamedBytes);
-            m_regionRefused = tables.MeshRegionRefused;
-            DecideForms(tables: tables);
             ServeAhead(tables: tables);
-            if (m_regionRefused > 0) {
+            var refused = tables.MeshRegionRefused;
+            m_regionRefused = refused + m_refusedAhead;
+            DecideForms(tables: tables);
+            if (refused > 0) {
                 scope.Continue(site: BakeGate.Evict);
                 CollectEvictions(tables: tables);
                 scope.Continue(site: BakeGate.Observe);
             }
-            if (m_allResident) {
+            if (m_allResident && m_landed.IsEmpty) {
                 m_holes = 0;
                 return;
             }
@@ -754,23 +545,33 @@ public sealed partial class SdfMeshPathBake {
             while (m_landed.TryDequeue(result: out var landed)) { m_unresident.Add(item: landed); }
 
             var now = Stopwatch.GetTimestamp();
-            var dressed = (m_dressedRevision == m_productRevision);
+            var dressed = m_dressedRevision == m_productRevision && tables.MeshReadiness.Outcome != SdfProductOutcome.Pending;
             var holes = Volatile.Read(location: ref m_unshown);
 
             for (var at = (m_unresident.Count - 1); (at >= 0); at--) {
                 var group = m_unresident[at];
 
-                if (!group.Listed || (group.ResidentAt != 0)) {
+                if (!group.Listed || group.Retired || group.CpuOutcome is SdfProductOutcome.Failed or SdfProductOutcome.ShapeRefused || (group.ResidentAt != 0)) {
                     DropUnresident(at: at);
                     continue;
                 }
                 if (group.LandedAt == 0) { group.LandedAt = now; }
+                var owesMesh = group.Mesh is { } mesh && AnyPiece(mesh, tables, static (region, piece) => region.OwesMesh(piece));
+                var awaited = AwaitedByStandIn(group);
+                if (!group.NamesAhead && group.CpuOutcome == SdfProductOutcome.Ready && group.Mesh is { } product &&
+                    (awaited || ((refused > 0 || owesMesh || group.RefusedFrames > 0) && DressedCopiesOf(group) is not { Count: 0 }))) {
+                    var state = PlacementOf(tables, product);
+                    if (!(state == AheadState.Refused && HeldForm(group) && PacksFormExchange(tables, group))) {
+                        ObservePlacement(group, state, tables);
+                    }
+                    if (state == AheadState.Refused || (awaited && state == AheadState.Landing)) { continue; }
+                }
                 // A landed group in reach whose drawn mesh's words the region owes is a hole, as is one still bringing its
                 // first mesh (m_unshown).
-                if (!group.Retired && !Dormant(group: group) && group.HasDemandBox && (group.Shown is { } shown) && AnyPiece(mesh: shown, tables: tables, test: static (region, piece) => region.OwesMesh(mesh: piece)) && (MeasureDemand(group, priority: true) > 1f)) { holes++; }
+                if (!group.Retired && !Dormant(group: group) && group.HasDemandBox && (group.Shown is { } shown) && AnyPiece(mesh: shown, tables: tables, test: static (region, piece) => region.OwesMesh(mesh: piece)) && (group.Priority > 1f)) { holes++; }
                 // A mesh is resident once the frame's draws name it and the region owes none of its words; one the
                 // current draws do not name (a template no copy draws) costs the region nothing and counts too.
-                if ((group.Mesh is { } mesh) && (!dressed || AnyPiece(mesh: mesh, tables: tables, test: static (region, piece) => region.OwesMesh(mesh: piece)))) { continue; }
+                if (!group.PlacementRefused && group.Mesh is not null && (!dressed || owesMesh)) { continue; }
                 group.ResidentAt = now;
                 DropUnresident(at: at);
             }
@@ -793,33 +594,167 @@ public sealed partial class SdfMeshPathBake {
     }
 
     // Names the tables the products that wait ahead of the draws, then hands the draws to those whose every piece
-    // stands in the mesh region: the one place a product that replaces a drawn mesh takes the draws (Group.ShowOwn).
+    // stands in the mesh region through Group.SetDraw.
     // The standing products take the draws together, once none is still landing or one has waited
     // SdfMeshTier.HandFrames: each hand-over moves the draws every view renders from, so a wave moves them once.
     // A product handed its draws stays named ahead until the next frame's draws name it, so the region keeps its
-    // words between the two. A piece the region had no room for beside the mesh it replaces (RefusesAhead) cannot
-    // land until that mesh gives its words up, so its product takes the draws once its other pieces stand and the
-    // piece waits out of the frame as a first mesh does. Under the gate, on the frame's thread.
+    // words between the two. A refused product has a bounded exchange window, then yields to a coarser tier.
+    // Under the gate, on the frame's thread.
     // The floors each group keeps while a finer tier draws (Group.KeptFloor) are named ahead with them, so their words
     // stay where a fallen-back draw reads them; the set is named again when a kept floor or the group list changes
     // (m_floorRevision).
+    private const int MostAheadFrames = 4 * SdfMeshTier.HandFrames;
+    private long m_exchanged;
+
+    private readonly List<SdfMeshRegionStore.ExchangeRelease> m_exchangeReleases = [];
+    private readonly List<SdfMesh> m_exchangeSuccessors = [];
+
+    internal void JoinDemandMeasure() => m_measure.JoinMeasure();
+
+    internal bool ExchangeAhead(SdfWorldTables tables, SdfMeshDresser dresser) {
+        using (EnterGate(site: BakeGate.Observe)) {
+            foreach (var group in m_ahead) {
+                if (!group.Done || !group.Listed || group.Retired || !group.Ahead || group.RetryPending ||
+                    group.Shown is not { } previous || group.Mesh is not { } next ||
+                    PlacementOf(tables, next) != AheadState.Refused) { continue; }
+
+                var rows = dresser.RowsFor(group, previous);
+                if (rows.Count == 0) { continue; }
+                var givesFloor = ReferenceEquals(group.KeptFloor, previous) &&
+                    !m_groups.Any(other => !ReferenceEquals(other, group) && other.Listed && !other.Retired &&
+                        ReferenceEquals(other.KeptFloor, previous));
+                m_exchangeReleases.Add(new(previous, rows, givesFloor));
+                m_exchangeSuccessors.Add(next);
+                if (!TryExchange(tables, group, next)) { continue; }
+                if (givesFloor) { group.ReleaseKeptFloor(); }
+                if (!group.SetDraw(DrawChange.Publish, tables: tables)) {
+                    throw new InvalidOperationException("A committed mesh exchange must publish its candidate.");
+                }
+                m_ahead.Remove(group);
+                group.AheadListed = false;
+                m_aheadRevision++;
+                m_handed++;
+                m_exchanged++;
+                return true;
+            }
+            if (!ExchangeFormAhead(tables, dresser)) { return false; }
+            m_exchanged++;
+            return true;
+        }
+    }
+
+    private bool TryExchange(SdfWorldTables tables, object previous, object next) {
+        try { return tables.TryExchangeMeshes(previous, next, m_exchangeReleases, m_exchangeSuccessors); }
+        finally {
+            m_exchangeReleases.Clear();
+            m_exchangeSuccessors.Clear();
+        }
+    }
+
+    private readonly List<(Group Group, long Due)> m_drawRetries = [];
+
+    private void QueueDrawRetry(Group group, long due) {
+        group.RetryPending = true;
+        m_drawRetries.Add((group, due));
+    }
+
+    private void RetryDraws(SdfFrame frame) {
+        if (!LandsAhead) { return; }
+        var started = 0;
+        for (var at = m_drawRetries.Count - 1; at >= 0 && started < SdfMeshTier.FirstsPerFrame; at--) {
+            var (group, due) = m_drawRetries[at];
+            var listed = GroupList.Holds(group) && !group.Retired;
+            if (listed && m_preparedFrames < due) { continue; }
+            m_drawRetries.RemoveAt(at);
+            group.RetryPending = false;
+            if (!listed) { continue; }
+            if (Retier(frame, group.Index, group, group.Failed ? group.Tier : group.Tier + 1, delta: 0L, retry: true) != TierStart.None) {
+                started++;
+            } else if (!group.Failed) {
+                group.SetDraw(DrawChange.RefusePlacement);
+            } else if (group.Replaces is not { DrawsOwn: true, Shown: not null }) {
+                group.SetDraw(DrawChange.Clear);
+            }
+        }
+    }
+
+    private static AheadState PlacementOf(SdfWorldTables tables, SdfMesh mesh) {
+        var state = AheadState.Stands;
+        for (var piece = 0; piece < mesh.PieceCount; piece++) {
+            var part = mesh.Piece(piece);
+            if (tables.MeshStands(part)) { continue; }
+            if (!tables.RefusesAhead(part)) { return AheadState.Landing; }
+            state = AheadState.Refused;
+        }
+        return state;
+    }
+
+    // A handoff waits for its current products. Terminal groups contribute no surface.
+    private static SdfProductOutcome DrawOutcome(Group group, SdfWorldTables? tables) {
+        if (group.RetryPending) { return SdfProductOutcome.Pending; }
+        if (group.Replaces is not null && !group.Ahead) { return SdfProductOutcome.Pending; }
+        if (group.PlacementRefused) { return SdfProductOutcome.Empty; }
+        var outcome = group.CpuOutcome;
+        if (outcome is SdfProductOutcome.Failed or SdfProductOutcome.ShapeRefused) { return SdfProductOutcome.Empty; }
+        if (group.Ahead || group.FirstDetailOwed) { return SdfProductOutcome.Pending; }
+        if (outcome != SdfProductOutcome.Ready || tables is null || group.Shown is not { } mesh) { return outcome; }
+        return PlacementOf(tables, mesh) switch {
+            AheadState.Stands => SdfProductOutcome.Ready,
+            AheadState.Refused => SdfProductOutcome.Refused,
+            _ => SdfProductOutcome.Pending,
+        };
+    }
+
+    // The ahead and unresident walks call this for their own products. A pack in progress pauses the refusal count.
+    private void ObservePlacement(Group group, AheadState state, SdfWorldTables tables) {
+        if (group.PlacementRefused || group.RetryPending || !group.Done) { return; }
+        group.RefusedFrames = state == AheadState.Refused ? group.RefusedFrames + 1 : 0;
+        if (group.RefusedFrames < MostAheadFrames) { return; }
+        if (group.Tier < group.CoarsestTier && !(group.Replaces is { DrawsOwn: true, Shown: { } previous } &&
+            PlacementOf(tables, previous) == AheadState.Stands)) {
+            QueueDrawRetry(group, m_preparedFrames);
+        } else {
+            group.SetDraw(DrawChange.RefusePlacement);
+        }
+    }
+
+    private void NameAwaitedMeshes(HashSet<int> keys, bool dynamic, List<SdfMesh> meshes) {
+        foreach (var key in keys) {
+            for (var at = m_groups.FirstOf(dynamic, key); at >= 0; at = m_groups.NextOf(at)) {
+                var group = m_groups[at];
+                if (group.Retired || group.Shown is not { } mesh) { continue; }
+                group.ResidentAt = 0;
+                for (var piece = 0; piece < mesh.PieceCount; piece++) { meshes.Add(mesh.Piece(piece)); }
+            }
+        }
+    }
+
+    private long m_awaitedNamedProduct = -1L;
+
     private void ServeAhead(SdfWorldTables tables) {
         var floorsMoved = (m_floorsNamed != m_floorRevision);
         var dormantMoved = DormantNamesMoved();
+        var standInsMoved = m_standInsNamed != m_copyLayoutRevision ||
+            (m_awaitedInstances.Count > 0 && m_awaitedNamedProduct != m_productRevision);
 
-        if ((m_ahead.Count == 0) && !floorsMoved && !dormantMoved && (m_aheadNamed == m_aheadRevision) && ReferenceEquals(objA: tables, objB: m_aheadTables)) { return; }
+        if ((m_ahead.Count == 0) && !floorsMoved && !dormantMoved && !standInsMoved && (m_aheadNamed == m_aheadRevision) && ReferenceEquals(objA: tables, objB: m_aheadTables)) { return; }
         for (var at = (m_ahead.Count - 1); (at >= 0); at--) {
             var group = m_ahead[at];
 
+            if (group.Listed && !group.Retired && group.Ahead && Dormant(group) && !HeldForm(group)) {
+                group.SetDraw(DrawChange.Publish);
+            }
             // A group retired, or whose product was replaced by none, waits on nothing.
-            if (group.Retired || !group.Ahead || (group.Mesh is null)) {
+            if (!group.Listed || group.Retired || !group.NamesAhead || (group.Mesh is null)) {
                 m_ahead.RemoveAt(index: at);
+                group.AheadListed = false;
                 m_aheadRevision++;
             }
         }
-        if ((m_aheadNamed != m_aheadRevision) || floorsMoved || dormantMoved || !ReferenceEquals(objA: tables, objB: m_aheadTables)) {
+        if ((m_aheadNamed != m_aheadRevision) || floorsMoved || dormantMoved || standInsMoved || !ReferenceEquals(objA: tables, objB: m_aheadTables)) {
             m_aheadMeshes.Clear();
             foreach (var group in m_ahead) {
+                if (Dormant(group) && !HeldForm(group)) { continue; }
                 var mesh = group.Mesh!;
 
                 for (var piece = 0; (piece < mesh.PieceCount); piece++) { m_aheadMeshes.Add(item: mesh.Piece(index: piece)); }
@@ -827,7 +762,11 @@ public sealed partial class SdfMeshPathBake {
             // The products come first, then the held forms' meshes (Forms), which the region gives back first when its
             // share of the pool falls or a draw needs their words; the kept floors after them keep their words. Only the
             // groups that keep a floor hold one, and the walk drops the retired ones from that list, in order.
-            AppendHeldMeshes(meshes: m_aheadMeshes);
+            NameAwaitedMeshes(m_heldSlots, dynamic: true, m_aheadMeshes);
+            NameAwaitedMeshes(m_awaitedInstances, dynamic: false, m_aheadMeshes);
+            m_dormantNamed = m_dormantRevision;
+            m_standInsNamed = m_copyLayoutRevision;
+            m_awaitedNamedProduct = m_productRevision;
             var products = m_aheadMeshes.Count;
             var kept = 0;
 
@@ -851,32 +790,42 @@ public sealed partial class SdfMeshPathBake {
         }
         var landing = false;
         var waited = 0;
+        var refused = 0;
 
         m_aheadStates.Clear();
         foreach (var group in m_ahead) {
-            var mesh = group.Mesh!;
-            var state = AheadState.Stands;
-
-            for (var piece = 0; ((state != AheadState.Landing) && (piece < mesh.PieceCount)); piece++) {
-                var part = mesh.Piece(index: piece);
-
-                if (tables.MeshStands(mesh: part)) { continue; }
-                state = (tables.RefusesAhead(mesh: part) ? AheadState.StandsRefused : AheadState.Landing);
+            if (Dormant(group) && !HeldForm(group)) {
+                m_aheadStates.Add(AheadState.Landing);
+                continue;
             }
-            group.AheadFrames++;
-            if (state == AheadState.Landing) { landing = true; } else { waited = Math.Max(val1: waited, val2: group.AheadFrames); }
+            var mesh = group.Mesh!;
+            var state = PlacementOf(tables, mesh);
+            if (state == AheadState.Refused && tables.MeshStore.PacksExchange(tables, group, mesh)) {
+                state = AheadState.Landing;
+            } else {
+                ObservePlacement(group, state, tables);
+            }
+            group.AheadFrames = state == AheadState.Stands ? group.AheadFrames + 1 : 0;
+            if (state == AheadState.Landing && !group.PlacementRefused) { landing = true; }
+            if (state == AheadState.Stands) { waited = Math.Max(val1: waited, val2: group.AheadFrames); }
+            if (state == AheadState.Refused && !group.PlacementRefused) { refused++; }
             m_aheadStates.Add(item: state);
         }
-        if (landing && (waited < SdfMeshTier.HandFrames)) { return; }
+        Volatile.Write(ref m_refusedAhead, refused);
+        var hand = !landing || waited >= SdfMeshTier.HandFrames;
         for (var at = (m_ahead.Count - 1); (at >= 0); at--) {
             var state = m_aheadStates[at];
 
-            if (state == AheadState.Landing) { continue; }
-            m_ahead[at].ShowOwn();
+            var group = m_ahead[at];
+            if (Dormant(group) && !HeldForm(group)) { continue; }
+            if (state == AheadState.Stands && (hand || group.PlacementRefused) && !group.RetryPending && group.SetDraw(DrawChange.Publish, tables: tables)) {
+                m_handed++;
+            } else {
+                continue;
+            }
             m_ahead.RemoveAt(index: at);
+            group.AheadListed = false;
             m_aheadRevision++;
-            m_handed++;
-            if (state == AheadState.StandsRefused) { m_handedRefused++; }
         }
     }
 
@@ -903,7 +852,7 @@ public sealed partial class SdfMeshPathBake {
     /// <param name="largest">How many of the largest groups to name.</param>
     /// <returns>The description, one part a line.</returns>
     public IReadOnlyList<string> DescribeDemand(int largest = 12) {
-        JoinMeasure();
+        m_measure.JoinMeasure();
         using (EnterGate(site: BakeGate.Read)) {
             var count = Demand.Count;
             var groups = new int[(count + 1)];
@@ -967,7 +916,7 @@ public sealed partial class SdfMeshPathBake {
     /// <returns>The listing, beginning with a line naming the residency and how many groups it lists of how many; with
     /// no program yet, that line alone.</returns>
     public string ListGroups(string? filter) {
-        JoinMeasure();
+        m_measure.JoinMeasure();
         using (EnterGate(site: BakeGate.Read)) {
             var output = new StringBuilder();
             var picks = Volatile.Read(location: ref m_picks);
@@ -981,13 +930,29 @@ public sealed partial class SdfMeshPathBake {
                 var name = NameOf(group: group, picks: picks);
 
                 if (!all && !Matches(group: group, name: name, filter: filter!.Trim())) { continue; }
-                group.Describe(instructions: !all, name: name, output: output, program: program);
+                group.Describe(instructions: !all, name: name, output: output, program: program, standing: Standing(group: group));
                 listed++;
             }
 
             return string.Create(provider: CultureInfo.InvariantCulture, handler: $"residency={Residency} listed={listed} groups={m_groups.Count}{(all ? string.Empty : $" filter={filter!.Trim()}")}\n{output}");
         }
 
+        // Where the group's demand stands: the tier it asked at the latest decision, the pixel it was measured at, its
+        // floor and planned box, the frames in a row it has owed a finer tier, and what holds a finer one back.
+        static string Standing(Group group) {
+            var box = (group.High - group.Low);
+            var middle = (0.5f * (group.High + group.Low));
+            var held = string.Concat(values: new[] {
+                (group.DeclinedTier != TierDecline.None ? $" retier-declined={group.DeclinedTier}" : null),
+                (group.AtlasWaits ? " atlas-waits" : null),
+                (group.Evicted ? " evicted" : null),
+                (group.Failed ? " failed" : null),
+                ((group.Replaces is not null) ? " replacing" : null),
+                (group.InView ? null : " out-of-view"),
+            }.Where(predicate: static fact => (fact is not null)));
+
+            return string.Create(provider: CultureInfo.InvariantCulture, handler: $" demanded={group.DemandedTier} pixel={(1000f * group.DemandPixel):0.###}mm floor={group.FloorTier} owed-frames={group.OwedFrames} box={new VectorText(decimals: 2, parenthesised: false, separator: "x", value: box)} at={VectorText.Compact(decimals: 2, value: middle)}{held}");
+        }
         static bool Matches(SdfMeshBakeGroup group, string? name, string filter) =>
             (filter.Equals(value: group.Selector.ToString(provider: CultureInfo.InvariantCulture), comparisonType: StringComparison.Ordinal) ||
             group.Shape.ToString(format: "x32", provider: CultureInfo.InvariantCulture).StartsWith(value: filter, comparisonType: StringComparison.OrdinalIgnoreCase) ||
@@ -1004,11 +969,11 @@ public sealed partial class SdfMeshPathBake {
     /// the group counts as near.</param>
     /// <returns>One line of <c>key=value</c> pairs.</returns>
     public string DescribeResidency(float radius) {
-        JoinMeasure();
+        m_measure.JoinMeasure();
         using (EnterGate(site: BakeGate.Read)) {
             var start = m_bakeStarted;
             var groups = m_groups.Count;
-            int landed = 0, resident = 0, near = 0, nearLanded = 0, nearResident = 0;
+            int landed = 0, resident = 0, failed = 0, refused = 0, near = 0, nearLanded = 0, nearResident = 0;
             long lastLanded = 0, lastResident = 0, nearLastLanded = 0, nearLastResident = 0;
             var vertexBytes = 0L;
             Span<long> levelBytes = stackalloc long[(1 + SdfMeshCollapse.CellShares.Length)];
@@ -1027,9 +992,12 @@ public sealed partial class SdfMeshPathBake {
 
                 content = content.Add(element: element);
                 sketch.Add(element: element);
-                var isNear = (group.HasDemandBox && (Demand.Count > 0) && (MeasureDemand(group, priority: false) <= radius));
+                // A dormant form stands at its body but no view draws it, so it is not what the occupied area waits on.
+                var isNear = (group.HasDemandBox && (Demand.Count > 0) && !Dormant(group: group) && (MeasureDemand(group, priority: false) <= radius));
 
                 near += (isNear ? 1 : 0);
+                if (group.Failed) { failed++; continue; }
+                if (group.CpuOutcome == SdfProductOutcome.ShapeRefused || group.PlacementRefused) { refused++; continue; }
                 if (group.Mesh is { } tiered) { tierTriangles[(group.Replaces ?? group).Tier] += tiered.TriangleCount; }
                 if (group.LandedAt != 0) {
                     landed++;
@@ -1043,7 +1011,7 @@ public sealed partial class SdfMeshPathBake {
                         }
                     }
                 }
-                if (group.ResidentAt != 0) {
+                if (m_observedTables is not null && group.ResidentAt != 0) {
                     resident++;
                     lastResident = Math.Max(val1: lastResident, val2: group.ResidentAt);
                     if (isNear) {
@@ -1072,7 +1040,7 @@ public sealed partial class SdfMeshPathBake {
             var line = new StringBuilder();
             var loadSpan = (((m_loadFirst != 0) && (m_loadLast != 0)) ? Stopwatch.GetElapsedTime(endingTimestamp: m_loadLast, startingTimestamp: m_loadFirst).TotalSeconds : 0d);
 
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"residency={Residency} residency-id={ResidencyId} content={content.Value:x16} sketch={string.Join(separator: '.', values: sketch.Values.ToArray().Select(selector: static value => value.ToString(format: "x16", provider: CultureInfo.InvariantCulture)))} demand-points={Demand.Count} groups={groups} landed={landed} resident={resident} all-landed={Since(complete: (landed == groups), stamp: lastLanded)} all-resident={Since(complete: (resident == groups), stamp: lastResident)}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"residency={Residency} residency-id={ResidencyId} content={content.Value:x16} sketch={string.Join(separator: '.', values: sketch.Values.ToArray().Select(selector: static value => value.ToString(format: "x16", provider: CultureInfo.InvariantCulture)))} demand-points={Demand.Count} groups={groups} landed={landed} resident={resident} failed={failed} refused={refused} shape-refused={m_shapeRefusedProducts} placement-refused={m_placementRefusedProducts} all-landed={Since(complete: (landed == groups), stamp: lastLanded)} all-resident={Since(complete: (resident == groups), stamp: lastResident)}");
             // When half and nine tenths of the near groups had landed, and which landed last.
             nearStamps.Sort();
             string Share(float share) {
@@ -1085,31 +1053,33 @@ public sealed partial class SdfMeshPathBake {
                 _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" near-last={lastNear.Selector}{(lastNear.Dynamic ? "/dynamic" : ((lastNear.Instances > 1) ? $"/union{lastNear.Instances}" : "/static"))}/{(lastNear.Mesh?.TriangleCount ?? 0)}tri");
             }
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" bake-age={((start == 0) ? 0d : Stopwatch.GetElapsedTime(startingTimestamp: start).TotalSeconds):0.000}s loads={m_loadsDone}/{m_loadsQueued} load-span={loadSpan:0.000}s plan-ms={m_planMilliseconds:0.0} restart-ms={m_restartMilliseconds:0.0}");
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" frames={m_preparedFrames} restarts={m_restarts} restart-groups={m_restartGroups} resamples={m_resamples} resample-groups={m_resampleGroups} input-readers={m_inputReaders.Count} operand-readers={m_operandReaders} operand-replans={m_operandReplans} coalesced={m_coalesced} promoted={m_promoted} successors={m_successors} ahead={m_ahead.Count} handed={m_handed} handed-refused={m_handedRefused}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" frames={m_preparedFrames} restarts={m_restarts} restart-groups={m_restartGroups} resamples={m_resamples} resample-groups={m_resampleGroups} input-readers={m_inputReaders.Count} operand-readers={m_operandReaders} operand-replans={m_operandReplans} coalesced={m_coalesced} promoted={m_promoted} successors={m_successors} ahead={m_ahead.Count} handed={m_handed} exchanged={m_exchanged}");
             DescribeForms(line: line);
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" vertex-bytes={vertexBytes}");
             for (var level = 0; (level < levelTriangles.Length); level++) {
                 _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" level{level}={levelTriangles[level]}tri/{levelBytes[level]}B");
             }
-            // The detail budget's debt (SdfMeshTier): the groups drawing a coarser tier than their demand asks, the worst
+            // The detail budget's debt (SdfMeshTier): the groups that still owe a finer tier, the worst
             // such group's cell in display pixels and the longest wait, now and since the bake started, the finer tiers
             // landed, and the resident triangles by the tier they were baked at.
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-owed={m_tiersOwed} owed-error={m_owedError:0.00}px owed-frames={m_owedFrames} warmup-worst-owed-error={m_warmupWorstOwedError:0.00}px warmup-worst-owed-frames={m_warmupWorstOwedFrames} worst-owed-error={m_worstOwedError:0.00}px worst-owed-frames={m_worstOwedFrames} retiers={m_retiers} retiers-reused={m_retiersReused} watch-missed={m_watchMissed}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-dropped=[empty:{m_tiersDropped[(int)TierDecline.Empty]},failed:{m_tiersDropped[(int)TierDecline.Failed]},shape-refused:{m_tiersDropped[(int)TierDecline.ShapeRefused]},placement-refused:{m_tiersDropped[(int)TierDecline.PlacementRefused]},no-plan:{m_tiersDropped[(int)TierDecline.NoPlan]},evicted:{m_tiersDropped[(int)TierDecline.Evicted]}]");
             // The residency's budget from its presentation's selector (Retier): the bytes the frame's draws name
             // against it, the meshes the region refuses, the groups drawing a finer tier than their demand asks, the
-            // finer tiers the budget holds back, the coarser tiers landed to make room, and the half rungs every demand
+            // finer tiers the budget holds back, the coarser tiers landed, the spare tiers given back with room once the
+            // demand had moved away from them (SdfMeshTier.SpareKeptFrames), and the half rungs every demand
             // is coarsened by, the selector's one bias, with its steps up and down.
             // The demand watch (SdfMeshPathBake.Demand.cs): the groups the tier decisions read, those waiting on each of
             // the demand points' clocks, the boxes a whole reset sweep reads, the groups such a sweep still owes, and the
             // groups the watch measured since the bake began, by route.
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" demand-attended={m_attention.Count} demand-due={m_demandDue[0].Count}/{m_demandDue[1].Count} demand-framed={m_watches.Watched} demand-layout={Demand.Layout} demand-sweep-boxes={m_demandSweep.Boxes} demand-sweep-left={m_demandSweepLeft} demand-measured={m_demandMeasured.Groups} demand-measured-moved={m_demandMeasured.Moved} demand-measured-due={m_demandMeasured.Due} demand-measured-framed={m_demandMeasured.Framed} demand-measured-changed={m_demandMeasured.Changed} demand-measured-copied={m_demandMeasured.Copied}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" demand-attended={m_attention.Count} demand-due={m_demandDue[0].Count}/{m_demandDue[1].Count} demand-sweep-boxes={m_demandSweep.Boxes} demand-sweep-left={m_demandSweepLeft} demand-measured={m_demandMeasured.Groups} demand-measured-moved={m_demandMeasured.Moved} demand-measured-due={m_demandMeasured.Due} demand-measured-framed={m_demandMeasured.Framed} demand-measured-changed={m_demandMeasured.Changed} demand-measured-copied={m_demandMeasured.Copied}");
             // The watch held to a fresh measure of every group it holds measured: those whose held pixel demands a
             // coarser tier than a measure now would (a miss, which the watch's bounds rule out), and a finer one (a
             // group a change could only coarsen, owed its measure a share a frame, or one a reset sweep has not reached).
             var (coarser, finer) = DemandStale();
 
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" demand-stale-coarser={coarser} demand-stale-finer={finer}");
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" region-budget={m_regionBudgetBytes}B region-wanted={m_regionWantedBytes}B region-refused={m_regionRefused} tiers-spare={m_tiersSpare} tiers-held-back={m_tiersHeldBack} tiers-followed={m_tiersFollowed} board-led={m_boardCensus.Led} board-apart={m_boardCensus.Apart} board-unled={m_boardCensus.Unled} board-unled-bytes={m_boardCensus.UnledBytes}B coarsened={m_coarsened} detail-bias={m_bias} bias-raised={(m_detail?.Selector.BiasSteps.Raised ?? 0)} bias-lowered={(m_detail?.Selector.BiasSteps.Lowered ?? 0)}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" region-budget={m_regionBudgetBytes}B region-wanted={m_regionWantedBytes}B region-refused={m_regionRefused} tiers-spare={m_tiersSpare} tiers-held-back={m_tiersHeldBack} coarsened={m_coarsened} spares-given={m_sparesGiven} retiers-after-settle=[moved:{m_retiersAfterSettle.Moved},bias:{m_retiersAfterSettle.Bias},still-finer:{m_retiersAfterSettle.StillFiner},still-coarser:{m_retiersAfterSettle.StillCoarser}] detail-bias={m_bias}bias-raised={(m_detail?.Selector.BiasSteps.Raised ?? 0)} bias-lowered={(m_detail?.Selector.BiasSteps.Lowered ?? 0)}");
             for (var tier = 0; (tier < tierTriangles.Length); tier++) {
                 if (tierTriangles[tier] > 0) { _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tier{tier}={tierTriangles[tier]}tri@{(1000f * SdfMeshTier.Cell(tier: tier)):0.###}mm"); }
             }

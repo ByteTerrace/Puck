@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Numerics;
+using Puck.Abstractions;
 using Puck.Abstractions.Cameras;
 using Puck.SdfVm;
 using Puck.SdfVm.Views;
@@ -25,7 +27,9 @@ public sealed class WorldNamedCameraFramer {
     private readonly SdfCameraBoomFollower m_boom = new();
     private WorldGroupAnchors? m_groups;
     private WorldNamedCameraPose? m_last;
-    private float? m_seconds;
+    // The rig's clock as the previous resolve read it, which a change of the rig's clock restarts.
+    private WorldPresentationStep m_step;
+    private WorldCameraClock m_clock;
 
     /// <summary>Gets the revision of the compiled rig for temporal history.</summary>
     public long Revision => m_rig.Revision;
@@ -34,17 +38,38 @@ public sealed class WorldNamedCameraFramer {
     public void Prepare(WorldCamera camera, WorldDefinition definition, WorldStateMirror mirror, WorldValueDomainGuard domains, WorldAnchorResolver anchors) =>
         _ = m_rig.Resolve(anchors: anchors, definition: definition, domains: domains, mirror: mirror, program: camera.Rig);
 
-    /// <summary>Reads the ranked anchor for this seat, evaluates the rig, and eases its boom in presentation time.</summary>
+    // The seconds a camera program moves on: the world's presentation time, or the process's wall clock for a program
+    // that authors WorldCameraClock.Wall. The one place a camera's clock is chosen.
+    private static double SecondsOn(WorldCameraProgram program, double worldSeconds) =>
+        ((program.Clock == WorldCameraClock.Wall) ? ProcessClock.SecondsAt(timestamp: Stopwatch.GetTimestamp()) : worldSeconds);
+
+    /// <summary>Reads the ranked anchor for this seat, evaluates the rig, and eases its boom on the rig's clock
+    /// (<see cref="WorldCameraProgram.Clock"/>), so a world-clock camera stops while its world is paused.</summary>
+    /// <param name="camera">The named camera.</param>
+    /// <param name="definition">The document the camera belongs to.</param>
+    /// <param name="mirror">The state mirror the rig's bound operands read.</param>
+    /// <param name="domains">The guard the rig maps its bound operands through.</param>
+    /// <param name="anchors">The resolver the camera's anchor and subjects are read through.</param>
+    /// <param name="facts">The facts a ranked anchor is selected by, or <see langword="null"/> for none.</param>
+    /// <param name="client">The client whose bodies a group anchor reads, or <see langword="null"/> for none.</param>
+    /// <param name="slot">The seat the camera is framed for.</param>
+    /// <param name="worldSeconds">The presentation time of the world the camera frames, in seconds
+    /// (<see cref="WorldSessionMirror.PresentationSecondsAt"/>).</param>
+    /// <returns>The pose.</returns>
     public WorldNamedCameraPose Resolve(WorldCamera camera, WorldDefinition definition, WorldStateMirror mirror, WorldValueDomainGuard domains, WorldAnchorResolver anchors,
-        IOverlayPredicateEvaluator? facts, WorldClient? client, int slot, in SdfCameraClock clock) {
+        IOverlayPredicateEvaluator? facts, WorldClient? client, int slot, double worldSeconds) {
         var selected = WorldSeatAnchors.SelectAnchor(camera: camera, candidateIndex: out _, evaluator: facts, slot: slot);
         var anchor = WorldReference;
         var resolved = true;
         var spread = 0f;
-        var seconds = clock.PresentationSeconds;
-        var deltaSeconds = MathF.Max(x: 0f, y: (seconds - (m_seconds ?? seconds)));
+        var clock = (camera.Rig.Clock ?? WorldCameraClock.World);
 
-        m_seconds = seconds;
+        if (clock != m_clock) {
+            m_step = default;
+            m_clock = clock;
+        }
+
+        var deltaSeconds = m_step.Advance(seconds: SecondsOn(program: camera.Rig, worldSeconds: worldSeconds));
 
         if ((selected is WorldAnchor.Group group) && (client is not null)) {
             var (centroid, groupSpread) = (m_groups ??= new WorldGroupAnchors()).Resolve(group: group, client: client, maxPopulation: client.EntityCapacity, deltaSeconds: deltaSeconds);
@@ -66,7 +91,7 @@ public sealed class WorldNamedCameraFramer {
         var rig = m_rig.Resolve(anchors: anchors, definition: definition, domains: domains, mirror: mirror, program: camera.Rig);
 
         rig.Spread = spread;
-        var (eye, target, fieldOfView) = rig.Resolve(anchor: in anchor, clock: in clock);
+        var (eye, target, fieldOfView) = rig.Resolve(anchor: in anchor);
 
         if (resolved) {
             m_boom.Apply(deltaSeconds: deltaSeconds, dynamics: rig.Dynamics, eye: ref eye, target: ref target);

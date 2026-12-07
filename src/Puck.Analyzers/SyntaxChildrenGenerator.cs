@@ -17,6 +17,7 @@ namespace Puck.Analyzers;
 [Generator(LanguageNames.CSharp)]
 public sealed class SyntaxChildrenGenerator : IIncrementalGenerator {
     private const string AnnotationAttribute = RootNamespace + ".SyntaxAnnotationAttribute";
+    private const string BodyAttribute = RootNamespace + ".SyntaxBodyAttribute";
     private const string ChildrenMember = "Children";
     private const string MapMember = "MapChildren";
     private const string RootName = "SyntaxNode";
@@ -72,7 +73,12 @@ public sealed class SyntaxChildrenGenerator : IIncrementalGenerator {
                 : null);
 
             if (IsNode(element ?? property.Type)) {
-                children.Append((element is null) ? 'o' : 'm').Append(optional ? '?' : '!').Append(property.Name).Append(';');
+                var body = element is null ? null : property.GetAttributes().FirstOrDefault(static attribute =>
+                    attribute.AttributeClass?.ToDisplayString() == BodyAttribute);
+                var alternate = body?.ConstructorArguments[1].Value is true;
+                var anchor = body?.ConstructorArguments[0].Value as string;
+                children.Append(element is null ? 'o' : body is null ? 'm' : alternate ? 'a' : 'b')
+                    .Append(optional ? '?' : '!').Append(property.Name).Append(',').Append(anchor).Append(';');
             } else if (
                 (carried is null) &&
                 SymbolEqualityComparer.Default.Equals((element ?? property.Type).ContainingAssembly, type.ContainingAssembly) &&
@@ -110,7 +116,11 @@ public sealed class SyntaxChildrenGenerator : IIncrementalGenerator {
     }
     private static void EmitNode(StringBuilder source, Node node) {
         var children = node.Children.Split([';'], StringSplitOptions.RemoveEmptyEntries)
-            .Select(static child => (Many: (child[0] == 'm'), Optional: (child[1] == '?'), Name: child.Substring(2)))
+            .Select(static child => {
+                var split = child.IndexOf(',');
+                return (Kind: child[0], Many: child[0] != 'o', Optional: child[1] == '?',
+                    Name: child.Substring(2, split - 2), Anchor: child.Substring(split + 1));
+            })
             .ToArray();
         const string Root = "global::" + RootNamespace + "." + RootName;
         const string List = "global::System.Collections.Generic.IReadOnlyList<" + Root + ">";
@@ -141,9 +151,12 @@ public sealed class SyntaxChildrenGenerator : IIncrementalGenerator {
             source.Append(" {\n");
             for (var index = 0; (index < children.Length); index++) {
                 var child = children[index];
-                var call = (child.Many
-                    ? (child.Optional ? $"(({child.Name} is null) ? null : map.Many(this, {child.Name}))" : $"map.Many(this, {child.Name})")
-                    : $"map.{(child.Optional ? "Optional" : "One")}(this, {child.Name})");
+                var call = child.Kind switch {
+                    'a' or 'b' => $"map.Body(this, {child.Name}, {(child.Anchor.Length == 0 ? "null" : child.Anchor)}, {(child.Kind == 'a' ? "true" : "false")})",
+                    'm' => $"map.Many(this, {child.Name})",
+                    _ => $"map.{(child.Optional ? "Optional" : "One")}(this, {child.Name})",
+                };
+                if (child.Many && child.Optional) { call = $"(({child.Name} is null) ? null : {call})"; }
 
                 source.Append("            var child").Append(index).Append(" = ").Append(call).Append(";\n");
             }

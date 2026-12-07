@@ -18,8 +18,19 @@ namespace Puck.Vulkan;
 /// <param name="recordingApi">The native recording API.</param>
 /// <param name="labels">Whether <see cref="BeginDebugGroup"/> records a debug label: on for a device that names its
 /// objects (<c>GpuDeviceOptions.NameObjects</c>), off otherwise.</param>
-public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulkanCommandBufferRecordingApi recordingApi, bool labels = false) : IGpuRecorder {
+/// <param name="breadcrumbBuffers">The buffer API that creates the queue's breadcrumb buffer
+/// (<see cref="VulkanLogicalDevice.OpenQueueBreadcrumbs"/>) on a device created with
+/// <see cref="VulkanBufferMarkers.ExtensionName"/>, or <see langword="null"/> to record no breadcrumbs.</param>
+public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulkanCommandBufferRecordingApi recordingApi, bool labels = false, IVulkanBufferApi? breadcrumbBuffers = null) : IGpuRecorder {
     private VulkanDeviceCommands Device => deviceContext.LogicalDevice.Commands;
+    private GpuQueueBreadcrumbs? Breadcrumbs => ((breadcrumbBuffers is null)
+        ? null
+        : deviceContext.LogicalDevice.OpenQueueBreadcrumbs(bufferApi: breadcrumbBuffers, deviceContext: deviceContext));
+    // The name of the compute pipeline last bound on each command buffer (VulkanLogicalDevice.PipelineLabels), which a
+    // dispatch's step is named for; kept only while the device records steps.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<nint, string> m_bound = [];
+    // Whether a dispatch, copy or clear records a step: the device keeps queue breadcrumbs or labels its scopes.
+    private bool RecordsSteps => (labels || (Breadcrumbs is not null));
     // The open runs of barriers (BeginBarriers), by command buffer; a command buffer records on one thread at a time.
     private readonly Dictionary<nint, BarrierBatch> m_batches = [];
     // Closed runs, emptied and kept for the next BeginBarriers, so recording a frame allocates no run.
@@ -135,15 +146,28 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
     }
 
     /// <inheritdoc/>
-    public void BeginCommandBuffer(nint commandBufferHandle) =>
+    public void BeginCommandBuffer(nint commandBufferHandle) {
         recordingApi.BeginCommandBuffer(
             commandBufferHandle: commandBufferHandle,
             device: Device
         ).ThrowIfFailed(device: Device, operation: "vkBeginCommandBuffer");
+        Breadcrumbs?.Reset(commandBuffer: commandBufferHandle);
+        _ = m_bound.TryRemove(key: commandBufferHandle, value: out _);
+    }
+    // A dispatch's step, named for the compute pipeline bound on the command buffer (the kernel), or by the fallback when
+    // none was. Each dispatch, copy and clear opens a step through the same door as a pass's scope (BeginDebugGroup), so
+    // a stalled queue's breadcrumbs and a capture show the step a pass stands at, not only the pass; a device that keeps
+    // neither breadcrumbs nor labels records none.
+    private GpuDebugScope KernelStep(nint commandBufferHandle, string fallback) =>
+        (RecordsSteps
+            ? this.DebugScope(commandBufferHandle: commandBufferHandle, label: (m_bound.TryGetValue(key: commandBufferHandle, value: out var label) ? label : fallback))
+            : default);
     /// <inheritdoc/>
-    /// <remarks>The label is also the device's breadcrumb (<see cref="VulkanDeviceCheckpoints"/>), marked whether or not
-    /// the recorder records labels.</remarks>
+    /// <remarks>The label is also the device's loss checkpoint (<see cref="VulkanDeviceCheckpoints"/>), marked whether or
+    /// not the recorder records labels, and its queue's live breadcrumb (<see cref="VulkanLogicalDevice.QueueBreadcrumbs"/>)
+    /// when it keeps them.</remarks>
     public void BeginDebugGroup(nint commandBufferHandle, string label) {
+        Breadcrumbs?.Open(commandBuffer: commandBufferHandle, label: label);
         if (labels) {
             recordingApi.BeginDebugLabel(
                 commandBufferHandle: commandBufferHandle,
@@ -190,6 +214,13 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
     }
     /// <inheritdoc/>
     public void BindPipeline(nint commandBufferHandle, GpuBindPoint bindPoint, nint pipelineHandle) {
+        if (RecordsSteps) {
+            if ((bindPoint == GpuBindPoint.Compute) && deviceContext.LogicalDevice.PipelineLabels.TryGetValue(key: pipelineHandle, value: out var label)) {
+                m_bound[commandBufferHandle] = label;
+            } else {
+                _ = m_bound.TryRemove(key: commandBufferHandle, value: out _);
+            }
+        }
         if (bindPoint == GpuBindPoint.Graphics) {
             recordingApi.BindGraphicsPipeline(
                 commandBufferHandle: commandBufferHandle,
@@ -226,6 +257,9 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
     }
     /// <inheritdoc/>
     public void WriteCompactedSize(nint commandBufferHandle, IGpuAccelerationStructure source, IGpuBuffer destination, ulong destinationOffsetBytes) {
+        // The structure's query pool is created by the first recording that asks its compacted size, on that thread.
+        using var hold = deviceContext.HoldDevice();
+
         recordingApi.PipelineMemoryBarrier(commandBufferHandle: commandBufferHandle, device: Device,
             destinationAccessMask: AccessTransferWrite, destinationStageMask: StageTransfer,
             sourceAccessMask: 0U, sourceStageMask: StageTransfer);
@@ -259,6 +293,8 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
             );
         }
 
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "clear storage buffer");
+
         recordingApi.FillBuffer(
             bufferHandle: bufferHandle,
             commandBufferHandle: commandBufferHandle,
@@ -278,7 +314,9 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
         );
     }
     /// <inheritdoc/>
-    public void CopyBuffer(nint commandBufferHandle, nint sourceBufferHandle, nint destinationBufferHandle, ulong sizeBytes, ulong sourceOffsetBytes = 0, ulong destinationOffsetBytes = 0) =>
+    public void CopyBuffer(nint commandBufferHandle, nint sourceBufferHandle, nint destinationBufferHandle, ulong sizeBytes, ulong sourceOffsetBytes = 0, ulong destinationOffsetBytes = 0) {
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "copy buffer");
+
         recordingApi.CopyBuffer(
             commandBufferHandle: commandBufferHandle,
             destinationBufferHandle: destinationBufferHandle,
@@ -288,6 +326,7 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
             sourceOffsetBytes: sourceOffsetBytes,
             destinationOffsetBytes: destinationOffsetBytes
         );
+    }
     /// <inheritdoc/>
     public void ClearStorageImage(nint commandBufferHandle, nint imageHandle, GpuPixelFormat format) {
         if (format is not (GpuPixelFormat.R8G8B8A8Unorm or GpuPixelFormat.B8G8R8A8Unorm or GpuPixelFormat.R16G16B16A16Float or GpuPixelFormat.R32G32B32A32Float)) {
@@ -297,6 +336,8 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
                 "Storage-image clear requires a supported color format."
             );
         }
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "clear storage image");
+
         recordingApi.ClearColorImage(
             device: Device,
             commandBufferHandle: commandBufferHandle,
@@ -309,7 +350,9 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
         );
     }
     /// <inheritdoc/>
-    public void CopyImage(nint commandBufferHandle, nint sourceImageHandle, nint destinationImageHandle, uint width, uint height) =>
+    public void CopyImage(nint commandBufferHandle, nint sourceImageHandle, nint destinationImageHandle, uint width, uint height) {
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "copy image");
+
         recordingApi.CopyImageToImage(
             commandBufferHandle: commandBufferHandle,
             destinationImageHandle: destinationImageHandle,
@@ -321,10 +364,13 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
             width: width,
             aspectMask: (VulkanGpuImage.IsDepth(imageHandle: sourceImageHandle) ? VulkanGpuFormats.DepthAspect : VulkanGpuFormats.ColorAspect)
         );
+    }
     /// <inheritdoc/>
     public uint CopyRowAlignment => 1U;
     /// <inheritdoc/>
-    public void CopyBufferToImage(nint commandBufferHandle, nint bufferHandle, nint imageHandle, in GpuCopyFootprint footprint) =>
+    public void CopyBufferToImage(nint commandBufferHandle, nint bufferHandle, nint imageHandle, in GpuCopyFootprint footprint) {
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "copy buffer to image");
+
         recordingApi.CopyBufferToImage(
             bufferHandle: bufferHandle,
             bufferRowLength: RowLengthOf(
@@ -340,8 +386,11 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
             imageLayout: ToVulkanLayout(layout: GpuImageLayout.TransferDestination),
             width: footprint.Width
         );
+    }
     /// <inheritdoc/>
-    public void CopyImageToBuffer(nint commandBufferHandle, nint imageHandle, nint bufferHandle, in GpuCopyFootprint footprint) =>
+    public void CopyImageToBuffer(nint commandBufferHandle, nint imageHandle, nint bufferHandle, in GpuCopyFootprint footprint) {
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "copy image to buffer");
+
         recordingApi.CopyImageToBuffer(
             bufferHandle: bufferHandle,
             bufferRowLength: RowLengthOf(
@@ -357,6 +406,7 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
             imageLayout: ToVulkanLayout(layout: GpuImageLayout.TransferSource),
             width: footprint.Width
         );
+    }
     // A buffer-image copy's bufferRowLength: the footprint's pitch in whole texels, which GpuCopyFootprint.Of keeps it.
     private uint RowLengthOf(nint commandBufferHandle, nint bufferHandle, nint imageHandle, in GpuCopyFootprint footprint) {
         ArgumentOutOfRangeException.ThrowIfZero(commandBufferHandle);
@@ -367,7 +417,9 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
         return (footprint.RowPitch / GpuPixelFormats.TexelBytes(format: footprint.Format));
     }
     /// <inheritdoc/>
-    public void Dispatch(nint commandBufferHandle, uint groupCountX, uint groupCountY, uint groupCountZ) =>
+    public void Dispatch(nint commandBufferHandle, uint groupCountX, uint groupCountY, uint groupCountZ) {
+        using var step = KernelStep(commandBufferHandle: commandBufferHandle, fallback: "dispatch");
+
         recordingApi.Dispatch(
             commandBufferHandle: commandBufferHandle,
             device: Device,
@@ -375,6 +427,7 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
             groupCountY: groupCountY,
             groupCountZ: groupCountZ
         );
+    }
     /// <summary>Gets whether the device enabled <c>VK_KHR_draw_indirect_count</c>, so <see cref="DrawIndirectCount"/>
     /// records one native counted call. Otherwise it issues fixed records from the same GPU-written argument buffer,
     /// in one <c>vkCmdDrawIndexedIndirect</c> when <c>multiDrawIndirect</c> is enabled and one per record when not;
@@ -402,13 +455,16 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
         }
     }
     /// <inheritdoc/>
-    public void DispatchIndirect(nint commandBufferHandle, nint argumentBufferHandle, ulong argumentBufferOffset) =>
+    public void DispatchIndirect(nint commandBufferHandle, nint argumentBufferHandle, ulong argumentBufferOffset) {
+        using var step = KernelStep(commandBufferHandle: commandBufferHandle, fallback: "dispatch indirect");
+
         recordingApi.DispatchIndirect(
             bufferHandle: argumentBufferHandle,
             commandBufferHandle: commandBufferHandle,
             device: Device,
             offset: argumentBufferOffset
         );
+    }
     /// <inheritdoc/>
     public void EndCommandBuffer(nint commandBufferHandle) =>
         recordingApi.EndCommandBuffer(
@@ -423,6 +479,7 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
                 device: Device
             );
         }
+        Breadcrumbs?.Close(commandBuffer: commandBufferHandle);
     }
     /// <inheritdoc/>
     public void MemoryBarrier(nint commandBufferHandle, GpuAccess sourceAccessMask, GpuAccess destinationAccessMask, GpuStage sourceStageMask, GpuStage destinationStageMask) {

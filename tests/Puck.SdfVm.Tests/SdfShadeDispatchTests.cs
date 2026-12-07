@@ -62,6 +62,34 @@ public sealed class SdfShadeDispatchTests {
         Assert.Equal(tiles, job.Groups);
     }
 
+    // The views filter rates a tile only while its pass block's first quarter width is nonzero (sdfShadeQuarterRecorded),
+    // and the bins pass writes the arguments of every bin whose width is nonzero, both from the one committed plan. So the
+    // widths a plan writes hold its quarter bins all or none, and all only for a binned plan of a view that asks for a
+    // coarser rate and runs a program: a filter never rates a tile no quarter job shades.
+    [Theory]
+    [InlineData(false, false, 2, true)]
+    [InlineData(true, false, 1, true)]
+    [InlineData(true, true, 2, true)]
+    [InlineData(true, false, 2, false)]
+    [InlineData(true, false, 2, true)]
+    public void APlanWritesItsQuarterWidthsAllOrNoneAndOnlyWhenRated(bool binned, bool glass, int maxRate, bool programs) {
+        var shade = SdfShadeProgram.Compile(new("clock", [], [new(SdfShadePhase.Surface, "roughness", new("input", Name: "clock"))]));
+        var basis = SdfTestFrames.Of(program: SdfTestFrames.UnitSphere(), extent: 64u);
+        var frame = basis with { Settings = basis.Settings with { ViewsRate = new SdfViewsRate(MaxRate: maxRate), ShadeDefault = shade, ShadePrograms = programs } };
+        var plan = SdfShadeDispatch.For(previous: null, frame: frame, view: 0, width: 1920u, height: 1080u, tableLights: 0, selectedLights: 0, glass: glass,
+            tier: SdfShadeTier.Interpreted, binned: binned);
+        var block = new byte[SdfFrameBlock.SizeBytes];
+        var widths = (int)SdfWorldInterfaces.WorldParameters.BlockOffsetOf(member: SdfWorldPackage.ShadeBinWidths);
+
+        SdfFrameBlock.WriteShadeBins(block: block, plan: plan);
+        uint Width(uint bin) => BinaryPrimitives.ReadUInt32LittleEndian(source: block.AsSpan(start: widths + ((int)bin * sizeof(uint))));
+        var rated = (binned && !glass && (maxRate > 1) && programs);
+
+        for (var bin = SdfWorldPackage.ShadeBinQuarter; (bin < SdfWorldPackage.ShadeBins); bin++) {
+            Assert.Equal(expected: rated, actual: (Width(bin: bin) != 0u));
+        }
+    }
+
     [Fact]
     public void SelectedProgramsAloneSupplyCadenceReads() {
         SdfShadeProgram Read(string name) => SdfShadeProgram.Compile(new(name, [], [new(SdfShadePhase.Surface, "roughness", new("input", Name: name))]));

@@ -59,46 +59,35 @@ public static partial class RuleCompiler {
         return ((stack.Count == 0) ? [] : stack.Pop());
     }
 
-    /// <summary>Compiles an expression key evaluated where it is read or written. Repeated spellings
+    /// <summary>Compiles an expression key evaluated where it is read or written. Identical programs
     /// in the same binding scope share compiled code, never a pre-gate value.</summary>
-    /// <param name="text">The expression's canonical infix spelling.</param>
+    /// <param name="expression">The bound key program.</param>
     /// <param name="ruleName">The rule being compiled.</param>
     /// <param name="context">The compile context.</param>
     /// <param name="where">The field the key was spelled in, for refusal text.</param>
     /// <returns>The key that evaluates the expression.</returns>
-    public static CompiledCellRef CompileKeyExpression(string text, string ruleName, RuleCompileContext context, string where) {
+    public static CompiledCellRef CompileKeyExpression(ExpressionProgram expression, string ruleName, RuleCompileContext context, string where) {
         ArgumentNullException.ThrowIfNull(argument: context);
 
-        var cacheKey = (text, context.BindingScope);
+        var cacheKey = (expression, context.BindingScope);
+        var cacheable = context.LexicalBinding is null;
 
-        if (context.KeyExpressions.TryGetValue(
+        if (cacheable && context.KeyExpressions.TryGetValue(
             key: cacheKey,
             value: out var cached
         )) {
             context.LocalReads?.UnionWith(other: cached.Locals);
             return cached.Reference;
         }
-        if (!ExpressionSpelling.TryParse(
-            error: out var error,
-            program: out var parsed,
-            text: text
-        )) {
-            throw new RuleException(
-                detail: $"{where} key expression '{text}' does not parse: {error}",
-                refusal: RuleRefusal.StateCellUnaddressable,
-                ruleName: ruleName
-            );
-        }
-
         var outer = context.LocalReads;
         var reads = new HashSet<int>();
-        CompiledExpressionToken[] program;
+        CompiledProgram program;
 
         context.LocalReads = reads;
         try {
             program = CompileExpression(
                 context: context,
-                expression: parsed,
+                expression: expression,
                 kind: CellKind.Int,
                 ruleName: ruleName,
                 verb: $"{where} key expression"
@@ -121,19 +110,19 @@ public static partial class RuleCompiler {
             )
             : new CompiledCellRef(
                 Key: default,
-                Program: new CompiledProgram(tokens: program),
+                Program: program,
                 RowOrdinal: -1
             )
         );
 
-        context.KeyExpressions.Add(key: cacheKey, value: (reference, [.. reads]));
+        if (cacheable) { context.KeyExpressions.Add(key: cacheKey, value: (reference, [.. reads])); }
         return reference;
     }
 
     // Both sides of a compareValue share one domain. A declared kind is that domain; an undeclared one is inferred
     // the way a local's carrier is: Int, unless both sides are constants alone and one holds a fraction, and the
     // other domain when the first reading refuses either side. A refusal under both readings reports the first.
-    private static (CellKind Result, CellKind LeftCarrier, CellKind RightCarrier) CompileComparisonSides(ActionPredicate.CompareValue expression, string ruleName, RuleCompileContext context, out CompiledExpressionToken[] left, out CompiledExpressionToken[] right) {
+    private static (CellKind Result, CellKind LeftCarrier, CellKind RightCarrier) CompileComparisonSides(ActionPredicate.CompareValue expression, string ruleName, RuleCompileContext context, out CompiledProgram left, out CompiledProgram right) {
         var kind = (expression.Kind ?? (((IsFixedConstantExpression(expression: expression.Left) || IsFixedConstantExpression(expression: expression.Right)) &&
             IsConstantExpression(expression: expression.Left) && IsConstantExpression(expression: expression.Right))
             ? CellKind.Fixed
@@ -154,7 +143,7 @@ public static partial class RuleCompiler {
     }
     private static (CellKind Result, CellKind LeftCarrier, CellKind RightCarrier) CompileComparisonCarrier(
         ActionPredicate.CompareValue expression, CellKind carrier, string ruleName, RuleCompileContext context,
-        out CompiledExpressionToken[] left, out CompiledExpressionToken[] right) {
+        out CompiledProgram left, out CompiledProgram right) {
         var required = expression.Kind ?? (IsConstantExpression(expression.Left) && IsConstantExpression(expression.Right)
             ? carrier : (CellKind?)null);
         // D6: a lone fractional literal facing any other side under an Int carrier is not a narrowing of the literal
@@ -474,7 +463,8 @@ public static partial class RuleCompiler {
                     key: null,
                     keyFieldLabel: keyFieldLabel,
                     name: key!,
-                    ruleName: ruleName
+                    ruleName: ruleName,
+                    throughSlot: true
                 );
 
                 if (binding.ValueKind != CellKind.Int) {
@@ -496,11 +486,20 @@ public static partial class RuleCompiler {
 
                 return true;
             }
-            if (call?.Channel == "expr") {
+            if (call is { Channel: "expr" }) {
+                var expression = call.Arguments switch {
+                    [ChannelArgument.Expression argument] => argument.Program,
+                    [ChannelArgument.Number number] => new ExpressionProgram([Instruction.Constant(number.Value)]),
+                    _ => throw new RuleException(
+                        detail: $"'{verb}' {keyFieldLabel} '{key}' needs one expression argument",
+                        refusal: RuleRefusal.StateCellUnaddressable,
+                        ruleName: ruleName
+                    ),
+                };
                 cell = CompileKeyExpression(
                     context: context,
+                    expression: expression,
                     ruleName: ruleName,
-                    text: key![RuleFacts.ExpressionKeyPrefix.Length..],
                     where: $"'{verb}' {keyFieldLabel}"
                 );
 
@@ -619,11 +618,11 @@ public static partial class RuleCompiler {
             // An entry of a family table is live at any index, a literal one included: `$zones[2]` is entry 2's member
             // at the binding's own key, which differs per binding, so a fixed index there still selects a row live; a
             // literal family index (`pile[2]`, read as `pile[2][card]`) selects its one member.
-            if ((!overZones || (context.Zones is { PerBinding: true })) && long.TryParse(s: inner, style: System.Globalization.NumberStyles.None, provider: System.Globalization.CultureInfo.InvariantCulture, result: out _)) {
+            if ((!overZones || (context.Zones is { PerBinding: true })) && long.TryParse(s: inner, style: System.Globalization.NumberStyles.None, provider: System.Globalization.CultureInfo.InvariantCulture, result: out var literal)) {
                 index = CompileKeyExpression(
                     context: context,
+                    expression: new ExpressionProgram([Instruction.Constant(literal)]),
                     ruleName: ruleName,
-                    text: inner,
                     where: where
                 );
             } else if (!TryResolveDynamicKey(
@@ -634,7 +633,18 @@ public static partial class RuleCompiler {
                 ruleName: ruleName,
                 verb: where
             )) {
-                throw Malformed(detail: $"index '{inner}' is not live — a live row is chosen by a cell, a bound token, a binding, or an expression; a fixed row is named by its row");
+                // A zone argument is an expression program. Its canonical spelling omits parentheses around
+                // a slot read. In a cell-key position the same name would be a literal key.
+                if (!overZones || !ExpressionSpelling.TryParse(text: inner, program: out var program, error: out _) ||
+                    program.Instructions is not [{ Payload: InstructionPayload.State { Name.Name: not null, Key: null } }]) {
+                    throw Malformed(detail: $"index '{inner}' is not live — a live row is chosen by a cell, a bound token, a binding, or an expression; a fixed row is named by its row");
+                }
+                index = CompileKeyExpression(
+                    context: context,
+                    expression: program,
+                    ruleName: ruleName,
+                    where: where
+                );
             }
         } finally {
             context.LocalReads = outerReads;
@@ -991,8 +1001,8 @@ public static partial class RuleCompiler {
         }
 
         var commonKind = lhs.ValueKind == CellKind.Fixed || rhs.ValueKind == CellKind.Fixed ? CellKind.Fixed : lhs.ValueKind;
-        var leftSource = ConvertOperand(lhs.Operand, commonKind, ruleName, "comparison left");
-        var rightSource = ConvertOperand(rhs.Operand, commonKind, ruleName, "comparison right");
+        var leftSource = ConvertOperand(lhs.Operand, commonKind, ruleName, "comparison left", context);
+        var rightSource = ConvertOperand(rhs.Operand, commonKind, ruleName, "comparison right", context);
         if (lhs.ValueKind == CellKind.Text) { ValidateTextComparison(comparison: comparison, length: 0, ruleName: ruleName); }
 
         return new GateToken(

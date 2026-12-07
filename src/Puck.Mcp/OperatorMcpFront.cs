@@ -122,7 +122,7 @@ public static class OperatorMcpFront {
         }
         static async Task StopQuietly(Worker worker, string? version) {
             try { await worker.Stop().ConfigureAwait(continueOnCapturedContext: false); }
-            catch (Exception stop) { Console.Error.WriteLine(value: $"[mcp.worker] retire {version}: {stop.Message}"); }
+            catch (Exception stop) { AdapterLog.Write(line: $"[mcp.worker] retire {version}: {stop.Message}"); }
         }
         // A worker whose process ended is retired, so the next call starts a fresh one instead of reaching the dead one;
         // a call that failed while its worker still runs leaves the worker, which may own Worlds and pending starts.
@@ -220,7 +220,7 @@ public static class OperatorMcpFront {
                     } finally { gate.Release(); }
                 } catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { throw; } catch (Exception error) {
                     // A failed inspection is no evidence of no ownership: keep the worker until a later read or EOF.
-                    Console.Error.WriteLine(value: $"[mcp.worker] inspect {version}: {error.Message}");
+                    AdapterLog.Write(line: $"[mcp.worker] inspect {version}: {error.Message}");
                 } finally {
                     await gate.WaitAsync().ConfigureAwait(continueOnCapturedContext: false);
                     try {
@@ -231,7 +231,7 @@ public static class OperatorMcpFront {
                     } finally { gate.Release(); }
                     if (retired) {
                         try { await worker.Stop().ConfigureAwait(continueOnCapturedContext: false); }
-                        catch (Exception error) { Console.Error.WriteLine(value: $"[mcp.worker] retire {version}: {error.Message}"); }
+                        catch (Exception error) { AdapterLog.Write(line: $"[mcp.worker] retire {version}: {error.Message}"); }
                     }
                 }
             }

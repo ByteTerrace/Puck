@@ -94,6 +94,10 @@
               "pipeline-cache.uuid": {
                 "type": "string",
                 "default": ""
+              },
+              "runtime": {
+                "type": "string",
+                "default": ""
               }
             },
             "required": [

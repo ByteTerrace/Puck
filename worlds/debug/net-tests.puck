@@ -28,8 +28,8 @@
 // the state two runs agree on: a pushed, held and released net steps bit for bit alike.
 
 schema: "puck.world.definition.v1"
-basis: "labs/climbing"
 documentId: "lab-climbing"
+import "labs/climbing" defaults
 import "labs/climbing-plan"
 import "../standard/architecture"
 import "../standard/size"
@@ -64,21 +64,9 @@ state {
     slot netReached = 0
     slot netHeld = 0
     // Deflections, in metres.
-    row {
-      name: "netDeepest"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "netFarthest"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "netHanging"
-      kind: Fixed
-      value: "0"
-    }
+    slot netDeepest: Fixed = 0
+    slot netFarthest: Fixed = 0
+    slot netHanging: Fixed = 0
   }
 }
 

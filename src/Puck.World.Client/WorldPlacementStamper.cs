@@ -33,6 +33,31 @@ public static partial class WorldPlacementStamper {
         hash.Add(value: ordinal);
         return ((hash.Value == 0UL) ? 1UL : hash.Value);
     }
+    /// <summary>Emits every static copy of the placements as its contact lowering (<see cref="WorldSolidContact"/>): the
+    /// static solid a CPU query reads, the field the authority's colliders are compiled from rather than the drawn
+    /// program, whose source tiles and render-only parts no query should walk.</summary>
+    /// <param name="builder">The target field stream.</param>
+    /// <param name="definition">The world supplying creations and placement frames.</param>
+    /// <param name="placements">The placements; a row that is no static stamp (<see cref="IsStaticStamp"/>) emits
+    /// nothing.</param>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    public static void EmitContact(SdfProgramBuilder builder, WorldDefinition definition, IReadOnlyList<WorldPlacement> placements) {
+        ArgumentNullException.ThrowIfNull(argument: builder);
+        ArgumentNullException.ThrowIfNull(argument: definition);
+        ArgumentNullException.ThrowIfNull(argument: placements);
+
+        var seed = (definition.Generation?.WorldSeed ?? 0UL);
+        var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+
+        for (var index = 0; (index < placements.Count); index++) {
+            var placement = placements[index];
+
+            if ((WorldDefinitionRows.FindCreation(creations: definition.Creations, id: placement.ShownPrototypeId) is not { } creation) || !IsStaticStamp(creation: creation, placement: placement)) {
+                continue;
+            }
+            WorldSolidContact.Emit(builder: builder, document: creation.EngineDocument, stamp: WorldPlacementStamp.Resolve(definition, placement, worldSeed: seed), margin: (placement.Solid?.Margin ?? 0f), material: material);
+        }
+    }
     /// <summary>Retains the static placements the contact evaluator can read. An unsupported placement excludes only
     /// itself, so a render-only fold cannot disable surface probes throughout the world.</summary>
     /// <param name="definition">The world supplying prototypes and placement frames.</param>
@@ -57,7 +82,7 @@ public static partial class WorldPlacementStamper {
                 try {
                     var builder = new SdfProgramBuilder();
 
-                    EmitStatic(builder: builder, creations: definition.Creations, definition: definition, placements: [placement]);
+                    EmitContact(builder: builder, definition: definition, placements: [placement]);
 
                     var program = builder.Build();
                     var queryFrame = ((double)new SdfFieldEvaluator(program: program).Frame);
@@ -676,7 +701,7 @@ public static partial class WorldPlacementStamper {
         // One source tile: an instance bounded by the tile's box whose scope holds the shapes reaching it and the relief,
         // cut by the box (an intersection inside the scope, so it cuts nothing outside it). The closing face lies inside
         // the neighbour's solid, so it takes the material of the tile's first solid shape and is never seen.
-        private void EmitSourceTile(CreationNoiseDocument relief, CreationStampTransform stampTransform, SourceTile tile) {
+        private void EmitSourceTile(CreationNoiseDocument relief, CreationStampTransform stampTransform, SourceTile tile, SdfSolidCore? core) {
             var center = ((tile.Low + tile.High) * 0.5f);
             var half = ((tile.High - tile.Low) * 0.5f);
 
@@ -684,6 +709,7 @@ public static partial class WorldPlacementStamper {
                 boundCenter: center,
                 boundRadius: (half.Length() + PlacementBoundMargin),
                 box: (tile.Low, tile.High),
+                core: core,
                 detail: ReliefDetail(detail: CreationDetail(document: creation, hidden: tile.Hidden, scale: scale), noise: relief, scale: scale),
                 parts: tile.Parts
             );
@@ -700,14 +726,7 @@ public static partial class WorldPlacementStamper {
                 reflectionNormal: stampTransform.ReflectionNormal
             );
             CreationStampEmitter.EmitNoise(builder: builder, noise: relief, transform: stampTransform);
-            _ = builder.ResetPoint().Translate(offset: center).Box(
-                blend: SdfBlendOp.Intersection,
-                halfExtents: half,
-                material: paletteIds[Math.Clamp(value: tile.Material, max: (paletteIds.Length - 1), min: 0)],
-                round: 0f
-            );
-            _ = builder.PopField();
-            _ = builder.EndInstance();
+            _ = builder.EndBoxedInstance(material: paletteIds[Math.Clamp(value: tile.Material, max: (paletteIds.Length - 1), min: 0)]);
         }
 
         // Every instance of one stamped copy is one object (SdfInstanceRange.JoinsPreviousObject), however its shapes, tiles,
@@ -844,9 +863,9 @@ public static partial class WorldPlacementStamper {
                 // A relieved creation larger than one tile, with no text among its shapes, bakes as source tiles
                 // (SourceTilesOf), each its own group with its own tiers.
                 if (scoped && !(hasText && !textApart) && (creation.Noise is { } relief) &&
-                    (SourceTilesOf(document: creation, hidden: hiddenOpaque, transform: stampTransform) is { } tiles)) {
-                    foreach (var tile in tiles) {
-                        EmitSourceTile(relief: relief, stampTransform: stampTransform, tile: tile);
+                    (SourceTilesOf(document: creation, hidden: hiddenOpaque, transform: stampTransform) is { } tiling)) {
+                    for (var index = 0; (index < tiling.Tiles.Count); index++) {
+                        EmitSourceTile(core: ((index == 0) ? tiling.Core : null), relief: relief, stampTransform: stampTransform, tile: tiling.Tiles[index]);
                     }
                 } else {
                     // Text that stays among the shapes declares its detail through its glyphs (SdfInstanceRange.Glyphs), so it

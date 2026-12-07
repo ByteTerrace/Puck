@@ -52,6 +52,20 @@ public sealed class CellDisplaceLawTests {
         );
     }
 
+    [Theory]
+    [InlineData(SdfCellMode.F1, 0.5)]
+    [InlineData(SdfCellMode.F2MinusF1, -1.0)]
+    [InlineData(SdfCellMode.Border, -0.5)]
+    public void DualReadsTheWinningFeatureOrBisector(SdfCellMode mode, double slope) {
+        var evaluator = new SdfFieldEvaluator(Program(mode: mode, randomness: 0f, seed: 0));
+        var point = FixedPosition.FromLocal(new FixedVector3(FixedQ4816.FromDouble(0.75), FixedQ4816.FromDouble(0.5), FixedQ4816.FromDouble(0.5)));
+
+        Assert.True(evaluator.TryGradient(position: point, gradient: out var gradient));
+        Assert.Equal(FixedQ4816.FromDouble(slope), gradient.X);
+        Assert.Equal(FixedQ4816.One, gradient.Y);
+        Assert.Equal(FixedQ4816.Zero, gradient.Z);
+    }
+
     [Fact]
     public void BothAdmissionDoorsRefuseInvalidParameters() {
         var valid = new SdfCellDisplacement(

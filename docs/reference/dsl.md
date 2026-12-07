@@ -43,6 +43,8 @@ bare spelling reads back as the same name and the position doesn't reserve it. O
 the document grammar that decision is `PuckPrinter.PrintName`, and for a property `PuckPrinter.PrintPropertyName`.
 In the expression spelling it is `ExpressionSpelling.PrintName`, which also backquotes a name that would read as a
 number, a unit-bearing literal or a dotted read of another row.
+Rule locals use that same spelling in declarations and expressions. For example,
+`` local `move-total` = moves + 1 `` declares the local read as `` `move-total` ``.
 The formatter keeps a block's leading word quoted when the source quoted it, because in a rule body `"for" { }` is
 a member named `for`, while `for` bare opens a loop.
 
@@ -187,21 +189,30 @@ Family folds retain their runtime subprograms. Embedded vector literals resolve 
 including its subprograms. A vocabulary that classifies nothing leaves values to the compile-time grammar.
 The world vocabulary's [README](../../src/Puck.World.Transpiler/README.md) describes its member positions.
 
-For world state, `table speeds: Fixed { walk = 2 }` and `table speeds { walk = toFixed(2) }` declare the same row.
+For world state, `: Kind` (`Int`, `Fixed`, `Bool`, `Text`, `Vector`) or `: Enum` is always allowed in a declaration
+header (`table speeds: Fixed { walk = 2 }`, `slot status: Text = ""`, `table name: kind` when `kind` is a template
+parameter); `table speeds: Fixed { walk = 2 }` and `table speeds { walk = toFixed(2) }` declare the same row.
 Format and decompile use the header annotation for this spelling. Whole numbers widen exactly to `Fixed`.
 An `Int` annotation with a `Fixed` value requires an explicit `toInt(...)` on the value.
 Without an annotation or conversion, the row kind comes from its values and bindings, `space(...)`, and fractional
 bounds or advances. A Fixed cell written inside a loop keeps the kind when the loop produces no cells.
+Every authored `StateRow` and `StateCell` member has a declaration modifier in `WorldConstructs` — flags (`evicts`,
+`ruleOwned`, `gatesDrive`, `cellVisibility`, written bare or with a boolean expression), references (`space`,
+`embeds`, `phaseOf`, `valuesFrom`, `witness`), ranges (`bounds`), rates (`advance(perSecond: …)` or exact
+`advance(perSecondNumerator: …, perSecondDenominator: …)`; every spelling of a rate, an `advance { … }` block
+included, compiles to the fraction in lowest terms), and structured traits (`domain`, `dynamics`, `cycle`,
+`draw`, `field`, `visibility`, `knowledge`, `phase`, `inverse`, `verdict`, `follows`; and `dynamics`, `cycle`,
+`visibility`, `observation`, `behavior` on cells) — so authored sources write declarations rather than `row { }`,
+and `WorldDecompiler` prints every representable row back as sugar.
 The word after `:` can also name an enum. `slot left: Element = Air` is an `Int` row whose cells are `Element`'s members,
 and every enum a world document declares reaches its `state.enums`. A document reads the enums carried by its
-composed basis and document imports before it lowers its own declarations and rules. Put shared enums in a
+composed document imports before it lowers its own declarations and rules. Put shared enums in a
 document fragment and import it wherever its types and members are used. For example, an importer of a fragment that
 declares `Element` can write `slot left: Element = Element.Air`. The fragment supplies the runtime definition in
 `state.enums`. A row or a record field naming an enum the composed world's `state.enums` does not hold is PUCK119, drawn
 once by the validation of the composed world at the line that names it, and `table cards: Card` naming a record is
 PUCK107, since a table of records is a `pool`. Every refusal the validation of a composed world draws lands on the
-source's own line: the validator's path indexes the composed document, where a basis's or an import's rows come
-first, and it is traced back into the source's own document before it is read against the source map.
+source's own line: the validator's path indexes the composed document, where an import's rows come first, and it is traced back into the source's own document before it is read against the source map.
 
 A few invariants hold across every declaration form the world vocabulary lowers:
 
@@ -265,7 +276,7 @@ state {
 - **`embeds(vectorRow)` modifier**: links a `Text` table (inferred from its own string cell values) to an auto-generated or explicitly paired `Vector` table, automatically embedding each text entry into vector state.
 - **Embedding literals**: `embed("text")` produces a vector operand inside rule gates and effects, resolved during transpilation against the companion `.embeddings.json` lock file produced by `puck embed`.
 
-## `for`, over an array known at compile time
+## `for`, over a sequence known at compile time
 
 ```puck
 for i in range(0, 12) {
@@ -290,9 +301,9 @@ for (leg, i) in ["front-left", "front-right", "rear-left", "rear-right"] {
 A `for` is a document-only construct—`DocumentLowering.ExpandFor` runs it while lowering and emits its body once
 per element, in place; the document carries the statements it produced and never the loop. `Item` and `Index` are
 bound as locals for the length of one iteration and are gone once it ends, so they never leak into what follows the
-loop and never collide with a `let` constant of the same name declared outside it. The sequence itself is an array
-known at compile time or the `for` is refused (PUCK044). This is distinct from a cartridge rule's `repeat`, which is
-a loop the machine runs at play time with a compile-time count in 1..255.
+loop and never collide with a `let` constant of the same name declared outside it. A `for` walks an array or a string
+known at compile time (PUCK044). String items are one Unicode scalar value each, with zero-based ordinals.
+A cartridge rule's `repeat` runs at play time with a compile-time count in 1..255.
 
 A `for` body may bind `let`s, which hold for the rest of one iteration:
 
@@ -322,8 +333,35 @@ shape Prism $"{half}-{row[0]}" {
 }
 ```
 
-`DocumentLowering.ExpandConditionalStatements` is the one expansion every section uses. A rule body's `if` is a
-different construct: the rule evaluates it when it runs.
+`DocumentLowering.ExpandBody` is the one expansion pipeline every section and construct body (`views`, `state`,
+`state.world`, `spaces`, `placements`, `prototypes`, `rules`, `stabilize`, `decision`, `option`, `rule`) runs for
+`let`, `if`, `for`, and direct or indirect template invocations; any statement a construct's dispatcher does not handle
+is refused (`PUCK036` or `PUCK136`), never silently dropped. Construct headers (`enum`, `record`, `pool`, `pairPool`,
+`rules`, `stabilize`, `workflow`, `step`, `option`) also admit interpolated names (`$"..."`).
+
+Inside a rule body, `if` is decided by what its condition reads, with no extra keyword. Its branches accept every
+rule-body statement: `local`, `when`, effects, `for`, nested `if`, and spliced rule templates. When the condition
+depends only on compile-time names and values (`let` bindings, template parameters, loop variables, `null` or string
+comparisons, compile-time calls such as `length`), `DocumentLowering.ExpandBody` folds the condition and splices only
+the chosen branch in place: `local` declarations enter the rule's locals in source order, `when` clauses conjoin into
+the rule's gate, and effects enter the rule's effects. When the condition reads state (a row, a rule `local`, a pool
+binding, or a runtime fact call), the `if` stays a runtime conditional holding effect statements only; a `local`,
+`when`, `decision`, or rule property inside a runtime `if` is refused (`PUCK147`), naming what the condition reads.
+
+```puck
+rule "size-field" {
+  if liveScale == null {
+    local px = bodyPosition(each, x)
+  } else {
+    local ratio = $"{liveScale.row}"[liveScale.key] / frame.scale
+    local px = frame.position[0] + (bodyPosition(each, x) - frame.position[0]) / ratio
+  }
+  when px > 0
+  if cue != null {
+    emitCue(name: cue)
+  }
+}
+```
 
 A `for` also stands inside a rule body, a workflow step's body, and any effect list (an `if` branch, a
 `transaction` or its `onFailure`, a pool `claim` or `for each`), in both document vocabularies. There it repeats
@@ -399,17 +437,37 @@ rows[1]
 named["beta"]
 ```
 
-An array takes a whole-number index; an object takes a string key. Either must resolve at compile time—a
-non-array/object target, a fractional or unknown ordinal, or an ordinal outside the array is PUCK043.
+An array takes a whole-number index; an object takes a string key. In a document value either must resolve at compile
+time: a non-array/object target, a fractional or unknown ordinal, or an ordinal outside the array is PUCK043.
 
-The `[` must be ADJACENT to what it indexes, with no line break between them: an array literal's own elements are
-newline-separated with no comma, so a `[` opening the next line is always the next element, never an index on the
-line above.
+Every read of a member or an element (`look.fill`, `look["fill"]`, `rows[1].at`) is one read with one set of rules,
+whether it is written dotted, indexed, in a cell or in a rule operand. A member the object does not hold is refused
+(PUCK043), naming the nearest members it does hold, and so is a member read of a number or a string, and a dotted name
+whose first part names nothing in scope (`look.fill` with no `look`); none of them is ever read as `null` or as its own
+text. A read that may find nothing says so with `??`: `look.title ?? "untitled"` is the member when the object holds it
+and the right side when it does not, and an absent member anywhere along the read (`zone.arc.radius ?? 0`) reads the
+right side. The rule language's absence test answers the same question of such a read: `isAbsent(look.parent)` is 1
+when the read finds nothing and 0 when it finds a value, so `not isAbsent(look.parent)` is the presence test, in a
+document value, a cell and a rule operand alike.
+
+In a rule, a list the compiler knows indexed by a value the rule reads as it runs (`windows[stage]`) is the choice
+chain it stands for, `stage == 0 ? windows[0] : stage == 1 ? windows[1] : …`, written out and priced as the same
+`first` fold would be. Under `??` an index outside the list reads the right side; without it the last element ends
+the chain. A list too long for one program's chain is refused (PUCK002).
+
+Write an index's `[` immediately after the value it indexes. Whitespace and comments break that adjacency, so
+`[[1] [2]]` contains two arrays.
+
+At the outer level of a newline-separated list, a line starting with `-`, `(`, or `[` starts the next item. Thus
+`[1` followed by `-2]` contains two numbers. The expression continues if the previous line ends in an operator,
+as in `[1 -` followed by `2]`. It also continues if the next line starts with an operator that can only follow a
+value, as in `[1` followed by `+2]`. Line breaks inside a nested expression are interpreted by that expression's
+own delimiters. Calls and parameter lists require commas between items.
 
 ```puck
 let grid = [
     [0, 1]      // element 0 of grid
-    [2, 3]      // element 1 of grid — NOT an index into element 0
+    [2, 3]      // element 1 of grid
 ]
 
 grid[1][0]      // indexing: adjacent brackets on one line -> 2
@@ -451,28 +509,46 @@ The two evaluators fold a name differently, on purpose:
   author's decimal: `0.2617993877991494` is the value `3.141592653589793 / 12` computes, and `x * 0.2617993877991494`
   and `x * (3.141592653589793 / 12)` fold to one number. (A 16-digit literal an author did mean as an exact decimal
   becomes the nearest `double`, which agrees with it to 15 digits.) A literal stays exact through arithmetic that is
-  closed over finite decimals: a sign, `+`, `-`, `*`, a `/` whose exact
+  closed over finite decimals, including a sign, `+`, `-`, `*`, `%`, a `/` whose exact
   quotient is a finite decimal (`1 / 4`, `1 / 65536`, `0.3 / 2`), and a unit whose scale is a power of ten (`ms`,
   `cm`, `mm`, `%`) or a whole multiple (`min`, `h`). So `x * (1 / 65536)` and `x * 0.0000152587890625` fold to one
   value, as `0.1 + 0.2` and `0.3` do. A result a `decimal` would overflow on or round, a product or a conversion too
   small for its scale included, is computed in `double` instead, which keeps its magnitude. A quotient with no finite
-  decimal (`1 / 3`, `pi / 12`), a fractional remainder, a folded function and degrees into radians are always
-  computed in `double`, and the pasted digits of such a quotient are the same `double`; a
-  decimal field reads such a result at its 15 significant digits, the same on every runtime. One value has one
+  decimal (`1 / 3`, `pi / 12`) is computed in `double`. Conversion between degrees and radians multiplies
+  by the conversion factor in `double`. A decimal field reads a `double` at its 15 significant digits.
+  Remainder uses the quotient truncated toward zero, so `1.1 % 1` is exactly `0.1` and `-1.1 % 1` is
+  exactly `-0.1`. One value has one
   spelling: `1.50` lowers as `1.5`, `2.0` and `1.5e3` lower as the integers they are, and a computed double is
   written as the plain decimal of its shortest round-trip digits, never with an exponent, so `1 / 3 / 100000` writes
   the digits a literal of the same value writes, in a document and in an interpolated string alike.
 - A comparison, and the ordering and equality `sort` and `distinct` use, is decided on the
   exact value of each number, whether it is held as an integer, a decimal or a double. `1.0000000000000001 > 1`
   is true, and the double nearest `0.1` is not equal to the decimal `0.1`.
-- An infix operator means what its row in `ExpressionOperators` means, over the numbers a document holds: the rule
-  language's `Fixed` reading of it, carried at the document's own precision rather than quantized to `Q48.16`.
-  Two whole numbers whose result is whole are handed to the engine's own `ExpressionArithmetic` Int arm, so a
-  whole-number sum, difference, product, remainder or exact quotient is the rule's own answer, and a result past
-  signed 64 bits is refused as a rule refuses it. The one place a value and an `Int` rule part ways is `/` of two
-  whole numbers whose quotient is not whole: `7 / 2` is `3.5` in a value, as it is over `Fixed`, where an `Int`
-  rule truncates to `3`. Write `floor(7 / 2)` for the whole part. A binary node whose operator the table does not
-  spell has no value and is refused.
+- A compile-time expression means what the same expression means written where it lands, and the language has one
+  arithmetic: the rule evaluator's, `ExpressionArithmetic`, in the kind of the place. A rule operand, and a cell's
+  value or `min`/`max` in a row of kind `Int` or `Fixed`, are places of a kind, and the expression folds there
+  through the rule compiler's constant folder (`RuleCompiler.TryFoldConstant`). A `let` carries its expression rather
+  than a number, so its kind is the kind of each place that reads it: with `let half = 7 / 2`, a rule writing an
+  `Int` cell writes 3, one writing a `Fixed` cell writes 3.5, and `slot n: Int = half` holds 3, exactly as `7 / 2`
+  written in each place does. An element of a compile-time array or record carries its expression the same way when
+  it is read into such a place (`xs[0]`, `look.speed`, a table's `= [7 / 2]` or `= map(range(0, n), i => i / 2)`
+  cell), and so does a let a cartridge operand reads, unless every kind agrees on one whole number. A let whose real
+  arithmetic has no value (a zero divisor, a whole result past signed 64 bits) is no error until something reads it:
+  a rule faults on it as on the expression written there, a cell of a kind refuses it in that kind, and a place the
+  document reads refuses it where it is read.
+- A cartridge evaluates unsigned operands. In cartridge rules and computed
+  indices, `floorModulo(value, modulus)` lowers to the cartridge's `%` operation.
+- A row that writes no kind takes it from its value, and holds the value it took it from. A whole value makes it `Int`
+  only where `Int` arithmetic gives that value too: `slot n = floor(-7 / 2)` is a `Fixed` -4, since `Int` division
+  truncates to -3 first, and `slot n = 6 / 2` is an `Int` 3.
+- Every place the document itself reads (a shape's size, a colour, a `range` bound, an index, a family's size) holds
+  a real and keeps the document's own arithmetic, an infix operator meaning what its row in `ExpressionOperators`
+  means over the reals, at the document's own precision rather than quantized to `Q48.16`. Two whole numbers whose
+  result is whole are handed to `ExpressionArithmetic`'s Int arm, so a whole-number sum, difference, product,
+  remainder or exact quotient is the rule's own answer, and a result past signed 64 bits is refused as a rule
+  refuses it; `7 / 2` is `3.5` there. A place that needs a whole number refuses a fraction rather than truncating
+  it, so a count computed from real geometry is written `floor(length / pitch) + 1`. A binary node whose operator
+  the table does not spell has no value and is refused.
 - A conditional, `condition ? whenTrue : whenFalse`, reads its condition first and lowers only the arm it
   takes—the other arm is never evaluated, which is what lets an untaken arm reference something the taken one does
   not need. Either arm may hold any value: a number, a string, an array or an object.
@@ -514,29 +590,34 @@ cells: flatMap(["a", "b", "c"], (name, index) => [
 | Builtin | Reads | Lambda |
 |---|---|---|
 | `range(start, end)` | two whole numbers, end never below start; the integers from start up to, not including, end |—|
-| `length(value)` | an array, object, or string |—|
-| `concat(a, b, ...)` | any number of arrays or values |—|
-| `map(array, lambda)` | an array | the item, or the item and its index |
-| `flatMap(array, lambda)` | an array | the item, or the item and its index; an array result is spliced in, anything else is one item, exactly `reduce(array, [], (all, item) => concat(all, result))` |
-| `filter(array, lambda)` | an array | the item, or the item and its index; kept when the result is truthy |
-| `reduce(array, seed, lambda)` | an array and a seed | the running value and the item |
-| `distinct(array)` | an array |—|
-| `sort(array)` / `sort(array, lambda)` | an array | the item, projecting the key sorted by |
-| `groupBy(array, lambda)` | an array | the item, or the item and its index, projecting the key grouped by |
+| `length(value)` | an array, object, or string. Counts elements, properties, or Unicode scalar values, respectively |—|
+| `scalars(text)` | a string. Returns the Unicode scalar values as integers |—|
+| `concat(a, b, ...)` | any number of arrays or values. Each array is spliced and each other value contributes one item |—|
+| `map(sequence, lambda)` | an array or string | the item, or the item and its index |
+| `flatMap(sequence, lambda)` | an array or string | the item, or the item and its index. Splices an array result and appends any other result as one item |
+| `filter(sequence, lambda)` | an array or string | the item, or the item and its index. Keeps the item when the result is truthy |
+| `reduce(sequence, seed, lambda)` | an array or string, and a seed | the running value and the item |
+| `distinct(sequence)` | an array or string |—|
+| `sort(sequence)` / `sort(sequence, lambda)` | an array or string | the item, projecting the key sorted by |
+| `groupBy(sequence, lambda)` | an array or string | the item, or the item and its index, projecting the key grouped by |
 
 `distinct` keeps the first occurrence of each value and drops the rest, comparing by VALUE rather than by
 reference—two separately written `[0, 1]` literals are one element. `sort` is stable and total over a mixed
 array: numbers order before strings before booleans before everything else (arrays, objects, absence), so a
 comparison between two values with nothing in common between them is a no-op rather than a refusal that only
-fires on the second element it sees. `groupBy` yields an object keyed by the lambda's result, in first-seen key
-order, each value the array of items that produced it.
+fires on the second element it sees. `groupBy` returns an array of records in first-seen key order. Each record
+contains the string or number `key` and an `items` array. The number `1` and the string `"1"` form separate groups.
+
+A sequence can be an array or a string. String items are one Unicode scalar value each, so `length("a😀b")`
+is 3, `"a😀b"[1]` is `"😀"`, and `map("a😀b", c => c)` yields `["a", "😀", "b"]`. The transforms above return arrays for either
+input, except `reduce`, which returns the accumulated value.
 
 `map` and `filter` pass the item and, optionally, its index; `reduce` takes the running value and the item.
 A lambda parameter shadows a constant of the same name for the length of one application.
 
 ### The list library
 
-Folds, searches and reshapes over a compile-time array. A name a rule also spells (`any`, `all`, `count`, `sum`) is
+Folds, searches and reshapes over compile-time collections. A name a rule also spells (`any`, `all`, `count`, `sum`) is
 the document builtin in a value position and the rule's fold in a rule body; a call that names an argument
 (`all(predicates: [...])`) is a vocabulary arm's, never the builtin. Arithmetic folds through the operators' own
 evaluation, so numbers add exactly and numeric arrays add element by element. The first rows are the lambda-free
@@ -552,13 +633,13 @@ second way.
 | `sum(array)` | the items added (0 for an empty array) |
 | `scan(array)` / `scan(array, lambda)` | the running totals in one pass: one more value than the array, starting at 0 and ending at the total, so `scan([3, 4, 5])` is `[0, 3, 7, 12]` and element `i` is the sum of the first `i` items. `scan(lengths)[i]` is where item `i` of a list of lengths starts |
 | `dot(a, b)` | the dot product of two numeric arrays of one length |
-| `contains(array, value)` | 1 when an item equals the value, as `==` compares, else 0 |
-| `indexOf(array, value)` / `indexOf(array, lambda)` | the position of the first item equal to the value, or whose lambda is truthy; -1 when none |
-| `find(array, lambda)` | the first item whose lambda is truthy, or `null` |
-| `zip(a, b, ...)` | the items paired by position, `zip([1, 2], [3, 4])` is `[[1, 3], [2, 4]]`; the arrays share one length |
-| `reverse(array)` | the items in the opposite order |
-| `slice(array, start, end)` | the items from `start` up to, not including, `end` (the array's end when omitted); a negative bound counts from the end and a bound past either end stops there |
-| `join(array, separator)` | the strings and numbers joined into one string, the separator (empty when omitted) between them |
+| `contains(sequence, value)` | 1 when an item equals the value, else 0. A string item is one scalar, so `contains("a😀b", "😀")` is 1 |
+| `indexOf(sequence, value)` / `indexOf(sequence, lambda)` | the zero-based position of the first item equal to the value or whose lambda is truthy. Returns -1 when none match |
+| `find(sequence, lambda)` | the first item whose lambda is truthy, or `null` |
+| `zip(a, b, ...)` | the items of two or more sequences paired by position. All sequences share one length |
+| `reverse(sequence)` | the items in the opposite order, returned as an array or string to match the input |
+| `slice(sequence, start, end)` | an array or string matching the input kind with items from `start` up to but excluding `end`. The default end is the sequence length. Negative bounds count from the end and bounds clamp to the sequence |
+| `join(sequence, separator)` | the items joined with an optional string separator. Numbers use their interpolation spelling, booleans use `true` or `false`, and `null` contributes empty text |
 | `minimum(array)`, `maximum(array)` | the smallest or largest number of a non-empty array (with two arguments, the scalar functions) |
 
 ### Passing a function
@@ -582,6 +663,13 @@ expression. A function can also fill a collection callback, as in
 `map([-2, 3], abs)`. A call that reaches its own declaration during
 expansion draws PUCK048. Storing, comparing or printing a function draws PUCK042.
 
+During document evaluation, a function or template argument is evaluated where the call wrote it, when the body
+first reads it. Later reads reuse that value and an unused argument is never evaluated. A default is written in the
+declaration and reads the parameters before it. In `function f(a, b = a * 2) = a + b`, `f(1)` evaluates to 3
+regardless of any document `let a`. A function argument that reads live state follows the rule operand's
+[`let … in` binding](#let--in-a-name-for-one-expression). A function argument held in its canonical unit
+(an angle in radians) reads in the unit of the field the body fills, so `yawDegrees: yawOf(30deg)` is 30.
+
 ### Folds over a list
 
 `sum`, `count`, `any`, `all`, `minimum`, `maximum` and `first` fold a list the compiler knows, written
@@ -589,7 +677,9 @@ expansion draws PUCK048. Storing, comparing or printing a function draws PUCK042
 `first(list, item => condition, item => value, otherwise)`). `ListFolds` (`Lowering/ListFolds.cs`) is the one
 description of the expression each fold stands for: `sum` is `t0 + t1 + …`, `any` is `t0 or t1 or …`, `first` the
 choice chain ending in `otherwise`, and so on. A document value evaluates that expression over the elements' values
-one step at a time, so a fold over a list of any length gives what the expression written out gives;
+one step at a time, and evaluates only what the chain reaches: `any` stops at the first true term, `all` at the
+first false one, and `first` evaluates a value only for the condition it takes and its `otherwise` only when no
+condition holds, so a fold over a list of any length gives what the expression written out gives;
 in a rule, where the body may read state, the operand binder writes it out with each element in place of the binder,
 so the lowered rule is the one an author would paste by hand and is priced the same
 ([the rule language's side](state/expressions.md#fold-over-a-compile-time-list)):
@@ -619,16 +709,34 @@ let t = at - from in
 loopItem(keys, from) * (1 - t) + loopItem(keys, from + 1) * t
 ```
 
-A document value evaluates the value once and binds it as a lambda parameter is bound. A rule operand holds the
-body with the value in place: a compile-time value binds as a fold's element does, and a value that reads state is
-written in place only where the body reads it once or the value is a plain read, so no program evaluates the value
-more often than its author wrote it. Anything else is refused with the fix, a rule `local`.
+A document value evaluates the value once, when the body first reads it, and never if the body does not; a `let`
+in a block (a `for` body, an `if` branch, a template or a placement) is bound the same way, so an unused one costs
+nothing and one holding a lambda is a function the block calls. A rule operand evaluates a binding when its body
+first reads it in each numeric kind, and later reads in that kind share the value, absence, or fault. A binding
+the body reads once outside any fold is written in place. One whose value reads one cell (a row or a local, or a chain
+of members and keys from one, as `box.size`, `hand[$each]` or `hand[seat.name]`) is placed by the rule compiler: a
+bound read (below) as it places a rule `local` holding that read, and any other read in place unless a fold reads it,
+so `let c = count in c * c` compiles to what `count * count` does. A
+read whose key is looked up as the rule runs is read once and its answer reused at each later use in the same part of
+the expression (each side of `and`, `or` and `??`, and each branch of a choice, is a part of its own). A binding inside
+a row fold starts fresh for every member. Function parameters in rule operands follow the same rule.
+An authored rule `local` evaluates once, in the rule's binding order before its gate, and its gate and effects
+share that value, even after an effect writes the cell it read. The rule compiler places a *bound read*, one cell of a
+fixed row under a literal key or the binding's own `$each` or `$member` key that no effect of the rule writes (nor a
+board derived from its row, nor a mint into a row that evicts), the same way whether a `local` or a `let` holds it: the
+read is written where it is read, and given one slot read by every use where that costs less (a `$each` read in every
+member of a fold). A local or a `let` holding another local is that local. `local c = box.size` and `when c > 1` then
+cost what `when box.size > 1` does, and a `local` and a `let` holding one bound read compile to one program at one
+price. A key binding that reads a local keeps its slot. A local over a family member, a computed key or a zone, or
+one whose cell an effect writes, keeps its slot too, so an absent member or a faulting key stops the rule before any
+effect, wherever the local is read.
 
 ### Rotations, points and element-wise arithmetic
 
-A rotation is a quaternion array `[x, y, z, w]`, the spelling a shape's `rotation` holds; a point or axis is
-`[x, y, z]`. Angles are read in degrees, so `45`, `45deg` and `0.785rad` are one angle, and a value held in radians is
-written `angle * 1rad`.
+A rotation is a quaternion array `[x, y, z, w]`. A point or axis is `[x, y, z]`. Angles are read in
+degrees. Write a value held in radians as `angle * 1rad`. Each rotation passed to `compose` or `rotatePoint`
+must have a Euclidean norm within `0.001` of 1, inclusive. A refusal gives the argument and its norm.
+Both span functions require `low <= high`.
 
 | Call | Yields |
 |---|---|
@@ -644,10 +752,10 @@ written `angle * 1rad`.
 (`2 * pi * radius`); a `let`, parameter or loop variable named `pi` hides it. The inverse trigonometric functions
 answer radians, so a rotation reads one as `arcTangent2(rise, run) * 1rad`.
 
-`+`, `-`, `*` and `/` on numeric arrays work element by element: two arrays of one length pair their elements
-(`a + b`, `p * [spread, height, spread]`), and a number scales every element of an array (`2 * p`, `p * 2`,
-`p / 2`). Nested arrays recurse. Arrays of different lengths, a number added to an array, and a number divided by
-an array are refused (PUCK048 names the operator).
+`+`, `-`, `*`, `/`, and `%` pair the elements of two numeric arrays of equal length. For example,
+`[1, 2] % [2, 2]` yields `[1, 0]`. With one array, multiplication admits a number on either side and
+division and remainder admit a number on the right. Each operation uses the scalar operator's meaning,
+so `[1.1, 2] % 1` yields `[0.1, 0]`. Nested arrays recurse. Refusals name the operator (PUCK048).
 
 The builtin names apply in compile-time value positions. A call constructing a declared document arm uses that
 arm instead: `sort([3, 1, 2])` computes an array, while `transform sort(row: scores, by: [{ row: scores }])`
@@ -676,9 +784,27 @@ parsers read, so `1 << 2 + 3` groups the same way in a `let` as in a rule. From 
 14. `*` `/` `%`
 15. prefix `-` and `~`
 
-Binary operators associate to the left. Bitwise operators bind tighter than comparisons:
+Binary operators associate to the left. Comparisons of the same precedence
+require parentheses when one operand is itself a comparison at that precedence.
+Write `a > b and b > c` to compare successive values, or `(a > b) > c` to compare
+the first comparison's numeric result. Bitwise operators bind tighter than comparisons:
 `x & 1 == 0` means `(x & 1) == 0`. They read signed 64-bit integers; a shift counts 0 to 63.
 `a ?? b` yields `a` when it is present, otherwise `b`.
+
+A run of operators of one level written without parentheses (`1 + 1 + … + 1`, `a and b and c`) and a run of one
+prefix operator (`not not ready`) are one level of nesting however long they are, so no length of run is refused as
+nesting; parentheses and the operands' own expressions nest as written.
+
+A document value, a cell and a rule operand evaluate an expression by one set of rules. A condition the compiler
+knows evaluates only the arm it takes (`(k == 0) ? 0 : xs[k - 1]` never reads `xs[-1]`), and in a rule the untaken
+arm is not in the program at all. `and` and `or` with a known left side decide without the right, and `??` reads its
+right side only when its left finds nothing. `true` and a true comparison are one value: `flag == true`,
+`[true] == [1]` and `contains([true], 1)` all hold, and a JSON boolean or an Int is chosen only by the field the value
+fills. A mistake is reported once: a refused read or call carries a refused value, which every expression around it
+passes on without a second diagnostic, and `null` means only absent.
+
+An object literal holds each key once. A key written twice (`{ a: 1, a: 2 }`) is refused (PUCK125), naming both
+places, as a `let` declared twice is; to change a member, compose with `with`.
 
 A world gate (`when`, `if`, `expect`) is an ordinary expression. Zero and absence are false;
 nonzero Int and Fixed values are true. `and`, `or`, and `not` yield Int 0 or 1. `and` skips
@@ -718,17 +844,15 @@ and `maximum`, and a shade program reads either spelling.
 
 This is why there is no `//` integer-division operator: `//` opens a line comment (`PuckWhiteSpaceParser` skips it
 everywhere, not only at statement starts), so `a // b` can only ever read as `a` followed by a comment. `floorDivide(a, b)` is the spelling of
-the floored quotient in both languages, and `floorModulo(a, b)` its partner; in an Int rule `a / b` truncates, so
-`floor(a / b)` floors only a document's real quotient and is not the same operation.
+the floored quotient in both languages, and `floorModulo(a, b)` its partner. In an Int cell or rule `a / b`
+truncates toward zero, so `-7 / 2` is -3 there, while `floor(-7 / 2)` in a document value is -4.
 
 ## State engine dependency
 
-`Puck.State`, for the expression language on both of its seams. An operand span inside a `when`/`bind`/effect
-expression is handed to `ExpressionSpelling.TryParse` rather than re-parsed here, so the DSL and a compiled rule can
-never disagree about what `a + b * c` means; a scalar function call in ordinary value position is handed to
-`ExpressionVocabulary`/`DocumentScalars` for the reasons above. A comparison's operator and document spellings are
-the same choice: `ExpressionComparisons` reads both from the expression operator table's comparison rows, so a
-comparison operator can never mean one thing in a gate and another in an expression.
+`ExpressionSpelling` parses an operand into a syntax tree and emits its bound tree as an
+`ExpressionProgram`. World documents hold programs and structured state channels. Decompiling a
+document prints the program in the source grammar, with the enclosing rule's locals in scope.
+`ExpressionComparisons` reads operators from the same table for gates and expressions.
 
 ## Values keyed on clocks
 
@@ -879,6 +1003,8 @@ The words that differ are the ones only one side has:
 A name bound to a value (a template parameter, a `let`, a loop variable) hides a `function` of the same name in its
 scope, as the innermost binding of a name wins everywhere else in the language; calling it is refused with the two
 names (PUCK041 in a value, PUCK126 in a shade program).
+To call a function, name it at the call site. A second argument list on a call
+result, as in `f(a)(b)`, is a syntax error.
 
 ## Composing document imports
 
@@ -900,10 +1026,53 @@ leaves this precedence intact. Within a tier, list order still determines the
 order of rows each import adds. A `defaults` suffix applies to a document
 import, including an aliased one. Library imports bring in declarations.
 
-A document composes its basis first, then its defaults imports, then its
-ordinary imports, then its own body. Each tier refines the layer below it
-using the same rules as a document refining its basis. The importing document
-can settle a disagreement within either tier by writing the disputed value.
+A document import composes the fragment's values, not its names. Its `let`
+bindings, templates and functions stay private to it, so an importer cannot
+read them. A value two documents share belongs in a library, a file that emits
+no document, which each of them imports by name (`import "day-system" {
+sunTurn }`).
+
+An un-faceted `export` declares a library surface. For example, a library
+containing `import "day-system"` and `export sunTurn` re-exports `sunTurn`.
+Each import alias must be unique in its source. Member access can continue
+through an aliased or re-exported object, as in `kit.settings.speed`.
+An `import` can name a world declared inside a source that emits several
+worlds.
+
+A failed import reports its own cause while healthy imports still bind.
+The compiler defers missing-name reports that could have come from the
+failed import until that import is fixed.
+
+A document composes its `defaults` imports first (`import "stage" defaults`,
+the documents it refines), then its ordinary imports, then its own body. Each
+layer refines the one below it: a member it writes replaces or refines the
+inherited one, a keyed row refines the row of the same key, and `null` removes
+what it inherits. The imports within one tier are siblings, so two of them
+writing different values at one place is a refusal unless the importing
+document settles it by writing the disputed value. An import is a module: the
+importing document and its other imports bind only what it `exports`. The one
+exception is a `defaults` import of a world (a document that writes a
+`documentId`) by a document that is that world, which it shows by writing the
+same `documentId` or none of its own, as a world's tests and saved deltas do.
+Such an import lends the importing document, and the imports beside it, every
+name it declares. A fragment that writes no `documentId` is always a module.
+
+Module parameters typed `Row`, `Pool` or `Gate` can name declarations
+brought in by document imports. A `Module exporting score`
+parameter checks the module's expanded exports, including an
+`exports { reads [ score ] }` block and declarations expanded by `if`,
+`for` or a nested `use`. A module that requires arguments is checked when
+the parameter is used to instantiate it.
+The `use` consumes the module's exports as part of checking its contract, and
+refuses, at the `export` line, an export that names nothing the module declares
+(under an alias the module's rows read `alias.name`, so a re-export through two
+nested uses is `export outer.inner.score`). To
+expose a binding of a used module from the surrounding document or module,
+declare an export there. Give instances distinct aliases when they declare
+rows with the same name.
+
+In template and module calls, write positional arguments before named
+arguments, as in `place("chair", yaw: 30)`.
 
 ## A section written twice composes
 
@@ -940,13 +1109,16 @@ document (`DocumentDimensions`):
 | Anything else (a member read, a record, an author's `function`, a collection builtin) | Unknown, never refused |
 
 A value whose dimension is proven to differ from its field's is PUCK025 (`radius: 2m * 3m`, `angle: 4m/s`), and one
-that carries a dimension into a field that admits none is PUCK024. Which of a document's fields is a length, a time
-or an angle is that document's own vocabulary (`WorldDocumentEmitterUnits.Classify` says `delaySeconds` is a time);
-what a unit measures and is worth is `UnitConversion`'s, the one table, which a second vocabulary reuses. A unit
-converts to its canonical unit where it is written: metres, seconds, lumens, candela, kelvin, and an angle in degrees
-where its field holds degrees (`yawDegrees: 0.5rad`) and in radians everywhere else. An argument to an author's
-`function` fills no field: it admits any dimension, converts there (an angle to radians), and carries its dimension
-into the body, which is judged where the body fills a field (`walkableOver(..., districtReach, ...)` in the city).
+that carries a dimension into a model member that admits none is PUCK024. Each destination field's unit contract
+(including compound dimensions such as `m/s` and `rad/s`) comes from its schema metadata (`[DocumentUnit]` on
+`WorldModelShape`, carried through lowering by `WorldDocumentVocabulary.ClassifyDestination`), and special value
+lowering (`hash`, `shade`, units) applies only where a value fills a model member with that contract—never inside a
+plain compile-time `let` object. What a unit measures and is worth is `UnitConversion`'s, the one table, which a second
+vocabulary reuses. A unit converts to its canonical unit where it is written: metres, seconds, lumens, candela, kelvin,
+and an angle in degrees where its field holds degrees (`yawDegrees: 0.5rad`) and in radians everywhere else. An
+argument to an author's `function` fills no field: it admits any dimension, converts there (an angle to radians), and
+carries its dimension into the body, which is judged where the body fills a field (`walkableOver(..., districtReach, ...)`
+in the city).
 
 `schedule <row> in 250ms` reads its delay as the value `scheduleState(delaySeconds: 250ms)` takes, so it converts
 against the same field and accepts the same expressions (a number, a template parameter, arithmetic); the two
@@ -1050,8 +1222,8 @@ copy its containing array; a copy is made when a value enters output. `distinct`
 retains the first occurrence. Objects compare independently of property order, and integer comparison, sorting,
 group keys and integer functions preserve values above 2^53.
 
-Constants and templates have lexical definition scopes. Template arguments capture the caller's loop or lambda
-bindings; defaults can refer to earlier parameters. Each constant's unit conversion is checked separately for
+Constants and templates have lexical definition scopes. Function and template arguments capture the caller's loop or
+lambda bindings; defaults can refer to earlier parameters. Each constant's unit conversion is checked separately for
 each destination field. Duplicate declarations, missing or duplicate arguments, unknown templates, cyclic
 bindings, integer overflow and non-finite numeric results produce diagnostics. Convenience compilation methods
 throw when lowering reports errors, so callers cannot accidentally publish partial output.
@@ -1064,9 +1236,12 @@ interpolated string contents survive formatting unchanged, including indentation
 layout, printed by `PuckPrinter`: `PuckPrinter.IndentWidth` (two) spaces per level, every block body on its own lines,
 every array or object keeping the line breaks its author wrote, and a line that would pass `PuckPrinter.LineWidth` (120)
 broken where the reader takes a line break as white space: inside a call's, array's or object's brackets, after an
-operator, including a gate's `and` or `or`. An expression continues across a newline after an operator or inside
-parentheses and brackets. The printer wraps a local's or an effect's long chain in parentheses. `puck format`, the language
-server's formatting request, and the decompiler all print it; no option or editor setting changes it.
+operator, including a gate's `and` or `or`. Call arguments and declaration parameters stay together on one line
+when they fit, including inline objects and arrays. If any item needs a line break or the list exceeds the width,
+each item starts on its own line. An expression continues across a newline after an operator or inside
+parentheses and brackets. The printer wraps a local's or an effect's long chain in parentheses. `puck format` and
+the language server's formatting request use this layout. `puck decompile` writes world source directly so large
+expanded documents can be written without a second parse.
 
 There is no test project of this project's own: `tests/Puck.World.Transpiler.Tests` (parser, formatter, linter,
 emitter, decompiler and LSP against `puck.world.definition.v1`) and `tests/Puck.GamingBricks.Transpiler.Tests` (compile and

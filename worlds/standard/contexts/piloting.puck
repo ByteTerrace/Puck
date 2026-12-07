@@ -36,7 +36,13 @@ function pilotControls(family = "engagement", state = "body", restingPage = "bas
             // The press stays a jump as well, as it is on foot, so an avatar's rule that reads rise without jump (a
             // jetpack's take-off) does not fire for the pilot's own body.
             { channel: "jump", id: "jump", scale: 1, sources: climbSources }
-            { channel: "rise", id: "descend", label: "Sink", scale: -1, sources ["gamepad.buttonEast"] }
+            {
+              channel: "rise"
+              id: "descend"
+              label: "Sink"
+              scale: -1
+              sources ["keyboard.controlLeft", "gamepad.buttonEast"]
+            }
             {
               channel: "run"
               id: "run"

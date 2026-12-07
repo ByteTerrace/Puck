@@ -83,7 +83,7 @@ public sealed partial class SdfMeshPathBake {
 
         _ = SdfMeshBakeGroup.Refresh(
             create: static (selector, dynamic) => new Group(dynamic: dynamic, selector: selector),
-            farDistance: frame.FarDistance,
+            farDistance: frame.PlanDistance,
             groups: plans,
             program: m_program!,
             sampled: sampled,

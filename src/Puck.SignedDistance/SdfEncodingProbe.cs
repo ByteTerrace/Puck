@@ -117,7 +117,7 @@ public static class SdfEncodingProbe {
         }
 
         // Field scopes, closing with each compose.
-        foreach (var compose in Enum.GetValues<SdfBlendOp>().Where(predicate: static compose => !SdfFieldBlends.ScopeOnlyOf(value: compose))) {
+        foreach (var compose in Enum.GetValues<SdfBlendOp>().Where(predicate: static compose => (SdfFieldBlends.OperandOf(value: compose) == SdfBlendOperand.None))) {
             Call(name: $"field-scope {compose}", inputs: [0.26f], emit: (b, m, v) => Shape(b: b.ResetPoint().PushField(compose: compose, smooth: v[0]).ResetPoint(), material: m).PopField());
         }
         Call(name: "field-scope morph", inputs: [2f, 0.2f, 0.8f], emit: static (b, m, v) => Shape(b: b.ResetPoint().PushFieldMorph(from: v[1], laneIndex: ((int)v[0]), to: v[2]).ResetPoint(), material: m).PopField());
@@ -127,12 +127,12 @@ public static class SdfEncodingProbe {
             .ResetPoint().Translate(offset: Vector3.UnitY).Sphere(v[1], m)
             .ResetPoint().Sphere(v[0], m, blend: SdfBlendOp.Subtraction).PopField()
             .ResetPoint().Translate(offset: Vector3.UnitX).Sphere(v[0], m, blend: SdfBlendOp.Subtraction).PopField());
-        foreach (var subtraction in ((ReadOnlySpan<bool>)[false, true])) {
-            Call(name: $"field-scope stairs {(subtraction ? "subtraction" : "union")}", inputs: [0.27f, 4f], emit: (b, m, v) => Shape(b: b.ResetPoint().PushFieldStairs(radius: v[0], steps: ((int)v[1]), subtraction: subtraction).ResetPoint(), material: m).PopField());
+        foreach (var role in Enum.GetValues<SdfBlendRole>()) {
+            Call(name: $"field-scope stairs {role}", inputs: [0.27f, 4f], emit: (b, m, v) => Shape(b: b.ResetPoint().PushFieldStairs(radius: v[0], steps: ((int)v[1]), role: role).ResetPoint(), material: m).PopField());
         }
 
         // Every blend a shape takes, and the shape flags.
-        foreach (var blend in Enum.GetValues<SdfBlendOp>().Where(predicate: static blend => !SdfFieldBlends.ScopeOnlyOf(value: blend))) {
+        foreach (var blend in Enum.GetValues<SdfBlendOp>().Where(predicate: static blend => (SdfFieldBlends.OperandOf(value: blend) == SdfBlendOperand.None))) {
             Call(name: $"blend {blend}", inputs: [0.33f, 0.22f], emit: (b, m, v) => b.ResetPoint().Sphere(blend: blend, material: m, radius: v[0], smooth: v[1]));
         }
 

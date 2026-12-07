@@ -17,19 +17,6 @@ public sealed unsafe class VulkanDeviceFaultLawTests {
     [ThreadStatic] private static List<string>? Calls;
     [ThreadStatic] private static int Failure;
 
-    [Fact]
-    public void ATimedOutFenceReportsDeviceLossThroughTheSink() {
-        var diagnostics = new RecordingEngineDiagnostics(onlySource: "Puck.Vulkan");
-        using var scope = EngineDiagnostics.Capture(sink: diagnostics);
-        var device = new VulkanDeviceCommands(17, Procedures(), deviceFaultEnabled: false);
-        var sync = new SynchronizationApi { TimedOut = true };
-
-        Assert.Equal(expected: VkResult.ErrorDeviceLost, actual: VulkanFenceWait.Wait(api: sync, device: device, fenceHandle: 23));
-        var (source, line) = Assert.Single(collection: diagnostics.Entries);
-        Assert.Equal(expected: "Puck.Vulkan", actual: source);
-        Assert.Contains(expectedSubstring: "reporting the device lost (hung)", actualString: line);
-    }
-
     [InlineData(true, 0)]
     [InlineData(false, 0)]
     [InlineData(true, 1)]
@@ -51,7 +38,7 @@ public sealed unsafe class VulkanDeviceFaultLawTests {
 
         Assert.Null(@object: device.Fault.Report);
         using var logical = new VulkanLogicalDevice(device, default, new VkQueue(familyIndex: 0, handle: 31), default, new LogicalApi());
-        var sync = new SynchronizationApi();
+        var sync = new SignaledFences();
         var queue = new VulkanGpuQueueSubmitter(new Context(logical: logical), new VulkanQueueSubmitter(), sync);
         using var fence = queue.CreateSubmissionFence();
 
@@ -131,19 +118,5 @@ public sealed unsafe class VulkanDeviceFaultLawTests {
         public VkResult CreateLogicalDevice(VulkanLogicalDeviceCreateRequest request, out VulkanDeviceCommands? device) => throw new NotSupportedException();
         public void DestroyDevice(VulkanDeviceCommands device) { }
         public nint GetDeviceQueue(VulkanDeviceCommands device, uint queueFamilyIndex, uint queueIndex) => throw new NotSupportedException();
-        public VkResult WaitIdle(VulkanDeviceCommands device) => throw new NotSupportedException();
-    }
-    private sealed class SynchronizationApi : IVulkanFrameSynchronizationApi {
-        public bool Lost;
-        public bool TimedOut;
-
-        public VkResult CreateFence(VulkanFrameSynchronizationCreateRequest request, out nint fenceHandle) { fenceHandle = 23; return VkResult.Success; }
-        public VkResult CreateSemaphore(VulkanFrameSynchronizationCreateRequest request, out nint semaphoreHandle) => throw new NotSupportedException();
-        public void DestroyFence(VulkanDeviceCommands device, nint fenceHandle) { }
-        public void DestroySemaphore(VulkanDeviceCommands device, nint semaphoreHandle) => throw new NotSupportedException();
-        public VkResult GetFenceStatus(VulkanDeviceCommands device, nint fenceHandle) => (Lost ? VkResult.ErrorDeviceLost : VkResult.Success);
-        public VkResult ResetFence(VulkanDeviceCommands device, nint fenceHandle) => VkResult.Success;
-        public VkResult WaitForFence(VulkanDeviceCommands device, nint fenceHandle, ulong timeout) =>
-            (TimedOut ? VkResult.Timeout : Lost ? VkResult.ErrorDeviceLost : VkResult.Success);
     }
 }

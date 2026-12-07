@@ -440,18 +440,6 @@ public sealed partial record WorldDefinition(
     /// <summary>Gets or initializes the placement policy through the placements section (see <see cref="KitRowsRaw"/>).</summary>
     [JsonIgnore]
     public WorldPlacementPolicyDefaults? AuthoringRaw { get { WorldDocumentReads.Note(input: WorldDocumentInput.PlacementPolicy); return m_placements?.Policy; } init => m_placements = ((m_placements ?? new WorldPlacementsSection()) with { Policy = value }); }
-    /// <summary>Gets the basis document this file layers over, as a file path resolved against this document's own
-    /// directory — the document-composition member (see <c>WorldDocumentBasis</c>). A file naming a basis is a
-    /// delta: it authors only what differs, inheriting every omitted member from the (recursively composed) basis
-    /// chain. Unrelated to the coordinate basis the validator's geometry speaks of.</summary>
-    /// <remarks>Resolved and consumed at the file-load boundary (<see cref="WorldDefinitionFileSource"/>), which
-    /// strips the member from the composed tree — a live document therefore always carries <see langword="null"/>
-    /// here, the validator refuses anything else, and every serialization of a running document (a save fold, the
-    /// replica egress, a replay embed) is self-contained. A wire-arriving document has no directory to resolve
-    /// against, so a non-null basis on that path refuses rather than resolving.</remarks>
-    [DocumentText("a path or document locator")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? Basis { get { WorldDocumentReads.Note(input: WorldDocumentInput.Basis); return field; } init; }
     /// <summary>Gets the directory every relative path this document authors resolves beside
     /// (<see cref="WorldDocumentPaths"/>): the full, forward-slashed directory of the file it was loaded from, the
     /// source directory of a compiled <c>.puck</c> world, or <see langword="null"/> for a document with no directory
@@ -562,14 +550,15 @@ public sealed partial record WorldDefinition(
     /// synchronized through the durable document seam.</summary>
     [JsonIgnore]
     public IReadOnlyList<ActionStateSlot> IdentityState { get { WorldDocumentReads.Note(input: WorldDocumentInput.StateIdentity); return (m_state?.Identity ?? []); } }
-    /// <summary>Gets the ordered fragment documents this file imports — each a <see cref="WorldImport"/> naming a
-    /// file path resolved against this document's own directory and an optional alias its names compose under —
-    /// the fan-in half of composition beside <see cref="Basis"/>'s single-parent chain (see
-    /// <c>WorldDocumentBasis</c>). Composition applies the basis, defaults imports, ordinary imports, and this
-    /// file's own body in that order.</summary>
-    /// <remarks>Resolved and consumed at the file-load boundary exactly like <see cref="Basis"/>: a live document
-    /// always carries <see langword="null"/> here, the validator refuses anything else, and a wire-arriving document
-    /// (no directory to resolve imports against) refuses a non-null value the same way <see cref="Basis"/> does.</remarks>
+    /// <summary>Gets the ordered documents this file composes — each a <see cref="WorldImport"/> naming a file path
+    /// resolved against this document's own directory and an optional alias its names compose under (see
+    /// <c>WorldDocumentBasis</c>). Composition applies the defaults imports, the ordinary imports, and this file's own
+    /// body in that order, each tier refining the one below.</summary>
+    /// <remarks>Resolved and consumed at the file-load boundary (<see cref="WorldDefinitionFileSource"/>), which
+    /// strips the member from the composed tree: a live document always carries <see langword="null"/> here, the
+    /// validator refuses anything else, and every serialization of a running document (a save fold, the replica
+    /// egress, a replay embed) is self-contained. A wire-arriving document has no directory to resolve imports
+    /// against, so a non-null value on that path refuses rather than resolving.</remarks>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<WorldImport>? Imports { get { WorldDocumentReads.Note(input: WorldDocumentInput.Imports); return field; } init; }
     /// <summary>Gets the participant input-hold policy, authored shape — ABSENT resolves to

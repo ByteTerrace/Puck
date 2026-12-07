@@ -5,9 +5,9 @@
 // its far chair (`rival`), and the context button sits a seat down at the glass. The station's id is `station`.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "game-station"
 
+import "stage" defaults
 import "../gallery/set-controls"
 import "../standard/skies"
 import "../gallery/game-stations"

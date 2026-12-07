@@ -64,23 +64,32 @@ let galleryConsole = {
       }
     ],
     map(galleryDisplayRows, group => { line: $"list {group.id}", reply: terminalWrap(group.names) }),
-    flatMap(galleryCatalog, entry => map(["show", "shape"], verb => {
-      line: $"{verb} {entry.name}"
-      action: galleryConsoleActions.show
-      value: entry.index
-      reply [$"Showing {galleryCopy[entry.name].title}."]
-    })),
+    flatMap(
+      galleryCatalog,
+      entry => map(
+        ["show", "shape"],
+        verb => {
+          line: $"{verb} {entry.name}"
+          action: galleryConsoleActions.show
+          value: entry.index
+          reply [$"Showing {galleryCopy[entry.name].title}."]
+        }
+      )
+    ),
     [
       { line: "turntable on", action: galleryConsoleActions.turn, value: 1, reply ["The turntable is turning."] }
       { line: "turntable off", action: galleryConsoleActions.turn, value: 0, reply ["The turntable has stopped."] }
       { line: "speed 0", action: galleryConsoleActions.pace, value: 0, reply ["The turntable has stopped."] }
     ],
-    map(galleryConsoleSpeeds, speed => {
-      line: $"speed {speed}"
-      action: galleryConsoleActions.pace
-      value: speed
-      reply [$"Turntable speed: {turntablePace(speed)}."]
-    })
+    map(
+      galleryConsoleSpeeds,
+      speed => {
+        line: $"speed {speed}"
+        action: galleryConsoleActions.pace
+        value: speed
+        reply [$"Turntable speed: {turntablePace(speed)}."]
+      }
+    )
   )
 }
 
@@ -94,23 +103,29 @@ template shapeStation(displays = galleryDisplays, terminals = []) {
   // put while an exhibit is lifted or swapped) and placed in that placement's own axes, so it frames the exhibit and the
   // whole console from the same vantage whichever way the display faces and wherever it stands, and follows the display
   // when it moves.
-  cameras: map(displays, display => terminalCamera(
-    name: $"gallery-station-{display.id}",
-    anchor: { $type: "placement", placementId: $"display-{display.id}-plinth" },
-    centre: lookStation.aim,
-    halfHeight: lookStation.halfHeight,
-    fill: lookStation.fill,
-    tilt: lookStation.tilt,
-    fieldOfView: lookStation.fov
-  ))
+  cameras: map(
+    displays,
+    display => terminalCamera(
+      name: $"gallery-station-{display.id}",
+      anchor: { $type: "placement", placementId: $"display-{display.id}-plinth" },
+      centre: lookStation.aim,
+      halfHeight: lookStation.halfHeight,
+      fill: lookStation.fill,
+      tilt: lookStation.tilt,
+      fieldOfView: lookStation.fov
+    )
+  )
 
   terminalPlay(
     terminals: concat(
-      map(displays, display => {
-        at: displayWorld(display, displayStand)
-        camera: $"gallery-station-{display.id}"
-        spawn: $"display-{display.id}"
-      }),
+      map(
+        displays,
+        display => {
+          at: displayWorld(display, displayStand)
+          camera: $"gallery-station-{display.id}"
+          spawn: $"display-{display.id}"
+        }
+      ),
       terminals
     ),
     near: 2.6,

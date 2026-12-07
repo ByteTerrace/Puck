@@ -78,12 +78,12 @@ public readonly record struct ShaderPipelineAccessState(GpuImageLayout Layout, G
 public enum ShaderPipelineBarrierKind : byte {
     /// <summary>Nothing is recorded: a read follows reads in the same layout.</summary>
     None = 0,
-    /// <summary>An image layout transition.</summary>
+    /// <summary>An image barrier naming its image: a layout transition, or one that keeps the layout and orders the
+    /// image's accesses alone. An image's accesses never travel in a memory barrier, which names no image and so cannot
+    /// carry the accesses that only a layout permits (a render target, a depth attachment).</summary>
     Image = 1,
-    /// <summary>A memory barrier over an image whose layout does not change.</summary>
-    Memory = 2,
     /// <summary>A buffer barrier.</summary>
-    Buffer = 3,
+    Buffer = 2,
 }
 /// <summary>The one barrier between a storage instance's prior state and its next use, exactly as a recorder takes
 /// it.</summary>
@@ -124,10 +124,10 @@ public readonly record struct ShaderPipelineBarrier(
                 : prior.Stage)
         );
 
-    /// <summary>Returns the barrier a use needs after a prior state: a transition when the image layout changes, a
-    /// memory or buffer barrier when either side writes or the use changes the read state
-    /// (<see cref="ShaderPipelineAccessState.ChangesReadState"/>), and nothing when a read follows reads of the same
-    /// kind in the same layout.</summary>
+    /// <summary>Returns the barrier a use needs after a prior state, decided here for every caller: an image barrier
+    /// when the image layout changes or either side writes or the use changes the read state
+    /// (<see cref="ShaderPipelineAccessState.ChangesReadState"/>), a buffer barrier for a buffer under the same
+    /// hazards, and nothing when a read follows reads of the same kind in the same layout.</summary>
     /// <param name="prior">The state the instance is in.</param>
     /// <param name="use">The state the use needs.</param>
     /// <param name="kind">The resource kind; a buffer has no layout.</param>
@@ -146,16 +146,14 @@ public readonly record struct ShaderPipelineBarrier(
         }
 
         return Record(
-            kind: ((prior.Layout != use.Layout)
+            kind: (((prior.Layout != use.Layout) || hazard)
                 ? ShaderPipelineBarrierKind.Image
-                : (hazard
-                    ? ShaderPipelineBarrierKind.Memory
-                    : ShaderPipelineBarrierKind.None)),
+                : ShaderPipelineBarrierKind.None),
             prior: prior,
             use: use
         );
     }
-    /// <summary>Returns <see cref="Between"/>, recording a memory or buffer barrier where it would record nothing. A
+    /// <summary>Returns <see cref="Between"/>, recording an image or buffer barrier where it would record nothing. A
     /// use that starts from a state the plan did not produce records one, so every later planned barrier, which waits
     /// only on planned stages, still orders the unplanned accesses through it.</summary>
     /// <param name="prior">The unplanned state the instance is in.</param>
@@ -174,7 +172,7 @@ public readonly record struct ShaderPipelineBarrier(
             : (barrier with {
                 Kind = ((kind == ShaderPipelineResourceKind.Buffer)
                     ? ShaderPipelineBarrierKind.Buffer
-                    : ShaderPipelineBarrierKind.Memory),
+                    : ShaderPipelineBarrierKind.Image),
             }));
     }
 }

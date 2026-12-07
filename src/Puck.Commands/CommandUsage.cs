@@ -47,6 +47,39 @@ public sealed record CommandUsage(IReadOnlyList<CommandUsageToken> Tokens) {
     /// a placeholder repeats.</summary>
     public int MaximumWords => Widest(tokens: Tokens);
 
+    /// <summary>Checks the form's literal words, argument positions and optional groups. Named slots are filled by
+    /// the live command, which may need the running document. Help text that could not be parsed as a form is opaque.</summary>
+    /// <param name="words">The arguments after the command name.</param>
+    /// <returns>Whether the arguments can match this form.</returns>
+    public bool Matches(IReadOnlyList<string> words) => Ends(tokens: Tokens, at: 0, words: words, word: 0).Contains(value: words.Count);
+
+    private static IEnumerable<int> Ends(IReadOnlyList<CommandUsageToken> tokens, int at, IReadOnlyList<string> words, int word) {
+        if (at == tokens.Count) {
+            yield return word;
+            yield break;
+        }
+        var token = tokens[at];
+        if (token.Kind == CommandUsageTokenKind.Optional) {
+            foreach (var end in Ends(tokens, at + 1, words, word)) { yield return end; }
+            // Existing help also spells unnamed optional values as [seat], [body] or [path].
+            // Without an explicit choice, this spelling supplies arity alone.
+            if (word < words.Count && token.Group is [{ Kind: CommandUsageTokenKind.Word, Names: [_] }]) {
+                foreach (var end in Ends(tokens, at + 1, words, word + 1)) { yield return end; }
+                yield break;
+            }
+            foreach (var middle in Ends(token.Group, 0, words, word)) {
+                foreach (var end in Ends(tokens, at + 1, words, middle)) { yield return end; }
+            }
+        } else if (token.Names.Any(static name => name.Contains('[') || name.Contains(']'))) {
+            yield return words.Count;
+        } else if (word < words.Count && (token.Kind == CommandUsageTokenKind.Slot || token.Names.Contains(words[word], StringComparer.OrdinalIgnoreCase))) {
+            var last = (token.Repeats ? words.Count : word + 1);
+            for (var next = word + 1; (next <= last); next++) {
+                foreach (var end in Ends(tokens, at + 1, words, next)) { yield return end; }
+            }
+        }
+    }
+
     /// <summary>Returns the form as its description spells it, after the verb.</summary>
     /// <returns>The spelling.</returns>
     public override string ToString() => Spell(tokens: Tokens);

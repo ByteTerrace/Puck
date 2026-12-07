@@ -11,7 +11,9 @@ namespace Puck.State;
 /// have gaps, so <c>Pile0</c> and <c>Pile2</c>..<c>Pile12</c> are one family — or name its member rows outright
 /// through <see cref="Members"/>, which frees the members from both the naming convention and contiguity.
 /// </summary>
-/// <param name="Name">The family's stable name; never a row name of its own.</param>
+/// <param name="Name">The family's stable name; never a row name of its own. It is a state name the document
+/// declares, so a module imported under an alias qualifies it with the member rows it names by convention
+/// (<c>moved$bank</c> and <c>moved$bank0</c> together), and every read of the family follows.</param>
 /// <param name="Size">How many member rows the family holds, 1..<see cref="StateCapacity.MaxRows"/>. When
 /// <see cref="Indices"/> or <see cref="Members"/> is declared, this is that list's length.</param>
 /// <param name="Indices">The family index each member carries, in member order, or <see langword="null"/> when the
@@ -21,7 +23,7 @@ namespace Puck.State;
 /// are named by the <c>&lt;name&gt;&lt;index&gt;</c> convention.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record StateFamily(
-    [property: DocumentText("a family name declares a row range local to the document")] CellName Name,
+    [property: DocumentName(WorldNameKind.State, WorldNameRole.Declares)] CellName Name,
     int Size,
     IReadOnlyList<int>? Indices = null,
     IReadOnlyList<CellName>? Members = null

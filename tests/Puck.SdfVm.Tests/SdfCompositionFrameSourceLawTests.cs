@@ -17,7 +17,7 @@ public sealed class SdfCompositionFrameSourceLawTests {
     public void ABackgroundBuildNeverBlocksTheFrameAndLockedPresentationAnswersWaitingUntilItLands(bool tickLocked) {
         var emitter = new RadiusEmitter();
         using var gate = new BuildGate();
-        var source = new SdfCompositionFrameSource(dresser: emitter, emitters: [emitter]) { BuildsInBackground = true };
+        var source = new SdfCompositionFrameSource(dresser: emitter, emitters: [emitter]);
 
         source.ObserveBuilds(built: gate.Hold);
 
@@ -77,7 +77,7 @@ public sealed class SdfCompositionFrameSourceLawTests {
     public void ALayoutChangeWhileABuildStandsFilmsNothingUntilTheNewLayoutsProgramLands() {
         var emitter = new RadiusEmitter();
         using var gate = new BuildGate();
-        var source = new SdfCompositionFrameSource(dresser: emitter, emitters: [emitter]) { BuildsInBackground = true };
+        var source = new SdfCompositionFrameSource(dresser: emitter, emitters: [emitter]);
 
         source.ObserveBuilds(built: gate.Hold);
         gate.Open();
@@ -111,7 +111,7 @@ public sealed class SdfCompositionFrameSourceLawTests {
     [Fact]
     public void AnAdoptedBuildCarriesItsDeltaAndOwesOnlyTheRowsItsRepackMoved() {
         var emitter = new RadiusEmitter();
-        var source = new SdfCompositionFrameSource(dresser: emitter, emitters: [emitter]) { BuildsInBackground = true };
+        var source = new SdfCompositionFrameSource(dresser: emitter, emitters: [emitter]);
         var first = Settle(source: source);
 
         Assert.Null(@object: first.ProgramDelta);
@@ -131,7 +131,7 @@ public sealed class SdfCompositionFrameSourceLawTests {
     [Fact]
     public void ABackgroundBuildThatThrowsThrowsWhenItIsAdoptedAndTheNextFrameEmitsAgain() {
         var emitter = new RadiusEmitter();
-        var source = new SdfCompositionFrameSource(dresser: emitter, emitters: [emitter]) { BuildsInBackground = true };
+        var source = new SdfCompositionFrameSource(dresser: emitter, emitters: [emitter]);
 
         _ = Settle(source: source);
         emitter.Unbalanced = true;

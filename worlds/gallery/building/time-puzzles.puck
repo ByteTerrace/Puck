@@ -55,13 +55,16 @@ template galleryTimePuzzles(frame, players) {
   let timeButtonWorld = galleryAt(frame, timeButtonAt)
   let timeTargets = concat(
     [timeTarget(name: "time-button", at: timeButtonWorld)],
-    map(timeUnlockStations, s => timeTarget(
-      name: s.id,
-      at: galleryAt(frame, toyboxAt(s)),
-      duration: timeStationField,
-      cooldown: timeStationField,
-      reach: frameLength(frame, 3.5)
-    ))
+    map(
+      timeUnlockStations,
+      s => timeTarget(
+        name: s.id,
+        at: galleryAt(frame, toyboxAt(s)),
+        duration: timeStationField,
+        cooldown: timeStationField,
+        reach: frameLength(frame, 3.5)
+      )
+    )
   )
 
   timeFields(players: players, targets: timeTargets)
@@ -70,26 +73,10 @@ template galleryTimePuzzles(frame, players) {
   state {
     world {
       slot timeButtonHeld = 0
-      row {
-        name: "timeButtonDue"
-        kind: "Fixed"
-        value: "0"
-      }
-      row {
-        name: "timeButtonCap"
-        kind: "Fixed"
-        value: "0"
-      }
-      row {
-        name: "timeButtonPressed"
-        kind: "Fixed"
-        value: "0"
-      }
-      row {
-        name: "timeButtonFrom"
-        kind: "Fixed"
-        value: "0"
-      }
+      slot timeButtonDue: Fixed = 0
+      slot timeButtonCap: Fixed = 0
+      slot timeButtonPressed: Fixed = 0
+      slot timeButtonFrom: Fixed = 0
       slot timeNetOpen = 0
       table timeTileHeld capacity(timeTileCount) {
         for t in timeTiles {
@@ -101,11 +88,10 @@ template galleryTimePuzzles(frame, players) {
           [s.id] = 0
         }
       }
-      row {
-        name: "timeUnlockDue"
-        kind: "Fixed"
-        capacity: length(timeUnlockStations)
-        cells: map(timeUnlockStations, s => { key: s.id, value: 0 })
+      table timeUnlockDue: Fixed capacity(length(timeUnlockStations)) {
+        for s in timeUnlockStations {
+          [s.id] = 0
+        }
       }
     }
   }
@@ -161,14 +147,19 @@ template galleryTimePuzzles(frame, players) {
       solid
     }
     // The button's reach: the box over the tile a body's root stands in, under the building's root.
-    reach(id: "time-button-reach", capacity: 4, parent: "gallery", box: {
-      x0: timeButtonWell.x0
-      x1: timeButtonWell.x1
-      y0: (timeButtonAt[1] - 0.2)
-      y1: (timeButtonAt[1] + 0.6)
-      z0: timeButtonWell.z0
-      z1: timeButtonWell.z1
-    })
+    reach(
+      id: "time-button-reach",
+      capacity: 4,
+      parent: "gallery",
+      box: {
+        x0: timeButtonWell.x0
+        x1: timeButtonWell.x1
+        y0: (timeButtonAt[1] - 0.2)
+        y1: (timeButtonAt[1] + 0.6)
+        z0: timeButtonWell.z0
+        z1: timeButtonWell.z1
+      }
+    )
     for t in timeTiles {
       let at = t.at
       placement $"{t.id}" {
@@ -182,14 +173,19 @@ template galleryTimePuzzles(frame, players) {
           }
         ]
       }
-      reach(id: $"{t.id}-reach", capacity: 2, parent: "gallery", box: {
-        x0: (at[0] - timeTileRadius)
-        x1: (at[0] + timeTileRadius)
-        y0: (at[1] - 0.2)
-        y1: (at[1] + 0.6)
-        z0: (at[2] - timeTileRadius)
-        z1: (at[2] + timeTileRadius)
-      })
+      reach(
+        id: $"{t.id}-reach",
+        capacity: 2,
+        parent: "gallery",
+        box: {
+          x0: (at[0] - timeTileRadius)
+          x1: (at[0] + timeTileRadius)
+          y0: (at[1] - 0.2)
+          y1: (at[1] + 0.6)
+          z0: (at[2] - timeTileRadius)
+          z1: (at[2] + timeTileRadius)
+        }
+      )
     }
   }
 

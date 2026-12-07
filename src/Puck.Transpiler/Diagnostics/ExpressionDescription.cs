@@ -39,6 +39,8 @@ public static class ExpressionDescription {
             BinaryExpressionNode binary when Comparisons.Contains(item: binary.Operator) => $"a comparison ('{binary.Operator}')",
             BinaryExpressionNode binary when (binary.Operator is "and" or "or") => $"a logical '{binary.Operator}'",
             BinaryExpressionNode binary => $"a calculation ('{binary.Operator}')",
+            ChainExpressionNode chain when (chain.Operators[^1] is "and" or "or") => $"a logical '{chain.Operators[^1]}'",
+            ChainExpressionNode chain => $"a calculation ('{chain.Operators[^1]}')",
             ObjectExpressionNode => "a block",
             ArrayExpressionNode => "a list",
             InterpolatedStringNode => "an interpolated string",

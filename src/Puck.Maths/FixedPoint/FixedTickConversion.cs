@@ -113,6 +113,17 @@ public static class FixedTickConversion {
 
         return period;
     }
+    /// <summary>Returns the share of a remaining gap that an exponential approach with a half-life of
+    /// <paramref name="halfLifeTicks"/> closes over one step <paramref name="stepTicks"/> wide,
+    /// <c>1 − 2^(−stepTicks / halfLifeTicks)</c>, through <see cref="FixedQ4816.Exp2"/>. Closing this share of what
+    /// remains each step halves the gap every half-life whatever the step width, so an approach authored in seconds
+    /// reads the same at any simulation rate.</summary>
+    /// <param name="stepTicks">The step width in engine ticks.</param>
+    /// <param name="halfLifeTicks">The half-life in engine ticks; zero closes the whole gap.</param>
+    /// <returns>The share in <c>[0, 1]</c>.</returns>
+    public static FixedQ4816 HalfLifeShare(ulong stepTicks, ulong halfLifeTicks) => ((halfLifeTicks == 0UL)
+        ? FixedQ4816.One
+        : (FixedQ4816.One - FixedQ4816.Exp2(value: -(FixedQ4816.FromInteger(value: checked((long)stepTicks)) / FixedQ4816.FromInteger(value: checked((long)halfLifeTicks))))));
     /// <summary>Returns a per-second quantity's share of one step <paramref name="stepTicks"/> engine ticks wide,
     /// <c>perSecond · stepTicks / <see cref="TicksPerSecond"/></c>, rounded once to nearest with ties to even. The step
     /// may be any whole number of engine ticks, a divisor of a second or not. For a quantity integrated step after step,

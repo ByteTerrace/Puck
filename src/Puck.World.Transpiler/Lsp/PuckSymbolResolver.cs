@@ -32,9 +32,10 @@ internal static class PuckSymbolResolver {
     internal sealed record DefinitionTarget(string Uri, SourceSpan Span, string? SourceText);
 
     /// <summary>A state row or enum discovered directly from the parsed AST.</summary>
-    /// <param name="Kind">The row's declared or inferred kind, or <c>"enum"</c> for an enum.</param>
+    /// <param name="Kind">The kind the declaration writes, <c>"enum"</c> for an enum, or <see langword="null"/> for a
+    /// row whose kind the compiler infers.</param>
     /// <param name="Keys">The row's authored cell keys or enum members.</param>
-    internal sealed record AstStateRow(string Kind, IReadOnlyList<string> Keys);
+    internal sealed record AstStateRow(string? Kind, IReadOnlyList<string> Keys);
 
     /// <summary>Collects every <c>let</c> and <c>template</c> declaration <paramref name="document"/>'s library
     /// <c>import</c>s hand it, under the names its compile gives them
@@ -55,33 +56,14 @@ internal static class PuckSymbolResolver {
         }))];
     }
 
-    /// <summary>Resolves an <c>import</c> or <c>basis</c> name beside <paramref name="directory"/> to a source file
+    /// <summary>Resolves an <c>import</c> name beside <paramref name="directory"/> to a source file
     /// path when one exists on disk.</summary>
-    public static string? ResolveImportOrBasisFile(string directory, string name, IDocumentVocabulary vocabulary) {
+    public static string? ResolveImportFile(string directory, string name, IDocumentVocabulary vocabulary) {
         if (string.IsNullOrWhiteSpace(value: directory) || string.IsNullOrWhiteSpace(value: name)) {
             return null;
         }
-        if (
-            vocabulary.TryResolveImport(
-                directory: directory,
-                library: out var library,
-                name: name,
-                reason: out _
-            ) &&
-            (library is not null)
-        ) {
-            return Path.GetFullPath(path: library);
-        }
-
-        foreach (var suffix in new[] { ".puck", ".world.puck", ".world.json" }) {
-            var candidate = Path.GetFullPath(path: Path.Combine(path1: directory, path2: (name + suffix)));
-
-            if (File.Exists(path: candidate)) {
-                return candidate;
-            }
-        }
-
-        return null;
+        _ = vocabulary.TryResolveImport(directory, name, out var path, out _, out _);
+        return path;
     }
 
     /// <summary>Extracts the bare word and optional dotted qualified name at a 0-based LSP line/character.</summary>
@@ -189,20 +171,7 @@ internal static class PuckSymbolResolver {
         var offset = LspJson.Offset(character: character, line: line, source: source);
         var sourceDir = (string.IsNullOrWhiteSpace(value: sourcePath) ? null : Path.GetDirectoryName(path: Path.GetFullPath(path: sourcePath)));
 
-        // 1. Cursor inside a `basis: "..."` header or `import "..."` statement path.
-        if (
-            (document.Basis is { Length: > 0 } basisName) &&
-            (sourceDir is not null) &&
-            ContainsSpan(span: document.BasisSpan, offset: offset) &&
-            (ResolveImportOrBasisFile(directory: sourceDir, name: basisName, vocabulary: vocabulary) is { } basisFile)
-        ) {
-            return new DefinitionTarget(
-                SourceText: readSource(arg: basisFile),
-                Span: new SourceSpan(Column: 1, Length: 1, Line: 1, Offset: 0),
-                Uri: pathToUri(arg: basisFile)
-            );
-        }
-
+        // 1. Cursor inside an `import "..."` statement path.
         var path = SyntaxWalk.PathAt(offset: offset, root: document);
 
         for (var index = (path.Count - 1); (index >= 0); --index) {
@@ -210,7 +179,7 @@ internal static class PuckSymbolResolver {
                 (path[index] is ImportNode importNode) &&
                 (sourceDir is not null) &&
                 !importNode.NamesFile &&
-                (ResolveImportOrBasisFile(directory: sourceDir, name: importNode.Path, vocabulary: vocabulary) is { } importedFile)
+                (ResolveImportFile(directory: sourceDir, name: importNode.Path, vocabulary: vocabulary) is { } importedFile)
             ) {
                 return new DefinitionTarget(
                     SourceText: readSource(arg: importedFile),
@@ -265,7 +234,7 @@ internal static class PuckSymbolResolver {
                         if (
                             (sourceDir is not null) &&
                             !importNode.NamesFile &&
-                            (ResolveImportOrBasisFile(directory: sourceDir, name: importNode.Path, vocabulary: vocabulary) is { } aliasTarget)
+                            (ResolveImportFile(directory: sourceDir, name: importNode.Path, vocabulary: vocabulary) is { } aliasTarget)
                         ) {
                             return new DefinitionTarget(
                                 SourceText: readSource(arg: aliasTarget),
@@ -341,12 +310,12 @@ internal static class PuckSymbolResolver {
                 case StateTableDeclarationNode table when (table.Name == rowName):
                     return new AstStateRow(
                         Keys: [.. table.Cells.OfType<StateCellEntryNode>().Where(predicate: static cell => (cell.KeyExpression is null)).Select(selector: static cell => cell.Key)],
-                        Kind: (string.IsNullOrEmpty(value: table.Kind) ? InferKind(value: table.Cells.OfType<StateCellEntryNode>().FirstOrDefault()?.Value) : table.Kind)
+                        Kind: Written(kind: table.Kind)
                     );
                 case StateSlotDeclarationNode slot when (slot.Name == rowName):
                     return new AstStateRow(
                         Keys: [],
-                        Kind: (string.IsNullOrEmpty(value: slot.Kind) ? InferKind(value: slot.Value) : slot.Kind)
+                        Kind: Written(kind: slot.Kind)
                     );
                 case StatePileDeclarationNode pile when (pile.Name == rowName):
                     return new AstStateRow(
@@ -356,7 +325,7 @@ internal static class PuckSymbolResolver {
                 case StateGridDeclarationNode grid when (grid.Name == rowName):
                     return new AstStateRow(
                         Keys: [.. grid.Cells.OfType<StateCellEntryNode>().Where(predicate: static cell => (cell.KeyExpression is null)).Select(selector: static cell => cell.Key)],
-                        Kind: (string.IsNullOrEmpty(value: grid.Kind) ? InferKind(value: grid.Cells.OfType<StateCellEntryNode>().FirstOrDefault()?.Value) : grid.Kind)
+                        Kind: Written(kind: grid.Kind)
                     );
                 case BlockNode { Identifier: "row" } rowBlock: {
                         if (TryExtractRowObject(properties: rowBlock.Statements.OfType<PropertyNode>(), rowName: rowName) is { } extracted) {
@@ -401,7 +370,7 @@ internal static class PuckSymbolResolver {
             }
         }
 
-        return ((name == rowName) ? new AstStateRow(Keys: keys, Kind: (kind ?? "?")) : null);
+        return ((name == rowName) ? new AstStateRow(Keys: keys, Kind: kind) : null);
     }
 
     private static void ExtractCellKeys(ArrayExpressionNode cells, List<string> keys) {
@@ -416,13 +385,9 @@ internal static class PuckSymbolResolver {
         }
     }
 
-    private static string InferKind(ExpressionNode? value) => (value switch {
-        LiteralExpressionNode { Value: bool } => "Bool",
-        LiteralExpressionNode { Value: string } => "Text",
-        LiteralExpressionNode { Value: double or decimal } => "Fixed",
-        LiteralExpressionNode { Value: long or int } => "Int",
-        _ => "?",
-    });
+    // The kind a declaration writes. One it leaves out is the compiler's inference (WorldDocumentEmitter's row kinds),
+    // which the hover reads from a compile rather than guessing again here.
+    private static string? Written(string kind) => (string.IsNullOrEmpty(value: kind) ? null : kind);
 
     private static SyntaxNode? FindNamedDeclarationInStatements(IReadOnlyList<StatementNode> statements, string name) {
         foreach (var statement in statements) {

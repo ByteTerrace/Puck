@@ -55,13 +55,20 @@ public sealed class HostMemoryRefusedException(string owner, long bytes)
         return first;
     }
 }
+/// <summary>An allocator's address-space readings as its own statistics count them, in bytes, its metadata and slack
+/// included (<see cref="IAllocatorStatistics.ReadStatistics"/>).</summary>
+/// <param name="Committed">The bytes it holds committed now.</param>
+/// <param name="CommittedPeak">The most it has held committed at once over the process's life.</param>
+/// <param name="Reserved">The address space it holds reserved now.</param>
+public readonly record struct AllocatorStatistics(long Committed, long CommittedPeak, long Reserved);
 /// <summary>Optional physical allocator readings; these include allocator slack and are not payload counts.</summary>
 public interface IAllocatorStatistics {
     /// <summary>Reads the allocator's committed and reserved address-space bytes as its own statistics count them.</summary>
-    /// <returns>The committed and reserved byte readings, including allocator metadata and slack. An allocator that keeps
-    /// statistics per thread (mimalloc) can trail what its arenas hold; a walk of the address space reads them by their
-    /// pages through <see cref="Owns"/>.</returns>
-    (long Committed, long Reserved) ReadStatistics();
+    /// <returns>The readings, including allocator metadata and slack. What an allocator counts as committed is its own
+    /// word: mimalloc on Linux commits each arena whole as it reserves it and gives freed memory back with
+    /// <c>MADV_DONTNEED</c>, counting it committed still. The figure is a commit count, never the memory the allocator
+    /// holds resident, which a walk of the address space reads by its pages through <see cref="Owns"/>.</returns>
+    AllocatorStatistics ReadStatistics();
     /// <summary>Returns whether an address lies in memory the allocator manages (its arenas), so a walk of the process's
     /// address space can name the allocator's regions by their own pages rather than by its statistics.</summary>
     /// <param name="address">The address.</param>
@@ -70,10 +77,13 @@ public interface IAllocatorStatistics {
     /// <summary>Asks the allocator to release idle storage. Live allocations are unaffected.</summary>
     void Collect();
     /// <summary>Returns the free pages the calling thread's own heap holds to the allocator's shared storage, from which
-    /// the allocator gives them back to the system on its own schedule. Unforced and bounded by the thread's own pages: what
-    /// a worker calls as it goes idle. An allocator with no heap per thread does nothing. Live allocations are
-    /// unaffected.</summary>
-    void ReturnThreadPages();
+    /// the allocator gives them back to the system: what a worker calls as it goes idle. An allocator with no heap per
+    /// thread does nothing. Live allocations are unaffected.</summary>
+    /// <param name="settled">Whether the thread has sat idle long enough that nothing it frees is about to be taken
+    /// again: the allocator then also gives up the pages it keeps for the thread's next allocation and hands what is
+    /// free to the system at once rather than after its delay. Unsettled, the return is bounded by the thread's own
+    /// emptied pages.</param>
+    void ReturnThreadPages(bool settled);
 }
 /// <summary>
 /// One owner's growable run of reference-free elements: a build's workspace list or table, or a product's storage. The

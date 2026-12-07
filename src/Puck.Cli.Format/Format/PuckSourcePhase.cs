@@ -70,6 +70,7 @@ internal static class PuckSourcePhase {
             drifted: drifted,
             fileCount: files.Count,
             label: "puck",
+            skippedCount: refused,
             problems: []
         );
 

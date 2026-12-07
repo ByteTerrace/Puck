@@ -32,10 +32,12 @@ namespace Puck.World;
 /// <param name="measurement">Optional world measurement state used to stamp probe readouts.</param>
 public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings settings, WorldServer server, IServerLink link, WorldRenderProbe renderProbe, IMeasurementState? measurement = null) : ICommandModule, IWorldQualityPresets {
     private static readonly CommandForms WorldSkyLayerForms = CommandForms.Of(verb: "world.sky-layer", "[solo <index>|solo off|mute <index> on|off]");
-    private static readonly CommandForms WorldShadowsForms = CommandForms.Of(verb: "world.shadows", "[off|low|medium|high]");
+    private static readonly CommandForms WorldShadowsForms = CommandForms.Of(verb: "world.shadows",
+        $"[{string.Join(separator: '|', values: Enum.GetValues<ShadowTier>().Select(selector: ShadowTierName))}]");
     private static readonly CommandForms WorldAoForms = CommandForms.Of(verb: "world.ao", "[on|off]");
     private static readonly CommandForms WorldRaysForms = CommandForms.Of(verb: "world.rays", "[on|off]");
     private static readonly CommandForms WorldReflectionsForms = CommandForms.Of(verb: "world.reflections", "[off|half|full] [<steps>]");
+    private static readonly CommandForms WorldViewsRateForms = CommandForms.Of(verb: "world.views-rate", "[1|2]");
     private static readonly CommandForms WorldCadenceForms = CommandForms.Of(verb: "world.cadence", "[on|off|status]");
     private static readonly CommandForms WorldCullForms = CommandForms.Of(verb: "world.cull", "[occlusion|camera|frustum|off|status]");
     private static readonly CommandForms WorldDetailForms = CommandForms.Of(verb: "world.detail", "[auto|<level>|status]");
@@ -61,7 +63,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             ? "on"
             : "off")} dynamic-resolution={(settings.DynamicResolution
             ? "on"
-            : "off")} render-scale={RenderScaleName(scale: settings.RenderScale)} upscale={UpscaleSharpnessName(sharpness: settings.UpscaleSharpness)} sky={SkyQualityName(tier: settings.SkyQuality)} sky-field-scale={settings.SkyFieldScale.ToString(format: "0.###", provider: CultureInfo.InvariantCulture)} indirect={settings.IndirectTier.ToString().ToLowerInvariant()} distant-shadows={DistantShadowsName(map: settings.DistantShadows)} far-shadows={FarShadowsName(rate: settings.FarShadows)} shadow-texels={WorldRenderSettings.ResolveShadowTexels(row: settings.ShadowTexels)} indirect-budget={IndirectBudgetName(budget: settings.IndirectBudget)} views-rate={(settings.ViewsRate ?? SdfViewsRate.Full).MaxRate} tile-size={(settings.ViewsRate ?? SdfViewsRate.Full).TileSize} reflections={ReflectionsName(reflections: settings.Reflections)}]";
+            : "off")} render-scale={RenderScaleName(scale: settings.RenderScale)} upscale={UpscaleSharpnessName(sharpness: settings.UpscaleSharpness)} sky={SkyQualityName(tier: settings.SkyQuality)} sky-field-scale={settings.SkyFieldScale.ToString(format: "0.###", provider: CultureInfo.InvariantCulture)} indirect={settings.IndirectTier.ToString().ToLowerInvariant()} distant-shadows={DistantShadowsName(map: settings.DistantShadows)} far-shadows={FarShadowsName(rate: settings.FarShadows)} shadow-texels={WorldRenderSettings.ResolveShadowTexels(row: settings.ShadowTexels)} indirect-budget={IndirectBudgetName(budget: settings.IndirectBudget)} views-rate={(settings.ViewsRate ?? SdfViewsRate.Full).MaxRate} reflections={ReflectionsName(reflections: settings.Reflections)}]";
     }
     // The screen-space reflections' spelling in an echo: off, or the cell's name and the step budget.
     private static string ReflectionsName(SdfScreenReflections? reflections) => ((reflections is { } value)
@@ -247,23 +249,20 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             principal: principal
         );
     }
-    // Overload wired to the completion model: SubmitSessionLever is fire-and-forget (it carries no completion of its
-    // own — the accept/reject outcome is already reported loud on stderr and through WorldServer.EchoTap), but the
-    // console echo must still read the settings/pacing service ONLY after the lever has actually applied (or been
-    // refused). Over loopback DeliverSessionLever runs synchronously inside SubmitSessionLever, so formatEcho is
-    // invoked immediately after the submit call returns — never before it, and never from a stale prior read.
-    internal static CommandResult SubmitLever(IServerLink link, Principal principal, string name, double a, Func<CommandResult> formatEcho, double b = 0.0, WorldSection section = WorldSection.Render) {
-        SubmitLever(
-            a: a,
-            b: b,
-            link: link,
-            name: name,
+    // Submits one live presentation-knob write through the server's grant check and settles from its verdict:
+    // accepted runs formatEcho after DeliverSessionLever has applied, denied returns an error naming why.
+    internal static CommandResult SubmitLever(IServerLink link, Principal principal, string name, double a, Func<CommandResult> formatEcho, double b = 0.0, WorldSection section = WorldSection.Render) =>
+        link.SubmitSynchronous(
+            onAccepted: formatEcho,
+            payload: new WorldSubmissionPayload.Lever(Value: new WorldSessionLever(
+                A: a,
+                B: b,
+                Name: name,
+                Section: section
+            )),
             principal: principal,
-            section: section
+            verb: $"world.{name}"
         );
-
-        return formatEcho();
-    }
 
     private static bool TryParseUpscaleSharpness(ReadOnlySpan<char> text, out float sharpness) {
         if (
@@ -386,7 +385,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             a: ((double)preset.Sky)
         );
         var rate = preset.ViewsRate ?? SdfViewsRate.Full;
-        SubmitLever(link, principal, WorldSessionLevers.ViewsRate, rate.MaxRate, b: rate.TileSize);
+        SubmitLever(link, principal, WorldSessionLevers.ViewsRate, rate.MaxRate);
         SubmitLever(link, principal, WorldSessionLevers.SkyFieldScale, preset.SkyFieldScale);
         SubmitLever(link, principal, WorldSessionLevers.BloomQuality, ((double)preset.Bloom));
         SubmitLever(link, principal, WorldSessionLevers.RayQueries, (preset.RayQueries ? 1.0 : 0.0));
@@ -440,13 +439,11 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                     return new CommandResult(Output: ShadowEcho(settings: settings));
                 }
 
-                var tier = ((args.Count != 1) ? ((ShadowTier?)null) : args[0] switch {
-                    "off" => ShadowTier.Off,
-                    "low" => ShadowTier.Low,
-                    "medium" => ShadowTier.Medium,
-                    "high" => ShadowTier.High,
-                    _ => ((ShadowTier?)null),
-                });
+                ShadowTier? tier = null;
+                if ((args.Count == 1) && Enum.TryParse(value: args[0], ignoreCase: true, result: out ShadowTier parsed) &&
+                    args.Is(index: 0, value: ShadowTierName(tier: parsed))) {
+                    tier = parsed;
+                }
 
                 if (tier is not { } selected) {
                     return WorldShadowsForms.Refuse(args: in args, got: args[0].ToString());
@@ -548,6 +545,21 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
+            name: "world.views-rate",
+            forms: WorldViewsRateForms,
+            description: $"Sets the coarsest shading rate of the binned temporal views, live: {WorldViewsRateForms.Spelling} — no argument echoes it. At 2 the views filter rates each 8 by 8 tile whose picture holds still, and the views pass shades such a tile one sample a 2 by 2 cell; at 1 every pixel shades. A change rebuilds each view's graph once and restarts its colour history. The quality preset (world.quality, render.devices) sets it too. world.counters gpu pass sdf.world$views-bins reads the tiles of each bin, the quarter bins' rows those shaded at the coarser rate.",
+            handler: (context, args) => {
+                CommandResult Echo() => new(Output: $"[world.views-rate: {(settings.ViewsRate ?? SdfViewsRate.Full).MaxRate}]");
+                if (args.Count == 0) { return Echo(); }
+                if ((args.Count != 1) || !int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var rate) || (new SdfViewsRate(MaxRate: rate).Refusal(path: WorldSessionLevers.ViewsRate) is not null)) {
+                    return WorldViewsRateForms.Refuse(args: in args, got: args[0].ToString());
+                }
+                return SubmitLever(link: link, principal: context.Principal, name: WorldSessionLevers.ViewsRate, a: rate, formatEcho: Echo);
+            }
+        );
+        yield return CommandDefinition.WithWireArgs(
+            audience: CommandAudience.Anyone,
+            bindability: CommandBindability.Bindable,
             name: "world.styled",
             description: $"Material styling, live: {WorldStyledForms.Spelling}. No argument echoes the mode. Off suppresses authored styles, including each world's render.styled default. On restores the authored styles. Presentation only, under the render grant.",
             forms: WorldStyledForms,
@@ -576,8 +588,12 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                     if ((name != "document") && (program is null)) { return CommandResult.Error(output: $"[world.shade: no admitted program named '{name}' in this scene]"); }
                     var payload = ((program is null) ? null : System.Text.Json.JsonSerializer.Serialize(program.Definition, WorldJsonContext.Default.SdfShadeDefinition));
 
-                    link.SubmitSessionLever(lever: new WorldSessionLever(WorldSection.Render, WorldSessionLevers.ShadeDefault, 0, View: payload), principal: context.Principal);
-                    return new(Output: $"[world.shade default: {name}]");
+                    return link.SubmitSynchronous(
+                        onAccepted: () => new CommandResult(Output: $"[world.shade default: {name}]"),
+                        payload: new WorldSubmissionPayload.Lever(Value: new WorldSessionLever(WorldSection.Render, WorldSessionLevers.ShadeDefault, 0, View: payload)),
+                        principal: context.Principal,
+                        verb: "world.shade"
+                    );
                 }
                 if ((args.Count != 1) || (!args.Is(index: 0, value: "programs") && !args.Is(index: 0, value: "layers"))) { return WorldShadeForms.Refuse(); }
                 return SubmitLever(link: link, principal: context.Principal, name: WorldSessionLevers.ShadePrograms,
@@ -792,7 +808,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.residency",
-            description: $"Reads every residency held by the presentation's world package, including routed and session views: {WorldResidencyForms.Spelling} (metres, default 8). Each report names its diagnostic residency-id, independent of its display name. Echoes the latest bake's groups and when they landed (finished) and became resident (their words in the mesh region), counted from the bake's start, both for every group and for the groups whose planned box lies within the radius of the primary seat's camera (the occupied area), with when half and nine tenths of those landed and which landed last; its store loads and their span; the time its plan and restart took; the resident meshes' region bytes by level of detail; the store's reads, bytes and read and decode thread-seconds; the mesh region's held, used, written and owed bytes and the frames and seconds it owed words; the fixed cost: the tables' device-local and host-visible bytes and region host copies less the mesh region, beside the mesh region's own; the latest program's instances, words, builds and its emission and build milliseconds; which buffer each shared lighting publication (the screens' emission, the sky environment) binds into the views, published or neutral, with its generation, label and whether the frame's latch allows it (lighting-bind); and the irradiance volume's probe cache bytes. 'pending' marks a time not reached yet. 'groups' lists instead each residency's bake groups in plan order, one line each: the group's id, its kind (world, dynamic slot, static or union with its instances), its first instance's placement or body and creation as authored, its shape= key (every tier and pose of the group shares it) and geometry= key (the stored mesh's, which the bake-begun log line and mesh audit print alike), its tier and rungs, materials, instruction count, the frame inputs it reads and the facts that split it (glass, shadowless, displaced, clamped, fitted). With a filter it lists only the groups the filter matches (the id in decimal, a prefix of either key in hexadecimal, or text in the placement or creation name), each followed by its instructions in program order, so two groups' listings diff to what splits them. With --file <path>, last, the listing is written to that file on the World's machine instead of echoed, so two builds' listings diff without the console; only a local principal (the console or a local seat) may write one. Presentation only; reads change nothing.",
+            description: $"Reads every residency held by the presentation's world package, including routed and session views: {WorldResidencyForms.Spelling} (metres, default 8). Each report names its diagnostic residency-id, independent of its display name. Echoes the latest bake's groups and when they landed (finished) and became resident (their words in the mesh region), counted from the bake's start, both for every group and for the groups whose planned box lies within the radius of the primary seat's camera (the occupied area; a body's dormant forms, which no view draws, are left out), with when half and nine tenths of those landed and which landed last; its store loads and their span; the time its plan and restart took; the resident meshes' region bytes by level of detail; the store's reads, bytes and read and decode thread-seconds; the mesh region's held, used, written and owed bytes and the frames and seconds it owed words; the fixed cost: the tables' device-local and host-visible bytes and region host copies less the mesh region, beside the mesh region's own; the latest program's instances, words, builds and its emission and build milliseconds; which buffer each shared lighting publication (the screens' emission, the sky environment) binds into the views, published or neutral, with its generation, label and whether the frame's latch allows it (lighting-bind); and the irradiance volume's probe cache bytes. 'pending' marks a time not reached yet. 'groups' lists instead each residency's bake groups in plan order, one line each: the group's id, its kind (world, dynamic slot, static or union with its instances), its first instance's placement or body and creation as authored, its shape= key (every tier and pose of the group shares it) and geometry= key (the stored mesh's, which the bake-begun log line and mesh audit print alike), its tier and rungs, materials, instruction count, the frame inputs it reads and the facts that split it (glass, shadowless, displaced, clamped, fitted). With a filter it lists only the groups the filter matches (the id in decimal, a prefix of either key in hexadecimal, or text in the placement or creation name), each followed by its instructions in program order, so two groups' listings diff to what splits them. With --file <path>, last, the listing is written to that file on the World's machine instead of echoed, so two builds' listings diff without the console; only a local principal (the console or a local seat) may write one. Presentation only; reads change nothing.",
             forms: WorldResidencyForms,
             handler: (context, args) => {
                 var radius = 8f;
@@ -937,9 +953,13 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                 var section = (((command.View == "*") && (command.Operation != WorldRenderScaleOperation.Floor))
                     ? WorldSection.Render : WorldSection.Views);
 
-                link.SubmitSessionLever(lever: new WorldSessionLever(section, WorldSessionLevers.RenderScale,
-                    command.Scale, ((double)command.Operation), View: ((command.View == "*") ? null : command.View)), principal: context.Principal);
-                return new CommandResult(Output: RenderScaleEcho(view: command.View));
+                return link.SubmitSynchronous(
+                    onAccepted: () => new CommandResult(Output: RenderScaleEcho(view: command.View)),
+                    payload: new WorldSubmissionPayload.Lever(Value: new WorldSessionLever(section, WorldSessionLevers.RenderScale,
+                        command.Scale, ((double)command.Operation), View: ((command.View == "*") ? null : command.View))),
+                    principal: context.Principal,
+                    verb: "world.render-scale"
+                );
             }
         );
         yield return CommandDefinition.WithWireArgs(

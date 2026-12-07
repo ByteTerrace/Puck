@@ -20,6 +20,9 @@ public sealed partial class WorldRigidAssets {
     private readonly List<int> m_offsets = [];
     private readonly List<int> m_materials = [];
     private readonly List<float> m_reaches = [];
+    // The largest scale any live body of each asset draws at, zero for an asset no body draws (PackTemplates writes it
+    // into the asset's template rows).
+    private readonly List<float> m_drawnScales = [];
     // Templates borrow the builder only during emission; retained instructions and profiles are immutable.
     private readonly Puck.Abstractions.CodeDerivedTable<WorldPrototype, TemplateScratch> m_templates = new();
 
@@ -87,6 +90,10 @@ public sealed partial class WorldRigidAssets {
     public IReadOnlyList<SdfMeshTemplateRange> TemplateRanges => m_templateRanges;
     /// <summary>Gets the rigid copies at their current poses.</summary>
     public IReadOnlyList<SdfMeshInstance> Copies => m_copies;
+    /// <summary>Gets whether every copy this catalog places is incidental to the world it is drawn in
+    /// (<see cref="SdfMeshInstance.Incidental"/>): a catalog of a neighbour's rows projected across a seam. Default
+    /// <see langword="false"/>, a catalog of the world's own rows, whose scatter copies alone are incidental.</summary>
+    public bool Incidental { get; init; }
     /// <summary>Gets the number of template slots held by this world's definitions.</summary>
     public int SlotCount => m_slotCount;
     /// <summary>Gets a monotonic revision bumped whenever any rigid copy pose updates or reconciles.</summary>
@@ -191,6 +198,7 @@ public sealed partial class WorldRigidAssets {
         m_indices.Clear();
         m_offsets.Clear();
         m_reaches.Clear();
+        m_drawnScales.Clear();
         m_slotCount = 0;
         foreach (var creation in creations) {
             if (!used.Contains(item: creation.Id) || !IsRigid(creation)) { continue; }
@@ -199,6 +207,7 @@ public sealed partial class WorldRigidAssets {
             var metadata = Metadata(creation: creation);
 
             m_reaches.Add(item: metadata.Reach);
+            m_drawnScales.Add(item: 0f);
             m_offsets.Add(item: m_slotCount);
             m_slotCount += metadata.Slots;
         }
@@ -220,6 +229,7 @@ public sealed partial class WorldRigidAssets {
                 _ = m_bodyAt.TryAdd(key: body.BodyIndex, value: m_bodies.Count);
                 m_bodies.Add(item: body);
                 m_liveBodies.Add(item: body.BodyIndex);
+                if (float.IsFinite(f: body.Scale) && m_indices.TryGetValue(key: body.Creation.Id, value: out var drawn)) { m_drawnScales[drawn] = MathF.Max(x: m_drawnScales[drawn], y: body.Scale); }
                 if (body.Creation.EngineDocument.Volumes is { Count: > 0 }) {
                     hasBodyVolumes = true;
                 }
@@ -241,7 +251,7 @@ public sealed partial class WorldRigidAssets {
             m_tailCount = 0;
         }
         while ((m_copies.Count > 0) && m_remnants.Contains(item: m_copies[^1])) { m_copies.RemoveAt(index: (m_copies.Count - 1)); }
-        while (m_copies.Count < copyCount) { m_copies.Add(item: new SdfMeshInstance(0, new object(), new DynamicTransform(Position: Vector3.Zero, Orientation: Quaternion.Identity), 1, IsDynamic: true)); }
+        while (m_copies.Count < copyCount) { m_copies.Add(item: new SdfMeshInstance(0, new object(), new DynamicTransform(Position: Vector3.Zero, Orientation: Quaternion.Identity), 1, IsDynamic: true) { Incidental = Incidental }); }
         if (m_copies.Count > copyCount) { m_copies.RemoveRange(copyCount, (m_copies.Count - copyCount)); }
         SeatTail();
     }

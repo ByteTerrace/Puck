@@ -26,6 +26,15 @@ public static partial class DocumentLowering {
             StateSlotDeclarationNode slot => slot.NameExpression,
             StatePileDeclarationNode pile => pile.NameExpression,
             StateGridDeclarationNode grid => grid.NameExpression,
+            EnumDeclarationNode enumDecl => enumDecl.NameExpression,
+            RecordDeclarationNode recordDecl => recordDecl.NameExpression,
+            StatePoolDeclarationNode poolDecl => poolDecl.NameExpression,
+            StatePairPoolDeclarationNode pairPoolDecl => pairPoolDecl.NameExpression,
+            RuleScopeNode ruleScope => ruleScope.NameExpression,
+            StabilizeGroupNode stabilize => stabilize.NameExpression,
+            WorkflowNode workflow => workflow.NameExpression,
+            WorkflowStepNode step => step.NameExpression,
+            OptionBlockNode option => option.NameExpression,
             _ => null,
         });
 
@@ -33,15 +42,26 @@ public static partial class DocumentLowering {
             return statement;
         }
 
-        var name = ComputedText(expression: expression, scope: scope, what: "A row declaration's name");
+        var name = ComputedText(expression: expression, scope: scope, what: "A declaration's name");
 
         return NamedDeclaration(name: name, statement: statement);
     }
-    /// <summary>Returns a row declaration under <paramref name="name"/>, its computed name spent; a family member's
+    /// <summary>Returns a construct's name, resolving an interpolated expression when present.</summary>
+    /// <param name="nameExpression">The interpolated name expression, or <see langword="null"/>.</param>
+    /// <param name="written">The literally written name.</param>
+    /// <param name="scope">The lowering scope.</param>
+    /// <returns>The resolved construct name.</returns>
+    public static string ResolveName(ExpressionNode? nameExpression, string written, DocumentScope scope) {
+        ArgumentNullException.ThrowIfNull(scope);
+
+        return ((nameExpression is null)
+            ? written
+            : ComputedText(expression: nameExpression, scope: scope, what: "A declaration's name"));
+    }
+    /// <summary>Returns a row or construct declaration under <paramref name="name"/>, its computed name spent; a family member's
     /// declaration also drops the family bracket and index binder it was declared with, so it lowers as one row.</summary>
-    /// <param name="statement">The <c>table</c>, <c>slot</c>, <c>pile</c> or <c>grid</c> declaration; any other statement
-    /// is returned as it is.</param>
-    /// <param name="name">The row name the declaration takes.</param>
+    /// <param name="statement">The declaration; any other statement is returned as it is.</param>
+    /// <param name="name">The name the declaration takes.</param>
     /// <param name="member">Whether the declaration becomes one member of the family it declares.</param>
     /// <returns>The renamed declaration.</returns>
     public static StatementNode NamedDeclaration(StatementNode statement, string name, bool member = false) => (statement switch {
@@ -57,6 +77,15 @@ public static partial class DocumentLowering {
         StateGridDeclarationNode grid => (member
             ? (grid with { FamilyMembers = null, FamilySize = null, MemberIndex = null, Name = name, NameExpression = null })
             : (grid with { Name = name, NameExpression = null })),
+        EnumDeclarationNode enumDecl => (enumDecl with { Name = name, NameExpression = null }),
+        RecordDeclarationNode recordDecl => (recordDecl with { Name = name, NameExpression = null }),
+        StatePoolDeclarationNode poolDecl => (poolDecl with { Name = name, NameExpression = null }),
+        StatePairPoolDeclarationNode pairPoolDecl => (pairPoolDecl with { Name = name, NameExpression = null }),
+        RuleScopeNode ruleScope => (ruleScope with { Name = name, NameExpression = null }),
+        StabilizeGroupNode stabilize => (stabilize with { Name = name, NameExpression = null }),
+        WorkflowNode workflow => (workflow with { Name = name, NameExpression = null }),
+        WorkflowStepNode step => (step with { Name = name, NameExpression = null }),
+        OptionBlockNode option => (option with { Name = name, NameExpression = null }),
         _ => statement,
     });
     /// <summary>Flattens a <c>table</c>'s or <c>grid</c>'s cell body into its cell entries, each with its key written

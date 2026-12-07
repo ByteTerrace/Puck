@@ -255,6 +255,17 @@ public static class FixedGradients {
 
         return new(Value: cos, Gradient: Scaled(gradient: a.Gradient, factor: -sin));
     }
+    /// <summary>Returns the sine and cosine with their gradients from one angle reduction.</summary>
+    /// <param name="a">The angle, in radians.</param>
+    /// <returns>The sine in X and the cosine in Y.</returns>
+    public static FixedGradient2 SinCos(FixedGradient a) {
+        var (sin, cos) = FixedQ4816.SinCos(angle: a.Value);
+
+        return new(
+            X: new FixedGradient(Value: sin, Gradient: Scaled(gradient: a.Gradient, factor: cos)),
+            Y: new FixedGradient(Value: cos, Gradient: Scaled(gradient: a.Gradient, factor: -sin))
+        );
+    }
     /// <summary>Returns two to the power of the operand, its value exactly <see cref="FixedQ4816.Exp2"/>'s and its
     /// gradient the operand's times that value times ln 2, the factor rounded once.</summary><param name="a">The
     /// exponent.</param><returns>The power.</returns>
@@ -282,6 +293,16 @@ public static class FixedGradients {
         2U => (a with { Z = value }),
         _ => throw new ArgumentOutOfRangeException(paramName: nameof(axis)),
     };
+
+    /// <summary>Returns the square root: the value <see cref="FixedQ4816.Sqrt"/> answers, and its gradient
+    /// <c>∇a / (2√a)</c>, divided once; zero at a zero root, as <see cref="Length(FixedGradient2)"/> is.</summary>
+    /// <param name="a">The radicand.</param>
+    /// <returns>The root.</returns>
+    public static FixedGradient Sqrt(FixedGradient a) {
+        var root = FixedQ4816.Sqrt(value: a.Value);
+
+        return ((root.Value == 0L) ? ((FixedGradient)root) : new(Value: root, Gradient: (a.Gradient / (root + root))));
+    }
 
     // round(ln 2 · 2¹⁶).
     private static readonly FixedQ4816 Ln2 = FixedQ4816.FromRawBits(value: 45426L);

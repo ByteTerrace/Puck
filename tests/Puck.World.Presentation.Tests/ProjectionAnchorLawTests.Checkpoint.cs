@@ -50,19 +50,24 @@ public sealed partial class ProjectionAnchorLawTests {
         using var received = new MemoryStream(buffer: wire.ToArray());
         var hold = new WorldProjectionHold();
         WorldDefinition? stale = null;
-        var deltas = 0;
+        var deltaGenerations = new List<long>();
+        var documentGenerations = new List<long>();
 
         while (received.Position < received.Length) {
             var frame = await WorldFederationCodec.ReadResponseAsync(ct: TestContext.Current.CancellationToken, stream: received);
 
             Assert.True(condition: frame.Ok);
-
+            if ((frame.Kind != ((byte)WorldFederationResponse.Definition)) && (frame.Kind != ((byte)WorldFederationResponse.ProjectionDelta))) {
+                continue;
+            }
+            Assert.True(condition: WorldFederationCodec.TryReadStamped(record: frame.Body.Span, stream: out var stamp, body: out var body, failure: out _));
             if (frame.Kind == ((byte)WorldFederationResponse.Definition)) {
-                Assert.True(condition: WorldFederationCodec.TryDecodeDocument(body: frame.Body.Span[WorldFederationCodec.StreamStampBytes..], definition: out _, failure: out var failure, hold: hold, tier: out _, version: out _), userMessage: failure.ToString());
-            } else if (frame.Kind == ((byte)WorldFederationResponse.ProjectionDelta)) {
-                Assert.True(condition: WorldFederationCodec.TryDecodeProjectionDelta(body: frame.Body.Span[WorldFederationCodec.StreamStampBytes..], definition: out var delivered, failure: out var failure, hold: hold, stamp: out _, valuesOnly: out _, version: out _), userMessage: failure.ToString());
+                Assert.True(condition: WorldFederationCodec.TryDecodeDocument(body: body, definition: out _, failure: out var failure, hold: hold, tier: out _, version: out _), userMessage: failure.ToString());
+                documentGenerations.Add(item: stamp.Generation);
+            } else {
+                Assert.True(condition: WorldFederationCodec.TryDecodeProjectionDelta(body: body, definition: out var delivered, failure: out var failure, hold: hold, stamp: out _, valuesOnly: out _, version: out _), userMessage: failure.ToString());
                 stale ??= delivered;
-                deltas++;
+                deltaGenerations.Add(item: stamp.Generation);
             }
         }
 
@@ -80,6 +85,12 @@ public sealed partial class ProjectionAnchorLawTests {
 
         Assert.NotEqual(expected: expected, actual: Read(document: stale));
         Assert.Equal(expected: expected, actual: Read(document: hold.Definition));
-        Assert.Equal(actual: deltas, expected: 2);
+        // The edit travels as one delta of the attach generation. The restore rewinds every stream
+        // (WorldServer.RewindStreams), so the restored value travels in the whole document that opens the next
+        // generation, and nothing composed after it owes a delta.
+        var delta = Assert.Single(collection: deltaGenerations);
+        Assert.Equal(expected: 2, actual: documentGenerations.Count);
+        Assert.Equal(expected: delta, actual: documentGenerations[0]);
+        Assert.True(condition: (documentGenerations[1] > delta), userMessage: "the restored document did not open a later generation");
     }
 }

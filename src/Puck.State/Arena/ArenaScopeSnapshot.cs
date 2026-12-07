@@ -127,7 +127,13 @@ public sealed partial class StateArena {
         );
     }
 
-    /// <summary>Checks the complete scope image before any live column is changed.</summary>
+    /// <summary>Checks the complete scope image against the layout its restore would leave, changing nothing.</summary>
+    /// <param name="image">The scope image to check.</param>
+    /// <exception cref="InvalidOperationException">A scope is open, or the image does not fit this arena's declared
+    /// rows, their ceilings or the layout its restore would leave.</exception>
+    /// <remarks>It judges no admission: whether the restore's change of room fits the arena's totals and its host's
+    /// administrative ceiling (<see cref="GrowthAdmission"/>) is decided by <see cref="RestoreScope"/>, against the
+    /// arena the restore runs on.</remarks>
     public void ValidateScope(ArenaScopeSnapshot image) => _ = PrepareScope(image: image);
 
     // Plans the scope's changes of room and checks every position of the image against the layout they would leave,
@@ -175,8 +181,23 @@ public sealed partial class StateArena {
     }
 
     /// <summary>Restores a scope into the same arena. Every unrelated column and retained key remains live.</summary>
+    /// <param name="image">The scope image to restore.</param>
+    /// <exception cref="InvalidOperationException">The image does not validate (<see cref="ValidateScope"/>), or its
+    /// change of room is refused; the arena is then unchanged.</exception>
+    /// <remarks>A restore is the host replacing state, not a step of play. A restore that changes a row's room is
+    /// priced as a growth is and admitted through the same door (<see cref="GrowthAdmission"/>), but its price is
+    /// charged to the administrative account (<see cref="ArenaAccount.Administrative"/>, <see cref="PriceCharged"/>),
+    /// so it never draws on what play may spend in the tick it runs in: play in that tick is admitted alike whatever
+    /// room the restore found, as in a scoped recording and its later replays.</remarks>
     public void RestoreScope(ArenaScopeSnapshot image) {
         var reservation = PrepareScope(image: image);
+        // The restore replaces its rows' live visibility payloads with the image's, so the totals judged are the ones it
+        // leaves, whether or not it changes any room.
+        var visibility = 0L;
+
+        foreach (var entry in image.Visibility) { visibility += StateVisibilityStorage.RetainedBytes(value: entry.Value); }
+        foreach (var row in image.Rows) { visibility -= VisibilityBytes(rowOrdinal: row); }
+        if (!AdmitReservation(reservation: reservation, additionalBytes: visibility, reason: out var reason)) { throw new InvalidOperationException(message: reason); }
 
         foreach (var column in new[] { ArenaColumn.Text, ArenaColumn.Visibility, ArenaColumn.Observation }) {
             foreach (var row in image.Rows) {
@@ -188,8 +209,8 @@ public sealed partial class StateArena {
             }
         }
         // Clear references before shrinking, including visibility payload charges in positions being removed. The
-        // restore is outside any scope and marks its rows below, so the steps are not journalled.
-        for (var index = 0; (index < reservation.Steps.Length); index++) { PlaceRow(step: reservation.Steps[index], work: reservation.StepWork[index]); }
+        // restore is outside any scope and marks its rows below, so its administrative steps are not journalled.
+        CommitReservation(reservation: reservation);
         foreach (var entry in image.Numbers) { WriteNumberRaw(column: entry.Column, index: ScopePosition(image, entry.Column, entry.Index), value: entry.Value); }
         foreach (var entry in image.Text) { WriteReferenceRaw(column: ArenaColumn.Text, index: ScopePosition(image, ArenaColumn.Text, entry.Index), value: entry.Value); }
         foreach (var entry in image.Visibility) { WriteReferenceRaw(column: ArenaColumn.Visibility, index: ScopePosition(image, ArenaColumn.Visibility, entry.Index), value: entry.Value); }

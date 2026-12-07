@@ -777,6 +777,9 @@ public static partial class WorldDefinitionValidator {
             if (!float.IsFinite(f: row.Near) || (row.Near < 0f)) {
                 errors.Add(item: $"{path}.near {row.Near} must be finite and non-negative.");
             }
+            if (!float.IsFinite(f: row.HideRadius) || (row.HideRadius < 0f)) {
+                errors.Add(item: $"{path}.hideRadius {row.HideRadius} must be finite and non-negative.");
+            }
         }
     }
     // Cross-program blend and select references: every program WorldCameraPrograms.Declared lists shares one name
@@ -1324,6 +1327,9 @@ public static partial class WorldDefinitionValidator {
         if (!Enum.IsDefined(value: control.FaceFrame)) {
             errors.Add(item: $"{path}.faceFrame is unknown.");
         }
+        if (!Enum.IsDefined(value: control.Jump)) {
+            errors.Add(item: $"{path}.jump is unknown.");
+        }
         if (control.Boom is { } boom) {
             RequirePositive(value: boom.Minimum, name: new Subject(Member: ".boom.minimum", Path: path), errors: errors);
             RequirePositive(value: boom.Maximum, name: new Subject(Member: ".boom.maximum", Path: path), errors: errors);
@@ -1503,6 +1509,16 @@ public static partial class WorldDefinitionValidator {
         RequireRange(value: session.WindowAdaptation, min: 0f, max: 1f, name: $"{path}.session.windowAdaptation", errors: errors);
         if ((session.WindowAdaptation != 0f) && (session.Projection != WorldScreenProjection.Window)) {
             errors.Add(item: $"{path}.session.windowAdaptation requires projection 'window': only an opening adapts window exposure.");
+        }
+        // The far product stands in for what a glass shows while the glass is small on the display, which only a window's
+        // glass is measured by.
+        if (session.FarProductBelow is { } farBelow) {
+            if (!float.IsFinite(f: farBelow) || (farBelow <= 0f)) {
+                errors.Add(item: $"{path}.session.farProductBelow must be finite and positive: it is the display pixels the glass spans.");
+            }
+            if (session.Projection != WorldScreenProjection.Window) {
+                errors.Add(item: $"{path}.session.farProductBelow requires projection 'window': only a window's glass is measured on the display.");
+            }
         }
 
         if (

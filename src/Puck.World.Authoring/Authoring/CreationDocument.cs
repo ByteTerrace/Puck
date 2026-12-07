@@ -54,7 +54,7 @@ namespace Puck.World.Authoring;
 /// <see cref="SdfMaterial.EmissiveAdaptation"/>).</param>
 public sealed record PaletteEntryDocument(
     [property: DocumentText("a color literal")] string Color,
-    float? Emissive,
+    [property: DocumentUnit("nit")] float? Emissive,
     float? Specular,
     float? Roughness,
     float? Sheen = null,
@@ -188,8 +188,9 @@ public sealed record PaletteEntryDocument(
 /// <see cref="SdfProgramBuilder.Elongate"/>, the capsule-from-sphere operator, applied last to the shape's own local
 /// point. Each component is clamped to [0, <see cref="MaxElongate"/>]. Render-only.</param>
 /// <param name="Steps">Only with a stairs <see cref="Blend"/> (<see cref="SdfBlendOp.StairsUnion"/>,
-/// <see cref="SdfBlendOp.StairsSubtraction"/>): the steps the seam takes over the blend radius
-/// <see cref="Smooth"/>, in [1, <see cref="ShapeScope.MaxSteps"/>] (null = <see cref="ShapeScope.DefaultSteps"/>).</param>
+/// <see cref="SdfBlendOp.StairsIntersection"/>, <see cref="SdfBlendOp.StairsSubtraction"/>): the steps the seam takes
+/// over the blend radius <see cref="Smooth"/>, in [1, <see cref="ShapeScope.MaxSteps"/>] (null =
+/// <see cref="ShapeScope.DefaultSteps"/>).</param>
 /// <param name="Morph">Only with a <see cref="SdfBlendOp.Morph"/> <see cref="Blend"/>, and required by it: the lane
 /// and range the morph runs over — see <see cref="ShapeMorphDocument"/>.</param>
 /// <param name="LightsAs">How the shape's surface lights its surroundings with what its material shows (null = it lights
@@ -205,9 +206,9 @@ public sealed record ShapeDocument(
     int Id,
     DocumentIdentifier? Name,
     SdfSolidPrimitive Type,
-    DocumentVector3 Position,
+    [property: DocumentUnit("m")] DocumentVector3 Position,
     DocumentQuaternion Rotation,
-    DocumentVector3 Scale,
+    [property: DocumentUnit("m")] DocumentVector3 Scale,
     int? Material,
     SdfBlendOp? Blend,
     DocumentScalar? Smooth,
@@ -719,6 +720,7 @@ public sealed record CreationSoundDocument(
 /// at most this often. Null = as often as the motion its parts were measured to make needs (the update-rate lever's tiers,
 /// <c>world.rates bodies</c>). A stride or any other input that starts the body moving poses it on that frame whatever
 /// this says. Positive; a value of 60 or more is every frame.</param>
+/// <param name="FlowBend">The presentation bend of a mesh template copy, or null for a rigid copy.</param>
 public sealed record CreationBehaviorDocument(
     string? Locomotion,
     IReadOnlyList<CreationFaceDocument>? Faces,
@@ -727,8 +729,16 @@ public sealed record CreationBehaviorDocument(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     bool? ReducedRateAtDistance = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    float? RestRate = null
+    float? RestRate = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    CreationFlowBendDocument? FlowBend = null
 );
+
+/// <summary>Bends a mesh template copy above its root along a world-space palette flow.</summary>
+/// <param name="Slot">The creation palette slot supplying the shared flow.</param>
+/// <param name="Height">The positive local height above the root at which the bend reaches full weight.</param>
+/// <param name="Distance">The maximum lateral offset in creation units. Zero keeps the copy rigid.</param>
+public sealed record CreationFlowBendDocument(int Slot, float Height, float Distance);
 /// <summary>
 /// The <c>puck.creation.v2</c> document — an authored scene as data, the everything-as-data payoff for authoring: a
 /// creation can be named, saved, reloaded, and handed to a bake/forge headlessly. Document doctrine applies

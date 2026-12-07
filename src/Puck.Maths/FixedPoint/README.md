@@ -137,7 +137,7 @@ give each type its full contract.
 | `FixedAffineForm` | `readonly record struct` | A reduced affine form: a `FixedQ4816` centre, the coefficients of three noise symbols every form of one evaluation shares (a box's three axes, `FixedAffineForm3.FromBox`), and an error radius of its own. Correlated quantities cancel, so a rotated box stays a rotated box and a blend reads the difference of its operands narrow, where an interval reads each use apart. `FixedAffineForms` holds the operations, named as `FixedGradients` names the dual reader's: each holds the round-to-nearest answer of the carrier operation of its name at every point its operands hold, a product's remainder and every rounding in the error; a comparison answers a `FixedAffineTruth` (true, false or unknown over the box), and a selection under an unknown truth joins its arms. `Range` is the certified interval; overflow is the unbounded `Entire`, which absorbs, as `FixedInterval`'s top does. The field formulas lower to it (the box walk's affine reading). |
 | `FixedComplex` | `readonly record struct` | The deterministic planar **rotation**, built on `i² = −1`. `FromAngle` is the 2D exponential map, `*` composes turns, `Rotate` applies one, and `Argument` is the logarithm. Division is full-range with exact rounding. |
 | `FixedDual` | `static` | The factory and derivative-lift surface for the dual construction: `Constant`, `Variable`, `Divide`, and the lifted `Log2`, `SinCos` and `Sqrt`. |
-| `FixedGradient`, `FixedGradient2`, `FixedGradient3`, `FixedGradients` | `readonly record struct`, `static` | A `FixedQ4816` value carried with its three partial derivatives along the world axes (a dual whose infinitesimal is a vector), and two- and three-vectors of them, a point with its Jacobian; `FixedGradients` holds the operations, each the plain carrier's operation on the values and its chain rule on the gradients, named as the kernels' dual library (`field/sdf-dual.hlsli`) names its. A piecewise operation takes the branch the values choose. The field formulas lower to it (the query evaluator's exact gradient, `SdfFieldEvaluator.TryExactGradient`). |
+| `FixedGradient`, `FixedGradient2`, `FixedGradient3`, `FixedGradients` | `readonly record struct`, `static` | A `FixedQ4816` value with its three partial derivatives along the world axes. Vectors of these values carry a point and its Jacobian. `FixedGradients` applies the carrier's operation to the values and the chain rule to their gradients. A piecewise operation takes the branch the values choose. The field formulas lower to these operations for `SdfFieldEvaluator.TryGradient`. |
 | `FixedDual<TValue>` | `readonly record struct` | The dual construction `a + b·ε`, where `ε² = 0`, over any carrier that supplies six operator interfaces. Over `FixedQ4816` it is a *quantized*—that is, rounded onto the fixed-point grid—forward-mode sensitivity; over `FixedQuaternion` it is the dual quaternion beneath `FixedRigidTransform`. Both house carriers get a fused kernel selected by a type test the JIT folds to a constant. |
 | `FixedSplit` | `readonly record struct` | The planar **scaling** primitive, built on `j² = +1`. Multiplication composes squeezes, `FromRapidity` is the split exponential map, and the quadratic form `Norm = u² − v²` is indefinite—the ring has zero divisors, so division is unit-checked. |
 | `FixedQuaternion` | `readonly record struct` | Deterministic 3D rotation. A quaternion is a four-number way of writing an orientation in space, and this is the type the folder rotates things with: fused Hamilton `*` and `Rotate`, `FromAxisAngle`, `FromYawPitchRoll` (`Ry·Rx·Rz`, normalized once), `FromTo`, `Slerp`, `Exp`/`Log` between unit rotations and the half-angle bivector, an exact-denominator `Inverse`, a scale-free `Normalize`, and `Yaw()`, the yaw of the rotated −Z. |
@@ -150,7 +150,7 @@ give each type its full contract.
 | `FixedSaturate` | `static` | Saturating faces over the Q48.16 raw: `Add` for scalars and vectors, `Multiply` for the one-rounding product, and `ToInt64` for a widened accumulator. |
 | `FixedDirectedRounding` | `static` | Directed-up products, quotients, roots and norms for conservative bounds, the signed `FloorQuotient`/`CeilingQuotient` over `Int128`, and the directed double seams `TryFloorFromDouble`/`TryCeilingFromDouble`, exact enclosures of a float's real value. |
 | `SecondOrderDynamics` (with `SecondOrderStep`, `SecondOrderState`/`SecondOrderState3`, `SecondOrderSample`) | `readonly record struct` | A pole-matched second-order response—`Create(f, ζ, r)` derives the coefficients from an authored frequency, damping ratio, and initial response; `Compile`+`Step` advance per tick/frame, `Evaluate`+`Retarget` read a closed form from initial conditions; `SecondOrderState.WithPosition`/`WithVelocity` replace one lane exactly and keep the other's raw. Q32 authoritative state; a `MathF` float twin lives in `Puck.SdfVm.Views` for presentation-only followers. |
-| `CurvatureSpline` (with `CompiledCurvatureSpline`, `CurvatureSplineKnot`, `CurvatureSplineSample`, `CurvatureSplineSegment`, `CurvatureSplineException`/`CurvatureSplineRefusal`) | `static` class + `readonly record struct`s | A curve authored by knot curvature rather than control points—`Compile` derives the cubic-Bézier tangent lengths that reproduce declared endpoint curvatures exactly, at Q32, plus a Simpson arc-length table; `Evaluate(arcLength)` reads position, tangent, elevation grade, and curvature back per tick/frame. Zero-allocation, exception-free evaluation; presentation (the camera program's `path` op) samples the `CompiledCurvatureSpline` and converts the sample to floats. |
+| `CurvatureSpline` (with `CompiledCurvatureSpline`, `CurvatureSplineKnot`, `CurvatureSplineSample`, `CurvatureSplineSegment`, `CurvatureSplineException`/`CurvatureSplineRefusal`) | `static` class + `readonly record struct`s | The one curve construction: `Compile` takes knots declaring curvature and derives the cubic-Bézier tangent lengths that reproduce it exactly, `CompileThroughPoints` passes a centripetal Catmull-Rom spline through plain points, and both compile to three-dimensional Q32 segments with a Simpson arc-length table along the curve; `EvaluateRaw(arcRaw)` reads position, unit tangent and plan curvature back per tick/frame. Zero-allocation, exception-free evaluation, shared by the camera program's `path` op, the producer's `curve` target and the rule reads. |
 | `FixedVectorMath` | `static` | **Substrate.** The scale-free normalizers and norm helpers that every direction and length operation in the folder routes through: the common power-of-two preconditioner, the exact sums of squares, the restoring per-component division (restoring division is schoolbook long division, one bit at a time), and the `Try…` boundary reports. |
 | `FusedArithmetic` (with `LimbBig`) | `public static` | The public refusing faces provide one-rounding mixed-scale products, three-lane dot products, scaled reciprocals, the product quotient `MultiplyDivide`, the clamped quotient `ClampedUnitQuotient`, and the generalized `TryDivideMagnitudeRounded` divider, beside the wrapping `MixedScaleProduct` and the `RawMagnitude` sign-magnitude primitive. The remaining sign-plus-`UInt128` accumulation and wrapping siblings are internal substrate. `LimbBig`, sharing the file, remains the internal exact signed multi-limb accumulator serving `Algebra/MonogenicAlgebra`'s higher-degree lanes. |
 | `FixedLinearSolve` | `public static` | Scale-free general 3×3 solve, `TrySolve3`, by Cramer's rule on `FixedSymmetricSolve`'s machinery: nine independent raw-`long` entries at any shared caller scale, one rounding per component, and a refusal that clears every output. |
@@ -889,19 +889,45 @@ never feed back into the tick.
 
 ## `CurvatureSpline`
 
-A curve authored by declaring **curvature at each knot** rather than raw
-Bézier control points—Steven Wittens' curvature-continuous cubic-Bézier
-construction ("Making Curvature Front and Center"). A `CurvatureSplineKnot` is
-a planar `(X, Z)` position, an `Elevation` (the `Y` lift, carried outside the
-planar curvature and arc-length solve as a linear grade per segment), a
-`TangentYaw` (radians; the unit tangent is `(cos, sin)` in the XZ plane, the
-same convention `FixedQ4816.SinCos` uses), and the signed `Curvature` the
-compiled segments on either side of the knot must reach there, under
+The engine's one curve construction: two authoring forms compiled to one form,
+a `CompiledCurvatureSpline` of three-dimensional cubic-Bézier segments at Q32
+with an arc-length table measured along the three-dimensional curve, sampled
+by one sampler (`EvaluateRaw`) that answers the position, the unit tangent and
+the plan's signed curvature at an arc distance.
+
+**The knots form declares curvature at each knot** rather than raw Bézier
+control points—Steven Wittens' curvature-continuous cubic-Bézier construction
+("Making Curvature Front and Center"). A `CurvatureSplineKnot` is a planar
+`(X, Z)` position, an `Elevation` (`Y`), a `TangentYaw` (radians; the unit
+tangent is `(cos, sin)` in the XZ plane, the same convention
+`FixedQ4816.SinCos` uses), and the signed `Curvature` the compiled segments on
+either side of the knot must reach there, under
 `cross2(a, b) = a.X·b.Z − a.Z·b.X`: positive curvature turns from the tangent
 toward `+Z` faster than toward `−Z`. `Compile(knots, closed)` derives the two
-tangent lengths a cubic Bézier segment needs to reproduce each endpoint's
-declared curvature exactly—a quadratic system in the two lengths, reduced to
-a quartic in the general case—so the author never touches a control point.
+planar tangent lengths a cubic Bézier segment needs to reproduce each
+endpoint's declared curvature exactly—a quadratic system in the two lengths,
+reduced to a quartic in the general case—so the author never touches a
+control point. The elevation is a full Bézier component lifted onto those same
+handles: each knot carries one grade (rise per unit of planar distance) on both
+sides, so the three-dimensional tangent is continuous. An interior knot's grade
+is the Catmull-Rom grade over its two planar chords, limited the way Fritsch
+and Carlson keep a cubic monotone—zero where the chords rise and fall or one is
+level, at most three times the shallower chord's grade—so a level stretch stays
+level; an open curve's end knots take their one chord's grade.
+
+**The points form passes through plain points.** `CompileThroughPoints(points,
+alpha, closed)` compiles the Catmull-Rom spline of Yuksel, Schaefer and Keyser
+("Parameterization and applications of Catmull-Rom curves", Computer-Aided
+Design 43(7), 2011) with knot gaps `|p[j] − p[i]|^α` (`α = 0.5`, centripetal,
+neither cusps nor crosses itself within a segment), each segment written as a
+Bézier whose handles are a third of the endpoint tangents; an open curve's end
+segments read a phantom point reflected through the end, so each end leaves
+along its chord. The gaps come from `FixedQ4816.Pow` and everything after is
+exact, so the compile is deterministic, and with no curvature solve it is cheap
+beside `Compile`. It refuses `TooFewKnots`, `KnotOutOfRange` (a coordinate or
+`α` out of range) and `ZeroLengthChord` (consecutive points nearer than
+`MinChordLength` in three dimensions) before the shared speed-floor, arc-table
+and carrier refusals.
 
 **Root isolation is exact; admissibility and the tie are certified, not
 guessed at from a single point.** `Compile` never runs on a per-tick path: it

@@ -195,8 +195,6 @@ public enum WorldDocumentInput : byte {
     Routes,
     /// <summary>The shade table the document carried.</summary>
     Shades,
-    /// <summary>The <c>basis</c> member.</summary>
-    Basis,
     /// <summary>The directory relative paths resolve beside.</summary>
     DocumentDirectory,
     /// <summary>Whether the document was read from a file.</summary>
@@ -635,7 +633,6 @@ internal static class WorldDocumentInputTable {
         (WorldDocumentInput.SeatPrograms, static d => d.SeatProgramsRaw),
         (WorldDocumentInput.Routes, static d => d.RoutesRaw),
         (WorldDocumentInput.Shades, static d => d.StoredShades),
-        (WorldDocumentInput.Basis, static d => d.Basis),
         (WorldDocumentInput.DocumentDirectory, static d => d.DocumentDirectory),
         (WorldDocumentInput.ReadFromFile, static d => d.ReadFromFile),
         (WorldDocumentInput.DocumentId, static d => d.DocumentId),
@@ -831,7 +828,7 @@ internal static class WorldDocumentInputTable {
             WorldDocumentInput.Generation or WorldDocumentInput.Generators or WorldDocumentInput.References or WorldDocumentInput.Portals or
             WorldDocumentInput.Simulation or WorldDocumentInput.Destinations or WorldDocumentInput.Admission or WorldDocumentInput.Adjacencies or
             WorldDocumentInput.Text or WorldDocumentInput.Metadata or WorldDocumentInput.Update or WorldDocumentInput.Music or
-            WorldDocumentInput.Captures or WorldDocumentInput.Schedule or WorldDocumentInput.Tables or WorldDocumentInput.Basis or
+            WorldDocumentInput.Captures or WorldDocumentInput.Schedule or WorldDocumentInput.Tables or
             WorldDocumentInput.DocumentDirectory or WorldDocumentInput.ReadFromFile or WorldDocumentInput.DocumentId or
             WorldDocumentInput.Exports or WorldDocumentInput.Extensions or WorldDocumentInput.Imports or WorldDocumentInput.Schema => input.ToString(),
         _ => (input + "Raw"),

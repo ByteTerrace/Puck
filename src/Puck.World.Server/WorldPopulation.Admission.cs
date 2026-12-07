@@ -584,7 +584,7 @@ public sealed partial class WorldPopulation {
     }
     // Records, as a generation parks, which of its admission templates were revoked while it was connected (installed,
     // and absent from the rows its disconnect releases) and which revocations a live re-grant undid, the inference
-    // WorldGrants.RemintPeerAdmissionGrants makes at a rebuild; and, under bodies.reconnect's Grants, the released rows.
+    // WorldGrants.ReauthorizePeers makes at a re-authorization; and, under bodies.reconnect's Grants, the released rows.
     private void KeepParkedAuthority(Entry entry, Principal identity, int index, IReadOnlyList<WorldGrant> released) {
         var held = new HashSet<(WorldCapability Capability, GrantSubject Subject)>();
         var kept = ((m_reconnect.Resume == WorldReconnectResume.Grants) ? new List<WorldAdmissionGrant>() : null);
@@ -762,7 +762,7 @@ public sealed partial class WorldPopulation {
     }
     /// <summary>The admission templates that actually reached the live grant table for the connection bound to
     /// <paramref name="bodyIndex"/> (see <see cref="TryAdmitRemotePeer"/>), or empty when the slot is not a
-    /// remote-admitted peer. <see cref="Server.WorldGrants.RemintPeerAdmissionGrants"/>'s one read.</summary>
+    /// remote-admitted peer. Read by the grant table's re-authorization (<see cref="Server.WorldGrants.ReauthorizePeers"/>).</summary>
     /// <param name="bodyIndex">The 0-based body index.</param>
     public IReadOnlyList<WorldAdmissionGrant> PeerAdmissionInstalledGrantTemplates(int bodyIndex) =>
         ((((uint)bodyIndex) < Capacity)
@@ -810,6 +810,16 @@ public sealed partial class WorldPopulation {
         (principal.Kind == PrincipalKind.Peer) &&
         IsAdmittedPeer(bodyIndex: principal.Index) &&
         (PeerPrincipal(index: principal.Index) == principal)
+    );
+    /// <summary>Returns whether the occupant an admission event names still stands: its body index is active at the
+    /// generation the event admitted. Every live admission activates its body before its event is dispatched, so an
+    /// event that finds its generation gone was ended (a rollback, a departure, a retirement) before it applied.</summary>
+    /// <param name="peer">The admitted entry.</param>
+    /// <returns><see langword="true"/> when the entry's generation is the active occupant of its index.</returns>
+    public bool Stands(in WorldPeerEventEntry peer) => (
+        (((uint)(peer.BodyIndex - LocalSeatCount)) < PeerCapacity) &&
+        m_entries[peer.BodyIndex].Active &&
+        (m_entries[peer.BodyIndex].Admission.Generation == peer.Admission.Generation)
     );
 
     // Mirrors what a full Capacity scan would find, as of the last m_revision it was rebuilt from. Every site that
@@ -1393,14 +1403,14 @@ public sealed partial class WorldPopulation {
     /// <param name="source">The intent source the body starts with (<see cref="IntentSource.Live"/> for a genuine
     /// remote human — a submitted intent/command fills its gaps, never a steering producer).</param>
     /// <param name="grantTemplates">The verified admission entry's own grant templates for this connection (see
-    /// <see cref="WorldAdmissionDoor"/>) — stored on the activated slot so a later whole-document rebuild can
+    /// <see cref="WorldAdmissionDoor"/>) — stored on the activated slot so a later admission change or reset can
     /// compare the then-live rows with the policy baseline before re-authorizing
-    /// (<see cref="Server.WorldGrants.RemintPeerAdmissionGrants"/>). Empty (never null) for the identical reason a
+    /// (<see cref="Server.WorldGrants.ReauthorizePeers"/>). Empty (never null) for the identical reason a
     /// verified-but-granted-nothing identity is a legitimate outcome — see <see cref="WorldAdmissionEntry.Grants"/>.</param>
     /// <param name="identityDomain">The verified admission identity's own domain (see
-    /// <see cref="WorldAdmissionDoor"/>) — stored alongside <paramref name="grantTemplates"/> so a later rebuild can
-    /// re-match this identity against the current admission policy instead of trusting the connection-time
-    /// verdict still holds (<see cref="Server.WorldGrants.RemintPeerAdmissionGrants"/>).</param>
+    /// <see cref="WorldAdmissionDoor"/>) — stored alongside <paramref name="grantTemplates"/> so a later
+    /// re-authorization can re-match this identity against the current admission policy instead of trusting the
+    /// connection-time verdict still holds (<see cref="Server.WorldGrants.ReauthorizePeers"/>).</param>
     /// <param name="identitySubject">The verified admission identity's own subject (empty for a Vouches root's
     /// chain-resolved subject).</param>
     /// <param name="admitted">The admitted peer entry on success.</param>

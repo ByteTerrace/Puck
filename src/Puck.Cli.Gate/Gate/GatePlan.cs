@@ -33,6 +33,7 @@ public static class GatePlan {
         new("architecture", GateStepKind.Puck, ["architecture", "--check"]),
         new("registry", GateStepKind.Puck, ["registry", "--check"]),
         new("vocabulary", GateStepKind.Puck, ["vocabulary", "--check"]),
+        new("library reference", GateStepKind.Puck, ["library", "reference", "--check"]),
         new("verbs", GateStepKind.Puck, ["verbs", "--check", "--headless-only"], Heavy: true),
         new("shaders generate", GateStepKind.Puck, ["shaders", "generate", "--check"]),
         new("wasm-stdlib", GateStepKind.Puck, ["wasm-stdlib", "--check"]),

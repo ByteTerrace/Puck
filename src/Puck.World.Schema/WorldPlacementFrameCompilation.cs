@@ -35,6 +35,15 @@ public readonly record struct CompiledPlacementFrame(FixedVector3 FixedPosition,
 
     /// <summary>Places a point authored in this frame into the world.</summary>
     public FixedVector3 ToWorld(FixedVector3 point) => FixedPosition + FixedRotation.Rotate(point * FixedScale);
+
+    /// <summary>Places a box authored in this frame into the world.</summary>
+    /// <param name="center">The box's centre in this frame.</param>
+    /// <param name="rotation">The box's rotation in this frame.</param>
+    /// <param name="halfExtents">The box's half-extents in this frame's units.</param>
+    /// <returns>The box centred at <see cref="ToWorld"/> of its centre, scaled by the frame and turned by the frame's
+    /// rotation after its own.</returns>
+    public Puck.Physics.FixedOrientedBox ToWorldBox(FixedVector3 center, FixedQuaternion rotation, FixedVector3 halfExtents) =>
+        Puck.Physics.FixedOrientedBox.FromRotation(center: ToWorld(point: center), halfExtents: (halfExtents * FixedScale), rotation: (FixedRotation * rotation));
 }
 /// <summary>Compiles placement parent chains through one deterministic transform composition: the frame table, the
 /// spatial query index and the canonical surface frames all resolve a parent chain through <see cref="Compose"/>

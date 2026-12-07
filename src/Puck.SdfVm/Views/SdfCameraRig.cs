@@ -11,15 +11,12 @@ namespace Puck.SdfVm.Views;
 public interface ISdfCameraRig {
     /// <summary>Resolves this rig's concrete eye/target/field-of-view for the current frame.</summary>
     /// <param name="anchor">The live pose the rig's subject resolved to this frame (see <see cref="SdfAnchor"/>).</param>
-    /// <param name="clock">The presentation clocks available to camera-only motion.</param>
     /// <returns>The eye position, the look-at target, and the vertical field of view (radians) to render this frame
     /// with.</returns>
-    (Vector3 Eye, Vector3 Target, float FovRadians) Resolve(in SdfAnchor anchor, in SdfCameraClock clock);
+    /// <remarks>A rig reads no clock: what moves it over time is a bound or keyed operand, which its host fills at the
+    /// presented tick of the world it frames, and the boom its host eases on the rig's authored clock.</remarks>
+    (Vector3 Eye, Vector3 Target, float FovRadians) Resolve(in SdfAnchor anchor);
 }
-/// <summary>The camera-only clock inputs published by presentation.</summary>
-/// <param name="PresentationSeconds">The accumulated presentation time in seconds.</param>
-/// <param name="AuthoritativeTick">The latest authoritative simulation tick visible to presentation.</param>
-public readonly record struct SdfCameraClock(float PresentationSeconds, ulong AuthoritativeTick);
 /// <summary>The orbit math every object-intent camera reduces to, and the field of view every lens defaults to.</summary>
 public static class OrbitRig {
     /// <summary>The default vertical field of view, about 55°, every diegetic lens defaults to.</summary>

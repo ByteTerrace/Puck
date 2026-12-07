@@ -1,12 +1,14 @@
 // The shedding table's scenarios (shedding.puck, ../games/shedding.puck), each booted as a small world of its own with
 // four seats: `puck test worlds/debug/shedding-tests.puck --reproduce`. The table gathers, shuffles from its seeded
-// stream and deals at boot, a card a tick, so every scenario sees the same deal by tick 30: seat 1 holds 2, 11, 20, 4
-// and 5, seat 2 holds 22, 6, 0, 21 and 3, the two of hearts (7) is turned up, and 1, 15 and 18 are left to draw, 1 on
-// top. Card `k` is suit `k / 6` (spades, hearts, clubs, diamonds) and rank `k % 6 + 1`.
+// stream and deals at boot, a card a tick, so every scenario sees the same deal by tick 30: seat 1 holds 19, 3, 14, 4
+// and 15, seat 2 holds 17, 22, 1, 11 and 0, the two of hearts (7) is turned up, and 2, 5 and 21 are left to draw, 2 on
+// top. Card `k` is suit `k / 6` (spades, hearts, clubs, diamonds) and rank `k % 6 + 1`. The stream's seed is the draw
+// seed ladder's (the world seed, the instance and the stream row's name), so the deal moves only when one of those
+// does, or the ladder itself changes; the cards named here follow it.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "shedding-tests"
+import "stage" defaults
 import "shedding"
 import "../standard/cards"
 
@@ -37,18 +39,18 @@ test "the deal leaves five cards a hand, one turned up and three to draw" {
   }
 }
 
-// The three of spades (2) matches neither the two of hearts' suit nor its rank, so seat 1's play is refused in its own
-// inbox and the turn stays; the six of hearts (11) matches the suit and goes onto the discard pile.
+// The four of spades (3) matches neither the two of hearts' suit nor its rank, so seat 1's play is refused in its own
+// inbox and the turn stays; the two of diamonds (19) matches the rank and goes onto the discard pile.
 test "a matching card goes onto the discard pile and a refused one stays in the hand" {
   when {
     ticks 40
-    seat1: world.state.cell.set sheddingAct1 play 2
+    seat1: world.state.cell.set sheddingAct1 play 3
     ticks 3
-    seat1: world.state.cell.set sheddingAct1 play 11
+    seat1: world.state.cell.set sheddingAct1 play 19
     ticks 3
   }
   expect {
-    shedding.top == 11
+    shedding.top == 19
     shedding.turn == 2
     shedding.plays == 1
     count(sheddingHand1) == 4
@@ -102,15 +104,15 @@ test "a hand reads whole to its owner and as backs to the other seats" {
   when {
     ticks 40
     seat1: world.state sheddingHeld1
-    seat1: world.state sheddingHand1 11
+    seat1: world.state sheddingHand1 19
     seat2: world.state sheddingHand1
     seat2: world.state sheddingDeck
     seat2: world.state sheddingDiscard 7
     seat2: world.state sheddingHeld1
-    seat2 refused "no such cell": world.state sheddingHand1 11
-    seat2 refused "no such cell": world.state sheddingRank 11
+    seat2 refused "no such cell": world.state sheddingHand1 19
+    seat2 refused "no such cell": world.state sheddingRank 19
     seat1: world.state sheddingSealed
-    seat1 refused "no such cell": world.state sheddingDeck 1
+    seat1 refused "no such cell": world.state sheddingDeck 2
     ticks 2
   }
   expect {
@@ -121,7 +123,7 @@ test "a hand reads whole to its owner and as backs to the other seats" {
 test "gathering deals a new game" {
   when {
     ticks 40
-    seat1: world.state.cell.set sheddingAct1 play 11
+    seat1: world.state.cell.set sheddingAct1 play 19
     ticks 3
     seat3: world.state.cell.set shedding phase 4
     ticks 60

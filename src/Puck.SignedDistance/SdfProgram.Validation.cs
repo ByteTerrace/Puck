@@ -437,9 +437,9 @@ public sealed partial class SdfProgram {
                 paramName: instructionsParamName
             );
 
-            if (SdfFieldBlends.ScopeOnlyOf(value: ((SdfBlendOp)instruction.Blend))) {
+            if (SdfFieldBlends.OperandOf(value: ((SdfBlendOp)instruction.Blend)) != SdfBlendOperand.None) {
                 throw new ArgumentException(
-                    message: $"Instruction {index} is a ShapeBlend carrying blend {((SdfBlendOp)instruction.Blend)}; Morph, StairsUnion, and StairsSubtraction are valid only on PopField instructions.",
+                    message: $"Instruction {index} is a ShapeBlend carrying blend {((SdfBlendOp)instruction.Blend)}, which reads a scope's operand and is valid only on PopField instructions.",
                     paramName: instructionsParamName
                 );
             }

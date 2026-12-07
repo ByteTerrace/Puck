@@ -1,5 +1,6 @@
 using System.Globalization;
 using Puck.Maths;
+using Puck.Physics.Motion;
 using Puck.World.Protocol;
 
 namespace Puck.World.Client;
@@ -124,6 +125,8 @@ public sealed class WorldDocumentStateView : IWorldStateView {
     private bool[] m_bodyStateApplied = [];
     private bool[] m_bodyStateMoved = [];
     private int[] m_bodyStateOrdinals = [];
+    // Whether each slot is a timer, whose presented seconds count down between deliveries.
+    private bool[] m_bodyStateTimers = [];
 
     private WorldDefinition? m_shaped;
     private readonly Dictionary<int, WorldObservedRow> m_observations = [];
@@ -241,11 +244,16 @@ public sealed class WorldDocumentStateView : IWorldStateView {
                 : -1
             );
 
+            var applied = ((stateCell >= 0) && m_bodyStateApplied[stateBody]);
+            // A timer with time left counts down one second a second until its next read.
+            var counting = (applied && m_bodyStateTimers[stateSlot] && (m_bodyState[stateCell] > 0L));
+
             sample = new WorldStateSample(
                 Max: null,
                 Min: null,
-                Motion: WorldStateMotion.Still,
-                Value: (((stateCell >= 0) && m_bodyStateApplied[stateBody])
+                Motion: (counting ? WorldStateMotion.Advancing : WorldStateMotion.Still),
+                PerSecond: (counting ? -1d : 0d),
+                Value: (applied
                     ? CellValue.Fixed(rawBits: m_bodyState[stateCell])
                     : default)
             );
@@ -372,8 +380,9 @@ public sealed class WorldDocumentStateView : IWorldStateView {
     }
     /// <summary>Applies one snapshot's cell writes (<see cref="WorldSnapshot.FieldCells"/>): a field write to the cells
     /// a field row is read from, and a document row's cells (a write naming a row) to the arena the view reads every
-    /// other row from, clocks included. A row replacement rewrites only the cells it changes. It names each row a write moved, so the owner refreshes the mirror slots bound
-    /// to it (<see cref="WorldStateMirror.RefreshRows"/>) or notes them for its next refresh. A write naming a field or
+    /// other row from, clocks included. A row replacement rewrites only the cells it changes. It names each row a write
+    /// moved, so the owner refreshes the mirror slots bound to it in the image's refresh
+    /// (<see cref="WorldStateMirror.Advance"/>). A write naming a field or
     /// a cell the delivered lattice does not hold is ignored. It allocates nothing unless the delivered lattice changed
     /// shape, which starts every field's cells at zero until the next full snapshot writes them.</summary>
     /// <param name="deltas">The snapshot's cell writes.</param>
@@ -521,7 +530,7 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         Array.Fill(array: m_bodyStateMoved, value: true);
     }
     /// <summary>Names each body-state row a value moved since the last call, so the owner refreshes the mirror slots
-    /// bound to it (<see cref="WorldStateMirror.RefreshRows"/>), and forgets them.</summary>
+    /// bound to it in the image's refresh (<see cref="WorldStateMirror.Advance"/>), and forgets them.</summary>
     /// <param name="moved">Receives the catalog ordinal of each moved row; at least <see cref="MaxMovedBodyState"/>
     /// long.</param>
     /// <returns>How many ordinals <paramref name="moved"/> received.</returns>
@@ -557,11 +566,13 @@ public sealed class WorldDocumentStateView : IWorldStateView {
             m_bodyStateApplied = new bool[((slots == 0) ? 0 : (width / slots))];
             m_bodyStateMoved = new bool[slots];
             m_bodyStateOrdinals = new int[slots];
+            m_bodyStateTimers = new bool[slots];
         }
 
         for (var slot = 0; (slot < slots); slot++) {
             var body = (slot < bodyState.Count);
 
+            m_bodyStateTimers[slot] = ((body ? bodyState[slot] : identityState[(slot - bodyState.Count)]).Kind == ActionStateKind.Timer);
             m_bodyStateOrdinals[slot] = (document.StateCatalog.TryResolve(
                 handle: out var handle,
                 lane: (body

@@ -52,8 +52,6 @@ public sealed class HostCompetitionRecorder : IDisposable {
     private readonly Lock m_gate = new();
     private readonly long m_begun = Stopwatch.GetTimestamp();
     private readonly DateTime m_began = DateTime.UtcNow;
-    private (ulong Idle, ulong Total)? m_first;
-    private (ulong Idle, ulong Total)? m_last;
     private int m_readings;
     private bool m_finished;
 
@@ -70,10 +68,6 @@ public sealed class HostCompetitionRecorder : IDisposable {
         lock (m_gate) {
             if (m_finished) { return; }
 
-            var times = HostProcessorTime.CpuTimes();
-
-            m_first ??= times;
-            m_last = times ?? m_last;
             m_readings++;
 
             var processes = Process.GetProcesses();
@@ -179,12 +173,11 @@ public sealed class HostCompetitionRecorder : IDisposable {
                 track.Handle?.Dispose();
             }
 
-            // The machine's busy time less the measurement's own is the competition, with the kernel and interrupt time the
-            // measurement's work causes, which no process owns.
-            // The background a quiet reservation's settle measured is the machine's own (the desktop, a game client, the
-            // agent session), so the load is judged above it.
-            var load = ForeignLoad.Between(after: m_last, before: m_first, ownCpuSeconds: own, wallSeconds: wall).Above(baseline: QuietReservation.Current()?.Baseline);
+            // The competition is the time the other processes used (ForeignLoad.Of). The background a quiet reservation's
+            // settle measured is the machine's own (the desktop, a game client, the agent session), so the load is judged
+            // above it.
             var attributed = m_others.Values.Sum(selector: static track => track.Used);
+            var load = ForeignLoad.Of(othersCpuSeconds: attributed, wallSeconds: wall).Above(baseline: QuietReservation.Current()?.Baseline);
             var top = HostCompetitor.Rank(uses: m_others.Values.Select(selector: static track => (track.Name, track.Used)));
             var worlds = m_worlds.Order(comparer: StringComparer.Ordinal).ToArray();
             var disturbed = new List<string>();

@@ -46,13 +46,18 @@ namespace Puck.World.Authoring;
 /// read through a second-order response. Refused on an integrating signal and on a <see cref="SignalDriverPrefix"/>
 /// signal, whose phase is a running cycle rather than a level; the world validator refuses a name its
 /// <c>dynamics</c> section does not declare.</param>
-/// <param name="CadenceBy">Scales <see cref="Cadence"/> each frame by a curve of an earlier driver's phase, or null to
-/// keep it fixed. A stride on planar travel that takes its radians per metre from a curve of the body's speed
-/// lengthens its stride as the body speeds up, so its step rate rises less than its speed does.</param>
-/// <param name="WeightBy">Sets the level the weight eases toward while the gate holds, from a curve of an earlier
-/// driver's phase clamped to [0, 1], or null for 1. Two drivers reading one stride's phase through
+/// <param name="CadenceBy">Scales <see cref="Cadence"/> each frame by the product of one or more curves, each of an
+/// earlier driver's phase, or null to keep it fixed; authored as one curve or an array of them, as
+/// <see cref="WeightBy"/> is. A stride on planar travel that takes its radians per metre from a curve of the body's speed
+/// lengthens its stride as the body speeds up, so its step rate rises less than its speed does; a second curve of the
+/// travel direction shortens it for a sidestep.</param>
+/// <param name="WeightBy">Sets the level the weight eases toward while the gate holds: the product of one or more curves,
+/// each of an earlier driver's phase and clamped to [0, 1], or null for 1. Authored as one curve or an array of them;
+/// a single curve canonicalizes to the array form. Two drivers reading one stride's phase through
 /// <see cref="SignalDriverPrefix"/>, one weighted by a falling curve of speed and one by a rising one, cross-fade a walk
-/// into a run without their legs ever leaving step.</param>
+/// into a run without their legs ever leaving step; a second curve of the travel direction blends a forward stride
+/// with a sidestep and a backpedal the same way, so a cycle authored for each direction plays where the body
+/// travels.</param>
 /// <param name="Parts">The driver's mask: ids of the creation's parts (<see cref="CreationPartDocument"/>). The driver's
 /// swings, slides and clip poses play only on shapes those parts cover, and a replacing driver reduces earlier drivers
 /// only there. Null is the shapes the driver itself poses.</param>
@@ -66,6 +71,17 @@ namespace Puck.World.Authoring;
 /// only that seat's picture, never what the authority computes. The channel must be a button or an axis.</param>
 /// <param name="LeadSeconds">How long, in seconds, an unanswered guess may show (null =
 /// <see cref="DefaultLeadSeconds"/>). Finite and positive; meaningful only with <see cref="Lead"/>.</param>
+/// <param name="Limit">The largest magnitude an instantaneous signal reads, in the signal's own units, before its
+/// cadence and <see cref="Dynamics"/> (null = unlimited): a hip that trails an ordinary turn but must not wind itself
+/// round a pivot reads its turn rate through a limit, as a body's own reach bounds how far it leans. Finite and positive;
+/// refused on an integrating signal and on a <see cref="SignalDriverPrefix"/> signal.</param>
+/// <param name="Range">The signal's values <c>[from, to]</c> that read as zero and one, before its cadence (null =
+/// the signal as it is): the reading is <c>(signal − from) / (to − from)</c>, after <see cref="Limit"/>, held at zero
+/// and one beyond them. A move's
+/// countdown, <c>state.bodyState.&lt;timer&gt;</c> read over <c>[its seconds, 0]</c>, reads the share of the move
+/// gone, so a progress layer plays from the move's start to its end at whatever moment a frame presents. Two finite,
+/// different numbers, literal; refused on an integrating signal and on a <see cref="SignalDriverPrefix"/>
+/// signal.</param>
 public sealed record CreationDriverDocument(
     string Name,
     string Signal,
@@ -74,13 +90,27 @@ public sealed record CreationDriverDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? BlendInSeconds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? BlendOutSeconds = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Dynamics = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CreationDriverCurveDocument? CadenceBy = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CreationDriverCurveDocument? WeightBy = null,
+    [property: JsonConverter(typeof(DriverCurvesJsonConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CreationDriverCurveDocument>? CadenceBy = null,
+    [property: JsonConverter(typeof(DriverCurvesJsonConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CreationDriverCurveDocument>? WeightBy = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Parts = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Mode = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Lead = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? LeadSeconds = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? LeadSeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Limit = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector2? Range = null
 ) {
+    /// <summary>Returns what a signal reads as before the driver's cadence: clamped to plus or minus
+    /// <see cref="Limit"/> when one is authored, then mapped through <see cref="Range"/> onto <c>[0, 1]</c> when one
+    /// is.</summary>
+    /// <param name="signal">The signal's value, in its own units.</param>
+    /// <returns>The reading.</returns>
+    public float Reading(float signal) {
+        var limited = ((Limit is { } limit) ? Math.Clamp(value: signal, min: -limit, max: limit) : signal);
+
+        return ((Range is { Reference: null, Value: var range })
+            ? Math.Clamp(value: ((limited - range.X) / (range.Y - range.X)), min: 0f, max: 1f)
+            : limited);
+    }
     /// <summary>The seconds an unanswered guess may show when <see cref="LeadSeconds"/> is not authored.</summary>
     public const float DefaultLeadSeconds = 0.25f;
     /// <summary>The layering mode that adds a driver's motion to the drivers before it, the default.</summary>
@@ -208,6 +238,49 @@ public sealed record CreationDriverCurveDocument(
     string Driver,
     string Curve
 );
+/// <summary>Reads a driver's <see cref="CreationDriverDocument.CadenceBy"/> or <see cref="CreationDriverDocument.WeightBy"/> as either one curve or an array of them, and
+/// always writes the array, as <see cref="DriverGateJsonConverter"/> does for a gate.</summary>
+public sealed class DriverCurvesJsonConverter : JsonConverter<IReadOnlyList<CreationDriverCurveDocument>> {
+    /// <inheritdoc/>
+    public override IReadOnlyList<CreationDriverCurveDocument>? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
+        var info = (System.Text.Json.Serialization.Metadata.JsonTypeInfo<CreationDriverCurveDocument>)options.GetTypeInfo(type: typeof(CreationDriverCurveDocument));
+
+        if (reader.TokenType == JsonTokenType.StartObject) {
+            return [(JsonSerializer.Deserialize(jsonTypeInfo: info, reader: ref reader) ?? throw new JsonException(message: "a weightBy curve is an object."))];
+        }
+
+        if (reader.TokenType != JsonTokenType.StartArray) {
+            throw new JsonException(message: "weightBy is one curve or an array of curves.");
+        }
+
+        var curves = new List<CreationDriverCurveDocument>();
+
+        while (reader.Read()) {
+            if (reader.TokenType == JsonTokenType.EndArray) {
+                return curves;
+            }
+
+            curves.Add(item: (JsonSerializer.Deserialize(jsonTypeInfo: info, reader: ref reader) ?? throw new JsonException(message: "a weightBy curve is an object.")));
+        }
+
+        throw new JsonException(message: "a weightBy array is unterminated.");
+    }
+    /// <inheritdoc/>
+    public override void Write(Utf8JsonWriter writer, IReadOnlyList<CreationDriverCurveDocument> value, JsonSerializerOptions options) {
+        ArgumentNullException.ThrowIfNull(argument: writer);
+        ArgumentNullException.ThrowIfNull(argument: value);
+
+        var info = (System.Text.Json.Serialization.Metadata.JsonTypeInfo<CreationDriverCurveDocument>)options.GetTypeInfo(type: typeof(CreationDriverCurveDocument));
+
+        writer.WriteStartArray();
+
+        foreach (var curve in value) {
+            JsonSerializer.Serialize(jsonTypeInfo: info, value: curve, writer: writer);
+        }
+
+        writer.WriteEndArray();
+    }
+}
 /// <summary>Reads a driver's gate as either one token or an array of them, and always writes the array — the
 /// single-token spelling stays authorable while every consumer past the parse sees one shape.</summary>
 public sealed class DriverGateJsonConverter : JsonConverter<IReadOnlyList<string>> {

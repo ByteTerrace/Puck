@@ -341,7 +341,7 @@ public sealed class PrototypeMeshLawTests {
         ), stream: default);
         public IReadOnlyList<SdfMeshDraw> Frame() {
             m_emitter.Tick(deltaSeconds: FrameSeconds);
-            _ = m_frames.CaptureFrame(
+            _ = m_frames.CaptureOfflineFrame(
                 deltaSeconds: FrameSeconds,
                 height: 64,
                 interpolationAlpha: 0f,

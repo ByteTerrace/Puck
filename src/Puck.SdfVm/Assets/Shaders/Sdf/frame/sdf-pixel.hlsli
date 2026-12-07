@@ -39,7 +39,7 @@ SdfPixel sdfPixelAt(ViewportData view, uint2 pixel, uint viewIndex) {
     p.pixelFootprint = ((2.0 * view.right.w) / max(float(rectDims.y), 1.0));
     p.rayOrigin = view.position.xyz;
     p.rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(rectDims)));
-    p.viewMode = (int)round(view.forward.w);
+    p.viewMode = sdfViewMode(view);
     p.farDistance = worldFarDistance(view);
 
     return p;

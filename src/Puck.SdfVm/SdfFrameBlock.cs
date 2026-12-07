@@ -79,6 +79,7 @@ public static partial class SdfFrameBlock {
     private static readonly int GridWorldOrigin = Offset(member: SdfWorldPackage.GridWorldOrigin);
     private static readonly int GridWorldPitch = Offset(member: SdfWorldPackage.GridWorldPitch);
     private static readonly int PreviousView = Offset(member: SdfWorldPackage.PreviousView);
+    private static readonly int PreviousFlowLanes = Offset(member: SdfWorldPackage.PreviousFlowLanes);
     private static readonly int Jitter = Offset(member: SdfWorldPackage.Jitter);
     internal static readonly int ViewsRate = Offset(member: SdfWorldPackage.ViewsRate);
     private static readonly int HistoryFrames = Offset(member: SdfWorldPackage.HistoryFrames);
@@ -120,6 +121,7 @@ public static partial class SdfFrameBlock {
     private static readonly int ViewBase = Offset(member: SdfWorldPackage.ViewBase);
     private static readonly int ViewForward = Offset(member: SdfWorldPackage.ViewForward);
     private static readonly int ViewPosition = Offset(member: SdfWorldPackage.ViewPosition);
+    private static readonly int ThinViewer = Offset(member: SdfWorldPackage.ThinViewer);
     private static readonly int ViewRight = Offset(member: SdfWorldPackage.ViewRight);
     private static readonly int ViewUp = Offset(member: SdfWorldPackage.ViewUp);
     private static readonly int ViewportCount = Offset(member: SdfWorldPackage.ViewportCount);
@@ -191,6 +193,7 @@ public static partial class SdfFrameBlock {
         var rows = MemoryMarshal.Cast<byte, float>(span: block.Slice(length: (24 * sizeof(float)), start: PreviousView));
 
         rows.Clear();
+        WriteVector4(block: block, offset: PreviousFlowLanes, value: (valid ? view.FlowLanes : default));
         if (!valid) {
             return;
         }
@@ -199,7 +202,7 @@ public static partial class SdfFrameBlock {
         rows[0] = camera.Position.X; rows[1] = camera.Position.Y; rows[2] = camera.Position.Z; rows[3] = 1f;
         rows[4] = camera.Right.X; rows[5] = camera.Right.Y; rows[6] = camera.Right.Z; rows[7] = camera.TanHalfFieldOfView;
         rows[8] = camera.Up.X; rows[9] = camera.Up.Y; rows[10] = camera.Up.Z; rows[11] = camera.AspectRatio;
-        rows[12] = camera.Forward.X; rows[13] = camera.Forward.Y; rows[14] = camera.Forward.Z;
+        rows[12] = camera.Forward.X; rows[13] = camera.Forward.Y; rows[14] = camera.Forward.Z; rows[15] = view.FlowClock;
         rows[16] = view.Width; rows[17] = view.Height; rows[18] = view.Jitter.X; rows[19] = view.Jitter.Y;
         rows[20] = camera.Near;
         rows[21] = camera.FrustumOffset.X;
@@ -275,12 +278,12 @@ public static partial class SdfFrameBlock {
 
         var snapshot = frame.Views[view];
         var camera = snapshot.Camera;
+        var far = snapshot.FarDistanceOf(sceneDistance: frame.FarDistance);
         var quality = snapshot.Quality;
         var rate = frame.Settings.ViewsRate ?? SdfViewsRate.Full;
 
         WriteUInt32(block, ViewsRate, (uint)rate.MaxRate);
-        WriteUInt32(block, ViewsRate + sizeof(uint), (uint)rate.TileSize);
-        block.Slice(ViewsRate + 2 * sizeof(uint), 2 * sizeof(uint)).Clear();
+        block.Slice(ViewsRate + sizeof(uint), 3 * sizeof(uint)).Clear();
 
         WriteUInt32(block: block, offset: ImageExtent, value: width);
         WriteUInt32(block: block, offset: (ImageExtent + sizeof(uint)), value: height);
@@ -289,6 +292,7 @@ public static partial class SdfFrameBlock {
         WriteUInt32(block: block, offset: ScreenCount, value: tables.ScreenCount);
         WriteUInt32(block: block, offset: MeshDraws, value: tables.MeshDraws);
         WriteVector3(block: block, offset: ViewPosition, value: camera.Position);
+        WriteVector4(block: block, offset: ThinViewer, value: new Vector4(value: camera.Position, w: 1f));
         WriteVector3(block: block, offset: ViewRight, value: camera.Right);
         WriteVector3(block: block, offset: ViewUp, value: camera.Up);
         WriteVector3(block: block, offset: ViewForward, value: camera.Forward);
@@ -300,7 +304,7 @@ public static partial class SdfFrameBlock {
         WriteVector4(block: block, offset: ViewClip, value: ((snapshot.Clip.Depth > 0f)
             ? new Vector4(x: snapshot.Clip.Depth, y: MathF.Max(x: 0f, y: snapshot.Clip.Radius), z: snapshot.Clip.Spread, w: 0f)
             : Vector4.Zero));
-        WriteSingle(block: block, offset: FarDistance, value: frame.FarDistance);
+        WriteSingle(block: block, offset: FarDistance, value: far);
         WriteUInt32(block: block, offset: DebugMode, value: ((uint)tables.DebugMode));
         WriteVector4(block: block, offset: DebugOptions, value: new Vector4(x: tables.DebugOptions.Tolerance, y: (tables.DebugOptions.Bodies ? 1f : 0f), z: tables.DebugOptions.Band, w: 0f));
         WriteIndirectControls(block: block, frame: frame);
@@ -320,9 +324,9 @@ public static partial class SdfFrameBlock {
             var selected = ((lights.Count <= 256) ? stackalloc int[lights.Count] : new int[lights.Count]);
 
             SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.LightSelections);
-            var selectedCount = SdfLightSelection.Select(camera: in camera, destination: selected, exposure: viewExposure, far: frame.FarDistance, lights: lights);
+            var selectedCount = SdfLightSelection.Select(camera: in camera, destination: selected, exposure: viewExposure, far: far, lights: lights);
 
-            occluding = SdfLightSelection.SelectOccluders(camera: in camera, exposure: viewExposure, far: frame.FarDistance, selectedLights: selected[..selectedCount], lights: lights, occluders: occluders);
+            occluding = SdfLightSelection.SelectOccluders(camera: in camera, exposure: viewExposure, far: far, selectedLights: selected[..selectedCount], lights: lights, occluders: occluders);
         }
 
         WriteUInt32(block: block, offset: OccluderCount, value: ((uint)occluders.Count));
@@ -437,14 +441,15 @@ public static partial class SdfFrameBlock {
 
         return reads;
     }
-    // The flow layer's clock at the frame's presented tick (SdfFlow.Clock): the one value the flow layer's phase enters the
-    // kernels through. Zero for a program with no flow, so its views stand while nothing else changes.
+    // The flow layer's clock at the frame's presented tick (SdfFlow.Clock): the one value the flow layer's phase, and the
+    // lean of a bent draw (SdfMeshDraw.Bend), enter the kernels through. Zero for a program with no flow and no bent draw,
+    // so its views stand while nothing else changes.
     internal static float FlowClockOf(SdfFrame frame) =>
-        (((ShadeReadsOf(frame: frame) & SdfShadeReads.Clock) != 0) ? SdfFlow.Clock(seconds: frame.Clock.Integrate(modulus: SdfFlow.ClockPeriodSeconds, ratePerSecond: 1d)) : 0f);
+        ((frame.HasMeshBend || ((ShadeReadsOf(frame: frame) & SdfShadeReads.Clock) != 0)) ? SdfFlow.Clock(seconds: frame.Clock.Integrate(modulus: SdfFlow.ClockPeriodSeconds, ratePerSecond: 1d)) : 0f);
     // The world's render lanes (SdfFrame.WorldLanes): the one value a world lane enters the kernels through. Zero for a
     // frame whose program materials and volumes read none, so its views stand while the world's state moves.
     internal static Vector4 WorldLanesOf(SdfFrame frame) {
-        if ((ShadeReadsOf(frame: frame) & SdfShadeReads.WorldLanes) != 0) { return frame.WorldLanes; }
+        if (frame.HasMeshBend || ((ShadeReadsOf(frame: frame) & SdfShadeReads.WorldLanes) != 0)) { return frame.WorldLanes; }
         foreach (var volume in frame.Volumes) {
             if (volume.IntensityLane >= SdfLanes.FirstWorld) { return frame.WorldLanes; }
         }

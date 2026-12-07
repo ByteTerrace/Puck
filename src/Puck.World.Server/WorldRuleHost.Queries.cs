@@ -518,6 +518,11 @@ public sealed partial class WorldRuleHost {
             Refused: true
         ),
             WorldQuery.PlayerPlace place when (Host.Body(index: place.Index) is not null) => DescribePlace(index: place.Index),
+            WorldQuery.PlayerTrace trace when (Host.Body(index: trace.Index) is { } body) => new QueryAnswer(Text: body.DescribeTrace(index: trace.Index, tick: Tick, rateHz: Host.Document.Definition.SimulationRateHz)),
+            WorldQuery.PlayerTrace trace => new QueryAnswer(
+            Text: $"[body.trace: body:{trace.Index} is not an active population entry — see world.population]",
+            Refused: true
+        ),
             WorldQuery.PlayerPlace place => new QueryAnswer(
             Text: $"[body.place: body:{place.Index} is not an active population entry — see world.population]",
             Refused: true

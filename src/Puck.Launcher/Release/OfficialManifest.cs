@@ -71,13 +71,13 @@ public static class OfficialSourceContentTypes {
 /// document is not, on its own, a loadable one), the workspace file that authors it, and its object-store
 /// location.</summary>
 /// <param name="Name">The document's name (<c>WorldDocumentName</c>), relative to the worlds directory and
-/// forward-slash separated, with no file suffix — the spelling a <c>basis</c> or <c>imports[].document</c> uses
+/// forward-slash separated, with no file suffix — the spelling an <c>imports[].document</c> uses
 /// (<c>games/klondike</c>, <c>puck</c>, <c>shards/quilt-ne</c>).</param>
 /// <param name="Source">The <see cref="OfficialSourceEntry.Name"/> of the <see cref="OfficialManifest.Sources"/> file
 /// that authors this document: its <c>.puck</c> source when it has one (<c>games/klondike.puck</c>), else its own
 /// <c>.world.json</c> file. A composition source authors one document per world it declares, each named beside
 /// the source by its declared world name.</param>
-/// <param name="Role">One of <c>world</c>, <c>basis</c>, <c>fragment</c>, <c>shard</c> — see
+/// <param name="Role">One of <c>world</c>, <c>standard</c>, <c>fragment</c>, <c>shard</c> — see
 /// <see cref="OfficialDocumentRoles"/>.</param>
 /// <param name="DocumentId">The document's own <c>documentId</c>, or <see langword="null"/> when it authors
 /// none.</param>
@@ -92,8 +92,8 @@ public static class OfficialSourceContentTypes {
 /// <param name="ContentType">The MIME type a server answers this object with.</param>
 /// <param name="Pin">The <c>sha256-64/&lt;hex16&gt;</c> content-address pin
 /// <c>WorldDefinitionFileSource.ComputeContentHash</c> mints for this document's own bytes, when
-/// the document declares neither <c>basis</c> nor <c>imports</c> (the one case that pin covers); <see
-/// langword="null"/> for a document the engine would instead pin via a basis/imports composition chain, which this
+/// the document declares no <c>imports</c> (the one case that pin covers); <see langword="null"/> for a document
+/// the engine would instead pin via its imports composition, which this
 /// entry does not compute (see <see cref="OfficialComposedEntry.Pin"/> for the one document this tree does compose
 /// and pin that way).</param>
 public sealed record OfficialDocumentEntry(
@@ -110,7 +110,7 @@ public sealed record OfficialDocumentEntry(
     string? Pin
 );
 /// <summary>One fully-composed world this tree ships — today exactly the root document <c>puck</c>, resolved
-/// through its whole basis-and-imports graph, parsed, migrated, and validated, then re-serialized to canonical
+/// through its whole imports graph, parsed, migrated, and validated, then re-serialized to canonical
 /// bytes: the exact document a client boots.</summary>
 /// <param name="DocumentId">The composed world's <c>documentId</c>.</param>
 /// <param name="Name">The root document's name (<c>puck</c>), spelled as <see cref="OfficialDocumentEntry.Name"/> is.</param>
@@ -204,15 +204,15 @@ public sealed record OfficialManifest(
     public IDictionary<string, JsonElement>? Extensions { get; set; }
 }
 /// <summary>The closed <see cref="OfficialDocumentEntry.Role"/> vocabulary: <c>shard</c> for a document under the
-/// worlds directory's <c>shards/</c> subdirectory (checked first — a shard also carries a <c>documentId</c> and a
-/// <c>basis</c>, which would otherwise read as <c>world</c>); <c>basis</c> for the one document named
-/// <c>standard</c>; <c>world</c> for a document declaring a non-empty <c>documentId</c>; <c>fragment</c>
+/// worlds directory's <c>shards/</c> subdirectory (checked first — a shard also carries a <c>documentId</c>, which
+/// would otherwise read as <c>world</c>); <c>standard</c> for the one document named <c>standard</c>; <c>world</c>
+/// for a document declaring a non-empty <c>documentId</c>; <c>fragment</c>
 /// for everything else (a document imported into a host — most declare <c>exports</c>, but a handful of unaliased,
 /// unexported fragments merge wholesale and still fall here, since they are neither a standalone world nor named nor
 /// shard-placed).</summary>
 public static class OfficialDocumentRoles {
     /// <summary>The one document named <c>standard</c>.</summary>
-    public const string Basis = "basis";
+    public const string Standard = "standard";
     /// <summary>Everything else — imported into a host, whether or not it declares <c>exports</c>.</summary>
     public const string Fragment = "fragment";
     /// <summary>A document under <c>shards/</c>.</summary>
@@ -221,5 +221,5 @@ public static class OfficialDocumentRoles {
     public const string World = "world";
 
     /// <summary>Every recognized role.</summary>
-    public static readonly IReadOnlySet<string> All = new HashSet<string>(comparer: StringComparer.Ordinal) { Shard, Basis, World, Fragment };
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(comparer: StringComparer.Ordinal) { Shard, Standard, World, Fragment };
 }

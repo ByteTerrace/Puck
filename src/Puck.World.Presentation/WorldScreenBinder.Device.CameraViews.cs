@@ -3,7 +3,6 @@ using Puck.Abstractions.Presentation;
 using Puck.Commands;
 using Puck.Maths;
 using Puck.SdfVm;
-using Puck.SdfVm.Views;
 using Puck.SignedDistance;
 using Puck.World.Client;
 
@@ -24,12 +23,11 @@ public sealed partial class WorldScreenBinder {
     /// with what the world's nested-view table gives up at its presented size added
     /// (<see cref="WorldRenderSettings.NestedRestriction(string?)"/>). The view's instance renders it from the world's
     /// residency (<see cref="TryResolveView"/>), and the registration's export is set on its node.</remarks>
-    public void FilmViews(DynamicTransform[] transforms, ulong authoritativeTick, float presentationSeconds, List<SdfViewSnapshot> views) {
+    public void FilmViews(DynamicTransform[] transforms, double worldSeconds, List<SdfViewSnapshot> views) {
         ArgumentNullException.ThrowIfNull(argument: transforms);
         ArgumentNullException.ThrowIfNull(argument: views);
 
         m_viewTransforms = transforms;
-        var clock = new SdfCameraClock(AuthoritativeTick: authoritativeTick, PresentationSeconds: presentationSeconds);
         m_hostViewCount = views.Count;
         m_cameraViewIndices.Clear();
         m_hostLevels.Clear();
@@ -41,12 +39,12 @@ public sealed partial class WorldScreenBinder {
                 anchors: registration.Anchors,
                 camera: row,
                 client: m_client,
-                clock: in clock,
                 definition: m_client.Definition,
                 domains: m_domains,
                 facts: m_facts(),
                 mirror: m_client.StateMirror,
-                slot: PlayerRoster.SlotFromDisplay(number: registration.Seat)
+                slot: PlayerRoster.SlotFromDisplay(number: registration.Seat),
+                worldSeconds: worldSeconds
             );
             var camera = pose.Project(width: row.RenderWidth, height: row.RenderHeight);
 

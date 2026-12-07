@@ -61,17 +61,23 @@ let roadQuarterTurn = pi / 2
 function roadLoop(name, x0, x1, z0, z1, radius) = {
   name: name
   closed: true
-  knots: flatMap(range(0, 4), corner => map(range(0, 3), step => roadLoopKnot(
-    centre: [
-      [x1 - radius, z0 + radius]
-      [x1 - radius, z1 - radius]
-      [x0 + radius, z1 - radius]
-      [x0 + radius, z0 + radius]
-    ][corner],
-    radius: radius,
-    corner: corner,
-    step: step
-  )))
+  knots: flatMap(
+    range(0, 4),
+    corner => map(
+      range(0, 3),
+      step => roadLoopKnot(
+        centre: [
+          [x1 - radius, z0 + radius]
+          [x1 - radius, z1 - radius]
+          [x0 + radius, z1 - radius]
+          [x0 + radius, z0 + radius]
+        ][corner],
+        radius: radius,
+        corner: corner,
+        step: step
+      )
+    )
+  )
 }
 
 // One knot of a road loop's corner: `step` 0 where the arc leaves the straight before it, 1 at its middle and 2 where
@@ -107,7 +113,16 @@ let vehicleProfile = { name: "vehicle", exclude ["pavement"] }
 // producers, each name mapped to `vehicleRouteSteering`. A vehicle steps and steers on every tick while a player is
 // within `farBeyond` metres of it; farther than that from every player, and in a town nobody walks, it updates at
 // `farMotionSeconds` and `farSteeringSeconds`, still driving its route at its own speed.
-template vehicleDesign(domain, speed = 8, shaping = walkerMotion.shaping, routes = {}, profile = null, farBeyond = 70, farMotionSeconds = 0.5, farSteeringSeconds = 1) {
+template vehicleDesign(
+  domain,
+  speed = 8,
+  shaping = walkerMotion.shaping,
+  routes = {},
+  profile = null,
+  farBeyond = 70,
+  farMotionSeconds = 0.5,
+  farSteeringSeconds = 1
+) {
   targetRegisters [
     { name: "route", maximumRange: 1000, maximumHalfAngleDegrees: 180, requiresLineOfSight: false }
   ]
@@ -191,15 +206,18 @@ template vehicleLooks(colors, trim = "#2F2A26", canopy = "#EBDDBF") {
     }
   }
 
-  looks: map(range(0, length(colors)), i => {
-    name: $"vehicle-{i}"
-    scale: 1
-    source: creation(prototypeId: $"vehicle-{i}")
-    motion {
-      replayFrames: false
-      secondsPerFrame: 0
+  looks: map(
+    range(0, length(colors)),
+    i => {
+      name: $"vehicle-{i}"
+      scale: 1
+      source: creation(prototypeId: $"vehicle-{i}")
+      motion {
+        replayFrames: false
+        secondsPerFrame: 0
+      }
     }
-  })
+  )
 }
 
 // Every navigated vehicle's loop. `vehicles` lists each as `{ key, stops, first }`: `key` its body number, `stops` the
@@ -313,13 +331,11 @@ template vehicleCrossings(vehicles, crossings) {
   }
 }
 
-// One stop coordinate of every vehicle as a Fixed row keyed by body number, each value on a 1/1024 m step: written out,
-// since a declaration would read a row whose coordinates are all whole metres as Int.
+// One stop coordinate of every vehicle as a Fixed row keyed by body number, each value on a 1/1024 m step.
 template vehicleStopRow(name, vehicles, values) {
-  row {
-    name: name
-    kind: "Fixed"
-    capacity: length(vehicles)
-    cells: map(range(0, length(vehicles)), i => { key: $"{vehicles[i].key}", value: (round(values[i] * 1024) / 1024) })
+  table name: Fixed capacity(length(vehicles)) {
+    for i in range(0, length(vehicles)) {
+      $"{vehicles[i].key}" = round(values[i] * 1024) / 1024
+    }
   }
 }

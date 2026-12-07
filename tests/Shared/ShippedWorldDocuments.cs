@@ -142,9 +142,7 @@ internal static class ShippedWorldDocuments {
                 continue;
             }
 
-            var (basis, imports) = References(path: current);
-
-            foreach (var reference in ((basis is null) ? imports : imports.Prepend(element: basis))) {
+            foreach (var reference in References(path: current).Imports) {
                 if (TryResolveImportedPath(indices: indices, reference: reference, referrer: current) is { } target && IsUnder(target, worlds)) {
                     queue.Enqueue(item: target);
                 }
@@ -294,8 +292,9 @@ internal static class ShippedWorldDocuments {
 
         return false;
     }
-    // The basis and imports a file names: a source's from its parse (a source that does not parse names none, and its
-    // compile reports why), a document's from its JSON.
+    // The imports a file names, and the first of its defaults imports (the document it refines, whose chain a test world
+    // is proven along): a source's from its parse (a source that does not parse names none, and its compile reports
+    // why), a document's from its JSON.
     private static (string? Basis, IReadOnlyList<string> Imports) References(string path) {
         if (!File.Exists(path: path)) {
             return (null, []);
@@ -306,21 +305,19 @@ internal static class ShippedWorldDocuments {
                 vocabulary: Puck.World.Transpiler.Lowering.WorldDocumentVocabulary.Instance
             ).Value;
 
-            return ((parsed is null)
-                ? (null, [])
-                : (parsed.Basis, [.. parsed.Statements.OfType<Puck.Transpiler.Ast.ImportNode>().Select(selector: static import => import.Path)]));
+            var sourceImports = (parsed?.Statements.OfType<Puck.Transpiler.Ast.ImportNode>().ToArray() ?? []);
+
+            return (sourceImports.FirstOrDefault(predicate: static import => import.Defaults)?.Path, [.. sourceImports.Select(selector: static import => import.Path)]);
         }
 
         using var document = JsonDocument.Parse(utf8Json: File.ReadAllBytes(path: path));
         var root = document.RootElement;
-        var basis = ((root.TryGetProperty(propertyName: "basis", value: out var named) && (named.ValueKind == JsonValueKind.String))
-            ? named.GetString()
-            : null);
-        var imports = ((root.TryGetProperty(propertyName: "imports", value: out var list) && (list.ValueKind == JsonValueKind.Array))
-            ? list.EnumerateArray().Where(predicate: static item => (item.ValueKind == JsonValueKind.String)).Select(selector: static item => item.GetString()!).ToArray()
+        var entries = ((root.TryGetProperty(propertyName: "imports", value: out var list) && (list.ValueKind == JsonValueKind.Array))
+            ? list.EnumerateArray().Where(predicate: static item => (item.ValueKind == JsonValueKind.Object) && item.TryGetProperty(propertyName: "document", value: out var name) && (name.ValueKind == JsonValueKind.String)).ToArray()
             : []);
+        var basis = entries.FirstOrDefault(predicate: static item => item.TryGetProperty(propertyName: "defaults", value: out var defaults) && (defaults.ValueKind == JsonValueKind.True));
 
-        return (basis, imports);
+        return (((basis.ValueKind == JsonValueKind.Object) ? basis.GetProperty(propertyName: "document").GetString() : null), [.. entries.Select(selector: static item => item.GetProperty(propertyName: "document").GetString()!)]);
     }
     private static string? TryResolveImportedPath(string referrer, string reference, Dictionary<string, WorldDirectoryClaims> indices) {
         if (!WorldDefinitionFileSource.TryResolveDocumentBeside(

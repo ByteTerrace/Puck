@@ -6,7 +6,6 @@ using Puck.Maths;
 using Puck.Overlays;
 using Puck.SdfVm;
 using Puck.Shaders;
-using Puck.SdfVm.Views;
 using Puck.SignedDistance;
 using Puck.World.Server;
 
@@ -125,7 +124,10 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     private int m_builtDefinitionRevision;
     private int m_builtCodeRevision;
     private IReadOnlyDictionary<string, CompiledPlacementFrame>? m_facetFrames;
-    private float m_elapsedSeconds;
+    // The window's own clock: the host frames' intervals summed, held while a capture converges and stepped by the world
+    // under lockstep. Only what stands outside the world reads it (the window layout's transitions); the world's
+    // animation reads m_worldSeconds.
+    private float m_displaySeconds;
     private double m_presentedSeconds;
     private SdfProgram? m_lastProgram;
 
@@ -927,20 +929,12 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         m_seatCameraRigs[slot] = rig;
         var fieldOfView = 0f;
 
-        var clock = new SdfCameraClock(
-            PresentationSeconds: m_elapsedSeconds,
-            AuthoritativeTick: m_client.Tick
-        );
-
         // The seat's rig frames the seat's perceived body, so an operand keyed $body (a chase framing's blend weight,
         // such as a body's wall or worn-screen focus) reads that body's cell; without these reads it reads its
         // fallback.
         rig.Reads = seatBodyReads;
 
-        (eye, target, fieldOfView) = rig.Resolve(
-            anchor: in anchor,
-            clock: in clock
-        );
+        (eye, target, fieldOfView) = rig.Resolve(anchor: in anchor);
 
         if ((releasedGaze is { } gaze) && view.AdoptFramingLook(
             bodyOrientation: bodyOrientation,
@@ -949,7 +943,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             direction: gaze,
             views: views
         )) {
-            (eye, target, fieldOfView) = chase.Resolve(anchor: in anchor, clock: in clock);
+            (eye, target, fieldOfView) = chase.Resolve(anchor: in anchor);
         }
 
         // The chase rig's authored orbit distance and look-at height are full-scale measurements — a shrunk body
@@ -1101,14 +1095,15 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             target: ref target
         );
 
-        // A seat whose state holds one of its world's framing rows (views.framings) eases onto that row's camera program.
+        // A seat whose state holds one of its world's framing rows (views.framings) eases onto that row's camera program,
+        // on the world's clock: the ease blends between bodies the world places, and a step on the display's clock
+        // instead moves the camera against them by however far the two clocks part each frame.
         var framingNear = view.Framings.Apply(
             anchor: in anchor,
             anchors: AnchorResolver(slot: slot),
             chase: chase.Dynamics,
-            clock: in clock,
             definition: definition,
-            deltaSeconds: deltaSeconds,
+            deltaSeconds: m_worldFrameSeconds,
             domains: m_domains,
             eye: ref eye,
             fieldOfView: ref fieldOfView,
@@ -1271,15 +1266,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             Orientation: VectorFunctions.FromBasis(forward: normal, right: right, up: up),
             Position: carried.Origin
         );
-        var clock = new SdfCameraClock(
-            PresentationSeconds: m_elapsedSeconds,
-            AuthoritativeTick: m_client.Tick
-        );
-
-        var (eye, target, fieldOfView) = rig.Resolve(
-            anchor: in anchor,
-            clock: in clock
-        );
+        var (eye, target, fieldOfView) = rig.Resolve(anchor: in anchor);
 
         return new WorldHeldView(
             Eye: eye,
@@ -1477,17 +1464,16 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
         bloom = m_settings.ResolveBloom(m_client.Definition.Render, cameraRow.Rig.Bloom);
 
-        var clock = new SdfCameraClock(PresentationSeconds: m_elapsedSeconds, AuthoritativeTick: m_client.Tick);
         var pose = m_client.NamedCameraFramer(name: name, slot: 0).Resolve(
             anchors: AnchorResolver(),
             camera: cameraRow,
             client: m_client,
-            clock: in clock,
             definition: m_client.Definition,
             domains: m_domains,
             facts: m_overlayFacts,
             mirror: m_client.StateMirror,
-            slot: 0
+            slot: 0,
+            worldSeconds: m_worldSeconds
         );
 
         if (!m_namedCameraCuts.TryGetValue(key: name, value: out var cut)) {
@@ -2008,7 +1994,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             views: m_client.Definition.Views,
             layoutOverride: m_composition.ActiveLayout,
             cameraOverride: cameraOverride,
-            elapsedSeconds: m_elapsedSeconds
+            elapsedSeconds: m_displaySeconds
         );
 
         var transitionScale = m_composer.CurrentRenderScale;
@@ -2208,13 +2194,14 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             // passes: native renders its output grid directly, a lower tier reconstructs a reduced grid inside the view's
             // own package. A layout transition dips only the grid inside that ceiling (ResolvedRenderScale), which
             // allocates and rebuilds nothing, so a view at a native ceiling, which reconstructs nothing, does not dip.
+            var fade = m_roster.Seat(slot: slot)!.View.Fade;
             var seatView = WorldCameraLook.Dress(program: m_seatProgram[slot], view: new SdfViewSnapshot(
                 Camera: camera,
                 Region: region
             ) {
                 Clip = m_seatClip[slot],
-                StampFade = (((presentedElsewhere is null) && m_animator.TryBodyTransformSlot(bodyIndex: m_anchor.PerceivedBody(slot: slot), transformSlot: out var fadeSlot, slotCount: out var fadeSlots))
-                    ? new SdfStampFade(fadeSlot, fadeSlots, m_roster.Seat(slot: slot)!.View.BodyOpacity)
+                StampFade = (((presentedElsewhere is null) && m_animator.TryBodyTransformSlot(bodyIndex: ((fade.Body >= 0) ? fade.Body : m_anchor.PerceivedBody(slot: slot)), transformSlot: out var fadeSlot, slotCount: out var fadeSlots))
+                    ? new SdfStampFade(fadeSlot, fadeSlots, fade.Opacity)
                     : default),
                 // The seat's own guess layer, drawn in this view alone: every other view, camera, anchor and pointer ray
                 // reads the shared pose (WorldCreationInstances.Guess.cs). A seat presented elsewhere takes its routed
@@ -2419,20 +2406,11 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // The camera views film this frame as views of it after its own, so they render from the world's residency.
         m_frameViews.Clear();
         m_frameViews.AddRange(collection: m_views);
+        var hostViewCount = m_frameViews.Count;
         m_binder.FilmViews(
-            authoritativeTick: m_client.Tick,
-            presentationSeconds: m_elapsedSeconds,
             transforms: transforms,
-            views: m_frameViews
-        );
-        // The next pack rates the bodies by the views this frame renders them through.
-        m_animator.RateBy(
-            codes: m_settings.RateTints,
-            counts: m_settings.RateCounts,
-            height: height,
-            intervals: m_settings.RateIntervals,
-            readings: m_settings.RateReadings,
-            views: m_frameViews
+            views: m_frameViews,
+            worldSeconds: m_worldSeconds
         );
 
         // Publish this frame's audio snapshot AFTER the transforms are packed and the view rigs resolved: emitter
@@ -2449,13 +2427,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // A view clock measures the frame's first view: one environment resolves the frame, so seats sharing a split
         // screen share it.
         m_client.StateMirror.ViewPoint = ((m_frameViews.Count > 0) ? m_frameViews[0].Camera.Position : null);
-        if (m_frameViews.Count > 0) {
-            // Scatter streams around every view, so a split screen's second seat stands among its own cells.
-            Span<Vector3> viewers = stackalloc Vector3[Math.Min(val1: m_frameViews.Count, val2: PlayerRoster.MaxSlots)];
-
-            for (var view = 0; (view < viewers.Length); view++) { viewers[view] = m_frameViews[view].Camera.Position; }
-            m_emitter.NoteScatterViewers(viewers: viewers);
-        }
 
         var lighting = m_environment.Resolve(
             definition: m_client.PresentationDefinition,
@@ -2497,19 +2468,17 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         }
 
         m_frameScreenRateCodes = null;
-        LatchHostDemand(height: height, views: m_frameViews);
         // The presentation's one frame, written again for each capture: a residency renders its own copy of it.
         m_dressedFrame = m_frameWriter.Write(
             content: new SdfFrameContent(
                 Program: program,
                 ProgramChanged: programChanged,
-                Time: m_elapsedSeconds,
+                // The world's presentation time, which a session view of this world presents its frames at too.
+                Time: ((float)m_worldSeconds),
                 Views: m_frameViews
             ) {
                 DynamicTransforms = transforms,
                 MovedTransforms = moved,
-                // The world this frame draws, for the scenes that are second scenes of it (AttachSharedWindow).
-                DemandWorld = this,
                 AnticipatedViews = m_anticipatedViews,
                 TickLocked = TickLocked,
                 ConvergesLighting = (LightingConvergence?.Invoke() ?? false),
@@ -2531,7 +2500,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 Exposure = WorldRenderSettings.Pinned(exposure: lighting.Exposure, pin: m_settings.ExposurePin),
                 Sky = lighting.Sky,
                 // The sky's and the media's clock: the engine tick the state mirror presented this frame's bound state
-                // at, never m_elapsedSeconds, so a frame at a given tick and fraction draws the same sky on every run.
+                // at, never the host frame's interval, so a frame at a given tick and fraction draws the same sky on every run.
                 Clock = m_client.StateMirror.Presented,
                 // render.lanes at the presented tick, resolved with the sky through the state mirror.
                 WorldLanes = lighting.Lanes,
@@ -2556,6 +2525,17 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         );
 
         FitSkyViews?.Invoke(m_frameViews, lighting.Sky, width, height);
+        m_displayDemand = m_dressedFrame.CaptureDisplayDemand(height, m_displayDemand);
+        Span<Vector3> viewers = stackalloc Vector3[PlayerRoster.MaxSlots];
+        var viewerCount = 0;
+        foreach (var observer in m_displayDemand.Observers) {
+            if (observer.Kind != SdfDisplayDemandKind.Rendered || observer.View >= hostViewCount ||
+                viewerCount == viewers.Length) { break; }
+            viewers[viewerCount++] = observer.Camera.Position;
+        }
+        m_emitter.NoteScatterViewers(viewers: viewers[..viewerCount]);
+        m_animator.RateBy(counts: m_settings.RateCounts, intervals: m_settings.RateIntervals, demand: m_displayDemand,
+            readings: m_settings.RateReadings, codes: m_settings.RateTints);
         // The next pack holds no body a shadow of this frame's views and lights may show.
         m_animator.ShadowBy(frame: m_dressedFrame);
         m_dressedBeforeField = m_presentationField.Pending;
@@ -2712,8 +2692,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 dresser: this,
                 emitters: [m_emitter, m_sdfDocuments, m_adjacencies, m_fields],
                 storage: SdfCompositionFrameSource.ProcessStorage
-            ) { BuildsInBackground = true };
-            m_stamper = new WorldFrameStamper(read: () => (client.Span, client.Tick), source: m_composed);
+            );
+            m_stamper = new WorldFrameStamper(read: () => (client.Span, client.Tick, client.Revision), source: m_composed);
         } catch (SdfProgramCapacityException capacity) {
             // The probe is the only place the WHOLE composed worst case exists, so it is the only place that can name
             // what did not fit. Re-raise it as this world's own refusal so the composition root reports it the way it

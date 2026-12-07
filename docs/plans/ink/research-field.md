@@ -341,15 +341,15 @@ word. How many are spare was not counted.
 
 **The seam of a smooth blend.** This is the line a mesh renderer has no way to
 find.
-Puck's smooth union weighs its two operands by a share
-(`isa/sdf-field-blend-formulas.hlsli:7`, generated from `SdfFieldFormulas`):
+Puck's smooth union measures how deep in its band a point lies
+(`isa/sdf-field-blend-formulas.hlsli:11`, generated from `SdfFieldFormulas`):
 
 ```hlsl
-    precise float h = clamp((0.5 + ((0.5 * (b - a)) / k)), 0.0, 1.0);
+    precise float h = (1.0 - (min(abs((b - a)), k) / k));
 ```
 
-The share is one half exactly where the two shapes are equally near, which is
-the middle of the fillet. It reaches zero and one where the fillet ends. So the
+The measure is one exactly where the two shapes are equally near, which is the
+middle of the fillet, and falls to zero where the fillet ends. So the
 difference of the two distances, which this memo will call the margin, is zero
 on the seam's centre line and equals the blend radius at the fillet's two
 edges. For a hard union the margin on one shape's surface is simply the

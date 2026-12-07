@@ -1,3 +1,4 @@
+using Puck.Abstractions.Waiting;
 using Puck.Vulkan.Bindings;
 
 namespace Puck.Vulkan.Interop;
@@ -14,6 +15,10 @@ namespace Puck.Vulkan.Interop;
 public sealed unsafe class VulkanDeviceCommands {
     /// <summary>Gets the memory this device sub-allocates its buffers and offscreen images from.</summary>
     public VulkanMemoryArena Arena => (m_arena ??= new VulkanMemoryArena(device: this));
+    /// <summary>Gets the creations gate of the logical device that owns this table (<see cref="VulkanLogicalDevice.Hold"/>),
+    /// which its destruction closes; set as the logical device takes the table, before any memory is allocated, and
+    /// <see langword="null"/> for a table no logical device owns.</summary>
+    public ReleaseGate? Creations { get; internal set; }
 
     private VulkanMemoryArena? m_arena;
 
@@ -158,8 +163,6 @@ public sealed unsafe class VulkanDeviceCommands {
     public readonly delegate* unmanaged[Cdecl]<nint, nint, nint, void> DestroyShaderModule;
     /// <summary>The <c>vkDestroySwapchainKHR</c> entry point; <see langword="null"/> unless <c>VK_KHR_swapchain</c> is enabled.</summary>
     public readonly delegate* unmanaged[Cdecl]<nint, nint, nint, void> DestroySwapchainKhr;
-    /// <summary>The <c>vkDeviceWaitIdle</c> entry point.</summary>
-    public readonly delegate* unmanaged[Cdecl]<nint, VkResult> DeviceWaitIdle;
     /// <summary>The <c>vkEndCommandBuffer</c> entry point.</summary>
     public readonly delegate* unmanaged[Cdecl]<nint, VkResult> EndCommandBuffer;
     /// <summary>The <c>vkFreeMemory</c> entry point.</summary>
@@ -196,8 +199,6 @@ public sealed unsafe class VulkanDeviceCommands {
     public readonly delegate* unmanaged[Cdecl]<nint, uint, in VkSubmitInfo, nint, VkResult> QueueSubmit;
     /// <summary>The optional <c>vkQueueBindSparse</c> entry point, used only on a sparse-enabled device.</summary>
     public readonly delegate* unmanaged[Cdecl]<nint, uint, in VkBindSparseInfo, nint, VkResult> QueueBindSparse;
-    /// <summary>The <c>vkQueueWaitIdle</c> entry point.</summary>
-    public readonly delegate* unmanaged[Cdecl]<nint, VkResult> QueueWaitIdle;
     /// <summary>The <c>vkResetFences</c> entry point.</summary>
     public readonly delegate* unmanaged[Cdecl]<nint, uint, in nint, VkResult> ResetFences;
     /// <summary>The <c>vkSetDebugUtilsObjectNameEXT</c> entry point; <see langword="null"/> unless <c>VK_EXT_debug_utils</c> is enabled.</summary>
@@ -240,7 +241,9 @@ public sealed unsafe class VulkanDeviceCommands {
     /// then.</param>
     /// <param name="memoryPriorityEnabled">Whether the device was created with <c>VK_EXT_memory_priority</c> and its
     /// <c>memoryPriority</c> feature; <see cref="MemoryPriorityEnabled"/> reads it.</param>
-    public VulkanDeviceCommands(nint deviceHandle, VulkanProcResolver procedures, GpuDeviceMemoryWork? memory = null, bool deviceFaultEnabled = false, bool checkpointsEnabled = false, bool drawIndirectCountEnabled = false, bool multiDrawIndirectEnabled = false, VulkanDeviceAddressBindings? addressBindings = null, bool rayQueryEnabled = false, bool memoryPriorityEnabled = false) {
+    /// <param name="bufferMarkersEnabled">Whether the device was created with <see cref="VulkanBufferMarkers.ExtensionName"/>;
+    /// <see cref="BufferMarkers"/> writes only then.</param>
+    public VulkanDeviceCommands(nint deviceHandle, VulkanProcResolver procedures, GpuDeviceMemoryWork? memory = null, bool deviceFaultEnabled = false, bool checkpointsEnabled = false, bool drawIndirectCountEnabled = false, bool multiDrawIndirectEnabled = false, VulkanDeviceAddressBindings? addressBindings = null, bool rayQueryEnabled = false, bool memoryPriorityEnabled = false, bool bufferMarkersEnabled = false) {
         ArgumentNullException.ThrowIfNull(argument: procedures);
 
         VulkanArgument.RequireHandle(
@@ -251,7 +254,8 @@ public sealed unsafe class VulkanDeviceCommands {
 
         Handle = deviceHandle;
         MultiDrawIndirectEnabled = multiDrawIndirectEnabled;
-        Checkpoints = new VulkanDeviceCheckpoints(device: deviceHandle, enabled: checkpointsEnabled, procedures: procedures);
+        Checkpoints = new VulkanDeviceCheckpoints(device: deviceHandle, enabled: checkpointsEnabled, labels: Labels, procedures: procedures);
+        BufferMarkers = new VulkanBufferMarkers(device: deviceHandle, enabled: bufferMarkersEnabled, procedures: procedures);
         AddressBindings = addressBindings;
         Fault = new VulkanDeviceFault(addressBindings: addressBindings, checkpoints: Checkpoints, device: deviceHandle, enabled: deviceFaultEnabled, procedures: procedures);
         Timestamps = new VulkanTimestampCommands(deviceHandle: deviceHandle, procedures: procedures);
@@ -524,10 +528,6 @@ public sealed unsafe class VulkanDeviceCommands {
             deviceHandle: deviceHandle,
             functionName: "vkDestroySwapchainKHR"u8
         ));
-        DeviceWaitIdle = ((delegate* unmanaged[Cdecl]<nint, VkResult>)procedures.ResolveDeviceProc(
-            deviceHandle: deviceHandle,
-            functionName: "vkDeviceWaitIdle"u8
-        ));
         EndCommandBuffer = ((delegate* unmanaged[Cdecl]<nint, VkResult>)procedures.ResolveDeviceProc(
             deviceHandle: deviceHandle,
             functionName: "vkEndCommandBuffer"u8
@@ -600,10 +600,6 @@ public sealed unsafe class VulkanDeviceCommands {
             deviceHandle: deviceHandle,
             functionName: "vkQueueBindSparse"u8
         ));
-        QueueWaitIdle = ((delegate* unmanaged[Cdecl]<nint, VkResult>)procedures.ResolveDeviceProc(
-            deviceHandle: deviceHandle,
-            functionName: "vkQueueWaitIdle"u8
-        ));
         ResetFences = ((delegate* unmanaged[Cdecl]<nint, uint, in nint, VkResult>)procedures.ResolveDeviceProc(
             deviceHandle: deviceHandle,
             functionName: "vkResetFences"u8
@@ -636,6 +632,11 @@ public sealed unsafe class VulkanDeviceCommands {
     public VulkanDeviceFault Fault { get; }
     /// <summary>Gets the device's per-pass breadcrumbs, which its device-loss report reads.</summary>
     public VulkanDeviceCheckpoints Checkpoints { get; }
+    /// <summary>Gets the device's buffer-marker writes, which its queue's live breadcrumbs record
+    /// (<see cref="VulkanLogicalDevice.QueueBreadcrumbs"/>).</summary>
+    public VulkanBufferMarkers BufferMarkers { get; }
+    /// <summary>Gets the numbers the device's labels are known by in its checkpoints and its queue's breadcrumbs.</summary>
+    public GpuLabelTable Labels { get; } = new();
     /// <summary>Gets the instance's address record this device reports its bindings to, which its device-loss report and
     /// its object names feed, or <see langword="null"/> when the device reports none.</summary>
     public VulkanDeviceAddressBindings? AddressBindings { get; }
@@ -693,16 +694,38 @@ public sealed unsafe class VulkanDeviceCommands {
     /// allocated.</exception>
     /// <exception cref="VulkanException">The allocation failed for another reason.</exception>
     /// <exception cref="InvalidOperationException">The device registered no segments with <see cref="Memory"/>.</exception>
-    public nint AllocateCounted(in VkMemoryAllocateInfo allocateInfo, GpuMemoryRole role, string? family, string? payer, ulong payerBytes) {
-        var grant = Memory?.Admit(
-            bytes: checked((long)allocateInfo.AllocationSize),
-            device: Handle,
-            family: family,
-            payer: payer,
-            payerBytes: checked((long)payerBytes),
-            role: role,
-            segment: Memory.SegmentsOf(device: Handle).OfMemoryType(memoryTypeIndex: allocateInfo.MemoryTypeIndex)
-        );
+    public nint AllocateCounted(in VkMemoryAllocateInfo allocateInfo, GpuMemoryRole role, string? family, string? payer, ulong payerBytes) =>
+        AllocateAdmitted(allocateInfo: in allocateInfo, grant: AdmitMemory(bytes: allocateInfo.AllocationSize, family: family, memoryTypeIndex: allocateInfo.MemoryTypeIndex, payer: payer, payerBytes: payerBytes, role: role));
+    /// <summary>Asks <see cref="Memory"/> for an allocation's bytes before <see cref="AllocateAdmitted"/> makes it, which
+    /// may run on another thread: the first half of <see cref="AllocateCounted"/>.</summary>
+    /// <param name="bytes">The allocation's bytes.</param>
+    /// <param name="memoryTypeIndex">The memory type it is allocated from.</param>
+    /// <param name="role">What the allocation is for.</param>
+    /// <param name="family">The family that names the whole allocation, or <see langword="null"/> for an arena
+    /// block.</param>
+    /// <param name="payer">The family of the resource that prompted the allocation, or <see langword="null"/>.</param>
+    /// <param name="payerBytes">The bytes of the resource that prompted the allocation.</param>
+    /// <returns>The grant, which <see cref="AllocateAdmitted"/> settles or which is returned unused
+    /// (<see cref="GpuMemoryGrant.Return"/>); <see langword="null"/> when no ledger counts the device.</returns>
+    /// <exception cref="GpuMemoryRefusedException">The account refused the allocation.</exception>
+    /// <exception cref="InvalidOperationException">The device registered no segments with <see cref="Memory"/>.</exception>
+    public GpuMemoryGrant? AdmitMemory(ulong bytes, uint memoryTypeIndex, GpuMemoryRole role, string? family, string? payer, ulong payerBytes) => Memory?.Admit(
+        bytes: checked((long)bytes),
+        device: Handle,
+        family: family,
+        payer: payer,
+        payerBytes: checked((long)payerBytes),
+        role: role,
+        segment: Memory.SegmentsOf(device: Handle).OfMemoryType(memoryTypeIndex: memoryTypeIndex)
+    );
+    /// <summary>Allocates device memory <see cref="AdmitMemory"/> admitted and counts it, handing the grant back when the
+    /// device refuses: the second half of <see cref="AllocateCounted"/>, safe on any thread.</summary>
+    /// <param name="allocateInfo">The allocation, as <c>vkAllocateMemory</c> takes it.</param>
+    /// <param name="grant">The grant <see cref="AdmitMemory"/> answered, or <see langword="null"/>.</param>
+    /// <returns>The <c>VkDeviceMemory</c>.</returns>
+    /// <exception cref="GpuMemoryRefusedException">The device refused the allocation; nothing was allocated.</exception>
+    /// <exception cref="VulkanException">The allocation failed for another reason.</exception>
+    public nint AllocateAdmitted(in VkMemoryAllocateInfo allocateInfo, GpuMemoryGrant? grant) {
         var result = AllocateMemory(
             Handle,
             in allocateInfo,

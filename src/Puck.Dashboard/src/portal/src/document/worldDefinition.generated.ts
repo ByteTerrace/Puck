@@ -322,10 +322,6 @@ export type WorldDefinition = {
     [k: string]: SdfShadeDefinitionVariant2 | null;
   } | null;
   /**
-   * Gets the basis document this file layers over, as a file path resolved against this document's own directory — the document-composition member (see WorldDocumentBasis). A file naming a basis is a delta: it authors only what differs, inheriting every omitted member from the (recursively composed) basis chain. Unrelated to the coordinate basis the validator's geometry speaks of.
-   */
-  basis?: string | null;
-  /**
    * Gets the stable document id used when this world submits to another document, or null when the document authors none.
    */
   documentId?: string | null;
@@ -334,7 +330,7 @@ export type WorldDefinition = {
    */
   exports?: WorldExports | null;
   /**
-   * Gets the ordered fragment documents this file imports — each a WorldImport naming a file path resolved against this document's own directory and an optional alias its names compose under — the fan-in half of composition beside Basis's single-parent chain (see WorldDocumentBasis). Composition applies the basis, defaults imports, ordinary imports, and this file's own body in that order.
+   * Gets the ordered documents this file composes — each a WorldImport naming a file path resolved against this document's own directory and an optional alias its names compose under (see WorldDocumentBasis). Composition applies the defaults imports, the ordinary imports, and this file's own body in that order, each tier refining the one below.
    */
   imports?: (WorldImport | null)[] | null;
   /**
@@ -1498,6 +1494,10 @@ export type CreationBehaviorDocument = {
    * The most often a body wearing the creation re-poses while it rests, in updates a second: while its root and every input its rig reads stand as they stood at its last pose, its idle motion (a breath, a sway) updates at most this often. Null = as often as the motion its parts were measured to make needs (the update-rate lever's tiers, world.rates bodies). A stride or any other input that starts the body moving poses it on that frame whatever this says. Positive; a value of 60 or more is every frame.
    */
   restRate?: number | null;
+  /**
+   * The presentation bend of a mesh template copy, or null for a rigid copy.
+   */
+  flowBend?: CreationFlowBendDocument | null;
 };
 
 export type CreationCameraDocument = {
@@ -1721,13 +1721,13 @@ export type CreationDriverDocument = {
    */
   dynamics?: string | null;
   /**
-   * Scales Cadence each frame by a curve of an earlier driver's phase, or null to keep it fixed. A stride on planar travel that takes its radians per metre from a curve of the body's speed lengthens its stride as the body speeds up, so its step rate rises less than its speed does.
+   * Scales Cadence each frame by the product of one or more curves, each of an earlier driver's phase, or null to keep it fixed; authored as one curve or an array of them, as WeightBy is. A stride on planar travel that takes its radians per metre from a curve of the body's speed lengthens its stride as the body speeds up, so its step rate rises less than its speed does; a second curve of the travel direction shortens it for a sidestep.
    */
-  cadenceBy?: CreationDriverCurveDocument | null;
+  cadenceBy?: (CreationDriverCurveDocument | null)[] | null;
   /**
-   * Sets the level the weight eases toward while the gate holds, from a curve of an earlier driver's phase clamped to [0, 1], or null for 1. Two drivers reading one stride's phase through SignalDriverPrefix, one weighted by a falling curve of speed and one by a rising one, cross-fade a walk into a run without their legs ever leaving step.
+   * Sets the level the weight eases toward while the gate holds: the product of one or more curves, each of an earlier driver's phase and clamped to [0, 1], or null for 1. Authored as one curve or an array of them; a single curve canonicalizes to the array form. Two drivers reading one stride's phase through SignalDriverPrefix, one weighted by a falling curve of speed and one by a rising one, cross-fade a walk into a run without their legs ever leaving step; a second curve of the travel direction blends a forward stride with a sidestep and a backpedal the same way, so a cycle authored for each direction plays where the body travels.
    */
-  weightBy?: CreationDriverCurveDocument | null;
+  weightBy?: (CreationDriverCurveDocument | null)[] | null;
   /**
    * The driver's mask: ids of the creation's parts (CreationPartDocument). The driver's swings, slides and clip poses play only on shapes those parts cover, and a replacing driver reduces earlier drivers only there. Null is the shapes the driver itself poses.
    */
@@ -1744,6 +1744,14 @@ export type CreationDriverDocument = {
    * How long, in seconds, an unanswered guess may show (null = DefaultLeadSeconds). Finite and positive; meaningful only with Lead.
    */
   leadSeconds?: number | null;
+  /**
+   * The largest magnitude an instantaneous signal reads, in the signal's own units, before its cadence and Dynamics (null = unlimited): a hip that trails an ordinary turn but must not wind itself round a pivot reads its turn rate through a limit, as a body's own reach bounds how far it leans. Finite and positive; refused on an integrating signal and on a SignalDriverPrefix signal.
+   */
+  limit?: number | null;
+  /**
+   * The signal's values [from, to] that read as zero and one, before its cadence (null = the signal as it is): the reading is (signal − from) / (to − from), after Limit, held at zero and one beyond them. A move's countdown, state.bodyState.<timer> read over [its seconds, 0], reads the share of the move gone, so a progress layer plays from the move's start to its end at whatever moment a frame presents. Two finite, different numbers, literal; refused on an integrating signal and on a SignalDriverPrefix signal.
+   */
+  range?: DocumentVector2;
 };
 
 export type CreationEffectorDocument = {
@@ -1811,6 +1819,10 @@ export type CreationEffectorTargetDocument = {
    */
   standoff?: DocumentScalar;
   /**
+   * KindSurface: how far back against Direction from the tip the probe starts, in creation units as Reach is (null = 0 — the probe starts at the tip); it still searches Reach past the tip. A tip the pose carries into a surface finds that surface's face rather than the inside of the solid: a foot that swings into a stair's next riser finds the top of its tread. Below zero, or beyond MaxLift, is refused.
+   */
+  lift?: DocumentScalar;
+  /**
    * KindBody: the population entity index whose pose is the target, fixed in the document. A body target names this or Reference, never both.
    */
   index?: number | null;
@@ -1845,6 +1857,21 @@ export type CreationFaceDocument = {
    * The feed this face shows when nothing else is wired, as a source token a consuming world resolves through a closed four-token map — none (unbound glass), test (the test pattern), and camera:<name> / feed:<name> (a View of the named camera, resolved against the placement's derived creation-eye feeds then the world's own camera rows). An unrecognized token (including a bare named:emotes, which named a host registry no world provides) shows unbound glass. Null = unbound glass until a world's face override wires a feed.
    */
   defaultSource?: string | null;
+};
+
+export type CreationFlowBendDocument = {
+  /**
+   * The creation palette slot supplying the shared flow.
+   */
+  slot: number;
+  /**
+   * The positive local height above the root at which the bend reaches full weight.
+   */
+  height: number;
+  /**
+   * The maximum lateral offset in creation units. Zero keeps the copy rigid.
+   */
+  distance: number;
 };
 
 export type CreationNoiseDocument = {
@@ -1952,6 +1979,10 @@ export type CreationReplantDocument = {
    * The arc's peak lift, in creation units as Distance is, in [0, MaxHeight].
    */
   height: number;
+  /**
+   * The drift that starts a step while the driver runs, in creation units as Distance is, in (0, MaxDistance]; longer than the slip an ordinary stride leaves. Omitted (null), a moving stance holds its point for its whole window.
+   */
+  stride?: number | null;
 };
 
 export type CreationSoundDocument = {
@@ -2038,11 +2069,11 @@ export type ExpressionProgram = {
   /**
    * The postfix instructions, in evaluation order.
    */
-  instructions: ShapeNonNullable30[];
+  instructions: ShapeNonNullable32[];
   /**
-   * Gets the shared subprograms this program's Call and fold instructions index into. The call graph is a directed acyclic graph over at most RuleCapacity.MaxSubprograms entries: the compiler refuses a cycle by name and compiles each subprogram once, so a call chain nests at most that many deep at evaluation.
+   * Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.
    */
-  subprograms?: ShapeNonNullable31[];
+  subprograms?: ShapeNonNullable33[];
   [k: string]: unknown;
 };
 
@@ -2053,11 +2084,11 @@ export type ExpressionProgramNonNullable = {
   /**
    * The postfix instructions, in evaluation order.
    */
-  instructions: ShapeNonNullable40[];
+  instructions: ShapeNonNullable42[];
   /**
-   * Gets the shared subprograms this program's Call and fold instructions index into. The call graph is a directed acyclic graph over at most RuleCapacity.MaxSubprograms entries: the compiler refuses a cycle by name and compiles each subprogram once, so a call chain nests at most that many deep at evaluation.
+   * Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.
    */
-  subprograms?: ShapeNonNullable41[];
+  subprograms?: ShapeNonNullable43[];
   [k: string]: unknown;
 };
 
@@ -2068,11 +2099,11 @@ export type ExpressionProgramNonNullable2 = {
   /**
    * The postfix instructions, in evaluation order.
    */
-  instructions: ShapeNonNullable50[];
+  instructions: ShapeNonNullable52[];
   /**
-   * Gets the shared subprograms this program's Call and fold instructions index into. The call graph is a directed acyclic graph over at most RuleCapacity.MaxSubprograms entries: the compiler refuses a cycle by name and compiles each subprogram once, so a call chain nests at most that many deep at evaluation.
+   * Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.
    */
-  subprograms?: ShapeNonNullable51[];
+  subprograms?: ShapeNonNullable53[];
   [k: string]: unknown;
 };
 
@@ -3025,6 +3056,14 @@ export type PaletteFlowDocument = {
    * A sphere in world coordinates within which the velocity varies.
    */
   region?: PaletteFlowRegionDocument | null;
+  /**
+   * The world render lane that rotates a world-space flow about +Y, in radians.
+   */
+  yawLane?: number | string | null;
+  /**
+   * The world render lane multiplying a world-space flow's pattern frequency.
+   */
+  scaleLane?: number | string | null;
 };
 
 /**
@@ -3659,7 +3698,7 @@ export type RuleCostCalibration = {
    */
   host: number;
   /**
-   * Picoseconds per arena growth unit (Work): copying, clearing and re-addressing a changed row's cells, or taking the change back.
+   * Picoseconds per arena growth unit: copying, clearing and re-addressing a changed row's cells, or taking the change back, measured against the work the storage performed (ReservationWorkCharged) and applied to the price admission charges (Price), which bounds that work.
    */
   growth: number;
   /**
@@ -3760,7 +3799,7 @@ export type SdfAmbientOcclusion = {
 
 export type SdfAxis = "X" | "Y" | "Z";
 
-export type SdfBlendOp = "Union" | "SmoothUnion" | "Subtraction" | "Intersection" | "Xor" | "SmoothIntersection" | "SmoothSubtraction" | "ChamferUnion" | "ChamferIntersection" | "ChamferSubtraction" | "GrooveUnion" | "PipeUnion" | "Morph" | "GrooveSubtraction" | "PipeSubtraction" | "StairsUnion" | "StairsSubtraction" | "CubicSmoothUnion" | "CubicSmoothIntersection" | "CubicSmoothSubtraction";
+export type SdfBlendOp = "Union" | "SmoothUnion" | "Subtraction" | "Intersection" | "Xor" | "SmoothIntersection" | "SmoothSubtraction" | "ChamferUnion" | "ChamferIntersection" | "ChamferSubtraction" | "GrooveUnion" | "PipeUnion" | "Morph" | "GrooveSubtraction" | "PipeSubtraction" | "StairsUnion" | "StairsSubtraction" | "CubicSmoothUnion" | "CubicSmoothIntersection" | "CubicSmoothSubtraction" | "CircularSmoothUnion" | "CircularSmoothIntersection" | "CircularSmoothSubtraction" | "RoundUnion" | "RoundIntersection" | "RoundSubtraction" | "StairsIntersection" | "GrooveIntersection" | "PipeIntersection" | "SquareUnion" | "SquareSubtraction" | "VeeUnion" | "VeeSubtraction" | "Tube";
 
 /**
  * The feature measure a cellular pattern reads.
@@ -4260,17 +4299,13 @@ export type SdfSweepParameters = {
 };
 
 /**
- * The maximum square shading footprint and the tile classified together, in render pixels.
+ * The largest spacing a view's shading samples may take, in render pixels. A temporal view that shades in bins decides each 8 by 8 tile together: a tile whose image holds still shades one sample a 2 by 2 cell, the jitter's phase rotating it through the cell.
  */
 export type SdfViewsRate = {
   /**
-   * Shading samples are at most this many pixels apart along each axis.
+   * Shading samples are at most this many pixels apart along each axis: 1, every pixel, or 2.
    */
   maxRate?: number;
-  /**
-   * Edge length of the region that must qualify together.
-   */
-  tileSize?: number;
 };
 
 /**
@@ -4556,7 +4591,7 @@ export type ShapeDocument = {
    */
   elongate?: DocumentVector3;
   /**
-   * Only with a stairs Blend (StairsUnion, StairsSubtraction): the steps the seam takes over the blend radius Smooth, in [1, MaxSteps] (null = DefaultSteps).
+   * Only with a stairs Blend (StairsUnion, StairsIntersection, StairsSubtraction): the steps the seam takes over the blend radius Smooth, in [1, MaxSteps] (null = DefaultSteps).
    */
   steps?: number | null;
   /**
@@ -4822,39 +4857,43 @@ export type ShapeNonNullable11 = {
   index: number;
 };
 
-export type ShapeNonNullable12 = "BoardShift" | "BoardRay" | "BoardImage" | "BoardSlide";
+export type ShapeNonNullable12 = {
+  op: "Let";
+  index: number;
+  initializer: number;
+  body: number;
+};
 
 export type ShapeNonNullable13 = {
-  op: ShapeNonNullable12;
+  op: "LetRead";
+  index: number;
+};
+
+export type ShapeNonNullable14 = "BoardShift" | "BoardRay" | "BoardImage" | "BoardSlide";
+
+export type ShapeNonNullable15 = {
+  op: ShapeNonNullable14;
   topology: string;
   index: string;
 };
 
-export type ShapeNonNullable14 = {
+export type ShapeNonNullable16 = {
   op: "Call";
   subprogram: number;
 };
 
-export type ShapeNonNullable15 = {
+export type ShapeNonNullable17 = {
   op: "Constant";
   value: number;
 };
 
-export type ShapeNonNullable16 = "All" | "Any" | "Count" | "Sum" | "ArgMinimum" | "ArgMaximum";
+export type ShapeNonNullable18 = "All" | "Any" | "Count" | "Sum" | "ArgMinimum" | "ArgMaximum";
 
-export type ShapeNonNullable17 = {
-  op: ShapeNonNullable16;
+export type ShapeNonNullable19 = {
+  op: ShapeNonNullable18;
   family: string;
   binder: string;
   subprogram: number;
-};
-
-export type ShapeNonNullable18 = {
-  zone: unknown;
-};
-
-export type ShapeNonNullable19 = {
-  expression: unknown;
 };
 
 export type ShapeNonNullable2 = {
@@ -4863,53 +4902,53 @@ export type ShapeNonNullable2 = {
   ease?: "Linear" | "Smooth" | "Step";
 };
 
-export type ShapeNonNullable20 = string | number | ShapeNonNullable18 | ShapeNonNullable19;
-
-export type ShapeNonNullable21 = {
-  channel: string;
-  arguments?: ShapeNonNullable20[];
+export type ShapeNonNullable20 = {
+  zone: unknown;
 };
 
-export type ShapeNonNullable22 = {
+export type ShapeNonNullable21 = {
+  expression: unknown;
+};
+
+export type ShapeNonNullable22 = string | number | ShapeNonNullable20 | ShapeNonNullable21;
+
+export type ShapeNonNullable23 = {
+  channel: string;
+  arguments?: ShapeNonNullable22[];
+};
+
+export type ShapeNonNullable24 = {
   binding: string;
   field: string;
 };
 
-export type ShapeNonNullable23 = {
+export type ShapeNonNullable25 = {
   pool: string;
   slot: number;
   field: string;
 };
 
-export type ShapeNonNullable24 = {
+export type ShapeNonNullable26 = {
   op: "Operand";
   name: StateChannelRef;
   key?: StateChannelRef;
 };
 
-export type ShapeNonNullable25 = {
+export type ShapeNonNullable27 = {
   $type: "cell";
   name: StateChannelRef;
   key?: StateChannelRef;
 };
 
-export type ShapeNonNullable26 = {
+export type ShapeNonNullable28 = {
   $type: "literal";
   value: string;
 };
 
-export type ShapeNonNullable27 = {
+export type ShapeNonNullable29 = {
   $type: "embed";
   text: string;
   space?: string;
-};
-
-export type ShapeNonNullable28 = ShapeNonNullable25 | ShapeNonNullable26 | ShapeNonNullable27 | null;
-
-export type ShapeNonNullable29 = {
-  op: "Dot" | "Similarity" | "Identical";
-  left: ShapeNonNullable28;
-  right: ShapeNonNullable28;
 };
 
 export type ShapeNonNullable3 = {
@@ -4917,47 +4956,47 @@ export type ShapeNonNullable3 = {
   keys: ShapeNonNullable2[];
 };
 
-export type ShapeNonNullable30 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable13 | ShapeNonNullable14 | ShapeNonNullable15 | ShapeNonNullable17 | ShapeNonNullable24 | ShapeNonNullable29 | null;
+export type ShapeNonNullable30 = ShapeNonNullable27 | ShapeNonNullable28 | ShapeNonNullable29 | null;
 
 export type ShapeNonNullable31 = {
-  name?: string;
-  arity?: number;
-  instructions: ShapeNonNullable30[];
+  op: "Dot" | "Similarity" | "Identical";
+  left: ShapeNonNullable30;
+  right: ShapeNonNullable30;
 };
 
-export type ShapeNonNullable32 = {
+export type ShapeNonNullable32 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable12 | ShapeNonNullable13 | ShapeNonNullable15 | ShapeNonNullable16 | ShapeNonNullable17 | ShapeNonNullable19 | ShapeNonNullable26 | ShapeNonNullable31 | null;
+
+export type ShapeNonNullable33 = {
+  name?: string;
+  arity?: number;
+  instructions: ShapeNonNullable32[];
+};
+
+export type ShapeNonNullable34 = {
   zone: ExpressionProgram;
 };
 
-export type ShapeNonNullable33 = {
+export type ShapeNonNullable35 = {
   expression: ExpressionProgram;
 };
 
-export type ShapeNonNullable34 = string | number | ShapeNonNullable32 | ShapeNonNullable33;
+export type ShapeNonNullable36 = string | number | ShapeNonNullable34 | ShapeNonNullable35;
 
-export type ShapeNonNullable35 = {
+export type ShapeNonNullable37 = {
   channel: string;
-  arguments?: ShapeNonNullable34[];
+  arguments?: ShapeNonNullable36[];
 };
 
-export type ShapeNonNullable36 = {
+export type ShapeNonNullable38 = {
   op: "Operand";
   name: unknown;
   key?: unknown;
 };
 
-export type ShapeNonNullable37 = {
+export type ShapeNonNullable39 = {
   $type: "cell";
   name: unknown;
   key?: unknown;
-};
-
-export type ShapeNonNullable38 = ShapeNonNullable37 | ShapeNonNullable26 | ShapeNonNullable27 | null;
-
-export type ShapeNonNullable39 = {
-  op: "Dot" | "Similarity" | "Identical";
-  left: ShapeNonNullable38;
-  right: ShapeNonNullable38;
 };
 
 export type ShapeNonNullable4 = {
@@ -4968,47 +5007,47 @@ export type ShapeNonNullable4 = {
   ease?: "Linear" | "Smooth" | "Step";
 };
 
-export type ShapeNonNullable40 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable13 | ShapeNonNullable14 | ShapeNonNullable15 | ShapeNonNullable17 | ShapeNonNullable36 | ShapeNonNullable39 | null;
+export type ShapeNonNullable40 = ShapeNonNullable39 | ShapeNonNullable28 | ShapeNonNullable29 | null;
 
 export type ShapeNonNullable41 = {
-  name?: string;
-  arity?: number;
-  instructions: ShapeNonNullable40[];
+  op: "Dot" | "Similarity" | "Identical";
+  left: ShapeNonNullable40;
+  right: ShapeNonNullable40;
 };
 
-export type ShapeNonNullable42 = {
+export type ShapeNonNullable42 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable12 | ShapeNonNullable13 | ShapeNonNullable15 | ShapeNonNullable16 | ShapeNonNullable17 | ShapeNonNullable19 | ShapeNonNullable38 | ShapeNonNullable41 | null;
+
+export type ShapeNonNullable43 = {
+  name?: string;
+  arity?: number;
+  instructions: ShapeNonNullable42[];
+};
+
+export type ShapeNonNullable44 = {
   zone: ExpressionProgramNonNullable;
 };
 
-export type ShapeNonNullable43 = {
+export type ShapeNonNullable45 = {
   expression: ExpressionProgramNonNullable;
 };
 
-export type ShapeNonNullable44 = string | number | ShapeNonNullable42 | ShapeNonNullable43;
+export type ShapeNonNullable46 = string | number | ShapeNonNullable44 | ShapeNonNullable45;
 
-export type ShapeNonNullable45 = {
+export type ShapeNonNullable47 = {
   channel: string;
-  arguments?: ShapeNonNullable44[];
+  arguments?: ShapeNonNullable46[];
 };
 
-export type ShapeNonNullable46 = {
+export type ShapeNonNullable48 = {
   op: "Operand";
   name: StateChannelRefNonNullable2;
   key?: StateChannelRefNonNullable2;
 };
 
-export type ShapeNonNullable47 = {
+export type ShapeNonNullable49 = {
   $type: "cell";
   name: StateChannelRefNonNullable2;
   key?: StateChannelRefNonNullable2;
-};
-
-export type ShapeNonNullable48 = ShapeNonNullable47 | ShapeNonNullable26 | ShapeNonNullable27 | null;
-
-export type ShapeNonNullable49 = {
-  op: "Dot" | "Similarity" | "Identical";
-  left: ShapeNonNullable48;
-  right: ShapeNonNullable48;
 };
 
 export type ShapeNonNullable5 = {
@@ -5016,17 +5055,25 @@ export type ShapeNonNullable5 = {
   keys: ShapeNonNullable4[];
 };
 
-export type ShapeNonNullable50 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable13 | ShapeNonNullable14 | ShapeNonNullable15 | ShapeNonNullable17 | ShapeNonNullable46 | ShapeNonNullable49 | null;
+export type ShapeNonNullable50 = ShapeNonNullable49 | ShapeNonNullable28 | ShapeNonNullable29 | null;
 
 export type ShapeNonNullable51 = {
-  name?: string;
-  arity?: number;
-  instructions: ShapeNonNullable50[];
+  op: "Dot" | "Similarity" | "Identical";
+  left: ShapeNonNullable50;
+  right: ShapeNonNullable50;
 };
 
-export type ShapeNonNullable52 = number | string | boolean;
+export type ShapeNonNullable52 = ShapeNonNullable10 | ShapeNonNullable11 | ShapeNonNullable12 | ShapeNonNullable13 | ShapeNonNullable15 | ShapeNonNullable16 | ShapeNonNullable17 | ShapeNonNullable19 | ShapeNonNullable48 | ShapeNonNullable51 | null;
 
 export type ShapeNonNullable53 = {
+  name?: string;
+  arity?: number;
+  instructions: ShapeNonNullable52[];
+};
+
+export type ShapeNonNullable54 = number | string | boolean;
+
+export type ShapeNonNullable55 = {
   epochTick?: number;
   epochEngineTick?: number;
   y0?: string;
@@ -5287,17 +5334,17 @@ export type StateCellClock = {
 /**
  * A document's one reference to a state row, a cell key, a pool field, or a reserved channel. A live zone ($zones[…]) is a call whose one argument is a Zone.
  */
-export type StateChannelRef = string | ShapeNonNullable21 | ShapeNonNullable22 | ShapeNonNullable23;
+export type StateChannelRef = string | ShapeNonNullable23 | ShapeNonNullable24 | ShapeNonNullable25;
 
 /**
  * A document's one reference to a state row, a cell key, a pool field, or a reserved channel. A live zone ($zones[…]) is a call whose one argument is a Zone.
  */
-export type StateChannelRefNonNullable = string | ShapeNonNullable35 | ShapeNonNullable22 | ShapeNonNullable23;
+export type StateChannelRefNonNullable = string | ShapeNonNullable37 | ShapeNonNullable24 | ShapeNonNullable25;
 
 /**
  * A document's one reference to a state row, a cell key, a pool field, or a reserved channel. A live zone ($zones[…]) is a call whose one argument is a Zone.
  */
-export type StateChannelRefNonNullable2 = string | ShapeNonNullable45 | ShapeNonNullable22 | ShapeNonNullable23;
+export type StateChannelRefNonNullable2 = string | ShapeNonNullable47 | ShapeNonNullable24 | ShapeNonNullable25;
 
 /**
  * A row's or cell's tick-indexed rotation trait: the value is a pure function of the server tick through a generator of the symmetry lattice's reflection group — Puck.Maths.SymmetryWord, the lattice's own thirty-step cycle when no Word is authored — raised to Power once per step. The generator's order is the loop's period, derived from the word rather than authored: a word of order twelve is a twelve-position dial, one of order twenty-four a day. Nothing accumulates and nothing is rebased: the mapping is tick-absolute for a fixed epoch/substep pair, so a replay, a reconnect, or a fresh read at any tick lands on the same bits.
@@ -5416,7 +5463,7 @@ export type StateEnum = {
 
 export type StateFamily = {
   /**
-   * The family's stable name; never a row name of its own.
+   * The family's stable name; never a row name of its own. It is a state name the document declares, so a module imported under an alias qualifies it with the member rows it names by convention (moved$bank and moved$bank0 together), and every read of the family follows.
    */
   name: CellName;
   /**
@@ -6495,6 +6542,10 @@ export type WorldAdmissionEntry = {
    * Which federated arrival kind this row authorizes (Visitor or Session). Absent authorizes both.
    */
   admits?: WorldAdmissionArrival | null;
+  /**
+   * The host:port at which the authority this row names is reached, on a row that names one authority namespace (SignsDirectly, whose Subject is the namespace, or FederatedAuthority with an exact Domain). It is the one place this world learns where another authority is reached for a traveller's way back (ReachedAt): a way back to a world on another host dials only an endpoint a row vouches for, never one a traveller's record supplies, and the authority answering there must still prove the namespace. Absent, a traveller whose way back leads to that authority takes its door's fallback.
+   */
+  endpoint?: string | null;
 };
 
 export type WorldAdmissionGrant = {
@@ -7197,6 +7248,8 @@ export type WorldCameraBoom = {
   step: number;
 };
 
+export type WorldCameraClock = "World" | "Wall";
+
 export type WorldCameraHistory = "Kept" | "None" | "Trail";
 
 /**
@@ -7235,6 +7288,10 @@ export type WorldCameraProgram = {
    * How Shade meets each material's own program: laid over it (the default, Wrap), or replacing it.
    */
   shadeMode?: SdfShadeOverride | null;
+  /**
+   * The clock the program moves on over time; absent, the world's (World).
+   */
+  clock?: WorldCameraClock | null;
 };
 
 /**
@@ -7542,7 +7599,7 @@ export type WorldCameraProgramOpOrbit = {
 };
 
 /**
- * Establishes the CURRENT subject at a point sampled from a named curves row by arc-length fraction, and re-seeds the eye there — the same subject-seeding role Anchor plays, so at most one of the two may appear in a program, and when present this must be the first operation. The sampled subject's orientation faces the curve's own tangent direction at that point. A following Offset with WorldAxes: false (the default) rotates its offset into that tangent frame, and a following LookAt with no subject of its own looks ahead along it; a following Orbit pivots at the traveling point but resolves its own yaw/pitch as literal world-frame angles regardless of the tangent — it never reads the subject's orientation. A dollied eye is path + LookAt + FieldOfView; a dollied pivot is path + Orbit with an authored yaw that already accounts for the curve's own heading. Composes with Dynamics's boom follower untouched. Carries no rate field: a constant-rate dolly binds Fraction to a state row carrying the advance trait (base + rate·ticks) rather than duplicating a rate spelling here.
+ * Establishes the CURRENT subject at a point sampled from a named curves row by arc-length fraction, and re-seeds the eye there — the same subject-seeding role Anchor plays, so at most one of the two may appear in a program, and when present this must be the first operation. The sampled subject's orientation faces the curve's own heading at that point, level unless FollowSlope tilts it along the curve's three-dimensional tangent. A following Offset with WorldAxes: false (the default) rotates its offset into that tangent frame, and a following LookAt with no subject of its own looks ahead along it; a following Orbit pivots at the traveling point but resolves its own yaw/pitch as literal world-frame angles regardless of the tangent — it never reads the subject's orientation. A dollied eye is path + LookAt + FieldOfView; a dollied pivot is path + Orbit with an authored yaw that already accounts for the curve's own heading. Composes with Dynamics's boom follower untouched. Carries no rate field: a constant-rate dolly binds Fraction to a state row carrying the advance trait (base + rate·ticks) rather than duplicating a rate spelling here.
  */
 export type WorldCameraProgramOpPath = {
   $type?: "path";
@@ -7554,6 +7611,10 @@ export type WorldCameraProgramOpPath = {
    * The curve's arc-length fraction to sample, in [0, 1] for an open row (values outside clamp) or unrestricted for a closed row (values wrap) — a literal, or a state binding.
    */
   fraction: BindableScalar;
+  /**
+   * Whether the subject also pitches with the curve's slope, so a following LookAt looks ahead along the three-dimensional tangent and an Offset rides the tilted frame. Omitted or false, the subject stays level, facing the curve's heading.
+   */
+  followSlope?: boolean | null;
   /**
    * Gets this op's authored $type token — the one spelling a refusal, a read-back, and the document all use.
    */
@@ -8069,7 +8130,7 @@ export type WorldControllerStateSlots = {
 
 export type WorldCurveKnot = {
   /**
-   * The knot's world position — X/Z are the planar curvature-solve inputs, Y is the elevation lift (outside the planar curvature and arc-length solve; carried through as a linear grade over each segment's arc length — see CurvatureSpline's remarks). A DocumentVector3, the SAME spelling every other authored position in this document uses — no bespoke 2-vector shape.
+   * The knot's world position — X/Z are the planar curvature-solve inputs, Y the elevation the curve passes through at a grade continuous across the knot (see Compile). A DocumentVector3, the same spelling every other authored position in this document uses.
    */
   position: DocumentVector3;
   /**
@@ -8092,13 +8153,21 @@ export type WorldCurveRow = {
    */
   name: string;
   /**
-   * The authored knots, in curve order. An open curve needs at least two; a closed curve at least three; at most MaxKnots.
+   * The curvature-first knots, in curve order, or null for a points row. An open curve needs at least two; a closed curve at least three; at most MaxKnots.
    */
-  knots: (WorldCurveKnot | null)[];
+  knots?: (WorldCurveKnot | null)[] | null;
   /**
-   * Whether the last knot connects back to the first. Defaults to false (open).
+   * Whether the last knot or point connects back to the first. Defaults to false (open).
    */
   closed?: boolean;
+  /**
+   * The positions the curve passes through, in curve order, or null for a knots row. The same counts as Knots apply, and consecutive points stand at least MinChordLength apart.
+   */
+  points?: DocumentVector3[] | null;
+  /**
+   * The points form's parameterization exponent in [0, 1]: 0 uniform, 0.5 centripetal, 1 chordal. Omitted, DefaultAlpha; a knots row authors none.
+   */
+  alpha?: number | null;
 };
 
 export type WorldDecision = {
@@ -8259,6 +8328,36 @@ export type WorldDeviceProfile = {
 };
 
 export type WorldDeviceSeating = "Explicit" | "SharedFirstSeat" | "SeparateGamepads";
+
+export type WorldDigBounds = {
+  /**
+   * The box's least corner, in creation units.
+   */
+  min: [number, number, number];
+  /**
+   * The box's greatest corner, in creation units.
+   */
+  max: [number, number, number];
+};
+
+export type WorldDigBrush = {
+  /**
+   * The brush's name, which a seat's tool selects it by.
+   */
+  name: string;
+  /**
+   * The primitive: Sphere (its radius every component of Scale) or Box (half extents).
+   */
+  type: SdfSolidPrimitive;
+  /**
+   * The primitive's scale, in creation units.
+   */
+  scale: [number, number, number];
+  /**
+   * How far past the aimed surface, along the aim, a seat's tool centres the brush, in creation units; negative stands it out of the surface. The authority reads only the cell a stroke names.
+   */
+  depth?: number;
+};
 
 export type WorldDisclosureTier = "Frames" | "Presentation" | "Replica";
 
@@ -9093,6 +9192,25 @@ export type WorldFaceRoutes = {
    * Whether a cell naming no entry closes the door instead of taking a fallback route. Refused beside Fallback.
    */
   closes?: boolean;
+};
+
+export type WorldFacing = {
+  /**
+   * The fastest the heading turns toward the travel, radians per second; zero (the default) sets no limit.
+   */
+  rate?: number;
+  /**
+   * The seconds in which the angle between the heading and the travel halves: each step the heading closes its share of what remains, quickly through a large angle and gently into a small one, and a push that keeps turning (a stick swept round in a circle) is trailed by a bounded angle rather than one that grows. Zero (the default) closes it at once, up to Rate.
+   */
+  halfLife?: number;
+  /**
+   * The planar speed, world units per second, below which the heading turns at once whatever Rate and HalfLife say, as a body starting from standing faces its push before its first step. Zero (the default) never does.
+   */
+  atOnceBelow?: number;
+  /**
+   * How the body turns round when pushed back against its heading at speed, or null (the default) to turn as the facing does whatever the angle.
+   */
+  turnAround?: WorldTurnAround | null;
 };
 
 export type WorldFarProduct = {
@@ -10298,7 +10416,7 @@ export type WorldHudElement = {
    */
   template?: string | null;
   /**
-   * A Frame element's sampled frame — the same WorldFrameSource vocabulary a screen row or probe socket plugs into (camera/view/probe/capture). Required for Frame; refused on every other kind. Omitted from the wire when null.
+   * A Frame element's sampled frame — the same WorldFrameSource vocabulary a screen row or probe socket plugs into: a view, a probe, or any image producer (a camera, a capture, a map, a pattern), each read through the image a screen showing it reads. Required for Frame; refused on every other kind. Omitted from the wire when null.
    */
   source?: WorldFrameSource | null;
   /**
@@ -11023,7 +11141,7 @@ export type WorldKitsSection = {
   assignment?: WorldRowAssignment | null;
 };
 
-export type WorldLatticeFill = WorldLatticeFillRect | WorldLatticeFillNoise | WorldLatticeFillScatter | WorldLatticeFillDraw | null;
+export type WorldLatticeFill = WorldLatticeFillRect | WorldLatticeFillNoise | WorldLatticeFillScatter | WorldLatticeFillStroke | WorldLatticeFillDraw | null;
 
 export type WorldLatticeFillDraw = {
   $type?: "draw";
@@ -11115,6 +11233,30 @@ export type WorldLatticeFillScatter = {
    * The hash seed, folded with the world seed.
    */
   seed?: number;
+  /**
+   * Gets the filled row's name -- compile-stamped, never authored inside a trait.
+   */
+  field?: string;
+};
+
+export type WorldLatticeFillStroke = {
+  $type?: "stroke";
+  /**
+   * The value written along the stroke's core.
+   */
+  value: number;
+  /**
+   * The core's whole width, in world units; positive.
+   */
+  width: number;
+  /**
+   * The soft edge's width beyond each side of the core, in world units; zero for a hard edge.
+   */
+  falloff?: number;
+  /**
+   * Gets the path's points in world units, only X and Z read.
+   */
+  points: [number, number, number][];
   /**
    * Gets the filled row's name -- compile-stamped, never authored inside a trait.
    */
@@ -11521,9 +11663,9 @@ export type WorldMotion = {
    */
   moveFrame?: MotionMoveFrame;
   /**
-   * Under a frame that submits world axes only (SubmitsWorldAxes): whether the body's drawn ATTITUDE snaps to Atan2 of the commanded planar direction every tick that carries input (no turn-rate ramp, no skid) — the body angles toward its travel, a strafe included — while its HEADING (the Turn role's integral, WorldBody.FixedYaw, the frame a Heading pair moves in) holds, and the attitude returns to the heading the tick movement stops. Only the Face roles turn the heading itself. Ignored under Heading, where attitude is the integrated heading by construction. Omission leaves the attitude unsnapped.
+   * Under a frame that submits world axes only (SubmitsWorldAxes): how the body's heading turns toward the way it is pushed while nothing else faces it — see WorldFacing. Omitted (null), only the Turn and Face roles and a faced point turn it.
    */
-  facingSnap?: boolean;
+  facing?: WorldFacing | null;
   /**
    * The ordered list of what may hold this body — see WorldHold — read by the ResolveHold/ApplyHold operations. A Motion-kind kit authoring none refuses validation by name: the hold list is the only spelling of a vertical channel, so a kit with no vertical law of its own still authors one row of kind None.
    */
@@ -11552,6 +11694,10 @@ export type WorldMotion = {
    * How far, in metres, a body that takes this kit while its new collider is embedded in static geometry (leaving a volumeless kit inside a wall, or taking a taller form under a low ceiling) may be moved to the nearest pose where it is free: searched in sixty-fourths of this distance along the body's up first, then world X and Z, never down, with no sweep along the way, so a reach longer than the geometry about the body can set it past a ceiling or a wall. Zero, the default, moves it nowhere: the ordinary contact solve resolves it from where it stands. Must be finite and non-negative.
    */
   embedEscape?: number;
+  /**
+   * How a grade changes a grounded walk's speed — see WorldSlope. Omitted (null), a body walks along any walkable ground at the speed its drive asks, up a slope, down it or across it.
+   */
+  slope?: WorldSlope | null;
 };
 
 export type WorldMotionDefaults = {
@@ -12096,6 +12242,10 @@ export type WorldPlacement = {
    * On-demand procedural scatter configuration; streams visual copies and collision cells from seed.
    */
   scatter?: WorldPlacementScatter | null;
+  /**
+   * The placement's mount facet (see WorldPlacementMount): the row is a module attached to a socket of its Parent's creation by a socket of its own, and its pose is the one the mount derives (WorldSocketMount), or null for a row posed by its own transform. Omitted from the wire when null.
+   */
+  mount?: WorldPlacementMount | null;
 };
 
 /**
@@ -12352,6 +12502,28 @@ export type WorldPlacementMirror = {
    * The signed plane offset along the normalized Normal.
    */
   offset: number;
+};
+
+/**
+ * A placement's mount facet: the row is a module attached to a socket of its parent's creation by a socket of its own (its plug), at one of the parent socket's cells and one of its turns. The row's pose is the mount's, derived in fixed point by TryDerive: a submission names the attachment and never a pose, and the validator refuses a mounted row whose stored pose is not its mount's.
+ */
+export type WorldPlacementMount = {
+  /**
+   * The parent creation's socket the row mounts on.
+   */
+  socket: string;
+  /**
+   * The row's own creation's socket that mates with it.
+   */
+  plug: string;
+  /**
+   * The socket's mounting point, three indices; null for the origin.
+   */
+  cell?: number[] | null;
+  /**
+   * Which of the socket's evenly spaced headings the row takes, from zero.
+   */
+  turn?: number;
 };
 
 /**
@@ -12720,17 +12892,21 @@ export type WorldPlacementScatter = {
    */
   variants?: (WorldScatterPrototypeVariant | null)[] | null;
   /**
-   * Distance, in metres, from any active view within which cells stream in on a presentation.
+   * Distance, in metres, from any active view within which cells stream in on a presentation, for a placement with no thinning band; null takes DefaultStreamRadius. A placement with a band streams to ThinTo instead and authors none (StreamReach).
    */
-  streamRadius?: number;
+  streamRadius?: number | null;
   /**
    * Optional distance in metres where progressive-rank distance thinning begins.
    */
   thinFrom?: number | null;
   /**
-   * Optional distance in metres where density reaches zero (requires ThinFrom).
+   * Optional distance in metres where density reaches zero (requires ThinFrom), which is also how far the placement streams. A solid placement has no band: what collides is drawn.
    */
   thinTo?: number | null;
+  /**
+   * The share of each copy's thinning margin, in [0, 1], over which a view shrinks it to nothing before its rank drops it (SdfMeshThin); null keeps each copy at its size until it is dropped. Requires a band.
+   */
+  thinShrink?: number | null;
   /**
    * Blend factor in [0, 1] aligning copy up axis with surface normal.
    */
@@ -13281,9 +13457,44 @@ export type WorldPrototype = {
    */
   localMaterials?: boolean;
   /**
+   * The named frames other creations mount on and by (WorldSocket), or null for none: what makes the creation a building module or a grid.
+   */
+  sockets?: (WorldSocket | null)[] | null;
+  /**
+   * Whether and how the creation is cut into and filled in play (WorldPrototypeDig), or null, the default, for a creation that takes no stroke.
+   */
+  dig?: WorldPrototypeDig | null;
+  /**
    * Gets the creation document as it arrived: normalized when a mutation upserted it (the compose boundary canonicalizes), the author's own bytes when the world loaded it. Consumers read EngineDocument and Rig, which are normalized whichever way the row arrived.
    */
   document: CreationDocument | null;
+};
+
+export type WorldPrototypeDig = {
+  /**
+   * The lattice a stroke's centre stands on, in creation units.
+   */
+  quantum: number;
+  /**
+   * The box every stroke stays inside, brush and all, in the creation's frame.
+   */
+  bounds: WorldDigBounds;
+  /**
+   * The brushes a stroke may take, by index.
+   */
+  brushes: (WorldDigBrush | null)[];
+  /**
+   * The palette slot a cut's faces and a fill show.
+   */
+  material: number;
+  /**
+   * The most strokes the creation holds; a stroke past it is refused.
+   */
+  strokes: number;
+  /**
+   * Whether the authority refuses material a stroke would close onto a body (a fill, or the undo of a cut).
+   */
+  clear?: boolean;
 };
 
 export type WorldPrototypeMesh = {
@@ -13394,7 +13605,7 @@ export type WorldQualityPreset = {
    */
   farShadows?: WorldFarShadows | null;
   /**
-   * The maximum shared shading footprint and classification tile size. Absent shades every pixel.
+   * The largest spacing of the views pass's shading samples (SdfViewsRate). Absent shades every pixel.
    */
   viewsRate?: SdfViewsRate | null;
   /**
@@ -13759,7 +13970,7 @@ export type WorldRenderDefaults = {
    */
   farShadows?: WorldFarShadows | null;
   /**
-   * The maximum shared shading footprint and classification tile size. Absent shades every pixel.
+   * The largest spacing of the views pass's shading samples (SdfViewsRate). Absent shades every pixel.
    */
   viewsRate?: SdfViewsRate | null;
   /**
@@ -13783,7 +13994,7 @@ export type WorldRenderDefaults = {
    */
   surface?: SdfSurfaceQuality | null;
   /**
-   * The share of the frame's idle GPU time (what its own work leaves of the display's period) the background work an author awaits may take ahead of the next frame: the bakes an edit or a reload owes the views (the changed forms and their first detail), from the edit until they land, when the owed allowance falls back to its own share. Awaited work fills idle time and never stretches a frame past its period; a boot's arrival and streaming take the ordinary shares. Within [0, 1]; absent or zero grants nothing past the ordinary owed allowance. Read off the live definition every frame.
+   * The share of the frame's idle GPU time (what its own work leaves of the display's period) the background work an author awaits may take ahead of the next frame: the bakes a cold boot, an edit or a reload owes the views (the forms drawing nothing of their own and their first detail), until they land, when the owed allowance falls back to its own share. Awaited work fills idle time and never stretches a frame past its period; streaming in play takes the ordinary shares. Within [0, 1]; absent or zero grants nothing past the ordinary owed allowance. Read off the live definition every frame.
    */
   awaitedWorkShare?: number | null;
   /**
@@ -13925,6 +14136,10 @@ export type WorldRenderIndirect = {
    * Fixed angular and radiometric grids for indirect captures; absent leaves them continuous.
    */
   lightingGrid?: WorldRenderIndirectLightingGrid | null;
+  /**
+   * Where the volume's windows stand and how its middle level spaces its probes; absent keeps the engine's neutral placement.
+   */
+  window?: WorldRenderIndirectWindow | null;
 };
 
 export type WorldRenderIndirectApply = {
@@ -13996,6 +14211,17 @@ export type WorldRenderIndirectSources = {
    * Reflected preceding-sweep radiance gain, once per bounce.
    */
   feedback?: BindableScalar;
+};
+
+export type WorldRenderIndirectWindow = {
+  /**
+   * The share, from 0 to 0.5, of the finest window's horizontal extent the window leads the anchoring view's gaze by; absent centres it on the view.
+   */
+  lookAhead?: number | null;
+  /**
+   * The middle level's probe spacing in metres along X, Y and Z, each from 0.5 to 32: a world of storeys spaces Y finer so a probe plane falls in every storey. Absent spaces it 4 m on every axis.
+   */
+  middleSpacing?: DocumentVector3;
 };
 
 export type WorldRenderLane = {
@@ -16244,7 +16470,7 @@ export type WorldScreenSourceSession = {
    */
   resolution?: WorldScreenResolution | null;
   /**
-   * The colour the face shows, as #RRGGBB, when the screen is as many screens deep as the presentation nests (views.nestingDepth), so two portals facing each other end on it; or null for black. Omitted from the wire when null.
+   * The colour the face shows, as #RRGGBB, whenever it has no view of its destination to draw: when the screen is as many screens deep as the presentation nests (views.nestingDepth), so two portals facing each other end on it, and while the destination refuses the session (world.screens names why); or null for black. Omitted from the wire when null.
    */
   fallback?: string | null;
   /**
@@ -16259,6 +16485,10 @@ export type WorldScreenSourceSession = {
    * The share, in [0, 1], of its own exposure the opening carries: zero shows the physical unadapted radiance beyond the glass under the viewer's exposure, one shows the destination at its own exposure. Requires Window. Absent is zero.
    */
   windowAdaptation?: number;
+  /**
+   * The display pixels, finite and positive, under which the glass draws its destination's far product (the destination's render.farProduct) instead of the destination itself, so a window seen small from afar holds no residency of the world it shows. It is measured as the height the whole glass spans from the viewer's eye, and the window draws the world itself again once the glass spans this many pixels. Requires Window. Absent never draws the far product. Omitted from the wire when null.
+   */
+  farProductBelow?: number | null;
 };
 
 /**
@@ -16585,6 +16815,14 @@ export type WorldSeatFraming = {
    * Whether the seat's live look turns the row's program, as it turns a camera mode's: its orbits add the look to their angles and a look-at with no subject looks where the seat looks, so a player aims the framing (a first-person view the player runs about in). false, the default, holds the program at its authored angles.
    */
   look?: boolean;
+  /**
+   * The radius, in world units, about the root of the body the program's anchor names (an entity subject) within which that body fades from the seat's view as the camera's eye nears it: solid from twice the radius out, gone at the radius. A camera that eases onto another body's own eye passes through that body dissolved, never cut open by the near plane. While the camera eases onto the row from beyond three times the radius, its look holds on that body, so the camera flies into it with it in frame and takes up the program's own look as it passes inside. Zero, the default, fades nothing and eases the look straight onto the program's. Non-negative.
+   */
+  hideRadius?: number;
+  /**
+   * Whether the seat's camera cuts straight back to its own, with its own look, when the row stops holding: for a framing that ends far from the seat (a tour that finishes across the world), whose ease back would carry the eye along the straight line between them through whatever stands in between. false, the default, eases back on the response the row eased in on, keeping the framing's last look.
+   */
+  cutBack?: boolean;
 };
 
 export type WorldSeatGyro = {
@@ -16617,6 +16855,8 @@ export type WorldSeatGyro = {
    */
   pitch?: [number, number, number];
 };
+
+export type WorldSeatJump = "Keep" | "Recenter";
 
 export type WorldSeatModeFamily = {
   /**
@@ -16813,6 +17053,10 @@ export type WorldSeatViewControl = {
    * A literal or state.<row>[.<key>] binding (a $body key reads the seat's body) that, while it reads nonzero, resolves the seat's movement in its body's heading and lets no travel turn that heading, as a held face under Body does: a body the rules keep facing a locked target then strafes round it whichever way the camera looks. null never does.
    */
   headingFrame?: BindableScalar;
+  /**
+   * What a third-person look does when its body jumps: a pose or teleport, or an arrival under a new authority (a door, a seam or a spawn in another world). Default Keep.
+   */
+  jump?: WorldSeatJump;
 };
 
 export type WorldSeatYawReference = "World" | "Body";
@@ -16944,6 +17188,63 @@ export type WorldSkyProjection = "equirect" | "octahedral";
 export type WorldSkyTier = "low" | "medium" | "high";
 
 export type WorldSkyVisibility = "camera" | "lighting" | "both";
+
+export type WorldSlope = {
+  /**
+   * The share of its walk a body keeps travelling straight up; one (the default) keeps all of it, less slows a climb and more speeds it.
+   */
+  climb?: number;
+  /**
+   * The share of its walk a body keeps travelling straight down; one (the default) keeps all of it.
+   */
+  descend?: number;
+};
+
+export type WorldSocket = {
+  /**
+   * The socket's name, unique within its creation.
+   */
+  name: string;
+  /**
+   * The socket's point in the creation's frame, in creation units.
+   */
+  position: [number, number, number];
+  /**
+   * The socket's heading about the creation's +Y, in degrees.
+   */
+  yawDegrees?: number;
+  /**
+   * What the socket plugs in as, an author's label matched against another socket's Accepts; null for a socket that mounts on nothing.
+   */
+  kind?: string | null;
+  /**
+   * The kinds of plug the socket takes; null or empty takes none.
+   */
+  accepts?: (string | null)[] | null;
+  /**
+   * How many evenly spaced headings a module may take in the socket about +Y (4 is quarter turns); null is one, no turning.
+   */
+  turns?: number | null;
+  /**
+   * The socket's lattice of mounting points, or null for the one point.
+   */
+  cells?: WorldSocketCells | null;
+  /**
+   * Whether the authority refuses a module mounted here that would meet a body or another mounted module other than its parent and its own children.
+   */
+  clear?: boolean;
+};
+
+export type WorldSocketCells = {
+  /**
+   * The points along each axis, three counts of at least one.
+   */
+  count: number[];
+  /**
+   * The distance between neighbouring points along each axis, in creation units.
+   */
+  step: [number, number, number];
+};
 
 /**
  * A row's solidity facet — it participates in contact resolution using its own declared shape. Presence is the whole switch; null means decoration — the row is drawn but bodies pass through it.
@@ -17217,13 +17518,13 @@ export type WorldStateRow = {
    * The closed set of cell value kinds a state row declares, shared by every cell the row carries. Carries no float kind: simulation state is float-free by the determinism contract (see Fixed for how a fractional value still rides here). A counter is represented as Fixed; a timer is Int declaring min zero.
    */
   kind: "Int" | "Fixed" | "Bool" | "Text" | "Vector";
-  value?: ShapeNonNullable52;
+  value?: ShapeNonNullable54;
   /**
    * The row's current cells (default empty). Refused past its effective capacity, and on a duplicate key, by name — unless Evicts is set, in which case a write that would grow past capacity evicts the oldest cell instead of refusing (see Evicts). A slot-shaped row (see IsSlot) holds exactly one cell keyed SlotKey; a keyed row may hold any author-chosen keys except SlotKey itself, which is reserved for the value sugar and refused as an authored cell key.
    */
   cells?: {
     key: string;
-    value: ShapeNonNullable52;
+    value: ShapeNonNullable54;
     advance?: StateAdvance;
     dynamics?: StateDynamics;
     cycle?: StateCycle;
@@ -17231,7 +17532,7 @@ export type WorldStateRow = {
      * Whether a cell's effective value-over-time behavior is its carrying row's own default, or an explicit opt-out — see Behavior and Resolve.
      */
     behavior?: "Inherit" | "None";
-    clock?: ShapeNonNullable53;
+    clock?: ShapeNonNullable55;
     visibility?: StateVisibility;
     /**
      * When a stored token property was last seen and whether the latest observation still sees it.
@@ -17371,7 +17672,7 @@ export type WorldStateRow = {
   };
   dynamics?: StateDynamics;
   cycle?: StateCycle;
-  clock?: ShapeNonNullable53;
+  clock?: ShapeNonNullable55;
   /**
    * The vector space name.
    */
@@ -18007,6 +18308,29 @@ export type WorldTurn = {
    * The drive pitch clamp (radians): how far the flying variant's facing may climb or dive before the integrator holds it, so it can never flip past vertical and invert the yaw frame mid-flight. Unread while PitchRate is zero.
    */
   maxPitch?: number | null;
+};
+
+export type WorldTurnAround = {
+  /**
+   * The body timer register the move runs on; the body declares it.
+   */
+  timer: string;
+  /**
+   * The angle, radians in (0, π], between the push and the heading past which a push turns the body round.
+   */
+  beyond: number;
+  /**
+   * The planar speed, world units per second and scaled with the body as its speed is, at or above which the body turns round rather than turning at the facing's rate. Zero turns round from standing too.
+   */
+  above?: number;
+  /**
+   * How long the body brakes holding its heading before it pivots, seconds; zero pivots at once.
+   */
+  skid?: number;
+  /**
+   * How long the pivot takes, seconds; positive. A step that ends inside it turns the heading through its share of the remaining angle, so the last step lands it on the push.
+   */
+  spin?: number;
 };
 
 export type WorldUpTurnRates = {

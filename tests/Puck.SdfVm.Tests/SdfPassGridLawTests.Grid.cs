@@ -29,13 +29,12 @@ public sealed partial class SdfPassGridLawTests : SdfWorldPassesTestBase {
         using var gate = new ManualResetEventSlim(initialState: false);
         var context = GridContext(gpu: gpu);
 
-        TestLiveness.Until(step: () => view.Produce(context: in context), reason: () => (view.Runtime.Node(instance: 0).LastSwapError?.ToString() ?? view.NotReadyReason),
-            wait: view.Residency.WaitPipelineBuilds);
+        view.Residency.Until(step: () => view.Produce(context: in context), reason: () => (view.Runtime.Node(instance: 0).LastSwapError?.ToString() ?? view.NotReadyReason));
         var node = view.Runtime.Node(instance: 0);
         var reconstructs = (ceiling < 1f);
 
-        TestLiveness.Until(step: () => (view.Produce(context: in context) && (Reconstructs(plan: node.Plan!) == reconstructs) && !node.IsBuildingCandidate),
-            reason: () => node.LastSwapError?.ToString(), wait: view.Residency.WaitPipelineBuilds);
+        view.Residency.Until(step: () => (view.Produce(context: in context) && (Reconstructs(plan: node.Plan!) == reconstructs) && !node.IsBuildingCandidate),
+            reason: () => node.LastSwapError?.ToString());
         // The irradiance volume's first lighting and history fill settle by frame count on the virtual clock before the
         // dip counts buffers and pools.
         view.SettleToRest(context: in context);
@@ -89,9 +88,8 @@ public sealed partial class SdfPassGridLawTests : SdfWorldPassesTestBase {
             kernels: SdfTestPipelines.Kernels().With(bytecode: container, kernel: SdfKernel.Resolve));
         var context = GridContext(gpu: gpu);
 
-        TestLiveness.Until(step: () => (view.Produce(context: in context) && Reconstructs(plan: view.Runtime.Node(instance: 0).Plan!) &&
-            !view.Runtime.Node(instance: 0).IsBuildingCandidate), reason: () => (view.Runtime.Node(instance: 0).LastSwapError?.ToString() ?? view.NotReadyReason),
-            wait: view.Residency.WaitPipelineBuilds);
+        view.Residency.Until(step: () => (view.Produce(context: in context) && Reconstructs(plan: view.Runtime.Node(instance: 0).Plan!) &&
+            !view.Runtime.Node(instance: 0).IsBuildingCandidate), reason: () => (view.Runtime.Node(instance: 0).LastSwapError?.ToString() ?? view.NotReadyReason));
         Assert.Null(@object: view.Runtime.Node(instance: 0).LastSwapError);
     }
 

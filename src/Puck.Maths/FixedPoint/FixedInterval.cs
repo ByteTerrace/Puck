@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 
 namespace Puck.Maths;
 
@@ -24,7 +25,14 @@ namespace Puck.Maths;
 /// extremes of its operands over the interval, which can only move inward, and a bounded operand inside an unbounded
 /// one only moves a result down from <see cref="Entire"/>.</para>
 /// </remarks>
-public readonly record struct FixedInterval {
+public readonly record struct FixedInterval :
+    IAdditionOperators<FixedInterval, FixedInterval, FixedInterval>,
+    ISubtractionOperators<FixedInterval, FixedInterval, FixedInterval>,
+    IMultiplyOperators<FixedInterval, FixedInterval, FixedInterval>,
+    IDivisionOperators<FixedInterval, FixedInterval, FixedInterval>,
+    IUnaryNegationOperators<FixedInterval, FixedInterval>,
+    IAdditiveIdentity<FixedInterval, FixedInterval>,
+    IMultiplicativeIdentity<FixedInterval, FixedInterval> {
     private const int FractionBitCount = FixedQ4816.FractionBitCount;
     private const long RawOne = (1L << FractionBitCount);
     // round(π·2¹⁶) is 205887, an angle just below π; the enclosing raw of the half turn is one above it.
@@ -58,6 +66,10 @@ public readonly record struct FixedInterval {
     /// <summary>Gets the unbounded interval, every real value: the answer to any operation whose exact hull leaves the
     /// carrier, and to any operation given it.</summary>
     public static FixedInterval Entire { get; } = new(unbounded: true);
+    /// <summary>Gets the point interval at zero.</summary>
+    public static FixedInterval AdditiveIdentity => default;
+    /// <summary>Gets the point interval at one.</summary>
+    public static FixedInterval MultiplicativeIdentity => FromPoint(value: FixedQ4816.One);
     /// <summary>Gets the lower endpoint; <see cref="FixedQ4816.MinValue"/> when <see cref="IsUnbounded"/>, where it
     /// bounds nothing.</summary>
     public FixedQ4816 Lower { get; }
@@ -93,6 +105,40 @@ public readonly record struct FixedInterval {
     public static FixedInterval Hull(FixedQ4816 first, FixedQ4816 second) => ((first <= second)
         ? new(lower: first, upper: second)
         : new(lower: second, upper: first));
+    /// <summary>Returns whether every value of <paramref name="left"/> is less than every value of
+    /// <paramref name="right"/>, none is, or some are.</summary>
+    /// <param name="left">The values compared.</param>
+    /// <param name="right">The values compared against.</param>
+    /// <returns><see cref="FixedAffineTruth.True"/> when the comparison holds for every pair of values,
+    /// <see cref="FixedAffineTruth.False"/> when it holds for none, and <see cref="FixedAffineTruth.Unknown"/> otherwise
+    /// or when either interval is unbounded.</returns>
+    public static FixedAffineTruth Less(FixedInterval left, FixedInterval right) => Compare(left: left, right: right, strict: true);
+    /// <summary>Returns whether every value of <paramref name="left"/> is at most every value of
+    /// <paramref name="right"/>, none is, or some are.</summary>
+    /// <param name="left">The values compared.</param>
+    /// <param name="right">The values compared against.</param>
+    /// <returns><see cref="FixedAffineTruth.True"/> when the comparison holds for every pair of values,
+    /// <see cref="FixedAffineTruth.False"/> when it holds for none, and <see cref="FixedAffineTruth.Unknown"/> otherwise
+    /// or when either interval is unbounded.</returns>
+    public static FixedAffineTruth LessEqual(FixedInterval left, FixedInterval right) => Compare(left: left, right: right, strict: false);
+    /// <summary>Returns whether every value of <paramref name="left"/> equals every value of <paramref name="right"/>
+    /// (both are one same point), none does (they are disjoint), or some do.</summary>
+    /// <param name="left">The values compared.</param>
+    /// <param name="right">The values compared against.</param>
+    /// <returns>The comparison's truth over every pair of values; <see cref="FixedAffineTruth.Unknown"/> when either
+    /// interval is unbounded.</returns>
+    public static FixedAffineTruth Equal(FixedInterval left, FixedInterval right) {
+        if (left.IsUnbounded || right.IsUnbounded) { return FixedAffineTruth.Unknown; }
+        if ((left.Lower == left.Upper) && (right.Lower == right.Upper) && (left.Lower == right.Lower)) { return FixedAffineTruth.True; }
+
+        return (((left.Upper < right.Lower) || (right.Upper < left.Lower)) ? FixedAffineTruth.False : FixedAffineTruth.Unknown);
+    }
+    private static FixedAffineTruth Compare(FixedInterval left, FixedInterval right, bool strict) {
+        if (left.IsUnbounded || right.IsUnbounded) { return FixedAffineTruth.Unknown; }
+        if (strict ? (left.Upper < right.Lower) : (left.Upper <= right.Lower)) { return FixedAffineTruth.True; }
+
+        return ((strict ? (left.Lower >= right.Upper) : (left.Lower > right.Upper)) ? FixedAffineTruth.False : FixedAffineTruth.Unknown);
+    }
     /// <summary>Returns the smallest interval holding both intervals.</summary>
     /// <param name="first">One interval.</param>
     /// <param name="second">The other interval.</param>
@@ -103,6 +149,8 @@ public readonly record struct FixedInterval {
             lower: FixedQ4816.Min(x: first.Lower, y: second.Lower),
             upper: FixedQ4816.Max(x: first.Upper, y: second.Upper)
         ));
+    /// <summary>Returns the smallest interval symmetric about zero that encloses this interval.</summary>
+    public FixedInterval SymmetricHull() => Union(this, -this);
     /// <summary>Returns whether the interval holds <paramref name="value"/>.</summary>
     /// <param name="value">The value tested.</param>
     /// <returns><see langword="true"/> when <c>Lower ≤ value ≤ Upper</c>, and always for <see cref="Entire"/>.</returns>
@@ -489,6 +537,17 @@ public readonly record struct FixedInterval {
         angle: angle,
         cosine: true
     );
+    /// <summary>Returns the sine and cosine enclosures using one reduction per endpoint.</summary>
+    /// <param name="angle">The angle interval, in radians.</param>
+    /// <returns>The enclosures returned by <see cref="Sin"/> and <see cref="Cos"/>.</returns>
+    public static (FixedInterval Sin, FixedInterval Cos) SinCos(FixedInterval angle) {
+        if (FullCircularRange(angle) is { } full) { return (full, full); }
+
+        var (lowerSin, lowerCos) = FixedQ4816.SinCos(angle: angle.Lower);
+        var (upperSin, upperCos) = FixedQ4816.SinCos(angle: angle.Upper);
+        return (CircularRange(angle, lowerSin.Value, upperSin.Value, offset: 1),
+            CircularRange(angle, lowerCos.Value, upperCos.Value, offset: 0));
+    }
     /// <summary>Returns the interval of every angle <see cref="FixedQ4816.Atan2"/> names over the box
     /// <c><paramref name="y"/> × <paramref name="x"/></c>.</summary>
     /// <param name="y">The ordinate interval.</param>
@@ -618,38 +677,31 @@ public readonly record struct FixedInterval {
 
         return (((UInt128)magnitude) * magnitude);
     }
-    private static FixedInterval Circular(FixedInterval angle, bool cosine) {
-        var unit = new FixedInterval(
-            lower: FixedQ4816.FromRawBits(value: -RawOne),
-            upper: FixedQ4816.FromRawBits(value: RawOne)
-        );
-
-        if (angle.IsUnbounded) {
-            return Entire;
-        }
-
+    private static FixedInterval? FullCircularRange(FixedInterval angle) {
+        if (angle.IsUnbounded) { return Entire; }
         // A span of a whole turn or more reaches both a crest and a trough.
-        if ((((Int128)angle.Upper.Value) - angle.Lower.Value) >= ((((Int128)2) * FixedQ4816.PiQ61) >> (FixedQ4816.PiQ61FractionBitCount - FractionBitCount))) {
-            return unit;
-        }
+        return ((((Int128)angle.Upper.Value) - angle.Lower.Value) >= ((((Int128)2) * FixedQ4816.PiQ61) >> (FixedQ4816.PiQ61FractionBitCount - FractionBitCount)))
+            ? new FixedInterval(lower: -FixedQ4816.One, upper: FixedQ4816.One) : null;
+    }
 
+    private static FixedInterval Circular(FixedInterval angle, bool cosine) {
+        if (FullCircularRange(angle) is { } full) { return full; }
         var atLower = (cosine
             ? FixedQ4816.Cos(angle: angle.Lower)
             : FixedQ4816.Sin(angle: angle.Lower)).Value;
         var atUpper = (cosine
             ? FixedQ4816.Cos(angle: angle.Upper)
             : FixedQ4816.Sin(angle: angle.Upper)).Value;
+        return CircularRange(angle, atLower, atUpper, offset: cosine ? 0 : 1);
+    }
+
+    private static FixedInterval CircularRange(FixedInterval angle, long atLower, long atUpper, int offset) {
         var lower = (Math.Min(val1: atLower, val2: atUpper) - 1L);
         var upper = (Math.Max(val1: atLower, val2: atUpper) + 1L);
 
         // The extrema sit at multiples of a half turn offset by a quarter turn for the sine, and at the multiples
         // themselves for the cosine: the k-th lies at (2k + offset)·π/2, a crest for k even and a trough for k odd.
-        var (reachesCrest, reachesTrough) = ReachesExtrema(
-            angle: angle,
-            offset: (cosine
-                ? 0
-                : 1)
-        );
+        var (reachesCrest, reachesTrough) = ReachesExtrema(angle: angle, offset: offset);
 
         return new(
             lower: FixedQ4816.FromRawBits(value: (reachesTrough

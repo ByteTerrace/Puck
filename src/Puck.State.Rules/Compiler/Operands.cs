@@ -18,12 +18,16 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
     /// <param name="positional">Whether the fixed row, or every row <paramref name="rowFrom"/> can select, is one the
     /// arena stores by position, a lattice or a ring whose every in-range position's decimal spelling the catalog
     /// interns, so an integer key reads the cell at that position in the row read.</param>
-    public StateCellOperand(int rowOrdinal, CellKey key, CompiledCellRef? keyFrom, CellKind valueKind, LiveRow? rowFrom = null, bool positional = false) : base(valueKind: valueKind) {
+    /// <param name="planned">Whether a literal key of the fixed row reads through a slot the arena plans once
+    /// (<see cref="StateCatalog.PlansReads"/>); a row with value-over-time traits, a row of another lane and a text or
+    /// vector row resolve the key on every read.</param>
+    public StateCellOperand(int rowOrdinal, CellKey key, CompiledCellRef? keyFrom, CellKind valueKind, LiveRow? rowFrom = null, bool positional = false, bool planned = false) : base(valueKind: valueKind) {
         Key = key;
         KeyFrom = keyFrom;
         RowFrom = rowFrom;
         RowOrdinal = rowOrdinal;
         ReadsByPosition = (positional && (keyFrom is { } reference) && SpellsPosition(reference: in reference));
+        AddressLookups = Lookups(rowFrom: rowFrom, keyFrom: keyFrom, readsByPosition: ReadsByPosition, positional: positional, planned: planned);
         m_addresses = OperandAddress.List(
             first: rowFrom?.Index,
             second: keyFrom,
@@ -31,6 +35,40 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
             use: AddressUse.Index
         );
     }
+    private StateCellOperand(StateCellOperand read) : base(valueKind: read.ValueKind) {
+        Key = read.Key;
+        KeyFrom = read.KeyFrom;
+        RowFrom = read.RowFrom;
+        RowOrdinal = read.RowOrdinal;
+        ReadsByPosition = read.ReadsByPosition;
+        AddressLookups = read.AddressLookups;
+        m_addresses = read.m_addresses;
+        UnheldAbsent = true;
+    }
+
+    // What Read looks up before it reads the cell's value, following its path: a live row resolves its index as an
+    // integer and then picks the member (one), a lattice or ring position resolves its address as an integer and is
+    // its own slot, a literal key of a fixed row reads a slot planned once (StateArena.TryReadPlannedNumber) where the
+    // arena plans it, and any other cell finds its key through the key table and the row's slot map (two), and then,
+    // in a row stored by position, which the map does not hold, decodes the key's integer (StateArena.TryCellSlot,
+    // one). A key fact's own path is priced apart (Cost), since it needs the cost context.
+    private static int Lookups(LiveRow? rowFrom, CompiledCellRef? keyFrom, bool readsByPosition, bool positional, bool planned) {
+        var select = ((rowFrom is { } live) ? (1 + live.Index.Lookups(use: AddressUse.Index)) : 0);
+
+        if (readsByPosition) {
+            return (select + keyFrom!.Value.Lookups(use: AddressUse.Index));
+        }
+        if ((rowFrom is null) && (keyFrom is null) && planned) {
+            return 0;
+        }
+
+        return (select + 2 + (keyFrom?.Lookups(use: AddressUse.Key) ?? 0) + (positional ? 1 : 0));
+    }
+
+    /// <summary>Returns this read with a cell the row does not hold reading as the absent fact rather than zero, for a
+    /// read whose consumer answers absence (the left side of <c>??</c>, or <c>isAbsent</c>).</summary>
+    /// <returns>The read.</returns>
+    public StateCellOperand AnsweringAbsence() => (UnheldAbsent ? this : new StateCellOperand(read: this));
 
     // An address whose key is an integer it computes or a pointer cell carries: resolved as that integer, it names
     // nothing exactly when resolved as a key it does, so reading the integer's position answers what reading the key
@@ -51,6 +89,14 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
     public LiveRow? RowFrom { get; }
     /// <inheritdoc/>
     public int RowOrdinal { get; }
+    /// <summary>Gets a value indicating whether a cell the row does not hold reads as the absent fact rather than zero
+    /// (<see cref="AnsweringAbsence"/>).</summary>
+    public bool UnheldAbsent { get; }
+    /// <summary>Gets the table lookups one read makes before it reads the value, derived from its compiled address path:
+    /// a live row's index (<see cref="CompiledCellRef.Lookups"/>) and its member pick, the key's own resolution, and
+    /// two to find a key that is not a lattice or ring position (the key table, then the row's slot map). Zero for a
+    /// literal key of a fixed row, whose slot is planned once.</summary>
+    public int AddressLookups { get; }
 
     /// <inheritdoc/>
     public override void CollectReads(List<CellAccess> into) {
@@ -74,7 +120,12 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
         );
     }
     /// <inheritdoc/>
-    public override RuleWork Cost(IRuleCostContext context) => 1L;
+    /// <remarks>One unit for the value and one for each of <see cref="AddressLookups"/>, so a keyed read prices above
+    /// a slot read, and a repeated one is read once and reused within its program (<c>ProgramReuse</c>); a key fact the
+    /// row or the key resolves through adds its own path (<see cref="IRuleKey.ResolveCost"/>).</remarks>
+    public override RuleWork Cost(IRuleCostContext context) => ((1L + AddressLookups) +
+        (RowFrom?.Index.Custom?.ResolveCost(context: context, use: AddressUse.Index) ?? RuleWork.Zero) +
+        (KeyFrom?.Custom?.ResolveCost(context: context, use: (ReadsByPosition ? AddressUse.Index : AddressUse.Key)) ?? RuleWork.Zero));
     /// <inheritdoc/>
     public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) {
         var next = 0;
@@ -90,24 +141,16 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
                 frame: ref frame,
                 kind: ValueKind,
                 position: in keys[next],
-                rowOrdinal: ordinal
+                rowOrdinal: ordinal,
+                unheldAbsent: UnheldAbsent
             );
         }
         if ((RowFrom is null) && (KeyFrom is null) && Key.IsValid && (ordinal >= 0)) {
             var time = frame.Time;
 
-            return Fact.Finite(
-                kind: ValueKind,
-                value: (frame.Arena.TryReadPlannedNumber(
-                    key: Key,
-                    plan: ref m_plan,
-                    rowOrdinal: ordinal,
-                    time: in time,
-                    value: out var value
-                )
-                    ? value
-                    : 0L)
-            );
+            return (frame.Arena.TryReadPlannedNumber(key: Key, plan: ref m_plan, rowOrdinal: ordinal, time: in time, value: out var value)
+                ? Fact.Finite(kind: ValueKind, value: value)
+                : RuleReads.Unheld(absent: UnheldAbsent, kind: ValueKind));
         }
 
         return RuleReads.ReadCell(
@@ -116,7 +159,8 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
             resolved: ((KeyFrom is null)
                 ? RuleReads.Literal(literal: Key)
                 : RuleReads.Named(key: in keys[next])),
-            rowOrdinal: ordinal
+            rowOrdinal: ordinal,
+            unheldAbsent: UnheldAbsent
         );
     }
 }
@@ -164,8 +208,10 @@ public sealed class LocalOperand : RuleOperand {
             into.AddRange(collection: source.Reads);
         }
     }
+    /// <summary>The units one read of a binding's slot costs: a register load.</summary>
+    public const long LoadUnits = 1L;
     /// <inheritdoc/>
-    public override RuleWork Cost(IRuleCostContext context) => 1L;
+    public override RuleWork Cost(IRuleCostContext context) => LoadUnits;
     /// <inheritdoc/>
     public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) => Fact.Finite(
         kind: ValueKind,

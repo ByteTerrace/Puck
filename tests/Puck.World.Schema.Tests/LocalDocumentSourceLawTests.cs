@@ -18,7 +18,7 @@ public sealed class LocalDocumentSourceLawTests {
         }
     }
 
-    private const string Root = """{ "schema": "puck.world.definition.v1", "basis": "moth" }""";
+    private const string Root = """{ "schema": "puck.world.definition.v1", "imports": [{ "document": "moth", "defaults": true }] }""";
 
     private static bool ComposeThroughDirectory(TemporaryDirectory directory, out string reason) {
         var root = directory.WriteText(

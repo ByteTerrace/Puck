@@ -194,18 +194,18 @@ public abstract record WorldCameraProgramOp {
     /// preceding <see cref="LookAt"/>'s target offset, which must name a subject; absent keeps the rest target.</param>
     public sealed record Clearance(
         BindableScalar Cutaway,
-        BindableScalar EyeRadius,
-        BindableScalar SurfaceSkin,
-        BindableScalar MaxRise,
-        BindableScalar MinimumBoom,
-        BindableScalar FadeStart,
-        BindableScalar FadeEnd,
+        [property: DocumentUnit("m")] BindableScalar EyeRadius,
+        [property: DocumentUnit("m")] BindableScalar SurfaceSkin,
+        [property: DocumentUnit("rad")] BindableScalar MaxRise,
+        [property: DocumentUnit("m")] BindableScalar MinimumBoom,
+        [property: DocumentUnit("m")] BindableScalar FadeStart,
+        [property: DocumentUnit("m")] BindableScalar FadeEnd,
         BindableScalar CloseTargetStartFraction,
         BindableScalar CloseTargetFullFraction,
-        BindableScalar NearMargin,
-        BindableScalar RetractionSkin,
-        BindableScalar ObstructedTargetSkin,
-        DocumentVector3? CloseTargetOffset = null
+        [property: DocumentUnit("m")] BindableScalar NearMargin,
+        [property: DocumentUnit("m")] BindableScalar RetractionSkin,
+        [property: DocumentUnit("m")] BindableScalar ObstructedTargetSkin,
+        [property: DocumentUnit("m")] DocumentVector3? CloseTargetOffset = null
     ) : WorldCameraProgramOp;
     /// <summary>
     /// <para>Cuts the view just past the <paramref name="Surface"/>-th surface its centre ray crosses: the seat walks the
@@ -238,12 +238,12 @@ public abstract record WorldCameraProgramOp {
     /// at every depth.</param>
     public sealed record Cut(
         BindableScalar Surface,
-        BindableScalar Skin,
-        BindableScalar Reach,
-        BindableScalar Hold,
-        BindableScalar Radius,
+        [property: DocumentUnit("m")] BindableScalar Skin,
+        [property: DocumentUnit("m")] BindableScalar Reach,
+        [property: DocumentUnit("m")] BindableScalar Hold,
+        [property: DocumentUnit("m")] BindableScalar Radius,
         BindableScalar Spread,
-        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] BindableScalar? LeadFieldOfView = null
+        [property: DocumentUnit("rad")] [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] BindableScalar? LeadFieldOfView = null
     ) : WorldCameraProgramOp;
     /// <summary>Orbits the eye about its pivot. <paramref name="Yaw"/> and <paramref name="Pitch"/> are live-bindable
     /// like <see cref="FieldOfView"/>'s field of view: a seat rig whose yaw reads a state cell turns the CAMERA when that cell
@@ -257,12 +257,13 @@ public abstract record WorldCameraProgramOp {
     /// <param name="Look">Whether a seat's live look turns this orbit, adding to its yaw and pitch. False holds the
     /// orbit at its authored angles while the seat looks around, for a framing the rules aim (a lock-on that keeps the
     /// eye behind the body, facing its target).</param>
-    public sealed record Orbit(float Distance, BindableAngle Yaw, BindableAngle Pitch, DocumentVector3? PivotOffset = null,
+    public sealed record Orbit([property: DocumentUnit("m")] float Distance, BindableAngle Yaw, BindableAngle Pitch, [property: DocumentUnit("m")] DocumentVector3? PivotOffset = null,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? Look = null) : WorldCameraProgramOp;
     /// <summary>Establishes the CURRENT subject at a point sampled from a named <c>curves</c> row by arc-length
     /// fraction, and re-seeds the eye there — the same subject-seeding role <see cref="Anchor"/> plays, so at most one
     /// of the two may appear in a program, and when present this must be the first operation. The sampled subject's
-    /// orientation faces the curve's own tangent direction at that point. A following <see cref="Offset"/> with
+    /// orientation faces the curve's own heading at that point, level unless <see cref="FollowSlope"/> tilts it along
+    /// the curve's three-dimensional tangent. A following <see cref="Offset"/> with
     /// <c>WorldAxes: false</c> (the default) rotates its offset into that tangent frame, and a following
     /// <see cref="LookAt"/> with no subject of its own looks ahead along it; a following <see cref="Orbit"/> pivots
     /// at the traveling point but resolves its own yaw/pitch as literal world-frame angles regardless of the
@@ -274,7 +275,11 @@ public abstract record WorldCameraProgramOp {
     /// <param name="Curve">The referenced <c>curves</c> row name; must resolve.</param>
     /// <param name="Fraction">The curve's arc-length fraction to sample, in <c>[0, 1]</c> for an open row (values
     /// outside clamp) or unrestricted for a closed row (values wrap) — a literal, or a state binding.</param>
-    public sealed record Path([property: DocumentText("a curve name")] string Curve, BindableScalar Fraction) : WorldCameraProgramOp;
+    /// <param name="FollowSlope">Whether the subject also pitches with the curve's slope, so a following
+    /// <see cref="LookAt"/> looks ahead along the three-dimensional tangent and an <see cref="Offset"/> rides the
+    /// tilted frame. Omitted or false, the subject stays level, facing the curve's heading.</param>
+    public sealed record Path([property: DocumentText("a curve name")] string Curve, BindableScalar Fraction,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] bool? FollowSlope = null) : WorldCameraProgramOp;
     /// <summary>Sets the second-order response the resolved eye/target boom eases through. Read by the caller after
     /// resolving a frame — never affects the resolved pose itself. At most one per program.</summary>
     /// <param name="Row">The referenced <c>dynamics</c> row name; must resolve.</param>
@@ -348,6 +353,18 @@ public enum WorldCameraHistory {
 /// uncovers another surface.</param>
 /// <param name="HalfLife">The seconds in which that share halves.</param>
 public sealed record WorldCameraTrail(float Strength, float HalfLife);
+/// <summary>The clock a camera program moves on over time (<see cref="WorldCameraProgram.Clock"/>): the boom its
+/// <see cref="WorldCameraProgramOp.Dynamics"/> row eases and a group subject's spread settle on it.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(StrictEnumConverter<WorldCameraClock>))]
+public enum WorldCameraClock {
+    /// <summary>The presentation time of the world the program frames (<c>WorldSessionMirror.PresentationSecondsAt</c>):
+    /// the camera stops when its world pauses, and a local view and a portal or session view of the same world move
+    /// together.</summary>
+    World,
+    /// <summary>The process's wall clock: the camera keeps moving while its world is paused, for presentation outside
+    /// the world such as a menu or an editor camera. Not reproducible run to run.</summary>
+    Wall,
+}
 /// <summary>An authored camera program — the ordered op list a rig resolves through every frame.</summary>
 /// <param name="Name">The stable name a <see cref="WorldCameraProgramOp.Blend"/> op selects this program by.</param>
 /// <param name="Version">The instruction-set version.</param>
@@ -361,6 +378,7 @@ public sealed record WorldCameraTrail(float Strength, float HalfLife);
 /// see-through look, a debug view, a photo mode's grade); absent, each surface wears its own material's.</param>
 /// <param name="ShadeMode">How <paramref name="Shade"/> meets each material's own program: laid over it (the default,
 /// <see cref="Puck.SignedDistance.SdfShadeOverride.Wrap"/>), or replacing it.</param>
+/// <param name="Clock">The clock the program moves on over time; absent, the world's (<see cref="WorldCameraClock.World"/>).</param>
 public sealed record WorldCameraProgram(
     [property: DocumentText("a camera program name")] string Name,
     [property: DocumentText("a schema or program version")] string Version,
@@ -369,7 +387,8 @@ public sealed record WorldCameraProgram(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldCameraHistory? History = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldCameraTrail? Trail = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] Puck.World.Authoring.ShadeReference? Shade = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] Puck.SignedDistance.SdfShadeOverride? ShadeMode = null
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] Puck.SignedDistance.SdfShadeOverride? ShadeMode = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] WorldCameraClock? Clock = null
 ) {
     /// <summary>The supported camera-program instruction-set version.</summary>
     public const string CurrentVersion = "puck.camera.program.v1";

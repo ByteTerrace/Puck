@@ -239,12 +239,25 @@ The camera frames the locked target, movement strafes around it, the player can
 cycle targets, and the target's information is shown diegetically. The
 mechanism is the engine's: camera ops, input patterns and a target query. What
 can be targeted, how the camera frames it and what is shown are authored in
-the standard package.
+the standard package. The companion is the diegetic sign that a lock, or an
+interaction, is available (the owner's ruling): before the press it flies to
+the candidate the target query picks and marks it, so the press takes exactly
+what the companion shows, and cycling moves it to the next.
 
 **The companion is a diegetic marker (the owner's ruling).** Among its other
 roles, the companion marks what matters, as Navi did. It flies to and
 highlights points of interest, quest objectives and the locked target, so
 guidance comes from a character in the world rather than from HUD arrows.
+
+**The companion sees with its own eye, and introduces new places (the owner's
+ruling).** A camera that shows the companion's perspective is the companion's
+own eye, first person, and nothing is drawn for it: no camera carried, no
+camera seen. The companion can introduce a player to a new area: it flies a
+tour of the place's points of interest, a smooth and confident flight whose gaze
+eases onto each subject and holds it while the flight carries on, and the
+player sees that tour through the companion's eye before the view returns to
+them, as the classic guiding-fairy introductions do. The tour is a real flight
+of the companion's body, never a camera on rails.
 
 **Players mark the world (the owner's ruling).** A player can mark targets
 and points of interest, temporarily (a ping, the current lock, a short-lived
@@ -409,31 +422,46 @@ since its image would be viewer-dependent and a window shows one image to every
 viewer until per-viewer windows exist. The standard spells it `portalOrigin`
 (`worlds/standard/portal.puck`), and the moon's frame is one.
 
-**Built: the remote way back.** Each door in the record also carries the
-endpoint its authority said it is reached at when it sent the traveller
-(`WorldTravelOrigin.Endpoint`, from the reservation's `SourceEndpoint`), so
-the address is the one every remote destination already uses: an endpoint and
-the namespace whoever answers there must prove at the handshake. An origin
-door whose world runs on no instance of this host returns the traveller
-through the same remote reservation and commit a fixed cross-host door takes,
-with no second transfer path. The destination answers the door it sets the
-traveller down out of as that face's frame
+**Built: the remote way back.** The record names authorities, never where
+they are reached. An origin door whose world runs on no instance of this host
+dials only an endpoint the returning world's own admission rows vouch for:
+the `endpoint` of the `signsDirectly` pin, or of the exact
+`federatedAuthority` row, that names the recorded authority
+(`WorldAdmissionEntry.ReachedAt`, read in `TryResolveOrigin`). The address is
+then the one every remote destination already uses: an endpoint and the
+namespace whoever answers there must prove at the handshake. The rows that
+already decide whom this world trusts also say where each trusted authority
+stands, so there is no second trust store, and `puck world federate` writes
+each peer's endpoint onto the pin it writes. Signed origin records were
+weighed and set aside: federation claims are short-lived and wall-clock
+windowed, and a way back may be held for as long as a traveller stays away.
+The return goes through the same remote reservation and commit a fixed
+cross-host door takes, with no second transfer path. The destination answers
+the door it sets the traveller down out of as that face's frame
 (`WorldTransferReservationReply.CounterpartFrame`), so the returning host
-needs no copy of its document. An origin that refuses the return for good, or
-cannot be reached, sends the traveller through the door's `fallback`, so a
-gone origin never strands it.
+needs no copy of its document. An origin no row vouches for, one that refuses
+the return for good, or one that cannot be reached sends the traveller through
+the door's `fallback`, narrating why, so a gone or unknown origin never
+strands it and a forged record steers no host into dialling anywhere.
 
-The invariant, and its one door: **a world lands a traveller as a return to
-its origin only if it held that traveller.** The record is only as honest as
-the last authority that sent the traveller, so a forged one could name a world
-that never sent it and have an honest host deliver it there. A return
-reservation says it is one (`WorldTransferReservationRequest.ReturnsToOrigin`),
-and the destination's escrow refuses it by name unless it minted the
-traveller or keeps a credential a landing there wrote for it
-(`WorldTransferEscrow.TravelerRefusal`, `HeldBefore`). Both are recorded
-state, so a replay on either side decides the same without the other host. A
-forged endpoint reaches no other world: the dial is held to the recorded
-authority.
+The invariant, and its one door: **a world lands a return only for a member
+whose departure it recorded, at a later epoch than it recorded.** The record
+is only as honest as the last authority that sent the traveller, so a forged
+one could name a world that never sent it and have an honest host deliver it
+there. A return reservation says it is one
+(`WorldTransferReservationRequest.ReturnsToOrigin`). Every departure detaches
+through `WorldServer.DetachForTransfer` (a crossing log's redo of a departure
+included), which records the incarnation and the epoch it left at in the
+escrow's departure table; a rollback that restores the body, a landing back
+here and the traveller's retirement forget it. The escrow lands each member of
+a return, companions included, only through `WorldTransferEscrow.Departed`:
+a namespace match is no evidence, an incarnation never sent away is refused,
+and so is one replaying the epoch it left at. The epoch is compared rather
+than matched because a traveller that walked on across seams carries a later
+epoch and no further door, and still comes back honestly. A companion coming
+home is decided by home's custody records instead, which bind custodian and
+epoch exactly. The table rides the escrow checkpoint, so a replay on either
+side decides the same without the other host.
 
 Designed, not built (the engine lacks each piece named here):
 
@@ -832,7 +860,9 @@ context's lock and strafe) is named by an action that carries only its hook, nev
 
 The mantle is an action, as sprint, jump and the jetpack are, and needs no grip: the engine's `mantle` effect proves a
 ledge ahead of the commanded direction and a landing past it with the same proof the climb's mantle passes, and hands
-the body on at the speed it was commanding, so a run carries over the edge. The anticipation and the pull are the
+the body on at the speed it was commanding, so a run carries over the edge. A ledge is a face whose own top stands
+higher than the body's step: a face its step clears is a step, so a stair is walked a riser at a time however steeply
+its treads rise over the mantle's depth. The anticipation and the pull are the
 avatar's pose over the action's `mantling` timer.
 
 An avatar module carries presentation programs and never world rules (the owner's ruling). Its programs read the body

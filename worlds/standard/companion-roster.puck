@@ -70,15 +70,18 @@ template companionRoster(kinds, granted = []) {
         }
       ]
     }
-    rows: map(kinds, k => {
-      name: $"companion-{k.id}"
-      scale: 1
-      source: creation(prototypeId: k.prototype)
-      motion {
-        replayFrames: false
-        secondsPerFrame: 0
+    rows: map(
+      kinds,
+      k => {
+        name: $"companion-{k.id}"
+        scale: 1
+        source: creation(prototypeId: k.prototype)
+        motion {
+          replayFrames: false
+          secondsPerFrame: 0
+        }
       }
-    })
+    )
   }
 
   // Every player's body is given the granted kinds it does not keep, and the first of them while nothing is active.

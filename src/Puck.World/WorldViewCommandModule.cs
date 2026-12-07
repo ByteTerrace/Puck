@@ -76,21 +76,19 @@ internal sealed partial class WorldViewCommandModule(IServerLink link, WorldView
     private static string NamesOf(IEnumerable<string> names) => ((string.Join(separator: ", ", values: names) is { Length: > 0 } joined)
         ? joined
         : "(none)");
-    // Submits an override and echoes what it asked for; the server's composition gate prints a denial by name on stderr
-    // and changes nothing.
-    private CommandResult Submit(CommandContext context, WorldComposition composition) {
-        link.SubmitComposition(
-            composition: composition,
-            principal: context.Principal
-        );
-
-        return new CommandResult(Output: composition switch {
+    // Submits an override and settles from the authority's verdict: accepted echoes the applied override, denied returns
+    // an error naming why.
+    private CommandResult Submit(CommandContext context, WorldComposition composition) => link.SubmitSynchronous(
+        onAccepted: () => new CommandResult(Output: composition switch {
             WorldComposition.SetActiveLayout layout => $"[view.override: layout {(layout.Name ?? "auto")}]",
             WorldComposition.SelectCamera camera => $"[view.override: camera {(camera.Name ?? "auto")}]",
             WorldComposition.SetOperatorCamera free => $"[view.override: camera operator {free.Pose}]",
             _ => throw new ArgumentOutOfRangeException(paramName: nameof(composition)),
-        });
-    }
+        }),
+        payload: new WorldSubmissionPayload.Composition(Value: composition),
+        principal: context.Principal,
+        verb: "view.override"
+    );
     private CommandResult DescribePointer() {
         if (cursorFeed is not { } feed) {
             return CommandResult.Error(output: "[world.view.pointer: requires a GPU presentation]");
@@ -369,7 +367,7 @@ internal sealed partial class WorldViewCommandModule(IServerLink link, WorldView
             audience: CommandAudience.Host,
             bindability: CommandBindability.Unbindable,
             name: "world.view.trace",
-            description: $"Observes final composed presentation inputs over a finite inclusive tick interval: {WorldViewTraceForms.Spelling}. The JSON reports exact tick coverage, duplicates and ordering, clock/interpolation bits, public camera/program/transform signatures, render extent and lighting policy. Timing excludes ticks before measureFirstTick. It compares presentation inputs, never pixels or private motion continuations; a headless World captures no frames. The observer is absent outside an armed interval.",
+            description: $"Observes final composed presentation inputs over a finite inclusive tick interval: {WorldViewTraceForms.Spelling}. begin <firstTick> <lastTick> arms absolute ticks; begin now <seconds> arms from the tick the world is at for a duration, the form for a recording in free-running play. The document (puck.presentation.trace.v1, from --json or write <path>, which publishes it atomically) reports exact tick coverage, duplicates and ordering, clock/interpolation bits, public camera/program/transform signatures, render extent and lighting policy, and per observed tick the seconds since arming and the composed camera of the seat (player <n>, default 1): eye, forward, up, target, vertical field of view in radians, first or third view, source seat/framing/override and the framing or named camera. mark [<label>] flags the next observed tick as a key. status reads whether it is armed, the ticks observed and the frames offered against the window. A tick is observed by the first frame presenting it, so a frame slower than the tick leaves that tick missing. Timing excludes ticks before measureFirstTick. It compares presentation inputs, never pixels or private motion continuations; a headless World captures no frames. The observer is absent outside an armed interval; capture.start arms it over its recording and writes <video>.camera.json.",
             forms: WorldViewTraceForms,
             handler: (_, args) => Trace(args: args),
             routing: CommandRouting.Immediate

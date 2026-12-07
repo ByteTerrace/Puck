@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
@@ -106,8 +107,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
     private int m_debugMode;
     private DebugViewOptions m_debugOptions = DebugViewOptions.Default;
     private bool m_disposed;
-    private bool m_glyphAtlasInitialized;
-    private SdfGlyphAtlas? m_uploadedGlyphAtlas;
     // The last captured frame's mesh draw count, which MeshDrawCount reads from another thread: the count, never the list,
     // which its producer may rewrite in place for the next frame; and how many of those draws are glass.
     private int m_meshDrawCount;
@@ -147,16 +146,19 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// holding it (<see cref="SdfMeshPathBake.Library"/>), or <see langword="null"/> for a library of its own.</param>
     /// <param name="capturePackingDomain">Enables worker packing for a composition whose transform and draw packers
     /// share presentation state only within this identity. Only one worker may pack a domain at a time.</param>
+    /// <param name="irradianceEraBits">The bits of a lighting epoch below its era for the residency's irradiance volume
+    /// (<see cref="SdfMeshIrradiance.DefaultEraBits"/> when <see langword="null"/>); a law that drives an era's rollover
+    /// in a few lighting jumps narrows it.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">A dimension is zero.</exception>
-    public SdfWorldResidency(SdfWorldPipelineCatalog pipelines, ISdfFrameSource frameSource, SdfKernelSet kernels, string name, uint width, uint height, ISdfScreenSources? screenSources = null, Func<FrameContext, bool>? film = null, int dynamicTransformCapacity = 0, int programWordCapacity = 0, int instanceCapacity = 0, SdfMeshLibrary? meshLibrary = null, object? capturePackingDomain = null) {
+    public SdfWorldResidency(SdfWorldPipelineCatalog pipelines, ISdfFrameSource frameSource, SdfKernelSet kernels, string name, uint width, uint height, ISdfScreenSources? screenSources = null, Func<FrameContext, bool>? film = null, int dynamicTransformCapacity = 0, int programWordCapacity = 0, int instanceCapacity = 0, SdfMeshLibrary? meshLibrary = null, object? capturePackingDomain = null, int? irradianceEraBits = null) {
         ArgumentNullException.ThrowIfNull(pipelines);
         ArgumentNullException.ThrowIfNull(frameSource);
         ArgumentException.ThrowIfNullOrEmpty(name);
         if ((capturePackingDomain is not null) && (frameSource is not SdfCompositionFrameSource)) {
             throw new ArgumentException(message: "Worker packing requires a composition frame source.", paramName: nameof(frameSource));
         }
-        CapturePackingDomain = capturePackingDomain;
+        m_capturePackingDomain = capturePackingDomain;
 
         if (
             (0 == width) ||
@@ -188,17 +190,20 @@ public sealed partial class SdfWorldResidency : IDisposable {
             Demand = MeshDemand,
             Emitting = static (program, material) => SdfMeshIrradianceScene.Emits(appearance: program.Appearance, material: material),
             Identity = SdfMeshStore.IdentityOf(kernels: kernels),
+            LandsAhead = true,
             Library = (meshLibrary ?? m_ownedLibrary!),
             Residency = name,
         };
         m_meshDresser = new SdfMeshDresser(bake: MeshPathBake);
-        MeshIrradiance = new SdfMeshIrradiance(allocator: MeshPathBake.Library.Allocator);
-        // A program built in the background plans its bake before the frame that adopts it, at the far distance of the
-        // frames before it (or the source's own before the first frame), which a restart at another plans again.
+        m_irradianceEraBits = irradianceEraBits;
+        MeshIrradiance = new SdfMeshIrradiance(allocator: MeshPathBake.Library.Allocator, eraBits: m_irradianceEraBits);
+        // A program built in the background plans its bake before the frame that adopts it, at the plan distance of the
+        // frames before it (or the source's own far distance before the first frame), which a restart at another plans
+        // again.
         frameSource.ObserveBuilds(built: (program, transforms) => {
             FollowRunningCode();
             MeshPathBake.PlanAhead(
-                farDistance: (Volatile.Read(location: ref m_frame)?.FarDistance ?? m_frameSource.FarDistance),
+                farDistance: (Volatile.Read(location: ref m_frame)?.PlanDistance ?? m_frameSource.FarDistance),
                 program: program,
                 transforms: transforms
             );
@@ -224,7 +229,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
     public SdfMeshDemand MeshDemand { get; } = new();
 
     /// <summary>Describes the residency's mesh residency for <c>world.residency</c>: the latest bake's landing from its
-    /// start, near the primary seat's eye and everywhere (<see cref="SdfMeshPathBake.DescribeResidency"/>), its floors
+    /// start, near the primary seat's eye and everywhere (<see cref="SdfMeshPathBake.DescribeResidency"/>), where the
+    /// bake's work and waits go (<see cref="SdfMeshPathBake.DescribeWork"/>), its floors
     /// (<see cref="SdfMeshPathBake.DescribeFloors"/>), the store's reads, the mesh region's landing
     /// (<see cref="SdfWorldTables.DescribeLanding"/>), what the latest upload flushed of each table
     /// (<see cref="SdfWorldTables.DescribeRegionFlushes"/>), what the raster passes selected of it
@@ -244,6 +250,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
 
         return [
             MeshPathBake.DescribeResidency(radius: radius),
+            MeshPathBake.DescribeWork(),
             MeshPathBake.DescribeFloors(),
             $"{(MeshPathBake.Library.Disk?.DescribeReads() ?? "store=none")} {SdfMesh.DescribeRestores()}",
             (m_tables?.DescribeLanding() ?? "region=none"),
@@ -273,9 +280,32 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <summary>Gets the residency's tables, or <see langword="null"/> before its pipeline set is built and its first
     /// frame captured, and after a device loss until they are rebuilt.</summary>
     public SdfWorldTables? Tables => m_tables;
+    /// <summary>The mapped display inputs of the latest captured scene.</summary>
+    public SdfDisplayDemand DisplayDemand => MeshDemand.Display;
+    private SdfDisplayDemand m_lastDisplayDemand = SdfDisplayDemand.Empty;
+    /// <summary>Reads readiness on the frame thread, including the dependency used by static lighting.</summary>
+    public SdfResidencyReadiness Readiness {
+        get {
+            var device = m_tables?.MeshReadiness ?? default;
+            var geometry = MeshPathBake.GeometryOutcome;
+            return new(TablesGeneration: TablesGeneration,
+                KernelGeneration: ShaderBatchesInstalled,
+                StaticGeometryPending: StaticGeometryPending,
+                BakePending: geometry == SdfProductOutcome.Pending,
+                DeviceRowsPending: device.Outcome == SdfProductOutcome.Pending,
+                Parked: StandsParked) {
+                GeometryOutcome = geometry,
+                Device = device,
+                Lighting = MeshIrradiance.Readiness,
+            };
+        }
+    }
+    private bool StaticGeometryPending => MeshPathBake.KernelIdentityPending || MeshPathBake.IrradiancePending;
+    /// <summary>Whether a current bake dependency prevents this scene from settling.</summary>
+    public bool BakeUnsettled => MeshPathBake.GeometryOutcome == SdfProductOutcome.Pending;
     /// <summary>Names what keeps the meshes from being resident (<see cref="SdfWorldTables.MeshResidencyPending"/>),
     /// or <see langword="null"/> once resident. Read on the frame thread; never waits.</summary>
-    public string? MeshResidencyPending => ((m_tables is { } tables) ? tables.MeshResidencyPending() : "its tables are not built");
+    public string? MeshResidencyPending => m_tables is { } tables ? tables.MeshResidencyPending() : "its tables are not built";
     /// <summary>Gets whether the residency's meshes are still arriving: its bake owes the frame a mesh
     /// (<see cref="SdfMeshPathBake.Pending"/>), or its tables still owe the staged meshes' words or their upload
     /// (<see cref="SdfWorldTables.MeshesArriving"/>). Both proceed only against an upload that binds the bake's program,
@@ -293,14 +323,18 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// Read on the frame thread; never waits.</summary>
     public bool MeshesFirstArriving => (!m_parked && ((MeshPathBake.OwedGroups > 0) || DrawsAwaitMeshes));
     /// <summary>Gets whether the residency owes work its preparation serves whether or not anything reads it this frame
-    /// (its minimum): its meshes are arriving (<see cref="MeshesArriving"/>), whose bake plans and lands through a prepared
-    /// frame, or its lighting is settling (<see cref="SdfMeshIrradiance.Settling"/>), whose trace a prepared frame stages,
-    /// so a world becomes resident and lit before its glass shows. False once both are done, when only a reader prepares
+    /// (its minimum): its source still owes a capture, its first frame has yet to show (<see cref="OwesFirstFrame"/>),
+    /// its bake owes the current kernels, its meshes are arriving (<see cref="MeshesArriving"/>), whose bake plans and lands through a prepared
+    /// frame, a far product is owed from it (<see cref="SdfMeshPathBake.FarDemand"/>), whose far tier lands the same way,
+    /// or its lighting is settling (<see cref="SdfMeshIrradiance.Settling"/>), whose trace a prepared frame stages,
+    /// so a world becomes resident and lit before its glass shows. False once all are done, when only a reader prepares
     /// it; while it is parked (<see cref="IsParked"/>), when only a reader wakes it; and while the presentation's sight
     /// has let it go (<see cref="SightLetGo"/>): no rendering view sees its glass or is led to it, so nothing shows it
     /// soon and it parks (<see cref="SdfWorldPasses.BeginFrame"/>) rather than being captured, packed and staged for a
     /// glass nobody approaches. Read on the frame thread; never waits.</summary>
-    public bool OwesPreparation => (!m_parked && !SightLetGo && (PackRefused || MeshesArriving || MeshIrradiance.Settling));
+    public bool OwesPreparation => MeshPathBake.HasSharedDemand || (KernelReloadOwed && m_kernelPublisher is null) ||
+        (!m_parked && !SightLetGo && (SourceWaiting is not null || OwesFirstFrame || PackRefused || MeshPathBake.KernelIdentityPending ||
+            MeshesArriving || (MeshPathBake.FarDemand is not null) || MeshIrradiance.Settling));
     /// <summary>Gets whether a reader refused the frame the tables hold (<see cref="RefusePackedFrame"/>) and no frame has
     /// replaced it yet. Such a residency owes a preparation whatever reads it, at once on every frame
     /// (<see cref="SdfWorldPasses.BeginFrame"/>), since its only reader may be withholding its views until the
@@ -323,6 +357,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <see langword="null"/> before the first. The residency writes its frames again at later captures, so a reader keeps
     /// no reference past the frame it read it in.</summary>
     public SdfFrame? Frame => m_frame;
+    /// <summary>The latest capture, including one waiting to be packed.</summary>
+    public SdfFrame? CapturedFrame => m_pendingFrame ?? m_frame;
     /// <summary>Gets the frame the tables last packed, which the views render in place of <see cref="Frame"/> while a
     /// pipeline a newer frame records with still builds; <see langword="null"/> before the first pack. A reader that must
     /// know every frame the views may draw this frame reads both. Read on the frame thread.</summary>
@@ -549,8 +585,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (deviceLost) {
             m_pipelines.Catalog.RetiredBuilds.Drain();
             m_work.Invalidate();
-            m_glyphAtlasInitialized = false;
-            m_uploadedGlyphAtlas = null;
             m_deviceContext = null;
         } else {
             m_meshDresser.Dispose();
@@ -646,6 +680,10 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (m_begun && !m_captured) {
             m_skippedSeconds += m_frameSeconds;
             // A frame nothing read shows the player nothing of the residency: its background work takes the least weight.
+            // Its demand stands: a view read on a cadence (a rated window, a held glass, a sky at its tier's refresh) still
+            // shows the image it last rendered, so its readers still count. The demand leaves with its views or a park
+            // (ParkDemand); dropping it on every unread frame would list each reader as gone and back again, and its tiers
+            // would be planned again with nothing moving.
             m_tables?.GpuWork.Weigh(share: 0d);
         }
         m_begun = true;
@@ -759,6 +797,11 @@ public sealed partial class SdfWorldResidency : IDisposable {
             if (!StandsParked) { m_pack = PackStage.Ran; }
             return false;
         }
+        m_packExchanged = MeshPathBake.ExchangeAhead(m_tables!, m_meshDresser);
+        if (m_packExchanged) {
+            MeshPathBake.JoinDemandMeasure();
+            DressCaptured(frame);
+        }
         m_packDevice = device;
         m_packFrame = frame;
         m_packContext = context;
@@ -819,17 +862,18 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (!m_packPosted || PackingAhead) { return; }
 
         var lane = m_packLane!;
-        var outcome = WaitOutcome.DeadlinePassed;
 
         if (!lane.Ready) { SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.PackAheadWaits); }
+        // The pack works on this residency's state, so the door returns only once it has finished. A pack that threw is
+        // collected too: the lane is free, and the throw reaches the caller.
         try {
-            outcome = lane.Collect(deadline: WaitDeadline.Synchronous(), reason: in PackWait);
+            lane.Collect(reason: in PackWait);
         } finally {
-            // A pack that threw is collected too: the lane is free, and the throw reaches the caller.
-            if ((outcome == WaitOutcome.Completed) || !lane.InFlight) { m_packPosted = false; }
+            if (!lane.InFlight) { m_packPosted = false; }
         }
-        if (outcome == WaitOutcome.DeadlinePassed) { HostWaits.ThrowIfPending(pending: PackWait); }
     }
+    private bool m_packExchanged;
+
     private void RunPackHeld() {
         if (m_pack != PackStage.Begun) { return; }
         try {
@@ -846,10 +890,14 @@ public sealed partial class SdfWorldResidency : IDisposable {
         JoinPack();
         if (m_pack != PackStage.Ran) { return; }
         m_pack = PackStage.Ended;
-        // The background work draws on the presentation's budget by the share of the display the frame is shown over.
-        if ((m_tables is { } weighed) && (m_frame is { } shown)) {
-            weighed.GpuWork.Weigh(share: shown.DisplayShare);
-            weighed.GpuWork.AwaitedShare = shown.AwaitedWorkShare;
+        // The background work draws on the presentation's budget by the share of the display the frame is shown over, and
+        // the bake's work is ordered against other residencies' by it on the workers and the memory room they share.
+        if (m_frame is { } shown) {
+            MeshPathBake.Weight = shown.DisplayShare;
+            if (m_tables is { } weighed) {
+                weighed.GpuWork.Weigh(share: shown.DisplayShare);
+                weighed.GpuWork.AwaitedShare = shown.AwaitedWorkShare;
+            }
         }
         // Tables whose frame waits on a pipeline still serve their background work: the upload is what lets the bake
         // bind the program the construction uploaded, so it samples while the driver compiles the rest.
@@ -876,6 +924,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
     private bool PrepareTables(in FrameContext context, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out IGpuDeviceContext? device, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfFrame? frame) {
         frame = (m_pendingFrame ?? m_frame);
         device = null;
+        if (m_tables is null && m_kernelPublisher is not null) { ApplyFollowedShaderReload(); }
         if (
             (frame is null) ||
             !context.Host.TryResolveCapability<IGpuDeviceContext>(capability: out var resolved) ||
@@ -891,7 +940,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         var tables = m_tables!;
 
         ApplyPendingShaderReload();
-        ReconcileGlyphAtlas(tables: tables);
+        tables.ReconcileGlyphAtlas(atlas: m_frameSource.GlyphAtlas);
         tables.DebugMode = m_debugMode;
         tables.DebugOptions = m_debugOptions;
         tables.DebugLabel = Name;
@@ -981,7 +1030,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         var tables = m_tables!;
 
         // A frame the tables packed already, as when the frame source filmed nothing this frame, stands as it was.
-        if (!ReferenceEquals(
+        if (m_packExchanged || !ReferenceEquals(
             objA: frame,
             objB: m_packedFrame
         )) {
@@ -1003,7 +1052,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
         MeshPathBake.ObserveResidency(tables: tables);
         EnsureProbeWork(tables: tables);
         using (HostFrameWork.Measure(HostFrameWorkPart.Lighting)) {
-            MeshIrradianceParameters = MeshIrradiance.Stage(frame: m_frame!, tables: tables, tier: IndirectTier, bakePending: MeshPathBake.IrradiancePending);
+            MeshIrradianceParameters = MeshIrradiance.Stage(frame: m_frame!, demand: MeshDemand.Display,
+                tables: tables, tier: IndirectTier, bakePending: StaticGeometryPending);
         }
         // Latch readiness for this whole frame. A worker finishing after preparation cannot make an image whose
         // exposure was held stand for converged lighting. The next preparation publishes and meters that result.
@@ -1029,6 +1079,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             return false;
         }
 
+        NoteFrameShown();
         _ = Volatile.Read(location: ref m_ready).TrySetResult();
 
         return true;
@@ -1083,13 +1134,25 @@ public sealed partial class SdfWorldResidency : IDisposable {
     // frame's upload is submitted, which only the frame thread may reach. A recording forked onto the job pool finds it
     // done (SdfWorldPasses.PrepareResidency) and refuses rather than submit from another thread.
     private void SubmitOnce(SdfWorldTables tables) {
+        Span<long> marks = stackalloc long[SubmitSteps.Length + 1];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (!OpenSubmit(tables: tables)) { return; }
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         tables.RecordUpload();
-        CloseSubmit(tables: tables);
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
+        tables.CloseUpload();
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
+        ServeSubmitted(tables: tables);
+        marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: SubmitSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long submit");
     }
+    // The parts of a residency's frame submission its diagnostic line names: opening the upload, recording it, closing
+    // (submitting) it and pumping the background work against it.
+    private static readonly string[] SubmitSteps = ["open", "record", "close", "serve"];
     // Opens the frame's one submission on the frame thread (SdfWorldTables.OpenUpload); false when the frame's upload is
     // already submitted. The upload's recording then runs on whichever thread holds the tables
-    // (SdfWorldTables.RecordUpload), and CloseSubmit ends it on the frame thread.
+    // (SdfWorldTables.RecordUpload), and SubmitOnce closes it on the frame thread.
     private bool OpenSubmit(SdfWorldTables tables) {
         if (m_submitted) { return false; }
         if (JobPool.InPartition || PackingAhead) {
@@ -1100,15 +1163,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
         tables.OpenUpload();
         return true;
     }
-    private void CloseSubmit(SdfWorldTables tables) {
-        tables.CloseUpload();
-        ServeSubmitted(tables: tables);
-    }
-    // Pumps the tables' background work against the upload just published.
-    private void ServeSubmitted(SdfWorldTables tables) {
-        // A withheld frame presents nothing, so the work it waits on, its meshes or its lighting, runs at the GPU's pace.
-        if (FrameWithheld) { tables.GpuWork.Drive(tables: tables); } else { tables.GpuWork.Pump(tables: tables); }
-    }
+    // Pumps the tables' background work against the upload just published. A withheld frame presents nothing, so the work
+    // it waits on, its meshes or its lighting, is driven at the GPU's pace.
+    private void ServeSubmitted(SdfWorldTables tables) => ServeWork(drive: FrameWithheld, tables: tables, withheld: false);
 
     /// <summary>Opens the frame's staging for a caller that records several residencies' uploads side by side
     /// (<see cref="SdfWorldPasses.RendersScheduled"/>): prepares the frame, then opens its upload on the frame thread.
@@ -1174,21 +1231,42 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// the next while the budget allows, among them the bake's sampling (the work of a frame the residency withholds,
     /// <see cref="FrameWithheld"/>, is that frame's own, which the budget does not meter); publishes the uploads whose
     /// fences have signaled; and polls retired device objects and answers a memory trim the process account asked for.
-    /// Called on the frame thread at the top of each frame, before any residency prepares; a residency with no tables
-    /// keeps nothing to serve, beyond giving back the lighting of one parked past
-    /// <see cref="SdfResidencyParking.ForgetLightingSeconds"/>.</summary>
+    /// Tables whose background work failed (<see cref="SdfGpuWork.Faulted"/>), whether in this pump, in a staging's or
+    /// in a step inside the host's wait, are given back and built again at the next preparation, the failure reported:
+    /// the failure is the residency's, and the frame and every other residency go on. Called on the frame thread at the
+    /// top of each frame, before any residency prepares; a residency with no tables keeps nothing to serve, beyond giving
+    /// back the lighting of one parked past <see cref="SdfResidencyParking.ForgetLightingSeconds"/>.</summary>
+    /// <exception cref="DeviceLostException">The device was lost.</exception>
     public void Upkeep() {
         JoinPack();
         if (m_disposed) { return; }
+        if (MeshPathBake.HasSharedDemand || (KernelReloadOwed && m_kernelPublisher is null)) { ClaimWake(); }
         ForgetParkedLighting();
         if (m_tables is not { } tables) { return; }
+        ServeWork(drive: false, tables: tables, withheld: FrameWithheld);
         if (tables.GpuWork.Faulted) {
             RenewFaultedTables(tables: tables);
             return;
         }
-        tables.GpuWork.Pump(tables: tables, withheld: FrameWithheld);
         m_work.Poll();
         tables.ServiceMemoryTrim();
+    }
+    // The one door the residency serves its tables' background work through (Upkeep, ServeSubmitted): pumps it, or drives
+    // it for a withheld frame. A failure of that work is the residency's outcome, not the host's, as a failed recording is
+    // its render node's (ShaderPipelineRenderNode.ContainsRecordFailure): the service is left faulted (SdfGpuWork.Fail),
+    // the residency's next upkeep gives its tables back and names the failure (RenewFaultedTables), and the frame, every
+    // other residency and the host go on. A device loss is the host's to recover from and passes, the one a step inside
+    // the host's wait kept among them, which the faulted service's pump throws; a service faulted by anything else is not
+    // served again.
+    private void ServeWork(SdfWorldTables tables, bool drive, bool withheld) {
+        var work = tables.GpuWork;
+
+        if (work.Faulted && (work.Failure is not DeviceLostException)) { return; }
+        try {
+            if (drive) { work.Drive(tables: tables); } else { work.Pump(tables: tables, withheld: withheld); }
+        } catch (Exception error) when (error is not DeviceLostException) {
+            work.Fail(exception: error);
+        }
     }
     /// <summary>Records that a view rendered the frame the residency holds, whose signature it stands for until one it
     /// renders from changes.</summary>
@@ -1308,7 +1386,12 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <param name="view">The view's index in the residency's frame.</param>
     /// <param name="screen">The program-declared screen index.</param>
     /// <returns>The instance's name, or <see langword="null"/> for a screen that shows none.</returns>
-    public string? ScreenProducerOf(int view, int screen) => m_screenSources?.ReadOf(screen: screen, view: view);
+    public string? ScreenProducerOf(int view, int screen) => ScreenReadOf(m_screenSources, m_packedFrame, view, screen);
+
+    private static string? ScreenReadOf(ISdfScreenSources? sources, SdfFrame? frame, int view, int screen) =>
+        frame is not null && (uint)view < (uint)frame.Views.Count && frame.Views[view].ScreenBindings is { } bindings
+            ? bindings.InstanceOf(screen)
+            : sources?.ReadOf(screen: screen, view: view);
     /// <summary>Returns where the read a screen samples in one view lies among the images a view's render graph hands
     /// its pass: the instance the screen shows in that view (<see cref="ScreenProducerOf"/>). The image, its lease and
     /// its publication are that read's (<see cref="RenderGraphExternalReads"/>).</summary>
@@ -1318,7 +1401,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <see langword="null"/>.</param>
     /// <returns>The read's position in <paramref name="reads"/>, or -1 when the screen samples none of them.</returns>
     public int ScreenRead(int view, int screen, RenderGraphExternalReads? reads) => (
-        ((reads is not null) && (m_screenSources?.ReadOf(screen: screen, view: view) is { } producer))
+        ((reads is not null) && (ScreenProducerOf(view, screen) is { } producer))
             ? reads.IndexOf(producer: producer)
             : -1
     );
@@ -1382,6 +1465,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <summary>Gets the residency's indirect lighting, the irradiance volume its views read while its frame asks for
     /// indirect light.</summary>
     public SdfMeshIrradiance MeshIrradiance { get; private set; }
+    // The era bits every irradiance volume the residency makes takes, a forgotten one's replacement included.
+    private readonly int? m_irradianceEraBits;
     /// <summary>Gets the exposure each view of the residency's latest frame maps the luminance it shades by.</summary>
     public SdfViewExposures Exposures { get; } = new();
     /// <summary>Gets the scene's light about each bounded medium of the residency's latest frame, read once for the world
@@ -1460,7 +1545,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
     // Whether the frame's preparation left the tables holding a frame the views can render.
     private bool m_renders;
 
-    internal object? CapturePackingDomain { get; }
+    private readonly object? m_capturePackingDomain;
+    internal object? CapturePackingDomain => m_capturePackingDomain is Func<object> current ? current() : m_capturePackingDomain;
     private readonly record struct CapturePacking(float Delta, float Alpha, bool Rebuilt);
     private CapturePacking m_capturePacking;
 
@@ -1475,7 +1561,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         var source = (SdfCompositionFrameSource)m_frameSource;
         var delta = CaptureInterval(context: in context, converging: false);
         var alpha = (float)context.InterpolationAlpha;
-        var ready = source.PrepareCapture(deltaSeconds: delta, interpolationAlpha: alpha, rebuilt: out var rebuilt);
+        var ready = source.PrepareCapture(interpolationAlpha: alpha, rebuilt: out var rebuilt);
 
         SourceWaiting = source.Waiting;
         m_capturePacking = new CapturePacking(Delta: delta, Alpha: alpha, Rebuilt: rebuilt);
@@ -1577,12 +1663,12 @@ public sealed partial class SdfWorldResidency : IDisposable {
     // held (a converging capture's frozen frame, the content hold's fitted views).
     private void PublishCaptured(SdfFrame frame, bool full) {
         // Every view draws the program's baked meshes, landed first where its views stand.
-        MeshDemand.Observe(frame: frame, height: m_height);
-        try { frame = m_meshDresser.Dress(frame: frame); } catch (SdfDressFaultException) {
-            // The diagnostic deliberately leaves a partial publication. Retry through the ordinary pending door
-            // before any consumer sees it; that door starts over, including an ownerless allocation.
-            frame = m_meshDresser.Dress(frame: frame);
+        var demand = frame.CaptureDemandIfNeeded(height: m_height, previous: m_lastDisplayDemand);
+        m_lastDisplayDemand = demand;
+        if (!ReferenceEquals(demand, DisplayDemand)) {
+            MeshDemand.Observe(demand: demand);
         }
+        DressCaptured(frame);
 
         m_frame = frame;
         m_pendingFrame = null;
@@ -1595,6 +1681,12 @@ public sealed partial class SdfWorldResidency : IDisposable {
         Volatile.Write(location: ref m_meshDrawCount, value: (frame.MeshRows?.LiveCount ?? frame.MeshDraws.Count));
         Volatile.Write(location: ref m_glassDrawCount, value: glass);
     }
+    private void DressCaptured(SdfFrame frame) {
+        try { _ = m_meshDresser.Dress(frame: frame); } catch (SdfDressFaultException) {
+            _ = m_meshDresser.Dress(frame: frame);
+        }
+    }
+
     // Builds the tables once the pipelines are ready. The first call starts the pipeline build on the thread pool; until
     // it completes this returns false and no view renders, so a cold driver cache delays the first frame rather than
     // freezing the pump. A refused build has no previous tables to fall back to: NotReadyReason names the refusal, which
@@ -1634,6 +1726,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             return false;
         }
 
+        m_lostShadeIdentities = [];
         // The bake samples through the tables' background GPU work, which owns its jobs' slots and the tables' lifetime;
         // the tables exist once its kernels are built, so it starts while the rest compile. The probes join once every
         // pipeline is (EnsureProbeWork).
@@ -1645,6 +1738,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_clock = tables.Grant.Selector.Time;
         m_observedAt = m_clock.GetTimestamp();
         if (m_wantedAt == 0L) { m_wantedAt = m_observedAt; }
+        // New tables owe their first frame again (OwesFirstFrame).
+        Volatile.Write(location: ref m_shownAt, value: 0L);
         Wake();
         tables.GpuWork.Add(client: new SdfMeshBakeGpuWork(bake: MeshPathBake, capture: BakeCapture, tables: tables));
         MeshPathBake.DispatchReport = tables.GpuWork.Describe;
@@ -1790,7 +1885,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
     // Whether a screen shows a source this frame: some view of the frame reads the instance it names.
     private static bool ShowsSource(ISdfScreenSources sources, int screen, SdfFrame frame) {
         for (var view = 0; (view < frame.Views.Count); view++) {
-            if (sources.ReadOf(screen: screen, view: view) is not null) { return true; }
+            if (ScreenReadOf(sources, frame, view, screen) is not null) { return true; }
         }
         return false;
     }
@@ -1852,61 +1947,29 @@ public sealed partial class SdfWorldResidency : IDisposable {
         var pose = frame.DynamicTransforms[face.TransformSlot];
         return face.CarriedBy(pose.ToMatrix(pose.Scale));
     }
-    // Orders the wanted screens nearest first from the frame's first camera, the identity breaking ties, so the slots go
-    // to the screens a viewer is most likely to see. A screen whose frame neither a surface transform nor the program
-    // declares orders last.
+    // The mesh demand's projected priority gives every observer a say in which glass gets a slot.
     private void OrderByNearness(SdfFrame frame) {
-        var eye = ((frame.Views.Count > 0) ? frame.Views[0].Camera.Position : Vector3.Zero);
         var count = m_wantedScreens.Count;
 
         if (m_wantedOrder.Length < count) { Array.Resize(array: ref m_wantedOrder, newSize: count); }
         for (var index = 0; (index < count); index++) {
             var screen = m_wantedScreens[index];
             var emitter = (screen - m_emitterBase);
-            var origin = (((emitter >= 0) && (emitter < m_litEmitterFaces.Count))
-                ? m_litEmitterFaces[emitter].Origin
-                : ((m_screenSurfaceTransforms.TryGetValue(key: screen, value: out var provider) && (provider() is { } transform))
-                ? transform.Origin
-                : (frame.Program.Appearance.TryGetScreenSurface(screenIndex: screen, surface: out var surface) ? PlaceSurface(frame, surface).Origin : new Vector3(value: float.PositiveInfinity))));
-
-            m_wantedOrder[index] = (Vector3.DistanceSquared(value1: eye, value2: origin), screen);
+            SdfScreenSurface? face = (uint)emitter < (uint)m_litEmitterFaces.Count ? m_litEmitterFaces[emitter]
+                : m_screenSurfaceTransforms.TryGetValue(key: screen, value: out var provider) && provider() is { } transform
+                ? new SdfScreenSurface(transform.Origin, transform.Right, transform.Up, transform.HalfWidth, transform.HalfHeight, screen)
+                : frame.Program.Appearance.TryGetScreenSurface(screenIndex: screen, surface: out var surface) ? PlaceSurface(frame, surface) : null;
+            var priority = 0f;
+            if (face is { } placed) {
+                var half = Vector3.Abs(placed.Right) * placed.HalfWidth + Vector3.Abs(placed.Up) * placed.HalfHeight;
+                priority = MeshDemand.Priority(center: placed.Origin, half: half);
+            }
+            m_wantedOrder[index] = (-priority, screen);
         }
         m_wantedOrder.AsSpan(start: 0, length: count).Sort();
         for (var index = 0; (index < count); index++) {
             m_wantedScreens[index] = m_wantedOrder[index].Screen;
         }
-    }
-    // A world load may replace (or remove) its immutable atlas without rebuilding the residency. Polling the reference is
-    // cheap; SetGlyphAtlas performs the device drain and upload only when the catalog actually changes.
-    private void ReconcileGlyphAtlas(SdfWorldTables tables) {
-        var glyphAtlas = m_frameSource.GlyphAtlas;
-
-        if (
-            m_glyphAtlasInitialized &&
-            ReferenceEquals(
-                objA: glyphAtlas,
-                objB: m_uploadedGlyphAtlas
-            )
-        ) {
-            return;
-        }
-
-        if (glyphAtlas is null) {
-            tables.SetGlyphAtlas(
-                rgbaPixels: ReadOnlyMemory<byte>.Empty,
-                width: 0,
-                height: 0
-            );
-        } else {
-            tables.SetGlyphAtlas(
-                rgbaPixels: glyphAtlas.Rgba,
-                width: glyphAtlas.Width,
-                height: glyphAtlas.Height
-            );
-        }
-
-        m_uploadedGlyphAtlas = glyphAtlas;
-        m_glyphAtlasInitialized = true;
     }
     private void UploadProgram(SdfWorldTables tables, SdfProgram program, SdfProgramDelta? delta) {
         tables.UploadProgram(delta: delta, program: program);

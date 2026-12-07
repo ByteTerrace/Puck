@@ -150,9 +150,12 @@
 #define SDF_VISIBILITY_SOURCE_MASK          0x3FFFFFFFu
 #define SDF_VISIBILITY_GROUP_EDGE           8u
 #define SDF_SURFACE_TILE_EDGE               16u
-#define SDF_SHADE_BINS                      2u
-#define SDF_SHADE_TILE_HEADER_WORDS         7u
-#define SDF_SHADE_LIGHT_POOL_CURSOR_WORD    6u
+#define SDF_SHADE_BINS                      4u
+#define SDF_SHADE_BIN_QUARTER               2u
+#define SDF_SHADE_QUARTER_TILES             4u
+#define SDF_SHADE_TILE_PLANES               3u
+#define SDF_SHADE_TILE_HEADER_WORDS         13u
+#define SDF_SHADE_LIGHT_POOL_CURSOR_WORD    12u
 #define SDF_SHADE_TILE_CLUSTER_WORDS        9u
 #define SDF_SHADE_TILE_SHARE_WORDS          68u
 #define SDF_SHADE_TILE_SHARED_LIGHTS        8u
@@ -190,7 +193,7 @@
 #define SDF_VISIBILITY_FRAME_SLOT_BITS 25u
 
 // The mesh region's draw record (SdfMeshRecord) and the level shift a mesh draw's pushed index carries (SdfKernelInterfaces.MeshLevelShift).
-#define SDF_MESH_DRAW_WORDS             59u
+#define SDF_MESH_DRAW_WORDS             64u
 #define SDF_MESH_POSE_WORDS             12u
 #define SDF_MESH_SCALE_WORD             0u
 #define SDF_MESH_MATERIAL_WORD          12u
@@ -229,6 +232,10 @@
 #define SDF_MESH_OBJECT_KEY_SHIFT       8u
 #define SDF_MESH_GROUP_OBJECT_KEY_BIT   1048576u
 #define SDF_MESH_DISPLACEMENT_WORD      50u
+#define SDF_MESH_BEND_WORD              59u
+#define SDF_MESH_BEND_FLAG              0x00000020u
+#define SDF_MESH_THIN_WORD              62u
+#define SDF_MESH_THIN_FLAG              0x00000040u
 #define SDF_MESH_CLUSTER_HEADER_WORDS   2u
 #define SDF_MESH_CLUSTER_BOX_WORDS      6u
 #define SDF_MESH_CLUSTER_RUN_WORDS      2u
@@ -242,6 +249,9 @@
 #define SDF_MESH_UNPOSED            0xFFFFFFFFu
 #define SDF_MESH_POSE_JOB_WORDS     4u
 #define SDF_MESH_POSE_GROUP_SIZE    64u
+#define SDF_MESH_POSED_BEND         0x80000000u
+#define SDF_MESH_POSE_BEND_JOB      0xFFFFFFFFu
+#define SDF_MESH_POSE_FLOW_WORDS    8u
 
 // The frame's sampled table (SdfFrameSampled): a handle with no entry, a displacement entry's header and its kinds, the reference height a height field's baked reference stands at, the table's header and a form band's words.
 #define SDF_FRAME_SAMPLED_NONE                 0xFFFFFFFFu
@@ -389,9 +399,11 @@
 
 // The flow layer's clock period in seconds (SdfFlow.ClockPeriodSeconds) and its control word (SdfAppearance.FlowLaneMask, SdfAppearance.FlowWorldFrame, SdfAppearance.FlowCoverageLaneShift).
 #define SDF_FLOW_CLOCK_PERIOD        4096.0
-#define SDF_FLOW_LANE_MASK           0x000000FFu
+#define SDF_FLOW_LANE_MASK           0x0000000Fu
 #define SDF_FLOW_WORLD_FRAME         0x00000100u
 #define SDF_FLOW_COVERAGE_LANE_SHIFT 16u
+#define SDF_FLOW_YAW_LANE_SHIFT      20u
+#define SDF_FLOW_SCALE_LANE_SHIFT    24u
 
 // The render lanes (SdfLanes): a frame slot's lanes, then the world's (SdfWorldPackage.WorldLanes).
 #define SDF_FIRST_WORLD_LANE 4u

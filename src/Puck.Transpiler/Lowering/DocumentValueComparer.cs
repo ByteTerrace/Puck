@@ -6,9 +6,9 @@ namespace Puck.Transpiler.Lowering;
 /// <summary>
 /// A total order over lowered JSON values, so <c>sort</c> has ONE answer for any array an author hands it rather
 /// than an answer that depends on which comparison happened to run.
-/// <para>Numbers sort before strings, strings before booleans, and everything else (arrays, objects, absence) sorts
-/// last in its own stable position — a document sorting those means the key projection is wrong, and a stable
-/// no-op is a better answer there than a refusal that fires only on the second element.</para>
+/// <para>Numbers sort before strings, and everything else (arrays, objects, absence) sorts last in its own stable
+/// position — a document sorting those means the key projection is wrong, and a stable no-op is a better answer
+/// there than a refusal that fires only on the second element. A truth is the number it is, 1 or 0.</para>
 /// </summary>
 public sealed class DocumentValueComparer : IComparer<JsonNode?> {
     /// <summary>The shared instance.</summary>
@@ -29,12 +29,8 @@ public sealed class DocumentValueComparer : IComparer<JsonNode?> {
             return 0;
         }
 
-        if (value.TryGetValue<string>(value: out _)) {
-            return 1;
-        }
-
-        return (value.TryGetValue<bool>(value: out _)
-            ? 2
+        return (value.TryGetValue<string>(value: out _)
+            ? 1
             : 3
         );
     }
@@ -44,6 +40,8 @@ public sealed class DocumentValueComparer : IComparer<JsonNode?> {
     /// <param name="y">The right value.</param>
     /// <returns>A negative number, zero, or a positive number.</returns>
     public int Compare(JsonNode? x, JsonNode? y) {
+        x = DocumentLowering.TruthAsNumber(value: x);
+        y = DocumentLowering.TruthAsNumber(value: y);
         var left = Rank(node: x);
         var right = Rank(node: y);
 
@@ -69,16 +67,6 @@ public sealed class DocumentValueComparer : IComparer<JsonNode?> {
                 strA: xText,
                 strB: yText
             );
-        }
-
-        if (
-            (left == 2) &&
-            (x is JsonValue xFlag) &&
-            (y is JsonValue yFlag) &&
-            xFlag.TryGetValue<bool>(value: out var xBool) &&
-            yFlag.TryGetValue<bool>(value: out var yBool)
-        ) {
-            return xBool.CompareTo(value: yBool);
         }
 
         return 0;

@@ -69,16 +69,16 @@ public abstract record ChannelArgument {
         public override string Spelling => Value.ToString(provider: CultureInfo.InvariantCulture);
     }
     /// <summary>A row selected live from the enclosing rule's zone table (<see cref="RuleFacts.LiveZonePrefix"/>).</summary>
-    /// <param name="Index">The index, an infix cell key.</param>
-    public sealed record Zone(string Index) : ChannelArgument {
+    /// <param name="Program">The index program.</param>
+    public sealed record Zone(ExpressionProgram Program) : ChannelArgument {
         /// <inheritdoc/>
-        public override string Spelling => $"{RuleFacts.LiveZonePrefix}{Index}]";
+        public override string Spelling => $"{RuleFacts.LiveZonePrefix}{ExpressionSpelling.Print(Program)}]";
     }
-    /// <summary>An infix expression, evaluated per read.</summary>
-    /// <param name="Infix">The expression's canonical infix spelling.</param>
-    public sealed record Expression(string Infix) : ChannelArgument {
+    /// <summary>An expression evaluated per read.</summary>
+    /// <param name="Program">The expression program.</param>
+    public sealed record Expression(ExpressionProgram Program) : ChannelArgument {
         /// <inheritdoc/>
-        public override string Spelling => Infix;
+        public override string Spelling => ExpressionSpelling.Print(Program);
     }
 }
 /// <summary>The one reader and writer of the colon spelling of a reserved channel.</summary>
@@ -86,10 +86,14 @@ public abstract record ChannelArgument {
 /// therefore carry colons of its own, is listed in <see cref="ExpressionTail"/> with how many arguments precede
 /// it.</remarks>
 public static class ChannelSpelling {
-    // The channels whose final argument is an infix expression, by how many plain arguments come before it.
+    // The channels whose final argument is an infix expression, by how many plain arguments come before it. A world's
+    // channels are listed beside the library's, since this is the one reader of every colon spelling.
     private static readonly Dictionary<string, int> ExpressionTail = new(comparer: StringComparer.Ordinal) {
         ["bagOdds"] = 3,
+        ["curveDirection"] = 2,
+        ["curvePoint"] = 2,
         ["expr"] = 0,
+        ["family"] = 1,
         ["history"] = 1,
         ["odds"] = 3,
     };
@@ -116,6 +120,25 @@ public static class ChannelSpelling {
             expression: expression,
             part: text
         );
+    }
+    /// <summary>Creates the argument for a channel's bound expression.</summary>
+    /// <param name="program">The emitted program.</param>
+    /// <returns>A single literal as a number, or the program.</returns>
+    public static ChannelArgument ExpressionArgument(ExpressionProgram program) =>
+        program is { Instructions: [{ Payload: InstructionPayload.Constant literal }], Subprograms.Count: 0 }
+            ? new ChannelArgument.Number(literal.Value)
+            : new ChannelArgument.Expression(program);
+
+    // Some channels take a compound word such as a body reference. Its segments occupy the same argument positions
+    // whether the author supplies the word whole or writes its parts as individual arguments.
+    internal static void AddWords(List<ChannelArgument> arguments, string text) {
+        if (!text.Contains(':')) {
+            arguments.Add(Classify(text));
+            return;
+        }
+        foreach (var part in Split(text, int.MaxValue, out _)) {
+            arguments.Add(Classify(part));
+        }
     }
     /// <summary>Gets a value indicating whether a spelling is a reserved channel rather than a row name or a live
     /// zone.</summary>
@@ -240,14 +263,8 @@ public static class ChannelSpelling {
         return parts;
     }
     private static ChannelArgument Classify(string part, bool expression = false) {
-        if (
-            part.StartsWith(
-                comparisonType: StringComparison.Ordinal,
-                value: RuleFacts.LiveZonePrefix
-            ) &&
-            part.EndsWith(value: ']')
-        ) {
-            return new ChannelArgument.Zone(Index: part[RuleFacts.LiveZonePrefix.Length..^1]);
+        if (StateChannelRef.IsLiveZoneSpelling(part)) {
+            return new ChannelArgument.Zone(ExpressionProgram.Parse(part[RuleFacts.LiveZonePrefix.Length..^1]));
         }
         // A number is kept as one only when printing it back spells what was written.
         if (
@@ -267,7 +284,7 @@ public static class ChannelSpelling {
         }
 
         return (expression
-            ? new ChannelArgument.Expression(Infix: part)
+            ? new ChannelArgument.Expression(ExpressionProgram.Parse(part))
             : new ChannelArgument.Word(Text: part)
         );
     }

@@ -38,7 +38,7 @@ public readonly record struct RigidContactPolicy(
     /// <returns>The compiled policy.</returns>
     public static RigidContactPolicy FromAuthored(WorldBodyContactPolicy policy) => new(
         RestSpeedThreshold: FixedQ4816.FromDouble(value: policy.RigidRestSpeed),
-        RestHoldTicks: FixedTickConversion.DurationEngineTicks(seconds: ((decimal)policy.RigidRestHoldSeconds)),
+        RestHoldTicks: FixedTickConversion.DurationEngineTicks(seconds: DecimalSpelling.Of(value: policy.RigidRestHoldSeconds)),
         SubstepTravelFraction: FixedQ4816.FromDouble(value: policy.RigidSubstepTravelFraction),
         SubstepMinimumTravel: FixedQ4816.FromDouble(value: policy.RigidSubstepMinimumTravel),
         SubstepCeiling: policy.RigidSubstepCeiling,
@@ -779,7 +779,8 @@ public sealed partial class WorldBody {
                 SourceId: WorldRigidContacts.GroundSource);
         }
 
-        DiagnosticSupport = resolution.Support;
+        // A rigid body has no flat foot: only walkable support is its.
+        DiagnosticSupport = ((resolution.Support is { Walkable: true } walkable) ? walkable : null);
 
         return new RigidSurfaceProbe(Count: written, Refused: false, ResolvedRoot: resolved);
     }

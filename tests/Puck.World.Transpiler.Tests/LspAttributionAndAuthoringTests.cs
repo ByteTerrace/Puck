@@ -135,7 +135,8 @@ public sealed class LspAttributionAndAuthoringTests {
         Assert.NotNull(@object: errA.Related);
         Assert.Equal(expected: 2, actual: errA.Related!.Span.Line);
 
-        // F2(d): root argument evaluated inside library template attributes back to the root, NOT lib.puck.
+        // F2(d): a root argument with no value is refused where the library template reads it, once, and the refusal
+        // names the root's step that has no value.
         var rootD = directory.WriteText(
             name: "root-d.puck",
             text: """
@@ -146,8 +147,12 @@ public sealed class LspAttributionAndAuthoringTests {
         var compD = WorldCompileSession.Shared.CompileFile(path: rootD, cancellationToken: TestContext.Current.CancellationToken);
         var errD = Assert.Single(collection: compD.Diagnostics, predicate: static d => (d.Severity == DiagnosticSeverity.Error));
 
-        Assert.Null(@object: errD.SourcePath);
-        Assert.Equal(expected: 2, actual: errD.Span.Line);
+        Assert.Equal(expected: PuckDiagnosticCodes.InvalidValue, actual: errD.Code);
+        Assert.Equal(expected: Path.GetFullPath(path: libPath), actual: Path.GetFullPath(path: errD.SourcePath!), ignoreCase: true);
+        Assert.Equal(expected: 5, actual: errD.Span.Line);
+        Assert.NotNull(@object: errD.Related);
+        Assert.Null(@object: errD.Related!.SourcePath);
+        Assert.Equal(expected: 2, actual: errD.Related.Span.Line);
 
         // F2(b): nested import missing reports against the importing library's path and span.
         var nestedLibPath = directory.WriteText(
@@ -293,7 +298,8 @@ public sealed class LspAttributionAndAuthoringTests {
 
         _ = directory.WriteText(name: "basis.world.json", text: "{}");
         var document = new JsonObject {
-            ["basis"] = "basis",
+            ["schema"] = "puck.world.definition.v1",
+            ["imports"] = new JsonArray(new JsonObject { ["document"] = "basis", ["defaults"] = true }),
             ["prototypes"] = new JsonArray(new JsonObject { ["id"] = "chair" }),
             ["placements"] = new JsonObject {
                 ["rows"] = new JsonArray(new JsonObject { ["id"] = "seat1", ["prototypeId"] = "chiar", ["parent"] = "seat2" }),
@@ -490,7 +496,7 @@ public sealed class LspAttributionAndAuthoringTests {
         // F9: PUCK035 on an imports-only world locates the import statement rather than line 1, with authored wording.
         using var directory = new TemporaryDirectory(prefix: "puck-f9-");
 
-        _ = directory.WriteText(name: "a.puck", text: "basis: \"does-not-exist\"\nstate { world { slot shared = 1 } }\n");
+        _ = directory.WriteText(name: "a.puck", text: "import \"does-not-exist\" defaults\nstate { world { slot shared = 1 } }\n");
         var rootPath = directory.WriteText(
             name: "root.puck",
             text: """

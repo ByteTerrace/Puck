@@ -1,26 +1,27 @@
-// The session cut lab (session-cut.md): a closed room on the stage lit only by a screen that shows another world through
-// a session. The world on the screen (session-cut-shown.puck, the destination `shown`) admits the screen's session and
-// decides what it may see; when it stops letting the session see, everything this world drew from what the session was
-// shown goes with it: the screen's picture, the light the picture cast on the walls, a camera's view of the screen that
+// The session cut lab (session-cut.md): a closed room on the stage, lit by its own bulbs and by a screen that shows
+// another world through a session. The world on the screen (session-cut-shown.puck, the destination `shown`) admits the
+// screen's session and decides what it may see; when it stops letting the session see, everything this world drew from
+// what the session was shown goes with it: the screen's picture, the light the picture cast on the walls, a camera's view of the screen that
 // a probe reads, and a frame comparison held while the screen showed it. session-cut.md is the console recipe for each.
 //
 // Boot it with `--world worlds/debug/labs/session-cut.puck`; the seat boots inside, facing the screen.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-session-cut"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "lab-kit"
 import "../../standard/inter"
 import "../../standard/bounds"
 import "../../standard/displays"
+import "../../standard/architecture"
 import "../../standard/camera"
 
 metadata {
   title: "Session cut lab"
-  description: "A closed room lit only by a screen showing another world through a session, for what a viewer loses when that world stops letting it see."
+  description: "A closed room with a screen showing another world through a session, for what a viewer loses when that world stops letting it see."
 }
 
 interText()
@@ -33,10 +34,21 @@ destinations [
   { durability: persisted, name: "shown", reference: "shown", scope: global }
 ]
 
-// The room's inside, its walls and height. It has no door: no daylight reaches in, so the screen is its only light.
+// The room's inside, its walls and height. It has no door, so no daylight reaches in.
 let cutRoom = { x0: -4.5, x1: 4.5, z0: -7, z1: 4 }
 let cutWall = 0.3
 let cutHeight = 3.4
+
+// The room's own light: four bare bulbs (architecture.puck's `hangingBulb`) hung `cutBulbDrop` from the ceiling, two
+// behind the seat and two either side of it, so none hangs between the seat and the picture or before the sign. A
+// display shows its picture at display white whatever the exposure (displays.puck's `displayAdaptation`), and the light
+// it casts keeps its proportion to the picture, so a room lit by a screen alone reads at about a hundredth of the
+// picture's brightness a few metres from it, under any exposure: a black room. The bulbs light the room to the dim
+// interior the basis's exposure floor is keyed for (EV 7, ../../gallery/set.puck), where the screen's glow still shows
+// on the floor and walls near it.
+let cutBulbDrop = 0.6
+let cutBulbPower = 3000
+let cutBulbs = [[-2.5, 2], [2.5, 2], [-3, -1], [3, -1]]
 
 // The screen, on the north wall's inside facing +Z: 3.2 m by 1.8 m, its middle at eye height.
 let cutScreen = { at [0, 1.6, (cutRoom.z0 + 0.01)], half [1.6, 0.9] }
@@ -51,23 +63,24 @@ prototypes {
         { color: "#D9D4CA", roughness: 0.85, specular: 0.04 }
         { color: "#BDB7AC", roughness: 0.9, specular: 0.02 }
       ]
-      roomShell(
-        x0: cutRoom.x0,
-        x1: cutRoom.x1,
-        z0: cutRoom.z0,
-        z1: cutRoom.z1,
-        height: cutHeight,
-        wall: cutWall
-      )
+      roomShell(x0: cutRoom.x0, x1: cutRoom.x1, z0: cutRoom.z0, z1: cutRoom.z1, height: cutHeight, wall: cutWall)
     }
   }
 }
+
+hangingBulb(id: "cut-bulb", drop: cutBulbDrop, power: cutBulbPower)
 
 placements {
   placement "cut-room" {
     prototype: "cut-room"
     position [0, 0, 0]
     solid
+  }
+  for (bulb, n) in cutBulbs {
+    placement $"cut-bulb-{n}" {
+      prototype: "cut-bulb"
+      position [bulb[0], cutHeight, bulb[1]]
+    }
   }
 }
 
@@ -99,13 +112,15 @@ probes [
   }
 ]
 
+// The sign stands left of the screen, turned toward the seat, so the seat reads it at boot beside the picture and it
+// stands clear of the seat's line to the picture.
 labSign(
   id: "cut-sign",
   title: "SESSION CUT LAB",
   note: "The screen shows another world, which lets this one watch it. When that world stops letting it, the picture, the light it casts on these walls and every copy of it go. session-cut.md has the console lines.",
-  x: (cutRoom.x0 + 1),
-  z: 1,
-  yaw: 90
+  x: (cutRoom.x0 + 1.4),
+  z: -5.5,
+  yaw: 30
 )
 
 // The seat boots in the room's middle, 6 m from the screen and facing it (yaw 0 faces -Z).

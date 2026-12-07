@@ -9,8 +9,10 @@ namespace Puck.Assets;
 public sealed class DerivedBytes {
     /// <summary>Optional host-selected cache root; all products otherwise use the per-user derived directory.</summary>
     public static string? DefaultDirectory { get; set; }
+
     /// <summary>The name of a player's shipping cache directory, which a packaging step writes beside the player.</summary>
     public const string ShippingDirectoryName = "derived";
+
     /// <summary>Returns the shipping caches a player reads prewarmed derived products from, in order: the one beside the
     /// executable, then the one beside the working directory. Either may be absent.</summary>
     /// <returns>The directories' full paths.</returns>
@@ -31,29 +33,37 @@ public sealed class DerivedBytes {
             try {
                 var store = new ContentAddressedStore(root: directory);
 
-                if (store.TryResolveDerived(kind: kind, inputHash: input, hash: out var pin) && store.TryGet(pin: pin, content: out content)) {
+                if (store.TryResolveDerived(hash: out var pin, inputHash: input, kind: kind) && store.TryGet(content: out content, pin: pin)) {
                     return true;
                 }
-            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             }
         }
         content = [];
 
         return false;
     }
+
     private readonly CodeIdentity m_code;
     private readonly string m_name;
+
     private long m_hits;
     private long m_misses;
 
     /// <summary>Creates a cache owner with its production deriving roots.</summary>
     /// <param name="name">The diagnostic owner name.</param>
     /// <param name="roots">Assembly, full type and method roots.</param>
-    public DerivedBytes(string name, IReadOnlyList<(string Assembly, string Type, string? Method)> roots) {
+    /// <param name="bound">The retention of a local store of the owner's own, in a directory named for it beside the
+    /// shared one, for an owner of many small products (a map's tiles) that would otherwise crowd every other product
+    /// out of the shared store's bound; <see langword="null"/> shares the store every owner shares.</param>
+    public DerivedBytes(string name, IReadOnlyList<(string Assembly, string Type, string? Method)> roots, CacheBound? bound = null) {
         m_name = name;
+        m_bound = bound;
         m_code = CodeIdentity.Of(directory: AppContext.BaseDirectory, roots: roots,
             stopTypes: new HashSet<string>(collection: [typeof(DerivedBytes).FullName!, typeof(CodeClosure).FullName!], comparer: StringComparer.Ordinal));
     }
+
+    private readonly CacheBound? m_bound;
 
     /// <summary>Gets bytes derived from explicit inputs and the deriving code, including applied code updates.</summary>
     /// <param name="inputs">The canonical inputs to the generator.</param>
@@ -62,7 +72,6 @@ public sealed class DerivedBytes {
     /// <returns>A private byte array.</returns>
     public byte[] Get(string inputs, Func<byte[]> derive, string? directory = null) =>
         GetCore(inputs, derive, directory, null, null);
-
     /// <summary>Reads a toolchain product, or derives it using the named toolchain. A shipping cache carries
     /// compiler provenance under the current source/code identity, so its reader needs no compiler installed.</summary>
     /// <param name="inputs">Source and build-option identity.</param>
@@ -74,58 +83,150 @@ public sealed class DerivedBytes {
     /// <returns>Verified cached or freshly derived bytes.</returns>
     public byte[] GetToolchain(string inputs, Func<string> toolchain, Func<byte[]> derive,
         string? directory = null, string? packageDirectory = null, bool prewarm = false) =>
-        GetCore(inputs, derive, directory, toolchain, packageDirectory, prewarm);
+        GetCore(derive: derive, directory: directory, inputs: inputs, packageDirectory: packageDirectory, prewarm: prewarm, toolchain: toolchain);
+    /// <summary>Reads the bytes an earlier <see cref="Get"/>, <see cref="Write"/> or <see cref="Ship"/> derived from the
+    /// same inputs and code, for a product its owner derives in pieces and shows as they land, so it cannot hand
+    /// <see cref="Get"/> one derivation. The shipping caches beside a player (<see cref="ShippingDirectories"/>) are read
+    /// first, then the local cache.</summary>
+    /// <param name="inputs">The canonical inputs to the generator.</param>
+    /// <param name="bytes">When this returns <see langword="true"/>, a private copy of the verified entry; otherwise
+    /// empty.</param>
+    /// <param name="directory">An explicit cache directory, or the per-user derived cache.</param>
+    /// <returns><see langword="true"/> when the cache holds a verified entry; a missing, damaged or unreadable one is an
+    /// ordinary miss.</returns>
+    public bool TryRead(string inputs, out byte[] bytes, string? directory = null) {
+        var identity = IdentityOf(source: SourceOf(inputs: inputs));
 
+        foreach (var shipped in ShippingDirectories()) {
+            if (Directory.Exists(path: shipped) && TryReadFrom(bytes: out bytes, identity: identity, open: () => new ContentAddressedStore(root: shipped))) {
+                Hit(inputs: inputs);
+
+                return true;
+            }
+        }
+        if (TryReadFrom(bytes: out bytes, identity: identity, open: () => LocalStore(directory: directory))) {
+            Hit(inputs: inputs);
+
+            return true;
+        }
+
+        return false;
+    }
+    /// <summary>Writes bytes derived from inputs into a shipping cache, which a player built with the same deriving code
+    /// reads before deriving the product (<see cref="TryRead"/>): a player package's prewarmed products.</summary>
+    /// <param name="inputs">The canonical inputs to the generator.</param>
+    /// <param name="bytes">The derived bytes.</param>
+    /// <param name="packageDirectory">The shipping cache: the <see cref="ShippingDirectoryName"/> directory beside a
+    /// player's executable.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="bytes"/> or <paramref name="packageDirectory"/> is
+    /// <see langword="null"/>.</exception>
+    /// <exception cref="IOException">The cache cannot be written; shipping is an explicit write, so its failure fails the
+    /// packaging rather than claiming a prewarmed player.</exception>
+    public void Ship(string inputs, byte[] bytes, string packageDirectory) {
+        ArgumentNullException.ThrowIfNull(argument: bytes);
+        ArgumentNullException.ThrowIfNull(argument: packageDirectory);
+
+        var package = new ContentAddressedStore(root: packageDirectory);
+
+        package.SetDerived(kind: m_name, inputHash: IdentityOf(source: SourceOf(inputs: inputs)), outputHash: package.Put(content: bytes));
+    }
+
+    // Reads an entry from one store, an unreadable store or entry being an ordinary miss.
+    private bool TryReadFrom(Func<ContentAddressedStore> open, ContentPin identity, out byte[] bytes) {
+        try {
+            var store = open();
+
+            if (store.TryResolveDerived(hash: out var pin, inputHash: identity, kind: m_name) && store.TryGet(content: out bytes, pin: pin)) {
+                return true;
+            }
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) { }
+        bytes = [];
+
+        return false;
+    }
+
+    /// <summary>Stores bytes derived from inputs outside <see cref="Get"/>, counted and reported as a miss; a storage
+    /// failure is ignored, since the caller holds the product.</summary>
+    /// <param name="inputs">The canonical inputs to the generator.</param>
+    /// <param name="bytes">The derived bytes.</param>
+    /// <param name="derivedIn">How long the derivation took, for the report.</param>
+    /// <param name="directory">An explicit cache directory, or the per-user derived cache.</param>
+    public void Write(string inputs, byte[] bytes, TimeSpan derivedIn, string? directory = null) {
+        ArgumentNullException.ThrowIfNull(argument: bytes);
+        try {
+            var store = LocalStore(directory: directory);
+
+            store.SetDerived(kind: m_name, inputHash: IdentityOf(source: SourceOf(inputs: inputs)), outputHash: store.Put(content: bytes));
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) { }
+        Miss(derivedIn: derivedIn, inputs: inputs);
+    }
+
+    // What names a product: this owner, its deriving code (with any applied update) and the inputs.
+    private string SourceOf(string inputs) => $"{m_name}\n{m_code.Hash:x32}\n{CodeRevision.AppliedTo(reads: m_code.Reads)}\n{inputs}";
+    private static ContentPin IdentityOf(string source) => ContentPin.OfText(text: source);
+    // The local cache; opening it can throw IOException or UnauthorizedAccessException.
+    private ContentAddressedStore LocalStore(string? directory) => ((m_bound is { } bound)
+        ? new(root: Path.Combine(path1: (directory ?? (DefaultDirectory ?? PuckUserDirectory.Resolve(name: "derived"))), path2: m_name), retention: bound)
+        : SharedStore(directory: directory));
+    private static ContentAddressedStore SharedStore(string? directory) =>
+        new(root: (directory ?? (DefaultDirectory ?? PuckUserDirectory.Resolve(name: "derived"))), retention: new CacheBound(MaxBytes: (64L << 20), MaxEntries: 1024));
     private byte[] GetCore(string inputs, Func<byte[]> derive, string? directory, Func<string>? toolchain,
         string? packageDirectory, bool prewarm = false) {
-        var source = $"{m_name}\n{m_code.Hash:x32}\n{CodeRevision.AppliedTo(reads: m_code.Reads)}\n{inputs}";
+        var source = SourceOf(inputs: inputs);
         var sourcePin = ContentPin.OfText(text: source);
         // Provenance is a content-addressed shipping input, never an expected output or a repository ledger.
         ContentAddressedStore? package = null;
-        var packages = packageDirectory is not null ? [packageDirectory] : toolchain is not null ? ShippingDirectories() : [];
-        foreach (var candidate in packages.Where(candidate => prewarm || Directory.Exists(candidate))) {
+        var packages = ((packageDirectory is not null) ? [packageDirectory] : ((toolchain is not null) ? ShippingDirectories() : []));
+
+        foreach (var candidate in packages.Where(predicate: candidate => (prewarm || Directory.Exists(path: candidate)))) {
             try {
                 package = new ContentAddressedStore(candidate);
-                if (!prewarm && package.TryResolveDerived($"{m_name}-toolchain", sourcePin, out var compilerPin)
-                    && package.TryGet(compilerPin, out var compiler)) {
-                    var packagedIdentity = ContentPin.OfText(text: $"{source}\n{Encoding.UTF8.GetString(compiler)}");
-                    if (package.TryResolveDerived(m_name, packagedIdentity, out var productPin) && package.TryGet(productPin, out var product)) {
-                        Hit(inputs);
+                if (!prewarm && package.TryResolveDerived(hash: out var compilerPin, inputHash: sourcePin, kind: $"{m_name}-toolchain")
+                    && package.TryGet(content: out var compiler, pin: compilerPin)) {
+                    var packagedIdentity = ContentPin.OfText(text: $"{source}\n{Encoding.UTF8.GetString(bytes: compiler)}");
+
+                    if (package.TryResolveDerived(hash: out var productPin, inputHash: packagedIdentity, kind: m_name) && package.TryGet(content: out var product, pin: productPin)) {
+                        Hit(inputs: inputs);
                         return product;
                     }
                 }
-            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) { }
         }
         var compilerIdentity = toolchain?.Invoke();
-        var identity = ContentPin.OfText(text: toolchain is null ? source : $"{source}\n{compilerIdentity}");
+        var identity = IdentityOf(source: ((toolchain is null) ? source : $"{source}\n{compilerIdentity}"));
         ContentAddressedStore? store = null;
+
         try {
-            store = new ContentAddressedStore(root: directory ?? DefaultDirectory ?? PuckUserDirectory.Resolve(name: "derived"), retention: new CacheBound(MaxBytes: 64L << 20, MaxEntries: 1024));
-            if (store.TryResolveDerived(kind: m_name, inputHash: identity, hash: out var pin) && store.TryGet(pin: pin, content: out var entry)) {
-                if (prewarm) { Publish(entry); }
-                Hit(inputs);
+            store = LocalStore(directory: directory);
+            if (store.TryResolveDerived(hash: out var pin, inputHash: identity, kind: m_name) && store.TryGet(content: out var entry, pin: pin)) {
+                if (prewarm) { Publish(content: entry); }
+                Hit(inputs: inputs);
                 return entry;
             }
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) { }
         var started = Stopwatch.GetTimestamp();
         var bytes = derive();
-        try { store?.SetDerived(kind: m_name, inputHash: identity, outputHash: store.Put(content: bytes)); }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
-        if (prewarm) { Publish(bytes); }
-        var misses = Interlocked.Increment(location: ref m_misses);
-        EngineDiagnostics.For(source: "Puck.Assets")?.WriteLine(value: $"[derived] {m_name} {inputs}: miss; hits={Interlocked.Read(location: ref m_hits)} misses={misses} deriveMs={Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds:F3}");
+
+        try { store?.SetDerived(kind: m_name, inputHash: identity, outputHash: store.Put(content: bytes)); } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) { }
+        if (prewarm) { Publish(content: bytes); }
+        Miss(inputs: inputs, derivedIn: Stopwatch.GetElapsedTime(startingTimestamp: started));
         return bytes;
 
         void Publish(byte[] content) {
             // Shipping is an explicit write: failure must fail packaging, not claim a prewarmed player.
-            if (package is null) { throw new IOException($"Cannot write shipping cache {packageDirectory}."); }
-            package.SetDerived(m_name, identity, package.Put(content));
-            package.SetDerived($"{m_name}-toolchain", sourcePin, package.Put(Encoding.UTF8.GetBytes(compilerIdentity!)));
+            if (package is null) { throw new IOException(message: $"Cannot write shipping cache {packageDirectory}."); }
+            package.SetDerived(m_name, identity, package.Put(content: content));
+            package.SetDerived($"{m_name}-toolchain", sourcePin, package.Put(content: Encoding.UTF8.GetBytes(s: compilerIdentity!)));
         }
     }
+    private void Miss(string inputs, TimeSpan derivedIn) {
+        var misses = Interlocked.Increment(location: ref m_misses);
 
+        EngineDiagnostics.For(source: "Puck.Assets")?.WriteLine(value: $"[derived] {m_name} {inputs}: miss; hits={Interlocked.Read(location: ref m_hits)} misses={misses} deriveMs={derivedIn.TotalMilliseconds:F3}");
+    }
     private void Hit(string inputs) {
         var hits = Interlocked.Increment(location: ref m_hits);
+
         EngineDiagnostics.For(source: "Puck.Assets")?.WriteLine(value: $"[derived] {m_name} {inputs}: hit; hits={hits} misses={Interlocked.Read(location: ref m_misses)}");
     }
 }

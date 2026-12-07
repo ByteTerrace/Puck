@@ -24,7 +24,7 @@ internal static partial class ConsoleReadings {
         new("frames", "steps.shed", "ticks shed: whole owed steps dropped past the pump's catch-up bound"),
         new("residency", "owed", "bytes of mesh words the region still owes"),
         new("residency", "owed-frames", "frames the region spent owing words"),
-        new("residency", "tiers-owed", "groups drawing a coarser tier than their demand asks"),
+        new("residency", "tiers-owed", "groups that still owe a finer tier"),
         new("residency", "owed-error", "the worst such group's cell, in display pixels"),
         new("residency", "warmup-worst-owed-error", "the worst owed-error before every group first landed"),
         new("residency", "warmup-worst-owed-frames", "the longest a group went owing a tier before every group first landed"),

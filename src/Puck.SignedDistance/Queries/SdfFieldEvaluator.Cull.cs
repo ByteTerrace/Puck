@@ -7,23 +7,24 @@ namespace Puck.SignedDistance.Queries;
 //
 // - An instance (m_cullBounds) joins the answer by hard union: its shapes compose by union outside a scope, and each
 //   scope is one level deep and pops by union. A point walk skips it when every candidate it can offer is at least the
-//   threshold: inside a scope a union is the lesser operand, a smooth union at least that less k/4, a run of them never
-//   more than its widest radius below its least operand, a subtraction or intersection at least the accumulated
-//   operand, each within ScopeBlendRoundingRaws of that bound, so the lowering members' certificates, less the scope's
-//   slack and scaled by its pop, bound the instance. A box walk skips it when the lower end of every interval it can
-//   join is at least the running upper end, which leaves the running interval bitwise; a scope's certificate carries
-//   what its own blends can lose (ScopeBoxReach). The run: the exact smooth union of accumulator x and candidate c, of
-//   radius k, is convex in its weight, so at any weight it is at least its least value over every weight: x once c lies
-//   k above x, c once k below, at least c − k/4 from c ≤ x < c + k, and x − (k − t)²/(4k) ≥ c − k for t = c − x in
-//   (0, k); never below min(x, c − k). By induction a run of unions and smooth unions is never below the least operand
-//   it joined less its widest radius, beside the k/4 a blend that each blend's own bound gives.
+//   threshold. Inside a scope each blend bounds its result below as its seam profile declares (SdfFieldBlends.LoweringOf):
+//   a join is at least the lesser operand less its depth (a smooth join's k/4, k/6 or k(1 − √½)), and at least
+//   min(x, c − run) for its run, so a run of them is never more than its widest run below its least operand; a role whose
+//   form never reads above its subject (a hard, smooth, chamfered or round subtraction or intersection) is at least the
+//   accumulated operand to the raw. Each lowering blend is charged its rounding allowance (SdfFieldBlends.AllowanceRaws),
+//   so the lowering members' certificates, less the scope's slack and scaled by its pop, bound the instance. A box walk
+//   skips it when the lower end of every interval it can join is at least the running upper end, which leaves the running
+//   interval bitwise; a scope's certificate carries what its own blends can lose (ScopeBoxReach). The run: by induction,
+//   with each join at least min(x, c − R) for accumulator x and candidate c, a run of joins is never below the least
+//   operand it joined less its widest R, beside the depth each blend's own bound gives.
 //   The finite FarDistance seed is also a lowering candidate: SeedFloor bounds it through the same slack and pop scale.
 //   Both instance-skip doors test that floor, including when the geometric members alone clear the answer.
 // - A chain of shapes (m_segmentBounds) is skipped from its ResetPoint to its end when its certificate clears the
-//   running answer (inside a scope, the scope's) by the chain's margin, the threshold at which every shape in it leaves
-//   the answer and its material bitwise: a union at or above it is not taken, a smooth union at least k + k·2⁻¹⁵ + 16
-//   raws past it rounds its blend weight to exactly one in either walk, a subtraction's negated candidate at or below it
-//   is not taken.
+//   running answer (inside a scope, the scope's) by the chain's guard, the threshold at which every shape in it leaves
+//   the answer, its derivatives and its material bitwise: each blend's profile reach (SdfFieldBlends.GuardOf), a margin
+//   past the answer for a join, past the answer's negation for a carve, and a floor. A union at or above the answer is
+//   not taken; a smooth join's gap-form weight is exactly zero once its candidate stands its radius past; a
+//   subtraction's negated candidate at or below the answer is not taken.
 // - Consecutive chains outside every cullable instance are grouped (m_segmentGroups, BuildSegmentGroups) so a point
 //   walk skips a whole run of them with one test of the certificate around them all.
 // - A relief inside a scope (NoiseDisplace) is charged to the scope's slack at its certified reach (ReliefLoweringRaws),
@@ -35,44 +36,21 @@ namespace Puck.SignedDistance.Queries;
 // Among equal candidates the earlier keeps its material, which the point walk's strict test against the nearest
 // instance preserves. Every skip leaves the distance, material, gradient and interval each walk would have answered.
 public sealed partial class SdfFieldEvaluator {
-    // The rounding allowance per soft or carving blend, in raws: a polynomial smooth minimum lies at or below the lesser
-    // operand, and at most k/4 under it, before its three rounded steps (the lerp, the k·h product and its (1 − h)
-    // product), each within half a raw. Its rounded weight h' leaves the exact h by ε ≤ 2⁻¹⁷(1 + 1/k), and the blend is
-    // a convex quadratic in its weight with its minimum at h, so h' moves it by k·ε², at most 2⁻¹⁸(k + 2 + 1/k) raws:
-    // under a tenth of a raw for every radius past SmoothRadiusMin, plus k·2⁻¹⁸ raws for a radius past one metre.
-    // The cubic smooth minimum's four rounded steps (k·h, two more products by h and the sixth) stay within a raw and a
-    // half, but its sag k/6·h³ is not stationary in its weight: a weight a raw off moves it by up to k/2·2⁻¹⁶, which is
-    // k·2⁻¹⁷ raws (k in raws) past the constant.
-    private const long ScopeBlendRoundingRaws = 8L;
-
-    // How far past the accumulator, in raws, a smooth union's candidate must stand for the blend to return the
-    // accumulator to the bit: its radius k, floored as the blend floors it, plus k·2⁻¹⁵ + 16 raws, at which both walks
-    // round the blend weight to exactly one. The cubic returns the nearer operand exactly from a gap of k, so the margin
-    // holds for it too.
-    private static Int128 SmoothUnionIdentityMargin(FixedQ4816 smoothRadius) {
-        var k = FixedQ4816.Max(x: smoothRadius, y: SmoothRadiusMin);
-
-        return ((((Int128)k.Value) + (k.Value >> 15)) + 16L);
-    }
-    // The rounding allowance, in raws, of one soft blend of radius k (see ScopeBlendRoundingRaws).
-    private static long SmoothBlendRoundingRaws(FixedQ4816 k, SdfSmoothKind kind) =>
-        (ScopeBlendRoundingRaws + ((kind == SdfSmoothKind.Cubic)
-            ? ((k.Value >> (FixedQ4816.FractionBitCount + 1)) + 1L)
-            : (k.Value >> (FixedQ4816.FractionBitCount + 18))));
-    // SmoothBlendRoundingRaws for a radius in field units, as the double-precision box reach reads it, a raw past the
-    // double's own rounding.
-    private static double SmoothBlendRoundingRaws(double k, SdfSmoothKind kind) =>
-        ((ScopeBlendRoundingRaws + Math.Floor(d: ((kind == SdfSmoothKind.Cubic) ? ((k * 0.5) + 1.0) : (k / 262144.0)))) + 1.0);
+    // The radius a blend's form reads at its widest: the upper end of its enclosure (the carrier's greatest for an
+    // unbounded one), floored as its radius reader floors it. Every reach, depth and allowance grows with the radius, so
+    // each bounds the blend at every radius it can read.
+    private static FixedQ4816 BlendRadiusReach(in CompiledInstruction instruction) =>
+        SdfFieldBlends.ReadRadius(value: ((SdfBlendOp)instruction.Blend), radius: instruction.Bounds1X.Upper);
     // Every cullable instance, in First order, with its certificate over the candidates it can join the answer with and
     // its lowering members' certificates (m_members). Both certificates of an instance share one centre, the mean of its
     // shapes'.
-    private static (CullBound[] Bounds, Reach[] Members) BuildCullBounds(SdfProgram program, CompiledInstruction[] compiled, ShapeReach?[] reaches) {
-        var bounds = new List<CullBound>(capacity: program.Instances.Count);
+    private static (CullBound[] Bounds, Reach[] Members) BuildCullBounds(ISdfFieldSource source, CompiledInstruction[] compiled, ShapeReach?[] reaches) {
+        var bounds = new List<CullBound>(capacity: source.Instances.Count);
         var members = new List<Reach>();
         var lowering = new List<ShapeReach>();
         var steps = new List<ScopeStep>();
 
-        foreach (var instance in program.Instances) {
+        foreach (var instance in source.Instances) {
             if (instance.IsDynamic || !TryCertifyInstance(boxed: out var boxed, compiled: compiled, instance: instance, lowering: lowering, reaches: reaches, scoped: out var scoped, seedFloor: out var seedFloor, steps: steps)) {
                 continue;
             }
@@ -126,10 +104,11 @@ public sealed partial class SdfFieldEvaluator {
     private static bool TryCertifyInstance(CompiledInstruction[] compiled, SdfInstanceRange instance, ShapeReach?[] reaches, List<ShapeReach> lowering, List<ScopeStep> steps, out bool scoped, out bool boxed, out long seedFloor) {
         var depth = 0;
         var scopeStart = 0;
-        // A scope's slack: its smooth unions' quarter radii summed, or their widest radius when that is less (a run of
-        // smooth unions, see the type remarks), plus every soft blend's rounding allowance.
-        var quarterRaws = Int128.Zero;
-        var radiusRaws = 0L;
+        // A scope's slack: its lowering blends' depths summed, or their widest run when every one has a run and that is
+        // less (see the type remarks), plus every lowering blend's rounding allowance.
+        var depthRaws = Int128.Zero;
+        var runRaws = Int128.Zero;
+        var runs = true;
         var roundingRaws = Int128.Zero;
 
         lowering.Clear();
@@ -155,8 +134,8 @@ public sealed partial class SdfFieldEvaluator {
                         depth = 1;
                         scoped = true;
                         scopeStart = lowering.Count;
-                        (quarterRaws, radiusRaws, roundingRaws) = (0L, 0L, 0L);
-                        steps.Add(item: new ScopeStep(Blend: SdfBlendOp.Union, Structure: SdfFieldStructureAction.PushField, ScaleLow: 0.0, ScaleHigh: 0.0, Shape: default, Smooth: 0.0));
+                        (depthRaws, runRaws, runs, roundingRaws) = (0L, 0L, true, 0L);
+                        steps.Add(item: new ScopeStep(Blend: SdfBlendOp.Union, Structure: SdfFieldStructureAction.PushField, ScaleLow: 0.0, ScaleHigh: 0.0, Shape: default, Radius: FixedQ4816.Zero));
                         continue;
                     }
                 case SdfCullChainAction.PopField: {
@@ -174,7 +153,7 @@ public sealed partial class SdfFieldEvaluator {
 
                         // A stream has at most Int32.MaxValue instructions, each adding at most Int64.MaxValue raws:
                         // the certificate sum fits Int128 even when no useful bound fits the point carrier.
-                        var slack = (((double)(Int128.Min(x: quarterRaws, y: radiusRaws) + roundingRaws)) * RawUnit);
+                        var slack = (((double)((runs ? Int128.Min(x: depthRaws, y: runRaws) : depthRaws) + roundingRaws)) * RawUnit);
 
                         seedFloor = Math.Min(val1: seedFloor, val2: ScopeSeedFloor(scale: scaleLow, slack: slack));
 
@@ -183,7 +162,7 @@ public sealed partial class SdfFieldEvaluator {
                         }
 
                         depth = 0;
-                        steps.Add(item: new ScopeStep(Blend: SdfBlendOp.Union, Structure: SdfFieldStructureAction.PopField, ScaleLow: scaleLow, ScaleHigh: scaleHigh, Shape: default, Smooth: 0.0));
+                        steps.Add(item: new ScopeStep(Blend: SdfBlendOp.Union, Structure: SdfFieldStructureAction.PopField, ScaleLow: scaleLow, ScaleHigh: scaleHigh, Shape: default, Radius: FixedQ4816.Zero));
                         continue;
                     }
                 case SdfCullChainAction.ShapeBlend: {
@@ -197,37 +176,34 @@ public sealed partial class SdfFieldEvaluator {
 
                         var lowers = true;
 
+                        var blend = ((SdfBlendOp)instruction.Blend);
+                        var radius = BlendRadiusReach(instruction: in instruction);
+
                         if (depth == 0) {
-                            if (instruction.Blend != ((uint)SdfBlendOp.Union)) {
+                            if (blend != SdfBlendOp.Union) {
                                 return false;
                             }
                         } else {
-                            switch (SdfFieldBlends.CullBoundOf(value: (SdfBlendOp)instruction.Blend)) {
-                                case SdfCullBoundAction.Union: {
-                                        break;
-                                    }
-                                case SdfCullBoundAction.SmoothUnion: {
-                                        var k = FixedQ4816.Max(x: SmoothRadiusReach(instruction: in instruction), y: SmoothRadiusMin);
+                            var bound = SdfFieldBlends.LoweringOf(value: blend);
 
-                                        quarterRaws += ((((Int128)k.Value) + 3L) >> 2);
-                                        radiusRaws = Math.Max(val1: radiusRaws, val2: k.Value);
-                                        roundingRaws += SmoothBlendRoundingRaws(k: k, kind: SdfFieldBlends.SmoothKindOf(value: (SdfBlendOp)instruction.Blend));
+                            switch (bound.Kind) {
+                                case SdfBlendLoweringKind.Operands: {
+                                        depthRaws += SdfFieldBlends.RadiiRaws(radii: bound.Depth, radius: radius);
+                                        if (bound.Run is { } run) {
+                                            runRaws = Int128.Max(x: runRaws, y: SdfFieldBlends.RadiiRaws(radii: run, radius: radius));
+                                        } else {
+                                            runs = false;
+                                        }
+                                        roundingRaws += SdfFieldBlends.AllowanceRaws(value: blend, radius: radius);
                                         break;
                                     }
-                                case SdfCullBoundAction.Local: {
+                                case SdfBlendLoweringKind.Subject: {
                                         lowers = false;
                                         break;
                                     }
-                                case SdfCullBoundAction.LocalWithRadius: {
-                                        lowers = false;
-                                        roundingRaws += SmoothBlendRoundingRaws(k: FixedQ4816.Max(x: SmoothRadiusReach(instruction: in instruction), y: SmoothRadiusMin), kind: SdfFieldBlends.SmoothKindOf(value: (SdfBlendOp)instruction.Blend));
-                                        break;
-                                    }
-                                case SdfCullBoundAction.Disable: {
+                                default: {
                                         return false;
                                     }
-                                default:
-                                    throw new InvalidOperationException(message: "Invalid CullBound action.");
                             }
                         }
 
@@ -236,7 +212,7 @@ public sealed partial class SdfFieldEvaluator {
                         }
 
                         boxed &= shape.Boxed;
-                        steps.Add(item: new ScopeStep(Blend: ((SdfBlendOp)instruction.Blend), Structure: SdfFieldStructureAction.ShapeBlend, ScaleLow: 0.0, ScaleHigh: 0.0, Shape: shape, Smooth: ((double)FixedQ4816.Max(x: SmoothRadiusReach(instruction: in instruction), y: SmoothRadiusMin))));
+                        steps.Add(item: new ScopeStep(Blend: blend, Structure: SdfFieldStructureAction.ShapeBlend, ScaleLow: 0.0, ScaleHigh: 0.0, Shape: shape, Radius: radius));
                         continue;
                     }
                 case SdfCullChainAction.Relief: {
@@ -294,13 +270,14 @@ public sealed partial class SdfFieldEvaluator {
     }
     // A scoped instance's box certificate: every interval it joins the answer with has its lower end at least the
     // certificate's bound. Each shape's interval has its lower end at least L, the bound around all of them. Through a
-    // scope the box walk keeps a lower bound L − Δ: a union, subtraction or intersection keeps
-    // Δ (an intersection's lower end is the greater, a subtraction's at least the current one's). Its smooth union
-    // (SmoothUnionBounds) has its lower end at the exact smooth union of the operands' lower ends less at most three
-    // rounding allowances r, so a run of them (see the type remarks) adds the lesser of its quarter radii summed and its
-    // widest radius to Δ, and every soft blend adds 3r; a smooth intersection or subtraction is at least its current
-    // operand's lower end less 3r. A pop by union scales the scope's lower end by its candidate scale and rounds it down
-    // by a raw.
+    // scope the box walk keeps a lower bound L − Δ. A blend's interval (BlendBounds) is its formula's operation-for-
+    // operation enclosure, intersected for a monotone profile with its point answers at two corners widened by twice its
+    // rounding allowance A; a corner answer lies within A of the exact blend, so a lowering blend's lower end is at least
+    // the exact blend of the operands' lower ends less 3A, which a run (see the type remarks) bounds by the lesser of its
+    // depths summed and its widest run. A role that never reads below its subject keeps its subject's lower end in the
+    // operation-for-operation enclosure, which a radius enclosure a raw wide can lower by a raw, and its corner answers
+    // to the raw, so it adds 2A. A pop by union scales the scope's lower end by its candidate scale and rounds it down by
+    // a raw.
     private static ShapeReach ScopeBoxReach((double X, double Y, double Z) centre, List<ScopeStep> steps, out long seedFloor) {
         var shapes = new List<ShapeReach>();
 
@@ -313,20 +290,21 @@ public sealed partial class SdfFieldEvaluator {
         var all = Enclose(centre: centre, members: shapes);
 
         var (gain, radius, spread) = (all.BoxGain, all.BoxRadius, all.BoxSpread);
-        var (quarters, widest, roundings) = (0.0, 0.0, 0.0);
+        var (depths, widest, runs, roundings) = (Int128.Zero, Int128.Zero, true, Int128.Zero);
         seedFloor = long.MaxValue;
 
         foreach (var step in steps) {
             switch (step.Structure) {
                 case SdfFieldStructureAction.PushField: {
-                        (quarters, widest, roundings) = (0.0, 0.0, 0.0);
+                        (depths, widest, runs, roundings) = (0L, 0L, true, 0L);
                         break;
                     }
                 case SdfFieldStructureAction.PopField: {
                         var scaled = (step.ScaleHigh > 0.0);
                         var (low, high) = (scaled ? (step.ScaleLow, step.ScaleHigh) : (1.0, 1.0));
                         var rounding = (scaled ? RawUnit : 0.0);
-                        var drop = (Math.Min(val1: quarters, val2: widest) + roundings);
+                        // A raw past the double's own rounding of the exact sum.
+                        var drop = (((double)(((runs ? Int128.Min(x: depths, y: widest) : depths) + roundings) + 1L)) * RawUnit);
 
                         seedFloor = Math.Min(val1: seedFloor, val2: ScopeSeedFloor(slack: drop, scale: step.ScaleLow));
 
@@ -336,18 +314,19 @@ public sealed partial class SdfFieldEvaluator {
                         break;
                     }
                 case SdfFieldStructureAction.ShapeBlend: {
-                        var k = step.Smooth;
-                        // The blend's rounding allowance, and k/4 (which bounds every smooth kind's sag) rounded up to a
-                        // raw, each a raw past the double's own rounding.
-                        var allowance = (SmoothBlendRoundingRaws(k: k, kind: SdfFieldBlends.SmoothKindOf(value: step.Blend)) * RawUnit);
+                        var bound = SdfFieldBlends.LoweringOf(value: step.Blend);
+                        var allowance = SdfFieldBlends.AllowanceRaws(value: step.Blend, radius: step.Radius);
 
-                        if (SdfFieldBlends.CullBoundOf(value: step.Blend) == SdfCullBoundAction.SmoothUnion) {
-                            quarters += ((k / 4.0) + (2.0 * RawUnit));
-                            widest = Math.Max(val1: widest, val2: (k + RawUnit));
-                        }
-
-                        if (SdfFieldBlends.CullBoundOf(value: step.Blend) is SdfCullBoundAction.SmoothUnion or SdfCullBoundAction.LocalWithRadius) {
-                            roundings += (3.0 * allowance);
+                        if (bound.Kind == SdfBlendLoweringKind.Operands) {
+                            depths += SdfFieldBlends.RadiiRaws(radii: bound.Depth, radius: step.Radius);
+                            if (bound.Run is { } run) {
+                                widest = Int128.Max(x: widest, y: SdfFieldBlends.RadiiRaws(radii: run, radius: step.Radius));
+                            } else {
+                                runs = false;
+                            }
+                            roundings += (3L * allowance);
+                        } else {
+                            roundings += (2L * allowance);
                         }
 
                         break;
@@ -411,11 +390,11 @@ public sealed partial class SdfFieldEvaluator {
     // The segment table: for each ResetPoint opening a chain a walk may skip whole, the chain's end and the certificate
     // around its shapes'. A chain qualifies when it runs from its ResetPoint to the next ResetPoint, instance boundary,
     // scope edge or the stream's end through point transforms and shapes alone, with no point read past a scope edge
-    // before the next segment (ClosesAtScopeEdge), every shape certified and joining the answer by union, smooth union or
-    // subtraction. Its margin is the most any smooth union in it needs, k + k·2⁻¹⁵ + 16 raws, at which both walks round
-    // the blend weight to exactly one, and a chain that carves also needs its candidates past the answer's negation. A
-    // chain never crosses an instance boundary, so a walk still meets every instance it tests in First order.
-    private static (int[] Slots, SegmentBound[] Bounds, List<ShapeReach> Enclosures) BuildSegments(SdfProgram program, CompiledInstruction[] compiled, ShapeReach?[] reaches) {
+    // before the next segment (ClosesAtScopeEdge), every shape certified and joining the answer by a blend with a reach
+    // (SdfFieldBlends.GuardOf). Its guard is the most every shape in it needs: a margin past the answer, a margin past the
+    // answer's negation and a floor, each its shapes' greatest, absent where none imposes it. A chain never crosses an
+    // instance boundary, so a walk still meets every instance it tests in First order.
+    private static (int[] Slots, SegmentBound[] Bounds, List<ShapeReach> Enclosures) BuildSegments(ISdfFieldSource source, CompiledInstruction[] compiled, ShapeReach?[] reaches) {
         var count = compiled.Length;
         var slots = new int[count];
 
@@ -425,7 +404,7 @@ public sealed partial class SdfFieldEvaluator {
         var boundary = new bool[(count + 1)];
         var shapes = new List<ShapeReach>();
 
-        foreach (var instance in program.Instances) {
+        foreach (var instance in source.Instances) {
             boundary[instance.First] = true;
             boundary[instance.End] = true;
         }
@@ -439,8 +418,7 @@ public sealed partial class SdfFieldEvaluator {
 
             var end = (start + 1);
             var qualifies = true;
-            var margin = FixedQ4816.Zero;
-            var carves = false;
+            var guard = SegmentGuard.None;
 
             shapes.Clear();
 
@@ -469,36 +447,13 @@ public sealed partial class SdfFieldEvaluator {
                         break;
                     }
 
-                    switch (SdfFieldBlends.CullGuardOf(value: (SdfBlendOp)instruction.Blend)) {
-                        case SdfCullGuardAction.Union: {
-                                break;
-                            }
-                        case SdfCullGuardAction.SmoothUnion: {
-                                var required = SmoothUnionIdentityMargin(smoothRadius: SmoothRadiusReach(instruction: in instruction));
-
-                                // The radius can fit while its exact-identity margin does not. Such a chain has no
-                                // representable certificate; never wrap its margin into a smaller threshold.
-                                if (required > long.MaxValue) {
-                                    qualifies = false;
-                                    break;
-                                }
-
-                                margin = FixedQ4816.Max(x: margin, y: FixedQ4816.FromRawBits(value: ((long)required)));
-                                break;
-                            }
-                        case SdfCullGuardAction.Subtraction: {
-                                carves = true;
-                                break;
-                            }
-                        case SdfCullGuardAction.Disable: {
-                                qualifies = false;
-                                break;
-                            }
-                        default:
-                            throw new InvalidOperationException(message: "Invalid CullGuard action.");
-                    }
-
-                    if (!qualifies) {
+                    // A blend without a reach, or one whose margin leaves the carrier at its radius, has no representable
+                    // guard; never wrap a margin into a smaller threshold.
+                    if (
+                        (SdfFieldBlends.GuardOf(value: (SdfBlendOp)instruction.Blend) is not { } blendGuard) ||
+                        !guard.TryWiden(guard: blendGuard, radius: BlendRadiusReach(instruction: in instruction), widened: out guard)
+                    ) {
+                        qualifies = false;
                         break;
                     }
 
@@ -519,7 +474,7 @@ public sealed partial class SdfFieldEvaluator {
             }
 
             slots[start] = bounds.Count;
-            bounds.Add(item: new SegmentBound(Carves: carves, End: end, Margin: margin, Reach: reach));
+            bounds.Add(item: new SegmentBound(End: end, Guard: guard, Reach: reach));
             enclosures.Add(item: enclosure);
         }
 
@@ -532,7 +487,7 @@ public sealed partial class SdfFieldEvaluator {
     // The segment hierarchy over every run of chains that follow one another with nothing between (each chain's end the
     // next one's ResetPoint) outside every cullable instance: nodes of up to SegmentGroupFanout consecutive chains, then
     // of nodes, each with the certificate around its members' (Enclose's triangle inequality holds for certificates as
-    // for shapes), their widest margin and whether any carves. A node clearing the running answer by that margin proves
+    // for shapes) and the widest of each of their guards' terms. A node clearing the running answer by that guard proves
     // every chain under it clears by its own: the node's bound is at most each member's, its threshold at least each
     // member's, and a skipped chain leaves the answer bitwise, so each later member meets the same threshold. A walk at a
     // chain's ResetPoint tests the largest node starting there first (Heads), then the next smaller (Next), then the chain.
@@ -580,18 +535,16 @@ public sealed partial class SdfFieldEvaluator {
                     }
 
                     members.Clear();
-                    var margin = FixedQ4816.Zero;
-                    var carves = false;
+                    var guard = SegmentGuard.None;
 
                     for (var member = first; (member < last); member++) {
                         members.Add(item: level[member].Enclosure);
-                        margin = FixedQ4816.Max(x: margin, y: level[member].Bound.Margin);
-                        carves |= level[member].Bound.Carves;
+                        guard = guard.Widen(other: level[member].Bound.Guard);
                     }
 
                     var enclosure = Enclose(members: members);
                     var certified = Reach.TryOf(reach: out var reach, shape: enclosure);
-                    var group = new SegmentBound(Carves: carves, End: level[(last - 1)].Bound.End, Margin: margin, Reach: reach);
+                    var group = new SegmentBound(End: level[(last - 1)].Bound.End, Guard: guard, Reach: reach);
 
                     if (certified) {
                         next.Add(item: heads[level[first].Slot]);
@@ -626,13 +579,8 @@ public sealed partial class SdfFieldEvaluator {
 
         return true;
     }
-    // The reach a chain's candidates must clear to leave an answer bitwise: the answer plus the chain's margin, and the
-    // answer's negation when it carves, taken in Int128 so neither wraps.
-    private static Int128 SegmentThreshold(in SegmentBound bound, FixedQ4816 above, FixedQ4816 below) {
-        var threshold = (((Int128)above.Value) + bound.Margin.Value);
-
-        return (bound.Carves ? Int128.Max(x: threshold, y: -((Int128)below.Value)) : threshold);
-    }
+    // The reach a chain's candidates must clear to leave an answer bitwise (SegmentGuard.Threshold).
+    private static Int128 SegmentThreshold(in SegmentBound bound, FixedQ4816 above, FixedQ4816 below) => bound.Guard.Threshold(above: above, below: below);
 
     // One cullable instance: its stream range, the certificate over every candidate it can join the answer with, whether
     // it holds a scope, and its run of lowering members in m_members. The certificate is a field, so a walk reads it in
@@ -642,11 +590,66 @@ public sealed partial class SdfFieldEvaluator {
     }
     // One step of a cullable instance in stream order: a scope's push, a shape with its blend, smooth radius in units and
     // certificate, or a pop with its candidate scale (zero for none).
-    private readonly record struct ScopeStep(SdfFieldStructureAction Structure, SdfBlendOp Blend, double Smooth, double ScaleLow, double ScaleHigh, ShapeReach Shape);
-    // One skippable chain: the instruction after its last, its certificate, the margin a smooth union in it needs above
-    // the running answer to leave it bitwise, and whether a subtraction in it also needs its candidates past the answer's
-    // negation.
-    private readonly record struct SegmentBound(int End, Reach Reach, FixedQ4816 Margin, bool Carves) {
+    private readonly record struct ScopeStep(SdfFieldStructureAction Structure, SdfBlendOp Blend, FixedQ4816 Radius, double ScaleLow, double ScaleHigh, ShapeReach Shape);
+    // One skippable chain: the instruction after its last, its certificate, and the guard its candidates must clear to
+    // leave the running answer bitwise.
+    private readonly record struct SegmentBound(int End, Reach Reach, SegmentGuard Guard) {
         public readonly Reach Reach = Reach;
+    }
+    // A chain's guard, in raws, from its blends' reaches (SdfFieldBlends.GuardOf) at their radii: the margin its
+    // candidates must stand past the answer (Join), past the answer's negation (Carve), and the floor they must reach,
+    // each the greatest any of its shapes needs and NoTerm where none imposes it.
+    private readonly record struct SegmentGuard(long Join, long Carve, long Floor) {
+        private const long NoTerm = long.MinValue;
+
+        public static SegmentGuard None => new(Join: NoTerm, Carve: NoTerm, Floor: NoTerm);
+
+        // This guard and one more shape's, or false where a term of it leaves the carrier.
+        public bool TryWiden(SdfBlendGuard guard, FixedQ4816 radius, out SegmentGuard widened) {
+            widened = this;
+
+            if (!TryTerm(radii: guard.Join, radius: radius, term: out var join) || !TryTerm(radii: guard.Carve, radius: radius, term: out var carve) || !TryTerm(radii: guard.Floor, radius: radius, term: out var floor)) {
+                return false;
+            }
+
+            widened = Widen(other: new SegmentGuard(Join: join, Carve: carve, Floor: floor));
+            return true;
+        }
+        public SegmentGuard Widen(SegmentGuard other) => new(
+            Join: Math.Max(val1: Join, val2: other.Join),
+            Carve: Math.Max(val1: Carve, val2: other.Carve),
+            Floor: Math.Max(val1: Floor, val2: other.Floor)
+        );
+        // The least candidate that leaves every answer between below and above bitwise, taken in Int128 so no term wraps.
+        // A chain's guard always holds a join or a carve term (every reach has one), so absent terms never decide it.
+        public Int128 Threshold(FixedQ4816 above, FixedQ4816 below) {
+            var threshold = ((Int128)Floor);
+
+            if (Join != NoTerm) {
+                threshold = Int128.Max(x: threshold, y: (((Int128)above.Value) + Join));
+            }
+            if (Carve != NoTerm) {
+                threshold = Int128.Max(x: threshold, y: (((Int128)Carve) - below.Value));
+            }
+
+            return threshold;
+        }
+
+        private static bool TryTerm(double? radii, FixedQ4816 radius, out long term) {
+            term = NoTerm;
+
+            if (radii is not { } multiple) {
+                return true;
+            }
+
+            var raws = SdfFieldBlends.RadiiRaws(radii: multiple, radius: radius);
+
+            if (raws > long.MaxValue) {
+                return false;
+            }
+
+            term = ((long)raws);
+            return true;
+        }
     }
 }

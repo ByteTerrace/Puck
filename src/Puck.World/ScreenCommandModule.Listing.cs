@@ -94,6 +94,11 @@ internal sealed partial class ScreenCommandModule {
                 ? $" {door}"
                 : ""
             );
+            // Why a session screen does not show its destination: the authority's refusal, the one the host narrates.
+            var whyText = ((m_binder.SessionWhy(index: screen.Index) is { } why)
+                ? $" why:({why})"
+                : ""
+            );
             // The matte an engaged seat's framed view of an engageable screen shows around its picture.
             var displayText = (screen.Route.Engageable
                 ? $" display:fill={(screen.Route.Display?.Fill ?? WorldScreenDisplay.DefaultFill)}"
@@ -121,7 +126,7 @@ internal sealed partial class ScreenCommandModule {
                 ? "bound"
                 : "unbound")} {(screen.Route.Engageable
                 ? "engageable"
-                : "fixed")} input:{(screen.Route.Input ?? SourceDestination.Presentation)}{materialText}{displayText}{padText}{engagedText}{orderText}{doorText} mapping {(m_binder.Mappings.Describe(screen: screen.Index) ?? "none (no slot)")}"
+                : "fixed")} input:{(screen.Route.Input ?? SourceDestination.Presentation)}{materialText}{displayText}{padText}{engagedText}{orderText}{doorText}{whyText} mapping {(m_binder.Mappings.Describe(screen: screen.Index) ?? "none (no slot)")}"
             );
         }
 

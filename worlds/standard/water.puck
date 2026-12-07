@@ -83,19 +83,14 @@ template waterViews(views) {
     world {
       for raw in views {
         let view = defaultView with raw
-        row {
-          name: view.rowName
-          kind: "Fixed"
-          domain: cellsOf(topology: view.name)
-          field {
-            initial: view.initial
-            min: 0
-            max: view.maximumDepth
-            heightScale: view.heightScale
-            material: view.material
-            medium {}
-          }
-        }
+        table $"{view.rowName}": Fixed domain(cellsOf(topology: view.name)) field(
+          initial: view.initial,
+          min: 0,
+          max: view.maximumDepth,
+          heightScale: view.heightScale,
+          material: view.material,
+          medium: {}
+        )
       }
     }
   }
@@ -272,7 +267,21 @@ let stonePalette = [
 // material, the stones theirs. Every shape is a union or a subtraction of admitted primitives, so the channel collides as it
 // is drawn, and the author frame's half turn makes each world position the negated one. The water is the caller's: a
 // `waterViews` field over the region, its datum the bed.
-template riverChannel(id, region, points, ground, top = 0, bed = -0.9, bedHalf = 1.8, bankHalf = 3, depth = 1.5, reach = 0.4, join = 0.5, stones = [], palette = stonePalette) {
+template riverChannel(
+  id,
+  region,
+  points,
+  ground,
+  top = 0,
+  bed = -0.9,
+  bedHalf = 1.8,
+  bankHalf = 3,
+  depth = 1.5,
+  reach = 0.4,
+  join = 0.5,
+  stones = [],
+  palette = stonePalette
+) {
   let topHalf = bedHalf + (bankHalf - bedHalf) * (top + reach - bed) / (top - bed)
 
   prototype $"{id}" {
@@ -319,7 +328,19 @@ template riverChannel(id, region, points, ground, top = 0, bed = -0.9, bedHalf =
 // chain's own, never the clock. The sheets are glass (`glass`):
 // the rock shows through them and the authored glass density shades it. A sheet's `thickness` is what a view along the wall
 // crosses many times over, so a thick sheet's medium covers the rock behind it.
-template fallsRibbon(id, profile, width = 8, standoff = 5, thickness = 0.2, gauge = "fallsFlow", visible = "fallsVisible", palette = waterPalette, flow = fallsFlowLayer, glass = fallsGlass, coverageLane = -1) {
+template fallsRibbon(
+  id,
+  profile,
+  width = 8,
+  standoff = 5,
+  thickness = 0.2,
+  gauge = "fallsFlow",
+  visible = "fallsVisible",
+  palette = waterPalette,
+  flow = fallsFlowLayer,
+  glass = fallsGlass,
+  coverageLane = -1
+) {
   prototype $"{id}" {
     document {
       schema: "puck.creation.v2"
@@ -374,10 +395,13 @@ template glacierMass(id, shapes, gauge = "glacierLength", origin = [0, 0, 0], pa
       palette: palette
       sizeBy: $"state.{gauge}"
       noise: relief
-      shapes: map(shapes, shape => shape with {
-        position: sectorPoint(shape.position - origin)
-        rotation: compose(rotate([0, 1, 0], 180), ({ rotation [0, 0, 0, 1] } with shape).rotation)
-      })
+      shapes: map(
+        shapes,
+        shape => shape with {
+          position: sectorPoint(shape.position - origin)
+          rotation: compose(rotate([0, 1, 0], 180), ({ rotation [0, 0, 0, 1] } with shape).rotation)
+        }
+      )
     }
   }
 }
@@ -391,12 +415,19 @@ template glacierMass(id, shapes, gauge = "glacierLength", origin = [0, 0, 0], pa
 // `thickness`, a shell that thick everywhere vertically and cut off at height `cut` (under the lake's lowest surface),
 // where it thins to nothing. The floor the stones lie on is then the authored bowl rather than whatever the terrain's
 // relief leaves of it.
-template lakeStones(id, stones, palette, beds = [], exponent = 2.6, relief = {
-  frequency: 0.25
-  amplitude: 0.06
-  octaves: 2
-  seed: 17
-}) {
+template lakeStones(
+  id,
+  stones,
+  palette,
+  beds = [],
+  exponent = 2.6,
+  relief = {
+    frequency: 0.25
+    amplitude: 0.06
+    octaves: 2
+    seed: 17
+  }
+) {
   prototype $"{id}" {
     document {
       schema: "puck.creation.v2"
@@ -456,9 +487,22 @@ function lakeMaterial(surface, flow, outlet) = outlet.radius <= 0 ? flowed(surfa
 // shows through it by its depth and the shore is where the rock meets the level. The surface rises and falls with the gauge
 // `state.<gauge>` by `rise` metres a unit above `rest`, the gauge's value at the outlet; the bowl rides it, so no seam
 // stretches.
-template lakeSurface(id, radius, depth, bowl, reach = 0.15, gauge = "lakeLevel", rest = 0.4, rise = 4, palette = waterPalette, flow = lakeFlowLayer, glass = lakeGlass, outlet = {
-  radius: 0
-}) {
+template lakeSurface(
+  id,
+  radius,
+  depth,
+  bowl,
+  reach = 0.15,
+  gauge = "lakeLevel",
+  rest = 0.4,
+  rise = 4,
+  palette = waterPalette,
+  flow = lakeFlowLayer,
+  glass = lakeGlass,
+  outlet = {
+    radius: 0
+  }
+) {
   prototype $"{id}" {
     document {
       schema: "puck.creation.v2"

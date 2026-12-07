@@ -7,6 +7,42 @@ namespace Puck.SdfVm;
 /// <param name="FirstInstance">The first program instance ordinal.</param>
 /// <param name="InstanceCount">The number of program instances in the template.</param>
 public readonly record struct SdfMeshTemplateRange(int FirstInstance, int InstanceCount) {
+    /// <summary>Gets the presentation bend shared by the template's placed copies.</summary>
+    public SdfMeshBend Bend { get; init; }
+}
+
+/// <summary>The lateral bend of a placed mesh template, in its root's local units.</summary>
+/// <param name="Material">The absolute program material index supplying the world-space flow.</param>
+/// <param name="Height">The local height above the root at full bend weight.</param>
+/// <param name="Distance">The upper bound on lateral displacement. Zero leaves the mesh rigid.</param>
+public readonly record struct SdfMeshBend(int Material, float Height, float Distance);
+/// <summary>
+/// How a view thins a placed copy by its distance from the view (<c>sdfMeshThinScale</c>): within <see cref="Near"/> the
+/// copy stands at its own size, beyond <see cref="Far"/> it is not drawn, and between them it stands while its
+/// <see cref="Rank"/> is below the share of the band still ahead of it, shrinking to nothing over the last
+/// <see cref="Shrink"/> of that margin. Presentation only: a view draws the share; the world (its contact, lighting and
+/// shadows) holds the copy whole.
+/// </summary>
+/// <param name="Rank">The copy's thinning rank, in <c>[0, 1)</c>: a lower rank stands farther out. A scatter copy's is its
+/// sample's rank as a share of the density that kept it, so a band thins a sparse region as it thins a dense one.</param>
+/// <param name="Near">The distance, in metres, the band starts at; at least zero.</param>
+/// <param name="Far">The distance, in metres, the band ends at; greater than <paramref name="Near"/> for a thinned copy,
+/// and zero, the default, for one every view draws whole.</param>
+/// <param name="Shrink">The share of a copy's margin, in <c>[0, 1]</c>, it shrinks to nothing over before its rank drops
+/// it; zero keeps its size until then.</param>
+public readonly record struct SdfMeshThin(float Rank, float Near, float Far, float Shrink) {
+    /// <summary>Gets whether a view thins the copy: its band has width.</summary>
+    public bool Thins => (Far > Near);
+}
+/// <summary>A half-open run of a composed program's instances that one emitter declared
+/// (<see cref="SdfFrame.IncidentalInstances"/>).</summary>
+/// <param name="FirstInstance">The first program instance ordinal.</param>
+/// <param name="InstanceCount">The number of program instances in the run.</param>
+public readonly record struct SdfInstanceSpan(int FirstInstance, int InstanceCount) {
+    /// <summary>Returns whether the run holds a program instance.</summary>
+    /// <param name="instance">The program instance ordinal.</param>
+    /// <returns><see langword="true"/> when <paramref name="instance"/> lies in the run.</returns>
+    public bool Holds(int instance) => (((uint)(instance - FirstInstance)) < ((uint)InstanceCount));
 }
 /// <summary>A copy of one local baked geometry asset: a row its producer keeps for as long as the copy lives and rewrites
 /// in place when anything about the copy changes (<see cref="Update"/>), so a moving body's pose allocates nothing. Its
@@ -32,6 +68,7 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
     private object? m_motionIdentity;
     private SdfMeshTemplateRange? m_templateRange;
     private byte m_audience;
+    private SdfMeshThin m_thin;
 
     private bool m_usesRootMaterialFrame = true;
     private IReadOnlyList<int> m_otherAssetSlots = [];
@@ -76,6 +113,16 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
     /// <summary>Gets the draw tag every draw of the copy carries (<see cref="SdfMeshAudience"/>): which views of the
     /// residency may draw it. Neutral, the default, for every view.</summary>
     public byte Audience { get => m_audience; init => m_audience = value; }
+    /// <summary>Gets how a view thins the copy by its distance (<see cref="SdfMeshThin"/>), which every draw of the copy
+    /// carries; the default thins none.</summary>
+    public SdfMeshThin Thin { get => m_thin; init => m_thin = value; }
+    /// <summary>Gets whether the copy is incidental to the world its residency draws: drawn there, but not something the
+    /// world's own document places where it stands. A scatter cell's copy is incidental (it is streamed around the views
+    /// that stand in the world, so which copies a frame holds depends on where its viewers stand), and so is a
+    /// neighbour's copy projected across a seam (<see cref="ISdfSceneEmitter.Incidental"/>). A world's far product
+    /// (<see cref="SdfFarProduct"/>) leaves every incidental copy out: it is named by the world's own document alone, a
+    /// far viewer stands beyond any stream's reach, and a neighbour shows its own product.</summary>
+    public bool Incidental { get; init; }
     /// <summary>Gets whether material layers use the copy root rather than the world frame. Geometry and static
     /// lighting membership are independent of this material-coordinate choice.</summary>
     public bool UsesRootMaterialFrame { get => m_usesRootMaterialFrame; init => m_usesRootMaterialFrame = value; }
@@ -112,11 +159,12 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
     /// <param name="templateRange">The static instance range that supplies local geometry, or <see langword="null"/>.</param>
     /// <param name="audience">The draw tag every draw of the copy carries (<see cref="SdfMeshAudience"/>).</param>
     /// <param name="materialOffset">The non-negative palette offset added to this instance's surface materials.</param>
+    /// <param name="thin">How a view thins the copy by its distance; the default thins none.</param>
     /// <returns>Whether the copy changed, its pose included.</returns>
-    public bool Update(int assetSlot, object identity, object? motionIdentity, DynamicTransform transform, float scale, bool isDynamic, SdfSlotClip? clip, SdfMesh? mesh, int material, IReadOnlyList<int> otherAssetSlots, bool usesRootMaterialFrame = true, SdfMeshTemplateRange? templateRange = null, byte audience = SdfMeshAudience.Neutral, int materialOffset = 0) {
+    public bool Update(int assetSlot, object identity, object? motionIdentity, DynamicTransform transform, float scale, bool isDynamic, SdfSlotClip? clip, SdfMesh? mesh, int material, IReadOnlyList<int> otherAssetSlots, bool usesRootMaterialFrame = true, SdfMeshTemplateRange? templateRange = null, byte audience = SdfMeshAudience.Neutral, int materialOffset = 0, SdfMeshThin thin = default) {
         var moved = (m_transform != transform);
 
-        if (Holds(assetSlot: assetSlot, audience: audience, clip: clip, identity: identity, isDynamic: isDynamic, material: material, materialOffset: materialOffset, mesh: mesh, motionIdentity: motionIdentity, otherAssetSlots: otherAssetSlots, scale: scale, templateRange: templateRange, usesRootMaterialFrame: usesRootMaterialFrame)) {
+        if (Holds(assetSlot: assetSlot, audience: audience, clip: clip, identity: identity, isDynamic: isDynamic, material: material, materialOffset: materialOffset, mesh: mesh, motionIdentity: motionIdentity, otherAssetSlots: otherAssetSlots, scale: scale, templateRange: templateRange, usesRootMaterialFrame: usesRootMaterialFrame) && (m_thin == thin)) {
             if (!moved) { return false; }
             m_transform = transform;
             m_matrix = transform.ToMatrix(scale: scale);
@@ -137,6 +185,7 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
         m_usesRootMaterialFrame = usesRootMaterialFrame;
         m_templateRange = templateRange;
         m_audience = audience;
+        m_thin = thin;
         m_matrix = transform.ToMatrix(scale: scale);
         Revision++;
         return true;

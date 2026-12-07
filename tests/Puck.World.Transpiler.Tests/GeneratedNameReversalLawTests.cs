@@ -25,6 +25,8 @@ public sealed class GeneratedNameReversalLawTests {
     private const string Captures = "src/Puck.World.Schema/WorldCaptures.cs";
     private const string Catalog = "src/Puck.State/StateCatalog.cs";
     private const string Deal = "src/Puck.World.Schema/WorldPlacementDeal.cs";
+    private const string Dig = "src/Puck.World.Schema/WorldDig.cs";
+    private const string SharedGroups = "src/Puck.World.Presentation/WorldScreenBinder.Session.cs";
     private const string Endpoints = "src/Puck.World.Transpiler/Lowering/WorldDocumentEmitter.CompositionEndpoints.cs";
     private const string Expansion = "src/Puck.World.Transpiler/Lowering/WorldDocumentEmitter.cs";
     private const string Extensions = "src/Puck.World.Server/WorldConfiguredExtensions.Hosting.cs";
@@ -63,6 +65,8 @@ public sealed class GeneratedNameReversalLawTests {
         new(Calls: 14, File: Views, Mints: "a residency environment producer, the scene a group of session screens shares, an infinity view's instance name under the viewer's own sky and under a deeper view's, a session screen's view name, a session seen through it one level deeper and the head a routed world's sessions are named under, a camera of a world shown through a screen under its level, a camera seat's view name, a screen source's instance name from its producer and settings digest, a later view's world producer, and the synthesized root graph's own versions and passes, which exist only at run time"),
         new(Calls: 1, File: Probes, Mints: "a seat-relative probe's instance key, which exists only at run time"),
         new(Calls: 1, File: Deal, Mints: "the key of a placeholder a recipient's view deals for a withheld cell, which exists only in that view"),
+        new(Calls: 1, File: Dig, Mints: "the shape a construction stroke appends to its creation, which the authority mints at run time"),
+        new(Calls: 1, File: SharedGroups, Mints: "a group of session screens sharing one scene: its lead's shared scene name with a serial, which exists only at run time"),
     ];
     private static readonly Regex MintingCall = new(
         options: RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture,
@@ -170,7 +174,7 @@ public sealed class GeneratedNameReversalLawTests {
             prototypes [{ id: "arch", document {
                 schema: "puck.creation.v2",
                 palette [{ color: "#808080" }],
-                shapes [{ id: 0, type: "Box", position [0, 0, 0], rotation [0, 0, 0, 1], scale [1, 2, 0.1], material: 0, blend: "Union", smooth: 0 }],
+                shapes [{ id: 0, type: Box, position [0, 0, 0], rotation [0, 0, 0, 1], scale [1, 2, 0.1], material: 0, blend: Union, smooth: 0 }],
                 behavior { faces [{ name: "portal", shapeId: 0 }] }
             } }]
             placements [{
@@ -407,7 +411,9 @@ public sealed class GeneratedNameReversalLawTests {
         new(Label: "installed avatar row a hand document spells", Site: Avatars, Check: static () => RefusedDocument(document: HandDocument(row: GeneratedName.Qualify(head: "0123456789abcdef", name: "walker")), name: GeneratedName.Qualify(head: "0123456789abcdef", name: "walker"))),
         new(Label: "identity fact qualified under its package a hand document spells", Site: FactsCompiler, Check: static () => RefusedDocument(document: HandDocument(row: GeneratedName.Qualify(head: "package", name: "score")), name: GeneratedName.Qualify(head: "package", name: "score"))),
         new(Label: "probe ring key of a world shown through a screen a hand document spells", Site: ProbeKeys, Check: static () => RefusedDocument(document: HandDocument(row: GeneratedName.Join("inner", "ring")), name: GeneratedName.Join("inner", "ring"))),
-        new(Label: "probe instance key a hand document spells", Site: Probes, Check: static () => RefusedDocument(document: HandDocument(row: GeneratedName.Join("head", "2")), name: GeneratedName.Join("head", "2"))),
+        new(Label: "stroke shape name a hand document spells", Site: Dig, Check: static () => RefusedDocument(document: HandDocument(row: GeneratedName.Join(WorldDig.StrokeHead, "0")), name: GeneratedName.Join(WorldDig.StrokeHead, "0"))),
+        new(Label: "shared session group name a hand document spells", Site: SharedGroups, Check: static () => RefusedDocument(document: HandDocument(row: GeneratedName.Append(name: GeneratedName.Append(name: GeneratedName.Join("session", "0"), part: "shared"), part: "1")), name: GeneratedName.Append(name: GeneratedName.Append(name: GeneratedName.Join("session", "0"), part: "shared"), part: "1"))),
+        new(Label: "probe instance key a hand document spells", Site: Probes,Check: static () => RefusedDocument(document: HandDocument(row: GeneratedName.Join("head", "2")), name: GeneratedName.Join("head", "2"))),
     ];
 
     public static TheoryData<string> RowLabels() => [.. Rows.Select(selector: static row => row.Label)];

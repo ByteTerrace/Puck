@@ -302,6 +302,8 @@ public sealed partial class WorldServer {
     }
     // Rebinds everything addressed by catalog ordinal after the arena's layout moved: the draw sites the seed
     // ladder folds, the per-row version marks, the bodies' action-state slot lanes, and the host that carries them.
+    // The host's clock is the rule host's, not the layout's: a layout adopted mid-tick (a rule's placement removal
+    // installs a document) keeps answering as of the tick in flight, so a verdict a later firing stamps names it.
     private void AdoptLayout(WorldDefinition definition) {
         m_arenaCatalog = definition.StateCatalog;
         m_drawSites = WorldDrawSites.Of(catalog: m_arenaCatalog);
@@ -329,6 +331,10 @@ public sealed partial class WorldServer {
                 catalog: m_arenaCatalog,
                 definition: definition
             )
+        );
+        m_arenaHost.Advance(
+            engineTick: m_ruleHost.EngineTick,
+            tick: m_ruleHost.Tick
         );
     }
 

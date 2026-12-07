@@ -4,6 +4,8 @@ namespace Puck.Transpiler.Parsing;
 public sealed class PuckParseException : Exception {
     /// <summary>Gets the diagnostic code this failure is reported under.</summary>
     public string Code { get; init; } = Diagnostics.PuckDiagnosticCodes.Syntax;
+    /// <summary>The length of the offending source range, or zero for an inferred range.</summary>
+    public int Length { get; init; }
     /// <summary>Gets the 1-based column number in the source text.</summary>
     public int Column { get; }
     /// <summary>Gets the 1-based line number in the source text.</summary>

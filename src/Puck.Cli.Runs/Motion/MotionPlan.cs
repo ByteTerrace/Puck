@@ -16,7 +16,9 @@ public sealed record MotionStill(int Offset, ulong Tick, string Stem);
 /// <param name="ZeroTick">The absolute tick of the scenario's tick 0: the reset plus the settle.</param>
 /// <param name="Lines">Every console line the scenario pins, by absolute tick, in the order they run.</param>
 /// <param name="Stills">The stills, by tick.</param>
-public sealed record MotionPlannedScenario(MotionScenario Scenario, ulong ArmTick, ulong ResetTick, ulong ZeroTick, IReadOnlyList<(ulong Tick, string Line)> Lines, IReadOnlyList<MotionStill> Stills);
+/// <param name="TrackPath">Where the World writes the shot's camera track (<c>&lt;name&gt;/track.json</c> under the stills root,
+/// forward slashes), or <see langword="null"/> for a scenario that records none.</param>
+public sealed record MotionPlannedScenario(MotionScenario Scenario, ulong ArmTick, ulong ResetTick, ulong ZeroTick, IReadOnlyList<(ulong Tick, string Line)> Lines, IReadOnlyList<MotionStill> Stills, string? TrackPath = null);
 /// <summary>
 /// A whole <c>puck motion</c> run laid out on absolute World ticks: the layout switch, then each selected scenario in
 /// order, each starting from a reset body. The ticks depend only on the scenarios and <see cref="StartTick"/>, never on
@@ -31,6 +33,8 @@ public sealed record MotionPlan(ulong StartTick, ulong LastTick, string Layout, 
     public const int LayoutTicks = 150;
     /// <summary>The ticks after a reset's pose and stop at which the suit press runs, once the body is grounded.</summary>
     public const int SuitPressTick = 3;
+    /// <summary>The ticks after a shot's last tick at which its track is written, once the last tick's frame has presented.</summary>
+    public const int TrackWriteTicks = 3;
 
     /// <summary>Lays scenarios out on absolute ticks.</summary>
     /// <param name="set">The scenario file's content, for its layout.</param>
@@ -87,7 +91,19 @@ public sealed record MotionPlan(ulong StartTick, ulong LastTick, string Layout, 
                 captures.Add(item: (tick, "body.where 0"));
                 captures.Add(item: (tick, "body.rig 0"));
                 captures.Add(item: (tick, "world.contacts 1"));
+                captures.Add(item: (tick, "world.view.camera"));
                 captures.Add(item: (tick, $"world.screenshot {stem}.png slots"));
+            }
+
+            // A shot records the seat's camera on every tick of the scenario, armed before tick 0, and writes it once the
+            // last tick's frame has presented.
+            string? trackPath = null;
+            var end = (zero + ((ulong)scenario.LastTick));
+
+            if (scenario.Track) {
+                trackPath = $"{stillsRoot}/{scenario.Name}/track.json";
+                lines.Add(item: (arm, string.Create(provider: CultureInfo.InvariantCulture, handler: $"world.view.trace begin {zero} {end}")));
+                captures.Add(item: ((end + ((ulong)TrackWriteTicks)), $"world.view.trace write {trackPath}"));
             }
 
             // Pinned lines of one tick run in the order they are armed: the steps first, so a still shows the state the
@@ -97,10 +113,10 @@ public sealed record MotionPlan(ulong StartTick, ulong LastTick, string Layout, 
 
             var ordered = lines.Select(selector: static (line, index) => (line.Tick, line.Line, Index: index)).OrderBy(keySelector: static line => line.Tick).ThenBy(keySelector: static line => line.Index).Select(selector: static line => (line.Tick, line.Line)).ToArray();
 
-            planned.Add(item: new MotionPlannedScenario(ArmTick: arm, Lines: ordered, ResetTick: reset, Scenario: scenario, Stills: stills, ZeroTick: zero));
+            planned.Add(item: new MotionPlannedScenario(ArmTick: arm, Lines: ordered, ResetTick: reset, Scenario: scenario, Stills: stills, TrackPath: trackPath, ZeroTick: zero));
             form = scenario.EndForm;
             last = ordered[^1].Tick;
-            reset = (((zero + ((ulong)scenario.LastTick)) + 1UL) + ((ulong)scenario.Tail));
+            reset = Math.Max(val1: (((end + 1UL) + ((ulong)scenario.Tail))), val2: (last + 1UL));
         }
 
         return new MotionPlan(LastTick: last, Layout: set.Layout, Scenarios: planned, StartTick: startTick);

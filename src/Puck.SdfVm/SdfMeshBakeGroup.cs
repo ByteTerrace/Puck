@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using Puck.Maths;
 using Puck.SignedDistance;
 
 namespace Puck.SdfVm;
@@ -84,6 +85,9 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
 
     // Derived from the same instructions the group's geometry keys. Replanning a tier keeps the separation geometry.
     internal List<(Vector3 Center, Vector3 Half, Quaternion Rotation, float Round)> Boxes { get; } = [];
+    internal SdfMeshBakeSurface? Surface { get; private set; }
+    internal Vector3? ChartSphereCenter { get; private set; }
+    internal (Vector3 Low, Vector3 High)? ClosingBox { get; private set; }
 
     /// <summary>Gets the finest feature, in world units, any of the group's instances declares
     /// (<see cref="SdfInstanceRange.Detail"/>); zero for none.</summary>
@@ -197,28 +201,28 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     /// Part of the sealed geometry.</summary>
     public int Tier { get; private set; }
     /// <summary>Gets the finest tier that changes the group's mesh as sealed: the rung at or under the finest spacing any
-    /// member asks (<see cref="SdfMeshTier.Finest"/>), at the group's <see cref="ScaleRungs"/>
+    /// member asks (<see cref="SdfMeshTier.Finest"/>), at the group's <see cref="ScaleSteps"/>
     /// (<see cref="FinestTierAt"/>).</summary>
     public int FinestTier { get; private set; }
-    /// <summary>Gets the rungs the group's slot scale moved the bake's metre spacings by when it was sealed
-    /// (<see cref="SdfMeshTier.ScaleRungs"/>): a dynamic group's slot's, zero for any other. Part of the sealed geometry
+    /// <summary>Gets the steps the group's slot scale moved the bake's metre spacings by when it was sealed
+    /// (<see cref="SdfMeshTier.ScaleSteps"/>): a dynamic group's slot's, zero for any other. Part of the sealed geometry
     /// and form where it is not zero.</summary>
-    public int ScaleRungs { get; private set; }
+    public int ScaleSteps { get; private set; }
     /// <summary>Gets the length, in the group's lattice units, of a metre the bake states a spacing in, at its
-    /// <see cref="ScaleRungs"/> (<see cref="SdfMeshTier.Metre"/>).</summary>
-    public float Metre => SdfMeshTier.Metre(scaleRungs: ScaleRungs);
+    /// <see cref="ScaleSteps"/> (<see cref="SdfMeshTier.Metre"/>).</summary>
+    public float Metre => SdfMeshTier.Metre(scaleSteps: ScaleSteps);
     // The finest spacing the group's instances declare (Detail, a member's detail, its glyphs'), in its lattice units;
     // infinity for none. Set when sealed.
     private float m_declaredFinest = float.PositiveInfinity;
 
-    /// <summary>Returns the finest tier that would change the group's mesh were it sealed at a scale's rungs: the rung at
-    /// or under the finer of the spacing its instances declare and <see cref="SdfMeshPathBake.FineCell"/> at those rungs'
-    /// metre. The demand asks it at the rungs the group's slot stands at now, so a body scaled up can be asked a tier
+    /// <summary>Returns the finest tier that would change the group's mesh were it sealed at a scale's steps: the rung at
+    /// or under the finer of the spacing its instances declare and <see cref="SdfMeshPathBake.FineCell"/> at those steps'
+    /// metre. The demand asks it at the steps the group's slot stands at now, so a body scaled up can be asked a tier
     /// finer than the one it was sealed with.</summary>
-    /// <param name="scaleRungs">The rungs (<see cref="SdfMeshTier.ScaleRungs"/>).</param>
+    /// <param name="scaleSteps">The steps (<see cref="SdfMeshTier.ScaleSteps"/>).</param>
     /// <returns>The tier.</returns>
-    public int FinestTierAt(int scaleRungs) =>
-        SdfMeshTier.Finest(spacing: MathF.Min(x: (SdfMeshPathBake.FineCell * SdfMeshTier.Metre(scaleRungs: scaleRungs)), y: m_declaredFinest));
+    public int FinestTierAt(int scaleSteps) =>
+        SdfMeshTier.Finest(spacing: MathF.Min(x: (SdfMeshPathBake.FineCell * SdfMeshTier.Metre(scaleSteps: scaleSteps)), y: m_declaredFinest));
     /// <summary>Gets the coarsest tier that changes the group's mesh: the last rung whose cell still fits a few times
     /// along its planned box (<see cref="SdfMeshTier.Coarsest"/>), at or past <see cref="FloorTier"/>.</summary>
     public int CoarsestTier { get; private set; }
@@ -360,6 +364,9 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         replanned.Glyphs = group.Glyphs;
         replanned.Members.AddRange(collection: group.Members);
         replanned.Boxes.AddRange(collection: group.Boxes);
+        replanned.Surface = group.Surface;
+        replanned.ChartSphereCenter = group.ChartSphereCenter;
+        replanned.ClosingBox = group.ClosingBox;
 
         foreach (var index in group.m_instances) {
             replanned.m_instances.Add(item: index);
@@ -428,22 +435,25 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
                     group.CastsNoShadow &= shadowless;
                 }
             } else if ((instance.BakeUnion >= 0) && (instance.Displacement is null) && (staticRun is { } run) && !glass && !run.Glass && (shadowless == run.CastsNoShadow) && (run.Displacement is null) && ((-(run.Selector + 1) + run.Instances) == index) && (all[(index - 1)].BakeUnion == instance.BakeUnion)) {
+                var (low, high) = StaticBound(instance: instance, radius: radius);
+
                 group = run;
                 group.Instances++;
-                group.Low = Vector3.Min(value1: group.Low, value2: (instance.Center - new Vector3(value: radius)));
-                group.High = Vector3.Max(value1: group.High, value2: (instance.Center + new Vector3(value: radius)));
+                group.Low = Vector3.Min(value1: group.Low, value2: low);
+                group.High = Vector3.Max(value1: group.High, value2: high);
             } else {
+                var (low, high) = StaticBound(instance: instance, radius: radius);
+
                 group = create(arg1: -(index + 1), arg2: false);
-                group.Low = (instance.Center - new Vector3(value: radius));
-                group.High = (instance.Center + new Vector3(value: radius));
+                group.Low = low;
+                group.High = high;
                 group.Glass = glass;
                 group.CastsNoShadow = shadowless;
                 group.Displacement = ((instance.Displacement is null) ? null : DisplacementOf(program: program, instance: index));
                 groups.Add(item: group);
             }
             if (!instance.IsDynamic) {
-                var low = (instance.Center - new Vector3(value: radius));
-                var high = (instance.Center + new Vector3(value: radius));
+                var (low, high) = StaticBound(instance: instance, radius: radius);
 
                 if (instance.Parts.Count > 0) {
                     AddStaticMembers(group: group, instance: instance, low: low, high: high);
@@ -454,7 +464,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
                     }
                     group.Members.Add(item: (instance.Center, radius, instance.Detail, low, high));
                 }
-                AddFlatBoxes(boxes: group.Boxes, instance: instance, program: program);
+                group.ReadBoxes(instance: instance, program: program);
                 if (instance.Glyphs is { } glyphs) { group.Glyphs = ((group.Glyphs is { } held) ? held.Join(other: glyphs) : glyphs); }
             }
             if (instance.Detail > 0f) {
@@ -470,6 +480,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
             // A bound past the reach bakes over the reach instead, which the geometry then holds.
             group.Clamped |= (radius != instance.Radius);
             if (group.m_instances.Count == 0) { group.Part = instance.Part; }
+            group.ClosingBox = ((group.m_instances.Count == 0) && instance.HasClosingBox) ? instance.Box : null;
             group.m_instances.Add(item: index);
             group.Geometry.AppendInstance(instance: index, program: program, sampled: sampled, transforms: transforms);
             if (instance.IsDynamic) {
@@ -495,9 +506,12 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     // boxes into the scope around it, so its boxes go with it.
     // The invariant is that a kept box's faces are the shape's faces in world axes; this one pass over the stream is the
     // only door a box enters the group by.
-    private static void AddFlatBoxes(List<(Vector3 Center, Vector3 Half, Quaternion Rotation, float Round)> boxes, SdfInstanceRange instance, SdfProgram program) {
+    private void ReadBoxes(SdfInstanceRange instance, SdfProgram program) {
+        var boxes = Boxes;
         var instructions = program.Instructions;
         var scopes = default(List<int>);
+        SdfMeshBakeSurface? surface = null;
+        var readsSurfaces = SdfMeshBakeReport.ReadsSurfaces;
         var floor = boxes.Count;
         var center = Vector3.Zero;
         var rotation = Quaternion.Identity;
@@ -551,6 +565,17 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
                 case SdfOp.ShapeBlend: {
                         edited = false;
                         shaped = true;
+                        if (rigid && readsSurfaces) {
+                            var blend = (SdfBlendOp)instruction.Blend;
+
+                            if ((instruction.Shape == (uint)SdfShapeType.Box) && (blend == SdfBlendOp.Intersection) && (instruction.Data0.W == 0f)) {
+                                (surface ??= new()).Cuts.Add(item: (center, scale * new Vector3(instruction.Data0.X, instruction.Data0.Y, instruction.Data0.Z), Quaternion.Conjugate(rotation)));
+                            } else if (instruction.Shape == (uint)SdfShapeType.Sphere) {
+                                if ((blend == SdfBlendOp.Union) || (blend == SdfBlendOp.Subtraction)) {
+                                    (surface ??= new()).AddSphere(center: center, radius: (scale * instruction.Data0.X), subtracts: (blend == SdfBlendOp.Subtraction));
+                                }
+                            }
+                        }
                         if (!rigid || instruction.Detail || (instruction.Shape != (uint)SdfShapeType.Box) || (instruction.Blend != (uint)SdfBlendOp.Union)) { break; }
 
                         var half = (scale * new Vector3(instruction.Data0.X, instruction.Data0.Y, instruction.Data0.Z));
@@ -569,6 +594,8 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
             }
         }
         Settle();
+        ChartSphereCenter = (m_instances.Count == 0) ? surface?.SphereCenter : null;
+        Surface = ((m_instances.Count == 0) && (surface is { HasClasses: true })) ? surface : null;
 
         // A chain whose non-pose ops drew no shape edited the field its scope holds.
         void Settle() {
@@ -584,6 +611,19 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     }
     // Gives a group whose every instance is fitted to its surface (SdfInstanceRange.Fitted) the box its members' boxes
     // span, in place of its bounds' cube. A group clamped to the reach, or with no member, keeps the cube.
+    // A static instance's bound in world axes: its sphere's cube, held to its box where the instance closes its field with
+    // that box (SdfInstanceRange.HasClosingBox), since nothing of its field lies outside it. A source tile's sphere holds its
+    // box's corners, so its cube is the box's diagonal wide, and a demand measured to it reads the tile as near as that.
+    private static (Vector3 Low, Vector3 High) StaticBound(SdfInstanceRange instance, float radius) {
+        var low = (instance.Center - new Vector3(value: radius));
+        var high = (instance.Center + new Vector3(value: radius));
+
+        if (instance.HasClosingBox && (instance.Box is { } box)) {
+            low = Vector3.Min(value1: high, value2: Vector3.Max(value1: low, value2: box.Low));
+            high = Vector3.Max(value1: low, value2: Vector3.Min(value1: high, value2: box.High));
+        }
+        return (low, high);
+    }
     private void Fit(SdfProgram program) {
         if (Clamped || (Members.Count == 0)) { return; }
         foreach (var instance in m_instances) {
@@ -714,9 +754,11 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     /// <see langword="null"/> for none.</param>
     /// <param name="instructions">Whether to list the instructions.</param>
     /// <param name="output">The text to append to; each line ends with a newline.</param>
+    /// <param name="standing">Text the bake that holds the group appends to its line (where its demand stands), starting
+    /// with a space, or <see langword="null"/> for none.</param>
     /// <exception cref="ArgumentNullException"><paramref name="program"/> or <paramref name="output"/> is
     /// <see langword="null"/>.</exception>
-    public void Describe(SdfProgram program, string? name, bool instructions, System.Text.StringBuilder output) {
+    public void Describe(SdfProgram program, string? name, bool instructions, System.Text.StringBuilder output, string? standing = null) {
         ArgumentNullException.ThrowIfNull(argument: program);
         ArgumentNullException.ThrowIfNull(argument: output);
 
@@ -732,7 +774,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
             (Fitted ? " fitted" : null),
         }.Where(predicate: static fact => (fact is not null)));
 
-        output.Append(provider: CultureInfo.InvariantCulture, handler: $"group={Selector} {kind} {(string.IsNullOrEmpty(value: name) ? "unnamed" : name)} {Keys} tier={Tier} rungs={FinestTier}-{CoarsestTier} materials={MaterialOrder.Length} instructions={indices.Count} reads={Reads}{facts}\n");
+        output.Append(provider: CultureInfo.InvariantCulture, handler: $"group={Selector} {kind} {(string.IsNullOrEmpty(value: name) ? "unnamed" : name)} {Keys} tier={Tier} rungs={FinestTier}-{CoarsestTier} materials={MaterialOrder.Length} instructions={indices.Count} reads={Reads}{facts}{standing}\n");
         if (!instructions) { return; }
 
         var rows = program.Instructions;
@@ -758,8 +800,11 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
     // taken from the program it was planned from. The tier is asked of the planner here, with the box and members set,
     // and held to the rungs that change the mesh; every sealed geometry holds one.
     private void Seal(SdfProgram program, Func<SdfMeshBakeGroup, int>? tier, IReadOnlyList<DynamicTransform> transforms) {
-        FieldInstructions = IsWorld ? program.WorldInstructionCount : program.SlotInstructionCount(Selector);
-        if (!IsWorld && Selector < 0) {
+        // The instructions the bake kernel's instance mask leaves its lattices to walk: the world segments for the world
+        // group, the selected instances' (Selection, the group's own) for any other, never another instance riding the
+        // slot. The take prices a lattice by them (SdfMeshPathBake.BakePrice) and the job line reports them.
+        FieldInstructions = (IsWorld ? program.WorldInstructionCount : 0);
+        if (!IsWorld) {
             foreach (var index in m_instances) {
                 var instance = program.Instances[index];
                 FieldInstructions += instance.End - instance.First;
@@ -787,15 +832,14 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         }
         if (Glyphs is { Detail: > 0f } glyphs) { declared = MathF.Min(x: declared, y: glyphs.Detail); }
 
-        var extent = (High - Low);
-        var longest = MathF.Max(x: extent.X, y: MathF.Max(x: extent.Y, y: extent.Z));
+        var longest = VectorFunctions.MaxComponent(value: (High - Low));
 
         m_declaredFinest = declared;
-        ScaleRungs = ((Dynamic && (Slot >= 0) && (Slot < transforms.Count)) ? SdfMeshTier.ScaleRungs(units: SdfMeshGeometryBuilder.UnitsOf(transform: transforms[Slot])) : 0);
-        // The rungs change what every spacing stated in metres is in the group's units, so the lattice and the ladder
-        // with them: a group of another scale's rungs is another shape.
-        if (ScaleRungs != 0) { Geometry.AppendScaleRungs(rungs: ScaleRungs); }
-        FinestTier = FinestTierAt(scaleRungs: ScaleRungs);
+        ScaleSteps = ((Dynamic && (Slot >= 0) && (Slot < transforms.Count)) ? SdfMeshTier.ScaleSteps(units: SdfMeshGeometryBuilder.UnitsOf(transform: transforms[Slot])) : 0);
+        // The steps change what every spacing stated in metres is in the group's units, so the lattice and the ladder
+        // with them: a group of another scale's steps is another shape.
+        if (ScaleSteps != 0) { Geometry.AppendScaleSteps(steps: ScaleSteps); }
+        FinestTier = FinestTierAt(scaleSteps: ScaleSteps);
         FloorTier = SdfMeshTier.Floor(longestExtent: longest, metre: Metre);
         CoarsestTier = SdfMeshTier.Coarsest(longestExtent: longest, metre: Metre);
         // Read before the tier is asked: the planner decides a group's first tier by whether its shape is new.

@@ -1,0 +1,209 @@
+// The moon's rock: basalt standing out of the regolith in formations a traveller can see over the close horizon and
+// climb, and boulders strewn over the ground, thickest on crater rims and walls where impacts threw them. The basalt is
+// dark slate-violet, dusted pale wherever it faces up, its edges worn lighter, so it reads against the silver ground
+// from far off and as rock up close.
+//
+// A formation stands at a site (surface.puck's moonFormationSites): a direction out from the moon's centre and a yaw
+// about it. Its creation is placed at the moon's centre, so each shape is stood on the sphere by the site's turn, and
+// its foot is sunk below the ground's relief.
+
+import "../standard/terrain"
+import "../standard/scatter"
+import "../standard/styles"
+import "frame"
+import "surface"
+
+let moonBasalt = { color: "#544E6C", roughness: 0.86, specular: 0.05 }
+// Dust settles on whatever faces up, fading over a wide band of slope so the edge reads as a drift, not a patch.
+let moonRockBands = [
+  terrainBand("#B7B0CB", amount: 0.8, slope: [0 - terrainOpen, 28], slopeWidth: 22)
+]
+let moonRockBreakup = { scale: 0.08, jitter [3, 0, 0], variation: 0.1, seed: 6007 }
+// A formation's palette reads slope about the moon's centre, where its creation stands; a boulder's reads its own up,
+// since each is turned onto the ground where it lands.
+let moonFormationPalette = [
+  celPaint(terrainMaterial(moonBasalt, moonRockBands, moonRockBreakup, radial: 1, radius: moonRadius), moonStyle)
+]
+let moonBoulderPalette = [celPaint(terrainMaterial(moonBasalt, moonRockBands, moonRockBreakup), moonStyle)]
+
+// How far below the nominal ground a formation's foot goes: past the ground relief's amplitude.
+let moonFootSink = 3
+
+// A site's turn (up along its direction, then its yaw), and a point and a turn written in the site's own frame (+Y up
+// from the nominal ground, its origin on that ground) as the creation at the moon's centre holds them.
+function moonSiteTurn(site) = compose(roundTilt(site.direction), rotate([0, 1, 0], site.yaw))
+function moonSitePoint(site, p) = (site.direction * moonRadius) + rotatePoint(moonSiteTurn(site), p)
+function moonSiteRotation(site, q) = compose(moonSiteTurn(site), q)
+
+// Joints on basalt: grooves along the borders of irregular cells, `size` metres across, `depth` deep.
+function moonJoints(size, depth, seed) = {
+  frequency: (1 / size)
+  amplitude: depth
+  mode: "Border"
+  randomness: 0.46
+  seed: seed
+}
+
+// An arch: a ring of rock sunk past its centre in the ground, `size` times ten and a half metres across its ring,
+// leaning a little, worn as weathering wears one: its feet buttressed broad, its span carved thinner from inside so its
+// opening stands taller than it is wide, with a spur beside one foot and rubble at both. The ring is scaled alike on
+// every axis, so its section is round and every query reads its exact closed-form distance (an oval section would ask
+// an iterative ellipse solve at every sample a camera or a body takes); every other piece is a sphere or a cone.
+function moonArchPoint(site, size, p) = moonSitePoint(site, rotatePoint(rotate([0, 0, 1], 7), (p * size)))
+template moonArch(site, size = 1) {
+  shape Torus "arch" {
+    material: 0
+    position: moonArchPoint(site, size, [0, 1, 0])
+    rotation: moonSiteRotation(site, compose(rotate([0, 0, 1], 7), rotate([1, 0, 0], 90)))
+    scale [(10.5 * size), (10.5 * size), (10.5 * size)]
+  }
+  for (side, i) in [-1, 1] {
+    shape Cone $"buttress-{i}" {
+      material: 0
+      position: moonArchPoint(site, size, [(side * 10.8), 0, 0])
+      rotation: moonSiteRotation(site, rotate([0, 0, 1], (side * 6)))
+      scale [(5.2 * size), (3.5 * size), (5.2 * size)]
+    }
+  }
+  // The opening's crown, raised by a sphere that cuts only above the feet.
+  shape Sphere "opening" {
+    blend: SmoothSubtraction
+    smooth: 0.5
+    material: 0
+    position: moonArchPoint(site, size, [0, 4, 0])
+    scale [(6.5 * size), (6.5 * size), (6.5 * size)]
+  }
+  shape Cone "spur" {
+    material: 0
+    position: moonSitePoint(site, [(13 * size), ((6 * size) - moonFootSink) / 2, (2 * size)])
+    rotation: moonSiteRotation(site, rotate([0, 0, 1], -9))
+    scale [(2.4 * size), ((6 * size) + moonFootSink) / 2, (2.4 * size)]
+  }
+  for (rock, i) in [
+    { at [-9.5, 0.3, 3], half [1.6, 1.1, 1.3] }
+    { at [-11.5, 0.1, -2], half [1.1, 0.8, 1.0] }
+    { at [9, 0.2, -3.5], half [1.4, 1.0, 1.2] }
+    { at [11, 0, 4.5], half [0.9, 0.7, 0.8] }
+  ] {
+    shape Superellipsoid $"rubble-{i}" {
+      exponent: 2.6
+      material: 0
+      position: moonSitePoint(site, (rock.at * size))
+      rotation: moonSiteRotation(site, rotate([0, 1, 0], (i * 47)))
+      scale: (rock.half * size)
+    }
+  }
+}
+
+// Spires: a cluster of leaning cones, the tallest twenty metres over the ground, each jointed.
+let moonSpires = [
+  { at [0, 0], radius: 3.4, height: 21, lean: 4, toward: 0 }
+  { at [5.5, 2], radius: 2.4, height: 14, lean: 9, toward: 70 }
+  { at [-4.5, 3.5], radius: 2.2, height: 11, lean: 11, toward: 200 }
+  { at [2, -5], radius: 1.8, height: 8, lean: 13, toward: 320 }
+  { at [-3, -4], radius: 1.5, height: 6, lean: 16, toward: 250 }
+]
+template moonSpireCluster(site) {
+  for (spire, i) in moonSpires {
+    shape Cone $"spire-{i}" {
+      material: 0
+      position: moonSitePoint(site, [spire.at[0], ((spire.height - moonFootSink) / 2), spire.at[1]])
+      rotation: moonSiteRotation(site, compose(rotate([0, 1, 0], spire.toward), rotate([1, 0, 0], spire.lean)))
+      scale [spire.radius, ((spire.height + moonFootSink) / 2), spire.radius]
+    }
+  }
+}
+
+// Columns: basalt in hexagonal columns on a honeycomb two rings deep, taller toward the middle and stepped, as lava
+// that cooled slowly cracks; the low ones at the edge are steps a traveller climbs to the top.
+let moonColumnRadius = 1.1
+let moonColumns = flatMap(
+  range(-2, 3),
+  q => flatMap(
+    range(-2, 3),
+    r => let ring = maximum(absolute(q), maximum(absolute(r), absolute(q + r))) in
+    ((ring <= 2) ? [
+      {
+        q: q
+        r: r
+        ring: ring
+        height: (1.4 + ((2 - ring) * 1.9)) + (1.6 * roundUnit(83, ((q * 7) + r)))
+      }
+    ] : [])
+  )
+)
+template moonColumnCluster(site) {
+  for (column, i) in moonColumns {
+    shape Prism $"column-{i}" {
+      material: 0
+      profile {
+        kind: "Polygon"
+        sides: 6
+      }
+      rounding: 0.05
+      position: moonSitePoint(
+        site,
+        [
+          ((column.q + (column.r * 0.5)) * (moonColumnRadius * 1.82)),
+          ((column.height - moonFootSink) / 2),
+          ((column.r * 0.866) * (moonColumnRadius * 1.82))
+        ]
+      )
+      rotation: moonSiteRotation(
+        site,
+        compose(rotate([0, 1, 0], (30 + (9 * roundUnit(91, i)))), rotate([1, 0, 0], -90))
+      )
+      scale [moonColumnRadius, moonColumnRadius, ((column.height + moonFootSink) / 2)]
+    }
+  }
+}
+
+// A formation's creation carries a little relief of its own: weathered rock rather than clean solids, and contact that
+// reads the field as drawn (a relieved creation collides as one field), so a body walks through an arch and climbs a
+// column's hexagon rather than meeting their boxes. Columns, a metre across, wear far less than the arch and spires,
+// or their hexagons would melt.
+template moonFormation(site) {
+  name: $"moon-{site.name}"
+  schema: "puck.creation.v2"
+  palette: moonFormationPalette
+  noise {
+    frequency: ((site.kind == "columns") ? 0.6 : 0.22)
+    amplitude: ((site.kind == "columns") ? 0.08 : 0.55)
+    octaves: 4
+    gain: 0.5
+    lacunarity: 2
+    seed: 5101
+  }
+  if site.kind == "arch" {
+    moonArch(site, size: site.size)
+  }
+  if site.kind == "spires" {
+    moonSpireCluster(site)
+  }
+  if site.kind == "columns" {
+    moonColumnCluster(site)
+  }
+}
+
+// Boulders, each turned onto the ground where it lands: a jointed block, a smaller stone and a flat slab.
+template moonBoulder(name, half, exponent, seed) {
+  name: name
+  schema: "puck.creation.v2"
+  palette: moonBoulderPalette
+  shape Superellipsoid "rock" {
+    exponent: exponent
+    material: 0
+    position [0, (half[1] * 0.55), 0]
+    scale: half
+    cells: moonJoints(0.7, 0.05, seed)
+  }
+}
+
+// Where boulders lie, as a density over the ground the scatter lands on: a few on the plains, many on what stands over
+// them (rims and their ejecta) and on crater walls, none on the pad or the ground round it.
+function moonBoulderProgram() = {
+  density: ((0.08 + (0.45 * smoothstep(0.8, 3, surface.altitude))) + (0.3 * smoothstep(14, 28, surface.slope))) *
+    smoothstep((padRadius + 4), (padRadius + 10), length(surface.position - [0, moonRadius, 0]))
+  scale: 0.45 + ((1.2 * scatterRandom(1)) * scatterRandom(2))
+  yaw: scatterRandom(7) * 360
+}

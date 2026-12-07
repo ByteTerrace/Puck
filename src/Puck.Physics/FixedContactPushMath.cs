@@ -124,7 +124,7 @@ public static class FixedContactPushMath {
                 Normal: normal,
                 PositionDelta: (up * (penetration / alignment)),
                 VelocityDelta: ((into < FixedQ4816.Zero)
-                    ? (up * (-into / alignment))
+                    ? (velocity.ProjectOntoPlaneAlong(unitAxis: up, unitNormal: normal) - velocity)
                     : FixedVector3.Zero)
             );
         }

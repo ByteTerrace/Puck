@@ -393,7 +393,9 @@ template galleryLifts(frame) {
       }
     }
 
-    // Two leaves meet at the centre; the open variant retracts into the jambs.
+    // Two leaves meet at the centre; the open variant retracts into the jambs. A leaf is 2.5 cm shallower on each face
+    // than the shaft's jambs (0.12 deep about landingDoorZ), more than the shaft's bake strays from its faces, so a
+    // retracted leaf's faces stay inside theirs.
     for open in [0, 1] {
       prototype $"lift-door-{open}" {
         document {
@@ -405,7 +407,7 @@ template galleryLifts(frame) {
               material: shellFloor
               position [(0 - (side * ((open == 1) ? 1.16 : 0.45))), 1.33, 0]
               rotation: rotate([0, 1, 0], 180)
-              scale [((open == 1) ? 0.24 : 0.44), 1.28, 0.06]
+              scale [((open == 1) ? 0.24 : 0.44), 1.28, 0.035]
             }
           }
         }
@@ -623,17 +625,20 @@ template galleryLifts(frame) {
   // the unscaled lamp gives.
   render {
     lighting {
-      lights: map(galleryLifts, car => spot(
-        name: $"hall-lift-{car.id}",
-        anchor: placement(placementId: $"lift-car-{car.id}"),
-        position: frameLength(frame, [0, ((carLampFace - liftRoot) - 0.01), 0]),
-        direction: [0, -1, 0],
-        angle: 90deg,
-        innerAngle: 75deg,
-        color: lookCarLamp.color,
-        power: ((frame.scale * frame.scale) *
-          glowSpotPower(lookCarLamp.luminance, ((4 * carLampHalf[0]) * carLampHalf[1])))
-      ))
+      lights: map(
+        galleryLifts,
+        car => spot(
+          name: $"hall-lift-{car.id}",
+          anchor: placement(placementId: $"lift-car-{car.id}"),
+          position: frameLength(frame, [0, ((carLampFace - liftRoot) - 0.01), 0]),
+          direction: [0, -1, 0],
+          angle: 90deg,
+          innerAngle: 75deg,
+          color: lookCarLamp.color,
+          power: ((frame.scale * frame.scale) *
+            glowSpotPower(lookCarLamp.luminance, ((4 * carLampHalf[0]) * carLampHalf[1])))
+        )
+      )
     }
   }
 

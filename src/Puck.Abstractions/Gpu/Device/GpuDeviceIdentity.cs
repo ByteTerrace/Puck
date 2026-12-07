@@ -29,6 +29,10 @@ namespace Puck.Abstractions.Gpu;
 /// <param name="PipelineCacheUuid">The driver's pipeline-cache UUID (Vulkan's <c>pipelineCacheUUID</c>) as 32 lowercase
 /// hexadecimal digits: a pipeline cache written under another UUID is not valid on this driver. Empty when the backend
 /// reports none.</param>
+/// <param name="Runtime">The graphics runtime the device was created from, when the backend has one that is
+/// separate from the driver and can differ between runs of one machine (Direct3D 12's: <c>os 10.0.26100.7019</c>, or
+/// <c>agility 1.621</c>): a pipeline library one runtime serialized is not valid under another. Empty when the backend
+/// reports none.</param>
 public sealed record GpuDeviceIdentity(
     [property: JsonPropertyName(name: GpuDeviceIdentity.BackendField)] string Backend,
     [property: JsonPropertyName(name: GpuDeviceIdentity.AdapterField)] string AdapterName,
@@ -40,7 +44,8 @@ public sealed record GpuDeviceIdentity(
     [property: JsonPropertyName(name: GpuDeviceIdentity.DriverNameField)] string DriverName = "",
     [property: JsonPropertyName(name: GpuDeviceIdentity.DriverIdField)] uint DriverId = 0U,
     [property: JsonPropertyName(name: GpuDeviceIdentity.ConformanceField)] string ConformanceVersion = "",
-    [property: JsonPropertyName(name: GpuDeviceIdentity.PipelineCacheUuidField)] string PipelineCacheUuid = ""
+    [property: JsonPropertyName(name: GpuDeviceIdentity.PipelineCacheUuidField)] string PipelineCacheUuid = "",
+    [property: JsonPropertyName(name: GpuDeviceIdentity.RuntimeField)] string Runtime = ""
 ) {
     // Each field's one spelling, shared by the text form, the JSON form, and a serializer reading either.
     private const string AdapterField = "adapter";
@@ -53,17 +58,20 @@ public sealed record GpuDeviceIdentity(
     private const string DriverNameField = "driver.name";
     private const string DriverRawField = "driver.raw";
     private const string PipelineCacheUuidField = "pipeline-cache.uuid";
+    private const string RuntimeField = "runtime";
     private const string VendorField = "vendor";
 
     /// <summary>Gets the device and driver as one path segment, the same on every backend:
     /// <c>&lt;vendor&gt;-&lt;device&gt;-&lt;driver&gt;</c>, the PCI vendor and device identifiers in at least four lowercase
     /// hexadecimal digits and <see cref="DriverVersionRaw"/> in exactly sixteen, the width of the widest version a
     /// backend reports (Direct3D's 64-bit user-mode driver version; Vulkan's 32-bit <c>driverVersion</c> is
-    /// zero-padded). A driver version the backend could not read is zero and still names a file.</summary>
+    /// zero-padded). A driver version the backend could not read is zero and still names a file. A device with a
+    /// <see cref="Runtime"/> adds it, lowercased with every other character a hyphen
+    /// (<c>&lt;vendor&gt;-&lt;device&gt;-&lt;driver&gt;-agility-1-621</c>), so each runtime keeps its own files.</summary>
     [JsonIgnore]
     public string CacheKey => string.Create(
         provider: CultureInfo.InvariantCulture,
-        handler: $"{VendorId:x4}-{DeviceId:x4}-{DriverVersionRaw:x16}"
+        handler: $"{VendorId:x4}-{DeviceId:x4}-{DriverVersionRaw:x16}{(string.IsNullOrEmpty(value: Runtime) ? string.Empty : $"-{Puck.Confinement.PortablePath.NameOf(text: Runtime)}")}"
     );
 
     /// <summary>Formats a Vulkan packed version (<c>VK_MAKE_API_VERSION</c>) as <c>major.minor.patch</c>, dropping the
@@ -85,7 +93,7 @@ public sealed record GpuDeviceIdentity(
         );
     /// <summary>Appends the identity as <c>key=value</c> fields on one line, a value holding a space or a quote
     /// quoted, and an empty or zero backend-specific field left out:
-    /// <c>backend=vulkan adapter="…" vendor=0x10de device=0x2786 driver=… driver.raw=0x… api=1.4.303 driver.name="…" driver.id=4 conformance=1.4.1.0 pipeline-cache.uuid=…</c>.</summary>
+    /// <c>backend=vulkan adapter="…" vendor=0x10de device=0x2786 driver=… driver.raw=0x… api=1.4.303 driver.name="…" driver.id=4 conformance=1.4.1.0 pipeline-cache.uuid=… runtime=…</c>.</summary>
     /// <param name="builder">The text to append to.</param>
     /// <returns><paramref name="builder"/>.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="builder"/> is <see langword="null"/>.</exception>
@@ -143,6 +151,11 @@ public sealed record GpuDeviceIdentity(
             name: PipelineCacheUuidField,
             value: PipelineCacheUuid
         );
+        AppendField(
+            builder: builder,
+            name: RuntimeField,
+            value: Runtime
+        );
 
         return builder;
     }
@@ -197,6 +210,10 @@ public sealed record GpuDeviceIdentity(
         writer.WriteString(
             propertyName: PipelineCacheUuidField,
             value: PipelineCacheUuid
+        );
+        writer.WriteString(
+            propertyName: RuntimeField,
+            value: Runtime
         );
         writer.WriteEndObject();
     }

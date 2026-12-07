@@ -45,12 +45,13 @@ public sealed class MeshCommandTests {
 
         return stage;
     }
-    // The world's rest scene and its planned groups, as the verb plans them.
-    private static (RestScene Scene, List<SdfMeshBakeGroup> Groups) Plan(string world) {
+    // The world's rest scene and its planned groups, as the verb plans them: composed from the named prototypes alone when
+    // the verb is given --prototype, so slots and bodies are numbered in the same scene.
+    private static (RestScene Scene, List<SdfMeshBakeGroup> Groups) Plan(string world, IReadOnlyCollection<string>? prototypes = null) {
         Assert.True(condition: WorldDefinitionLoader.TryLoadFileForAdmission(admission: out var admission, contentHash: out _, documents: WorldCompileSession.Shared, path: world, proveNeighbours: false, reason: out var reason), userMessage: reason);
 
         var definition = admission!.Definition;
-        var scene = RestScene.Compose(definition: definition, sourcePath: world);
+        var scene = RestScene.Compose(definition: definition, prototypes: prototypes, sourcePath: world);
 
         return (scene, scene.Plan(farDistance: WorldRenderFarDistance.Resolve(defaults: definition.Render)));
     }
@@ -117,9 +118,9 @@ public sealed class MeshCommandTests {
         using var directory = new TemporaryDirectory(prefix: "puck-mesh-audit-");
         var world = TempWorldCopy(directory: directory);
 
-        var (scene, groups) = Plan(world: world);
+        var (scene, groups) = Plan(prototypes: ["moth"], world: world);
         var hinge = Group(groups: groups, prototype: "moth", scene: scene, shape: "kneeGuard-left");
-        var field = new SdfFieldEvaluator(program: SdfMeshAudit.Field(group: hinge, program: scene.Program), reading: SdfFieldReading.Render);
+        var field = new SdfFieldEvaluator(projection: SdfMeshAudit.Field(group: hinge, program: scene.Program), reading: SdfFieldReading.Render);
         var mesh = SdfMeshContour.Bake(field: field, high: hinge.High, low: hinge.Low, samples: 33);
         var positions = mesh.Positions.ToArray();
         var store = new SdfMeshStore(directory: directory.PathOf(name: Path.Combine(path1: "cache", path2: "meshes")));
@@ -153,7 +154,7 @@ public sealed class MeshCommandTests {
         var plain = Group(groups: groups, scene: scene, shape: "(plain)");
         var hinge = Group(groups: groups, prototype: "moth", scene: scene, shape: "pod-right");
         var dummy = new SdfMesh(indices: new uint[] { 0, 1, 2 }, positions: new[] { Vector3.Zero, Vector3.UnitX, Vector3.UnitY });
-        var box = new SdfFieldEvaluator(program: SdfMeshAudit.Field(group: plain, program: scene.Program), reading: SdfFieldReading.Render);
+        var box = new SdfFieldEvaluator(projection: SdfMeshAudit.Field(group: plain, program: scene.Program), reading: SdfFieldReading.Render);
 
         Assert.True(condition: store.Write(geometry: hexagonal.Sealed, identity: Identity, materials: hexagonal.MaterialOrder, mesh: dummy));
         Assert.True(condition: store.Write(geometry: plain.Sealed, identity: Identity, materials: plain.MaterialOrder, mesh: SdfMeshContour.Bake(field: box, high: plain.High, low: plain.Low, samples: 25)));
@@ -249,7 +250,7 @@ public sealed class MeshCommandTests {
         foreach (var (placement, samples) in new[] { ("plain", 17), ("hexagonal", 9) }) {
             var group = Placement(name: placement);
             var plain = Placement(name: "plain");
-            var mesh = SdfMeshContour.Bake(field: new SdfFieldEvaluator(program: SdfMeshAudit.Field(group: plain, program: scene.Program), reading: SdfFieldReading.Render), high: plain.High, low: plain.Low, samples: samples);
+            var mesh = SdfMeshContour.Bake(field: new SdfFieldEvaluator(projection: SdfMeshAudit.Field(group: plain, program: scene.Program), reading: SdfFieldReading.Render), high: plain.High, low: plain.Low, samples: samples);
 
             Assert.True(condition: store.Write(geometry: group.Sealed, identity: Identity, materials: group.MaterialOrder, mesh: mesh));
             Assert.True(store.TryPeek(geometry: group.Sealed, identity: Identity, materials: out _, mesh: out var stored, refusal: out _));

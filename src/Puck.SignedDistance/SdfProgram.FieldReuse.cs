@@ -19,10 +19,20 @@ namespace Puck.SignedDistance;
 // the constructor would derive differently. A new constructor input is a new field of the graph and of its root.
 public sealed partial class SdfProgram {
     /// <summary>Gets the key of the field this program was derived from (<see cref="SdfFieldGraph.Root"/>): equal keys name
-    /// one canonical field, however it was spelled. Zero for an <see cref="Excerpt"/>, which is never reused.</summary>
+    /// one canonical field, however it was spelled.</summary>
     public UInt128 FieldKey { get; private set; }
-    /// <summary>Gets what admitting this program's field did (<see cref="SdfFieldGraph.Counts"/>); empty for an
-    /// <see cref="Excerpt"/>.</summary>
+    /// <summary>Gets the keys of the program's parts (<see cref="SdfFieldGraph.PartKeys"/>): each instruction's, by index,
+    /// then each instance's content, by instance. Empty for a program built otherwise than from a field graph.</summary>
+    public IReadOnlyList<UInt128> PartKeys { get; private set; } = [];
+
+    /// <summary>Returns an instance's packed bound radius: the radius about its centre that holds its solid, its soft-blend
+    /// halo and any scoped field's outward reach, float-safety padded; <see cref="UnmaskableBoundRadius"/> for an
+    /// instance whose influence no finite bound holds, and a negative radius for a parked instance.</summary>
+    /// <param name="index">The instance's index in <see cref="Instances"/>.</param>
+    /// <returns>The radius, in world units.</returns>
+    internal float InstanceBoundRadius(int index) => m_instanceRadii[index];
+
+    /// <summary>Gets what admitting this program's field did (<see cref="SdfFieldGraph.Counts"/>).</summary>
     public SdfFieldGraphCounts Admission { get; private set; }
 
     /// <summary>Returns whether another program shares this program's field derivation: one derived it and the other took
@@ -49,30 +59,22 @@ public sealed partial class SdfProgram {
         }
         return true;
     }
-
     // Returns a program sharing this one's field derivation and field words with another appearance of the same outline,
-    // packed into a section of its own as Of packs a fresh program's. The copy holds its first claim and a claim of its own
-    // on the field's storage; the caller holds a claim on this program throughout.
+    // whose appearance section packs lazily on first GPU read. The copy holds its first claim and a claim of its own on
+    // the field's storage; the caller holds a claim on this program throughout.
     private SdfProgram WithAppearance(SdfAppearance appearance) {
-        var program = (SdfProgram)MemberwiseClone();
+        var program = ((SdfProgram)MemberwiseClone());
 
         program.m_claims = new ClaimCount(claims: 1);
-        program.m_appearanceWords = null;
-        program.m_ownedAppearance = null;
+        program.m_packedAppearance = null;
+        program.m_appearanceLock = null;
         m_storage.Acquire();
-        try {
-            appearance.Pack(materialVector: ((int)PackedWords[ProgramMaterialOffsetLane]), section: program.NewAppearanceSection());
-        } catch {
-            program.Release();
-            throw;
-        }
         program.m_appearance = appearance;
         program.MeasureAppearance();
 
         return program;
     }
-
     // Whether an appearance is this program's own in every material and screen surface, so the program packs it already.
     private bool HasAppearance(SdfAppearance appearance) =>
-        (m_appearance is { } own) && own.Materials.SequenceEqual(second: appearance.Materials) && own.ScreenSurfaces.SequenceEqual(second: appearance.ScreenSurfaces) && own.EmitterFaces.SequenceEqual(second: appearance.EmitterFaces);
+        ((m_appearance is { } own) && own.Materials.SequenceEqual(second: appearance.Materials) && own.ScreenSurfaces.SequenceEqual(second: appearance.ScreenSurfaces) && own.EmitterFaces.SequenceEqual(second: appearance.EmitterFaces));
 }

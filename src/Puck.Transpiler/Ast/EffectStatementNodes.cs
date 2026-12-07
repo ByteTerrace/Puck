@@ -255,8 +255,8 @@ public sealed partial record TransformStatementNode(
 /// <param name="Line">The 1-based line number in source text.</param>
 /// <param name="Column">The 1-based column number in source text.</param>
 public sealed partial record TransactionStatementNode(
-    IReadOnlyList<StatementNode> MainEffects,
-    IReadOnlyList<StatementNode>? OnFailureEffects,
+    [property: SyntaxBody] IReadOnlyList<StatementNode> MainEffects,
+    [property: SyntaxBody(alternate: true)] IReadOnlyList<StatementNode>? OnFailureEffects,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -272,10 +272,10 @@ public sealed partial record TransactionStatementNode(
     public SourceSpan? OnFailureSpan { get; init; }
 }
 /// <summary><c>if Gate { ... } [else { ... }]</c>, and the <c>else if</c> chain an <c>Else</c> holding a single
-/// nested <see cref="IfStatementNode"/> spells. General control flow: the language parses it for every document
-/// vocabulary, and each one decides whether its rule shape can carry a branch at all —
-/// <c>puck.world.definition.v1</c> rules are straight-line and refuse it by name, a <c>puck.cartridge.v1</c> rule lowers
-/// it to its own <c>if</c> action.</summary>
+/// nested <see cref="IfStatementNode"/> spells. Inside a rule body, branches accept every rule-body statement: when
+/// the condition folds at compile time, the chosen branch splices in place; when the condition reads state, a
+/// <c>puck.world.definition.v1</c> rule lowers it to <c>ActionEffect.If</c> over effects only (refusing rule-body-only
+/// declarations with PUCK147) and a <c>puck.cartridge.v1</c> rule lowers it to its own <c>if</c> action.</summary>
 /// <param name="Condition">The branch gate, parsed by the same reader a rule's own <c>when</c> uses.</param>
 /// <param name="Then">The statements run when the gate holds.</param>
 /// <param name="Else">The statements run when it does not, or <see langword="null"/> for a bare <c>if</c>.</param>
@@ -285,8 +285,8 @@ public sealed partial record TransactionStatementNode(
 /// <param name="Column">The 1-based column number in source text.</param>
 public sealed partial record IfStatementNode(
     PredicateNode Condition,
-    IReadOnlyList<StatementNode> Then,
-    IReadOnlyList<StatementNode>? Else,
+    [property: SyntaxBody(nameof(IfStatementNode.Condition))] IReadOnlyList<StatementNode> Then,
+    [property: SyntaxBody(alternate: true)] IReadOnlyList<StatementNode>? Else,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -296,7 +296,12 @@ public sealed partial record IfStatementNode(
     Length,
     Line,
     Column
-);
+) {
+    /// <summary>Gets whether <see cref="Condition"/> is already the residual of a compile-time fold
+    /// (<see cref="Lowering.DocumentLowering.ExpandBody"/>'s <c>foldIf</c>), so the runtime lowering reads it as it
+    /// stands rather than folding it again. The parser never sets it.</summary>
+    public bool ConditionFolded { get; init; }
+}
 /// <summary><c>repeat Count as name { ... }</c> — a bounded loop whose body runs <c>Count</c> times with
 /// <c>name</c> bound to 0, 1, … Count-1. The count is a COUNT, never a range: there is no start operand to get
 /// wrong and no inclusive/exclusive question to answer. A vocabulary that unrolls at compile time needs the count
@@ -311,7 +316,7 @@ public sealed partial record IfStatementNode(
 public sealed partial record RepeatStatementNode(
     ExpressionNode Count,
     string Index,
-    IReadOnlyList<StatementNode> Body,
+    [property: SyntaxBody(nameof(RepeatStatementNode.Count))] IReadOnlyList<StatementNode> Body,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -344,7 +349,7 @@ public sealed partial record BreakStatementNode(
 public sealed partial record ClaimStatementNode(
     string Pool,
     string Alias,
-    IReadOnlyList<StatementNode> Body,
+    [property: SyntaxBody] IReadOnlyList<StatementNode> Body,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -356,7 +361,7 @@ public sealed partial record ClaimPairStatementNode(
     string Left,
     string Right,
     string Alias,
-    IReadOnlyList<StatementNode> Body,
+    [property: SyntaxBody] IReadOnlyList<StatementNode> Body,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -374,7 +379,7 @@ public sealed partial record ReleaseStatementNode(
 public sealed partial record PoolForEachStatementNode(
     string Pool,
     string Alias,
-    IReadOnlyList<StatementNode> Body,
+    [property: SyntaxBody] IReadOnlyList<StatementNode> Body,
     int Offset = 0,
     int Length = 0,
     int Line = 1,

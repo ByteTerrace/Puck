@@ -88,33 +88,44 @@ public sealed class SeatViewStateLawTests {
         Assert.Equal(expected: 0f, actual: state.PresentedLook(interpolationAlpha: 0f).Yaw);
         Assert.Equal(expected: 0f, actual: state.PresentedLook(interpolationAlpha: 0f).Pitch);
     }
-    /// <summary>A world-referenced live yaw turns with a body that was posed to a new heading (a pose epoch under the
-    /// same authority claim) and keeps the camera's place around it; an ordinary turn, a new claim and a body-referenced
-    /// yaw leave it alone, and a recenter seats the camera behind the body's heading rather than at world zero.</summary>
+    /// <summary>A world-referenced live yaw keeps the camera's place around a body that jumped, by a pose under the
+    /// same authority claim or by a new claim (an arrival in another world, of any kind), turning by the turn the body
+    /// was seen to take; an ordinary turn and a body-referenced yaw leave it alone, an authored recenter cuts it behind
+    /// the body, and a recenter seats the camera behind the body's heading rather than at world zero.</summary>
     [Fact]
-    public void AWorldReferencedLookTurnsWithAPosedBodyAndRecentersBehindIt() {
+    public void AWorldReferencedLookKeepsItsPlaceThroughEveryJumpAndRecentersBehindIt() {
         var views = Fixtures.BuildDocument().Views;
         var world = views with { SeatControlRaw = views.SeatControl with { YawReference = WorldSeatYawReference.World, }, };
         var body = views with { SeatControlRaw = views.SeatControl with { YawReference = WorldSeatYawReference.Body, }, };
         var state = new WorldSeatViewState();
 
-        state.ObserveBody(routeEpoch: 1UL, poseEpoch: 1, heading: 0f, yawReference: WorldSeatYawReference.World);
+        bool Observe(WorldSeatViewState view, ulong route, int pose, float heading, WorldViewDefaults on) =>
+            view.ObserveBody(control: on.SeatControl, heading: heading, keptTurn: out _, poseEpoch: pose, routeEpoch: route);
+
+        Assert.False(condition: Observe(view: state, route: 1UL, pose: 1, heading: 0f, on: world));
         // The body turns by degrees without a new epoch: the look does not follow.
-        state.ObserveBody(routeEpoch: 1UL, poseEpoch: 1, heading: 0.5f, yawReference: WorldSeatYawReference.World);
+        Assert.False(condition: Observe(view: state, route: 1UL, pose: 1, heading: 0.5f, on: world));
         Assert.Equal(expected: 0f, actual: state.Yaw);
         // Posed half a turn round: the look turns with it.
-        state.ObserveBody(routeEpoch: 1UL, poseEpoch: 2, heading: (0.5f + MathF.PI), yawReference: WorldSeatYawReference.World);
+        Assert.True(condition: Observe(view: state, route: 1UL, pose: 2, heading: (0.5f + MathF.PI), on: world));
         Assert.Equal(expected: MathF.PI, actual: Math.Abs(state.Yaw), tolerance: 1e-5f);
-        // A new authority claim records the body without turning the look.
-        var turned = state.Yaw;
+        // A new authority claim (a spawn arrival with no frame turn of its own) turns it by the body's turn too.
+        Assert.True(condition: state.ObserveBody(control: world.SeatControl, heading: 1f, keptTurn: out var kept, poseEpoch: 9, routeEpoch: 2UL));
+        Assert.Equal(expected: (0.5f - MathF.PI), actual: kept!.Value, tolerance: 1e-5f);
+        // The camera stood half a radian off behind the posed body, and stands so behind the arrived one.
+        Assert.Equal(expected: 0.5f, actual: state.Yaw, tolerance: 1e-5f);
+        // An authored recenter cuts behind the body on a jump.
+        var recentering = world with { SeatControlRaw = world.SeatControl with { Jump = WorldSeatJump.Recenter, }, };
 
-        state.ObserveBody(routeEpoch: 2UL, poseEpoch: 9, heading: 1f, yawReference: WorldSeatYawReference.World);
-        Assert.Equal(expected: turned, actual: state.Yaw);
+        Assert.True(condition: state.ObserveBody(control: recentering.SeatControl, heading: -2f, keptTurn: out kept, poseEpoch: 1, routeEpoch: 3UL));
+        Assert.Null(@object: kept);
+        Assert.Equal(expected: -2f, actual: state.Yaw, tolerance: 1e-6f);
         // A body-referenced yaw already rides the heading.
         var rides = new WorldSeatViewState();
 
-        rides.ObserveBody(routeEpoch: 1UL, poseEpoch: 1, heading: 0f, yawReference: WorldSeatYawReference.Body);
-        rides.ObserveBody(routeEpoch: 1UL, poseEpoch: 2, heading: 2f, yawReference: WorldSeatYawReference.Body);
+        Observe(view: rides, route: 1UL, pose: 1, heading: 0f, on: body);
+        Observe(view: rides, route: 1UL, pose: 2, heading: 2f, on: body);
+        Observe(view: rides, route: 2UL, pose: 1, heading: -1f, on: body);
         Assert.Equal(expected: 0f, actual: rides.Yaw);
         state.Recenter(heading: 1.25f, views: world);
         Assert.Equal(expected: 1.25f, actual: state.Yaw, tolerance: 1e-6f);

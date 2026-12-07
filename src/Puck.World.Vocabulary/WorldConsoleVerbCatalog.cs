@@ -31,6 +31,21 @@ public static class WorldConsoleVerbCatalog {
     public static CommandMetadata? Lookup(string name) => (Verbs.Value.TryGetValue(key: name, value: out var metadata)
         ? metadata
         : null);
+
+    /// <summary>Checks the catalogued grammar of a console line before a World starts. Authored commands and
+    /// argument slots whose meaning depends on the running World are resolved there.</summary>
+    /// <param name="line">One console command.</param>
+    /// <exception cref="ArgumentException">The line fails a declared form.</exception>
+    public static void ValidateLine(string line) {
+        var words = System.CommandLine.Parsing.CommandLineParser.SplitCommandLine(commandLine: line).ToArray();
+        if (words.Length == 0) { throw new ArgumentException(message: "A console command is required."); }
+        if (Lookup(name: words[0])?.Forms is not { Count: > 0 } forms) { return; }
+        var arguments = words[1..];
+        if (!forms.Any(form => CommandUsage.ParseForm(form: form).Matches(words: arguments))) {
+            throw new ArgumentException(message: $"Console setting '{line}' does not match the grammar. Expected {words[0]} {string.Join(separator: " | ", values: forms)}.");
+        }
+    }
+
     /// <summary>Renders a catalog document: one row per verb, ordinal-ordered by name, carrying the facts an authored
     /// command's check reads.</summary>
     /// <param name="verbs">The registered verbs' facts.</param>
@@ -40,10 +55,13 @@ public static class WorldConsoleVerbCatalog {
 
         var rows = verbs
             .OrderBy(keySelector: static verb => verb.Name, comparer: StringComparer.Ordinal)
-            .Select(selector: static verb => $"    {{ \"name\": \"{JsonEncodedText.Encode(value: verb.Name)}\", \"bindable\": {((verb.Bindability == CommandBindability.Bindable) ? "true" : "false")}, \"audience\": \"{verb.Audience.ToString().ToLowerInvariant()}\", \"valueKind\": \"{verb.ValueKind.ToString().ToLowerInvariant()}\", \"wireArgs\": {(verb.AcceptsWireArgs ? "true" : "false")} }}");
+            .Select(selector: static verb => $"    {{ \"name\": \"{JsonEncodedText.Encode(value: verb.Name)}\", \"bindable\": {((verb.Bindability == CommandBindability.Bindable) ? "true" : "false")}, \"audience\": \"{verb.Audience.ToString().ToLowerInvariant()}\", \"valueKind\": \"{verb.ValueKind.ToString().ToLowerInvariant()}\", \"wireArgs\": {(verb.AcceptsWireArgs ? "true" : "false")}{RenderForms(forms: verb.Forms)} }}");
 
         return $"{{\n  \"schema\": \"{SchemaId}\",\n  \"verbs\": [\n{string.Join(separator: ",\n", values: rows)}\n  ]\n}}\n";
     }
+    private static string RenderForms(IReadOnlyList<string>? forms) => (forms is { Count: > 0 }
+        ? $", \"forms\": [{string.Join(separator: ", ", values: forms.Select(selector: static form => $"\"{JsonEncodedText.Encode(value: form)}\""))}]"
+        : string.Empty);
     /// <summary>Reads one verb row: a catalog row, or a command row of the <c>world.affordances</c> manifest, which
     /// spell a verb's facts alike.</summary>
     /// <param name="verb">The row, carrying <c>name</c>, <c>bindable</c>, <c>audience</c>, <c>valueKind</c> and
@@ -57,7 +75,10 @@ public static class WorldConsoleVerbCatalog {
         Bindability: (verb.GetProperty(propertyName: "bindable").GetBoolean() ? CommandBindability.Bindable : CommandBindability.Unbindable),
         Name: verb.GetProperty(propertyName: "name").GetString()!,
         Routing: CommandRouting.Immediate,
-        ValueKind: Enum.Parse<CommandValueKind>(ignoreCase: true, value: verb.GetProperty(propertyName: "valueKind").GetString()!)
+        ValueKind: Enum.Parse<CommandValueKind>(ignoreCase: true, value: verb.GetProperty(propertyName: "valueKind").GetString()!),
+        Forms: (verb.TryGetProperty(propertyName: "forms", value: out var forms)
+            ? forms.EnumerateArray().Select(selector: static form => form.GetString()!).ToArray()
+            : null)
     );
     /// <summary>Reads a catalog document.</summary>
     /// <param name="json">The parsed <c>puck.console.verbs.v1</c> document.</param>

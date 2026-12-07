@@ -26,7 +26,7 @@ import "ink"
 // surface under the band.
 function celPaint(base, style) = base with {
   styled: styledMark
-  shade [base.shade, cel(
+  shade [base.shade ?? null, cel(
       style.threshold,
       style.softness,
       style.shadowTint,

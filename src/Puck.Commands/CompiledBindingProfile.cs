@@ -26,6 +26,7 @@ public sealed class CompiledBindingProfile {
     // comparers are the compiler's own and are load-bearing document semantics, so each is carried across
     // explicitly rather than left to the default (ToFrozenDictionary's no-comparer overload would silently
     // substitute one).
+    private readonly FrozenSet<BoundActionKey>[] m_boundActionsByGroup;
     private readonly int[][] m_commandRowsByGroup;
     private readonly FrozenDictionary<string, int> m_groupIndexByName;
     private readonly ImmutableArray<string> m_groups;
@@ -36,6 +37,20 @@ public sealed class CompiledBindingProfile {
     private readonly int[] m_restingRowByGroup;
     private readonly CompiledChordRow[] m_rows;
     private readonly FrozenDictionary<int, BindingWheelView> m_wheelViewByRow;
+
+    // One (source, command) binding identity in a group's effective rows — the exact pair InputRouter carries for
+    // holds (physical source), toggles ($toggle:<command>), and command chords ($binding:<command>). Both parts match
+    // OrdinalIgnoreCase, matching page tables and CommandRegistry.
+    private readonly record struct BoundActionKey(string Source, string Command) {
+        public bool Equals(BoundActionKey other) => (
+            StringComparer.OrdinalIgnoreCase.Equals(x: Source, y: other.Source) &&
+            StringComparer.OrdinalIgnoreCase.Equals(x: Command, y: other.Command)
+        );
+        public override int GetHashCode() => HashCode.Combine(
+            value1: StringComparer.OrdinalIgnoreCase.GetHashCode(obj: Source),
+            value2: StringComparer.OrdinalIgnoreCase.GetHashCode(obj: Command)
+        );
+    }
 
     // One compiled chord row: exactly one of (Table, View) — the page meaning — or Command is present. A PAGE
     // meaning row may additionally carry row-scoped Activators — entries whose trigger is an ordered sequence
@@ -90,6 +105,16 @@ public sealed class CompiledBindingProfile {
     /// <param name="groupIndex">The group index.</param>
     internal ReadOnlySpan<int> CommandRowsOf(int groupIndex) {
         return m_commandRowsByGroup[groupIndex];
+    }
+    /// <summary>Returns whether <paramref name="groupIndex"/>'s effective rows bind <paramref name="source"/> to
+    /// <paramref name="command"/> (physical page bindings, destination-owned toggles, or group command chords).
+    /// Held row activators are excluded because their trackers are page-row-scoped and reset when the active page
+    /// changes.</summary>
+    internal bool GroupBinds(int groupIndex, string source, string command) {
+        return m_boundActionsByGroup[groupIndex].Contains(item: new BoundActionKey(
+            Command: command,
+            Source: source
+        ));
     }
     /// <summary>Determines whether a held-modifier order COMPLETES a row: <see cref="Matches"/> holds and the down
     /// set is exactly the row's members — the command-row firing condition.</summary>
@@ -277,6 +302,12 @@ public sealed class CompiledBindingProfile {
         int activatorCount,
         Dictionary<int, BindingWheelView> wheelViewByRow
     ) {
+        m_boundActionsByGroup = BuildBoundActionsByGroup(
+            commandRowsByGroup: commandRowsByGroup,
+            groupCount: groups.Length,
+            pageRowsByGroup: pageRowsByGroup,
+            rows: rows
+        );
         m_commandRowsByGroup = commandRowsByGroup;
         m_pageRowsByGroup = pageRowsByGroup;
         m_groupIndexByName = groupIndexByName.ToFrozenDictionary(comparer: groupIndexByName.Comparer);
@@ -343,6 +374,60 @@ public sealed class CompiledBindingProfile {
         }
 
         m_pageRowByPageId = pageRowByPageId.ToFrozenDictionary(comparer: pageRowByPageId.Comparer);
+    }
+
+    private static FrozenSet<BoundActionKey>[] BuildBoundActionsByGroup(int groupCount, int[][] pageRowsByGroup, int[][] commandRowsByGroup, CompiledChordRow[] rows) {
+        var result = new FrozenSet<BoundActionKey>[groupCount];
+
+        for (var groupIndex = 0; (groupIndex < groupCount); groupIndex++) {
+            var actions = new HashSet<BoundActionKey>();
+
+            foreach (var rowIndex in pageRowsByGroup[groupIndex]) {
+                var row = rows[rowIndex];
+
+                if (row.Table is { } table) {
+                    foreach (var (source, bindings) in table) {
+                        for (var index = 0; (index < bindings.Count); index++) {
+                            var binding = bindings[index];
+                            var ownerSource = ((binding.Mode == BindingEntryMode.Toggle)
+                                ? BindingSourceIdentity.ForCommand(command: binding.Command, mode: BindingEntryMode.Toggle)
+                                : source);
+
+                            _ = actions.Add(item: new BoundActionKey(
+                                Command: binding.Command,
+                                Source: ownerSource
+                            ));
+                        }
+                    }
+                }
+
+                if (row.Activators is { } activators) {
+                    for (var index = 0; (index < activators.Count); index++) {
+                        var edge = activators[index].Edge;
+
+                        if (edge.Mode == BindingEntryMode.Toggle) {
+                            _ = actions.Add(item: new BoundActionKey(
+                                Command: edge.Command,
+                                Source: edge.Source
+                            ));
+                        }
+                    }
+                }
+            }
+
+            foreach (var rowIndex in commandRowsByGroup[groupIndex]) {
+                var edge = rows[rowIndex].Command!;
+
+                _ = actions.Add(item: new BoundActionKey(
+                    Command: edge.Command,
+                    Source: edge.Source
+                ));
+            }
+
+            result[groupIndex] = actions.ToFrozenSet();
+        }
+
+        return result;
     }
 
     /// <summary>Gets the total number of row activators declared across every page in this profile — the size a

@@ -954,14 +954,14 @@ public static partial class RuleCompiler {
     // width: each source visits its own positions (a token family visits the domain once per member), and each
     // operator visits the board once.
     private static RuleWork CellSetReads(RuleCompileContext context, CellSetRow set, int cells, List<int> reads, string ruleName) {
-        RuleException Unknown(string what) => new(
-            detail: $"declared set '{set.Name.Value}' reads {what}, which the section does not declare",
+        RuleException Unknown(string what, string? rowName = null) => new(
+            detail: $"declared set '{set.Name.Value}' reads {what}, which the section does not declare{((rowName is null) ? string.Empty : RowSuggestion(context: context, name: rowName))}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         );
         int SourceRow(CellName row, string what) {
             if (context.FindRow(name: row.Value) is null) {
-                throw Unknown(what: $"{what} '{row.Value}'");
+                throw Unknown(rowName: row.Value, what: $"{what} '{row.Value}'");
             }
 
             var ordinal = ResolveRowOrdinal(

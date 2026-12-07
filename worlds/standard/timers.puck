@@ -25,18 +25,9 @@ template lapsingFlag(name, keys = [], gatesDrive = false, visibility = null) {
   state {
     world {
       for row in [$"{name}On", $"{name}Until"] {
-        row {
-          name: row
-          kind: "Int"
-          domain {
-            $type: "keys"
-          }
-          cells: map(keys, k => { key: $"{k}", value: 0 })
-          if gatesDrive and row == $"{name}On" {
-            gatesDrive: true
-          }
-          if visibility != null {
-            visibility: visibility
+        table $"{row}": Int gatesDrive(gatesDrive and row == $"{name}On") visibility(visibility) {
+          for k in keys {
+            $"{k}" = 0
           }
         }
       }
@@ -66,8 +57,8 @@ template repeatingTimer(name, period, cue = null) {
     when $tick >= $"{name}At"
     mode: Level
     $"{name}Strikes" += 1
-    for spoken in ((cue == null) ? [] : [cue]) {
-      emitCue(name: spoken)
+    if cue != null {
+      emitCue(name: cue)
     }
     schedule $"{name}At" in period
   }

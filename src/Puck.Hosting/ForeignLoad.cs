@@ -4,16 +4,15 @@ using System.Text.Json.Nodes;
 namespace Puck.Hosting;
 
 /// <summary>
-/// The CPU the rest of the machine used while a reading was taken: the machine's busy time over the window less the
-/// reading's own processes' time, as CPU seconds, as a share of the machine's capacity and as cores kept busy. The one
+/// The CPU the rest of the machine used while a reading was taken: the time the processes outside the reading's own
+/// used over the window, read per process, as CPU seconds, as a share of the machine's capacity and as cores kept busy. The one
 /// judgement of whether that competition disturbs a reading (<see cref="Disturbed"/>), shared by the CLI's competition
 /// recorder, which walks every process to name who competed, and the in-process readings a World stamps from
 /// <see cref="ReadingHistory"/>.
 /// </summary>
 /// <param name="WallSeconds">The window's length, in seconds; zero for an unknown load.</param>
 /// <param name="Processors">The machine's logical processors.</param>
-/// <param name="OthersCpuSeconds">The CPU seconds spent outside the reading's own processes, kernel and interrupt time its
-/// work causes included; NaN when unknown.</param>
+/// <param name="OthersCpuSeconds">The CPU seconds the processes outside the reading's own spent; NaN when unknown.</param>
 /// <param name="OthersShare">That time as a share of the machine's capacity over the window, 0 to 1; NaN when unknown.</param>
 /// <param name="OthersCores">That time as logical processors kept busy over the window; NaN when unknown.</param>
 /// <param name="BaselineCores">The cores the machine's background kept busy while the quiet reservation the reading ran
@@ -49,23 +48,20 @@ public readonly record struct ForeignLoad(double WallSeconds, int Processors, do
     /// <returns>The load with <see cref="BaselineCores"/> set from the baseline, or unchanged when the baseline is unknown.</returns>
     public ForeignLoad Above(ForeignLoad? baseline) => (((baseline is { Known: true } settled)) ? (this with { BaselineCores = settled.OthersCores }) : this);
 
-    /// <summary>Computes the load from two readings of the machine's CPU counters and the reading's own CPU time over the
-    /// same window.</summary>
-    /// <param name="before">The machine's idle and total ticks at the window's opening (<see cref="HostProcessorTime.CpuTimes"/>).</param>
-    /// <param name="after">The machine's idle and total ticks at its close.</param>
-    /// <param name="ownCpuSeconds">The CPU seconds the reading's own processes used over the window.</param>
+    /// <summary>Computes the load from the CPU seconds the processes outside the reading's own used over its window, read
+    /// per process (<see cref="ProcessCpuSnapshot.CpuSecondsBetween"/>). Kernel and interrupt time no process owns is left
+    /// out: under a reading that keeps the machine busy it is mostly the reading's own (its page zeroing, its file cache,
+    /// its driver work), and charging it to the rest of the machine would stamp every saturating reading disturbed.</summary>
+    /// <param name="othersCpuSeconds">The CPU seconds the other processes used over the window.</param>
     /// <param name="wallSeconds">The window's length, in seconds.</param>
-    /// <returns>The load, or <see cref="Unknown"/> when the counters are missing or did not advance.</returns>
-    public static ForeignLoad Between((ulong Idle, ulong Total)? before, (ulong Idle, ulong Total)? after, double ownCpuSeconds, double wallSeconds) {
-        if ((before is not { } first) || (after is not { } last) || (last.Total <= first.Total) || (last.Idle < first.Idle) || !(wallSeconds > 0) || !double.IsFinite(d: ownCpuSeconds)) {
-            return Unknown;
-        }
+    /// <returns>The load, or <see cref="Unknown"/> when either figure is missing.</returns>
+    public static ForeignLoad Of(double othersCpuSeconds, double wallSeconds) {
+        if (!(wallSeconds > 0) || !double.IsFinite(d: othersCpuSeconds)) { return Unknown; }
 
-        var capacity = ((last.Total - first.Total) / HostProcessorTime.TicksPerSecond);
-        var busy = (((last.Total - first.Total) - Math.Min(val1: (last.Idle - first.Idle), val2: (last.Total - first.Total))) / HostProcessorTime.TicksPerSecond);
-        var others = Math.Max(val1: 0.0, val2: (busy - ownCpuSeconds));
+        var others = Math.Max(val1: 0.0, val2: othersCpuSeconds);
+        var processors = Environment.ProcessorCount;
 
-        return new ForeignLoad(WallSeconds: wallSeconds, Processors: Environment.ProcessorCount, OthersCpuSeconds: others, OthersShare: (others / capacity), OthersCores: (others / wallSeconds));
+        return new ForeignLoad(WallSeconds: wallSeconds, Processors: processors, OthersCpuSeconds: others, OthersShare: (others / (wallSeconds * processors)), OthersCores: (others / wallSeconds));
     }
 
     /// <summary>Returns the load's spelling: <c>0.4 cores (1% of 32) over 12.0 s</c>, with <c>, 0.1 above a 0.3-core

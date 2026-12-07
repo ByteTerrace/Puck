@@ -101,7 +101,7 @@ public sealed class WorldFieldRowLawTests {
         Assert.True(condition: client.StateMirror.SlotOf(conversion: WorldStateConversion.Color, token: "state.colors.fill") >= 0);
         var emitter = new WorldFieldEmitter(client: client);
         var builder = new SdfProgramBuilder();
-        var context = new SdfEmitContext(true, 0f, Vector3.Zero, Vector3.Zero, 0);
+        var context = new SdfEmitContext(true, Vector3.Zero, Vector3.Zero, 0);
         emitter.Emit(builder: builder, context: in context);
         var program = builder.Build();
         var actual = Assert.Single(collection: program.Appearance.Materials);
@@ -148,7 +148,7 @@ public sealed class WorldFieldRowLawTests {
         Assert.Equal(actual: count, expected: 1);
         Assert.Equal(expected: Ordinal(row: "bump", view: view), actual: moved[0]);
 
-        mirror.RefreshRows(ordinals: moved.AsSpan(length: count, start: 0));
+        mirror.Advance(engineTick: mirror.EngineTick, moved: moved.AsSpan(length: count, start: 0), tick: mirror.Tick);
 
         Assert.Equal(expected: (before + 1L), actual: Reads(mirror: mirror));
         Assert.NotEqual(expected: bumpRevision, actual: mirror.Changed(slot: bump));
@@ -169,7 +169,7 @@ public sealed class WorldFieldRowLawTests {
             deltas: [new FieldCellDelta(Region: "world", FieldName: "heat", Cell: 0, Field: 0, Raw: (3L * One))],
             moved: moved
         );
-        mirror.RefreshRows(ordinals: moved.AsSpan(length: count, start: 0));
+        mirror.Advance(engineTick: mirror.EngineTick, moved: moved.AsSpan(length: count, start: 0), tick: mirror.Tick);
 
         Assert.Equal(expected: Ordinal(row: "heat", view: view), actual: moved[0]);
         Assert.Equal(expected: bumpRevision, actual: mirror.Changed(slot: bump));
@@ -186,7 +186,7 @@ public sealed class WorldFieldRowLawTests {
                 deltas: writes[(step % 2)],
                 moved: moved
             );
-            mirror.RefreshRows(ordinals: moved.AsSpan(length: count, start: 0));
+            mirror.Advance(engineTick: mirror.EngineTick, moved: moved.AsSpan(length: count, start: 0), tick: mirror.Tick);
         }
 
         Assert.Equal(expected: 0L, actual: (GC.GetAllocatedBytesForCurrentThread() - allocated));
@@ -213,7 +213,7 @@ public sealed class WorldFieldRowLawTests {
         var moved = new int[StateCapacity.MaxRows];
         var count = view.ApplyFieldCells(deltas: writes, moved: moved);
 
-        mirror.RefreshRows(ordinals: moved.AsSpan(length: count, start: 0));
+        mirror.Advance(engineTick: mirror.EngineTick, moved: moved.AsSpan(length: count, start: 0), tick: mirror.Tick);
         Assert.Equal(actual: count, expected: 2);
         Assert.Equal(expected: [0d, 1d], actual: mirror.RowValues(slot: firstSlot).ToArray());
         Assert.Equal(expected: [0d, 0d, 0d, 0d, 0d, 0.5d], actual: mirror.RowValues(slot: secondSlot).ToArray());
@@ -291,7 +291,7 @@ public sealed class WorldFieldRowLawTests {
                         moved: moved
                     );
 
-                    mirror.RefreshRows(ordinals: moved.AsSpan(length: count, start: 0));
+                    mirror.Advance(engineTick: mirror.EngineTick, moved: moved.AsSpan(length: count, start: 0), tick: mirror.Tick);
                 }
 
                 ShaderPipelineParameterLayout.WriteArray(
@@ -572,7 +572,7 @@ public sealed class WorldFieldRowLawTests {
                 moved: moved
             );
 
-            mirror.RefreshRows(ordinals: moved.AsSpan(length: count, start: 0));
+            mirror.Advance(engineTick: mirror.EngineTick, moved: moved.AsSpan(length: count, start: 0), tick: mirror.Tick);
         }
 
         Assert.Equal(expected: WorldFieldCapacity.MaxCells, actual: mirror.RowValues(slot: slot).Length);
@@ -626,7 +626,7 @@ public sealed class WorldFieldRowLawTests {
     private static SdfProgram Emitted(WorldFieldEmitter emitter) {
         var builder = new SdfProgramBuilder();
 
-        emitter.Emit(builder: builder, context: new SdfEmitContext(Probe: false, Time: 0f, RenderOrigin: Vector3.Zero, ParkPosition: Vector3.Zero, SlotBase: 0));
+        emitter.Emit(builder: builder, context: new SdfEmitContext(Probe: false, RenderOrigin: Vector3.Zero, ParkPosition: Vector3.Zero, SlotBase: 0));
         return builder.Build();
     }
 }

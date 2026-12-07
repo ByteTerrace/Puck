@@ -69,8 +69,6 @@ public static partial class WorldDecompiler {
         "name", "gate", "locals", "mode", "forEach", "poolForEach", "maxFirings", "zones", "decision", "effects",
     };
 
-    // Respelled under the rule's own locals (see ExpressionSpelling.WithLocals): a plain row read one of them
-    // shadows backquotes here, at the one place that knows both the row and the local carry the same name.
     private static void AppendRuleBlock(StringBuilder sb, JsonObject rule, int indentLevel) {
         var indent = new string(
             c: ' ',
@@ -105,7 +103,7 @@ public static partial class WorldDecompiler {
 
         var block = new StringBuilder();
 
-        using (ExpressionSpelling.WithLocals(locals: RuleLocalNames(rule: rule))) {
+        {
             var poolHeader = (((rule["poolForEach"] is JsonObject iteration) &&
                 (iteration["pool"] is { } pool) && (iteration["binding"] is { } binding) &&
                 CarriesOnly(iteration, "pool", "binding"))
@@ -126,8 +124,16 @@ public static partial class WorldDecompiler {
             sb.Append(value: Respell(text: block.ToString()));
         }
     }
-    // The bare names a rule's own `locals` bind — what ExpressionSpelling.WithLocals needs to backquote a plain row
-    // read one of them shadows, whether or not the row and the local ever actually collide.
+    private static IReadOnlySet<string>? DecompileLocals(JsonNode? node) {
+        for (var owner = node?.Parent; owner is not null; owner = owner.Parent) {
+            if (owner is JsonObject rule && rule["locals"] is JsonArray) { return RuleLocalNames(rule); }
+        }
+        return null;
+    }
+
+    private static string SourceExpression(JsonNode? node) =>
+        WorldExpressionJson.SourceText(node, DecompileLocals(node));
+
     private static IReadOnlySet<string> RuleLocalNames(JsonObject rule) {
         var names = new HashSet<string>(comparer: StringComparer.Ordinal);
 
@@ -231,8 +237,9 @@ public static partial class WorldDecompiler {
             );
         }
     }
-    // A source local statement omits kind. Only use it where this expression provides enough evidence that
-    // inference preserves the declared kind; otherwise retain the explicit `locals:` property.
+    // A source local statement omits kind. Only use it where the expression alone makes the compiler infer the declared
+    // kind (RuleCompiler.InfersFixed); a read's kind is the row's, which the printer cannot see, so a local reading state
+    // keeps the explicit `locals:` property.
     private static bool KindReadsBack(JsonObject local) => (local["kind"]?.ToString() switch {
         null => true,
         "Int" => IntExpressionReadsBack(local: local),
@@ -242,7 +249,9 @@ public static partial class WorldDecompiler {
                 program: out var program,
                 text: WorldExpressionJson.Text(node: local["expression"])
             ) &&
-            program.Instructions.Concat(second: program.Subprograms.SelectMany(selector: static subprogram => subprogram.Instructions)).Any(predicate: static instruction => (instruction.Payload is InstructionPayload.State))
+            Puck.State.Rules.RuleCompiler.InfersFixed(expression: program) &&
+            (program.Instructions is [.., { } last]) &&
+            (ExpressionOperators.Find(operation: last.Operation)?.Signature is ExpressionSignature.Numeric or ExpressionSignature.Fixed or ExpressionSignature.Payload)
         ),
         _ => false,
     });
@@ -278,7 +287,9 @@ public static partial class WorldDecompiler {
             if (
                 (item is not JsonObject local) ||
                 !KindReadsBack(local: local) ||
-                (local["name"] is null) ||
+                (local["name"] is not JsonValue name) ||
+                !name.TryGetValue<string>(out var spelling) ||
+                !ExpressionSpelling.IsSpelledName(name: spelling) ||
                 (PrintableExpression(node: local["expression"]) is null)
             ) {
                 return false;
@@ -292,11 +303,11 @@ public static partial class WorldDecompiler {
             count: (indentLevel * 4)
         );
         var name = (local["name"]?.ToString() ?? "");
-        var expression = WorldExpressionJson.SourceText(node: local["expression"]);
+        var expression = SourceExpression(local["expression"]);
 
         sb.AppendLine(
             CultureInfo.InvariantCulture,
-            $"{inner}local {name} = {expression}"
+            $"{inner}local {ExpressionSpelling.PrintName(name: name)} = {expression}"
         );
     }
     // ---- Decision block inverse (§3.1/§3.2) -----------------------------------------------------------------
@@ -437,7 +448,7 @@ public static partial class WorldDecompiler {
         if (option["score"] is { } score) {
             sb.AppendLine(
                 CultureInfo.InvariantCulture,
-                $"{inner}score: {WorldExpressionJson.SourceText(node: score)}"
+                $"{inner}score: {SourceExpression(score)}"
             );
         }
         if (option["effects"] is JsonArray effects) {
@@ -513,12 +524,14 @@ public static partial class WorldDecompiler {
             && !(node.ContainsKey(propertyName: "comparandState") && (node["comparandState"] is null))
             && RowRefRoundTrips(
         (node["state"]?.ToString() ?? ""),
-        node["key"]?.ToString()
+        node["key"]?.ToString(),
+        DecompileLocals(node)
     )
             && ((node["comparandState"] is not { } comparandState)
                 || RowRefRoundTrips(
         (comparandState.ToString() ?? ""),
-        node["comparandKey"]?.ToString()
+        node["comparandKey"]?.ToString(),
+        DecompileLocals(node)
     ))),
         // An explicitly encoded kind or a noncanonical lowering uses the document form; ordinary
         // authored conditions infer their kind and let the emitter choose the comparison representation.
@@ -541,18 +554,14 @@ public static partial class WorldDecompiler {
     // reads "row.cell" as a `$cell:` indirection instead, a different key spelling for the same key text. Testing the
     // round trip directly, rather than re-deriving `ExpressionSpelling`'s own key grammar, is what AGENTS.md rule 7
     // asks for here.
-    private static bool RowRefRoundTrips(string name, string? key) {
+    private static bool RowRefRoundTrips(string name, string? key, IReadOnlySet<string>? locals = null) {
         var printed = FormatRowRef(
             key: key,
             name: name
         );
 
+        var parsed = BindSourceOperand(printed, locals);
         return (
-            ExpressionSpelling.TryParse(
-            error: out _,
-            program: out var parsed,
-            text: BindSourceOperand(text: printed)
-        ) &&
             (parsed.Instructions.Count == 1) &&
             (parsed.Instructions[0] is { Payload: InstructionPayload.State state }) &&
             string.Equals(
@@ -567,13 +576,12 @@ public static partial class WorldDecompiler {
         )
         );
     }
-    private static string BindSourceOperand(string text) => WorldDocumentEmitter.BindOperand(
-        operand: PuckParser.CreateOperand(
-            form: DocumentValueForm.Expression,
-            text: text
-        ),
-        scope: new DocumentScope(vocabulary: WorldDocumentVocabulary.Instance)
-    );
+    private static ExpressionProgram BindSourceOperand(string text, IReadOnlySet<string>? locals = null) {
+        var scope = new DocumentScope(vocabulary: WorldDocumentVocabulary.Instance);
+        using var binding = ((locals is null) ? default : WorldDocumentEmitter.BindRuleLocals(scope, locals));
+        var program = WorldDocumentEmitter.BindOperand(PuckParser.CreateOperand(form: DocumentValueForm.Expression, text: text), scope);
+        return scope.Diagnostics.HasErrors ? new ExpressionProgram([]) : program;
+    }
     private static string FormatPredicate(JsonObject node) => node["$type"]?.ToString() switch {
         "compareState" => FormatCompareState(node: node),
         "compareValue" => FormatCompareValue(node: node),
@@ -663,8 +671,8 @@ public static partial class WorldDecompiler {
         (!ReadsOnePoolField(program: node["left"]) &&
         !ReadsOnePoolField(program: node["right"]) &&
         (WorldDocumentEmitter.ClassifyBareComparison(
-            BindSourceOperand(text: WorldExpressionJson.SourceText(node: node["left"])),
-            BindSourceOperand(text: WorldExpressionJson.SourceText(node: node["right"])),
+            BindSourceOperand(SourceExpression(node["left"]), DecompileLocals(node["left"])),
+            BindSourceOperand(SourceExpression(node["right"]), DecompileLocals(node["right"])),
             out _,
             out _
         )
@@ -673,8 +681,8 @@ public static partial class WorldDecompiler {
         // A composed operand is parenthesized: the comparison joins the two printed operands with its own symbol,
         // and an operand whose own top-level operator binds looser than a comparison would otherwise re-parse as a
         // chain. A bare read or constant stays bare, which is what keeps `ClassifyBareComparison` reading it back.
-        var left = WorldExpressionJson.SourceComparisonOperand(node: node["left"]);
-        var right = WorldExpressionJson.SourceComparisonOperand(node: node["right"]);
+        var left = WorldExpressionJson.SourceText(node["left"], DecompileLocals(node["left"]), comparisonOperand: true);
+        var right = WorldExpressionJson.SourceText(node["right"], DecompileLocals(node["right"]), comparisonOperand: true);
         var symbol = ComparisonToSymbol(comparison: node["comparison"]?.ToString());
         var comparison = $"{left} {symbol} {right}";
 
@@ -854,7 +862,7 @@ public static partial class WorldDecompiler {
         }
         var name = FormatStateReference(node: node);
 
-        return (RowRefRoundTrips(key: null, name: name) ? FormatRowRef(key: null, name: name) : null);
+        return (RowRefRoundTrips(key: null, name: name, locals: DecompileLocals(node)) ? FormatRowRef(key: null, name: name) : null);
     }
     // Row+key target text shared by every effect arm — `state` or `state[key]`, matching `RowRef`'s own spelling.
     private static string FormatRowRefTarget(JsonObject obj) => (IsPoolFieldReference(node: obj["state"])
@@ -905,7 +913,7 @@ public static partial class WorldDecompiler {
     // it prints in call form.
     private static bool IsEffectTargetSafe(JsonObject obj) => (
         (IsPoolFieldReference(node: obj["state"]) && (obj["key"] is null)) ||
-        (RowRefRoundTrips(FormatStateReference(node: obj["state"]), obj["key"]?.ToString()) &&
+        (RowRefRoundTrips(FormatStateReference(node: obj["state"]), obj["key"]?.ToString(), DecompileLocals(obj)) &&
         !FormatRowRefTarget(obj: obj).StartsWith(value: '`'))
     );
     // The RHS classification table (§2.3), shared by setState/addState/push: `text` (setState only), `valueSeconds`,
@@ -931,9 +939,9 @@ public static partial class WorldDecompiler {
             )}s", "valueSeconds");
         }
         if (obj["expression"] is { } exprVal) {
-            var text = WorldExpressionJson.SourceText(node: exprVal);
+            var text = SourceExpression(exprVal);
 
-            return (ExpressionRoundTripsThroughOperandRhs(text: text)
+            return (ExpressionRoundTripsThroughOperandRhs(text, DecompileLocals(exprVal))
                 ? (text, "expression")
                 : null
             );
@@ -972,14 +980,9 @@ public static partial class WorldDecompiler {
     // have been authored through call-form (`setState(..., expression: "...")`) to begin with, so `=` sugar has no
     // inverse for it; anything else (a genuinely multi-token expression, or a single KEYED `State` token) always
     // stays `expression` on recompile and prints verbatim.
-    private static bool ExpressionRoundTripsThroughOperandRhs(string text) {
-        if (!ExpressionSpelling.TryParse(
-            error: out _,
-            program: out var parsed,
-            text: BindSourceOperand(text: text)
-        )) {
-            return false;
-        }
+    private static bool ExpressionRoundTripsThroughOperandRhs(string text, IReadOnlySet<string>? locals) {
+        var parsed = BindSourceOperand(text, locals);
+        if (parsed.Instructions.Count == 0) { return false; }
         if (parsed.Instructions.Count != 1) {
             return true;
         }
@@ -995,7 +998,7 @@ public static partial class WorldDecompiler {
     private static string FormatSetOrAddEffect(string discriminator, JsonObject obj) {
         if ((discriminator == "setState") && CarriesOnly(obj, "$type", "state", "key", "expression") &&
             IsEffectTargetSafe(obj: obj) && (obj["expression"] is { } expression) &&
-            ExpressionSpelling.TryParseSyntax(text: WorldExpressionJson.SourceText(node: expression), atoms: [],
+            ExpressionSpelling.TryParseSyntax(text: SourceExpression(expression), atoms: [],
                 syntax: out var syntax, error: out _) &&
             (syntax is ExpressionSpelling.Binary {
                 Left: ExpressionSpelling.SourceIndex {

@@ -327,7 +327,7 @@ bool sdfGlassPixelNeeds(uint2 pixel, uint slot, out bool gathers) {
     uint triangleIndex;
     bool shows = sdfGlassLayerAt(word, 0u, draw, triangleIndex);
     bool final = sdfDebugComposesFinal(passGroup.debugMode);
-    bool diagnostic = ((passGroup.debugMode == SDF_DEBUG_VIEW_SHADE_COST) || (passGroup.debugMode == SDF_DEBUG_VIEW_SHADE_TIER));
+    bool diagnostic = or((passGroup.debugMode == SDF_DEBUG_VIEW_SHADE_COST), (passGroup.debugMode == SDF_DEBUG_VIEW_SHADE_TIER));
 
     gathers = (shows && final);
     return ((shows && (final || diagnostic)) || (final && (sdfGlassWindingAt(word) > 0)));
@@ -539,7 +539,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                     bool reuseDir = (hasNearDirection && (hit.record == nearRecord));
                     shadeStamp = sdfShadeStamp(material, surfacePoint, layerPoint, normal, rayDirection,
                         curvature, (footprint * t), lanes, sdfGlassContact(material, (opaque - t)), share, layerRotation, frameSlot,
-                        hit, reuseDir, nearDrawDirection);
+                        hit, barycentric, reuseDir, nearDrawDirection);
                     sdfShadeSet_surface_geometricNormal(shadeStamp, face);
                     sdfShadeSet_paint_coverage(shadeStamp, paintCoverage);
                     if (!hasNearDirection) {
@@ -988,8 +988,8 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
 
     SDF_GLASS_BOUNDS_AT(pixel);
     bool gathers = false;
-    bool singleShade = ((SDF_SHADE_ARMS != 0u) && ((passGroup.surfaceQuality.z & SdfGlassSingleShadeBit) != 0u));
-    bool ownsTileState = ((SDF_SHADE_ARMS == 0u) || singleShade);
+    bool singleShade = and((SDF_SHADE_ARMS != 0u), ((passGroup.surfaceQuality.z & SdfGlassSingleShadeBit) != 0u));
+    bool ownsTileState = or((SDF_SHADE_ARMS == 0u), singleShade);
 
     if (place == 0u) { sdfGlassTileNeeded = 0u; }
     GroupMemoryBarrierWithGroupSync();

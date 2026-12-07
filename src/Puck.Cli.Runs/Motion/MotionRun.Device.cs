@@ -52,9 +52,14 @@ public static class MotionRun {
         WorldProcess process;
 
         try {
+            // A camera shot moves through a whole world, relighting it on nearly every tick: converging that before each
+            // frame costs seconds a tick, so a run with a shot keeps the ordinary budgeted lighting a player sees while
+            // lockstep still pins every tick and still.
+            string[] lighting = (request.Selected.Any(predicate: static scenario => scenario.Track) ? ["--budgeted-lighting"] : []);
+
             using var launch = WorldLaunch.Admit(cancellationToken: cancellationToken, request: new WorldLaunchRequest(Artifact: request.Artifact, Step: "motion") {
                 // Keep a long capture run inspectable through the same local Operator door as sweep and routes.
-                Arguments = ["--control", .. ((request.CacheDirectory is { } cacheDirectory) ? new[] { "--cache-dir", cacheDirectory } : [])],
+                Arguments = ["--control", .. lighting, .. ((request.CacheDirectory is { } cacheDirectory) ? new[] { "--cache-dir", cacheDirectory } : [])],
                 Backend = request.Backend,
                 ExitAfterSeconds = WorldLaunch.Backstop(deadline: request.Deadline),
                 Shape = WorldShape.Document,
@@ -92,7 +97,7 @@ public static class MotionRun {
         var start = (request.StartTick ?? StartFor(bootTick: bootTick));
 
         if (start < (bootTick + ((ulong)ArmingMargin))) {
-            _ = process.Send(line: "quit");
+            _ = process.Quit();
             _ = process.WaitForExit(timeout: TimeSpan.FromSeconds(value: 60), cancellation: cancellationToken);
 
             return world with { BootTick = bootTick, Error = $"the World had reached tick {bootTick.ToString(provider: CultureInfo.InvariantCulture)} when it was ready, past the start tick {start.ToString(provider: CultureInfo.InvariantCulture)} the run was asked to pin to", TooLateStart = StartFor(bootTick: bootTick), Seconds = clock.Elapsed.TotalSeconds };
@@ -121,7 +126,7 @@ public static class MotionRun {
             if ((answer is null) || !answer.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[world.at: armed")) {
                 var late = ((answer?.Text.Contains(comparisonType: StringComparison.Ordinal, value: "already completed")) == true);
 
-                _ = process.Send(line: "quit");
+                _ = process.Quit();
                 _ = process.WaitForExit(timeout: TimeSpan.FromSeconds(value: 60), cancellation: cancellationToken);
 
                 return world with { BootTick = bootTick, Error = $"the World refused to arm the run: {(answer?.Text ?? "no answer")}", Seconds = clock.Elapsed.TotalSeconds, StartTick = start, TooLateStart = (late ? (start + 600UL) : null) };
@@ -137,7 +142,7 @@ public static class MotionRun {
             return Abort(clock: clock, error: $"the run did not reach tick {plan.LastTick.ToString(provider: CultureInfo.InvariantCulture)}: {exception.Message}{Tail(process: process)}", notes: notes, process: process, request: request);
         }
 
-        _ = process.Send(line: "quit");
+        _ = process.Quit();
 
         var exit = process.WaitForExit(timeout: TimeSpan.FromSeconds(value: 60), cancellation: cancellationToken);
 

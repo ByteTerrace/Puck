@@ -14,7 +14,7 @@ namespace Puck.SdfVm;
 // body wearing one look shares one bake of it and one mesh in the region (SdfMeshLibrary.Share).
 //
 // The invariant: a frame draws an owner's named form only once every group of it shows what a settled bake of it shows
-// (ShowsProduct: its own product past the floor an arrival plans first, or no surface) and every piece of every such
+// (DrawOutcome: its own product past the floor an arrival plans first, or no surface) and every piece of every such
 // mesh stands in the mesh region; until then it draws the form it drew before. So a body never draws a look whose groups
 // have not all landed. Enforced by DressedCopiesOf, the one list the dresser reads a group's copies from
 // (FrameAccess.CopiesOf), which answers no copies for a group riding a dormant form's slots; the dormant set is derived
@@ -23,9 +23,7 @@ namespace Puck.SdfVm;
 // composition hands the bake the forms its held program was emitted with (SdfCompositionFrameSource keeps them while a
 // successor builds), so a form is never judged by another form's groups at the same slots. Where it stops: an owner whose drawn form leaves the frame (its producer
 // dropped it, or a recomposed program no longer holds it) draws its named form as it stands, since nothing is left to
-// hold; a named form with no group in the program yet is never handed the draws; and a piece the region refused beside
-// the meshes the draws read (SdfWorldTables.RefusesAhead) counts as standing, as a refused product takes its draws, so
-// under that pressure the piece lands out of the frame as a first mesh does. A form its producer marks lingering
+// hold. A form with no groups takes over as empty. A form its producer marks lingering
 // (SdfMeshFormRange.Lingers, a form playing its transition out) is neither dormant nor held: it draws beside its owner's
 // drawn form until the producer publishes it without the mark, which re-places the forms (SameForms compares the mark).
 public sealed partial class SdfMeshPathBake {
@@ -48,8 +46,11 @@ public sealed partial class SdfMeshPathBake {
     // last named the held forms' meshes ahead.
     private long m_dormantRevision;
     private long m_dormantNamed = -1L;
-    private long m_dormantNamedProduct = -1L;
 
+    // The pruning's closure lives in its own frame, so a frame whose forms are unchanged allocates none: a lambda over a
+    // local of TakeForms would make its closure at TakeForms' entry, on every frame.
+    private static void PruneFormExchanges(IReadOnlyList<SdfMeshFormRange> forms, SdfWorldTables tables) =>
+        tables.MeshStore.PruneFormExchanges(tables, (before, after) => StillHeld(forms, before, after));
     // Takes the frame's forms and places them again where they or a decision moved. A bake no tables observe (an offline
     // bake) lands nothing, so it hands a named form the draws here, as soon as its groups show their product, as it draws
     // every product at once. Under the gate, on the frame's thread, before the frame's measure is posted.
@@ -57,6 +58,7 @@ public sealed partial class SdfMeshPathBake {
         var forms = frame.MeshForms;
 
         if (m_formsDecided || !SameForms(forms: forms)) {
+            if (m_aheadTables is { } tables) { PruneFormExchanges(forms: forms, tables: tables); }
             m_formsDecided = false;
             m_forms.Clear();
             m_forms.AddRange(collection: forms);
@@ -67,6 +69,15 @@ public sealed partial class SdfMeshPathBake {
         if (!m_formsDecided) { return; }
         m_formsDecided = false;
         PlaceForms();
+    }
+    private static bool StillHeld(IReadOnlyList<SdfMeshFormRange> forms, SdfMeshForm before, SdfMeshForm after) {
+        var leaving = false;
+        var arriving = false;
+        foreach (var range in forms) {
+            leaving |= ReferenceEquals(range.Form, before) && before.Drawn && !range.Lingers;
+            arriving |= ReferenceEquals(range.Form, after) && range.Named && !after.Drawn;
+        }
+        return leaving && arriving;
     }
     private bool SameForms(IReadOnlyList<SdfMeshFormRange> forms) {
         if (forms.Count != m_forms.Count) { return false; }
@@ -127,7 +138,7 @@ public sealed partial class SdfMeshPathBake {
         m_dormantRevision++;
         m_copyLayoutRevision++;
     }
-    // Hands each held named form the draws once it stands (FormStands): its flag is set and its owner's drawn form's
+    // Hands each settled named form the draws: its flag is set and its owner's drawn form's
     // cleared, and the next prepared frame places the forms again. Under the gate, on the frame's thread, with the
     // residency's tables in hand (none for an offline bake); it writes the forms' flags alone, since the frame's measure
     // may be reading the bake.
@@ -137,64 +148,105 @@ public sealed partial class SdfMeshPathBake {
             var range = m_forms[index];
 
             if (!range.Named || range.Form.Drawn || !m_formDrawn.TryGetValue(key: range.Form.Owner, value: out var drawn) || (drawn == index)) { continue; }
-            if (!FormStands(range: range, tables: tables)) {
-                m_formHolds++;
-                continue;
-            }
-            m_forms[drawn].Form.Drawn = false;
-            range.Form.Drawn = true;
-            m_formDrawn[range.Form.Owner] = index;
-            m_formsDecided = true;
-            m_formsHanded++;
+            if (!TryHandForm(range, index, drawn, tables)) { m_formHolds++; }
         }
     }
-    // Whether every group riding a form's slots shows what a settled bake of it shows and every piece of what it shows
-    // stands in the mesh region (or was refused there, see the invariant; an offline bake has no region), and the program
-    // holds at least one such group.
-    private bool FormStands(SdfMeshFormRange range, SdfWorldTables? tables) {
-        var groups = 0;
+    private bool TryHandForm(SdfMeshFormRange range, int index, int drawn, SdfWorldTables? tables) {
+        if (ReadForm(range, tables, successors: null) is not (SdfProductOutcome.Ready or SdfProductOutcome.Empty)) { return false; }
+        if (tables is not null) { tables.MeshStore.CancelExchange(tables, m_forms[drawn].Form, range.Form); }
+        m_forms[drawn].Form.Drawn = false;
+        range.Form.Drawn = true;
+        m_formDrawn[range.Form.Owner] = index;
+        m_formsDecided = true;
+        m_formsHanded++;
+        return true;
+    }
+
+    // For a form with a complete CPU product, exchange all refused pieces together. A lingering previous form is
+    // still a reader and must stand beside its successor until the authored transition finishes.
+    private bool ExchangeFormAhead(SdfWorldTables tables, SdfMeshDresser dresser) {
+        if (m_formsHeld == 0) { return false; }
+        for (var index = 0; index < m_forms.Count; index++) {
+            var after = m_forms[index];
+            if (!after.Named || after.Form.Drawn || !m_formDrawn.TryGetValue(after.Form.Owner, out var drawn)) { continue; }
+            var before = m_forms[drawn];
+            if (before.Lingers) { continue; }
+
+            if (ReadForm(after, tables, m_exchangeSuccessors) != SdfProductOutcome.Refused) {
+                tables.MeshStore.CancelExchange(tables, before.Form, after.Form);
+                m_exchangeSuccessors.Clear();
+                continue;
+            }
+            for (var slot = before.FirstSlot; slot < before.FirstSlot + before.SlotCount; slot++) {
+                for (var at = m_groups.FirstOf(dynamic: true, key: slot); at >= 0; at = m_groups.NextOf(at)) {
+                    var group = m_groups[at];
+                    if (group.Retired || group.Shown is not { } mesh) { continue; }
+                    var rows = dresser.RowsFor(group, mesh);
+                    if (rows.Count > 0) {
+                        m_exchangeReleases.Add(new(mesh, rows, GivesFloor: false));
+                    }
+                }
+            }
+            if (!TryExchange(tables, before.Form, after.Form)) { continue; }
+            if (!TryHandForm(after, index, drawn, tables)) {
+                throw new InvalidOperationException("A committed form exchange must hand the draws to its successor.");
+            }
+            return true;
+        }
+        return false;
+    }
+
+    // An exchange is eligible only with a complete form and a physical refusal. The same walk checks that the whole
+    // form can take the draws after ordinary placement or an exchange.
+    private SdfProductOutcome ReadForm(SdfMeshFormRange range, SdfWorldTables? tables, List<SdfMesh>? successors) {
+        var hasSurface = false;
+        var waiting = false;
+        var refused = false;
 
         for (var slot = range.FirstSlot; (slot < (range.FirstSlot + range.SlotCount)); slot++) {
             for (var at = m_groups.FirstOf(dynamic: true, key: slot); (at >= 0); at = m_groups.NextOf(index: at)) {
                 var group = m_groups[at];
 
                 if (group.Retired) { continue; }
-                if (!ShowsProduct(group: group)) { return false; }
-                if ((tables is not null) && (group.Shown is { } shown)) {
-                    for (var piece = 0; (piece < shown.PieceCount); piece++) {
-                        var part = shown.Piece(index: piece);
-
-                        if (!tables.MeshStands(mesh: part) && !tables.RefusesAhead(mesh: part)) { return false; }
-                    }
+                var outcome = DrawOutcome(group, tables);
+                if (outcome == SdfProductOutcome.Empty) { continue; }
+                if (outcome == SdfProductOutcome.Pending) {
+                    waiting = true;
+                    continue;
                 }
-                groups++;
+                if (group.Shown is not { } shown) { continue; }
+                hasSurface = true;
+                successors?.Add(shown);
+                refused |= outcome == SdfProductOutcome.Refused;
             }
         }
-        return (groups > 0);
+        return waiting ? SdfProductOutcome.Pending : refused ? SdfProductOutcome.Refused :
+            hasSurface ? SdfProductOutcome.Ready : SdfProductOutcome.Empty;
     }
     // Whether a group rides a form no row of its owner draws.
     private bool Dormant(SdfMeshBakeGroup group) => (group.Dynamic && (m_dormantSlots.Count > 0) && m_dormantSlots.Contains(item: group.Slot));
     // Whether a group rides a named form its owner still holds, which bakes ahead of everything else.
     private bool HeldForm(Group group) => (group.Dynamic && (m_heldSlots.Count > 0) && m_heldSlots.Contains(item: group.Slot));
-    // Whether the held forms' meshes must be named ahead again: the dormant or held set moved, or a group's product did
-    // while a form is held.
-    private bool DormantNamesMoved() => ((m_dormantNamed != m_dormantRevision) || ((m_heldSlots.Count > 0) && (m_dormantNamedProduct != m_productRevision)));
-    // Appends the pieces of every held form's groups' shown meshes, so the region lands the form an owner's look names
-    // while the owner still draws another (FormStands waits on them). A dormant form no look names is named by nothing:
-    // its meshes leave the region and land again when a look names it.
-    private void AppendHeldMeshes(List<SdfMesh> meshes) {
-        m_dormantNamed = m_dormantRevision;
-        m_dormantNamedProduct = m_productRevision;
-        if (m_heldSlots.Count == 0) { return; }
-        foreach (var slot in m_heldSlots) {
-            for (var at = m_groups.FirstOf(dynamic: true, key: slot); (at >= 0); at = m_groups.NextOf(index: at)) {
-                var group = m_groups[at];
-
-                if (group.Retired || (group.Shown is not { } shown)) { continue; }
-                for (var piece = 0; (piece < shown.PieceCount); piece++) { meshes.Add(item: shown.Piece(index: piece)); }
+    private bool PacksFormExchange(SdfWorldTables tables, Group group) {
+        foreach (var range in m_forms) {
+            if (range.Named && !range.Form.Drawn && HoldsSlot(range, group.Slot) &&
+                m_formDrawn.TryGetValue(range.Form.Owner, out var drawn)) {
+                return tables.MeshStore.PacksExchange(tables, m_forms[drawn].Form, range.Form);
             }
         }
+        return false;
     }
+    private void CancelFormExchangesAt(int slot) {
+        if (m_aheadTables is not { } tables || m_formsHeld == 0) { return; }
+        foreach (var range in m_forms) {
+            if (HoldsSlot(range, slot)) { tables.MeshStore.CancelFormExchanges(tables, range.Form); }
+        }
+    }
+    private static bool HoldsSlot(SdfMeshFormRange range, int slot) => slot >= range.FirstSlot && slot - range.FirstSlot < range.SlotCount;
+    // Whether the held forms' meshes must be named ahead again: the dormant or held set moved, or a group's product did
+    // while a form is held.
+    private bool DormantNamesMoved() => m_dormantNamed != m_dormantRevision ||
+        (m_heldSlots.Count > 0 && m_awaitedNamedProduct != m_productRevision);
     // Describes the forms: the owners listed, those holding their named form, the hand-overs and holding decisions; the
     // dormant groups no look names, with the distinct meshes they keep in the library and the store and those meshes'
     // bytes, which the mesh region does not hold for them; and the held forms' distinct meshes and their bytes, which it
@@ -226,8 +278,7 @@ public sealed partial class SdfMeshPathBake {
         _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" forms={m_formDrawn.Count} forms-held={m_formsHeld} forms-handed={m_formsHanded} form-holds={m_formHolds} forms-dormant-groups={dormantGroups} forms-dormant-meshes={dormant.Count} forms-dormant-bytes={dormantBytes}B forms-held-meshes={held.Count} forms-held-bytes={heldBytes}B");
         AppendHeldOn(line: line);
     }
-    // Names, for each held form, the first group that keeps it from standing and why (FormStands), so a hold that never
-    // ends says what it waits on: a group not done, one drawing a stand-in, or one still owing its first detail.
+    // Names the group and outcome holding each form. A held form may have settled without a usable surface.
     private void AppendHeldOn(StringBuilder line) {
         var listed = 0;
 
@@ -235,31 +286,10 @@ public sealed partial class SdfMeshPathBake {
             var range = m_forms[index];
 
             if (!range.Named || range.Form.Drawn) { continue; }
-            if (FirstUnshown(range: range) is not { } group) {
-                // Every group shows its product, so a piece of some shown mesh has not landed in the region yet.
-                _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"{((listed == 0) ? " forms-held-on=[" : ",")}slots{range.FirstSlot}+{range.SlotCount}/landing");
-                listed++;
-                continue;
-            }
-
-            var why = ((group.Shown is null) ? (group.Done ? "done-with-mesh-unshown" : ((group.Leader is { Done: false }) ? "following" : "not-done"))
-                : !group.DrawsOwn ? "stand-in"
-                : "first-detail");
-
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"{((listed == 0) ? " forms-held-on=[" : ",")}{group.Selector}/slot{group.Slot}/{why}");
+            var outcome = ReadForm(range, m_observedTables, successors: null);
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"{((listed == 0) ? " forms-held-on=[" : ",")}slots{range.FirstSlot}+{range.SlotCount}/{outcome}");
             listed++;
         }
         if (listed > 0) { _ = line.Append(value: ']'); }
-    }
-    // The first group riding a form's slots that does not show what a settled bake of it shows, or null.
-    private Group? FirstUnshown(SdfMeshFormRange range) {
-        for (var slot = range.FirstSlot; (slot < (range.FirstSlot + range.SlotCount)); slot++) {
-            for (var at = m_groups.FirstOf(dynamic: true, key: slot); (at >= 0); at = m_groups.NextOf(index: at)) {
-                var group = m_groups[at];
-
-                if (!group.Retired && !ShowsProduct(group: group)) { return group; }
-            }
-        }
-        return null;
     }
 }

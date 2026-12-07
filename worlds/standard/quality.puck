@@ -40,6 +40,12 @@ let nestedCadence = [
 // each 2 by 2 block of glossy pixels a frame, the block's pixels taking turns, through a depth pyramid of the view's
 // own picture, over at most `steps` reads of it; what a ray does not reach answers with the irradiance volume. High
 // marches 40 steps and medium 24; low resolves no history to reflect and traces none.
+//
+// The views pass's coarsest shading rate (`viewsRate`): at `maxRate: 2` a temporal view shades an
+// 8 by 8 tile whose picture holds still (one surface, unmoved, smooth in the last resolve, no glint, no ink line near)
+// one sample a 2 by 2 cell, rotating the sample through the cell with the jitter, and every tile at full rate once a
+// jitter period. High shades so; medium and low shade every pixel.
+//
 // Standard residency-parking timings: pressed/sight-let-go wait, idle wait, parked-lighting lifetime and wake hold.
 let standardParking = {
   pressedSeconds: 2
@@ -127,8 +133,7 @@ let qualityTiers = {
   high {
     parking: standardParking
     viewsRate {
-      maxRate: 1
-      tileSize: 4
+      maxRate: 2
     }
     surface {
       aoRate: 2
@@ -175,9 +180,9 @@ let qualityTiers = {
 }
 
 render {
-  // While an author waits on an edit or a reload, its bakes may take up to half of what the frame leaves idle of its
-  // period, ahead of each frame until they land, so the changed form shows sooner without a frame running past its
-  // period; play and a boot's arrival keep the ordinary shares.
+  // While an author waits on a cold boot, an edit or a reload, its bakes may take up to half of what the frame leaves
+  // idle of its period, ahead of each frame until they land, so the world and the changed form show sooner without a
+  // frame running past its period; streaming in play keeps the ordinary shares.
   awaitedWorkShare: 0.5
   parking: standardParking
   skyQuality: high
@@ -193,7 +198,8 @@ render {
   }
   // The irradiance volume's budget: each presented frame relights at most `relightPerFrame` probes from their cached hits
   // (a light or sky change) and traces at most `tracePerFrame` probes' hits (a scene change or a window move), and a
-  // relight cycle whose oldest lighting is older than `age` seconds prints `[sdf.mesh-gi] behind`. The grant is a count a
+  // probe a viewer reads that still owes a relight `age` seconds (per level) after its light went stale makes the volume
+  // behind, which prints `[sdf.mesh-gi] behind`. The grant is a count a
   // frame, never a rate of wall time, so a frame that runs long owes no more probe work than a short one: a device that
   // holds fewer frames a second does less lighting work a second, which is the direction that lets it catch up. This is
   // the world's own budget, what a tier or device row that authors none runs; each quality table below carries its own
@@ -205,8 +211,15 @@ render {
   // An opening (a window or portal onto another place) lights the room through the volume, softly, from its picture's
   // mean; a live view moves that mean every frame, so the probes follow it only across `openings` steps of a quarter of
   // its power-of-two range, which lets the lighting settle while the picture plays.
+  // The volume's windows follow the view. The finest leads its gaze by a quarter of its width, so more of what the view
+  // faces is measured. The middle level spaces its probes 2 m apart vertically and 4 m across, which puts a probe plane in
+  // every storey 2.4 m or taller over a 128 m by 48 m by 128 m window; an open landscape can space it evenly instead.
   indirect {
     tier: Medium
+    window {
+      lookAhead: 0.25
+      middleSpacing [4, 2, 4]
+    }
     lightingGrid {
       directionDegrees: 0.5
       radiance: 0.015625
@@ -230,10 +243,8 @@ render {
   //
   // The RTX 2060's table is the `high` look along the 2060's own path, at 1920 by 1080. Its views shade three quarters
   // of the display's width and height and reconstruct the rest over time (the jittered temporal resolve the high
-  // preset already runs), so the views, surface and probe-gather passes shade a little over half the pixels, each at
-  // full rate. A coarser views rate decides each cell by reading up to 144 visibility records about it (`sdfRateCell`)
-  // and cost more than it saved even on the RTX 4070, until the decision reads the edge distances the filter pass
-  // measures.
+  // preset already runs), so the views, surface and probe-gather passes shade a little over half the pixels, and the
+  // views pass shades the high tier's still tiles at its coarser rate on top of that.
   //
   // Its irradiance volume is the medium tier's, whose finest level is 2 m cells over a 64 m window, two thirds of the
   // high tier's probes, and the hit cache and the published and feedback tables are sized by it. It relights and
@@ -271,15 +282,15 @@ render {
       frameBar { width: 2560, height: 1440, hertz: 60 }
       // Measured by `puck bench rules`.
       rules {
-        setup: 24559
-        binding: 41845
-        check: 9314
-        firing: 196238
-        door: 347979
-        effect: 14054
-        host: 9314
-        growth: 1495
-        build: "rtx4070; 0.1.0-alpha+c84ef054ee8610ec1d8c7c93b8893fea7104d7e0; 2026-11-28; 15x60 ticks; host=check"
+        setup: 30633
+        binding: 54012
+        check: 8366
+        firing: 224497
+        door: 399099
+        effect: 9063
+        host: 8366
+        growth: 139
+        build: "rtx4070; 0.1.0-alpha+040a0f2c07540c9f41c18afc7c950c76e76f17dc; 2026-12-05; 9x60 ticks; host=check"
       }
     }
     {
@@ -291,15 +302,15 @@ render {
       frameBar { width: 1920, height: 1080, hertz: 60 }
       // Measured by `puck bench rules`.
       rules {
-        setup: 25309
-        binding: 92236
-        check: 14983
-        firing: 245219
-        door: 596352
-        effect: 30477
-        host: 14983
-        growth: 2381
-        build: "rtx2060; 0.1.0-alpha+a36da503509b8c0c87e6697884a052facf961f46; 2026-11-28; 15x60 ticks; host=check"
+        setup: 33085
+        binding: 100021
+        check: 11337
+        firing: 304974
+        door: 580970
+        effect: 24702
+        host: 11337
+        growth: 171
+        build: "rtx2060; 0.1.0-alpha+47d2e0bf6739fa43eecec69bffb9bc9abd190e07; 2026-12-05; 9x60 ticks; host=check"
       }
       table: qualityTiers.high with {
         surface: qualityTiers.medium.surface

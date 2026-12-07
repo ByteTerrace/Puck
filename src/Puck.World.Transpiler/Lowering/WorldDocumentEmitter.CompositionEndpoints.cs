@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Lowering;
+using Puck.Transpiler.Units;
 
 namespace Puck.World.Transpiler.Lowering;
 
@@ -248,13 +249,16 @@ public static partial class WorldDocumentEmitter {
                 Refuse(message: $"{block.Identifier} properties must be distinct named values.", node: statement, scope: scope);
                 continue;
             }
-            var fieldKey = property.Name switch {
-                "at" or "center" or "position" or "size" => "position",
-                "yaw" => "yawDegrees",
-                _ => property.Name,
+            var unit = property.Name switch {
+                "at" or "center" or "position" or "size" => FieldUnit.Meters,
+                "yaw" => FieldUnit.DegreesAngle,
+                _ => FieldUnit.RefuseUnits,
             };
 
-            result[property.Name] = DocumentLowering.LowerValue(property.Value, scope, fieldKey);
+            result[property.Name] = DocumentLowering.AtDestination(
+                destination: unit,
+                lower: () => DocumentLowering.LowerValue(expr: property.Value, fieldKey: property.Name, scope: scope)
+            );
         }
         return result;
     }

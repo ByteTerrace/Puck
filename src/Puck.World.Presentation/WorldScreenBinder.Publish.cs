@@ -107,7 +107,6 @@ public sealed partial class WorldScreenBinder {
             deviceContext: deviceContext
         );
         ServiceProbeFeeds(deviceContext: deviceContext);
-        PublishFrameCaptures(context: in context);
         ReconcileInfinityRoots();
         ReconcileNesting();
         SettleSessionRoutes();

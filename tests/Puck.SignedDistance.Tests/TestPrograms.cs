@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace Puck.SignedDistance.Tests;
 
@@ -28,4 +29,78 @@ internal static class TestPrograms {
                 SweepCurves = (sweepCurves ?? []),
             }
         ));
+
+    /// <summary>Rewrites a program's instructions through <see cref="SdfFieldGraph.Admit"/>, remapping its side tables
+    /// and sampled bindings onto the rewritten indices.</summary>
+    public static SdfProgram Rewrite(SdfProgram program, Func<int, SdfInstruction, IEnumerable<SdfInstruction>> rewrite) {
+        var instructions = new List<SdfInstruction>(capacity: program.Instructions.Count);
+        var polygons = new List<(int InstructionIndex, Vector2[] Vertices)>();
+        var sweeps = new List<SdfSweepCurve>();
+        var paths = new List<SdfCompiledPath>();
+        var samples = new List<SdfSampledBinding>();
+
+        for (var index = 0; (index < program.Instructions.Count); index++) {
+            var source = program.Instructions[index];
+
+            instructions.AddRange(collection: rewrite(arg1: index, arg2: source));
+
+            var at = (instructions.Count - 1);
+
+            if ((source.Op != SdfOp.ShapeBlend) || (at < 0)) { continue; }
+            switch ((SdfShapeType)source.Shape) {
+                case SdfShapeType.ConvexPolygon: {
+                        var values = program.SideTableValues(instructionIndex: index);
+
+                        if (!values.IsEmpty) {
+                            polygons.Add(item: (at, MemoryMarshal.Cast<float, Vector2>(span: values).ToArray()));
+                        }
+                        break;
+                    }
+                case SdfShapeType.Sweep: {
+                        var values = program.SideTableValues(instructionIndex: index);
+
+                        if (values.Length == 12) {
+                            sweeps.Add(item: new SdfSweepCurve(
+                                A: new Vector3(x: values[0], y: values[1], z: values[2]),
+                                B: new Vector3(x: values[3], y: values[4], z: values[5]),
+                                Bulge: values[11],
+                                C: new Vector3(x: values[6], y: values[7], z: values[8]),
+                                InstructionIndex: at,
+                                RadiusEnd: values[10],
+                                RadiusStart: values[9]
+                            ));
+                        }
+                        break;
+                    }
+                case SdfShapeType.Path: {
+                        var values = program.SideTableValues(instructionIndex: index);
+
+                        if (!values.IsEmpty) {
+                            paths.Add(item: new SdfCompiledPath(InstructionIndex: at, Edges: MemoryMarshal.Cast<float, SdfPathEdge>(span: values).ToArray()));
+                        }
+                        break;
+                    }
+                case SdfShapeType.SampledRegion: {
+                        var handle = ((int)BitConverter.SingleToUInt32Bits(value: source.Data1.Z));
+
+                        if (((uint)handle) < ((uint)program.SampledFields.Count)) {
+                            samples.Add(item: new SdfSampledBinding(Field: program.SampledFields[handle], InstructionIndex: at));
+                        }
+                        break;
+                    }
+            }
+        }
+
+        return SdfProgram.Of(field: SdfFieldGraph.Admit(
+            appearance: program.Appearance,
+            emission: new SdfFieldEmission(Instructions: instructions) {
+                ConvexPolygonProfiles = polygons,
+                GlyphAtlas = program.GlyphAtlas,
+                GlyphStroke = program.GlyphStroke,
+                Paths = paths,
+                SampledBindings = samples,
+                SweepCurves = sweeps,
+            }
+        ));
+    }
 }

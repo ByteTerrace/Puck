@@ -74,8 +74,9 @@ public static class WorldPlayerCommand {
         var bakeSeconds = CliOptions.Count(defaultValue: 600, description: "Seconds a boot waits for its bakes to settle at each place it stands, 1 to 600.", maximum: 600, minimum: 1, name: "--bake-seconds");
         var channel = new Option<string?>(name: "--channel-url") { Description = "The release channel this build is published to (a release tree's root URL, with --channel-name): the README then names the one command that installs it. Absent, the README says how to install from a channel without naming one." };
         var channelName = new Option<string>(name: "--channel-name") { DefaultValueFactory = static _ => "player", Description = "The release channel's name under --channel-url." };
+        var agility = new Option<bool>(name: "--direct3d-agility") { Description = "Ship Microsoft's Direct3D 12 Agility SDK runtime in the engine's D3D12/ folder, so its Direct3D 12 devices come from that runtime rather than the operating system's. An opt-in vendor package: its licence asks the distributor to bind end users to terms protecting Microsoft and to indemnify it (docs/decisions/runtime-and-delivery.md, vendor binaries). Omitted, the build carries no Microsoft binary." };
         var command = new Command(name: "player", description: "Assemble the folder a consumer machine runs: a self-contained Release engine, its launcher (stub and installer), the package compiled, and its caches prewarmed (the AGB BIOS and Rust guests, specialized shading kernels, compiled worlds and compiles, prepared cartridges and the baked mesh store per backend and target).") {
-            package, output, extensions, signIn, backends, targets, noBake, worldsOnly, bakeSeconds, channel, channelName,
+            package, output, extensions, signIn, backends, targets, noBake, worldsOnly, bakeSeconds, channel, channelName, agility,
         };
 
         command.Detail(detail: """
@@ -114,6 +115,7 @@ public static class WorldPlayerCommand {
             build, 1 a step failed or the build is not complete, 2 invalid arguments.
             """);
         command.SetAction(action: parse => Run(
+            agility: parse.GetValue(option: agility),
             backendNames: parse.GetValue(option: backends) ?? [],
             bake: !parse.GetValue(option: noBake),
             bakeSeconds: parse.GetValue(option: bakeSeconds),
@@ -128,7 +130,7 @@ public static class WorldPlayerCommand {
         return command;
     }
 
-    private static int Run(string package, string output, IReadOnlyList<string> extensions, string? signIn, IReadOnlyList<string> backendNames, IReadOnlyList<string> targetNames, bool bake, int bakeSeconds, (string Url, string Name)? channel, bool worldsOnly) {
+    private static int Run(string package, string output, IReadOnlyList<string> extensions, string? signIn, IReadOnlyList<string> backendNames, IReadOnlyList<string> targetNames, bool bake, int bakeSeconds, (string Url, string Name)? channel, bool worldsOnly, bool agility) {
         if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repository)) { return 2; }
         if (!Directory.Exists(path: package) && !File.Exists(path: package)) {
             return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: package), why: "is neither an asset package folder nor a world source or document.");
@@ -212,9 +214,9 @@ public static class WorldPlayerCommand {
                 return 0;
             }
 
-            Publish(repository: repository, output: output);
+            Publish(agility: agility, output: output, repository: repository);
             WorldPrepareCommand.PrepareShading(output: output, sets: composed.ShadeSets);
-            PlayerDerivedProducts.Prepare(output: output, agbBios: composed.Needs.AgbBios, guests: [.. composed.Needs.Guests]);
+            PlayerDerivedProducts.Prepare(output: output, agbBios: composed.Needs.AgbBios, guests: [.. composed.Needs.Guests], maps: composed.Needs.Maps);
             PrepareCartridges(cache: Path.Combine(path1: output, path2: CacheName, path3: "derived"), composed: composed);
 
             // A package folder boots through its manifest's entry; a source or document inside one boots as its document.
@@ -337,8 +339,9 @@ public static class WorldPlayerCommand {
     // One Release publish with the World's own self-contained switch (PuckSelfContained, see Puck.World.csproj): a global
     // SelfContained or RuntimeIdentifier would flow into every referenced project's locked restore. The ReadyToRun image is
     // composite: the framework and Puck share one version bubble, so the precompiler reaches the generic instantiations
-    // over framework types that a per-assembly image leaves to the JIT (the World README holds the counts).
-    private static void Publish(string repository, string output) {
+    // over framework types that a per-assembly image leaves to the JIT (the World README holds the counts). The Agility SDK
+    // is published only when the release opts in (Puck.DirectX.csproj, PuckDirect3DAgility).
+    private static void Publish(string repository, string output, bool agility) {
         var project = Path.Combine(path1: repository, path2: "src/Puck.World/Puck.World.csproj");
 
         using var lease = CliLease.AcquireAsync(
@@ -352,10 +355,10 @@ public static class WorldPlayerCommand {
             wait: CliLease.DefaultWait
         ).GetAwaiter().GetResult();
 
-        Console.WriteLine(value: $"{Verb}: publishing Puck.World (Release, SPIR-V included, composite ReadyToRun) self-contained for {System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier}.");
+        Console.WriteLine(value: $"{Verb}: publishing Puck.World (Release, SPIR-V included, composite ReadyToRun{(agility ? ", Direct3D 12 Agility SDK" : string.Empty)}) self-contained for {System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier}.");
         _ = CliProcess.RunCheckedAsync(
             arguments: [.. CliProjectBuild.Arguments(project: project, publish: true),
-                "-p:PuckSelfContained=true", "-p:PublishReadyToRunComposite=true", "-p:PuckShaderSpirvEnabled=true", "-o", output],
+                "-p:PuckSelfContained=true", "-p:PublishReadyToRunComposite=true", "-p:PuckShaderSpirvEnabled=true", $"-p:PuckDirect3DAgility={(agility ? "true" : "false")}", "-o", output],
             fileName: "dotnet",
             timeout: BuildTimeout,
             workingDirectory: repository
@@ -435,7 +438,7 @@ public static class WorldPlayerCommand {
             Console.WriteLine(value: $"{Verb}: warm headless: {answer}; derived hits {hits}, misses {misses}");
             return new JsonObject { ["ready"] = answer, ["derivedHits"] = hits, ["derivedMisses"] = misses };
         } finally {
-            if (!process.Send(line: "quit") || (process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 60)) is null)) {
+            if (!process.Quit() || (process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 60)) is null)) {
                 process.Kill();
             }
         }
@@ -750,7 +753,7 @@ public static class WorldPlayerCommand {
             return reading;
         } finally {
             // A windowed World can outlive its quit; one that does not exit is stopped by its process.
-            if (!process.Send(line: "quit") || (process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 60)) is null)) {
+            if (!process.Quit() || (process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 60)) is null)) {
                 process.Kill();
             }
         }

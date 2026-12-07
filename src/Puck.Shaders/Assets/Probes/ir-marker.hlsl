@@ -1,4 +1,4 @@
-// puck.probe.v1 kernel: Lit and Unlit are the infrared strobe pair (t0 the lit frame, t1 the unlit frame kept
+// puck.probe.v1 kernel: Lit and Unlit are the infrared strobe pair (t8 the lit frame, t9 the unlit frame kept
 // before it — the strobe socket's two consecutive registers). Lit-minus-unlit, scaled by gain, is the per-pixel
 // strobe response; pixels above threshold are the retroreflective mass. accumulate sums that mass's zeroth, first,
 // and second moments (u, v normalized to [0, 1], D3D texture-load convention: v = 0 at the top row); finalize
@@ -21,8 +21,8 @@
 // minor axis), which reduces to the natural top-left/top-right/bottom-right/bottom-left assignment for a marker
 // photographed close to upright. Degenerate mass (no pixel above threshold) writes every channel and confidence 0.
 
-Texture2D<float4> Lit : register(t0);
-Texture2D<float4> Unlit : register(t1);
+Texture2D<float4> Lit : register(t8);
+Texture2D<float4> Unlit : register(t9);
 
 cbuffer ProbeConfig : register(b0) {
     float threshold;
@@ -30,8 +30,8 @@ cbuffer ProbeConfig : register(b0) {
     float minCoverage;
 };
 
-RWStructuredBuffer<uint> Accumulate : register(u0);
-RWStructuredBuffer<float> Channels : register(u1);
+RWStructuredBuffer<uint> Accumulate : register(u2);
+RWStructuredBuffer<float> Channels : register(u3);
 
 #include "probe-accumulate.hlsli"
 

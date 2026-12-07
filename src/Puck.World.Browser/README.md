@@ -172,7 +172,7 @@ runtime's in-memory file system (Emscripten's MEMFS, which .NET's `System.IO` re
 Paths crossing these exports are workspace-relative and forward-slashed
 (`games/klondike.puck`); a path that climbs out of the workspace, is rooted, or carries a
 backslash is refused. The engine installs the transpiler's document composer as its local
-document source when it loads, as the game and the CLI do, so a `basis` or import name
+document source when it loads, as the game and the CLI do, so an import name
 resolves to a mounted `.puck` source exactly as it does on disk.
 
 `CompileSource` compiles one source once and reports exactly what the language server
@@ -182,14 +182,14 @@ reference lint). `document` is the canonical document
 text `puck compile` writes, or `null` when the source emits several worlds (each then in
 `worlds`) or does not compile. Lines and columns are 1-based, as the compiler's
 `SourceSpan` has them; a line of 0 is a finding about the whole document. Every `path` is
-workspace-relative, including a diagnostic or source-map origin in another source (a
-basis or an imported module). A `.world.json` document is JSON already: `CompileSource`
+workspace-relative, including a diagnostic or source-map origin in another source (an
+imported document or module). A `.world.json` document is JSON already: `CompileSource`
 hands it back canonicalized, or refuses it when it is not a JSON object.
 
-`ComposeSource` composes one file's whole `basis`-and-imports graph through the same
+`ComposeSource` composes one file's whole import graph through the same
 document source: a `.puck` source is compiled first, compiling every mounted source it names
 on the way, and a `.world.json` document composes as the JSON it is, so a JSON root can
-import a `.puck` fragment and a `.puck` source can name a JSON basis. It then validates the
+import a `.puck` fragment and a `.puck` source can import a JSON document. It then validates the
 composed world with the semantic tier the language server runs (composition refusals, the
 engine's validation, the reference lint) and returns those findings with the source tier's:
 `ok` means the graph composed and nothing reported an error, and `composed` is present
@@ -298,7 +298,7 @@ column of a session's arena, folded per row and per row segment through FNV-1a) 
 scripted sequences of `games/tictactoe.puck` composed under `standard.puck`, is
 quarantined with those worlds under
 `experimental/tests/Puck.World.Browser.Tests` while the debug world is the one
-live world; it returns when the live tree authors a fragment and a basis. The
+live world; it returns when the live tree authors a fragment and a defaults import. The
 flagship island parses and validates too (see "Verified scope boundary" below)
 but stays outside the fixtures.
 
@@ -493,15 +493,15 @@ warm (third of three runs), over copies of shipped sources mounted as a
 workspace. The source tier is all a language engine at `"source"` depth runs;
 full depth adds the semantic tier as a following unit.
 
-| Root | Source tier | Semantic tier | Root compiles | Basis compiles |
+| Root | Source tier | Semantic tier | Root compiles | Defaults compiles |
 |---|---:|---:|---:|---:|
-| `genesis/card.puck` (3,862-line `.puck` basis) | 20 ms | 6,313 ms | 1 | 2 |
-| `rulepush/rulepush.puck` (4 worlds, module imports, no runtime basis) | 1,102 ms | 397 ms | 1 | 0 |
+| `genesis/card.puck` (3,862-line `.puck` defaults import) | 20 ms | 6,313 ms | 1 | 2 |
+| `rulepush/rulepush.puck` (4 worlds, module imports, no runtime defaults) | 1,102 ms | 397 ms | 1 | 0 |
 
 The semantic tier composes the root's graph twice (validation and reference
 lint), and each composition proves every `.puck` link in the chain still reads
 (`WorldCompileSession.StillReads`) by compiling it again, so a root with a
-`.puck` basis compiles that unchanged basis twice per diagnosis; for
+`.puck` defaults import compiles that unchanged import twice per diagnosis; for
 `genesis/card.puck` that was 2,338 ms of its semantic tier in an earlier
 stage-by-stage measurement. The rest is the composition's `JsonNode` merge and
 the engine's validation of a large composed world. These are dated evidence for

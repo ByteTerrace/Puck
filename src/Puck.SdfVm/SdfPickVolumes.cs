@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Maths;
 using Puck.SignedDistance;
 
 namespace Puck.SdfVm;
@@ -87,8 +88,8 @@ public static class SdfPickVolumes {
         var far = ((halfExtent - local) * inverseHeading);
         var low = Vector3.Min(value1: near, value2: far);
         var high = Vector3.Max(value1: near, value2: far);
-        var enter = MathF.Max(x: 0f, y: MathF.Max(x: low.X, y: MathF.Max(x: low.Y, y: low.Z)));
-        var exit = MathF.Min(x: reach, y: MathF.Min(x: high.X, y: MathF.Min(x: high.Y, y: high.Z)));
+        var enter = MathF.Max(x: 0f, y: VectorFunctions.MaxComponent(value: low));
+        var exit = MathF.Min(x: reach, y: VectorFunctions.MinComponent(value: high));
 
         return ((float.IsNaN(f: enter) || float.IsNaN(f: exit) || (enter > exit)) ? null : (enter, exit));
     }

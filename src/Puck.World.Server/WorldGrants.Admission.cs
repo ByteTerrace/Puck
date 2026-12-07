@@ -6,8 +6,8 @@ namespace Puck.World.Server;
 
 public sealed partial class WorldGrants {
     /// <summary>Commits an autonomous traveler into the entity-table index reserved by destination escrow. Its
-    /// authored intent source survives the crossing; unlike a live peer, it receives no connection route or Drive
-    /// grant and remains server-authored.</summary>
+    /// authored intent source survives the crossing; unlike a live peer, it receives no connection route and no grant
+    /// row at all, and remains server-authored.</summary>
     internal SessionReply AdmitTransferredEntity(int slot, IntentSource source, WorldIdentity? identity, WorldTransferredOccupant occupant) {
         if (source.IsLive) {
             return new SessionReply(
@@ -198,8 +198,8 @@ public sealed partial class WorldGrants {
                 disconnected: [],
                 ordered: true,
                 input: true,
-                mintedGrants: BuildAdmissionGrants(
-                    principal: admitted.Identity,
+                mintedGrants: MintGrants(
+                    grantee: admitted.Identity,
                     bodyIndex: admitted.BodyIndex,
                     templates: templates
                 )
@@ -208,7 +208,8 @@ public sealed partial class WorldGrants {
         }
     }
     /// <summary>Removes a peer admitted by a transfer whose multi-member commit is rolling back, including every
-    /// generation-scoped grant minted with it.</summary>
+    /// generation-scoped grant minted with it. Its admission, should it not have applied yet, finds the generation gone
+    /// and mints nothing (<see cref="WorldPopulation.Stands"/>).</summary>
     internal void RollbackTransferredEntity(int slot) {
         if (Host.Population.TryCaptureTransferredEntity(
             index: slot,
@@ -328,8 +329,8 @@ public sealed partial class WorldGrants {
                     disconnected: [],
                     ordered: true,
                     input: true,
-                    mintedGrants: BuildAdmissionGrants(
-                        principal: admitted.Identity,
+                    mintedGrants: MintGrants(
+                        grantee: admitted.Identity,
                         bodyIndex: admitted.BodyIndex,
                         templates: templates
                     )
@@ -374,8 +375,8 @@ public sealed partial class WorldGrants {
             disconnected: [],
             ordered: !authorityTransferred,
             input: !authorityTransferred,
-            mintedGrants: BuildAdmissionGrants(
-                principal: admitted.Identity,
+            mintedGrants: MintGrants(
+                grantee: admitted.Identity,
                 bodyIndex: admitted.BodyIndex,
                 templates: decision.Templates
             )
@@ -418,17 +419,8 @@ public sealed partial class WorldGrants {
     // recorded cause a replay re-executes; WorldTick.DispatchServerEvent states the rule.
     internal void ApplyLifecycleEvents(IReadOnlyList<WorldPeerEventEntry> admitted, IReadOnlyList<WorldPeerEventEntry> disconnected, bool ordered, bool input, IReadOnlyList<WorldGrant>? mintedGrants = null) {
         if (disconnected.Count > 0) {
-            var revoked = new List<WorldGrant>();
-
-            foreach (var peer in disconnected) {
-                revoked.AddRange(collection: Rows(principal: peer.Identity));
-            }
-
             Host.DispatchServerEvent(
-                serverEvent: new WorldServerEvent.PeerDisconnected(
-                    Entries: [.. disconnected],
-                    RevokedGrants: revoked
-                ),
+                serverEvent: new WorldServerEvent.PeerDisconnected(Entries: [.. disconnected]),
                 ordered: ordered,
                 input: input
             );
@@ -440,16 +432,15 @@ public sealed partial class WorldGrants {
             // the one choke point every admission path in this file funnels an admitted list through.
             Host.Population.SyncBodyCells(definition: Host.Definition);
 
-            // mintedGrants is supplied only by TryAdmitVerifiedParticipant, built from the door's verdict. Every
-            // other admitted-list caller (boot inhabitant reconciliation, world.population's SetSimulatedCount, a
-            // definition swap's post-Rebuild reconciliation) activates a locally-simulated body with no connecting
-            // identity to verify, and mints the census Control/all seed instead.
-            var minted = (mintedGrants ?? BuildDefaultPeerControlGrants(admitted: admitted));
-
+            // Only a door's verdict mints: mintedGrants comes from TryAdmitVerifiedParticipant or a resume of what a
+            // verdict minted. Every other admitted list (a placement's inhabitants at boot, install or count
+            // reconciliation, world.population's census, an autonomous traveller) activates a locally simulated body,
+            // which mints nothing: the world authorises what its own programs do (docs/architecture/worlds.md), and a
+            // row no reader exercises for such a body is only attack surface.
             Host.DispatchServerEvent(
                 serverEvent: new WorldServerEvent.PeerAdmitted(
                     Entries: [.. admitted],
-                    MintedGrants: minted
+                    MintedGrants: (mintedGrants ?? [])
                 ),
                 ordered: ordered,
                 input: input
@@ -457,66 +448,95 @@ public sealed partial class WorldGrants {
         }
     }
 
-    // Builds the concrete minted grant rows for one just-admitted peer from its verified admission templates. A
-    // template can carry neither the Principal nor a body subject — both are unknowable until admission assigns an
-    // index and generation — so those are the only fields this fills in; every other field passes through unchanged.
-    private static List<WorldGrant> BuildAdmissionGrants(Principal principal, int bodyIndex, IReadOnlyList<WorldAdmissionGrant> templates) {
+    // Mints a verdict's templates for one grantee once admission has assigned it a principal and a body
+    // (WorldAdmissionGrant.MintFor fills in only those). A peer takes every template; a session takes only the rows
+    // that name a subject (named: true), and an embodiment only the body-relative rest (named: false).
+    private static List<WorldGrant> MintGrants(Principal grantee, int bodyIndex, IReadOnlyList<WorldAdmissionGrant> templates, bool? named = null) {
         var minted = new List<WorldGrant>(capacity: templates.Count);
 
         foreach (var template in templates) {
-            minted.Add(item: new WorldGrant(
-                Grantee: principal,
-                Capability: template.Capability,
-                Subject: template.SubjectFor(bodyIndex: bodyIndex),
-                Exclusive: template.Exclusive,
-                Budget: template.Budget,
-                EventBudget: template.EventBudget,
-                KindMask: template.KindMask
-            ));
-        }
-
-        return minted;
-    }
-    private static List<WorldGrant> BuildDefaultPeerControlGrants(IReadOnlyList<WorldPeerEventEntry> admitted) {
-        var minted = new List<WorldGrant>(capacity: admitted.Count);
-
-        foreach (var peer in admitted) {
-            minted.Add(item: new WorldGrant(
-                Grantee: peer.Identity,
-                Capability: WorldCapability.Control,
-                Subject: GrantSubject.All,
-                Exclusive: false
-            ));
+            if ((named is not { } wanted) || ((template.Subject is not null) == wanted)) {
+                minted.Add(item: template.MintFor(grantee: grantee, bodyIndex: bodyIndex));
+            }
         }
 
         return minted;
     }
 
-    // Re-establishes admission grants for every peer connection ApplyRebuild's snapshot pass captured (admitted,
-    // NOT parked — see that pass's own remarks) — after WorldGrants.Reset wiped the whole runtime grant table. A
-    // peer is a CONNECTION, not a document row or a boot-time seat, so nothing in WorldGrants.Reset or the
-    // document-Grants replay re-establishes it — this is the one thing that must run AFTER both.
+    // The rows every connected peer (admitted, not parked) holds, by body index: what an authority transition that
+    // re-authorizes peers reads as each peer's standing before it changes anything. A parked peer has no live session
+    // to act through, so it is re-authorized only when it reconnects.
+    internal IReadOnlyDictionary<int, IReadOnlyList<WorldGrant>> CapturePeerRows() {
+        var rows = new Dictionary<int, IReadOnlyList<WorldGrant>>();
+        if (m_host is null) { return rows; }
+        for (var index = Host.Population.LocalSeatCount; (index < Host.Population.Capacity); index++) {
+            if (!Host.Population.IsAdmittedPeer(bodyIndex: index) || Host.Population.IsParked(index: index)) { continue; }
+            rows[index] = Rows(principal: Host.Population.PeerPrincipal(index: index));
+        }
+        return rows;
+    }
+
+    // What a connected peer is minted under a candidate's admission section, decided by the door that admitted it: an
+    // arrival against its source authority's row, a connection against its verified identity and retained trust (mode and
+    // pinned key), so a different proof cannot inherit the connection. Null when no row admits it any longer.
+    private WorldAdmissionVerdict? Reauthorized(WorldDefinition candidate, int index) {
+        var admission = Host.Population.Admission(bodyIndex: index);
+
+        if (admission.AuthorityTransferred) {
+            return ((WorldAdmissionDoor.TryAdmitArrival(entries: candidate.Admission, sourceAuthority: admission.IdentityDomain,
+                verdict: out var arrival, kind: WorldAdmissionArrival.Visitor) is null) ? arrival : null);
+        }
+        return (WorldAdmissionDoor.TryMatchEntry(entries: candidate.Admission, domain: admission.IdentityDomain, subject: admission.IdentitySubject,
+            trustIdentity: admission.Trust, verdict: out var matched) ? matched : null);
+    }
+
+    // The rows an admission change takes from connected peers, folded into the change's own authority transition so the
+    // transition validates the table as it will stand: every row a peer no row admits any longer holds, as a document
+    // replacement's reset would take them, and each row a still-admitted peer's prior admission minted that its current
+    // row no longer mints with the same terms. ReauthorizePeers mints the rest once the transition installs.
+    internal IReadOnlyList<WorldGrant> PeerAdmissionRemovals(WorldDefinition candidate, IReadOnlyDictionary<int, IReadOnlyList<WorldGrant>> peerRows) {
+        var removes = new List<WorldGrant>();
+
+        foreach (var (index, rows) in peerRows) {
+            var current = Reauthorized(candidate: candidate, index: index);
+            var baseline = Host.Population.PeerAdmissionInstalledGrantTemplates(bodyIndex: index)
+                .Select(selector: template => (template.Capability, template.SubjectFor(bodyIndex: index))).ToHashSet();
+
+            removes.AddRange(collection: AdmissionRowsTaken(held: rows, priorKeys: baseline,
+                next: ((current?.Templates is { } templates) ? MintGrants(bodyIndex: index, grantee: Host.Population.PeerPrincipal(index: index), templates: templates).ToHashSet() : null)));
+        }
+        return removes;
+    }
+    // The rows a re-decided admission takes from what one grantee holds: every row, when no admission row admits it any
+    // longer (next is null); otherwise each row its prior admission minted (priorKeys) that the admitting row no longer
+    // mints with the same terms. Peers (PeerAdmissionRemovals) and sessions (SessionAdmissionChanges) are re-decided
+    // through this one rule.
+    private static IEnumerable<WorldGrant> AdmissionRowsTaken(IReadOnlyList<WorldGrant> held, HashSet<(WorldCapability Capability, GrantSubject Subject)> priorKeys, HashSet<WorldGrant>? next) =>
+        ((next is null) ? held : held.Where(predicate: row => (priorKeys.Contains(item: (row.Capability, row.Subject)) && !next.Contains(item: row))));
+
+    // Re-establishes admission grants for every peer connection an authority transition captured (CapturePeerRows),
+    // once the transition has installed: after a reset wiped the whole runtime grant table (a peer is a CONNECTION, not a
+    // document row or a boot-time seat, so nothing in the reset or the document-Grants replay re-establishes it), or
+    // after a live admission change's transition took the rows PeerAdmissionRemovals named. One routine for both, so a
+    // mutation, an undo and a document replacement re-authorize a peer alike.
     //
     // Re-authorizes each peer rather than replaying its stored, connection-time templates, so a world.revoke
-    // against a peer, or an operator narrowing/removing its admission entry, is honored across a
-    // world.reset/load/reload rather than silently undone:
+    // against a peer, or an operator narrowing/removing its admission entry, is honored rather than silently undone:
     //
-    //  1. Re-match the peer's verified claim names AND retained admission trust (mode and pinned key identity)
-    //     against the candidate's admission entries through WorldAdmissionDoor.TryMatchEntry. A different proof
-    //     mode or key cannot inherit the connection. No match (the verifying entry was removed or replaced)
-    //     ends transferred embodiments; connection owners evict their own live sessions and disconnect once.
+    //  1. Re-match the peer through Reauthorized. No match (the verifying entry was removed or replaced) ends
+    //     transferred embodiments; connection owners evict their own live sessions and disconnect once.
     //  2. A match's CURRENT Grants list governs, not the stored connection-time templates — narrower or wider than
     //     what was minted at connection, exactly as if this peer connected fresh right now.
-    //  3. Any row that WAS successfully installed in the peer's prior authorization, but is missing from the caller's preRebuildPeerRows
-    //     snapshot (taken an instant before the wipe), was explicitly revoked live — that omission is preserved
-    //     rather than re-derived, because live revocation is runtime state a document can never express. The baseline
-    //     advances to the successfully-installed rows after every re-authorization, so a policy row rejected by the
-    //     grant door is retried later rather than misremembered as revoked.
+    //  3. Any row that WAS successfully installed in the peer's prior authorization, but is missing from the captured
+    //     priorPeerRows (taken before the transition changed anything), was explicitly revoked live — that omission is
+    //     preserved rather than re-derived, because live revocation is runtime state a document can never express. The
+    //     baseline advances to the successfully-installed rows after every re-authorization, so a policy row rejected by
+    //     the grant door is retried later rather than misremembered as revoked.
     //
     // A re-grant of an already-held row is a no-op acceptance, not a duplicate (WorldGrants keys on the (principal,
     // capability, subject) triple).
-    internal void RemintPeerAdmissionGrants(WorldDefinition candidate, IReadOnlyDictionary<int, IReadOnlyList<WorldGrant>> preRebuildPeerRows) {
-        foreach (var (index, priorRows) in preRebuildPeerRows) {
+    internal void ReauthorizePeers(WorldDefinition candidate, IReadOnlyDictionary<int, IReadOnlyList<WorldGrant>> priorPeerRows) {
+        foreach (var (index, priorRows) in priorPeerRows) {
             var principal = Host.Population.PeerPrincipal(index: index);
             var baselineTemplates = Host.Population.PeerAdmissionInstalledGrantTemplates(bodyIndex: index);
 
@@ -542,29 +562,7 @@ public sealed partial class WorldGrants {
                 revokedKeys: revokedKeys
             );
 
-            // An arrival is re-authorized against its own authority row, a connection against its identity row: the
-            // same door decides both, from the candidate document rather than the connection-time policy.
-            var stillTrusted = (admission.AuthorityTransferred
-                ? ((Protocol.WorldAdmissionDoor.TryAdmitArrival(
-                    entries: candidate.Admission,
-                    sourceAuthority: admission.IdentityDomain,
-                    verdict: out var arrivalVerdict,
-                    kind: Protocol.WorldAdmissionArrival.Visitor
-                ) is null)
-                    ? arrivalVerdict
-                    : null)
-                : (Protocol.WorldAdmissionDoor.TryMatchEntry(
-                    entries: candidate.Admission,
-                    domain: admission.IdentityDomain,
-                    subject: admission.IdentitySubject,
-                    trustIdentity: admission.Trust,
-                    verdict: out var matchedVerdict
-                )
-                    ? matchedVerdict
-                    : null
-            ));
-
-            if (stillTrusted is not { } current) {
+            if (Reauthorized(candidate: candidate, index: index) is not { } current) {
                 if (admission.AuthorityTransferred &&
                     Host.Population.TryCaptureTransferredEntity(index: index, peer: out var peer)) {
                     ApplyLifecycleEvents(admitted: [], disconnected: [peer], ordered: false, input: false);
@@ -586,10 +584,7 @@ public sealed partial class WorldGrants {
 
             foreach (var template in current.Templates.OrderByDescending(keySelector: row => (row.Capability == WorldCapability.Operate))) {
                 if (revokedKeys.Contains(item: (template.Capability, template.SubjectFor(bodyIndex: index)))) { continue; }
-                var row = new WorldGrant(principal, template.Capability, template.SubjectFor(bodyIndex: index), template.Exclusive,
-                    Budget: template.Budget, EventBudget: template.EventBudget, KindMask: template.KindMask);
-
-                if (TryGrant(row, Principal.World, out var reason)) { installedTemplates.Add(item: template); } else { Host.Document.DenyGrantTable(("admission grant refused: " + reason), SubmissionEnvelope.LocalConnectionId, 0); }
+                if (TryGrant(template.MintFor(grantee: principal, bodyIndex: index), Principal.World, out var reason)) { installedTemplates.Add(item: template); } else { Host.Document.DenyGrantTable(("admission grant refused: " + reason), SubmissionEnvelope.LocalConnectionId, 0); }
             }
 
             // The next absence comparison may only contain rows that ACTUALLY reached the live table. An authored
@@ -924,21 +919,28 @@ public sealed partial class WorldGrants {
     /// <param name="connectionId">The submitting envelope's connection id (see <see cref="WorldEditEcho.ConnectionId"/>);
     /// defaults to the local connection for a direct caller with no originating envelope.</param>
     /// <param name="correlationId">The submitting envelope's correlation id; defaults to none.</param>
-    internal void ApplySessionLever(WorldSessionLever lever, Principal principal, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) {
+    internal WorldSubmissionResult ApplySessionLever(WorldSessionLever lever, Principal principal, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) {
         if (Allows(
             principal: principal,
             capability: WorldCapability.Mutate,
             subject: GrantSubject.Section(section: lever.Section)
         ) is { IsAllowed: false } verdict) {
+            var denial = $"{principal.Describe()} cannot mutate section:{lever.Section.ToString().ToLowerInvariant()} ({verdict.DescribeDenial()}) — {lever.Name} lever dropped";
+
             Host.Document.DenyGrantTable(
-                denial: $"{principal.Describe()} cannot mutate section:{lever.Section.ToString().ToLowerInvariant()} ({verdict.DescribeDenial()}) — {lever.Name} lever dropped",
+                denial: denial,
                 connectionId: connectionId,
                 correlationId: correlationId
             );
 
-            return;
+            return new WorldSubmissionResult.Refusal(
+                Code: "world.grant.denied",
+                Detail: denial
+            );
         }
 
         Host.Output.DeliverSessionLever(lever: lever);
+
+        return WorldSubmissionResult.Ack.Instance;
     }
 }

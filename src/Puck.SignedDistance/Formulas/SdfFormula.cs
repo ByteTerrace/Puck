@@ -26,7 +26,7 @@ internal enum SdfFormulaOp {
     Vector2, Vector3, Abs, Min, Max, Clamp, Lerp, Length, Dot, SegmentParameter, MinLength,
     ScaledRatio, Power, FiniteOr, Ellipse2D, Equal, Less, LessEqual, Greater, GreaterEqual, And, Select, Call,
     Round, Floor, MultiplyComponents, DivideComponents, RotateInverse, Smoothstep, Fbm3, CellDistance, Sqrt, Detach,
-    SweepSearch, Sin, Cos, Exp2, Component, WithComponent,
+    SweepSearch, Sin, SinCos, Exp2, Component, WithComponent,
     // The machine reader's conditions (SdfFormulaMachine): either, not, and whether a float is finite.
     Or, Not, Finite,
 }
@@ -275,8 +275,8 @@ internal partial class SdfFormula {
     // it reads an active input, except where its derivative is zero everywhere it is defined (a rounding, a comparison),
     // and an active node lowers to the dual library's function of its operation while an inactive one keeps the plain
     // reader's text. A helper is emitted once for each pattern of active arguments its callers pass, as an overload. A node
-    // the fixed-point target has no dual of (a loop the kernels carry as a primitive: the cell noise, a power whose exponent
-    // varies) leaves the formula without a fixed-point dual, and its readers there take the stencil.
+    // the fixed-point target cannot differentiate, such as a power whose exponent varies, leaves the formula without a
+    // fixed-point dual. Its callers take the stencil.
     private static readonly string[] DualStates = ["p", "current", "candidate", "distance", "weight"];
 
     // A formula whose fixed-point dual would need a node that target has no dual of.
@@ -405,8 +405,6 @@ internal partial class SdfFormula {
             return string.Concat(Enumerable.Range(from, node.Inputs.Length - from).Select(index => ", " + Value(index)));
         }
         string Function(string name, params string[] operands) => DualFunction(name, shader) + "(" + string.Join(", ", operands) + ")";
-        // A primitive of each reader whose dual only the kernels carry.
-        string KernelOnly(string text) => shader ? text : throw new DualUncovered(node.Op);
         return node.Op switch {
             SdfFormulaOp.Name => node.Text,
             SdfFormulaOp.Add => Function("sdfdAdd", Operand(0), Operand(1)),
@@ -452,13 +450,14 @@ internal partial class SdfFormula {
             SdfFormulaOp.Fbm3 => shader
                 ? "sdfFbm3(" + Lifted(0) + Constants(1) + ")"
                 : (ActiveAt(1) || ActiveAt(2) || ActiveAt(3) || ActiveAt(4)) ? throw new DualUncovered(node.Op) : $"Pcg3dLatticeNoise.Fbm3(q: {Lifted(0)}, seed: {Value(1)}, octaves: ((int){Value(2)}), gain: {Value(3)}, lacunarity: {Value(4)})",
-            SdfFormulaOp.CellDistance => KernelOnly("sdfCellDistance(" + Lifted(0) + Constants(1) + ")"),
-            // The kernels take the search's gradient by its own taps (field/sdf-shapes.hlsli); the fixed-point gradient
-            // walk meets it as uncovered at run time and takes the stencil there alone.
-            SdfFormulaOp.SweepSearch => shader ? "sdfSweepSearch(" + Lifted(0) + Constants(1) + ")" : "DualUncovered()",
+            SdfFormulaOp.CellDistance => shader
+                ? "sdfCellDistance(" + Lifted(0) + Constants(1) + ")"
+                : (ActiveAt(1) || ActiveAt(2) || ActiveAt(3)) ? throw new DualUncovered(node.Op) : $"SampleCells({Lifted(0)}, {Value(1)}, ((SdfCellMode){Value(2)}), {Value(3)})",
+            SdfFormulaOp.SweepSearch => (shader ? "sdfSweepSearch(" : "SdfSweepSearch(") + Lifted(0) + Constants(1) + ")",
             SdfFormulaOp.Sin => Function("sdfdSin", Lifted(0)),
-            SdfFormulaOp.Cos => Function("sdfdCos", Lifted(0)),
+            SdfFormulaOp.SinCos => Function("sdfdSinCos", Lifted(0)),
             SdfFormulaOp.Exp2 => Function("sdfdExp2", Lifted(0)),
+            SdfFormulaOp.Sqrt => Function("sdfdSqrt", Lifted(0)),
             // The index is a header lane, never a dual.
             SdfFormulaOp.Component => Function("sdfdComponent", Lifted(0), Value(1)),
             SdfFormulaOp.WithComponent => Function("sdfdWithComponent", Lifted(0), Value(1), Lifted(2)),
@@ -709,7 +708,7 @@ internal partial class SdfFormula {
             // The warps' trigonometry, exponential and axis selection have no enclosure in the affine library; their ops
             // keep the box walk's interval rules (SdfFieldEvaluator.WarpBounds, RenderWarpBounds).
             SdfFormulaOp.Ellipse2D or SdfFormulaOp.Fbm3 or SdfFormulaOp.CellDistance or SdfFormulaOp.SweepSearch
-                or SdfFormulaOp.Sin or SdfFormulaOp.Cos or SdfFormulaOp.Exp2 or SdfFormulaOp.Component or SdfFormulaOp.WithComponent => throw new AffineUncovered(node.Op),
+                or SdfFormulaOp.Sin or SdfFormulaOp.SinCos or SdfFormulaOp.Exp2 or SdfFormulaOp.Component or SdfFormulaOp.WithComponent => throw new AffineUncovered(node.Op),
             SdfFormulaOp.Call => AffineCall(node, names, written, output),
             _ => throw new InvalidOperationException($"Field formula operation {node.Op} has no affine lowering."),
         };
@@ -722,6 +721,150 @@ internal partial class SdfFormula {
         return Call(function.NameIn(shader: false), node.Inputs.Select((input, index) =>
             mask[index] ? Affine(input, names, written, output) : AffineValue(input, names, written, output))
             .Concat(function.UsesPower ? ["ref powerWork"] : []));
+    }
+
+    // === The interval reader ===========================================================================================
+    // A sixth lowering, the blends' bounds over a box: each formula again as an overload of the same name over
+    // FixedInterval, every scalar it reads an interval (the walk state and each lane's enclosure) and every step one
+    // carrier operation rounded outward (Puck.Maths' FixedInterval), so its answer holds the fixed-point reader's at every
+    // point of its operands' intervals, and a bounded answer proves no step of that reader leaves the carrier. A comparison
+    // answers a FixedAffineTruth, and a guarded return the intervals cannot decide joins its value into the answer and
+    // walks on to the next step. Only the scalar arithmetic the blends read is lowered (a length of a two-vector it builds
+    // included); a formula reaching another node has no interval overload.
+    private sealed class IntervalUncovered(SdfFormulaOp op) : Exception($"Field formula operation {op} has no interval lowering.");
+
+    internal static string EmitAllFixedInterval(out HashSet<SdfFormula> covered, params SdfFormula[] formulas) {
+        var written = new HashSet<string>();
+        var output = new StringBuilder();
+
+        covered = [];
+        foreach (var formula in formulas) {
+            if (formula.Result != SdfFormulaType.Scalar) { continue; }
+            try {
+                formula.EmitInterval(output: output, written: written);
+                _ = covered.Add(formula);
+            } catch (IntervalUncovered) { }
+        }
+        return output.ToString().TrimEnd() + "\n";
+    }
+
+    private void EmitInterval(StringBuilder output, HashSet<string> written) {
+        if (!written.Add(Name + "/interval")) { return; }
+        try {
+            var parameters = Parameters(shader: false).ToArray();
+            if (parameters.Any(static parameter => parameter.Type != SdfFormulaType.Scalar) || UsesPower) { throw new IntervalUncovered(SdfFormulaOp.Name); }
+            var guarded = m_steps.Any(static step => step.When is not null);
+            var body = new StringBuilder();
+            body.Append("    private static FixedInterval ").Append(Call(NameIn(shader: false), parameters.Select(static parameter => "FixedInterval " + parameter.Name))).Append(" {\n");
+            if (guarded) { body.Append("        FixedInterval intervalPending = default;\n        var intervalJoined = false;\n"); }
+            foreach (var step in m_steps) {
+                body.Append("        ");
+                if (step.When is { } condition) {
+                    body.Append("{ var intervalWhen = ").Append(IntervalTruth(condition, written, output))
+                        .Append("; if (intervalWhen != FixedAffineTruth.False) { var intervalValue = ").Append(Interval(step.Value, written, output))
+                        .Append("; if (intervalWhen == FixedAffineTruth.True) { return (intervalJoined ? FixedInterval.Union(intervalPending, intervalValue) : intervalValue); } ")
+                        .Append("intervalPending = (intervalJoined ? FixedInterval.Union(intervalPending, intervalValue) : intervalValue); intervalJoined = true; } }\n");
+                    if (IntervalNarrowing(condition) is { } narrowing) { body.Append("        ").Append(narrowing).Append('\n'); }
+                } else if (step.Name is { } name) {
+                    body.Append("var ").Append(name).Append(" = ").Append(Interval(step.Value, written, output)).Append(";\n");
+                } else if (guarded) {
+                    body.Append("{ var intervalValue = ").Append(Interval(step.Value, written, output)).Append("; return (intervalJoined ? FixedInterval.Union(intervalPending, intervalValue) : intervalValue); }\n");
+                } else {
+                    body.Append("return ").Append(Interval(step.Value, written, output)).Append(";\n");
+                }
+            }
+            output.Append(body.Append("    }\n")).Append('\n');
+        } catch (IntervalUncovered) {
+            _ = written.Remove(Name + "/interval");
+            throw;
+        }
+    }
+
+    // A scalar node as the interval library's call.
+    private static string Interval(SdfFormulaNode node, HashSet<string> written, StringBuilder output) {
+        if (node.Type != SdfFormulaType.Scalar) { throw new IntervalUncovered(node.Op); }
+        string At(int index) => Interval(node.Inputs[index], written, output);
+        return node.Op switch {
+            SdfFormulaOp.Name => node.Text,
+            SdfFormulaOp.Literal or SdfFormulaOp.Constant => $"FixedInterval.FromPoint(value: {Render(node, shader: false)})",
+            SdfFormulaOp.Add => $"({At(0)} + {At(1)})",
+            SdfFormulaOp.Subtract => $"({At(0)} - {At(1)})",
+            SdfFormulaOp.Multiply => $"({At(0)} * {At(1)})",
+            SdfFormulaOp.Divide => $"({At(0)} / {At(1)})",
+            SdfFormulaOp.Negate => $"(-{At(0)})",
+            SdfFormulaOp.Abs => $"FixedInterval.Abs(value: {At(0)})",
+            SdfFormulaOp.Min => $"FixedInterval.Min(first: {At(0)}, second: {At(1)})",
+            SdfFormulaOp.Max => $"FixedInterval.Max(first: {At(0)}, second: {At(1)})",
+            SdfFormulaOp.Clamp => $"FixedInterval.Clamp(value: {At(0)}, minimum: {At(1)}, maximum: {At(2)})",
+            SdfFormulaOp.Floor => $"FixedInterval.Floor(value: {At(0)})",
+            SdfFormulaOp.Sqrt => $"FixedInterval.Sqrt(value: {At(0)})",
+            // Detaching drops a value's derivative, never its enclosure.
+            SdfFormulaOp.Detach => At(0),
+            // The carrier's length rounds the exact sum of squares once, which the interval's magnitude encloses.
+            SdfFormulaOp.Length when node.Inputs[0].Op == SdfFormulaOp.Vector2 =>
+                $"FixedInterval.Magnitude(x: {Interval(node.Inputs[0].Inputs[0], written, output)}, y: {Interval(node.Inputs[0].Inputs[1], written, output)})",
+            SdfFormulaOp.Call => IntervalCall(node, written, output),
+            _ => throw new IntervalUncovered(node.Op),
+        };
+    }
+
+    // Past a guard whose condition compares a named value with a constant, the point reader holds only the values the
+    // condition refuses, so the name's interval narrows to them there: a guard that keeps a later divisor off zero keeps
+    // its interval off zero too. The narrowed interval is never empty, since a guard true over all of it has returned.
+    private static string? IntervalNarrowing(SdfFormulaNode condition) {
+        static bool IsPoint(SdfFormulaNode node) => node.Op is SdfFormulaOp.Literal or SdfFormulaOp.Constant;
+        if (condition.Op is not (SdfFormulaOp.Less or SdfFormulaOp.LessEqual or SdfFormulaOp.Greater or SdfFormulaOp.GreaterEqual)) { return null; }
+        var (left, right) = (condition.Inputs[0], condition.Inputs[1]);
+        // The comparison read as name OP point, its sense turned when the name stands on the right.
+        var (name, point, op) = (left.Op == SdfFormulaOp.Name && IsPoint(right)) ? (left.Text, right, condition.Op)
+            : (right.Op == SdfFormulaOp.Name && IsPoint(left)) ? (right.Text, left, condition.Op switch {
+                SdfFormulaOp.Less => SdfFormulaOp.Greater,
+                SdfFormulaOp.LessEqual => SdfFormulaOp.GreaterEqual,
+                SdfFormulaOp.Greater => SdfFormulaOp.Less,
+                _ => SdfFormulaOp.LessEqual,
+            })
+            : ((string?)null, left, condition.Op);
+        if (name is null) { return null; }
+        var value = Render(point, shader: false);
+        // A refused name < p is at least p, a refused name ≤ p at least a raw past it, and the mirror images below.
+        return op switch {
+            SdfFormulaOp.Less => $"{name} = FixedInterval.Max(first: {name}, second: FixedInterval.FromPoint(value: {value}));",
+            SdfFormulaOp.LessEqual => $"{name} = FixedInterval.Max(first: {name}, second: FixedInterval.FromPoint(value: ({value} + FixedQ4816.Epsilon)));",
+            SdfFormulaOp.Greater => $"{name} = FixedInterval.Min(first: {name}, second: FixedInterval.FromPoint(value: {value}));",
+            _ => $"{name} = FixedInterval.Min(first: {name}, second: FixedInterval.FromPoint(value: ({value} - FixedQ4816.Epsilon)));",
+        };
+    }
+
+    // A condition as a truth over the intervals.
+    private static string IntervalTruth(SdfFormulaNode node, HashSet<string> written, StringBuilder output) {
+        string Compare(string name, int left, int right) => $"FixedInterval.{name}(left: {Interval(node.Inputs[left], written, output)}, right: {Interval(node.Inputs[right], written, output)})";
+        return node.Op switch {
+            SdfFormulaOp.Less => Compare("Less", 0, 1),
+            SdfFormulaOp.LessEqual => Compare("LessEqual", 0, 1),
+            SdfFormulaOp.Greater => Compare("Less", 1, 0),
+            SdfFormulaOp.GreaterEqual => Compare("LessEqual", 1, 0),
+            SdfFormulaOp.Equal => Compare("Equal", 0, 1),
+            SdfFormulaOp.And => $"FixedAffineForms.And({IntervalTruth(node.Inputs[0], written, output)}, {IntervalTruth(node.Inputs[1], written, output)})",
+            _ => throw new IntervalUncovered(node.Op),
+        };
+    }
+
+    // The call an interval dispatch makes for a formula over its instruction: each lane's enclosure in its raw's place, a
+    // constant argument as the point it is, the walk state by its own name.
+    internal string DispatchInterval() {
+        const string Lane = "instruction.Data";
+
+        return Call(NameIn(shader: false), Parameters(shader: false).Select(static parameter => parameter.Fixed! switch {
+            var argument when !parameter.Bound || EnclosedStates.Contains(argument) => argument,
+            var argument when argument.StartsWith(Lane, StringComparison.Ordinal) && (argument.Length == (Lane.Length + 2)) => "instruction.Bounds" + argument.Substring(Lane.Length),
+            var argument => $"FixedInterval.FromPoint(value: {argument})",
+        }));
+    }
+
+    private static string IntervalCall(SdfFormulaNode node, HashSet<string> written, StringBuilder output) {
+        var function = node.Function!;
+        function.EmitInterval(output: output, written: written);
+        return Call(function.NameIn(shader: false), node.Inputs.Select(input => Interval(input, written, output)));
     }
 
     protected SdfFormulaNode Invoke(params ISdfFormulaValue[] arguments) {
@@ -830,7 +973,7 @@ internal partial class SdfFormula {
             // a primitive of each reader: SdfFieldEvaluator.SdfSweepSearch and sdfSweepSearch (field/sdf-shapes.hlsli).
             SdfFormulaOp.SweepSearch => shader ? $"sdfSweepSearch({Arguments()})" : $"SdfSweepSearch({Arguments()})",
             SdfFormulaOp.Sin => Math("Sin"),
-            SdfFormulaOp.Cos => Math("Cos"),
+            SdfFormulaOp.SinCos => shader ? $"sdfSinCos({At(0)})" : $"SdfSinCos({At(0)})",
             SdfFormulaOp.Exp2 => Math("Exp2"),
             // A vector's component at an index a header lane holds: the kernels select it by comparison
             // (Shared/component.hlsli), the carriers index it.

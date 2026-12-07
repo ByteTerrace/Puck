@@ -64,6 +64,9 @@ internal static class BenchmarkSummary {
             : ((run["machine"]?["verdict"]?.GetValue<string>() == BenchmarkConditions.Unwatched)
                 ? "- Machine: UNWATCHED: no verb read the rest of the machine while it played; only the adapter's clock was judged.\n"
                 : "- Machine: clean.\n")));
+        if (BenchmarkConditions.PartialOf(run: run) is { Count: > 0 } partial) {
+            _ = text.Append(value: $"- World: PARTIAL, no verdict: {string.Join(separator: "; ", values: partial)}.\n");
+        }
         if (run["complete"]?.GetValue<bool>() != true) {
             _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"- Ended early: {run["ended"]}.\n");
         }

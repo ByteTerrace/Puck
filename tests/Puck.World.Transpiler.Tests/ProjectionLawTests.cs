@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Puck.Abstractions.Documents;
-using Puck.Transpiler.Lowering;
 using Puck.World.Transpiler.Decompiler;
 using Xunit;
 
@@ -31,13 +30,9 @@ public class ProjectionLawTests {
     }
     // The verdict names the construct, so the caller passes `label` rather than letting a mismatch report a bare
     // JSON pointer.
-    //
-    // A document whose print is longer than the source limit (PUCK047) cannot close the print half: the generated
-    // worlds' source never spells their rows out, and they stay under the format half.
     private static void AssertPrintsBackToItself(JsonObject document, string label) {
         var printed = WorldDecompiler.Decompile(root: document);
 
-        if (printed.Length > DocumentEvaluationBudget.TextLimit) { return; }
         var recompiled = Compile(
             label: $"{label}: the printed source",
             source: printed

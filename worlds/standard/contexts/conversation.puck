@@ -92,16 +92,26 @@ function conversationSaying(script) = concat(
 // ground plane and `height` up or down. `script` is what every speaker says (see above). A body's cells in
 // `conversationWith` and `conversationAction` are written when it first talks. The talking seat's controls are the
 // `conversation` binding group: the step keys, the pick button, the context button to leave and the back button.
-template conversationPlay(speakers, script, radius = 1.5, height = 2, stepUpSources = [
-  "keyboard.w"
-  "gamepad.dpadUp"
-], stepDownSources = [
-  "keyboard.s"
-  "gamepad.dpadDown"
-], pickSources = [
-  "keyboard.space"
-  "gamepad.buttonSouth"
-], leaveSources = ["gamepad.rightShoulder"], backSources = ["gamepad.buttonEast"]) {
+template conversationPlay(
+  speakers,
+  script,
+  radius = 1.5,
+  height = 2,
+  stepUpSources = [
+    "keyboard.w"
+    "gamepad.dpadUp"
+  ],
+  stepDownSources = [
+    "keyboard.s"
+    "gamepad.dpadDown"
+  ],
+  pickSources = [
+    "keyboard.space"
+    "gamepad.buttonSouth"
+  ],
+  leaveSources = ["gamepad.rightShoulder"],
+  backSources = ["gamepad.buttonEast"]
+) {
   let count = length(speakers)
   let shown = ({ idle [""], greeting [], marker: "> ", unmarked: "  " } with script)
   let choices = map(shown.choices, choice => ({ reply [], sets [], action: 0, leaves: false } with choice))

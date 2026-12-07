@@ -700,7 +700,7 @@ the resolver keys every global resolution to one scope key, a persisted
 destination refuses two running instances of one origin as ambiguous, and the
 transfer door aborts a transfer the leave rule refuses instead of deferring it,
 with a retry ceiling of eight ticks **[opened]**
-(`src/Puck.World.Schema/WorldSessionResolver.cs:65`):
+(`src/Puck.World.Schema/WorldSessionResolver.cs:78`):
 
 ```csharp
     public const string GlobalScopeKey = "global";
@@ -815,7 +815,7 @@ nothing in `src/` binds an authority to an account or marks one neutral
 **The seat's view.** The first revision moved the host's view of a table from
 the dealer to the room without noticing. A screen in a player's room observes
 a nested destination as the room's authority, into the room's mirror
-**[opened]** (`src/Puck.World.Server/WorldInstanceHost.ScreenSessions.cs:373-376`):
+**[opened]** (`src/Puck.World.Server/WorldInstanceHost.ScreenSessions.cs:408-411`):
 
 ```csharp
         if (target!.Server.TryObserveAsSession(

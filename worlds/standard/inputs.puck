@@ -20,16 +20,18 @@ channels [
   { composition: true, name: "mantle", shape: Binary }
   // Pressed, it steps a player to the next suit their avatar owns (player/player.puck).
   { composition: true, name: "suit", shape: Binary }
+  // The move pair is camera-framed: a push is the way the camera looks, and a walker that faces its travel turns to it
+  // (kits.puck's walkerMotion); while it aims or holds a lock it strafes instead.
   {
     composition: false
-    frame: Heading
+    frame: Camera
     name: "forward"
     role: MoveAdvance
     shape: Bipolar
   }
   {
     composition: false
-    frame: Heading
+    frame: Camera
     name: "strafe"
     role: MoveStrafe
     shape: Bipolar

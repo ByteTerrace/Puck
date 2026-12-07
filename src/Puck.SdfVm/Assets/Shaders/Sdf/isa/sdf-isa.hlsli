@@ -56,26 +56,40 @@
 #define SDF_SHAPE_PATH                20u
 
 // Puck.SignedDistance.SdfBlendOp.
-#define SDF_BLEND_UNION                     0u
-#define SDF_BLEND_SMOOTH_UNION              1u
-#define SDF_BLEND_SUBTRACTION               2u
-#define SDF_BLEND_INTERSECTION              3u
-#define SDF_BLEND_XOR                       4u
-#define SDF_BLEND_SMOOTH_INTERSECTION       5u
-#define SDF_BLEND_SMOOTH_SUBTRACTION        6u
-#define SDF_BLEND_CHAMFER_UNION             7u
-#define SDF_BLEND_CHAMFER_INTERSECTION      8u
-#define SDF_BLEND_CHAMFER_SUBTRACTION       9u
-#define SDF_BLEND_GROOVE_UNION              10u
-#define SDF_BLEND_PIPE_UNION                11u
-#define SDF_BLEND_MORPH                     12u
-#define SDF_BLEND_GROOVE_SUBTRACTION        13u
-#define SDF_BLEND_PIPE_SUBTRACTION          14u
-#define SDF_BLEND_STAIRS_UNION              15u
-#define SDF_BLEND_STAIRS_SUBTRACTION        16u
-#define SDF_BLEND_CUBIC_SMOOTH_UNION        17u
-#define SDF_BLEND_CUBIC_SMOOTH_INTERSECTION 18u
-#define SDF_BLEND_CUBIC_SMOOTH_SUBTRACTION  19u
+#define SDF_BLEND_UNION                        0u
+#define SDF_BLEND_SMOOTH_UNION                 1u
+#define SDF_BLEND_SUBTRACTION                  2u
+#define SDF_BLEND_INTERSECTION                 3u
+#define SDF_BLEND_XOR                          4u
+#define SDF_BLEND_SMOOTH_INTERSECTION          5u
+#define SDF_BLEND_SMOOTH_SUBTRACTION           6u
+#define SDF_BLEND_CHAMFER_UNION                7u
+#define SDF_BLEND_CHAMFER_INTERSECTION         8u
+#define SDF_BLEND_CHAMFER_SUBTRACTION          9u
+#define SDF_BLEND_GROOVE_UNION                 10u
+#define SDF_BLEND_PIPE_UNION                   11u
+#define SDF_BLEND_MORPH                        12u
+#define SDF_BLEND_GROOVE_SUBTRACTION           13u
+#define SDF_BLEND_PIPE_SUBTRACTION             14u
+#define SDF_BLEND_STAIRS_UNION                 15u
+#define SDF_BLEND_STAIRS_SUBTRACTION           16u
+#define SDF_BLEND_CUBIC_SMOOTH_UNION           17u
+#define SDF_BLEND_CUBIC_SMOOTH_INTERSECTION    18u
+#define SDF_BLEND_CUBIC_SMOOTH_SUBTRACTION     19u
+#define SDF_BLEND_CIRCULAR_SMOOTH_UNION        20u
+#define SDF_BLEND_CIRCULAR_SMOOTH_INTERSECTION 21u
+#define SDF_BLEND_CIRCULAR_SMOOTH_SUBTRACTION  22u
+#define SDF_BLEND_ROUND_UNION                  23u
+#define SDF_BLEND_ROUND_INTERSECTION           24u
+#define SDF_BLEND_ROUND_SUBTRACTION            25u
+#define SDF_BLEND_STAIRS_INTERSECTION          26u
+#define SDF_BLEND_GROOVE_INTERSECTION          27u
+#define SDF_BLEND_PIPE_INTERSECTION            28u
+#define SDF_BLEND_SQUARE_UNION                 29u
+#define SDF_BLEND_SQUARE_SUBTRACTION           30u
+#define SDF_BLEND_VEE_UNION                    31u
+#define SDF_BLEND_VEE_SUBTRACTION              32u
+#define SDF_BLEND_TUBE                         33u
 
 // Puck.SignedDistance.SdfLift.
 #define SDF_LIFT_REVOLVE 0u
@@ -205,7 +219,7 @@
 #define SDF_SWEEP_ROUNDS       12u
 #define SDF_ELLIPSE_ROOT_STEPS 96u
 
-// The mesh bake's lettering stroke rule (sdfGlyph): the cells a thickened stroke aims for, the fewest it may span before the glyph bakes as its ink box, and the share of a glyph's distance band a widening may reach.
+// The mesh bake's lettering stroke rule (sdfGlyph): the cells a thickened stroke aims for, the fewest it may span before the tier leaves the glyph out, and the share of a glyph's distance band a widening may reach.
 #define SDF_GLYPH_THICKEN_CELLS 2.5
 #define SDF_GLYPH_HOLD_CELLS    2.0
 #define SDF_GLYPH_WIDEN_SHARE   0.9

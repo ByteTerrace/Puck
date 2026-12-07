@@ -49,7 +49,7 @@ public enum WorldThemeRole : byte {
 /// <param name="Color">The scrim's opaque fill color.</param>
 /// <param name="Alpha">The scrim's opacity, in <c>[0, 1]</c>.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record WorldThemeScrim(BindableColor Color, BindableScalar Alpha);
+public sealed record WorldThemeScrim(BindableColor Color, [property: DocumentUnit("%")] BindableScalar Alpha);
 /// <summary>The theme's core color roles (<see cref="WorldThemeRole"/>). Every field is a <see cref="BindableColor"/>:
 /// a hex literal, or a <c>state.&lt;row&gt;[.&lt;key&gt;]</c> binding.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -152,7 +152,7 @@ public sealed record WorldThemeConsoleStyle(WorldThemeStyleColor Echo, float Hea
 /// <param name="DotMaxHalf">The center dot's half-extent ceiling, px.</param>
 /// <param name="LabelGap">The hover label's clearance outside the ring, px.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record WorldThemeCursorStyle(float Alpha, float DotRatio, float DotMaxHalf, float LabelGap);
+public sealed record WorldThemeCursorStyle([property: DocumentUnit("%")] float Alpha, float DotRatio, float DotMaxHalf, float LabelGap);
 /// <summary>The radial wheel.</summary>
 /// <param name="RingAlpha">A non-active ring's and the active ring label's opacity.</param>
 /// <param name="ActiveRingAlpha">The active ring's and the hub's opacity.</param>

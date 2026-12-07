@@ -25,49 +25,97 @@ function scatterRandom(stream = 0) = unit(hash(xor(sample.cellId, quantize([stre
 
 // Evaluates a `terrainBand` record (slope, periodic altitude, curvature, and breakup) as a spatial density mask in
 // [0, 1], matching `terrainMaterial` so placement and ground appearance share one authored rule.
-function terrainBandScatterDensity(band, breakup = terrainBreakup, slope = surface.slope, altitude = surface.altitude, curvature = surface.curvature, position = surface.position, footprint = surface.footprint) = terrainBandMask(
+function terrainBandScatterDensity(
   band,
-  slope,
-  altitude,
-  curvature,
-  position,
-  breakup,
-  footprint
-)
+  breakup = terrainBreakup,
+  slope = surface.slope,
+  altitude = surface.altitude,
+  curvature = surface.curvature,
+  position = surface.position,
+  footprint = surface.footprint
+) = terrainBandMask(band, slope, altitude, curvature, position, breakup, footprint)
+
+// The fields every scatter block below shares: how far it streams and how a view thins it, then its seed, state table,
+// variants and program. A block with a thinning band (thinFrom to thinTo) streams to the band's far edge, each view
+// drawing its copies at the share their rank keeps there and shrinking each over the last `thinShrink` of its life in
+// the band; a block without one streams to `streamRadius` (zero leaves the engine's 96 m). A block authors one or the
+// other: both is refused.
+template scatterShared(streamRadius, thinFrom, thinTo, thinShrink, seed, stateTable, variants, program) {
+  if streamRadius > 0 {
+    streamRadius: streamRadius
+  }
+  if thinTo > 0 {
+    thinFrom: thinFrom
+    thinTo: thinTo
+    if thinShrink > 0 {
+      thinShrink: thinShrink
+    }
+  }
+  if seed != 0 {
+    seed: seed
+  }
+  if stateTable != "" {
+    stateTable: stateTable
+  }
+  if length(variants) > 0 {
+    variants: variants
+  }
+  program: program
+}
 
 // Emits a planar surface- or slab-following procedural scatter block inside a placement.
-template groundScatter(bounds, minSpacing, cellSize = 32, streamRadius = 96, program = { density: 1 }, variants = [], alignToSurface = 0.5, randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, seed = 0, stateTable = "", maxPerCell = 256) {
+template groundScatter(
+  bounds,
+  minSpacing,
+  cellSize = 32,
+  streamRadius = 0,
+  program = { density: 1 },
+  variants = [],
+  alignToSurface = 0.5,
+  randomYaw = 360,
+  maxTiltDegrees = 0,
+  thinFrom = 0,
+  thinTo = 0,
+  thinShrink = 0,
+  seed = 0,
+  stateTable = "",
+  maxPerCell = 256
+) {
   scatter {
     domain: Planar
     bounds: bounds
     minSpacing: minSpacing
     cellSize: cellSize
-    streamRadius: streamRadius
     alignToSurface: alignToSurface
     randomYaw: randomYaw
     maxTiltDegrees: maxTiltDegrees
     maxPerCell: maxPerCell
-    if thinTo > 0 {
-      thinFrom: thinFrom
-      thinTo: thinTo
-    }
-    if seed != 0 {
-      seed: seed
-    }
-    if stateTable != "" {
-      stateTable: stateTable
-    }
-    if length(variants) > 0 {
-      variants: variants
-    }
-    program: program
+    scatterShared(streamRadius, thinFrom, thinTo, thinShrink, seed, stateTable, variants, program)
   }
 }
 
 // Emits a spherical/radial procedural scatter block (for moons and round bodies) inside a placement.
-template radialScatter(radius, minSpacing, altitudeMin = -4, altitudeMax = 12, cellSize = 32, streamRadius = 96, program = {
-  density: 1
-}, variants = [], alignToSurface = 1, randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, seed = 0, stateTable = "", maxPerCell = 256) {
+template radialScatter(
+  radius,
+  minSpacing,
+  altitudeMin = -4,
+  altitudeMax = 12,
+  cellSize = 32,
+  streamRadius = 0,
+  program = {
+    density: 1
+  },
+  variants = [],
+  alignToSurface = 1,
+  randomYaw = 360,
+  maxTiltDegrees = 0,
+  thinFrom = 0,
+  thinTo = 0,
+  thinShrink = 0,
+  seed = 0,
+  stateTable = "",
+  maxPerCell = 256
+) {
   scatter {
     domain: Radial
     radius: radius
@@ -75,52 +123,39 @@ template radialScatter(radius, minSpacing, altitudeMin = -4, altitudeMax = 12, c
     altitudeMax: altitudeMax
     minSpacing: minSpacing
     cellSize: cellSize
-    streamRadius: streamRadius
     alignToSurface: alignToSurface
     randomYaw: randomYaw
     maxTiltDegrees: maxTiltDegrees
     maxPerCell: maxPerCell
-    if thinTo > 0 {
-      thinFrom: thinFrom
-      thinTo: thinTo
-    }
-    if seed != 0 {
-      seed: seed
-    }
-    if stateTable != "" {
-      stateTable: stateTable
-    }
-    if length(variants) > 0 {
-      variants: variants
-    }
-    program: program
+    scatterShared(streamRadius, thinFrom, thinTo, thinShrink, seed, stateTable, variants, program)
   }
 }
 
 // Emits a full 3D volumetric progressive blue-noise scatter block inside a placement.
-template volumeScatter(bounds, minSpacing, cellSize = 32, streamRadius = 96, program = { density: 1 }, variants = [], randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, seed = 0, stateTable = "", maxPerCell = 256) {
+template volumeScatter(
+  bounds,
+  minSpacing,
+  cellSize = 32,
+  streamRadius = 0,
+  program = { density: 1 },
+  variants = [],
+  randomYaw = 360,
+  maxTiltDegrees = 0,
+  thinFrom = 0,
+  thinTo = 0,
+  thinShrink = 0,
+  seed = 0,
+  stateTable = "",
+  maxPerCell = 256
+) {
   scatter {
     domain: Volumetric
     bounds: bounds
     minSpacing: minSpacing
     cellSize: cellSize
-    streamRadius: streamRadius
     randomYaw: randomYaw
     maxTiltDegrees: maxTiltDegrees
     maxPerCell: maxPerCell
-    if thinTo > 0 {
-      thinFrom: thinFrom
-      thinTo: thinTo
-    }
-    if seed != 0 {
-      seed: seed
-    }
-    if stateTable != "" {
-      stateTable: stateTable
-    }
-    if length(variants) > 0 {
-      variants: variants
-    }
-    program: program
+    scatterShared(streamRadius, thinFrom, thinTo, thinShrink, seed, stateTable, variants, program)
   }
 }

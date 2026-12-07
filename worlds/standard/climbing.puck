@@ -21,7 +21,12 @@ let climbPanelSlots = 4
 let climbSeam = 4
 let climbFrameBody = 5
 let climbCoping = 6
-function climbingPalette(panels = ["#F3D5A8", "#EFB48C", "#E7998A", "#F2C6B0"], seam = "#3C8C8A", frame = "#EFE3C8", coping = "#C8862E") = concat(
+function climbingPalette(
+  panels = ["#F3D5A8", "#EFB48C", "#E7998A", "#F2C6B0"],
+  seam = "#3C8C8A",
+  frame = "#EFE3C8",
+  coping = "#C8862E"
+) = concat(
   map(panels, c => { color: c, roughness: 0.85, specular: 0.04 }),
   [
     { color: seam, roughness: 0.7, specular: 0.04 }
@@ -63,10 +68,7 @@ function climbFacet(width, height, columns, rows, wobble, seam, salt, i, j) = (l
   climbFacetNode(width, height, columns, rows, wobble, salt, i, j)
 ] in
 (let centre = ((corners[0] + corners[1] + corners[2] + corners[3]) / 4) in
-(let pulled = map(
-  corners,
-  c => (centre + ((c - centre) * (1 - (seam / minimum((width / columns), (height / rows))))))
-) in
+(let pulled = map(corners, c => (centre + ((c - centre) * (1 - (seam / minimum((width / columns), (height / rows))))))) in
 (let half = [
   maximum(map(pulled, c => absolute((c[0] - centre[0]))))
   maximum(map(pulled, c => absolute((c[1] - centre[1]))))
@@ -86,7 +88,20 @@ function climbFacetTone(i, j, salt) = ((i + (2 * j) + floor((2 * weylShare((j + 
 // degrees about each of the face's axes, so the light picks out every plane. Each plate's back sinks `embed` into the
 // backing, deep enough that its lean never lifts an edge off it. The plates are drawn only: the backing is the face a
 // climber holds.
-template climbingFace(base, width, height, columns = 3, rows = 10, wobble = 0.22, seam = 0.04, relief = [0.025, 0.055], tilt = 3.5, embed = 0.05, thickness = 0.2, salt = 0) {
+template climbingFace(
+  base,
+  width,
+  height,
+  columns = 3,
+  rows = 10,
+  wobble = 0.22,
+  seam = 0.04,
+  relief = [0.025, 0.055],
+  tilt = 3.5,
+  embed = 0.05,
+  thickness = 0.2,
+  salt = 0
+) {
   shape Box "face-backing" {
     material: (base + climbSeam)
     position [0, (height / 2), (thickness / 2)]

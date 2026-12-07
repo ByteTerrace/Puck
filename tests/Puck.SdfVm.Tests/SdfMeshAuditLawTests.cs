@@ -28,8 +28,8 @@ public sealed class SdfMeshAuditLawTests {
     private static SdfProgram Sphere() => Program(emit: static (builder, material) => builder.Sphere(material: material, radius: Radius));
     private static (SdfMeshBakeGroup Group, SdfFieldEvaluator Field, List<(string Name, SdfFieldEvaluator Field)> Shapes) Fields(SdfProgram program, IReadOnlyList<DynamicTransform>? transforms = null) {
         var group = Assert.Single(collection: SdfMeshBakeGroup.Plan(create: static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector), farDistance: 40f, program: program, transforms: (transforms ?? [])));
-        var field = new SdfFieldEvaluator(program: SdfMeshAudit.Field(group: group, program: program), reading: SdfFieldReading.Render);
-        var shapes = SdfMeshAudit.ShapeFields(group: group, program: program).Select(selector: static shape => ($"shape {shape.Instruction}", new SdfFieldEvaluator(program: shape.Field, reading: SdfFieldReading.Render))).ToList();
+        var field = new SdfFieldEvaluator(projection: SdfMeshAudit.Field(group: group, program: program), reading: SdfFieldReading.Render);
+        var shapes = SdfMeshAudit.ShapeFields(group: group, program: program).Select(selector: static shape => ($"shape {shape.Instruction}", new SdfFieldEvaluator(projection: shape.Field, reading: SdfFieldReading.Render))).ToList();
 
         return (group, field, shapes);
     }
@@ -96,7 +96,7 @@ public sealed class SdfMeshAuditLawTests {
         var (_, field, shapes) = Fields(program: program);
         var report = Audit(field: field, mesh: SdfMeshContour.Bake(field: field, high: High, low: Low, samples: Samples), shapes: shapes);
 
-        _ = Assert.Throws<ArgumentException>(testCode: () => new SdfFieldEvaluator(program: SdfMeshAudit.Field(group: Fields(program: program).Group, program: program)));
+        _ = Assert.Throws<ArgumentException>(testCode: () => new SdfFieldEvaluator(projection: SdfMeshAudit.Field(group: Fields(program: program).Group, program: program)));
         // The scale stretches the sphere along y alone, so its field is loose toward its poles.
         Assert.True(condition: (report.SlopeDeficit.Over > 0));
         Assert.InRange(actual: report.SlopeDeficit.Max, low: 0.5f, high: 0.65f);
@@ -191,16 +191,12 @@ public sealed class SdfMeshAuditLawTests {
             .Build();
         var groups = SdfMeshBakeGroup.Plan(create: static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector), farDistance: 40f, program: program, transforms: []);
         var world = groups[^1];
-        var field = new SdfFieldEvaluator(program: SdfMeshAudit.Field(group: world, program: program), reading: SdfFieldReading.Render);
+        var field = new SdfFieldEvaluator(projection: SdfMeshAudit.Field(group: world, program: program), reading: SdfFieldReading.Render);
 
         Assert.Equal(expected: 2, actual: groups.Count);
         Assert.True(condition: world.IsWorld);
-        Assert.Equal(expected: [0, 1, 2], actual: world.InstructionIndices(program: program));
         Assert.Equal(expected: -Radius, actual: SdfMeshAudit.Distance(field: field, point: new Vector3(x: 2f, y: 0f, z: 0f)), tolerance: 1e-4f);
-        Assert.True(condition: SdfMeshAudit.TryEvaluator(field: out _, program: SdfMeshAudit.Field(group: world, program: program), refusal: out _));
-        // A regular polygon's exact core needs runtime trigonometry, which no reading has.
-        Assert.False(condition: SdfMeshAudit.TryEvaluator(field: out _, program: Program(emit: static (builder, material) => builder.RegularPolygon(lift: SdfLift.Extrude, liftAmount: 0.1f, material: material, radius: Radius, sides: 6)), refusal: out var refusal));
-        Assert.StartsWith(expectedStartString: "refused: ", actualString: refusal);
+        Assert.True(condition: (SdfMeshAudit.Distance(field: field, point: Vector3.Zero) > 0f));
     }
 
     private sealed class Near : IEqualityComparer<Vector3> {

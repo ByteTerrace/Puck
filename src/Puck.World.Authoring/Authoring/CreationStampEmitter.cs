@@ -514,7 +514,7 @@ public static partial class CreationStampEmitter {
 
                 var margin = (contactMargin ?? 0f);
 
-                if ((margin == 0f) && !ShapeScope.IsPopOnly(blend: blend)) {
+                if ((margin == 0f) && (SdfFieldBlends.OperandOf(value: blend) == SdfBlendOperand.None)) {
                     _ = ShapeEmission.AppendPrimitive(
                         chain: chain,
                         shape: shape,

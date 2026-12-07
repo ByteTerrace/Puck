@@ -17,8 +17,8 @@
 // debug world's benchmark route (`world.benchmark run climbing-wall`).
 
 schema: "puck.world.definition.v1"
-basis: "labs/climbing"
 documentId: "lab-climbing"
+import "labs/climbing" defaults
 import "../gallery/building/layout"
 import "labs/climbing-plan"
 

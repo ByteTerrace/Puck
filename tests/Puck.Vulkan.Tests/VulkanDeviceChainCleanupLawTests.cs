@@ -197,7 +197,8 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
                 logicalDeviceApi: driver,
                 physicalDeviceApi: driver,
                 pipelineCacheStore: null,
-                pipelineCacheWork: new GpuPipelineCacheWork(backend: "vulkan")
+                pipelineCacheWork: new GpuPipelineCacheWork(backend: "vulkan"),
+                synchronization: new SignaledFences()
             ),
             options: new VulkanRendererOptions {
                 ApplicationName = nameof(VulkanDeviceChainCleanupLawTests),
@@ -221,6 +222,8 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
         return VkResult.Success;
     }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static VkResult QueueSubmit(nint queue, uint submitCount, VkSubmitInfo* submits, nint fence) => VkResult.Success;
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DestroyPipelineCache(nint device, nint pipelineCache, nint allocator) =>
         NativeLog!.Add(item: ((pipelineCache == PipelineCacheHandle)
             ? "destroy pipeline cache"
@@ -236,6 +239,12 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
 
         if (functionName.SequenceEqual(other: "vkDestroyPipelineCache"u8)) {
             return ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&DestroyPipelineCache));
+        }
+
+        // The teardown drains each queue with an empty submission that signals the drain fence (SignaledFences answers
+        // it); a drain destroys nothing, so it records nothing.
+        if (functionName.SequenceEqual(other: "vkQueueSubmit"u8)) {
+            return ((nint)((delegate* unmanaged[Cdecl]<nint, uint, VkSubmitInfo*, nint, VkResult>)&QueueSubmit));
         }
 
         // The instance has no VK_EXT_debug_utils entry point of its own, so the device-address record the factory keeps
@@ -363,6 +372,9 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
                 MaxPushConstantBytes: 128U,
                 MaxRootSignatureWords: 0U
             );
+        // Every subgroup operation class the factory requires, in compute and fragment stages.
+        public (uint Stages, uint Operations) GetSubgroupSupport(VulkanInstanceCommands instance, nint physicalDeviceHandle) =>
+            (0x30u, 0xFu);
         public long GetDeviceLuid(VulkanInstanceCommands instance, nint physicalDeviceHandle) =>
             throw new NotSupportedException();
         public string GetDeviceName(VulkanInstanceCommands instance, nint physicalDeviceHandle) =>
@@ -372,10 +384,11 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
 
             return (QueueHandle + ((nint)queueFamilyIndex));
         }
-        // The required base features: geometry shaders (4), fragment storage (26), extended storage formats (29), sampled
-        // array indexing (34), clip distance (37) and 64-bit integers (40).
+        // The required base features (VulkanLogicalDeviceFactory.RequiredBaseFeatures): geometry shaders (4), fragment
+        // storage (26), extended storage formats (29), storage image writes without a format (32), sampled array
+        // indexing (34), clip distance (37) and 64-bit integers (40).
         public IReadOnlyList<bool> GetFeatureSupport(VulkanInstanceCommands instance, nint physicalDeviceHandle) =>
-            [.. Enumerable.Range(count: 55, start: 0).Select(selector: index => ((index is 4 or 26 or 29 or 34 or 35 or 37 or 40) || (IndirectDraws && (index is 9 or 10))))];
+            [.. Enumerable.Range(count: 55, start: 0).Select(selector: index => ((index is 4 or 26 or 29 or 32 or 34 or 35 or 37 or 40) || (IndirectDraws && (index is 9 or 10))))];
         public GpuMemorySegments GetMemorySegments(VulkanInstanceCommands instance, nint physicalDeviceHandle, GpuMemoryProfile profile) =>
             GpuMemorySegments.FromVulkan(memoryHeaps: [], memoryTypes: [], profile: profile);
         public GpuSegmentReading[] ReadMemoryBudget(VulkanInstanceCommands instance, nint physicalDeviceHandle, GpuMemorySegments segments, bool budgetEnabled, out bool estimated) =>
@@ -414,7 +427,5 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
         // indexing, and no optional feature.
         public bool IsExtensionFeatureSupported(VulkanInstanceCommands instance, nint physicalDeviceHandle, uint structureType, int flag = 0) =>
             ((structureType is 1000276000 or 1000063000 or 1000180000 or 1000207000) || ((structureType == 1000161001) && (flag == 5)));
-        public VkResult WaitIdle(VulkanDeviceCommands device) =>
-            VkResult.Success;
     }
 }

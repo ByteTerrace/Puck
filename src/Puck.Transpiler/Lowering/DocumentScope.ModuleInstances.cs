@@ -43,27 +43,23 @@ public sealed partial class DocumentScope {
             }
         }
     }
+    // The module instances this scope's document uses, alias to module name, as this scope reads and writes them.
+    private DocumentCatalogView<string> ModuleInstances => DocumentCatalog<string>.Of(digest: DocumentCatalogDigests.Text, name: ModuleInstancesAnnotation, scope: this);
+
     private void IndexModuleInstances(IReadOnlyList<StatementNode> statements) {
-        if (
-            !Annotations.TryGetValue(
-            key: ModuleInstancesAnnotation,
-            value: out var held
-        ) ||
-            (held is not Dictionary<string, string> instances)
-        ) {
-            instances = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
-            Annotations[ModuleInstancesAnnotation] = instances;
-        }
+        var collected = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
+        var instances = ModuleInstances;
 
         CollectModuleInstances(
-            instances: instances,
+            instances: collected,
             statements: statements
         );
+        foreach (var (alias, module) in collected) { _ = instances.TryAdd(key: alias, value: module); }
     }
     private Dictionary<string, string>? InstancesOfModule(string module) {
-        if (!Templates.TryGetValue(
-            key: module,
-            value: out var template
+        if (!TryTemplate(
+            name: module,
+            template: out var template
         )) {
             return null;
         }
@@ -98,18 +94,7 @@ public sealed partial class DocumentScope {
         ArgumentNullException.ThrowIfNull(argument: reference);
         qualified = null;
 
-        var dotted = QualifiedName.Parse(text: reference);
-
-        // Which module instances a scope holds is no read a kept evaluation's record holds.
-        if (dotted.IsQualified && DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.Taint(); }
-        if (
-            !dotted.IsQualified ||
-            !Annotations.TryGetValue(
-            key: ModuleInstancesAnnotation,
-            value: out var held
-        ) ||
-            (held is not Dictionary<string, string> scopeInstances)
-        ) {
+        if (QualifiedName.ParseMember(text: reference) is not { } dotted) {
             return false;
         }
 
@@ -118,7 +103,7 @@ public sealed partial class DocumentScope {
         if (
             !dotted.IsWellFormed ||
             Locals.ContainsKey(key: segments[0]) ||
-            !scopeInstances.TryGetValue(
+            !ModuleInstances.TryGetValue(
             key: segments[0],
             value: out var module
         )

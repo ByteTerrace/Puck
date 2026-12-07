@@ -408,8 +408,17 @@ public sealed partial class WorldRigidAssets {
     }
 
     // Only body assets need template transform slots. Static templates retain the ordinary instance partitions.
+    // A template's rows carry the largest scale a copy of the asset draws at (m_drawnScales), one where none is scaled:
+    // the one door the bake reads an asset's size through. The group's mesh budget (SdfMeshBakeGroup.ScaleSteps), its
+    // demanded tiers (SdfMeshPathBake.UnitsOf) and its geometry key all read this row, so a card drawn small is baked as
+    // coarsely as it is seen. The copies draw through their own matrices (SdfMeshInstance.Scale), never through this row.
     private void PackTemplates(Span<DynamicTransform> transforms, int slotBase) {
-        for (var index = 0; (index < m_slotCount); index++) { transforms[(slotBase + index)] = new DynamicTransform(Vector3.Zero, Quaternion.Identity); }
+        for (var asset = 0; (asset < m_offsets.Count); asset++) {
+            var end = (((asset + 1) < m_offsets.Count) ? m_offsets[(asset + 1)] : m_slotCount);
+            var scale = ((m_drawnScales[asset] > 0f) ? m_drawnScales[asset] : 1f);
+
+            for (var index = m_offsets[asset]; (index < end); index++) { transforms[(slotBase + index)] = new DynamicTransform(Vector3.Zero, Quaternion.Identity) { Scale = scale }; }
+        }
     }
     private void EmitStaticAssets(SdfProgramBuilder builder, WorldBakedColors colors, WorldPickMapBuilder picks, WorldShapeIsolation? isolation, PackedFontAtlasCatalog? text) {
         foreach (var asset in m_staticAssets) {
@@ -441,7 +450,11 @@ public sealed partial class WorldRigidAssets {
                 scratch.Hidden = hidden;
                 scratch.Text = text;
             }
-            asset.Range = new SdfMeshTemplateRange(FirstInstance: first, InstanceCount: (builder.InstanceCount - first));
+            asset.Range = new SdfMeshTemplateRange(FirstInstance: first, InstanceCount: (builder.InstanceCount - first)) {
+                Bend = document.Behavior?.FlowBend is { Distance: > 0f } bend
+                    ? new SdfMeshBend(Material: scratch.Palette[bend.Slot], Height: bend.Height, Distance: bend.Distance)
+                    : default,
+            };
             picks.Instances(first, builder.InstanceCount, scratch.Target);
             WorldCreationWork.ProcessWork.Count(kind: WorldCreationWork.StaticTemplates);
         }

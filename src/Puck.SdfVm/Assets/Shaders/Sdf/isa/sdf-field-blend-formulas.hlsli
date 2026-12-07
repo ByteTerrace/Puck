@@ -8,10 +8,8 @@ bool sdfNearerWins(float current, float candidate) {
 }
 
 precise float sdfBlendSmoothMinimum(float a, float b, float k) {
-    precise float h = clamp((0.5 + ((0.5 * (b - a)) / k)), 0.0, 1.0);
-    if ((h <= 0.0)) { return b; }
-    if ((h >= 1.0)) { return a; }
-    return (lerp(a, b, (1.0 - h)) - ((k * h) * (1.0 - h)));
+    precise float h = (1.0 - (min(abs((b - a)), k) / k));
+    return (min(a, b) - (((k * h) * h) / 4.0));
 }
 
 precise float sdfBlendSmoothUnion(float current, float candidate, float smoothRadius) {
@@ -20,7 +18,7 @@ precise float sdfBlendSmoothUnion(float current, float candidate, float smoothRa
 }
 
 precise float sdfBlendSubtraction(float current, float candidate) {
-    return max(current, (-candidate));
+    return (-min((-current), candidate));
 }
 
 bool sdfCutWins(float current, float candidate) {
@@ -28,7 +26,7 @@ bool sdfCutWins(float current, float candidate) {
 }
 
 precise float sdfBlendIntersection(float current, float candidate) {
-    return max(current, candidate);
+    return (-min((-current), (-candidate)));
 }
 
 bool sdfFartherWins(float current, float candidate) {
@@ -46,32 +44,32 @@ precise float sdfBlendSmoothIntersection(float current, float candidate, float s
 
 precise float sdfBlendSmoothSubtraction(float current, float candidate, float smoothRadius) {
     precise float k = max(smoothRadius, SDF_SMOOTH_RADIUS_MIN);
-    return (-sdfBlendSmoothMinimum(candidate, (-current), k));
+    return (-sdfBlendSmoothMinimum((-current), candidate, k));
 }
 
 precise float sdfBlendChamferUnion(float current, float candidate, float smoothRadius) {
-    precise float chamfer = max(smoothRadius, 0.0);
-    return min(min(current, candidate), (((current + candidate) - chamfer) * SDF_SQRT_HALF));
+    precise float r = max(smoothRadius, 0.0);
+    return min(min(current, candidate), (((current + candidate) - r) * SDF_SQRT_HALF));
 }
 
 precise float sdfBlendChamferIntersection(float current, float candidate, float smoothRadius) {
-    precise float chamfer = max(smoothRadius, 0.0);
-    return max(max(current, candidate), (((current + candidate) + chamfer) * SDF_SQRT_HALF));
+    precise float r = max(smoothRadius, 0.0);
+    return (-min(min((-current), (-candidate)), ((((-current) + (-candidate)) - r) * SDF_SQRT_HALF)));
 }
 
 precise float sdfBlendChamferSubtraction(float current, float candidate, float smoothRadius) {
-    precise float chamfer = max(smoothRadius, 0.0);
-    return max(max(current, (-candidate)), (((current - candidate) + chamfer) * SDF_SQRT_HALF));
+    precise float r = max(smoothRadius, 0.0);
+    return (-min(min((-current), candidate), ((((-current) + candidate) - r) * SDF_SQRT_HALF)));
 }
 
 precise float sdfBlendGrooveUnion(float current, float candidate, float smoothRadius) {
-    precise float chamfer = max(smoothRadius, 0.0);
-    return max(min(current, candidate), (chamfer - length(float2(current, candidate))));
+    precise float r = max(smoothRadius, 0.0);
+    return max(min(current, candidate), (r - length(float2(current, candidate))));
 }
 
 precise float sdfBlendPipeUnion(float current, float candidate, float smoothRadius) {
-    precise float chamfer = max(smoothRadius, 0.0);
-    return min(min(current, candidate), (length(float2(current, candidate)) - chamfer));
+    precise float r = max(smoothRadius, 0.0);
+    return min(min(current, candidate), (length(float2(current, candidate)) - r));
 }
 
 precise float sdfBlendMorph(float current, float candidate, float weight) {
@@ -87,44 +85,42 @@ precise float sdfMorphWeight(float lane, float from, float to) {
 }
 
 precise float sdfBlendGrooveSubtraction(float current, float candidate, float smoothRadius) {
-    precise float chamfer = max(smoothRadius, 0.0);
-    return max(max(current, (-candidate)), (chamfer - length(float2(current, candidate))));
+    precise float r = max(smoothRadius, 0.0);
+    return (-min(min((-current), candidate), (length(float2((-current), candidate)) - r)));
 }
 
 precise float sdfBlendPipeSubtraction(float current, float candidate, float smoothRadius) {
-    precise float chamfer = max(smoothRadius, 0.0);
-    return min(max(current, (-candidate)), (length(float2(current, candidate)) - chamfer));
+    precise float r = max(smoothRadius, 0.0);
+    return (-max(min((-current), candidate), (r - length(float2((-current), candidate)))));
+}
+
+precise float sdfBlendStairsMinimum(float a, float b, float r, float n) {
+    precise float hard = min(a, b);
+    if ((n < 1.0)) { return hard; }
+    if ((r <= 0.0)) { return hard; }
+    precise float s = (r / n);
+    if ((s <= 0.0)) { return hard; }
+    precise float period = (s * 2.0);
+    precise float span = (r * 2.0);
+    precise float u = (b - r);
+    precise float arg = clamp(((u - a) + s), (-span), span);
+    precise float m = (arg - (period * floor((arg / period))));
+    return min(hard, (0.5 * ((u + a) + abs((m - s)))));
 }
 
 precise float sdfBlendStairsUnion(float current, float candidate, float smoothRadius, float steps) {
-    if ((steps < 1.0)) { return min(current, candidate); }
-    if ((smoothRadius <= 0.0)) { return min(current, candidate); }
-    precise float s = (smoothRadius / steps);
-    precise float period = (s * 2.0);
-    precise float u = (candidate - smoothRadius);
-    precise float arg = ((u - current) + s);
-    precise float m = (arg - (period * floor((arg / period))));
-    precise float stairs = (0.5 * ((u + current) + abs((m - s))));
-    return min(min(current, candidate), stairs);
+    precise float r = max(smoothRadius, 0.0);
+    return sdfBlendStairsMinimum(current, candidate, r, steps);
 }
 
 precise float sdfBlendStairsSubtraction(float current, float candidate, float smoothRadius, float steps) {
-    if ((steps < 1.0)) { return max(current, (-candidate)); }
-    if ((smoothRadius <= 0.0)) { return max(current, (-candidate)); }
-    precise float s = (smoothRadius / steps);
-    precise float period = (s * 2.0);
-    precise float u = ((-candidate) - smoothRadius);
-    precise float arg = ((u - current) + s);
-    precise float m = (arg - (period * floor((arg / period))));
-    precise float stairs = (0.5 * ((u + current) + abs((m - s))));
-    return max(max(current, (-candidate)), (-stairs));
+    precise float r = max(smoothRadius, 0.0);
+    return (-sdfBlendStairsMinimum((-current), candidate, r, steps));
 }
 
 precise float sdfBlendCubicSmoothMinimum(float a, float b, float k) {
-    precise float gap = abs((b - a));
-    if ((gap >= k)) { return min(a, b); }
-    precise float h = (1.0 - (gap / k));
-    return ((((a + b) - gap) * 0.5) - ((((k * h) * h) * h) / 6.0));
+    precise float h = (1.0 - (min(abs((b - a)), k) / k));
+    return (min(a, b) - ((((k * h) * h) * h) / 6.0));
 }
 
 precise float sdfBlendCubicSmoothUnion(float current, float candidate, float smoothRadius) {
@@ -139,5 +135,104 @@ precise float sdfBlendCubicSmoothIntersection(float current, float candidate, fl
 
 precise float sdfBlendCubicSmoothSubtraction(float current, float candidate, float smoothRadius) {
     precise float k = max(smoothRadius, SDF_SMOOTH_RADIUS_MIN);
-    return (-sdfBlendCubicSmoothMinimum(candidate, (-current), k));
+    return (-sdfBlendCubicSmoothMinimum((-current), candidate, k));
+}
+
+precise float sdfBlendCircularSmoothMinimum(float a, float b, float k) {
+    precise float h = (1.0 - (min(abs((b - a)), k) / k));
+    return (min(a, b) - (((k * h) * h) / ((1.0 + h) + sqrt(((1.0 + (2.0 * h)) - (h * h))))));
+}
+
+precise float sdfBlendCircularSmoothUnion(float current, float candidate, float smoothRadius) {
+    precise float k = max(smoothRadius, SDF_SMOOTH_RADIUS_MIN);
+    return sdfBlendCircularSmoothMinimum(current, candidate, k);
+}
+
+precise float sdfBlendCircularSmoothIntersection(float current, float candidate, float smoothRadius) {
+    precise float k = max(smoothRadius, SDF_SMOOTH_RADIUS_MIN);
+    return (-sdfBlendCircularSmoothMinimum((-current), (-candidate), k));
+}
+
+precise float sdfBlendCircularSmoothSubtraction(float current, float candidate, float smoothRadius) {
+    precise float k = max(smoothRadius, SDF_SMOOTH_RADIUS_MIN);
+    return (-sdfBlendCircularSmoothMinimum((-current), candidate, k));
+}
+
+precise float sdfBlendRoundUnion(float current, float candidate, float smoothRadius) {
+    precise float r = max(smoothRadius, 0.0);
+    return (max(min(current, candidate), r) - length(float2(max((r - current), 0.0), max((r - candidate), 0.0))));
+}
+
+precise float sdfBlendRoundIntersection(float current, float candidate, float smoothRadius) {
+    precise float r = max(smoothRadius, 0.0);
+    return (-(max(min((-current), (-candidate)), r) - length(float2(max((r - (-current)), 0.0), max((r - (-candidate)), 0.0)))));
+}
+
+precise float sdfBlendRoundSubtraction(float current, float candidate, float smoothRadius) {
+    precise float r = max(smoothRadius, 0.0);
+    return (-(max(min((-current), candidate), r) - length(float2(max((r - (-current)), 0.0), max((r - candidate), 0.0)))));
+}
+
+precise float sdfBlendStairsIntersection(float current, float candidate, float smoothRadius, float steps) {
+    precise float r = max(smoothRadius, 0.0);
+    return (-sdfBlendStairsMinimum((-current), (-candidate), r, steps));
+}
+
+precise float sdfBlendGrooveIntersection(float current, float candidate, float smoothRadius) {
+    precise float r = max(smoothRadius, 0.0);
+    return (-min(min((-current), (-candidate)), (length(float2((-current), (-candidate))) - r)));
+}
+
+precise float sdfBlendPipeIntersection(float current, float candidate, float smoothRadius) {
+    precise float r = max(smoothRadius, 0.0);
+    return (-max(min((-current), (-candidate)), (r - length(float2((-current), (-candidate))))));
+}
+
+precise float sdfBlendSquareUnion(float current, float candidate, float smoothRadius) {
+    precise float r = max(smoothRadius, 0.0);
+    return min(current, max((current - r), (abs(candidate) - r)));
+}
+
+bool sdfWinsSquareUnion(float current, float candidate, float smoothRadius) {
+    precise float r = max(smoothRadius, 0.0);
+    return (max((current - r), (abs(candidate) - r)) < current);
+}
+
+precise float sdfBlendSquareSubtraction(float current, float candidate, float smoothRadius) {
+    precise float r = max(smoothRadius, 0.0);
+    return (-min((-current), max(((-current) - r), (abs(candidate) - r))));
+}
+
+bool sdfWinsSquareSubtraction(float current, float candidate, float smoothRadius) {
+    precise float r = max(smoothRadius, 0.0);
+    return (max(((-current) - r), (abs(candidate) - r)) < (-current));
+}
+
+precise float sdfBlendVeeUnion(float current, float candidate, float smoothRadius) {
+    precise float r = max(smoothRadius, 0.0);
+    return min(current, max((((current - r) + abs(candidate)) * SDF_SQRT_HALF), (current - r)));
+}
+
+bool sdfWinsVeeUnion(float current, float candidate, float smoothRadius) {
+    precise float r = max(smoothRadius, 0.0);
+    return (max((((current - r) + abs(candidate)) * SDF_SQRT_HALF), (current - r)) < current);
+}
+
+precise float sdfBlendVeeSubtraction(float current, float candidate, float smoothRadius) {
+    precise float r = max(smoothRadius, 0.0);
+    return (-min((-current), max(((((-current) - r) + abs(candidate)) * SDF_SQRT_HALF), ((-current) - r))));
+}
+
+bool sdfWinsVeeSubtraction(float current, float candidate, float smoothRadius) {
+    precise float r = max(smoothRadius, 0.0);
+    return (max(((((-current) - r) + abs(candidate)) * SDF_SQRT_HALF), ((-current) - r)) < (-current));
+}
+
+precise float sdfBlendTube(float current, float candidate, float smoothRadius) {
+    precise float r = max(smoothRadius, 0.0);
+    return (length(float2(current, candidate)) - r);
+}
+
+bool sdfAlwaysWins(float current, float candidate) {
+    return (1.0 == 1.0);
 }

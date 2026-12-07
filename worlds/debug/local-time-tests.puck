@@ -1,7 +1,7 @@
 // Two bodies start abreast in open air and receive the same linear move on the same world tick.
 schema: "puck.world.definition.v1"
-basis: "labs/climbing"
 documentId: "lab-climbing"
+import "labs/climbing" defaults
 import "../standard/architecture"
 
 bodies {
@@ -12,11 +12,7 @@ bodies {
 state {
   body [{ name: "pace", kind: Counter, initial: 1 }]
   world {
-    row {
-      name: "panelRate"
-      kind: Fixed
-      value: 0.5
-    }
+    slot panelRate: Fixed = 0.5
   }
 }
 

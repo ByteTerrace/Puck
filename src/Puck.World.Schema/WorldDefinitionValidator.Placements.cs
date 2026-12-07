@@ -496,8 +496,12 @@ public static partial class WorldDefinitionValidator {
                     errors.Add(item: $"{path}.drivers[{index}].lead '{lead}' names a {channel.Shape.ToString().ToLowerInvariant()} channel, which holds no level a guess could show; lead names a button or an axis.");
                 }
             }
-            RequireFunctionCurveRow(definition: definition, errors: errors, path: $"{path}.drivers[{index}].cadenceBy.curve", curve: drivers[index].CadenceBy?.Curve);
-            RequireFunctionCurveRow(definition: definition, errors: errors, path: $"{path}.drivers[{index}].weightBy.curve", curve: drivers[index].WeightBy?.Curve);
+            for (var curve = 0; (curve < (drivers[index].CadenceBy?.Count ?? 0)); curve++) {
+                RequireFunctionCurveRow(definition: definition, errors: errors, path: $"{path}.drivers[{index}].cadenceBy[{curve}].curve", curve: drivers[index].CadenceBy![curve].Curve);
+            }
+            for (var curve = 0; (curve < (drivers[index].WeightBy?.Count ?? 0)); curve++) {
+                RequireFunctionCurveRow(definition: definition, errors: errors, path: $"{path}.drivers[{index}].weightBy[{curve}].curve", curve: drivers[index].WeightBy![curve].Curve);
+            }
             if (Puck.World.Authoring.CreationDriverDocument.IsStateSignal(signal: signal)) {
                 RequireNumericStateReference(
                     definition: definition,
@@ -559,6 +563,14 @@ public static partial class WorldDefinitionValidator {
     // A state reference a presentation consumer reads as a number: the row must exist and be numeric; the key is not
     // checked against the row's cells, since '$body' resolves per reading body and an absent cell reads zero.
     private static void RequireNumericStateReference(WorldDefinition definition, string reference, List<string> errors, string path, string subject) {
+        // A body-state read names a declared slot, a counter or a timer: both read numbers.
+        if (StateBinding.Parse(token: reference) is { } bodyState && bodyState.Row.StartsWith(value: WorldBodyStateReads.RowPrefix, comparisonType: StringComparison.Ordinal)) {
+            if (!WorldBodyStateReads.TryResolveSlot(definition: definition, kind: out _, name: bodyState.Row[WorldBodyStateReads.RowPrefix.Length..], slot: out _)) {
+                errors.Add(item: $"{path} '{reference}' names no slot state.body or state.identity declares.");
+            }
+
+            return;
+        }
         if (
             (StateBinding.Parse(token: reference) is not (var rowName, _, _)) ||
             (WorldDefinitionRows.FindStateRow(
@@ -652,14 +664,20 @@ public static partial class WorldDefinitionValidator {
             return;
         }
 
-        var knots = row.Knots;
         var drawnLeftToRight = !row.Closed;
 
-        for (var index = 0; (index < knots.Count); index++) {
-            drawnLeftToRight &= ((MathF.Cos(x: knots[index].TangentYaw) > 0f) && ((index == 0) || (knots[index].Position.Value.X > knots[(index - 1)].Position.Value.X)));
+        if (row.Knots is { } knots) {
+            for (var index = 0; (index < knots.Count); index++) {
+                drawnLeftToRight &= ((MathF.Cos(x: knots[index].TangentYaw) > 0f) && ((index == 0) || (knots[index].Position.Value.X > knots[(index - 1)].Position.Value.X)));
+            }
+        }
+        if (row.Points is { } points) {
+            for (var index = 1; (index < points.Count); index++) {
+                drawnLeftToRight &= (points[index].Value.X > points[(index - 1)].Value.X);
+            }
         }
         if (!drawnLeftToRight) {
-            errors.Add(item: $"{path} '{name}' is not drawn left to right; a driver curve is open, each knot further along X than the last, each tangent pointing toward +X.");
+            errors.Add(item: $"{path} '{name}' is not drawn left to right; a driver curve is open, each knot or point further along X than the last, each knot's tangent pointing toward +X.");
         }
     }
     // The prototypes partition: every creation row (a null list) or the listed rows. A row is judged alone: the one
@@ -675,7 +693,7 @@ public static partial class WorldDefinitionValidator {
             var ids = new HashSet<string>(comparer: StringComparer.Ordinal);
 
             for (var index = 0; (index < creations.Count); index++) {
-                ValidateCreationRow(creation: creations[index], definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (text is not null), path: $"prototypes[{index}]", seen: ids);
+                ValidateCreationRow(creation: creations[index], definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (text is not null), index: index, seen: ids);
             }
 
             // Every distinct text paint takes one of the renderer's surface text slots (WorldPresentationManifest).
@@ -705,12 +723,20 @@ public static partial class WorldDefinitionValidator {
             var others = new HashSet<string>(comparer: StringComparer.Ordinal);
 
             if ((creations[index]?.Id.Value is { } id) && (counts.GetValueOrDefault(key: id) > 1)) { _ = others.Add(item: id); }
-            ValidateCreationRow(creation: creation, definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (text is not null), path: $"prototypes[{index}]", seen: others);
+            ValidateCreationRow(creation: creation, definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (text is not null), index: index, seen: others);
         }
     }
+    private static string CreationRowPath(int index) => $"prototypes[{index}]";
+
+    /// <summary>Returns the validation path to the creation document at a prototype index.</summary>
+    /// <param name="index">The index in the world's prototype array.</param>
+    /// <returns>The dotted-and-bracketed document path.</returns>
+    public static string CreationDocumentPath(int index) => $"{CreationRowPath(index)}.{WorldPrototype.DocumentMember}";
+
     // One creation row: its id, the document's own schema and invariants through CreationCanonicalizer (the one
     // pipeline), the hash pin, the facets that reach outside the creation, and its inline mesh.
-    private static void ValidateCreationRow(WorldDefinition definition, WorldPrototype? creation, string path, HashSet<string> seen, HashSet<string> fontNames, bool hasTextCatalog, List<string> errors) {
+    private static void ValidateCreationRow(WorldDefinition definition, WorldPrototype? creation, int index, HashSet<string> seen, HashSet<string> fontNames, bool hasTextCatalog, List<string> errors) {
+        var path = CreationRowPath(index);
 
         if (creation is null) {
             errors.Add(item: $"{path} is required.");
@@ -726,8 +752,9 @@ public static partial class WorldDefinitionValidator {
             errors: errors
         );
 
+        var documentPath = CreationDocumentPath(index);
         if (creation.Document is null) {
-            errors.Add(item: $"{path}.doc is required.");
+            errors.Add(item: $"{documentPath} is required.");
 
             return;
         }
@@ -741,13 +768,16 @@ public static partial class WorldDefinitionValidator {
         }
         ValidatePrototypeLights(creation: creation, definition: definition, errors: errors, path: path);
         ValidatePrototypeOcclusion(creation: creation, errors: errors, path: path);
+        WorldSocketMount.Validate(errors: errors, path: path, sockets: creation.Sockets);
+        WorldDig.Validate(creation: creation, errors: errors, path: path);
 
         {
             var violations = Puck.World.Authoring.CreationCanonicalizer.Validate(document: creation.Document);
 
             if (violations.Count > 0) {
                 foreach (var violation in violations) {
-                    errors.Add(item: $"{path}.doc.{violation.Path}: {violation.Message}");
+                    var violationPath = string.IsNullOrEmpty(violation.Path) ? documentPath : $"{documentPath}.{violation.Path}";
+                    errors.Add(item: $"{violationPath}: {violation.Message}");
                 }
 
                 return;
@@ -770,7 +800,7 @@ public static partial class WorldDefinitionValidator {
                 definition: definition,
                 document: creation.Document,
                 errors: errors,
-                path: $"{path}.doc"
+                path: documentPath
             );
 
             var palette = (creation.Document.Palette ?? []);
@@ -780,7 +810,7 @@ public static partial class WorldDefinitionValidator {
                     definition: definition,
                     value: palette[slot].Color
                 )) {
-                    errors.Add(item: $"{path}.doc.palette[{slot}].color {WorldColor.Grammar}.");
+                    errors.Add(item: $"{documentPath}.palette[{slot}].color {WorldColor.Grammar}.");
                 }
             }
 
@@ -789,21 +819,22 @@ public static partial class WorldDefinitionValidator {
                 (creation.Document.Noise is not null) &&
                 CreationRig.Of(document: creation.Document).HasPartMotion
             ) {
-                errors.Add(item: $"{path}.doc.noise requires motion of the creation as a whole — frames, shape drivers or effectors that move its parts cannot share one relief field.");
+                errors.Add(item: $"{documentPath}.noise requires motion of the creation as a whole — frames, shape drivers or effectors that move its parts cannot share one relief field.");
             }
 
-            foreach (var run in (creation.Document.TextRuns ?? [])) {
+            var runs = creation.Document.TextRuns ?? [];
+            for (var run = 0; run < runs.Count; run++) {
                 if (!hasTextCatalog) {
-                    errors.Add(item: $"{path}.doc.textRuns requires the world to declare a text font catalog.");
+                    errors.Add(item: $"{documentPath}.textRuns[{run}] requires the world to declare a text font catalog.");
 
                     break;
                 }
 
                 if (
-                    (run.Font is { } font) &&
+                    (runs[run].Font is { } font) &&
                     !fontNames.Contains(item: font)
                 ) {
-                    errors.Add(item: $"{path}.doc.textRuns font '{font}' names no text.fonts row.");
+                    errors.Add(item: $"{documentPath}.textRuns[{run}].font '{font}' names no text.fonts row.");
                 }
             }
 
@@ -816,7 +847,7 @@ public static partial class WorldDefinitionValidator {
                         continue;
                     }
 
-                    var textPath = $"{path}.doc.palette[{slot}].paints[{paint}].text";
+                    var textPath = $"{documentPath}.palette[{slot}].paints[{paint}].text";
 
                     if (!hasTextCatalog) {
                         errors.Add(item: $"{textPath} requires the world to declare a text font catalog.");
@@ -842,11 +873,14 @@ public static partial class WorldDefinitionValidator {
             // collide — reject the duplicate at the source. A null Feed derives from the eye's own id (unique already).
             var feeds = new HashSet<string>(comparer: StringComparer.Ordinal);
 
-            foreach (var camera in (creation.Document.Cameras ?? [])) {
+            var cameras = creation.Document.Cameras ?? [];
+            for (var eye = 0; eye < cameras.Count; eye++) {
+                var camera = cameras[eye];
                 var feed = (camera.Feed ?? camera.Id.ToString(provider: System.Globalization.CultureInfo.InvariantCulture));
 
                 if (!feeds.Add(item: feed)) {
-                    errors.Add(item: $"{path}.doc.cameras feed '{feed}' is declared by more than one eye.");
+                    var member = camera.Feed is null ? "id" : "feed";
+                    errors.Add(item: $"{documentPath}.cameras[{eye}].{member} feed '{feed}' is declared by more than one eye.");
                 }
             }
         }
@@ -1748,6 +1782,13 @@ public static partial class WorldDefinitionValidator {
                 row: out var parentRow
             );
 
+            if (
+                (placement.Mount is not null) &&
+                !WorldSocketMount.TryValidate(creations: id => (TryFindRow(key: id, map: creationsById, row: out var creation) ? creation : null), definition: definition, parent: parentRow, reason: out var mountReason, row: placement)
+            ) {
+                errors.Add(item: $"{path}.mount {mountReason}.");
+            }
+
             var isDealtChild = WorldPlacementDeal.IsChild(
                 parent: parentRow,
                 placement: placement
@@ -2189,6 +2230,11 @@ public static partial class WorldDefinitionValidator {
         }
         if (!WorldPlacementFrameCompilation.TryValidate(placements: placements, reason: out var parentReason)) {
             errors.Add(item: $"placements: {parentReason}");
+        } else {
+            // A module's material is read through its resolved frame, so only a document whose parent chains resolve.
+            foreach (var overlap in WorldSocketMount.Overlaps(definition: definition)) {
+                errors.Add(item: $"placements: {overlap}.");
+            }
         }
         return ids;
     }
@@ -2741,8 +2787,8 @@ public static partial class WorldDefinitionValidator {
         if (!float.IsFinite(f: scatter.CellSize) || (scatter.CellSize <= 0f)) {
             errors.Add(item: $"{path}.cellSize must be finite and positive (was {scatter.CellSize}).");
         }
-        if (!float.IsFinite(f: scatter.StreamRadius) || (scatter.StreamRadius <= 0f)) {
-            errors.Add(item: $"{path}.streamRadius must be finite and positive (was {scatter.StreamRadius}).");
+        if ((scatter.StreamRadius is { } streamRadius) && (!float.IsFinite(f: streamRadius) || (streamRadius <= 0f))) {
+            errors.Add(item: $"{path}.streamRadius must be finite and positive (was {streamRadius}).");
         }
         if ((scatter.CurvatureStep is { } curvatureStep) && (!float.IsFinite(f: curvatureStep) || (curvatureStep <= 0f))) {
             errors.Add(item: $"{path}.curvatureStep must be finite and positive (was {curvatureStep}).");
@@ -2765,6 +2811,22 @@ public static partial class WorldDefinitionValidator {
         } else if ((scatter.ThinFrom is { } thinFrom) && (scatter.ThinTo is { } thinTo)) {
             if (!float.IsFinite(f: thinFrom) || !float.IsFinite(f: thinTo) || (thinFrom < 0f) || (thinTo <= thinFrom)) {
                 errors.Add(item: $"{path}: thinFrom ({thinFrom}) and thinTo ({thinTo}) must be finite with 0 <= thinFrom < thinTo.");
+            }
+            // One reach answers where the placement ends: a band streams to its far edge, so a second radius would
+            // either cut the band short or stream cells no view draws a copy from.
+            if (scatter.StreamRadius is not null) {
+                errors.Add(item: $"{path}: a placement with a thinning band streams to thinTo; remove streamRadius.");
+            }
+            // What collides is drawn: a view thins only what it draws, and contact takes every copy.
+            if (placement.Solid is not null) {
+                errors.Add(item: $"{path}: a solid placement's copies collide, so every view draws them; remove thinFrom and thinTo.");
+            }
+        }
+        if (scatter.ThinShrink is { } thinShrink) {
+            if (scatter.ThinTo is null) {
+                errors.Add(item: $"{path}.thinShrink needs a thinning band (thinFrom and thinTo).");
+            } else if (!float.IsFinite(f: thinShrink) || (thinShrink < 0f) || (thinShrink > 1f)) {
+                errors.Add(item: $"{path}.thinShrink must be finite and in [0, 1] (was {thinShrink}).");
             }
         }
 

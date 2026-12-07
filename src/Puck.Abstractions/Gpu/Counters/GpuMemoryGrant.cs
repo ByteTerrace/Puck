@@ -127,10 +127,11 @@ public sealed class GpuMemoryGrant {
     }
 }
 /// <summary>
-/// A device allocation that was not made for want of memory: the account refused it before the device was asked, or the
-/// device refused it. Nothing was allocated and nothing is counted; the caller keeps what it had. An owner whose storage
-/// gives way (a region that grows, a pipeline that replaces its graph) catches it and keeps the object it would have
-/// replaced.
+/// A device allocation that was not made: the account refused it before the device was asked, the device refused it, or
+/// (<see cref="Deferred"/>) the thread asked for it defers block creation and the block is being made on another thread.
+/// Nothing was allocated and nothing is counted; the caller keeps what it had. An owner whose storage gives way (a region
+/// that grows, a pipeline that replaces its graph) catches it and keeps the object it would have replaced; a deferred one
+/// is asked again once the block lands, with no refusal held against it.
 /// </summary>
 public sealed class GpuMemoryRefusedException : Exception {
     /// <summary>Initializes a new instance of the <see cref="GpuMemoryRefusedException"/> class.</summary>
@@ -146,11 +147,29 @@ public sealed class GpuMemoryRefusedException : Exception {
         Family = family;
         Segment = segment;
     }
+    private GpuMemoryRefusedException(long bytes, string? family)
+        : base(message: $"A placement of {bytes} bytes for {(family ?? "a shared block")} waits for a block being made off this thread; nothing was allocated.") {
+        Bytes = bytes;
+        Deferred = true;
+        Family = family;
+        Segment = "pool";
+    }
+
+    /// <summary>Returns the refusal a placement takes on a thread that defers block creation
+    /// (<see cref="GpuMemoryProvisioning.Defer"/>) when its pool holds no room: the block is being made on the pool's
+    /// provisioning thread.</summary>
+    /// <param name="bytes">The bytes the placement needed.</param>
+    /// <param name="family">The family the placement is attributed to, or <see langword="null"/>.</param>
+    /// <returns>The deferred refusal.</returns>
+    public static GpuMemoryRefusedException Provisioning(long bytes, string? family) => new(bytes: bytes, family: family);
 
     /// <summary>Gets the bytes the device was to be asked for.</summary>
     public long Bytes { get; }
     /// <summary>Gets whether the device refused, rather than the account.</summary>
     public bool ByDevice { get; }
+    /// <summary>Gets whether the placement only waits for a block being made on another thread: memory was not refused,
+    /// and asking again once it lands succeeds.</summary>
+    public bool Deferred { get; }
     /// <summary>Gets the family the allocation is attributed to, or <see langword="null"/>.</summary>
     public string? Family { get; }
     /// <summary>Gets the name of the segment the allocation would have been placed in.</summary>

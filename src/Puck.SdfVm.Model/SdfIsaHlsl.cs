@@ -278,7 +278,7 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_SWEEP_SAMPLES", value: SdfFieldEvaluator.SweepSamples);
         declarations.Count(name: "SDF_SWEEP_ROUNDS", value: SdfFieldEvaluator.SweepRounds);
         declarations.Count(name: "SDF_ELLIPSE_ROOT_STEPS", value: SdfFieldEvaluator.EllipseRootSteps);
-        declarations.Section(title: "The mesh bake's lettering stroke rule (sdfGlyph): the cells a thickened stroke aims for, the fewest it may span before the glyph bakes as its ink box, and the share of a glyph's distance band a widening may reach.");
+        declarations.Section(title: "The mesh bake's lettering stroke rule (sdfGlyph): the cells a thickened stroke aims for, the fewest it may span before the tier leaves the glyph out, and the share of a glyph's distance band a widening may reach.");
         declarations.Real(name: "SDF_GLYPH_THICKEN_CELLS", value: SdfProgramBuilder.GlyphThickenCells);
         declarations.Real(name: "SDF_GLYPH_HOLD_CELLS", value: SdfProgramBuilder.GlyphHoldCells);
         declarations.Real(name: "SDF_GLYPH_WIDEN_SHARE", value: SdfProgramBuilder.GlyphWidenShare);
@@ -432,6 +432,9 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_VISIBILITY_GROUP_EDGE", value: SdfVisibility.GroupEdgePixels);
         declarations.Count(name: "SDF_SURFACE_TILE_EDGE", value: SdfWorldPackage.SurfaceTileEdge);
         declarations.Count(name: "SDF_SHADE_BINS", value: SdfWorldPackage.ShadeBins);
+        declarations.Count(name: "SDF_SHADE_BIN_QUARTER", value: SdfWorldPackage.ShadeBinQuarter);
+        declarations.Count(name: "SDF_SHADE_QUARTER_TILES", value: SdfWorldPackage.ShadeQuarterTiles);
+        declarations.Count(name: "SDF_SHADE_TILE_PLANES", value: SdfWorldPackage.ShadeTilePlanes);
         declarations.Count(name: "SDF_SHADE_TILE_HEADER_WORDS", value: SdfWorldPackage.ShadeTileHeaderWords);
         declarations.Count(name: "SDF_SHADE_LIGHT_POOL_CURSOR_WORD", value: SdfWorldPackage.ShadeLightPoolCursorWord);
         declarations.Count(name: "SDF_SHADE_TILE_CLUSTER_WORDS", value: SdfWorldPackage.ShadeTileClusterWords);
@@ -507,6 +510,10 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_MESH_OBJECT_KEY_SHIFT", value: SdfMeshRecord.ObjectKeyShift);
         declarations.Count(name: "SDF_MESH_GROUP_OBJECT_KEY_BIT", value: SdfMeshRecord.GroupObjectKeyBit);
         declarations.Count(name: "SDF_MESH_DISPLACEMENT_WORD", value: SdfMeshRecord.DisplacementWord);
+        declarations.Count(name: "SDF_MESH_BEND_WORD", value: SdfMeshRecord.BendWord);
+        declarations.Bits(name: "SDF_MESH_BEND_FLAG", value: SdfMeshRecord.BendFlag);
+        declarations.Count(name: "SDF_MESH_THIN_WORD", value: SdfMeshRecord.ThinWord);
+        declarations.Bits(name: "SDF_MESH_THIN_FLAG", value: SdfMeshRecord.ThinFlag);
         declarations.Count(name: "SDF_MESH_CLUSTER_HEADER_WORDS", value: SdfMeshRecord.ClusterHeaderWords);
         declarations.Count(name: "SDF_MESH_CLUSTER_BOX_WORDS", value: SdfMeshRecord.ClusterBoxWords);
         declarations.Count(name: "SDF_MESH_CLUSTER_RUN_WORDS", value: SdfMeshRecord.ClusterRunWords);
@@ -519,6 +526,9 @@ public static class SdfIsaHlsl {
         declarations.Bits(name: "SDF_MESH_UNPOSED", value: SdfMeshPosed.Unposed);
         declarations.Count(name: "SDF_MESH_POSE_JOB_WORDS", value: SdfMeshPosed.JobWords);
         declarations.Count(name: "SDF_MESH_POSE_GROUP_SIZE", value: SdfMeshPosed.GroupSize);
+        declarations.Bits(name: "SDF_MESH_POSED_BEND", value: SdfMeshPosed.BendFlag);
+        declarations.Bits(name: "SDF_MESH_POSE_BEND_JOB", value: SdfMeshPosed.BendJob);
+        declarations.Count(name: "SDF_MESH_POSE_FLOW_WORDS", value: SdfMeshPosed.FlowWords);
         declarations.Section(title: "The frame's sampled table (SdfFrameSampled): a handle with no entry, a displacement entry's header and its kinds, the reference height a height field's baked reference stands at, the table's header and a form band's words.");
         declarations.Bits(name: "SDF_FRAME_SAMPLED_NONE", value: SdfFrameSampled.None);
         declarations.Count(name: "SDF_FRAME_SAMPLED_HEADER_WORDS", value: SdfFrameSampled.HeaderWords);
@@ -666,6 +676,8 @@ public static class SdfIsaHlsl {
         declarations.Bits(name: "SDF_FLOW_LANE_MASK", value: SdfAppearance.FlowLaneMask);
         declarations.Bits(name: "SDF_FLOW_WORLD_FRAME", value: SdfAppearance.FlowWorldFrame);
         declarations.Count(name: "SDF_FLOW_COVERAGE_LANE_SHIFT", value: SdfAppearance.FlowCoverageLaneShift);
+        declarations.Count(name: "SDF_FLOW_YAW_LANE_SHIFT", value: SdfAppearance.FlowYawLaneShift);
+        declarations.Count(name: "SDF_FLOW_SCALE_LANE_SHIFT", value: SdfAppearance.FlowScaleLaneShift);
         declarations.Section(title: "The render lanes (SdfLanes): a frame slot's lanes, then the world's (SdfWorldPackage.WorldLanes).");
         declarations.Count(name: "SDF_FIRST_WORLD_LANE", value: SdfLanes.FirstWorld);
         declarations.Count(name: "SDF_LANE_COUNT", value: SdfLanes.Count);

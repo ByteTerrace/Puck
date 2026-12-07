@@ -96,12 +96,15 @@ function learnDirectives(key, colors = learnColors) = [
   $"@color quiet {colors.quiet}"
 ]
 function learnMathsText(key, colors = learnColors) = join(
-  concat(learnDirectives(key, colors), [
-    $"@formula {{state.learnFormula.{key}}} equation"
-    $"@formula {{state.learnFormula.{key}}} values"
-    ""
-    $"@formula {{state.learnFormula.{key}}} steps"
-  ]),
+  concat(
+    learnDirectives(key, colors),
+    [
+      $"@formula {{state.learnFormula.{key}}} equation"
+      $"@formula {{state.learnFormula.{key}}} values"
+      ""
+      $"@formula {{state.learnFormula.{key}}} steps"
+    ]
+  ),
   "\n"
 )
 function learnTermsText(key, glossary = learnGlossary, colors = learnColors) = join(
@@ -134,18 +137,18 @@ template learnSubjectsState(subjects) {
 
   table learnSubjectFormulas = map(rows, row => row.formula)
   table learnSubjectSentences = map(rows, row => row.sentence)
-  table learnSubjectTerms = map(rows, row => (row.scrub == null) ? "" : row.scrub.term)
-  table learnSubjectScrubs = map(rows, row => (row.scrub == null) ? 0 : 1)
+  table learnSubjectTerms = map(rows, row => row.scrub.term ?? "")
+  table learnSubjectScrubs = map(rows, row => not isAbsent(row.scrub))
   // Each subject's scrubbed term at full size and the least share of it the scrub reaches; then the term as a share of
   // its value at full size (what a sizeBy reads), and as that value (what a bound smooth reads).
   table learnSubjectValues: Fixed capacity(auto) {
     for (row, i) in rows {
-      $"{i}" = (row.scrub == null) ? 0 : row.scrub.value
+      $"{i}" = row.scrub.value ?? 0
     }
   }
   table learnSubjectLeast: Fixed capacity(auto) {
     for (row, i) in rows {
-      $"{i}" = (row.scrub == null) ? 1 : row.scrub.least
+      $"{i}" = row.scrub.least ?? 1
     }
   }
   table learnSize capacity(auto) {
@@ -155,7 +158,7 @@ template learnSubjectsState(subjects) {
   }
   table learnAmount: Fixed capacity(auto) {
     for (row, i) in rows {
-      $"{i}" = (row.scrub == null) ? 0 : row.scrub.value
+      $"{i}" = row.scrub.value ?? 0
     }
   }
 }

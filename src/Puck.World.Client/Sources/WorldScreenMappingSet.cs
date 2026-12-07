@@ -10,6 +10,7 @@ public interface IWorldScreenImages {
     /// <summary>Gets a revision that moves whenever any screen image's extent may have changed, or
     /// <see langword="null"/> when the caller tracks no revision and dynamic rows are polled on every publish.</summary>
     long? ExtentRevision => null;
+
     /// <summary>Finds the extent of the image a producer, machine or probe source shows on a screen.</summary>
     /// <param name="screen">The screen's index.</param>
     /// <param name="width">The image's width, in pixels, when this returns <see langword="true"/>.</param>
@@ -40,17 +41,19 @@ public sealed class WorldScreenMappingSet {
     // Rows whose extent comes from IWorldScreenImages (producer, machine, probe): fixed-extent rows (view, session)
     // and handle-less rows never change after the first publish following a Reconcile.
     private Row[] m_dynamicRows = [];
+
     private bool m_publishedOnce;
     private bool m_hasUnresolvedDynamic;
     private IWorldScreenImages? m_publishedImages;
     private long m_publishedRevision;
-
     // The source instances the rows show, before the routed worlds' are joined to them (Sources), and those routed
     // worlds' instances as ReconcileRouted last set them.
     private WorldSourceInstances m_rowSources;
-    private bool m_sessionsPastDepth;
 
+    // Whether each row's session shows its fallback colour (WorldPortalFallback) in place of its view, by position.
+    private bool[] m_fallsBack = [];
     private IReadOnlyList<RenderGraphInstance> m_routedSources = [];
+    private IReadOnlyList<RenderGraphInstance> m_frameSources = [];
 
     /// <summary>Initializes a new instance of the <see cref="WorldScreenMappingSet"/> class for one world's screens.</summary>
     /// <param name="world">The name of the world instance the screens stand in, whose own hosts run the machines and
@@ -77,9 +80,10 @@ public sealed class WorldScreenMappingSet {
     public IReadOnlyList<WorldScreen> Screens { get; private set; } = [];
 
     /// <summary>Gets the source instances the screens show, then those the screens of the worlds seats are presented in
-    /// show (<see cref="ReconcileRouted"/>), a new value on every <see cref="Reconcile"/> and whenever the routed worlds'
-    /// change: the render graph runs them, every view of a world the display shows reads them, and each screen showing
-    /// one samples its image.</summary>
+    /// show (<see cref="ReconcileRouted"/>) and those HUD frames show (<see cref="ReconcileFrames"/>), a new value on
+    /// every <see cref="Reconcile"/> and whenever the routed worlds' or the frames' change: the render graph runs them,
+    /// every view of a world the display shows reads them, each screen showing one samples its image, and the overlay
+    /// reads the frames'.</summary>
     public WorldSourceInstances Sources { get; private set; }
 
     /// <summary>Gets the view instances the world renders beside its own, a new value whenever
@@ -90,7 +94,7 @@ public sealed class WorldScreenMappingSet {
     private const string AwaitsSession = "the session awaits its authority";
 
     // The row a screen's source names: its handle and document extent, or why it names none.
-    private static Row RowOf(WorldScreen screen, int position, WorldSourceInstances sources, IReadOnlyList<WorldCamera> cameras, Func<WorldCamera, string> cameraView, Func<int, string?> sessionView, bool sessionsPastDepth) {
+    private static Row RowOf(WorldScreen screen, int position, WorldSourceInstances sources, IReadOnlyList<WorldCamera> cameras, Func<WorldCamera, string> cameraView, Func<int, string?> sessionView, bool fallsBack) {
         switch (screen.Source) {
             case WorldScreenSource.View view:
                 foreach (var camera in cameras) {
@@ -114,9 +118,9 @@ public sealed class WorldScreenMappingSet {
                     refusal: $"camera '{view.CameraName}' not declared",
                     screen: screen
                 );
-            case WorldScreenSource.Session session when sessionsPastDepth:
+            case WorldScreenSource.Session session when fallsBack:
                 // The fallback colour's source instance, drawn as the session would be, so a face draws alike whatever
-                // level shows it.
+                // level shows it and whatever kept its view from it.
                 return new Row(
                     extent: ((session.Resolution is { } fallbackResolution)
                         ? (fallbackResolution.Width, fallbackResolution.Height)
@@ -237,6 +241,7 @@ public sealed class WorldScreenMappingSet {
         m_publishedImages = images;
         m_publishedRevision = revision.GetValueOrDefault();
     }
+
     private void RebuildPublished() {
         m_published.Clear();
         for (var index = 0; (index < m_rows.Length); index++) {
@@ -245,6 +250,7 @@ public sealed class WorldScreenMappingSet {
             }
         }
     }
+
     /// <summary>Reconciles the set with the sources the screens now show and the cameras they name: derives each screen's
     /// source instance and handle, and drops every mapping, which the next <see cref="Publish"/> rebuilds. A screen shows
     /// the source a live presentation verb bound over its row, or else its row's.</summary>
@@ -258,12 +264,15 @@ public sealed class WorldScreenMappingSet {
     /// <param name="sessionsPastDepth">Whether the screens' world is as many screens deep as the presentation nests, so
     /// every session screen shows its fallback colour's source instance (<see cref="WorldPortalFallback"/>) instead of a
     /// view.</param>
+    /// <param name="fallbacks">The screens whose session shows nothing (its authority refused it), each of which shows
+    /// its fallback colour's source instance too, as one past the depth does; <see langword="null"/> for none. The set
+    /// reads it only while it reconciles.</param>
     /// <param name="cameraView">Names the view a camera a view screen names renders under, or <see langword="null"/>
     /// for the boot world's (<see cref="WorldSeatAnchors.RegistrationName"/> for seat 1). The set reads it only while it
     /// reconciles.</param>
     /// <exception cref="ArgumentNullException"><paramref name="screens"/> or <paramref name="cameras"/> is
     /// <see langword="null"/>.</exception>
-    public void Reconcile(IReadOnlyList<WorldScreen> screens, IReadOnlyList<WorldCamera> cameras, IReadOnlyDictionary<int, WorldScreenSource>? live = null, Func<int, string?>? sessionView = null, bool sessionsPastDepth = false, Func<WorldCamera, string>? cameraView = null) {
+    public void Reconcile(IReadOnlyList<WorldScreen> screens, IReadOnlyList<WorldCamera> cameras, IReadOnlyDictionary<int, WorldScreenSource>? live = null, Func<int, string?>? sessionView = null, bool sessionsPastDepth = false, Func<WorldCamera, string>? cameraView = null, IReadOnlySet<int>? fallbacks = null) {
         ArgumentNullException.ThrowIfNull(argument: screens);
         ArgumentNullException.ThrowIfNull(argument: cameras);
 
@@ -282,16 +291,22 @@ public sealed class WorldScreenMappingSet {
 
         // The sampling plane can move without changing any producer. Preserve the source table (and
         // the graph keyed on it) while the effective sources at its ordered positions still stand.
-        var sourcesChanged = sessionsPastDepth != m_sessionsPastDepth || shown.Length != m_rows.Length;
-        for (var position = 0; !sourcesChanged && position < shown.Length; position++) {
-            sourcesChanged = !Equals(m_rows[position].Screen.Source, shown[position].Source);
+        var fallsBack = new bool[shown.Length];
+
+        for (var position = 0; (position < shown.Length); position++) {
+            fallsBack[position] = (sessionsPastDepth || (fallbacks?.Contains(item: shown[position].Index) == true));
         }
-        var sources = sourcesChanged ? WorldSourceInstances.Of(
-            shown: [.. shown.Select(screen => sessionsPastDepth && screen.Source is WorldScreenSource.Session session
+        var sourcesChanged = (!fallsBack.AsSpan().SequenceEqual(other: m_fallsBack) || (shown.Length != m_rows.Length));
+
+        for (var position = 0; (!sourcesChanged && (position < shown.Length)); position++) {
+            sourcesChanged = !Equals(objA: m_rows[position].Screen.Source, objB: shown[position].Source);
+        }
+        var sources = (sourcesChanged ? WorldSourceInstances.Of(
+            shown: [.. shown.Select(selector: (screen, position) => ((fallsBack[position] && (screen.Source is WorldScreenSource.Session session))
                 ? WorldPortalFallback.SourceOf(session: session)
-                : screen.Source)],
+                : screen.Source))],
             world: World
-        ) : m_rowSources;
+        ) : m_rowSources);
         var rows = new Row[shown.Length];
 
         for (var position = 0; (position < shown.Length); position++) {
@@ -304,7 +319,7 @@ public sealed class WorldScreenMappingSet {
                 position: position,
                 screen: shown[position],
                 sessionView: (sessionView ?? (static screen => WorldViewNames.Session(screen: screen))),
-                sessionsPastDepth: sessionsPastDepth,
+                fallsBack: fallsBack[position],
                 sources: sources
             );
         }
@@ -335,28 +350,40 @@ public sealed class WorldScreenMappingSet {
         m_published.Clear();
         Screens = screens;
         if (sourcesChanged) {
-            m_sessionsPastDepth = sessionsPastDepth;
+            m_fallsBack = fallsBack;
             m_rowSources = sources;
-            Sources = sources.Including(others: m_routedSources);
+            Sources = Joined();
         }
     }
     /// <summary>Joins the source instances the screens of the worlds seats are presented in show to <see cref="Sources"/>,
     /// which then changes only when an instance joins or leaves.</summary>
     /// <param name="sources">Those worlds' source instances.</param>
     /// <exception cref="ArgumentNullException"><paramref name="sources"/> is <see langword="null"/>.</exception>
-    public void ReconcileRouted(IReadOnlyList<RenderGraphInstance> sources) {
+    public void ReconcileRouted(IReadOnlyList<RenderGraphInstance> sources) => Rejoin(held: ref m_routedSources, sources: sources);
+    /// <summary>Joins the source instances HUD frames read to <see cref="Sources"/>, after the screens' and the routed
+    /// worlds', as what the overlay reads (<see cref="WorldSourceInstances.Frames"/>); <see cref="Sources"/> then changes
+    /// only when a frame's instance joins or leaves.</summary>
+    /// <param name="frames">The HUD frames' source instances, in the order the HUD first named each.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="frames"/> is <see langword="null"/>.</exception>
+    public void ReconcileFrames(IReadOnlyList<RenderGraphInstance> frames) => Rejoin(held: ref m_frameSources, sources: frames);
+
+    // Replaces one contribution to Sources and joins them again, unless it names the same instances it named.
+    private void Rejoin(ref IReadOnlyList<RenderGraphInstance> held, IReadOnlyList<RenderGraphInstance> sources) {
         ArgumentNullException.ThrowIfNull(argument: sources);
 
         if (SameNames(
             left: sources,
-            right: m_routedSources
+            right: held
         )) {
             return;
         }
 
-        m_routedSources = sources;
-        Sources = m_rowSources.Including(others: sources);
+        held = sources;
+        Sources = Joined();
     }
+    // The screens' source instances, then the routed worlds' and the HUD frames' each lacks by name.
+    private WorldSourceInstances Joined() => m_rowSources.Including(others: m_routedSources).WithFrames(frames: m_frameSources);
+
     /// <summary>Returns whether two instance lists name the same instances in the same order.</summary>
     /// <param name="left">One list.</param>
     /// <param name="right">The other.</param>

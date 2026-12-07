@@ -26,19 +26,36 @@ namespace Puck.DirectX;
 [SupportedOSPlatform("windows10.0.10240")]
 public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext deviceContext) : IGpuRecorder {
     /// <inheritdoc/>
+    /// <remarks>A recording abandoned by a throw before its close leaves the list open, and its allocator then refuses a
+    /// reset; the buffer takes a new allocator and list and begins on those, so one failed recording costs that recording
+    /// alone.</remarks>
     public void BeginCommandBuffer(nint commandBufferHandle) {
         var state = DecodeState(commandBufferHandle: commandBufferHandle);
-        var allocator = ((ID3D12CommandAllocator*)state.Allocator);
-        var commandList = ((ID3D12GraphicsCommandList*)state.CommandList);
 
-        DirectXCommandCalls.Reset(
-            allocator: allocator,
-            calls: DirectXDeviceCommandCalls.Of(deviceContext: deviceContext),
-            commandList: commandList
-        );
-        deviceContext.DescriptorHeaps.Bind(commandList: commandList);
+        try {
+            Reset(state: state);
+        } catch (DirectXException) {
+            deviceContext.DrainDebugMessages();
+            DirectXGpuCommandPool.Replace(
+                deviceContext: deviceContext,
+                state: state
+            );
+            Reset(state: state);
+        }
+
+        deviceContext.DescriptorHeaps.Bind(commandList: ((ID3D12GraphicsCommandList*)state.CommandList));
+        deviceContext.QueueBreadcrumbs?.Reset(commandBuffer: commandBufferHandle);
+        state.BoundLabel = null;
     }
+    private void Reset(DirectXCommandBufferState state) =>
+        DirectXCommandCalls.Reset(
+            allocator: ((ID3D12CommandAllocator*)state.Allocator),
+            calls: DirectXDeviceCommandCalls.Of(deviceContext: deviceContext),
+            commandList: ((ID3D12GraphicsCommandList*)state.CommandList)
+        );
     /// <inheritdoc/>
+    /// <remarks>A failed close (the runtime refuses an invalid recording) discards the buffer's allocator and list for
+    /// new ones before the failure propagates, so the buffer records again; the handle stays valid.</remarks>
     public void EndCommandBuffer(nint commandBufferHandle) {
         var state = DecodeState(commandBufferHandle);
         var list = (ID3D12GraphicsCommandList*)state.CommandList;
@@ -47,15 +64,33 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
                 calls: DirectXDeviceCommandCalls.Of(deviceContext: deviceContext),
                 commandList: list
             );
+        } catch (DirectXException) {
+            deviceContext.DrainDebugMessages();
+            Renew(state: state);
+            throw;
         } catch {
             deviceContext.DrainDebugMessages();
             throw;
         }
     }
+    // Gives a buffer whose close failed a new allocator and list. When even those cannot be made, the close's own
+    // failure is the one reported, and the next begin reports the pair's.
+    private void Renew(DirectXCommandBufferState state) {
+        try {
+            DirectXGpuCommandPool.Replace(
+                deviceContext: deviceContext,
+                state: state
+            );
+        } catch (Exception renewal) when (renewal is DirectXException or DeviceLostException) {
+            // The pair stays as it was; the failure being reported is the close's.
+        }
+    }
     /// <inheritdoc/>
     /// <remarks>A PIX event is recorded only while the device context names objects
-    /// (<see cref="DirectXDeviceContext.NameObjects"/>); a removal record's breadcrumbs need none.</remarks>
+    /// (<see cref="DirectXDeviceContext.NameObjects"/>); a removal record's breadcrumbs need none. The scope is the queue's
+    /// live breadcrumb whenever the device writes them (<see cref="DirectXDeviceContext.QueueBreadcrumbs"/>).</remarks>
     public void BeginDebugGroup(nint commandBufferHandle, string label) {
+        deviceContext.QueueBreadcrumbs?.Open(commandBuffer: commandBufferHandle, label: label);
         if (!deviceContext.NameObjects) {
             return;
         }
@@ -65,13 +100,22 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
             label: label
         );
     }
+    // A dispatch's step, named for the compute pipeline bound on the command list (the kernel), or by the fallback when
+    // none was. Each dispatch, copy and clear opens a step through the same door as a pass's scope (BeginDebugGroup), so
+    // a stalled queue's breadcrumbs, a removal record and a capture show the step a pass stands at, not only the pass;
+    // a device that keeps neither breadcrumbs nor object names records none.
+    private GpuDebugScope KernelStep(nint commandBufferHandle, string fallback) =>
+        (RecordsSteps
+            ? this.DebugScope(commandBufferHandle: commandBufferHandle, label: (DecodeState(commandBufferHandle: commandBufferHandle).BoundLabel ?? fallback))
+            : default);
+    private bool RecordsSteps =>
+        ((deviceContext.QueueBreadcrumbs is not null) || deviceContext.NameObjects);
     /// <inheritdoc/>
     public void EndDebugGroup(nint commandBufferHandle) {
-        if (!deviceContext.NameObjects) {
-            return;
+        if (deviceContext.NameObjects) {
+            DirectXDebugLabel.End(commandList: ((ID3D12GraphicsCommandList*)DecodeState(commandBufferHandle: commandBufferHandle).CommandList));
         }
-
-        DirectXDebugLabel.End(commandList: ((ID3D12GraphicsCommandList*)DecodeState(commandBufferHandle: commandBufferHandle).CommandList));
+        deviceContext.QueueBreadcrumbs?.Close(commandBuffer: commandBufferHandle);
     }
     /// <inheritdoc/>
     public void BindPipeline(nint commandBufferHandle, GpuBindPoint bindPoint, nint pipelineHandle) {
@@ -79,6 +123,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
         var commandList = ((ID3D12GraphicsCommandList*)state.CommandList);
         var layout = ((DirectXPipelineLayout)GCHandle.FromIntPtr(value: pipelineHandle).Target!);
 
+        state.BoundLabel = ((bindPoint == GpuBindPoint.Compute) ? layout.Label : null);
         if (bindPoint == GpuBindPoint.Compute) {
             commandList->SetComputeRootSignature(pRootSignature: ((ID3D12RootSignature*)layout.RootSignatureHandle));
             commandList->SetPipelineState(pPipelineState: ((ID3D12PipelineState*)layout.PsoHandle));
@@ -184,6 +229,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
     }
     /// <inheritdoc/>
     public void Dispatch(nint commandBufferHandle, uint groupCountX, uint groupCountY, uint groupCountZ) {
+        using var step = KernelStep(commandBufferHandle: commandBufferHandle, fallback: "dispatch");
         var state = DecodeState(commandBufferHandle: commandBufferHandle);
 
         ((ID3D12GraphicsCommandList*)state.CommandList)->Dispatch(
@@ -194,6 +240,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
     }
     /// <inheritdoc/>
     public void DispatchIndirect(nint commandBufferHandle, nint argumentBufferHandle, ulong argumentBufferOffset) {
+        using var step = KernelStep(commandBufferHandle: commandBufferHandle, fallback: "dispatch indirect");
         var state = DecodeState(commandBufferHandle: commandBufferHandle);
         var signature = ((ID3D12CommandSignature*)deviceContext.DispatchSignature);
 
@@ -212,6 +259,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
     public void ClearStorageImage(nint commandBufferHandle, nint imageHandle, GpuPixelFormat format) {
         ArgumentOutOfRangeException.ThrowIfZero(commandBufferHandle);
         ArgumentOutOfRangeException.ThrowIfZero(imageHandle);
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "clear storage image");
         var state = DecodeState(commandBufferHandle: commandBufferHandle);
         var commandList = ((ID3D12GraphicsCommandList*)state.CommandList);
         var descriptors = ClearDescriptor(
@@ -243,6 +291,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
         ArgumentOutOfRangeException.ThrowIfZero(sourceImageHandle);
         ArgumentOutOfRangeException.ThrowIfZero(destinationImageHandle);
 
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "copy image");
         var commandList = ((ID3D12GraphicsCommandList*)DecodeState(commandBufferHandle: commandBufferHandle).CommandList);
         var destinationLocation = new D3D12_TEXTURE_COPY_LOCATION {
             Type = D3D12_TEXTURE_COPY_TYPE.D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
@@ -277,6 +326,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
             imageHandle: imageHandle
         );
 
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "copy buffer to image");
         ((ID3D12GraphicsCommandList*)DecodeState(commandBufferHandle: commandBufferHandle).CommandList)->CopyTextureRegion(
             DstX: 0,
             DstY: 0,
@@ -297,6 +347,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
             imageHandle: imageHandle
         );
 
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "copy image to buffer");
         ((ID3D12GraphicsCommandList*)DecodeState(commandBufferHandle: commandBufferHandle).CommandList)->CopyTextureRegion(
             DstX: 0,
             DstY: 0,
@@ -316,7 +367,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
         ArgumentOutOfRangeException.ThrowIfZero(destinationBufferHandle);
         ArgumentOutOfRangeException.ThrowIfZero(sizeBytes);
 
-
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "copy buffer");
         ((ID3D12GraphicsCommandList*)DecodeState(commandBufferHandle: commandBufferHandle).CommandList)->CopyBufferRegion(
             DstOffset: destinationOffsetBytes,
             NumBytes: sizeBytes,
@@ -348,6 +399,7 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
             throw new ArgumentOutOfRangeException(nameof(offsetBytes), offsetBytes, "Direct3D 12 buffer clears start on a four-byte element.");
         }
 
+        using var step = this.DebugScope(recorded: RecordsSteps, commandBufferHandle: commandBufferHandle, label: "clear storage buffer");
         var state = DecodeState(commandBufferHandle: commandBufferHandle);
         var commandList = ((ID3D12GraphicsCommandList*)state.CommandList);
         var descriptors = ClearDescriptor(
@@ -371,9 +423,10 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
     /// <inheritdoc/>
     /// <remarks>An enhanced texture barrier over every subresource, stating the accesses the two layouts permit and the
     /// stages the masks name (<see cref="DirectXBarriers.Texture"/>); the access masks serve Vulkan's finer layouts and are
-    /// not read. A transition between two layouts that map to one enhanced layout records nothing: a barrier that keeps
-    /// the layout is a <see cref="MemoryBarrier"/>. A simultaneous-access texture never changes layout, so its
-    /// transition is a global barrier over the same stages.</remarks>
+    /// not read. Two layouts that map to one enhanced layout record a texture barrier that keeps it, which orders the
+    /// texture's accesses alone and names the texture, so it carries the accesses only a layout permits. A
+    /// simultaneous-access texture never changes layout, so its transition is a global barrier over the same
+    /// stages.</remarks>
     public void TransitionImageLayout(
         nint commandBufferHandle,
         nint imageHandle,
@@ -384,10 +437,6 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
         GpuStage sourceStageMask,
         GpuStage destinationStageMask
     ) {
-        if (!DirectXBarriers.ChangesLayout(newLayout: newLayout, oldLayout: oldLayout)) {
-            return;
-        }
-
         var state = DecodeState(commandBufferHandle: commandBufferHandle);
         var resource = ((ID3D12Resource*)imageHandle);
 
@@ -773,9 +822,13 @@ public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext devic
         ViewDimension = D3D12_UAV_DIMENSION.D3D12_UAV_DIMENSION_BUFFER,
     };
     // The resource's clear slot for the view (DirectXShaderVisibleHeaps.ClearOf): the view-heap slot the GPU handle names
-    // and the CPU-only mirror the CPU handle names, both holding the view.
-    private DirectXClearDescriptor ClearDescriptor(D3D12_UNORDERED_ACCESS_VIEW_DESC view, nint resource) =>
-        deviceContext.DescriptorHeaps.ClearOf(resource: resource, view: in view);
+    // and the CPU-only mirror the CPU handle names, both holding the view. Held: the first clear of a view writes its
+    // descriptors into the device's heaps, on whichever thread records it.
+    private DirectXClearDescriptor ClearDescriptor(D3D12_UNORDERED_ACCESS_VIEW_DESC view, nint resource) {
+        using var hold = deviceContext.HoldDevice();
+
+        return deviceContext.DescriptorHeaps.ClearOf(resource: resource, view: in view);
+    }
     private static void SetTable(ID3D12GraphicsCommandList* commandList, GpuBindPoint bindPoint, int rootParameterIndex, ulong gpuBase) {
         var handle = new D3D12_GPU_DESCRIPTOR_HANDLE { ptr = gpuBase };
 

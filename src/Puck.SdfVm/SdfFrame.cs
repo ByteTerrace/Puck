@@ -28,6 +28,9 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
     /// those tagged for its audience alone.</summary>
     public byte Audience { get; init; }
 
+    /// <summary>The screen bindings selected for this view at capture.</summary>
+    public ISdfViewScreens? ScreenBindings { get; init; }
+
     /// <summary>The infinity layers fitted to this consumer's camera, identified by their authored names.
     /// Their producer names identify existing render-graph outputs; the sky recorder binds them under the frame's
     /// graph-read leases. Empty means no fitted infinity image. The residency's authored sky remains shared.</summary>
@@ -57,6 +60,9 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
     public bool HasDisplayDemand => !Elsewhere && Region.Height > 0f && DisplayHeight is not <= 0f;
     /// <summary>Whether this view can read the world's shadow cascades at its selected quality.</summary>
     public bool ReadsShadows => HasDisplayDemand && !Quality.DisableSoftShadows;
+    /// <summary>The view's far distance. Zero uses the scene's distance.</summary>
+    public float FarDistance { get; init; }
+    public float FarDistanceOf(float sceneDistance) => FarDistance > 0f ? FarDistance : sceneDistance;
 
     /// <summary>Returns the height at which an image can show detail, bounded by its render resolution and its readers.</summary>
     public float DetailHeight(uint height) {
@@ -359,6 +365,7 @@ public sealed record SdfFrame(
         public IReadOnlyList<int>? MeshAssetSlots;
         public IReadOnlyList<SdfMeshInstance>? MeshInstances;
         public IReadOnlyList<SdfMeshTemplateRange>? MeshTemplateRanges;
+        public IReadOnlyList<SdfInstanceSpan>? IncidentalInstances;
         public IReadOnlyList<SdfMeshFormRange>? MeshForms;
         public SdfSampledSet? Sampled;
         public GpuRowChanges? MeshCopyChanges;
@@ -368,6 +375,22 @@ public sealed record SdfFrame(
 
     /// <summary>Gets the frame's per-frame content, which a producer writes whole each frame.</summary>
     public SdfFrameContent Content => m_content;
+
+    /// <summary>Copies the content for a new set of fitted views, which will publish its own demand.</summary>
+    public SdfFrameContent WithViews(IReadOnlyList<SdfViewSnapshot> views) => m_content with { Views = views, DisplayDemand = null };
+
+    /// <summary>Returns the demand of this frame's fitted cameras.</summary>
+    public SdfDisplayDemand DisplayDemand => m_content.DisplayDemand ?? SdfDisplayDemand.Capture(this, 1, SdfDisplayDemand.Empty);
+
+    /// <summary>Publishes demand after the producer fits the views and before giving the frame to its readers.</summary>
+    public SdfDisplayDemand CaptureDisplayDemand(uint height, SdfDisplayDemand previous) {
+        var demand = SdfDisplayDemand.Capture(this, height, previous);
+        m_content = m_content with { DisplayDemand = demand };
+        return demand;
+    }
+
+    internal SdfDisplayDemand CaptureDemandIfNeeded(uint height, SdfDisplayDemand previous) =>
+        m_content.DisplayDemand ?? CaptureDisplayDemand(height, previous);
     /// <summary>Gets the frame's slow-changing settings, which a producer carries from frame to frame.</summary>
     public SdfFrameSettings Settings {
         get => m_settings;
@@ -387,7 +410,7 @@ public sealed record SdfFrame(
     /// <inheritdoc cref="SdfFrameContent.Views"/>
     public IReadOnlyList<SdfViewSnapshot> Views {
         get => m_content.Views;
-        init => m_content = (m_content with { Views = value });
+        init => m_content = (m_content with { Views = value, DisplayDemand = null });
     }
     /// <inheritdoc cref="SdfFrameContent.Time"/>
     public float Time {
@@ -407,6 +430,26 @@ public sealed record SdfFrame(
     /// <summary>Gets the identity table the host composed, which the dresser extends; a dressed frame keeps it
     /// unchanged.</summary>
     internal ISdfPickMap? HostPickMap => m_composition.PickMap;
+
+    /// <summary>Returns the host's name for a mesh draw of this frame (<see cref="SdfMeshDraw.Identity"/>), as a pick of
+    /// it reads: a copied surface's own placement, or the first instance a bake group stands for.</summary>
+    /// <param name="identity">The draw's identity.</param>
+    /// <returns>The name, or <see langword="null"/> for a draw that stands for no named instance (the world group) or a
+    /// host that names none.</returns>
+    public string? DrawName(object identity) {
+        // A copied surface's host identity names its own placement; the first instance names only the first copy.
+        if ((identity is SdfMeshCopySurface { Identity: { } target }) && (HostPickMap?.NameOf(target: target) is { } named)) { return named; }
+        var first = DrawInstance(identity: identity);
+
+        return (((first >= 0) && (HostPickMap is { } picks)) ? picks.Name(identity: SdfVisibility.IdentityOf(kind: SdfVisibilityKind.Sdf, source: (uint)(first + 1))) : null);
+    }
+    // The first program instance a mesh draw's surface stands for: a copied surface's or a bake group's; -1 for none (the
+    // world group).
+    private static int DrawInstance(object identity) => identity switch {
+        SdfMeshCopySurface copy => copy.FirstInstance,
+        SdfMeshBakeGroup group => group.FirstInstance,
+        _ => -1,
+    };
 
     /// <summary>Adopts the draw rows the mesh dresser retains and the pick map that resolves them, which the dresser owns
     /// and keeps current: the frame references them and the host's inputs stay as they were, so dressing the same frame
@@ -433,12 +476,15 @@ public sealed record SdfFrame(
     /// none.</param>
     /// <param name="formBands">The form bands every emitter's forms sweep this frame, or <see langword="null"/> for
     /// none.</param>
+    /// <param name="incidentalInstances">The program instances incidental emitters declared, or <see langword="null"/>
+    /// for none.</param>
     internal void Compose(IReadOnlyList<int> meshAssetSlots, IReadOnlyList<SdfMeshInstance> meshInstances, IReadOnlyList<SdfMeshTemplateRange> meshTemplateRanges, SdfSampledSet sampled,
         IReadOnlyList<SdfSlotClip> slotClips, GpuRowChanges? copyChanges = null, long copyChangesSerial = 0, IReadOnlyList<SdfMeshFormRange>? meshForms = null,
-        IReadOnlyList<SdfFormBand>? formBands = null) {
+        IReadOnlyList<SdfFormBand>? formBands = null, IReadOnlyList<SdfInstanceSpan>? incidentalInstances = null) {
         m_composition.MeshAssetSlots = meshAssetSlots;
         m_composition.MeshInstances = meshInstances;
         m_composition.MeshTemplateRanges = meshTemplateRanges;
+        m_composition.IncidentalInstances = incidentalInstances;
         m_composition.MeshForms = meshForms;
         m_composition.Sampled = sampled;
         m_composition.MeshCopyChanges = copyChanges;
@@ -531,6 +577,23 @@ public sealed record SdfFrame(
     public IReadOnlyList<SdfMeshTemplateRange> MeshTemplateRanges {
         get => (m_composition.MeshTemplateRanges ?? []);
         init => m_composition.MeshTemplateRanges = value;
+    }
+    internal bool HasMeshBend {
+        get {
+            var templates = MeshTemplateRanges;
+            for (var i = 0; i < templates.Count; i++) {
+                if (templates[i].Bend.Distance > 0f) { return true; }
+            }
+            return false;
+        }
+    }
+    /// <summary>Gets the runs of the program's instances that an incidental emitter declared
+    /// (<see cref="ISdfSceneEmitter.Incidental"/>): geometry drawn in the frame's world that its own document does not
+    /// place, which the world's far product (<see cref="SdfFarProduct"/>) leaves out. Describes the program the frame
+    /// carries.</summary>
+    public IReadOnlyList<SdfInstanceSpan> IncidentalInstances {
+        get => (m_composition.IncidentalInstances ?? []);
+        init => m_composition.IncidentalInstances = value;
     }
     /// <summary>Gets the dynamic slots each form of an owner with several forms rides (a body that can switch looks),
     /// of which the bake draws one an owner and keeps the rest baked and resident (<see cref="SdfMeshFormRange"/>).
@@ -637,6 +700,9 @@ public sealed record SdfFrame(
         get => m_settings.FarDistance;
         init => m_settings = (m_settings with { FarDistance = value });
     }
+    /// <summary>Gets the far distance, in world units, the world's bake is planned at: the settings'
+    /// <see cref="SdfFrameSettings.PlanDistance"/>, or <see cref="FarDistance"/> where they state none.</summary>
+    public float PlanDistance => (m_settings.PlanDistance ?? m_settings.FarDistance);
     /// <inheritdoc cref="SdfFrameSettings.ShadowCoverage"/>
     public SdfShadowCoverage ShadowCoverage {
         get => m_settings.ShadowCoverage;
@@ -806,6 +872,11 @@ public sealed record SdfFrame(
     public SdfIndirectLightingGrid IndirectLightingGrid {
         get => m_settings.IndirectLightingGrid;
         init => m_settings = (m_settings with { IndirectLightingGrid = value });
+    }
+    /// <inheritdoc cref="SdfFrameSettings.IndirectWindow"/>
+    public SdfIndirectWindow IndirectWindow {
+        get => m_settings.IndirectWindow;
+        init => m_settings = (m_settings with { IndirectWindow = value });
     }
     /// <inheritdoc cref="SdfFrameSettings.IndirectApply"/>
     public SdfIndirectApplication IndirectApply {

@@ -6,9 +6,9 @@ using Puck.World.Server;
 namespace Puck.World;
 
 public sealed partial class WorldReplaySnapshot {
-    // A session lifecycle entry: 16 admitted (the verdict's templates and the rows minted without a body), 17 embodied
-    // (the body, its generation and the body-relative rows), 18 ended (the revoked rows). Each opens with the session
-    // principal, which must be a session.
+    // A session lifecycle entry: 16 admitted (the verdict's templates, the rows minted without a body and the admitting
+    // row's identity), 17 embodied (the body, its generation and the body-relative rows), 18 ended (nothing more: its
+    // apply revokes what the session holds). Each opens with the session principal, which must be a session.
     private static WorldReplayEntry ReadSessionEntry(ref WireReader reader, byte kind) {
         var session = WorldGrantWire.ReadPrincipal(reader: ref reader);
 
@@ -29,29 +29,20 @@ public sealed partial class WorldReplaySnapshot {
                     reader: ref reader,
                     what: "session template"
                 ),
-                MintedGrants: ReadSessionGrants(reader: ref reader)
+                MintedGrants: ReadGrants(reader: ref reader),
+                Admission: reader.ReadOptionalClass(readValue: static (ref WireReader r) => WorldAdmissionTrustIdentity.Read(reader: ref r))
             ),
             17 => new WorldServerEvent.SessionEmbodied(
                 Session: session,
                 BodyIndex: reader.ReadInt32(),
                 BodyGeneration: reader.ReadInt32(),
-                MintedGrants: ReadSessionGrants(reader: ref reader)
+                MintedGrants: ReadGrants(reader: ref reader)
             ),
-            _ => new WorldServerEvent.SessionEnded(
-                Session: session,
-                RevokedGrants: ReadSessionGrants(reader: ref reader)
-            ),
+            _ => new WorldServerEvent.SessionEnded(Session: session),
         };
 
         return new WorldReplayEntry.SessionEvent(Value: serverEvent);
     }
-    // A minted and a revoked row share the grant leaf's layout.
-    private static WorldGrant[] ReadSessionGrants(ref WireReader reader) => ReadTapeArray(
-        minimumBytesEach: WorldGrant.MinimumBytes,
-        readItem: static (ref WireReader r) => WorldGrant.Read(reader: ref r),
-        reader: ref reader,
-        what: "session grant"
-    );
     private static void WriteSessionEntry(WireWriter writer, WorldServerEvent serverEvent) {
         switch (serverEvent) {
             case WorldServerEvent.SessionAdmitted admitted:
@@ -65,10 +56,8 @@ public sealed partial class WorldReplaySnapshot {
                     items: admitted.Templates,
                     writeItem: static (w, template) => WorldAdmissionGrant.Write(value: template, writer: w)
                 );
-                WriteSessionGrants(
-                    grants: admitted.MintedGrants,
-                    writer: writer
-                );
+                WriteGrants(writer: writer, grants: admitted.MintedGrants);
+                writer.WriteOptionalClass(value: admitted.Admission, writeValue: static (w, admission) => WorldAdmissionTrustIdentity.Write(value: admission, writer: w));
 
                 break;
             case WorldServerEvent.SessionEmbodied embodied:
@@ -79,10 +68,7 @@ public sealed partial class WorldReplaySnapshot {
                 );
                 writer.WriteInt32(value: embodied.BodyIndex);
                 writer.WriteInt32(value: embodied.BodyGeneration);
-                WriteSessionGrants(
-                    grants: embodied.MintedGrants,
-                    writer: writer
-                );
+                WriteGrants(writer: writer, grants: embodied.MintedGrants);
 
                 break;
             case WorldServerEvent.SessionEnded ended:
@@ -91,18 +77,10 @@ public sealed partial class WorldReplaySnapshot {
                     principal: ended.Session,
                     writer: writer
                 );
-                WriteSessionGrants(
-                    grants: ended.RevokedGrants,
-                    writer: writer
-                );
 
                 break;
             default:
                 throw new WorldReplayCodecException(message: $"no .puckreplay encoding for server event '{serverEvent.GetType().Name}' as a session entry.");
         }
     }
-    private static void WriteSessionGrants(WireWriter writer, IReadOnlyList<WorldGrant> grants) => writer.WriteArray(
-        items: grants,
-        writeItem: static (w, grant) => WriteGrantLeaf(writer: w, grant: grant)
-    );
 }

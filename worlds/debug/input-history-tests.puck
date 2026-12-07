@@ -1,7 +1,8 @@
 // Semantic events travel through the same source capture and authority queue as physical input.
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "input-history-tests"
+
+import "stage" defaults
 
 channels [
   { name: "tapA", shape: Binary, composition: true }
@@ -10,68 +11,24 @@ channels [
 ]
 state {
   world {
-    row {
-      name: "inputOwner"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "dynamicOwnerPresses"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "presses"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "releases"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "characters"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "correctKeys"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "textOrder"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "firstTextTime"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "lastTextTime"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "wordsPerMinute"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "keyAccuracy"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "simultaneous"
-      kind: Int
-      value: 0
-    }
+    slot inputOwner = 0
+    slot dynamicOwnerPresses = 0
+    slot presses = 0
+    slot releases = 0
+    slot characters: Fixed = 0
+    slot correctKeys: Fixed = 0
+    slot textOrder = 0
+    slot firstTextTime: Fixed = 0
+    slot lastTextTime: Fixed = 0
+    slot wordsPerMinute: Fixed = 0
+    slot keyAccuracy: Fixed = 0
+    slot simultaneous = 0
   }
 }
+// Seat 2 may drive seat 1's body, so its presses there are another actor's on the seat's channels.
+grants [
+  { budget: 64, capability: Drive, grantee: "seat2", subject: "body:0" }
+]
 inputHistory {
   eventCapacity: 32
   maximumEventsPerStep: 32
@@ -176,6 +133,21 @@ test "a press and release in one step retain both edges" {
     presses == 1
     releases == 1
     dynamicOwnerPresses == 1
+  }
+}
+// A seat's `body.press` is the seat's own input, held by its input owner: another actor's press on the same channel
+// presses the body through that actor's own session and cannot end the seat's press early.
+test "another actor's press leaves a seat's own press held" {
+  when {
+    ticks 4
+    seat1: body.press tapA 1 2
+    ticks 10
+    seat2: body.press tapA 1 0.1 0
+    ticks 20
+  }
+  expect {
+    presses == 1
+    releases == 0
   }
 }
 test "equal-time simultaneous presses are order independent" {

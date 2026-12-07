@@ -1,3 +1,4 @@
+using Puck.Maths;
 using Puck.Shaders;
 
 namespace Puck.SdfVm;
@@ -28,9 +29,11 @@ public static class SdfMeshTier {
     /// rung's boundary does not bake the group at both.</summary>
     public const int HoldFrames = 8;
     /// <summary>The frames a group keeps a tier finer than its demand asks while the budget has room
-    /// (<see cref="SdfMeshPathBake"/>'s tier decision): half a minute of frames at a 60 Hz display. Within it a viewer
-    /// who turns or walks back finds the detail standing; past it the group is planned again at the tier its demand
-    /// asks, and a later demand brings the finer tier back from the library or the store.</summary>
+    /// (<see cref="SdfMeshPathBake"/>'s tier decision): half a minute of frames at a 60 Hz display, counted only up to
+    /// the latest tier decision that found the rung its demand selects (<see cref="Of"/>) moved, so a still view keeps every tier it draws and a
+    /// settled scene owes no giveback. Within it a viewer who turns or walks back finds the detail standing; past it the
+    /// group is planned again at the tier its demand asks, and a later demand brings the finer tier back from the library
+    /// or the store.</summary>
     public const int SpareKeptFrames = 1800;
     /// <summary>The frames a residency's bake spreads one measure of every group's demand over: each frame measures
     /// that share of the boxes its groups stand at, so the measure's cost a frame is that share of the resident
@@ -65,9 +68,8 @@ public static class SdfMeshTier {
     /// mesh region's budget (<see cref="Biased"/>): eight rungs, a cell 256 times the demanded one.</summary>
     public const int MaxBias = 16;
     /// <summary>The frames the meshes a residency's demand would name half a rung finer must have fit its mesh region's
-    /// budget before its bake takes one half rung of bias back; the wait doubles each time the budget presses again
-    /// soon after, and halves back toward this at each step down no press follows. A bias coarsens every group it reaches as far as its floor, so it is given back within seconds of
-    /// the room returning, and the doubling is what holds a budget that stays short.</summary>
+    /// budget before its bake takes one half rung of bias back. The selector remembers a fall that bounced while its
+    /// demand and budget still stand.</summary>
     public const int BiasQuietFrames = 120;
     /// <summary>The eighths of the mesh region's limit a residency's bake budgets its meshes to; the rest is the room a
     /// replacement lands in beside the mesh it replaces.</summary>
@@ -115,21 +117,61 @@ public static class SdfMeshTier {
     /// <see cref="CoarsestCells"/> cells.</summary>
     public const int CoarsestSamples = (CoarsestCells + 1);
 
-    /// <summary>Returns the whole rungs a lattice's units move the spacings the bake states in metres by
-    /// (<see cref="SdfMeshPathBake.FineCell"/>, <see cref="SdfMeshPathBake.MinimumCell"/>): the nearest whole power of
-    /// two of a dynamic group's slot scale (<see cref="SdfMeshGeometryBuilder.UnitsOf"/>). A body twice its size takes one
-    /// rung, so those spacings are half as long in its own units and as long in the world as at its own size, and the
-    /// demand can ask it a tier finer than its own size's finest; a body within a square root of two of its size takes
-    /// none. Zero for units that are not a positive finite number.</summary>
+    /// <summary>The steps a doubling of a slot's scale takes (<see cref="ScaleSteps"/>): sixteen, so a body's metre
+    /// spacings land within two and a fifth percent of its drawn size along each axis.</summary>
+    public const int StepsPerRung = 16;
+
+    /// <summary>Returns the steps a lattice's units move the spacings the bake states in metres by
+    /// (<see cref="SdfMeshPathBake.FineCell"/>, <see cref="SdfMeshPathBake.MinimumCell"/>): a dynamic group's slot scale
+    /// (<see cref="SdfMeshGeometryBuilder.UnitsOf"/>) as its base-two logarithm in sixteenths (<see cref="StepsPerRung"/>),
+    /// to the nearest. A body twice its size takes sixteen steps, so those spacings are half as long in its own units and
+    /// as long in the world as at its own size, and the demand can ask it a tier finer than its own size's finest. The
+    /// steps are part of the group's geometry, so the scale is rounded to a step rather than read exactly: bodies within a
+    /// step of one another share a mesh, and a scale that wavers keys a new one only as it crosses a step. The step is
+    /// found by exact comparisons, so every machine keys a scale alike. Zero for units that are not a positive normal
+    /// number.</summary>
     /// <param name="units">The units the group's lattice is in: its slot's scale for a dynamic group, one for any other.</param>
-    /// <returns>The rungs, from minus <see cref="Last"/> to <see cref="Last"/>.</returns>
-    public static int ScaleRungs(float units) =>
-        ((float.IsFinite(f: units) && (units > 0f)) ? Math.Clamp(value: ((int)MathF.Round(x: MathF.Log2(x: units))), min: -Last, max: Last) : 0);
-    /// <summary>Returns the length, in a lattice's units, of a metre the bake states a spacing in, at a scale's rungs
-    /// (<see cref="ScaleRungs"/>): two to the minus rungs, exactly.</summary>
-    /// <param name="scaleRungs">The rungs.</param>
+    /// <returns>The steps, from minus <see cref="Last"/> rungs' to <see cref="Last"/> rungs'.</returns>
+    public static int ScaleSteps(float units) {
+        if (!float.IsNormal(f: units) || (units <= 0f)) { return 0; }
+
+        // Exact on every machine: the exponent and the mantissa in [1, 2) are exact IEEE operations, and the step within
+        // the rung counts the boundaries the mantissa reaches, each a float literal, where a logarithm would be rounded
+        // by each runtime's own approximation. A mantissa past the last boundary rounds up to the next rung.
+        var rungs = MathF.ILogB(x: units);
+        var mantissa = MathF.ScaleB(x: units, n: -rungs);
+        var step = 0;
+
+        foreach (var boundary in StepBoundaries) {
+            if (mantissa < boundary) { break; }
+            step++;
+        }
+
+        return Math.Clamp(value: ((rungs * StepsPerRung) + step), min: -(Last * StepsPerRung), max: (Last * StepsPerRung));
+    }
+    // Two to the (k + 1/2) sixteenths for k from 0 to 15, as float literals: the mantissas at which a scale rounds to the
+    // next sixteenth of a rung (ScaleSteps).
+    private static ReadOnlySpan<float> StepBoundaries => [
+        1.02189720f, 1.06714046f, 1.11438680f, 1.16372490f, 1.21524739f, 1.26905096f, 1.32523668f, 1.38390994f,
+        1.44518077f, 1.50916445f, 1.57598090f, 1.64575553f, 1.71861935f, 1.79470909f, 1.87416768f, 1.95714414f,
+    ];
+    /// <summary>Returns the length, in a lattice's units, of a metre the bake states a spacing in, at a scale's steps
+    /// (<see cref="ScaleSteps"/>): two to the minus steps over <see cref="StepsPerRung"/>, the same float on every
+    /// machine.</summary>
+    /// <param name="scaleSteps">The steps.</param>
     /// <returns>The length.</returns>
-    public static float Metre(int scaleRungs) => MathF.ScaleB(x: 1f, n: -Math.Clamp(value: scaleRungs, min: -Last, max: Last));
+    public static float Metre(int scaleSteps) {
+        var steps = Math.Clamp(value: scaleSteps, min: -(Last * StepsPerRung), max: (Last * StepsPerRung));
+        // Floored, so the step indexes the table from 0 to 15 for a scale below one too.
+        var (rungs, step) = steps.FloorDivRem(divisor: StepsPerRung);
+
+        return MathF.ScaleB(x: StepFractions[step], n: -rungs);
+    }
+    // Two to the minus k sixteenths for k from 0 to 15, as literals so Metre is the same float on every machine.
+    private static ReadOnlySpan<float> StepFractions => [
+        1f, 0.95760328f, 0.91700404f, 0.87812608f, 0.84089642f, 0.80524517f, 0.77110541f, 0.73841307f,
+        0.70710678f, 0.67712777f, 0.64841978f, 0.62092891f, 0.59460356f, 0.56939432f, 0.54525387f, 0.52213689f,
+    ];
     /// <summary>Returns a group's floor tier: the first rung at or past its unrefined final lattice's own cell, where
     /// every refinement factor is one. A group arriving with nothing to draw plans it first and keeps it beside a finer
     /// one (<see cref="SdfMeshPathBake"/>'s floor). It is the last rung the group's refinement decides: past it a tier
@@ -241,6 +283,24 @@ public static class SdfMeshTier {
     /// <param name="coarsest">The group's coarsest tier (<see cref="Coarsest"/>).</param>
     /// <returns>The tier, between the two; the finest where the finest is past the coarsest.</returns>
     public static int Clamp(int tier, int finest, int coarsest) => Math.Clamp(value: tier, min: finest, max: Math.Max(val1: finest, val2: coarsest));
+    /// <summary>Returns a group's far tier: the tier a far product (<see cref="SdfFarProduct"/>) reads the group at. The
+    /// product's cell is read as a display pixel (<see cref="Of"/>), so the group's cell stays under half of it, but never
+    /// finer than the group's floor, which is all its own lattice holds unrefined. A group whose box stays under the
+    /// product's least size enters no product (<see cref="SdfFarProductOptions.MinimumSize"/>) and is read at its
+    /// coarsest rung.</summary>
+    /// <param name="cell">The product's cell, in metres (<see cref="SdfFarProductOptions.Cell"/>).</param>
+    /// <param name="minimumSize">The product's least size, in metres; zero keeps every group.</param>
+    /// <param name="longestExtent">The longest extent of the group's planned box, in metres.</param>
+    /// <param name="floor">The group's floor tier (<see cref="Floor"/>).</param>
+    /// <param name="coarsest">The group's coarsest tier (<see cref="Coarsest"/>).</param>
+    /// <returns>The tier, from the floor to the coarsest rung.</returns>
+    public static int Far(float cell, float minimumSize, float longestExtent, int floor, int coarsest) {
+        var top = Math.Max(val1: floor, val2: coarsest);
+
+        return (((minimumSize > 0f) && (longestExtent < minimumSize))
+            ? top
+            : Math.Clamp(value: Of(pixel: cell), min: floor, max: top));
+    }
 
     // The coarsest tier whose cell is at most a spacing (the exponent of its ratio to the base cell, exact where a
     // rounded logarithm can land on the rung above); zero for a spacing under the base cell or none.

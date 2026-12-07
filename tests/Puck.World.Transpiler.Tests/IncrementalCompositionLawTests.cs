@@ -8,7 +8,8 @@ namespace Puck.World.Transpiler.Tests;
 // Incremental equals clean: a document recomposed from the layers its last composition held, after an edit, is the
 // document a composition holding nothing composes from the same files, refusals included, over an edit corpus that
 // reaches every way a layer can change (a value, the own body, the basis, a new root member, a null, a collision) and
-// over edits to compiler inputs, where a library edit recompiles its reader and keeps the reader's basis.
+// over edits to compiler inputs, where a library edit recompiles its reader and keeps the reader's defaults import.
+[Collection(name: nameof(ComposedDocumentsCollection))]
 public sealed class IncrementalCompositionLawTests {
     private sealed record Composition(bool Composed, string? Json, string Hash, string Reason, long Members);
 
@@ -44,7 +45,7 @@ public sealed class IncrementalCompositionLawTests {
     [Fact]
     public void ARecompositionByLayerIsTheCleanComposition() {
         using var files = new TemporaryDirectory();
-        var root = files.WriteText(name: "root.world.json", text: "{\"basis\":\"base\",\"imports\":[{\"document\":\"a\"},{\"document\":\"b\"}],\"documentId\":\"root\",\"lights\":[{\"id\":\"lamp\",\"color\":\"red\"}]}");
+        var root = files.WriteText(name: "root.world.json", text: "{\"imports\":[{\"document\":\"base\",\"defaults\":true},{\"document\":\"a\"},{\"document\":\"b\"}],\"documentId\":\"root\",\"lights\":[{\"id\":\"lamp\",\"color\":\"red\"}]}");
 
         files.WriteText(name: "base.world.json", text: "{\"simulation\":{\"rateHz\":60},\"lights\":[{\"id\":\"sun\",\"color\":\"white\"}]}");
         files.WriteText(name: "a.world.json", text: "{\"sky\":{\"tint\":1},\"rows\":[{\"id\":\"r1\",\"v\":1}]}");
@@ -115,7 +116,7 @@ public sealed class IncrementalCompositionLawTests {
         using var files = new TemporaryDirectory();
         _ = files.WriteText(name: "base.puck", text: WorldSources.Header + "state { enum Kind { Empty Full } }");
         var library = files.WriteText(name: "counter.puck", text: "module counter() { state { world { slot score = 1 } } }");
-        var root = files.WriteText(name: "root.puck", text: WorldSources.Header + "basis: \"base\"\nimport \"counter\"\nuse counter as root()");
+        var root = files.WriteText(name: "root.puck", text: WorldSources.Header + "import \"base\" defaults\nimport \"counter\"\nuse counter as root()");
         var session = new WorldCompileSession();
         var work = new WorldBootWork();
         Assert.True(condition: session.TryCompile(path: root, compiled: out var before, failure: out var failure), userMessage: failure?.Diagnostics.FormatReport());
@@ -187,3 +188,8 @@ public sealed class IncrementalCompositionLawTests {
         Assert.Equal(expected: planks, actual: Served());
     }
 }
+
+/// <summary>The laws that clear or count the process-wide held compositions, which run alone: a composition one forgets
+/// is every test's.</summary>
+[CollectionDefinition(name: nameof(ComposedDocumentsCollection), DisableParallelization = true)]
+public sealed class ComposedDocumentsCollection;

@@ -47,7 +47,11 @@ public sealed partial class WorldEditorCommandModule(WorldEditorSeats seats, IWo
     // submitted through, the token cancelled when that link's world goes away, the mirror its documents arrive on (none
     // for the console's own world, whose live document is read directly), and the guard its console's other row-editing
     // doors claim rows in with the read of the world's current window, which only the console's own world has.
-    private readonly record struct EditWorld(string Name, string Authority, WorldDefinition Definition, WorldEditorDefaults Editor, WorldDocumentVersion Version, Func<WorldDeliveredDocument> Delivered, IServerLink Link, CancellationToken Lifetime, WorldSessionMirror? Mirror, (WorldRowStepWindowGuard Guard, Func<WorldRowStepWindow> Window)? Guard);
+    private readonly record struct EditWorld(string Name, string Authority, WorldDefinition Definition, WorldDocumentVersion Version, Func<WorldDeliveredDocument> Delivered, IServerLink Link, CancellationToken Lifetime, WorldSessionMirror? Mirror, (WorldRowStepWindowGuard Guard, Func<WorldRowStepWindow> Window)? Guard) {
+        // The document's editor section, which every world TryEditWorld returns authors (TryEditor refuses one without);
+        // the construction verbs route through TryRouteWorld and never read it.
+        public WorldEditorDefaults Editor => Definition.EditorRaw!;
+    }
 
     private static string Format(float value) => value.ToString(
         format: "0.####",
@@ -93,7 +97,11 @@ public sealed partial class WorldEditorCommandModule(WorldEditorSeats seats, IWo
     // The world a verb edits: the one the acting seat is presented in, by its authority route, so a seat that crossed
     // into another world edits that world through that world's own link and never the world it left; else, for a slot
     // with no route, the world the console addresses.
-    private bool TryEditWorld(CommandContext context, string verb, out EditWorld world, out CommandResult refusal) {
+    private bool TryEditWorld(CommandContext context, string verb, out EditWorld world, out CommandResult refusal) =>
+        (TryRouteWorld(context: context, refusal: out refusal, verb: verb, world: out world) &&
+        TryEditor(definition: world.Definition, editor: out _, refusal: out refusal, verb: verb));
+    // The world a verb acts on, by the same route, whether or not it authors an editor section.
+    private bool TryRouteWorld(CommandContext context, string verb, out EditWorld world, out CommandResult refusal) {
         world = default;
         refusal = CommandResult.None;
 
@@ -108,14 +116,9 @@ public sealed partial class WorldEditorCommandModule(WorldEditorSeats seats, IWo
             var endpoint = route.Endpoint;
             var document = endpoint.Mirror.Document;
 
-            if (!TryEditor(definition: document.Definition, editor: out var routedEditor, refusal: out refusal, verb: verb)) {
-                return false;
-            }
-
             world = new EditWorld(
                 Authority: route.Entity.Authority,
                 Definition: document.Definition,
-                Editor: routedEditor,
                 Delivered: () => endpoint.Mirror.Document,
                 Guard: null,
                 Lifetime: endpoint.Retired,
@@ -130,16 +133,11 @@ public sealed partial class WorldEditorCommandModule(WorldEditorSeats seats, IWo
 
         var server = instance.Server;
 
-        if (!TryEditor(definition: server.ReadView(context).Definition, editor: out var editor, refusal: out refusal, verb: verb)) {
-            return false;
-        }
-
         // A server-direct editor sees one world for the instance's whole life: a replacement retires the instance, so its
         // delivered lifetime never advances.
         world = new EditWorld(
             Authority: server.AuthorityIdentity,
             Definition: server.ReadView(context).Definition,
-            Editor: editor,
             Delivered: () => new WorldDeliveredDocument(Definition: server.ReadView(context).Definition, Lifetime: 0, Version: server.DocumentVersion),
             Guard: (stepGuard, () => WorldRowStepWindow.Of(server: server)),
             Lifetime: instance.Retired,
@@ -194,7 +192,7 @@ public sealed partial class WorldEditorCommandModule(WorldEditorSeats seats, IWo
         } else if ((args.Count == 2) && args.Is(index: 0, value: "pitch") && (args.Is(index: 1, value: "up") || args.Is(index: 1, value: "down"))) {
             var stepped = (grid.Pitch.Value * (args.Is(index: 1, value: "up") ? 2f : 0.5f));
 
-            if ((MathF.Min(x: stepped.X, y: MathF.Min(x: stepped.Y, y: stepped.Z)) < MinStepPitch) || (MathF.Max(x: stepped.X, y: MathF.Max(x: stepped.Y, y: stepped.Z)) > MaxStepPitch)) {
+            if ((VectorFunctions.MinComponent(value: stepped) < MinStepPitch) || (VectorFunctions.MaxComponent(value: stepped) > MaxStepPitch)) {
                 return CommandResult.Error(output: $"[{GridCommand}: a stepped pitch stays within {Format(value: MinStepPitch)}..{Format(value: MaxStepPitch)}]");
             }
 
@@ -290,6 +288,9 @@ public sealed partial class WorldEditorCommandModule(WorldEditorSeats seats, IWo
         );
 
         foreach (var verb in PlacementVerbs()) {
+            yield return verb;
+        }
+        foreach (var verb in ConstructionVerbs()) {
             yield return verb;
         }
     }

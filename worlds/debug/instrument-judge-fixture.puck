@@ -1,12 +1,26 @@
-// The debug world's instrument on a world with nothing else: the standard's controls and the instrument, with the
-// instrument family the only input policy. The scenarios beside it play phrases at stated offsets inside a tick.
+// The debug world's score and the standard's instrument on a world with nothing else, the instrument family the only
+// input policy. The scenarios beside it play phrases at stated offsets inside a tick, which only a signalled key carries,
+// so the fixture binds its own keys: Y held opens the instrument page and is the breath, and J, I, L and K are vents 1
+// to 4.
 schema: "puck.world.definition.v1"
-basis: "stage"
+documentId: "instrument-judge"
+import "stage" defaults
 import "../standard/standard"
 import "../standard/instrument"
-import "bard"
+import "score"
 
 inputModes {
   global []
   families [instrumentFamily()]
 }
+
+instrumentPlay(
+  music: score,
+  modifiers: concat(
+    padModifiers,
+    [{ id: "breath", label: "BR", pressThreshold: 0.5, releaseThreshold: 0.35, sources ["keyboard.y"] }]
+  ),
+  holds: [["breath"]],
+  breathSources: ["keyboard.y"],
+  ventSources: [["keyboard.j"], ["keyboard.i"], ["keyboard.l"], ["keyboard.k"]]
+)

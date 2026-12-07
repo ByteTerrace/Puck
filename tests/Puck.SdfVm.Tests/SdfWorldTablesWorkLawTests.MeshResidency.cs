@@ -35,12 +35,15 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         // The queue retires in order: the landing's completion completes every submission queued before it.
         landing.Wait();
         rig.Engine.GpuWork.Pump(tables: rig.Engine);
-        // The words have landed, so a residency whose view is held reads resident, but the staged records still hold the
-        // draw out until the next staging names it.
+        // The words have landed. The draw still needs to publish its row in this table generation.
         Assert.False(condition: rig.Engine.MeshesLanding);
         Assert.True(condition: rig.Engine.DrawsAwaitMeshes);
         rig.Engine.Pack(frame: frame);
         Assert.False(condition: rig.Engine.DrawsAwaitMeshes);
+        Assert.False(condition: rig.Engine.MeshesResident);
+        rig.Engine.SubmitUpload();
+        Assert.False(condition: rig.Engine.MeshesResident);
+        rig.Gpu.LastSubmittedFence!.Wait();
         return upload;
     }
 
@@ -118,6 +121,10 @@ public sealed partial class SdfWorldTablesWorkLawTests {
             rig.Gpu.LastSubmittedFence!.Wait();
             rig.Engine.GpuWork.Pump(tables: rig.Engine);
             rig.Engine.Pack(frame: drawn);
+            if (!rig.Engine.DrawsAwaitMeshes) {
+                rig.Engine.SubmitUpload();
+                rig.Gpu.LastSubmittedFence!.Wait();
+            }
         }
         TestLiveness.Within(
             building: () => rig.Engine.MeshesPacking,
@@ -149,7 +156,8 @@ public sealed partial class SdfWorldTablesWorkLawTests {
                 return false;
             }
         );
-        Assert.True(condition: oldFence.IsSignaled);
+        // The old submission completed above; its fence object may since fence a later upload (the residency reuses its
+        // fences), so what is asserted is that its completion alone stands nothing up.
         Assert.False(condition: rig.Engine.MeshesResident);
         rig.Engine.SubmitUpload();
         Assert.False(condition: rig.Engine.MeshesResident);

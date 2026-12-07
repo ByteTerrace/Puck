@@ -86,9 +86,12 @@ bare name, the four reductions take named options (`where:`, `atLeast:`,
 colon form in `.puck` is refused with diagnostic PUCK106, which names the call
 spelling to use instead.
 
-Puck.World adds host channels (body positions, line of sight, a music clock, and
-others) through the same mechanism. Those are listed in
-[State in Puck.World](worlds.md). A rule can also select its row live from a
+Puck.World adds host channels (body positions, line of sight, a music clock,
+points along a `curves` row, and others) through the same mechanism. Those are
+listed in [State in Puck.World](worlds.md). A channel's last argument may be an
+expression of its own, as `history(recent, age + 1)` takes one; the curve reads
+put their distance there, so `curvePoint(road, y, d)` lowers to
+`$curvePoint:road:y:d` and reads the height `d` metres along the curve `road`. A rule can also select its row live from a
 zone table with `$zones[index]`; see
 [Serve several piles with one rule](rules.md#serve-several-piles-with-one-rule).
 
@@ -126,11 +129,16 @@ nothing is refused where it is built. Inside brackets nothing is reserved, so
 refers to.
 
 A read of a cell the row doesn't declare is refused at compile time with
-`RuleRefusal.StateCellUndeclared`, because an undeclared cell would read zero
-forever. A row declares its authored cells, every cell of its topology, and
+`RuleRefusal.StateCellUndeclared`, because an undeclared cell reads zero until
+a write mints it, silently, and a misspelled key would read zero forever. A
+read that states what an unheld cell means is exempt: the left side of `??` and
+the operand of `isAbsent` ([Answer an absent read](#answer-an-absent-read)). So
+`(open[0] ?? 0) == 1` compiles over a row keyed by body that declares no cell.
+A row declares its authored cells, every cell of its topology, and
 every key its token domain row declares, so a pile that starts empty still
 answers `hand["c"]` when the pile's domain row declares `c`. A declared cell
-that the row doesn't currently hold reads zero at run time. How each dynamic key resolves during an evaluation is described in
+that the row doesn't currently hold reads zero at run time, or absent where
+`??` or `isAbsent` reads it. How each dynamic key resolves during an evaluation is described in
 [Resolve a cell key](rules.md#resolve-a-cell-key).
 
 ### Channel objects in world JSON
@@ -213,7 +221,8 @@ relational comparison, `|`, `^`, `&`, shifts, `+` and `-`, then `*`,
 `/`, and `%`, then the prefix `-` and `~`. Every level but the ternary's is the
 `Binding` column of `ExpressionOperators`, which the document parser reads too. Literals are decimals (`12`, `0.25`) or
 hexadecimal masks (`0xFF00`), and a leading minus folds into the literal. A
-spelling is at most 16,384 characters and nests at most 256 levels deep.
+spelling is at most 16,384 characters and nests at most 256 levels deep. A run
+of operators of one level (`a + b - c + …`) is one level however long it is.
 
 > [!TIP]
 > Bit operators bind above comparisons: `mask & 1 == 1` reads as
@@ -350,14 +359,14 @@ let t = at - from in
 loopItem(keys, from) * (1 - t) + loopItem(keys, from + 1) * t
 ```
 
-In a document value the value is evaluated once. In a rule the program holds
-the body with the value in place of the name. A value the compiler knows, such
-as a constant or a list, binds as a fold's element does. A value that reads
-state is written in place only where that evaluates it no more often than the
-author wrote it: where the body reads the name once, or where the value is a
-plain read such as a local, a row or `row[$each]`. A body that would evaluate
-anything more costly twice is refused, and its fix is a rule `local`, which is
-evaluated once.
+In a document value the value is evaluated once. A value the compiler knows,
+such as a constant or a list, binds as a fold's element does. In a rule, a value
+that reads state and that the body reads once outside any fold is written in
+place of the name. Any other keeps its binding, evaluated at its first read. One
+that is a plain read, such as a local, a row or `row[$each]`, is written in place
+unless a fold reads it, and one the rule's effects cannot move is placed by the
+rule compiler exactly as a rule `local` holding that read is: in place, or in one
+slot where that costs less, so the two spellings cost the same.
 
 ## Subprograms and calls
 
@@ -386,11 +395,15 @@ the document carries its expansion at each use.
 A read is **absent** when a dynamic key names no cell, such as the last card of
 an empty pile or a table key the table doesn't carry. (`$previous` on a
 pattern's first token is not absent: it reads the cell no row holds, which is
-0.) Two operations accept
+0.) A cell read written directly as the left side of `??` or as the operand of
+`isAbsent` is also absent when its row doesn't hold the cell, so
+`level[$each] ?? 1` reads 1 until a rule writes that body's cell, which is how a
+row keyed by players states its resting value. Every other read takes an
+unheld cell as 0. Two operations accept
 an absent value:
 
 - `isAbsent(operand)` produces 1 when the read is absent and 0 otherwise.
-- `operand ?? fallback` produces the fallback when the read is absent.
+- `operand ?? fallback` evaluates the fallback only when the operand returns an absent value.
 
 Truth operators convert absence to false: `not` of an absence is true, and
 `and`/`or` use that conversion before short-circuiting. Other operations
@@ -404,7 +417,9 @@ an absent left source cannot hide a fault in the right source
 
 After validating every token, the compiler evaluates each constant subexpression
 once, using the same evaluator that runs at firing time. That includes calls on
-literals and operations over a topology's fixed tables. Reads of live state,
+literals, operations over a topology's fixed tables, and `not`, `and`, `or`,
+`?:` and `??` over constants, each running only the operand it chooses, as it
+does when the rule fires. Reads of live state,
 fold members, and call arguments stay live, as do folds themselves. A subtree
 longer than `RuleWorkBudget.MaxFoldSteps` (65,536 tokens) isn't folded; the work
 sheet prices it instead.
@@ -415,21 +430,22 @@ An operation by its identity element leaves its live operand: `x + 0`, `0 + x`,
 is exact on every value, so dropping it changes no result and keeps every fault
 the operand has, and `x << 0` costs what `x` does.
 
-A constant subexpression that fails keeps its failure. Conditional expressions
-are eager, so an invalid expression still fails at run time even inside the
-unselected arm: `a != 0 ? 1 / a : 0` faults when `a` is zero. The linter warns
-with `PUCK_LINT_011` about `/` or `%` by a potentially zero divisor in a ternary
-arm. This warning covers that common trap, not every possible domain or overflow
-fault. Use an `if`/`else` effect or `and`/`or` short-circuiting to guard an operation.
-Work budgets price the program after folding.
+A constant subexpression that fails keeps its failure if evaluation reaches it.
+A choice evaluates its condition and then runs only the selected arm. For
+example, `a != 0 ? 1 / a : 0` returns zero when `a` is zero. A skipped operand
+contributes no state reads, absence, or faults. The work budget prices the
+condition and the more expensive arm after folding.
 
-This folder is the only one whose answer depends on a destination's kind: an Int
-destination rounds each literal to even before the arithmetic, so `0.5 + 0.5` is
-0 there and 1 in a Fixed one, and `5 / 2` is 2 and 2.5. The `.puck` compiler
-substitutes a value before lowering only where every kind agrees on it
-(`RuleCompiler.FoldKindFree` folds a program of whole literals in an Int and a
-Fixed carrier and keeps the value only when both readings match), so a source
-and a JSON document spelling the same expression compile to the same rule.
+This folder is the only one whose answer depends on a destination's kind: `5 / 2`
+is 2 in an Int destination and 2.5 in a Fixed one, and an Int destination refuses
+a Fixed value such as `0.5 + 0.5`. The `.puck` compiler substitutes a constant
+before lowering only where no destination could read it otherwise
+(`RuleCompiler.TryFoldContextFree`): a whole number its Int and Fixed readings
+agree on, or the Fixed fold of arithmetic that is Fixed wherever it is read
+(`4.5 * 1 + 0.05` is `4.55`, written as the shortest literal of its Q48.16 bits,
+and a whole Fixed result as `toFixed(n)`). A source and a JSON document spelling
+the same expression therefore compile to the same rule, and a constant costs what
+its literal costs however it is spelled.
 
 A value source that is a program (`CompiledValueSource.FromExpression`) is
 canonical: a program the folder reduced to one constant is that literal, a lone

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Puck.Commands;
 using Puck.World.Protocol;
@@ -21,6 +22,13 @@ public sealed partial class WorldDocument {
         /// the admitted document, so the machine host reuses its proofs. <see langword="null"/> for the hosts to
         /// prepare against <see cref="Candidate"/>, which the machine host then validates itself.</summary>
         public WorldDefinitionAdmission? Admission { get; init; }
+        /// <summary>Gets the document the install's own local validation passed when no <see cref="Admission"/> did
+        /// against the machine catalog
+        /// (<see cref="WorldDefinitionValidator.TryValidateLocally(WorldDefinition, Puck.Abstractions.Machines.IMachineValidationCatalog, out string, out WorldRuleCompilation?)"/>):
+        /// <see cref="Candidate"/> before its arena's settlement changed its state rows alone. The hosts prepare against
+        /// it as they would against an admission's document, and the machine host validates nothing again.
+        /// <see langword="null"/> when nothing validated the candidate before the install.</summary>
+        public WorldDefinition? Validated { get; init; }
         /// <summary>Gets the arena the install adopts: the live arena when the install keeps it, a replacement prepared
         /// for <see cref="Candidate"/>, or <see langword="null"/> for an install that loads the live arena in place.</summary>
         public StateArena? Arena { get; init; }
@@ -40,6 +48,28 @@ public sealed partial class WorldDocument {
         /// <summary>Gets whether the authority transition replaces the grant table (a load, a reset, or a reload that
         /// moves grants or admission) instead of applying the candidate's change to it.</summary>
         public bool ResetAuthority { get; init; }
+    }
+    /// <summary>The wall time, in microseconds, an install spent on each product it rebuilds: measurement only, read by
+    /// the <c>world.products</c> narration and the <c>world.boot</c> counters, never by simulation.</summary>
+    internal struct InstallTimings {
+        /// <summary>The render envelope's fit.</summary>
+        public long Envelope;
+        /// <summary>The solid field's build.</summary>
+        public long Solids;
+        /// <summary>The addon host's preparation.</summary>
+        public long Addons;
+        /// <summary>The machine host's preparation.</summary>
+        public long Machines;
+        /// <summary>The swap of the definition and the runtime products it rebuilds (rules, population, presentation).</summary>
+        public long Install;
+    }
+    // The microseconds since a timestamp, moving the timestamp to now so the next lap starts there.
+    private static long Lap(ref long started) {
+        var now = Stopwatch.GetTimestamp();
+        var elapsed = (long)Stopwatch.GetElapsedTime(endingTimestamp: now, startingTimestamp: started).TotalMicroseconds;
+
+        started = now;
+        return elapsed;
     }
     /// <summary>A candidate the one install door staged: every refusal has run, nothing live has changed, and the addon
     /// and machine hosts hold the plans they prepared for it. <see cref="CommitInstall"/> installs it, and disposal
@@ -67,6 +97,8 @@ public sealed partial class WorldDocument {
         internal (WorldDocumentInputs? Envelope, WorldDocumentInputs? Addons, WorldDocumentInputs? Machines) ProductInputs { get; init; }
         internal InstallRequest Request { get; }
         internal WorldSolidField? Solids { get; }
+        // How long staging spent on each product the install rebuilds, which the install's narration and counters read.
+        internal InstallTimings Timings { get; init; }
 
         /// <summary>Gets what the install rebuilds, decided against the document the candidate was made from.</summary>
         public WorldInstallKind Kind => Request.Kind;
@@ -130,24 +162,30 @@ public sealed partial class WorldDocument {
     /// <returns>Whether every step accepted the candidate.</returns>
     internal bool TryStageInstall(in InstallRequest request, [NotNullWhen(returnValue: true)] out DocumentStage? stage, out string reason) {
         var candidate = request.Candidate;
-        // The hosts prepare against the document the admission validated, so its machine proofs apply to it.
-        var hosted = (request.Admission?.Definition ?? candidate);
+        // The hosts prepare against the document the admission, or the install's own local validation, validated, so its
+        // machine proofs apply to it.
+        var hosted = (request.Admission?.Definition ?? request.Validated ?? candidate);
         var products = request.Products;
 
         stage = null;
         if (ExceedsBootDerivedFaceReservation(candidate: candidate, reason: out reason)) { return false; }
 
         WorldDocumentInputs? envelopeInputs = null;
+        var timings = default(InstallTimings);
+        var started = Stopwatch.GetTimestamp();
 
         if (!products.Envelope.IsEmpty) {
             if (!TryFitEnvelope(candidate: candidate, inputs: out var fitted, reason: out reason)) { return false; }
             envelopeInputs = fitted;
         }
+        timings.Envelope = Lap(started: ref started);
         if (!Host.Population.CanInstallFields(definition: candidate, reason: out var fieldReason)) {
             reason = $"the field runtime is incompatible — {fieldReason}";
             return false;
         }
+        started = Stopwatch.GetTimestamp();
         if (!TryStageSolids(candidate: candidate, products: products, reason: out reason, solids: out var solids)) { return false; }
+        timings.Solids = Lap(started: ref started);
 
         IWorldAddonPreparedPlan? addonPlan = null;
         IWorldMachinePreparedPlan? machinePlan = null;
@@ -176,13 +214,16 @@ public sealed partial class WorldDocument {
                     if (entity is not null) { contention = (entity, principal!, collided!); }
                 }
             }
+            timings.Addons = Lap(started: ref started);
             if (!products.Machines.IsEmpty) {
-                if (!TryPrepareMachines(admission: request.Admission, candidate: hosted, current: request.Current, inputs: out var preparedMachines, plan: out machinePlan, reason: out var machineReason, reload: (request.Rebuild == WorldRebuildKind.Reload))) {
+                if (!TryPrepareMachines(admission: request.Admission, candidate: hosted, current: request.Current, inputs: out var preparedMachines, plan: out machinePlan, reason: out var machineReason,
+                    reload: (request.Rebuild == WorldRebuildKind.Reload), validated: ((request.Admission is null) && (request.Validated is not null)))) {
                     reason = $"screen machine {(machineReason ?? "preparation refused")}";
                     return false;
                 }
                 machineInputs = preparedMachines;
             }
+            timings.Machines = Lap(started: ref started);
             if (!Host.Input.TryValidateDefinition(candidate, request.Arena, out reason, fresh: (request.Rebuild is WorldRebuildKind.Load or WorldRebuildKind.Reset))) { return false; }
             if (!(request.ResetAuthority
                 ? Host.GrantTable.TryPrepareReset(actor: request.Principal, candidate: candidate, current: request.Current, prepared: out var authority, reason: out reason)
@@ -195,6 +236,7 @@ public sealed partial class WorldDocument {
                 Contention = contention,
                 MachinePlan = machinePlan,
                 ProductInputs = (envelopeInputs, addonInputs, machineInputs),
+                Timings = timings,
             };
             reason = string.Empty;
             return true;
@@ -216,6 +258,8 @@ public sealed partial class WorldDocument {
         var request = stage.Request;
         var candidate = request.Candidate;
         var previous = m_definition;
+        var timings = stage.Timings;
+        var started = Stopwatch.GetTimestamp();
 
         try {
             if (request.Rebuild is WorldRebuildKind.Load or WorldRebuildKind.Reset) { Host.Input.Restart(); }
@@ -229,7 +273,8 @@ public sealed partial class WorldDocument {
                 case WorldInstallKind.Presentation:
                     stage.Authority.Install();
                     InstallPresentation(definition: candidate);
-                    NarrateProducts(plan: request.Products, population: false);
+                    timings.Install = Lap(started: ref started);
+                    NarrateProducts(plan: request.Products, population: false, timings: timings);
                     break;
                 default:
                     Install(
@@ -241,7 +286,8 @@ public sealed partial class WorldDocument {
                         products: request.Products,
                         rebuildKind: request.Rebuild
                     );
-                    NarrateProducts(plan: request.Products, population: request.Products.RebuildsPopulation);
+                    timings.Install = Lap(started: ref started);
+                    NarrateProducts(plan: request.Products, population: request.Products.RebuildsPopulation, timings: timings);
                     break;
             }
             AdoptProductInputs(addons: stage.ProductInputs.Addons, envelope: stage.ProductInputs.Envelope, machines: stage.ProductInputs.Machines);
@@ -254,6 +300,11 @@ public sealed partial class WorldDocument {
                 Host.RepaintChangedLatticeDraws(current: candidate, previous: previous);
             }
             stage.Commit(host: Host);
+            // A transition that re-authorizes peers (a reset, or a changed admission policy) took their rows when it
+            // installed; the candidate's admission mints what it still grants each one now, a session whose admitting row
+            // is gone ends, and a reset ends every session, so every door that replaces the admission section
+            // re-authorizes alike.
+            stage.Authority.Reauthorize();
         } finally {
             stage.Dispose();
         }

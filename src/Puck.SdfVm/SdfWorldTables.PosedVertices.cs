@@ -7,9 +7,10 @@ using Puck.Shaders;
 namespace Puck.SdfVm;
 
 // The posed vertices (SdfMeshPosed): every posed draw's vertices (a draw whose record skins or displaces its mesh) under
-// the frame's transforms, which each upload poses once a pose set into its ring slot's buffer (passes/sdf-mesh-pose.comp.hlsl)
-// ahead of its shadows and of every view that binds the slot, so a raster stage or a shaded pixel fetches a posed draw's
-// vertex (sdfMeshWorldVertexOf) instead of skinning or displacing it, three times a pixel and once a glass layer.
+// the frame's transforms, and every bent draw's lean, which each upload poses once a pose set into its ring slot's buffer
+// (passes/sdf-mesh-pose.comp.hlsl) ahead of its shadows and of every view that binds the slot, so a raster stage or a
+// shaded pixel fetches a posed draw's vertex or a bent draw's lean (sdfMeshWorldVertexOf) instead of skinning,
+// displacing or sampling a flow itself, three times a pixel and once a glass layer.
 //
 // Invariant: a view reads the vertices posed from the transforms, draw records and overlay it reads itself. The posed
 // vertices, the transforms and the records are one ring slot's, written by one upload (the pose table and the records
@@ -31,8 +32,9 @@ public sealed partial class SdfWorldTables {
     // One more each time a posed row's record words changed or a row began to be posed (NotePosedRow).
     private ulong m_poseRecordRevision;
 
-    // A posed row's vertex count and the slots the kernel reads for it (PoseSlotsOf; a zero count names none).
-    private readonly record struct PosedRow(int Vertices, int FirstSlot, int SlotCount);
+    // A posed row's vertex count and the slots the kernel reads for it (PoseSlotsOf; a zero count names none). A bent row
+    // poses one lean in place of its vertices (SdfMeshPosed.BendFlag).
+    private readonly record struct PosedRow(int Vertices, int FirstSlot, int SlotCount, bool Bent = false);
     // The pose table as the next write sends it, and what it was laid out for: the staged draws, the jobs, the vertices
     // one set holds and the sets; whether a row's posed run changed since.
     private uint[] m_poseTableWords = [];
@@ -90,24 +92,27 @@ public sealed partial class SdfWorldTables {
         (((ulong)Math.Max(val1: 1L, val2: ((long)sets) * vertices)) * (SdfMeshPosed.VertexWords * sizeof(uint)));
 
     // Whether a staged record is posed: live (not absent), and skinning or displacing its mesh, the two deformations the
-    // pose kernel runs (sdfMeshDeformedVertexOf).
-    private static bool Posed(ReadOnlySpan<uint> record) =>
-        ((record[SdfMeshRecord.SelectionWord + 3] & SdfMeshRecord.AbsentFlag) == 0u) &&
+    // pose kernel runs (sdfMeshDeformedVertexOf), or bending it, whose lean the kernel samples (sdfMeshBendOf).
+    private static bool Live(ReadOnlySpan<uint> record) => ((record[SdfMeshRecord.SelectionWord + 3] & SdfMeshRecord.AbsentFlag) == 0u);
+    private static bool Deformed(ReadOnlySpan<uint> record) =>
         (((record[SdfMeshRecord.FlagsWord] & SdfMeshRecord.SkinFlag) != 0u) || (record[SdfMeshRecord.DisplacementWord] != SdfFrameSampled.None));
+    private static bool Bent(ReadOnlySpan<uint> record) => ((record[SdfMeshRecord.FlagsWord] & SdfMeshRecord.BendFlag) != 0u);
 
     // Notes a staged row's record: a row that starts or stops being posed, or whose mesh's vertex count changed, owes the
     // layout again, and a posed row whose record words changed moves the revision the pose stamp folds for the records
     // (a record no posed draw owns, a body's matrix, leaves the posed vertices standing).
     private void NotePosedRow(int row, ReadOnlySpan<uint> record, in SdfMeshDraw draw, bool recordChanged) {
         var mesh = draw.Mesh;
-        var posed = ((mesh is not null) && Posed(record: record));
+        var live = ((mesh is not null) && Live(record: record));
+        var deformed = (live && Deformed(record: record));
+        var bent = (live && !deformed && Bent(record: record));
         var held = m_posedRows.TryGetValue(key: row, value: out var before);
 
-        if (posed) {
+        if (deformed || bent) {
             var (first, count) = PoseSlotsOf(draw: in draw);
-            var now = new PosedRow(Vertices: mesh!.VertexCount, FirstSlot: first, SlotCount: count);
+            var now = new PosedRow(Vertices: (bent ? 1 : mesh!.VertexCount), FirstSlot: first, SlotCount: count, Bent: bent);
 
-            if (!held || (before.Vertices != now.Vertices)) { m_posedOwed = true; }
+            if (!held || (before.Vertices != now.Vertices) || (before.Bent != now.Bent)) { m_posedOwed = true; }
             if (!held || (before != now)) { m_posedRows[row] = now; }
             if (recordChanged || !held) { m_poseRecordRevision++; }
         } else if (held) {
@@ -156,12 +161,22 @@ public sealed partial class SdfWorldTables {
 
             var jobs = 0L;
             var vertices = 0L;
+            var bentRun = 0u;
+            var lastBent = -2;
 
             foreach (var row in m_posedOrder) {
-                var count = m_posedRows[row].Vertices;
+                var posed = m_posedRows[row];
 
-                jobs += ((count + (SdfMeshPosed.GroupSize - 1L)) / SdfMeshPosed.GroupSize);
-                vertices += count;
+                if (posed.Bent) {
+                    // Consecutive bent rows share a job, up to a group of them.
+                    if ((row != (lastBent + 1)) || (bentRun == SdfMeshPosed.GroupSize)) { jobs++; bentRun = 0u; }
+                    bentRun++;
+                    lastBent = row;
+                } else {
+                    jobs += ((posed.Vertices + (SdfMeshPosed.GroupSize - 1L)) / SdfMeshPosed.GroupSize);
+                    lastBent = -2;
+                }
+                vertices += posed.Vertices;
             }
 
             m_poseJobs = checked((uint)jobs);
@@ -170,7 +185,9 @@ public sealed partial class SdfWorldTables {
             m_posedOwed = false;
         }
 
-        var setRows = (draws + 1 + (SdfMeshPosed.JobWords * (int)m_poseJobs));
+        // The words every staging writes: the flow the leans are posed under, then the sets' rows.
+        var flowRow = (draws + 1 + (SdfMeshPosed.JobWords * (int)m_poseJobs));
+        var setRows = (flowRow + SdfMeshPosed.FlowWords);
         var words = (setRows + (4 * sets));
 
         ArrayCapacity.EnsureLength(ref m_poseTableWords, words);
@@ -183,11 +200,31 @@ public sealed partial class SdfWorldTables {
 
             var job = (draws + 1);
             var first = 0u;
+            var bentJob = -1;
+            var lastBent = -2;
 
             foreach (var row in m_posedOrder) {
-                var count = (uint)m_posedRows[row].Vertices;
+                var posed = m_posedRows[row];
+                var count = (uint)posed.Vertices;
 
+                if (posed.Bent) {
+                    table[row] = (first | SdfMeshPosed.BendFlag);
+                    if ((row == (lastBent + 1)) && (bentJob >= 0) && (table[bentJob + 2] < SdfMeshPosed.GroupSize)) {
+                        table[bentJob + 2]++;
+                    } else {
+                        bentJob = job;
+                        table[job] = (uint)row;
+                        table[job + 1] = SdfMeshPosed.BendJob;
+                        table[job + 2] = 1u;
+                        table[job + 3] = first;
+                        job += SdfMeshPosed.JobWords;
+                    }
+                    lastBent = row;
+                    first++;
+                    continue;
+                }
                 table[row] = first;
+                lastBent = -2;
                 for (var vertex = 0u; (vertex < count); vertex += SdfMeshPosed.GroupSize) {
                     table[job] = (uint)row;
                     table[job + 1] = vertex;
@@ -198,6 +235,16 @@ public sealed partial class SdfWorldTables {
                 first += count;
             }
         }
+        // The flow the leans are posed under: the frame's while any draw bends (SdfFrame.HasMeshBend), else zero, which
+        // stands from staging to staging.
+        var (clock, lanes) = (frame.HasMeshBend ? (SdfFrameBlock.FlowClockOf(frame: frame), SdfFrameBlock.WorldLanesOf(frame: frame)) : default);
+
+        table[flowRow] = BitConverter.SingleToUInt32Bits(value: clock);
+        table[flowRow + 1] = BitConverter.SingleToUInt32Bits(value: lanes.X);
+        table[flowRow + 2] = BitConverter.SingleToUInt32Bits(value: lanes.Y);
+        table[flowRow + 3] = BitConverter.SingleToUInt32Bits(value: lanes.Z);
+        table[flowRow + 4] = BitConverter.SingleToUInt32Bits(value: lanes.W);
+        table.Slice(start: (flowRow + 5), length: (SdfMeshPosed.FlowWords - 5)).Clear();
         for (var set = 0; (set < sets); set++) {
             var overlay = SdfPoseOverlay.OverlayOf(views: frame.Views, set: set);
             var row = (setRows + (4 * set));
@@ -217,7 +264,7 @@ public sealed partial class SdfWorldTables {
         }
         _ = (laid
             ? m_poseTableRegion.Write(offset: 0, bytes: MemoryMarshal.AsBytes(span: table))
-            : m_poseTableRegion.Write(offset: (((long)setRows) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: table[setRows..])));
+            : m_poseTableRegion.Write(offset: (((long)flowRow) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: table[flowRow..])));
         m_poseSets = sets;
 
         var posedBytes = PosedBytes(sets: sets, vertices: m_posedVertices);

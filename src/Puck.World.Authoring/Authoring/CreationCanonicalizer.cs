@@ -86,7 +86,8 @@ public static partial class CreationCanonicalizer {
             (faces is not { Count: > 0 }) &&
             (sounds is not { Count: > 0 }) &&
             (reducedRate is null) &&
-            (restRate is null)
+            (restRate is null) &&
+            (behavior.FlowBend is not { Distance: > 0f })
         ) {
             return null;
         }
@@ -96,7 +97,8 @@ public static partial class CreationCanonicalizer {
             Locomotion: locomotion,
             ReducedRateAtDistance: reducedRate,
             RestRate: restRate,
-            Sounds: sounds
+            Sounds: sounds,
+            FlowBend: (behavior.FlowBend is { Distance: > 0f } bend ? bend : null)
         );
     }
     // A creation camera rides one of the creation's own shapes; a camera naming a missing shape (or carrying a
@@ -289,6 +291,17 @@ public static partial class CreationCanonicalizer {
         );
     }
     private static void ValidateBehavior(CreationDocument document, List<DocumentValidationError> errors) {
+        if (document.Behavior?.FlowBend is { } bend) {
+            if (!float.IsFinite(bend.Height) || (bend.Height <= 0f) || !float.IsFinite(bend.Distance) || (bend.Distance < 0f)) {
+                errors.Add(new(Message: "Flow bend requires a positive finite height and a non-negative finite distance.", Path: "behavior.flowBend"));
+            }
+            if (bend.Distance > 0f &&
+                (document.Palette is not { } palette || (uint)bend.Slot >= (uint)Math.Min(palette.Count, CreationDocument.PaletteSize) ||
+                 palette[bend.Slot].Flow is not { Frame: SdfFlowFrame.World } flow ||
+                 flow.Lane is < SdfLanes.FirstWorld || flow.CoverageLane is < SdfLanes.FirstWorld)) {
+                errors.Add(new(Message: "Flow bend requires a world-space palette flow with world lanes or constant values.", Path: "behavior.flowBend.slot"));
+            }
+        }
         if (document.Behavior?.Faces is { Count: > 0 } faces) {
             var faceNames = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
 
@@ -417,22 +430,22 @@ public static partial class CreationCanonicalizer {
                     ));
                 }
             }
-            if (driver.CadenceBy is { } cadenceBy) {
+            for (var curve = 0; (curve < (driver.CadenceBy?.Count ?? 0)); curve++) {
                 ValidateDriverCurve(
-                    curve: cadenceBy,
+                    curve: driver.CadenceBy![curve],
                     drivers: drivers,
                     errors: errors,
                     index: i,
-                    path: $"drivers[{i}].cadenceBy"
+                    path: $"drivers[{i}].cadenceBy[{curve}]"
                 );
             }
-            if (driver.WeightBy is { } weightBy) {
+            for (var curve = 0; (curve < (driver.WeightBy?.Count ?? 0)); curve++) {
                 ValidateDriverCurve(
-                    curve: weightBy,
+                    curve: driver.WeightBy![curve],
                     drivers: drivers,
                     errors: errors,
                     index: i,
-                    path: $"drivers[{i}].weightBy"
+                    path: $"drivers[{i}].weightBy[{curve}]"
                 );
             }
             ValidateBlendSeconds(blendIn: driver.BlendInSeconds, blendOut: driver.BlendOutSeconds, errors: errors, path: $"drivers[{i}]");
@@ -464,6 +477,30 @@ public static partial class CreationCanonicalizer {
                     errors.Add(item: new(Message: "leadSeconds bounds a guess, and this driver names no lead.", Path: $"drivers[{i}].leadSeconds"));
                 } else if (!float.IsFinite(f: leadSeconds) || (leadSeconds <= 0f)) {
                     errors.Add(item: new(Message: "leadSeconds must be finite and positive.", Path: $"drivers[{i}].leadSeconds"));
+                }
+            }
+            var cycles = (CreationDriverDocument.Integrates(signal: driver.Signal) || CreationDriverDocument.TryDriverSignal(name: out _, signal: driver.Signal));
+
+            if (driver.Limit is { } limit) {
+                if (!float.IsFinite(f: limit) || (limit <= 0f)) {
+                    errors.Add(item: new(Message: "limit must be finite and positive.", Path: $"drivers[{i}].limit"));
+                } else if (cycles) {
+                    errors.Add(item: new(
+                        Message: $"limit cannot bound the signal '{driver.Signal}': its phase is a running cycle, not a level.",
+                        Path: $"drivers[{i}].limit"
+                    ));
+                }
+            }
+            if (driver.Range is { } range) {
+                if (range.Reference is not null) {
+                    errors.Add(item: new(Message: "range must be two literal numbers [from, to].", Path: $"drivers[{i}].range"));
+                } else if (!float.IsFinite(f: range.Value.X) || !float.IsFinite(f: range.Value.Y) || (range.Value.X == range.Value.Y)) {
+                    errors.Add(item: new(Message: "range must be two finite, different numbers [from, to].", Path: $"drivers[{i}].range"));
+                } else if (cycles) {
+                    errors.Add(item: new(
+                        Message: $"range cannot map the signal '{driver.Signal}': its phase is a running cycle, not a level.",
+                        Path: $"drivers[{i}].range"
+                    ));
                 }
             }
             if (driver.Mode is not (null or CreationDriverDocument.ModeAdd or CreationDriverDocument.ModeReplace)) {
@@ -830,6 +867,17 @@ public static partial class CreationCanonicalizer {
                             Path: $"{path}.standoff"
                         ));
                     }
+                    if (
+                        (target.Lift is { Reference: null } lift) &&
+                        (!float.IsFinite(f: lift.Value) ||
+                        (lift.Value < 0f) ||
+                        (lift.Value > CreationEffectorTargetDocument.MaxLift))
+                    ) {
+                        errors.Add(item: new(
+                            Message: $"lift {lift.Value} is outside [0, {CreationEffectorTargetDocument.MaxLift}] world units.",
+                            Path: $"{path}.lift"
+                        ));
+                    }
 
                     break;
                 }
@@ -910,6 +958,9 @@ public static partial class CreationCanonicalizer {
             }
             if (!float.IsFinite(f: replant.Height) || (replant.Height < 0f) || (replant.Height > CreationReplantDocument.MaxHeight)) {
                 errors.Add(item: new(Message: $"height must be finite and in [0, {CreationReplantDocument.MaxHeight}].", Path: $"{path}.replant.height"));
+            }
+            if ((replant.Stride is { } stride) && (!float.IsFinite(f: stride) || (stride <= 0f) || (stride > CreationReplantDocument.MaxDistance))) {
+                errors.Add(item: new(Message: $"stride must be finite and in (0, {CreationReplantDocument.MaxDistance}].", Path: $"{path}.replant.stride"));
             }
         }
         RequireDeclaredDriver(document: document, errors: errors, name: plant.Driver, path: $"{path}.driver");
@@ -2696,7 +2747,7 @@ public static partial class CreationCanonicalizer {
                     Message: $"blend '{blend}' is not recognized.",
                     Path: $"shapes[{i}].blend"
                 ));
-            } else if (shape.Blend is SdfBlendOp.StairsUnion or SdfBlendOp.StairsSubtraction) {
+            } else if ((shape.Blend is { } stairs) && (SdfFieldBlends.OperandOf(value: stairs) == SdfBlendOperand.Steps)) {
                 // A stairs seam needs a radius to step over. Four field levels admit the shape's scope
                 // inside a group's and a text-bearing creation's enclosing scopes.
                 if (!(shape.SmoothRadius > 0f)) {
@@ -2705,7 +2756,7 @@ public static partial class CreationCanonicalizer {
                 if ((shape.Steps is { } steps) && ((steps < 1) || (steps > ShapeScope.MaxSteps))) {
                     errors.Add(item: new(Message: $"steps must be in [1, {ShapeScope.MaxSteps}].", Path: $"shapes[{i}].steps"));
                 }
-            } else if (shape.Blend is SdfBlendOp.Morph) {
+            } else if ((shape.Blend is { } morphing) && (SdfFieldBlends.OperandOf(value: morphing) == SdfBlendOperand.Weight)) {
                 if (shape.Morph is not { } morph) {
                     errors.Add(item: new(Message: "blend 'Morph' needs a morph facet naming its lane and range.", Path: $"shapes[{i}].morph"));
                 } else if (!SdfLanes.IsSlotLane(lane: morph.Lane) || !float.IsFinite(f: morph.From) || !float.IsFinite(f: morph.To) || (morph.From == morph.To)) {

@@ -366,8 +366,8 @@ public static class SdfFormulaTypesetting {
                     return Function(name: "sweep", arguments: Arguments());
                 case SdfFormulaOp.Sin:
                     return Function(name: "sin", arguments: Arguments());
-                case SdfFormulaOp.Cos:
-                    return Function(name: "cos", arguments: Arguments());
+                case SdfFormulaOp.SinCos:
+                    return Function(name: "sincos", arguments: Arguments());
                 case SdfFormulaOp.Exp2:
                     return ($"2^{{{Render(node: node.Inputs[0]).Text}}}", Power);
                 case SdfFormulaOp.Component:

@@ -4,7 +4,6 @@ using Puck.Abstractions.Counting;
 using Puck.Maths;
 using Puck.Physics.Motion;
 using Puck.SdfVm;
-using Puck.SdfVm.Views;
 using Puck.World.Authoring;
 using Puck.World.Protocol;
 
@@ -507,26 +506,20 @@ public sealed class WorldStateReadRoutingLawTests {
             Orientation: Quaternion.Identity,
             Position: Vector3.Zero
         );
-        var clock = new SdfCameraClock(
-            AuthoritativeTick: 0UL,
-            PresentationSeconds: 0f
-        );
 
         var (routedEye, _, _) = WorldCameraRigCompiler.Compile(anchors: ClientFixtures.NoAnchors, domains: new WorldValueDomainGuard(),
             definition: remote,
             mirror: routed,
             program: program
         ).Resolve(
-            anchor: in anchor,
-            clock: in clock
+            anchor: in anchor
         );
         var (localEye, _, _) = WorldCameraRigCompiler.Compile(anchors: ClientFixtures.NoAnchors, domains: new WorldValueDomainGuard(),
             definition: remote,
             mirror: client.StateMirror,
             program: program
         ).Resolve(
-            anchor: in anchor,
-            clock: in clock
+            anchor: in anchor
         );
 
         Assert.True(

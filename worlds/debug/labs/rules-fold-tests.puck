@@ -1,6 +1,7 @@
 schema: "puck.world.definition.v1"
-basis: "rules"
 documentId: "rules"
+
+import "rules" defaults
 
 let foldSize = 257
 let foldIndices = range(0, foldSize)
@@ -22,8 +23,10 @@ rule "rules-list-fold" {
   local high = maximum(foldIndices, i => foldInput[i])
   local total = sum(foldIndices, i => foldInput[i])
   local positive = count(foldIndices, i => foldInput[i] > 0)
+  // Each shifted copy computes, so it keeps a slot of its own (the compiler writes a bare cell read in place): the
+  // rule holds more locals than a byte can number.
   for i in foldIndices {
-    local $"foldCopy{i}" = foldInput[i]
+    local $"foldCopy{i}" = foldInput[i] + i
   }
   when foldRequest == 1
   mode: Edge
@@ -44,7 +47,7 @@ test "the rule folds 257 initialized cells" {
     foldHigh == 128
     foldTotal == 0
     foldPositive == 128
-    foldLast == 128
+    foldLast == 384
   }
 }
 
@@ -59,6 +62,6 @@ test "each fold reads a changed cell at the end" {
     foldHigh == 127
     foldTotal == -384
     foldPositive == 127
-    foldLast == -256
+    foldLast == 0
   }
 }

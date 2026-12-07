@@ -83,7 +83,7 @@ public static partial class PuckPrinter {
 
         return writer.ToString();
     }
-    /// <summary>Returns <paramref name="expression"/> printed as an author would write it.</summary>
+    /// <summary>Returns <paramref name="expression"/> in source spelling, without its layout or comment trivia.</summary>
     /// <param name="expression">The expression to print.</param>
     /// <returns>The printed expression, with no trailing newline.</returns>
     public static string PrintExpression(ExpressionNode expression) {
@@ -91,7 +91,7 @@ public static partial class PuckPrinter {
 
         var writer = new Writer(wraps: false);
 
-        writer.Value(expression: expression);
+        writer.Value(expression: (ExpressionNode)Canonical.Expression.Of(expression));
 
         return writer.ToString();
     }
@@ -111,12 +111,18 @@ public static partial class PuckPrinter {
 
         var parsed = PuckParser.ParseDocumentWithDiagnostics(
             source: source,
-            vocabulary: vocabulary
+            vocabulary: vocabulary,
+            defaultSchema: null,
+            diagnostics: null,
+            tokens: out var originalTokens
         );
 
         // What stops a format is a tree the parse could not build, never a diagnostic about what the tree MEANS:
         // an unfinished rule still formats while its author is writing it.
-        if ((parsed.Value is not { } document) || (TryPrint(document: document) is not { } printed)) {
+        if ((parsed.Value is not { } document) ||
+            parsed.Diagnostics.Any(static diagnostic => diagnostic.Code is
+                PuckDiagnosticCodes.OperandParse or PuckDiagnosticCodes.MissingSeparator or PuckDiagnosticCodes.DuplicateBinder) ||
+            (TryPrint(document: document) is not { } printed)) {
             return new CompilationResult<string>(Diagnostics: parsed.Diagnostics, Value: null);
         }
         if (string.Equals(a: printed, b: source, comparisonType: StringComparison.Ordinal)) {
@@ -125,7 +131,26 @@ public static partial class PuckPrinter {
 
         // A format never writes text that means something else: the printed text is parsed again and must hold the
         // document the source holds.
-        var reparsed = PuckParser.ParseDocumentWithDiagnostics(source: printed, vocabulary: vocabulary);
+        var reparsed = PuckParser.ParseDocumentWithDiagnostics(printed, null, null, vocabulary, out var printedTokens);
+        if (printedTokens is not null && MissingComment(originalTokens!, printedTokens) is { } missing) {
+            var token = source[missing.Start..missing.End];
+            parsed.Diagnostics.ReportError(
+                PuckDiagnosticCodes.FormatCommentLoss,
+                $"Formatting would drop the comment '{token}'.",
+                originalTokens!.Span(missing.Start, missing.End)
+            );
+            return new CompilationResult<string>(Diagnostics: parsed.Diagnostics, Value: null);
+        }
+        if (printedTokens is not null && MissingComment(printedTokens, originalTokens!) is { } extra) {
+            var token = printed[extra.Start..extra.End];
+            var location = printedTokens.Span(extra.Start, extra.End);
+            parsed.Diagnostics.ReportError(
+                PuckDiagnosticCodes.FormatCommentLoss,
+                $"Formatting would add another comment '{token}' at output line {location.Line}, column {location.Column}.",
+                document.Span
+            );
+            return new CompilationResult<string>(Diagnostics: parsed.Diagnostics, Value: null);
+        }
 
         if ((reparsed.Value is { } again) && (ErrorCount(diagnostics: reparsed.Diagnostics) <= ErrorCount(diagnostics: parsed.Diagnostics)) && SameDocument(left: document, right: again)) {
             return new CompilationResult<string>(Diagnostics: parsed.Diagnostics, Value: printed);
@@ -147,11 +172,28 @@ public static partial class PuckPrinter {
         static int ErrorCount(DiagnosticBag diagnostics) => diagnostics.Count(predicate: static diagnostic => (diagnostic.Severity == DiagnosticSeverity.Error));
     }
 
-    /// <summary>Gets the document's own headers, <c>schema</c> and <c>basis</c>, which a property at the top level
-    /// spelling one prints quoted. Inside any block they are ordinary properties.</summary>
+    private static SourceLexemes.Token? MissingComment(SourceLexemes.Index original, SourceLexemes.Index printed) {
+        var remaining = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var comment in printed.Comments) {
+            var key = CommentText(printed, comment);
+            remaining[key] = remaining.GetValueOrDefault(key) + 1;
+        }
+        foreach (var comment in original.Comments) {
+            var key = CommentText(original, comment);
+            if (remaining.GetValueOrDefault(key) == 0) { return comment; }
+            remaining[key]--;
+        }
+        return null;
+
+        static string CommentText(SourceLexemes.Index tokens, SourceLexemes.Token token) =>
+            tokens.Source[token.Start..token.End].TrimEnd().ReplaceLineEndings("\n");
+    }
+
+    /// <summary>Gets the document's own header, <c>schema</c>, which a property at the top level spelling it prints
+    /// quoted. Inside any block it is an ordinary property.</summary>
     public static IReadOnlySet<string> DocumentHeaders { get; } = System.Collections.Frozen.FrozenSet.ToFrozenSet(
         comparer: StringComparer.Ordinal,
-        source: ["basis", "schema"]
+        source: ["schema"]
     );
 
     // The reader's own grammar, so what the printer writes is what the reader reads back.
@@ -377,7 +419,7 @@ public static partial class PuckPrinter {
             Indent(level: level);
             switch (step) {
                 case TestTicksStepNode ticks:
-                    m_builder.Append(value: "ticks ").Append(value: ticks.Ticks.ToString(provider: System.Globalization.CultureInfo.InvariantCulture));
+                    m_builder.Append(value: "ticks ").Append(value: Capture(expression: ticks.Ticks, level: level));
 
                     break;
                 case TestSeatStepNode seat:
@@ -481,10 +523,6 @@ public static partial class PuckPrinter {
                 m_builder.Append(value: "schema: ").Append(value: Quote(text: document.Schema));
                 EndLine();
             }
-            if (document.Basis is not null) {
-                m_builder.Append(value: "basis: ").Append(value: Quote(text: document.Basis));
-                EndLine();
-            }
             Statements(
                 level: 0,
                 statements: document.Statements
@@ -581,31 +619,22 @@ public static partial class PuckPrinter {
             m_builder.Append(value: " else");
             Body(closing: branch.Trivia.Alternate, construct: m_construct, level: level, statements: otherwise);
         }
-        private void PrintParameters(IReadOnlyList<TemplateParameterNode> parameters, int level) {
-            m_builder.Append(value: '(');
-            for (var index = 0; (index < parameters.Count); index++) {
-                var parameter = parameters[index];
-
-                if (index > 0) { m_builder.Append(value: ", "); }
-                if (parameter.IsStructural) { m_builder.Append(value: "structural "); }
-                m_builder.Append(value: parameter.Name);
-                if (parameter.Kind is { } kind) {
-                    m_builder.Append(value: ": ").Append(value: kind);
-                    if (parameter.RequiredExports.Count > 0) {
-                        m_builder.Append(value: " exporting ").AppendJoin(separator: ", ", values: parameter.RequiredExports);
-                    }
-                } else if (parameter.Unit is { } unit) {
-                    m_builder.Append(value: ": ").Append(value: unit);
+        private void WriteParameter(TemplateParameterNode parameter, int level) {
+            if (parameter.IsStructural) { m_builder.Append("structural "); }
+            m_builder.Append(parameter.Name);
+            if (parameter.Kind is { } kind) {
+                m_builder.Append(": ").Append(kind);
+                if (parameter.RequiredExports.Count > 0) {
+                    m_builder.Append(" exporting ").AppendJoin(", ", parameter.RequiredExports);
                 }
-                if (parameter.DefaultValue is { } fallback) {
-                    m_builder.Append(value: " = ");
-                    Expression(
-                        expression: fallback,
-                        level: level
-                    );
-                }
+            } else if (parameter.Unit is { } unit) {
+                m_builder.Append(": ").Append(unit);
             }
-            m_builder.Append(value: ')');
+            InlineGap(parameter.Trivia.Header, level);
+            if (parameter.DefaultValue is { } fallback) {
+                m_builder.Append(" = ");
+                Expression(fallback, level);
+            }
         }
         private void Statement(StatementNode statement, int level) {
             // A test's given, when and expect blocks hold one cell, step or expectation a line.
@@ -670,8 +699,11 @@ public static partial class PuckPrinter {
                         break;
                     }
                 case LetNode { Value: FunctionExpressionNode function } declaration: {
-                        m_builder.Append(value: "function ").Append(value: declaration.Name);
-                        PrintParameters(level: level, parameters: function.Parameters);
+                        m_builder.Append("function");
+                        InlineGap(function.Trivia.Header, level);
+                        m_builder.Append(' ').Append(declaration.Name);
+                        InlineGap(function.Trivia.BeforeToken, level);
+                        ParenthesizedList(function.Parameters, level, function.Trivia, WriteParameter);
 
                         var body = function.Body;
 
@@ -679,7 +711,7 @@ public static partial class PuckPrinter {
                             m_builder.Append(value: ": ").Append(value: annotated.Unit);
                             body = annotated.Value;
                         }
-                        m_builder.Append(value: " = ");
+                        Join("=", function.Trivia.TokenLink(0), level, level);
                         Expression(
                             expression: body,
                             level: level
@@ -688,7 +720,9 @@ public static partial class PuckPrinter {
                         break;
                     }
                 case LetNode declaration: {
-                        m_builder.Append(value: "let ").Append(value: declaration.Name);
+                        m_builder.Append("let");
+                        Gap(declaration.Trivia.AfterToken, level, space: true);
+                        m_builder.Append(declaration.Name);
 
                         var value = declaration.Value;
 
@@ -697,7 +731,7 @@ public static partial class PuckPrinter {
                             value = annotated.Value;
                         }
 
-                        m_builder.Append(value: " = ");
+                        Join("=", declaration.Trivia.TokenLink(0), level, level);
                         Expression(
                             expression: value,
                             level: level
@@ -707,9 +741,11 @@ public static partial class PuckPrinter {
                     }
                 case TemplateNode template: {
                         m_builder.Append(value: (template.IsShade ? "shade template" : (template.IsModule ? "module" : (template.IsRuleBody ? "rule template" : "template"))));
-                        InlineHeader(trivia: template.Trivia);
+                        InlineGap(template.Trivia.Header, level);
                         m_builder.Append(value: ' ').Append(value: template.Name);
-                        PrintParameters(level: level, parameters: template.Parameters);
+                        InlineGap(template.Trivia.BeforeToken, level);
+                        ParenthesizedList(template.Parameters, level, template.Trivia, WriteParameter);
+                        InlineGap(template.Trivia.AfterToken, level);
                         Body(
                             closing: template.Body.Trivia.Inner,
                             construct: false,
@@ -799,7 +835,7 @@ public static partial class PuckPrinter {
                         if (expression.IsUse && (expression.Expression is CallExpressionNode use)) {
                             m_builder.Append(value: "use ").Append(value: use.Name);
                             if (expression.UseAlias is { } alias) { m_builder.Append(value: " as ").Append(value: alias); }
-                            ArgumentList(arguments: use.Arguments, level: level, multiLine: use.Trivia.MultiLine);
+                            ArgumentList(arguments: use.Arguments, level: level);
                         } else {
                             Expression(expression: expression.Expression, level: level);
                         }
@@ -865,7 +901,7 @@ public static partial class PuckPrinter {
                                 level: level
                             );
                         } else {
-                            m_builder.Append(value: local.Name);
+                            m_builder.Append(value: ExpressionSpelling.PrintName(name: local.Name));
                         }
                         m_builder.Append(value: " = ");
                         OperandText(enclose: true, level: level, text: local.Expression.Text);
@@ -902,7 +938,8 @@ public static partial class PuckPrinter {
                 case RuleScopeNode scope: {
                         m_builder.Append(value: "rules");
                         InlineHeader(trivia: scope.Trivia);
-                        m_builder.Append(value: ' ').Append(value: PrintName(name: scope.Name));
+                        m_builder.Append(value: ' ');
+                        if (scope.NameExpression is { } scopeNameExpr) { Expression(expression: scopeNameExpr, level: level); } else { m_builder.Append(value: PrintName(name: scope.Name)); }
                         if (scope.HeaderWhen is not null) {
                             m_builder.Append(value: " when ");
                             Predicate(
@@ -923,7 +960,8 @@ public static partial class PuckPrinter {
                 case StabilizeGroupNode group: {
                         m_builder.Append(value: "stabilize");
                         InlineHeader(trivia: group.Trivia);
-                        m_builder.Append(value: ' ').Append(value: PrintName(name: group.Name));
+                        m_builder.Append(value: ' ');
+                        if (group.NameExpression is { } groupNameExpr) { Expression(expression: groupNameExpr, level: level); } else { m_builder.Append(value: PrintName(name: group.Name)); }
                         if (group.Undo is { } undo) {
                             m_builder.Append(value: " undo(");
                             Expression(expression: undo, level: level);
@@ -957,7 +995,8 @@ public static partial class PuckPrinter {
                 case WorkflowNode workflow: {
                         m_builder.Append(value: "workflow");
                         InlineHeader(trivia: workflow.Trivia);
-                        m_builder.Append(value: ' ').Append(value: PrintName(name: workflow.Name));
+                        m_builder.Append(value: ' ');
+                        if (workflow.NameExpression is { } workflowNameExpr) { Expression(expression: workflowNameExpr, level: level); } else { m_builder.Append(value: PrintName(name: workflow.Name)); }
                         if (workflow.Undo is { } undo) {
                             m_builder.Append(value: " undo(");
                             Expression(expression: undo, level: level);
@@ -975,7 +1014,8 @@ public static partial class PuckPrinter {
                 case WorkflowStepNode step: {
                         switch (step.Kind) {
                             case WorkflowStepKind.Repeat: {
-                                    m_builder.Append(value: "repeatStep ").Append(value: PrintName(name: step.Name));
+                                    m_builder.Append(value: "repeatStep ");
+                                    if (step.NameExpression is { } repeatNameExpr) { Expression(expression: repeatNameExpr, level: level); } else { m_builder.Append(value: PrintName(name: step.Name)); }
                                     if (step.UntilCondition is { } until) {
                                         m_builder.Append(value: " until ");
                                         Predicate(
@@ -999,7 +1039,8 @@ public static partial class PuckPrinter {
                                     break;
                                 }
                             default: {
-                                    m_builder.Append(value: "step ").Append(value: PrintName(name: step.Name));
+                                    m_builder.Append(value: "step ");
+                                    if (step.NameExpression is { } stepNameExpr) { Expression(expression: stepNameExpr, level: level); } else { m_builder.Append(value: PrintName(name: step.Name)); }
                                     if (step.Skip) { m_builder.Append(value: " skip"); }
 
                                     break;
@@ -1029,7 +1070,8 @@ public static partial class PuckPrinter {
                 case OptionBlockNode option: {
                         m_builder.Append(value: "option");
                         InlineHeader(trivia: option.Trivia);
-                        m_builder.Append(value: ' ').Append(value: Quote(text: option.Name));
+                        m_builder.Append(value: ' ');
+                        if (option.NameExpression is { } optionNameExpr) { Expression(expression: optionNameExpr, level: level); } else { m_builder.Append(value: Quote(text: option.Name)); }
                         Body(
                             closing: option.Trivia.Inner,
                             level: level,
@@ -1054,7 +1096,9 @@ public static partial class PuckPrinter {
                 case EnumDeclarationNode declaration: {
                         m_builder.Append(value: "enum");
                         InlineHeader(trivia: declaration.Trivia);
-                        m_builder.Append(value: ' ').Append(value: declaration.Name).Append(value: " {");
+                        m_builder.Append(value: ' ');
+                        if (declaration.NameExpression is { } enumNameExpr) { Expression(expression: enumNameExpr, level: level); } else { m_builder.Append(value: declaration.Name); }
+                        m_builder.Append(value: " {");
                         if (
                             (declaration.Members.Count == 0) &&
                             (declaration.Trivia.Inner.Count == 0)
@@ -1085,7 +1129,9 @@ public static partial class PuckPrinter {
                 case RecordDeclarationNode declaration: {
                         m_builder.Append(value: "record");
                         InlineHeader(trivia: declaration.Trivia);
-                        m_builder.Append(value: ' ').Append(value: declaration.Name).Append(value: " {");
+                        m_builder.Append(value: ' ');
+                        if (declaration.NameExpression is { } recordNameExpr) { Expression(expression: recordNameExpr, level: level); } else { m_builder.Append(value: declaration.Name); }
+                        m_builder.Append(value: " {");
                         if (
                             (declaration.Fields.Count == 0) &&
                             (declaration.Trivia.Inner.Count == 0)
@@ -1121,7 +1167,9 @@ public static partial class PuckPrinter {
                 case StatePoolDeclarationNode pool: {
                         m_builder.Append(value: "pool");
                         InlineHeader(trivia: pool.Trivia);
-                        m_builder.Append(value: ' ').Append(value: pool.Name).Append(value: " of ").Append(value: pool.RecordName);
+                        m_builder.Append(value: ' ');
+                        if (pool.NameExpression is { } poolNameExpr) { Expression(expression: poolNameExpr, level: level); } else { m_builder.Append(value: pool.Name); }
+                        m_builder.Append(value: " of ").Append(value: pool.RecordName);
                         if (pool.Capacity is { } capacity) {
                             m_builder.Append(value: " capacity(");
                             Expression(expression: capacity, level: level);
@@ -1135,7 +1183,9 @@ public static partial class PuckPrinter {
                         break;
                     }
                 case StatePairPoolDeclarationNode pool: {
-                        m_builder.Append(value: "pairPool ").Append(value: pool.Name).Append(value: " record ").Append(value: pool.RecordName).Append(value: " left ").Append(value: pool.LeftPool).Append(value: " right ").Append(value: pool.RightPool).Append(value: " maxLive ");
+                        m_builder.Append(value: "pairPool ");
+                        if (pool.NameExpression is { } pairNameExpr) { Expression(expression: pairNameExpr, level: level); } else { m_builder.Append(value: pool.Name); }
+                        m_builder.Append(value: " record ").Append(value: pool.RecordName).Append(value: " left ").Append(value: pool.LeftPool).Append(value: " right ").Append(value: pool.RightPool).Append(value: " maxLive ");
                         Expression(expression: pool.MaxLive, level: level);
                         m_builder.Append(value: " directed ").Append(value: (pool.Directed ? "true" : "false")).Append(value: " allowSelf ").Append(value: (pool.AllowSelf ? "true" : "false"));
                         break;
@@ -1152,7 +1202,7 @@ public static partial class PuckPrinter {
                         m_builder.Append(value: ' ').Append(value: Quote(text: declaration.Name));
                         if (declaration.Subject is { } subject) {
                             m_builder.Append(value: " with ").Append(value: subject.Name);
-                            ArgumentList(arguments: subject.Arguments, level: level, multiLine: subject.Trivia.MultiLine);
+                            ArgumentList(arguments: subject.Arguments, level: level);
                         }
                         m_builder.Append(value: " {");
                         EndLine();
@@ -1540,35 +1590,8 @@ public static partial class PuckPrinter {
                 name: property.Name
             );
 
-            switch (property.Value) {
-                case ArrayExpressionNode array: {
-                        m_builder.Append(value: name).Append(value: ' ');
-                        Array(
-                            array: array,
-                            level: level
-                        );
-
-                        break;
-                    }
-                case ObjectExpressionNode @object: {
-                        m_builder.Append(value: name).Append(value: ' ');
-                        Object(
-                            level: level,
-                            @object: @object
-                        );
-
-                        break;
-                    }
-                default: {
-                        m_builder.Append(value: name).Append(value: ": ");
-                        Expression(
-                            expression: property.Value,
-                            level: level
-                        );
-
-                        break;
-                    }
-            }
+            var colon = property.Value is not (ArrayExpressionNode or ObjectExpressionNode) || property.Trivia.AfterToken.Count > 0;
+            NamedValue(name, property.Value, property.Trivia, level, colon);
         }
         private void Row(RowRefNode row) {
             if (row.Operand is { } operand) {
@@ -1687,8 +1710,7 @@ public static partial class PuckPrinter {
             foreach (var modifier in modifiers) {
                 m_builder.Append(value: ' ').Append(value: modifier.Name);
                 if (modifier.Arguments.Count == 0) {
-                    // `evicts` is the one modifier spelled without a call's parentheses.
-                    if (!string.Equals(a: modifier.Name, b: "evicts", comparisonType: StringComparison.Ordinal)) { m_builder.Append(value: "()"); }
+                    if (!modifier.Bare) { m_builder.Append(value: "()"); }
 
                     continue;
                 }
@@ -1788,6 +1810,12 @@ public static partial class PuckPrinter {
         }
         // `level` is the line's own, which a broken `and`/`or` chain continues one level in from.
         private void Predicate(PredicateNode predicate, bool parenthesize, int level = 0) {
+            if (predicate.Trivia.CommentedOperand is { } authored) {
+                if (parenthesize) { m_builder.Append('('); }
+                OperandText(authored, level, enclose: !parenthesize);
+                if (parenthesize) { m_builder.Append(')'); }
+                return;
+            }
             switch (predicate) {
                 case ComparisonPredicateNode comparison: {
                         if ((comparison.Comparator == "!=") &&
@@ -1887,8 +1915,9 @@ public static partial class PuckPrinter {
             if (parenthesize || broken) { m_builder.Append(value: ')'); }
         }
         private static int Precedence(ExpressionNode @operator) => (@operator switch {
-            UnaryExpressionNode { Operator: "not" } => PuckParser.InfixLevel(symbol: "not"),
+            UnaryExpressionNode { Operator: "not" } or PrefixChainExpressionNode { Operator: "not" } => PuckParser.InfixLevel(symbol: "not"),
             BinaryExpressionNode binary => PuckParser.InfixLevel(symbol: binary.Operator),
+            ChainExpressionNode chain => PuckParser.InfixLevel(symbol: chain.Operators[0]),
             RangeExpressionNode => PuckParser.RangeLevel,
             ConditionalExpressionNode => PuckParser.ConditionalLevel,
             LambdaExpressionNode or LetExpressionNode => 0,

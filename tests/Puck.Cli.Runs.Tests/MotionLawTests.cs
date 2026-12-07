@@ -110,7 +110,7 @@ public sealed class MotionLawTests {
 
         var atZero = walk.Lines.Where(predicate: line => (line.Tick == walk.ZeroTick)).Select(selector: static line => line.Line).ToArray();
 
-        Assert.Equal(actual: atZero, expected: ["body.rig 0", "body.press run 1 1", "body.where 0", "body.rig 0", "world.contacts 1", "world.screenshot D:/out/walk/raw/t0000.png slots"]);
+        Assert.Equal(actual: atZero, expected: ["body.rig 0", "body.press run 1 1", "body.where 0", "body.rig 0", "world.contacts 1", "world.view.camera", "world.screenshot D:/out/walk/raw/t0000.png slots"]);
     }
     [Fact]
     public void APlanPressesTheSuitOnlyWhereTheFormChanges() {

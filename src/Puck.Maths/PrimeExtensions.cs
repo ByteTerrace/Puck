@@ -337,7 +337,7 @@ public static partial class PrimeExtensions {
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static uint Fingerprint(uint value) =>
-        ((value * 0x9E3779B1U) >> 16);
+        (MultiplicativeHash.Of(value: value) >> 16);
     /// <summary>Subtracts <paramref name="subtrahend"/> from every element of <paramref name="values"/> in place.</summary>
     /// <param name="subtrahend">The amount removed from each element.</param>
     /// <param name="values">The elements to adjust.</param>

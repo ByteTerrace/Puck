@@ -34,6 +34,21 @@ public static class WorldModuleNamespace {
     /// <returns><see langword="false"/> for <see cref="WorldNameKind.Camera"/> and
     /// <see cref="WorldNameKind.SpawnPoint"/>; otherwise <see langword="true"/>.</returns>
     internal static bool IsModuleScoped(WorldNameKind kind) => (kind is not (WorldNameKind.Camera or WorldNameKind.SpawnPoint));
+    /// <summary>Reads the name a field declares, when it is a module-scoped declaration holding a non-empty string.</summary>
+    /// <param name="field">The visited field.</param>
+    /// <param name="value">The field's value.</param>
+    /// <param name="name">The declared name.</param>
+    /// <returns><see langword="true"/> when the field declares <paramref name="name"/> to its module.</returns>
+    internal static bool TryDeclaredName(WorldNameField field, JsonNode? value, [NotNullWhen(true)] out string? name) {
+        name = null;
+
+        return (
+            (field.Role == WorldNameRole.Declares) && IsModuleScoped(kind: field.Kind) &&
+            (value is JsonValue leaf) &&
+            leaf.TryGetValue<string>(value: out name) &&
+            (name.Length > 0)
+        );
+    }
     private static DeclaredNames CollectDeclaredNames(JsonObject module, string alias) {
         var declared = new DeclaredNames();
 
@@ -41,12 +56,7 @@ public static class WorldModuleNamespace {
             node: module,
             type: typeof(WorldDefinition),
             visitor: (parent, name, value, field, _) => {
-                if (
-                    (field.Role == WorldNameRole.Declares) && IsModuleScoped(kind: field.Kind) &&
-                    (value is JsonValue leaf) &&
-                    leaf.TryGetValue<string>(value: out var textValue) &&
-                    (textValue.Length > 0)
-                ) {
+                if (TryDeclaredName(field: field, value: value, name: out var textValue)) {
                     declared.Declare(
                         kind: field.Kind,
                         name: textValue,
@@ -1220,6 +1230,12 @@ public static class WorldModuleNamespace {
                 val2: 1
             );
         }
+        // A curve sample: the curve's row name and an axis, then the distance expression.
+        public void CurveSample() {
+            Word(index: 0);
+            Word(index: 1);
+            ExpressionTail(from: 2);
+        }
         private void Tail(int from, Func<string, string> rewrite) {
             if (from < arguments.Count) {
                 output.Add(item: rewrite(arg: string.Join(separator: ':', values: arguments.Skip(count: from))));
@@ -1239,6 +1255,10 @@ public static class WorldModuleNamespace {
             read.KeyTail(from: 1);
         }),
         (ChannelName(spelling: RuleFacts.ExpressionKeyPrefix), static read => read.ExpressionTail(from: 0)),
+        ("family", static read => {
+            read.NameAt(index: 0, kind: WorldNameKind.State);
+            read.ExpressionTail(from: 1);
+        }),
         (ChannelName(spelling: RuleFacts.HistoryPrefix), static read => {
             read.Leading(count: 1, kind: WorldNameKind.State);
             read.ExpressionTail(from: 1);
@@ -1328,6 +1348,11 @@ public static class WorldModuleNamespace {
             read.Words(from: 1);
         }),
         (ChannelName(spelling: WorldRuleFacts.LinkPrefix), static read => read.Names(from: 0, kind: null)),
+        // A curve row's name and an axis, which no module renames, then the distance expression over the rule's rows.
+        (ChannelName(spelling: WorldRuleFacts.CurvePointPrefix), static read => read.CurveSample()),
+        (ChannelName(spelling: WorldRuleFacts.CurveDirectionPrefix), static read => read.CurveSample()),
+        (ChannelName(spelling: WorldRuleFacts.CurveLengthPrefix), static read => read.Words(from: 0)),
+        (ChannelName(spelling: WorldRuleFacts.CurveStationPrefix), static read => read.Words(from: 0)),
         (ChannelName(spelling: WorldRuleFacts.RegionPrefix), static read => read.Names(from: 0, kind: WorldNameKind.Placement)),
         // The placement carrying the net, then the reading: an engine word no module renames.
         (ChannelName(spelling: WorldRuleFacts.NetPrefix), static read => {
@@ -1483,6 +1508,9 @@ public static class WorldModuleNamespace {
         // binding tokens such as a list of bindable scalars or colors, templates, keys), or one name-bearing value. A
         // member that holds a call node holds one again, its row arguments renamed.
         public void RewriteSite(JsonObject parent, string name, JsonNode value, WorldNameField field, Type memberType) {
+            if (memberType == typeof(StateChannelRef) && value is JsonObject channel && RewriteLexicalChannel(channel)) {
+                return;
+            }
             switch (WorldChannelNodes.Spelled(
                 memberType: memberType,
                 value: value
@@ -1522,6 +1550,26 @@ public static class WorldModuleNamespace {
 
                     break;
             }
+        }
+
+        private bool RewriteLexicalChannel(JsonObject channel) {
+            if (channel["arguments"] is not JsonArray { Count: > 0 } arguments || arguments[^1] is not JsonObject tail ||
+                (tail["expression"] ?? tail["zone"]) is not JsonObject expression ||
+                !ExpressionProgramJsonConverter.FromNode(expression).HasLexicalInstructions()) {
+                return false;
+            }
+            // The grammar still names the same scalar arguments. The final program already has a lexical IR and
+            // its reads cannot be recovered from their diagnostic spelling outside the scope.
+            if (Channels.TryGetValue(channel["channel"]!.GetValue<string>(), out var grammar)) {
+                var words = arguments.Take(arguments.Count - 1).Select(static argument => argument!.ToString()).ToList();
+                var rewritten = new List<string>(words.Count);
+                grammar(new ChannelReader(this, words, rewritten));
+                for (var index = 0; index < rewritten.Count; index++) {
+                    if (rewritten[index] != words[index]) { arguments[index] = JsonValue.Create(rewritten[index]); }
+                }
+            }
+            VisitExpressionProgram(expression, RewriteSite);
+            return true;
         }
         // Infix text is read by the expression grammar itself, never lexically: it parses to the IR, the IR's
         // registered sites are rewritten exactly as a document's own IR is, and the program prints back. So a channel

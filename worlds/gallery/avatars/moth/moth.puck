@@ -254,8 +254,9 @@ curves [
 ]
 
 // Her mantle, keyed over the move: each curve is one joint's share of its pose against the move's progress, eased in
-// and out of every key (the standard rig's `easedCurve`), and her rigs play them on the `mantle` driver, which reads
-// `mantlePose` (the progress) as one turn and takes her joints from every other layer while it runs. The move rises
+// and out of every key (the standard rig's `easedCurve`), and her rigs play them on the `mantle` move layer, which reads
+// the share of her `mantling` timer gone as one turn and takes her joints from every other layer while it runs. A
+// climb's own mantle, longer than hers, holds the pose at its start until the last of it. The move rises
 // straight up beside the face before it carries her in over the top (WorldBody's MantleMove), with her feet on that
 // path, so her hips drop toward her tucked feet (`mantle-fold` on the pelvis's slide) and keep her shoulders low over
 // the lip. Her arms snap up for the catch (0.08) as her chest arches back and her head looks up at the lip; her hands
@@ -263,6 +264,24 @@ curves [
 // chest drives over her hands and her knees tuck up under her (0.6), her feet clearing the lip; her hands push until her
 // chest is over them and let go (0.8); her leading leg reaches over the top and her trailing leg pushes off (0.92), and
 // every joint is back in her run's pose at the landing (1), so she steps out running.
+// Her stride's blend between forward, back and sidestepping cycles, and moth-sidestep, the factor her stride's
+// radians per metre take from her travel's angle: 1.3 − 0.3 cos 2θ, so a sidestep is 1.6 times quicker and shorter
+// than a stride forward or back at the same speed.
+curves: concat(
+  travelCurves,
+  [
+    sampledCurve(
+      "moth-sidestep",
+      0 - pi,
+      pi,
+      17,
+      x => 1.3 - (0.3 * cosine(2 * x)),
+      x => 0.6 * sine(2 * x),
+      x => 1.2 * cosine(2 * x)
+    )
+  ]
+)
+
 function mantleCurve(name, keys) = easedCurve(name, keys)
 curves [
   // The upper arms' swing forward and up (1), which the hand effectors take over while the hands are planted.
@@ -281,6 +300,13 @@ curves [
   // How firmly her hands hold the top: on at the catch, held through the push, let go once her chest is over them. A
   // weight read at the driver's phase, so its X is the phase itself (2π a move).
   easedCurve("mantle-plant", [[0, 0], [0.02, 0], [0.16, 1], [0.7, 1], [0.84, 0], [1, 0]], span: 2 * pi)
+  // Her turn-around, keyed over the move (contract.puck's `mothTurnSeconds`; the skid is its first 0.43, the spin the
+  // rest). She plants and leans back against the skid (negative), sinks into her knees and throws her arms out for
+  // balance; as she spins the lean swings forward into the push away (positive) and everything settles back into her
+  // run by the end. The spin itself is her heading's, which the simulation turns.
+  easedCurve("turn-brace", [[0, 0], [0.15, -1], [0.4, -0.7], [0.65, 0.4], [0.85, 0.6], [1, 0]])
+  easedCurve("turn-crouch", [[0, 0], [0.2, 1], [0.5, 0.9], [0.8, 0.3], [1, 0]])
+  easedCurve("turn-arms", [[0, 0], [0.2, 1], [0.6, 0.8], [1, 0]])
 ]
 
 dynamics [
@@ -339,18 +365,6 @@ dynamics [
     zeta: 1
   }
 ]
-
-// The mantle's progress, 0 to 1 over the move and 0 between mantles: the phase her rigs' mantle curves play at.
-state {
-  world {
-    row {
-      name: "mantlePose"
-      kind: "Fixed"
-      capacity: 1
-      cells [{ key: "0", value: "0" }]
-    }
-  }
-}
 
 // The suits that carry a jetpack: the forms whose actions grant one (contract.puck), the mech suit's two pods and the
 // bell suit's bell.
@@ -424,22 +438,6 @@ rule "blink-open" {
   blinkAt[$each] = $tick + blinkRest
 }
 
-// The mantle's timer counts down the seconds the move has left; her pose plays at the share of it gone. A climb's own
-// mantle, longer than hers, holds the pose at its start until the last of it.
-rule "mantle-pose-on" {
-  when bodyState(each, mantling) > 0
-  mode: Level
-  forEach: mantlePose
-  mantlePose[$each] = maximum(0, 1 - bodyState(each, mantling) / mothMantleSeconds)
-}
-
-rule "mantle-pose-off" {
-  when bodyState(each, mantling) == 0
-  mode: Edge
-  forEach: mantlePose
-  mantlePose[$each] = 0
-}
-
 state {
   enums [
     { name: "MothStyle", members ["Plain", "Cel"] }
@@ -449,52 +447,17 @@ state {
     // Her look (mothStyles): Plain shades every slot continuously, Cel her painted slots with the standard's celStyle.
     slot mothStyle: MothStyle = 1
 
-    row {
-      name: "dashPose"
-      kind: "Fixed"
-      capacity: 1
-      cells [{ key: "0", value: "0", dynamics { row: "flight-pose" } }]
+    table dashPose: Fixed capacity(1) {
+      "0" = 0 dynamics(row: `flight-pose`)
     }
-    row {
-      cells [
-        {
-          dynamics {
-            row: "flight-pose"
-          }
-          key: "0"
-          value: "0"
-        }
-      ]
-      capacity: 1
-      kind: "Fixed"
-      name: "airPose"
+    table airPose: Fixed capacity(1) {
+      "0" = 0 dynamics(row: `flight-pose`)
     }
-    row {
-      cells [
-        {
-          dynamics {
-            row: "wing-deploy"
-          }
-          key: "0"
-          value: "0"
-        }
-      ]
-      kind: "Fixed"
-      name: "airWings"
+    table airWings: Fixed {
+      "0" = 0 dynamics(row: `wing-deploy`)
     }
-    row {
-      cells [
-        {
-          dynamics {
-            row: "boot-boost"
-          }
-          key: "0"
-          value: "0"
-        }
-      ]
-      capacity: 1
-      kind: "Fixed"
-      name: "bootBoost"
+    table bootBoost: Fixed capacity(1) {
+      "0" = 0 dynamics(row: `boot-boost`)
     }
     table bootBoostEnd {
       "0" = 0
@@ -508,22 +471,17 @@ state {
     table blinkAt {
       "0" = 90
     }
-    row {
-      draw {
-        generator {
-          bound: 1
-          mode: "WithReplacement"
-          rangeMax: 150
-          rangeMin: 75
-          source: "UniformRange"
-        }
-        skip: 0
-        timing: "Event"
-      }
-      kind: "Int"
-      name: "blinkRest"
-      value: 90
-    }
+    slot blinkRest: Int = 90 draw(
+      generator: {
+        bound: 1
+        mode: WithReplacement
+        rangeMax: 150
+        rangeMin: 75
+        source: UniformRange
+      },
+      skip: 0,
+      timing: Event
+    )
   }
 }
 

@@ -125,10 +125,15 @@ SdfDual3 sdfdClamp(SdfDual3 a, SdfDual3 low, SdfDual3 high) {
 SdfDual sdfdFiniteOr(SdfDual a, SdfDual b) { return sdfdSelect((asuint(a.v) & 0x7F800000u) == 0x7F800000u, b, a); }
 SdfDual sdfdLerp(SdfDual a, SdfDual b, SdfDual t) { return sdfdAdd(a, sdfdMultiply(sdfdSubtract(b, a), t)); }
 // === Trigonometry and powers =========================================================================================
-SdfDual sdfdSin(SdfDual a) { return sdfdMake(sin(a.v), a.d * cos(a.v)); }
-SdfDual sdfdCos(SdfDual a) { return sdfdMake(cos(a.v), a.d * -sin(a.v)); }
+SdfDual2 sdfdSinCos(SdfDual a) {
+    float2 sc = sdfSinCos(a.v);
+    return sdfdVec2(sdfdMake(sc.x, a.d * sc.y), sdfdMake(sc.y, a.d * -sc.x));
+}
+SdfDual sdfdSin(SdfDual a) { return sdfdX(sdfdSinCos(a)); }
 // 2^a, whose slope is 2^a·ln 2 (FixedGradients.Exp2).
 SdfDual sdfdExp2(SdfDual a) { float v = exp2(a.v); return sdfdMake(v, a.d * (v * 0.6931471805599453)); }
+// √a, whose slope is 1/(2√a), and zero at a zero root as a zero length's is (FixedGradients.Sqrt).
+SdfDual sdfdSqrt(SdfDual a) { float v = sqrt(max(a.v, 0.0)); return sdfdMake(v, (v > 0.0) ? (a.d * (0.5 / v)) : float3(0.0, 0.0, 0.0)); }
 SdfDual sdfdSmoothstep(float edge0, float edge1, SdfDual x) {
     float t = saturate((x.v - edge0) / (edge1 - edge0));
     float slope = ((t > 0.0) && (t < 1.0)) ? ((6.0 * t * (1.0 - t)) / (edge1 - edge0)) : 0.0;

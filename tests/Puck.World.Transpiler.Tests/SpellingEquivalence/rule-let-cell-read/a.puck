@@ -1,0 +1,43 @@
+// A `let` or a function parameter holding one cell's read compiles to that read written in place wherever the body
+// reads it, whether the cell is keyed by a member, a reserved binding or a key the compiler knows, and however its row
+// is quoted: the `let` stays in the document, and the rule compiler writes its read in place where that costs least.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+let seats = [{ name: "near" }, { name: "far" }]
+
+function rowOf(cell, columns) = (cell - cell % columns) / columns
+
+state {
+  world {
+    slot count = 0
+    slot total = 0
+    table box {
+      near = 1
+      far = 2
+    }
+    table step {
+      near = 0
+      far = 0
+    }
+  }
+}
+
+for seat in seats {
+  rule $"step-{seat.name}" {
+    step[seat.name] = rowOf(box[seat.name], 8) + count
+  }
+}
+
+rule "tick" {
+  total = let c = box.near in c * c + c
+}
+
+rule "quoted" {
+  count = let c = `box`.far in c * c
+}
+
+rule "each" {
+  forEach: step
+  step[$each] = let c = box[$each] in c * 2 + c
+}

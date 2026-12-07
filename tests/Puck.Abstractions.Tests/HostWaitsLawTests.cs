@@ -179,7 +179,7 @@ public sealed class HostWaitsLawTests {
         OnOwnThread(body: () => {
             using var signal = new ManualResetEvent(initialState: true);
 
-            _ = Assert.Throws<InvalidOperationException>(testCode: () => HostWaits.Idle(consumer: consumer!, handle: signal));
+            _ = Assert.Throws<InvalidOperationException>(testCode: () => HostWaits.Idle(consumer: consumer!, handle: signal, timeout: Timeout.InfiniteTimeSpan));
         });
     }
     [Fact]

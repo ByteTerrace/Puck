@@ -28,7 +28,14 @@
 // A sun for a world that stands alone: the directional light named `key` (the standard's name for a world's sun, so a
 // world over a basis that authors one restyles that light rather than adding a second), from `direction`, at
 // `illuminance` lux, casting shadows whose edge is `softness` radians soft.
-function sunlight(direction = [3, 5, -4], color = "#FFF0DC", illuminance = 100000lx, softness = 0.2, name = "key", shadow = always) = directional(
+function sunlight(
+  direction = [3, 5, -4],
+  color = "#FFF0DC",
+  illuminance = 100000lx,
+  softness = 0.2,
+  name = "key",
+  shadow = always
+) = directional(
   name: name,
   direction: direction,
   color: color,
@@ -51,7 +58,17 @@ function whiteDaylight(name = "key") = sunlight(
 // surface in nits; absent, it is the luminance a ball of that size has to show to give that light at that distance
 // (the illuminance times the distance squared, over pi times the radius squared), so the surface is as bright
 // beside what it lights as a real one.
-function star(radius = 250, distance = 15000, illuminance = 100000, color = "#FFF0DC", light = "key", surface = "#FFE2B0", spots = "#B4410F", glow = null, pull = 30) = {
+function star(
+  radius = 250,
+  distance = 15000,
+  illuminance = 100000,
+  color = "#FFF0DC",
+  light = "key",
+  surface = "#FFE2B0",
+  spots = "#B4410F",
+  glow = null,
+  pull = 30
+) = {
   radius: radius
   distance: distance
   illuminance: illuminance
@@ -118,7 +135,15 @@ function starWellTime(clock, secondsPerTurn, passHour, window = 1, depth = 0.5, 
 // illuminance at the star's distance and falls with the square of the distance from there; `illuminance` restates it
 // for a world that keys or binds it (a horizon that hides the star, light that arrives late). `softness` is the edge
 // of its shadows in radians, a look; absent, the shadows are as soft as the star is wide.
-function starLight(of, turns = [], focus = [0, 0, 0], illuminance = null, color = null, softness = null, shadow = always) = directional(
+function starLight(
+  of,
+  turns = [],
+  focus = [0, 0, 0],
+  illuminance = null,
+  color = null,
+  softness = null,
+  shadow = always
+) = directional(
   name: $"{of.light}",
   color: (color ?? of.color),
   illuminance: (illuminance ?? of.illuminance),

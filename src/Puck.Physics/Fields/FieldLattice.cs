@@ -333,6 +333,78 @@ public sealed class FieldLattice {
                     trackDeltas: trackDeltas
                 );
                 break;
+            case FieldFillInput.Stroke stroke:
+                ApplyStrokeFill(
+                    field: field,
+                    fill: stroke,
+                    trackDeltas: trackDeltas
+                );
+                break;
+        }
+    }
+    // Each cell centre's distance to the polyline is its least over the segments, exact in Q48.16: the projection's
+    // parameter (FixedVector2.SegmentParameter) with one rounding, then the length of what is left. Only the cells in the
+    // stroke's box, widened by its reach, are visited.
+    private void ApplyStrokeFill(int field, FieldFillInput.Stroke fill, bool trackDeltas) {
+        var value = Clamp(
+            field: field,
+            value: fill.Value
+        );
+        var reach = (fill.HalfWidth + fill.Falloff);
+        var half = (m_cellSize / FixedQ4816.FromInteger(value: 2));
+        var (minX, minZ, maxX, maxZ) = (fill.Points[0].X, fill.Points[0].Y, fill.Points[0].X, fill.Points[0].Y);
+
+        foreach (var point in fill.Points) {
+            minX = FixedQ4816.Min(x: minX, y: point.X);
+            minZ = FixedQ4816.Min(x: minZ, y: point.Y);
+            maxX = FixedQ4816.Max(x: maxX, y: point.X);
+            maxZ = FixedQ4816.Max(x: maxZ, y: point.Y);
+        }
+        for (var z = 0; (z < m_depth); z++) {
+            var centreZ = ((m_origin.Z + (m_cellSize * FixedQ4816.FromInteger(value: z))) + half);
+
+            if ((centreZ < (minZ - reach)) || (centreZ > (maxZ + reach))) {
+                continue;
+            }
+            for (var x = 0; (x < m_width); x++) {
+                var centreX = ((m_origin.X + (m_cellSize * FixedQ4816.FromInteger(value: x))) + half);
+
+                if ((centreX < (minX - reach)) || (centreX > (maxX + reach))) {
+                    continue;
+                }
+                var centre = new FixedVector2(X: centreX, Y: centreZ);
+                var distance = FixedQ4816.MaxValue;
+
+                for (var segment = 1; (segment < fill.Points.Length); segment++) {
+                    var start = fill.Points[(segment - 1)];
+                    var along = (fill.Points[segment] - start);
+                    var nearest = FixedVector2.Lerp(amount: FixedVector2.SegmentParameter(point: (centre - start), segment: along), from: start, to: fill.Points[segment]);
+
+                    distance = FixedQ4816.Min(x: distance, y: (centre - nearest).Length);
+                }
+                if (distance > reach) {
+                    continue;
+                }
+                // The share of the falloff the cell lies inside: one in the core, falling to zero at the reach.
+                var share = ((distance <= fill.HalfWidth)
+                    ? FixedQ4816.One
+                    : (FixedQ4816.One - ((distance - fill.HalfWidth) / fill.Falloff)));
+
+                for (var y = 0; (y < m_layers); y++) {
+                    var cell = CellIndex(
+                        x: x,
+                        y: y,
+                        z: z
+                    );
+
+                    SetPaintValue(
+                        cell: cell,
+                        field: field,
+                        trackDeltas: trackDeltas,
+                        value: FixedQ4816.Lerp(amount: share, from: m_values[field][cell], to: value)
+                    );
+                }
+            }
         }
     }
     private void ApplyRectFill(int field, FieldFillInput.Rect fill, bool trackDeltas) {

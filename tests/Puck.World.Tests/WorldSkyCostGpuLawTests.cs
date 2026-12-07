@@ -38,7 +38,7 @@ public sealed class WorldSkyCostGpuLawTests {
         view.Residency.DebugMode = DebugViewModes.SkyCost;
         var context = SdfTestFrames.Context(device: device, extent: 32);
 
-        TestLiveness.Until(step: () => view.Produce(context: in context), reason: () => view.NotReadyReason, wait: view.Residency.WaitPipelineBuilds);
+        view.Residency.Until(step: () => view.Produce(context: in context), reason: () => view.NotReadyReason);
         byte[] Capture(string name) {
             var request = new FrameCaptureRequest(files.PathOf(name: name));
 

@@ -190,7 +190,10 @@ public sealed partial class WorldScopedReplayRuntime {
                 throw new InvalidOperationException(message: "A scoped body was replaced; capture again.");
             }
         }
-        // RestoreScope checks the whole image before it changes a column.
+        // RestoreScope checks the whole image before it changes a column, then admits its change of room on the
+        // administrative account (WorldRuleHost.AdmitGrowth), never play's: the drive's first tick admits play alike in
+        // the recording, whose restore usually finds the start's room, and in a replay, whose restore shrinks what the
+        // recording grew.
         if (m_drawSites.Count != 0) { m_server.DrawKeys.AdvanceGeneration(); }
         m_server.Arena.RestoreScope(image: m_start);
         RestoreRules();
@@ -280,7 +283,8 @@ public sealed partial class WorldScopedReplayRuntime {
             while ((m_inputCursor < m_inputs.Count) && (m_inputs[m_inputCursor].Tick == m_cursor)) {
                 m_server.EnqueueMutation(m_inputs[m_inputCursor++].Mutation, connectionId: SubmissionEnvelope.ScopedReplayConnectionId);
             }
-            foreach (var input in m_commands) { if (input.Tick == m_cursor) { m_server.ApplyCommand(input.Command); } }
+            // Under the scope's own connection, so a recorded press is the body's to hold and never enters the live owner's history.
+            foreach (var input in m_commands) { if (input.Tick == m_cursor) { m_server.ApplyCommand(input.Command, connectionId: SubmissionEnvelope.ScopedReplayConnectionId); } }
             foreach (var input in m_intents) {
                 if (input.Tick != m_cursor) { continue; }
                 var recorded = input.Intent;

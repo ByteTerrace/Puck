@@ -34,19 +34,19 @@ internal static class MeshFieldLevels {
         if (group.Glass) { return null; }
 
         var preserve = group.Geometry.ContainsGlyph;
-        var cell = MathF.Max(x: mesh.BakeCell.X, y: MathF.Max(x: mesh.BakeCell.Y, y: mesh.BakeCell.Z));
-        var program = SdfMeshAudit.Field(group: group, program: scene.Program);
+        var cell = VectorFunctions.MaxComponent(value: mesh.BakeCell);
+        var projection = SdfMeshAudit.Field(group: group, program: scene.Program);
 
-        if (!(cell > 0f) || !SdfMeshAudit.TryEvaluator(field: out var auditField, program: program, refusal: out _)) { return null; }
+        if (!(cell > 0f) || !SdfMeshAudit.TryEvaluator(field: out var auditField, projection: projection, refusal: out _)) { return null; }
 
         var work = new Work();
-        var union = new Field(program: program, work: work);
+        var union = new Field(projection: projection, work: work);
         var members = SdfMeshAudit.MemberFields(group: group, program: scene.Program);
         var pieces = new List<(ISdfMeshLevelField Field, byte Member)>();
 
         if (members.Count > 1) {
             for (var index = 0; (index < members.Count); index++) {
-                var piece = new Field(program: members[index].Field, work: work);
+                var piece = new Field(projection: members[index].Field, work: work);
 
                 pieces.Add(item: (piece, ((index == 0) ? SdfMesh.NoMember : (byte)(index - 1))));
             }
@@ -321,8 +321,8 @@ internal static class MeshFieldLevels {
         }
     }
     // CLI-only attribution around the engine's shared CPU sampler.
-    private sealed class Field(SdfProgram program, Work work) : ISdfMeshLevelField {
-        private readonly SdfMeshCpuField m_field = new(program: program);
+    private sealed class Field(SdfFieldProjection projection, Work work) : ISdfMeshLevelField {
+        private readonly SdfMeshCpuField m_field = new(projection: projection);
 
         public float StepScale => m_field.StepScale;
 

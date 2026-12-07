@@ -3,19 +3,21 @@ using System.Text.Json.Nodes;
 namespace Puck.World;
 
 /// <summary>
-/// The one ambiguity a basis can leave in where a world's seats boot. A basis names the spawn points its seats boot at
-/// (<c>bodies.seatSpawns</c>); a document built on it that declares spawn points of its own (in its body or an import),
-/// none of them a seat's, while leaving the seats on a spawn point only the basis places has said two things at once:
-/// its own spawn reads as where its seats start, while they boot where the basis put them. Composition refuses that
-/// document, naming its spawn point, the layer that declares it and the seats' spawn, until it names its seats' spawn
-/// itself (or restates the basis's). A document that declares no spawn point inherits its basis's seats unasked.
+/// The one ambiguity the documents a world refines (its basis: the <c>defaults</c> imports, composed) can leave in where
+/// its seats boot. A basis names the spawn points its seats boot at (<c>bodies.seatSpawns</c>); a document built on it
+/// that declares spawn points of its own (in its body or an ordinary import), none of them a seat's, while leaving the
+/// seats on a spawn point only the basis places has said two things at once: its own spawn reads as where its seats
+/// start, while they boot where the basis put them. Composition refuses that document, naming its spawn point, the
+/// layer that declares it and the seats' spawn, until it names its seats' spawn itself (or restates the basis's). A
+/// document that declares no spawn point inherits its basis's seats unasked.
 /// </summary>
 public static class WorldSeatSpawnComposition {
     /// <summary>Checks a document's layers against its composed basis.</summary>
     /// <param name="basisBodies">The composed basis's <c>bodies</c> member, or <see langword="null"/>.</param>
     /// <param name="basisSpawnPoints">The composed basis's <c>spawnPoints</c> member, or <see langword="null"/>.</param>
-    /// <param name="layers">The document's own body and each of its imports: the layer's name, its <c>bodies</c>
-    /// member and its <c>spawnPoints</c> member, each <see langword="null"/> when the layer writes none.</param>
+    /// <param name="layers">The document's own body and each of its ordinary imports: the layer's name, its
+    /// <c>bodies</c> member and its <c>spawnPoints</c> member, each <see langword="null"/> when the layer writes
+    /// none.</param>
     /// <param name="reason">The refusal, or empty when the seats' spawn is unambiguous.</param>
     /// <returns><see langword="true"/> when the document names its seats' spawn, the basis names none, a layer restates a
     /// seat's spawn point, or no layer declares a spawn point.</returns>

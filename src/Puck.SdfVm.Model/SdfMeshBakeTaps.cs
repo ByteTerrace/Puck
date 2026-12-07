@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Maths;
 using Puck.SignedDistance.Baking;
 
 namespace Puck.SdfVm;
@@ -17,14 +18,12 @@ public static class SdfMeshBakeTaps {
     public const float SpacingShare = 0.015625f;
 
     /// <summary>Gets the taps' directions, each a corner of the unit cube, one per tetrahedron vertex.</summary>
-    public static ReadOnlySpan<Vector3> Offsets => TapOffsets;
-
-    private static readonly Vector3[] TapOffsets = [new(x: 1f, y: -1f, z: -1f), new(x: -1f, y: -1f, z: 1f), new(x: -1f, y: 1f, z: -1f), new(x: 1f, y: 1f, z: 1f)];
+    public static ReadOnlySpan<Vector3> Offsets => TetrahedralStencil.Offsets;
 
     /// <summary>Returns the spacing of a lattice's taps from their sample.</summary>
     /// <param name="cell">The lattice's spacing along each axis, in metres.</param>
     /// <returns>The tap spacing, in metres.</returns>
-    public static float Spacing(Vector3 cell) => (SpacingShare * MathF.Min(x: cell.X, y: MathF.Min(x: cell.Y, y: cell.Z)));
+    public static float Spacing(Vector3 cell) => (SpacingShare * VectorFunctions.MinComponent(value: cell));
 
     /// <summary>Returns a field's gradient at a point from its values at the four taps a spacing out.</summary>
     /// <param name="field">The field, read once per tap.</param>

@@ -5,8 +5,8 @@
 // ends before the lot's close at tick 302, so nothing the game reveals on purpose differs between the worlds.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "auction-disclosure"
+import "stage" defaults
 import "auction"
 
 bodies {

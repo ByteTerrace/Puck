@@ -17,7 +17,7 @@ namespace Puck.World.Client;
 /// <para>
 /// A build stamps the delivered definition's placements and screens on the thread pool, while the field it replaces stays
 /// published; the caller adopts it (<see cref="Adopt"/>) on the thread that requests builds, and the rebuild that came due
-/// while it ran starts then. One build runs at a time, since each reuses this field's builders and palettes. A build that
+/// while it ran starts then. One build runs at a time, since each reuses this field's builders. A build that
 /// failed leaves no field and says why on <c>world.presentation-field</c>.
 /// </para>
 /// <para>
@@ -37,12 +37,12 @@ namespace Puck.World.Client;
 public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = null, string? world = null) {
     private readonly Action<WorldQueryField?>? m_publish = publish;
     private readonly string m_narrated = ((world is null) ? "" : $"'{world}' ");
-    // The emission storage and palettes each build reuses; one build runs at a time.
+    // The emission storage each build reuses; one build runs at a time.
     private readonly SdfProgramBuilder m_builder = new();
     private readonly SdfProgramBuilder m_respondingBuilder = new();
-    private readonly WorldStaticPalettes m_palettes = new();
     // Each placement exclusion narrated, so a rebuild repeats none of them.
     private readonly HashSet<(string Placement, string Reason)> m_reported = [];
+
     private static readonly WaitReason BuildWait = new(Subsystem: "world.presentation-field", WaitsFor: "the first query field build");
 
     private Task<Build>? m_build;
@@ -50,17 +50,48 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
     private bool m_owed;
     private bool m_owedFixed;
     private WorldDefinition? m_owedDefinition;
+
     private IReadOnlyList<WorldScreen> m_owedFaces = [];
+
     private Action<SdfProgramBuilder>? m_owedEmit;
     // What the latest completed build was built from: its document, the parts it read, and the faces it composed.
     private WorldDefinition? m_document;
+
     private WorldDocumentInputs m_inputs = WorldDocumentInputs.All;
+
     private IReadOnlyList<WorldScreen>? m_faces;
     private WorldQueryField? m_field;
 
     /// <summary>Gets the published field, or <see langword="null"/> before the first build completes or after a build
     /// that left none.</summary>
     public WorldQueryField? Field => Volatile.Read(location: ref m_field);
+
+    /// <summary>Builds the field a World presents a definition with when it boots (<c>WorldFramePresenter</c>): its solid
+    /// placements and the screen faces its placements imply (<see cref="WorldPrototypeFacets.Derive"/>), with no
+    /// neighbour's strip, which only a running World has. A tool that asks the World's own questions offline (a map, a
+    /// camera's clearance, a player package's prewarmed ground) builds it so, and a product it derives is keyed alike
+    /// (<see cref="SdfFieldEvaluator.FieldKey"/>).</summary>
+    /// <param name="definition">The definition.</param>
+    /// <param name="wait">How long the build may take.</param>
+    /// <returns>The field, or <see langword="null"/> when the definition builds none or the build outlives
+    /// <paramref name="wait"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
+    public static WorldQueryField? Of(WorldDefinition definition, WaitDeadline wait) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+
+        var presentation = new WorldPresentationField();
+
+        presentation.Rebuild(definition: definition, faces: WorldPrototypeFacets.Derive(
+            definition: definition,
+            derivedFaceBase: WorldPlacementPolicy.DerivedFaceBase(definition: definition),
+            derivedFaceScreens: definition.DerivedFaceScreens,
+            seating: definition
+        ).Faces);
+        presentation.Adopt(wait: wait);
+
+        return presentation.Field;
+    }
+
     /// <summary>Gets whether a build is running or owed, so the published field may not yet be the one the latest
     /// request calls for.</summary>
     public bool Pending => ((m_build is not null) || m_owed);
@@ -108,7 +139,7 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
             return;
         }
 
-        fixedToo |= m_owedFixed || (m_field is null);
+        fixedToo |= (m_owedFixed || (m_field is null));
         m_owed = false;
         m_owedFixed = false;
         m_owedDefinition = null;
@@ -131,7 +162,6 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
             }
         }
 
-        var palettes = m_palettes;
         var respondingBuilder = m_respondingBuilder;
 
         // The build records what it reads of the document on its own thread, which the next delivery is judged by.
@@ -140,7 +170,6 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
             definition: definition,
             faces: faces,
             fixedPart: held,
-            palettes: palettes,
             respondingBuilder: respondingBuilder
         ), inputs: out var read) with { Document = definition, Faces = faces, Inputs = read, KeptFixed = (held is not null) });
         Adopt();
@@ -171,7 +200,7 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
         }
 
         Publish(field: built.Field);
-        m_inputs = ((built.KeptFixed && (m_document is not null)) ? (m_inputs | built.Inputs) : built.Inputs);
+        m_inputs = ((built.KeptFixed && (m_document is not null)) ? m_inputs | built.Inputs : built.Inputs);
         m_document = ((built.Field is null) ? null : built.Document);
         m_faces = built.Faces;
 
@@ -191,13 +220,11 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
     // Placement admission isolates unsupported props. A failure in the remaining combined scene still leaves no field; name
     // it so missing surface targets cannot be mistaken for a probe or rig problem.
     private void ReportUnavailable(Exception exception) => WorldClientDiagnostics.Report(channel: "world.presentation-field", text: $"{m_narrated}unavailable; camera clearance and surface effectors have no query field: {exception.Message.ReplaceLineEndings(replacementText: " ")}");
-
-    // The build's pool half: the fixed part, unless one is held (the definition's solid placements that do not respond and
-    // its screens, over whatever the caller emitted into the builder), then the responding part, each a program and its
-    // evaluator. The query reads no material, so the placements bake the document's own colors rather than a live state
-    // mirror's, which the frame thread moves. A refusal is returned for the adopting thread to report, with the placements
+    // The build's pool half: the fixed part, unless one is held (the definition's solid placements that do not respond, as
+    // their contact lowering, and its screens, over whatever the caller emitted into the builder), then the responding
+    // part, each a program and its evaluator. A refusal is returned for the adopting thread to report, with the placements
     // the field excluded.
-    private static Build BuildParts(SdfProgramBuilder? builder, SdfFieldEvaluator? fixedPart, WorldDefinition definition, IReadOnlyList<WorldScreen> faces, WorldStaticPalettes palettes, SdfProgramBuilder respondingBuilder) {
+    private static Build BuildParts(SdfProgramBuilder? builder, SdfFieldEvaluator? fixedPart, WorldDefinition definition, IReadOnlyList<WorldScreen> faces, SdfProgramBuilder respondingBuilder) {
         var excluded = new List<(WorldPlacement Placement, string Reason)>();
 
         try {
@@ -231,13 +258,7 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
             }
 
             if (fixedPart is null) {
-                WorldPlacementStamper.EmitStatic(
-                    builder: builder!,
-                    definition: definition,
-                    creations: definition.Creations,
-                    placements: fixedPlacements!,
-                    palettes: palettes
-                );
+                WorldPlacementStamper.EmitContact(builder: builder!, definition: definition, placements: fixedPlacements!);
                 // The faces the caller reconciled this delivery against, so the field's screen slabs are the ones its frame
                 // composes, less the glass of every door.
                 WorldStaticSceneEmit.Emit(
@@ -253,12 +274,12 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
 
             if (responding is { Count: > 0 }) {
                 respondingBuilder.Clear();
-                WorldPlacementStamper.EmitStatic(builder: respondingBuilder, definition: definition, creations: definition.Creations, placements: responding, palettes: palettes);
+                WorldPlacementStamper.EmitContact(builder: respondingBuilder, definition: definition, placements: responding);
                 respondingPart = WorldQueryField.PartOf(builder: respondingBuilder);
             }
 
             return new Build(Excluded: excluded, Field: new WorldQueryField(fixedPart: fixedPart, responding: respondingPart), Refusal: null);
-        } catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) {
+        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             // An instruction the contact evaluator does not interpret, or a placement bound to a live value its world has
             // not delivered.
             return new Build(Excluded: excluded, Field: null, Refusal: exception);
@@ -285,9 +306,10 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
 
         return ((glass is null) ? faces : [.. faces.Where(predicate: face => !glass.Contains(item: face.Index))]);
     }
+
     // A finished build: its field, or the refusal that left none, and the placements it excluded. A build that kept a held
     // fixed part read only the responding part's inputs, which join the fixed part's.
-    private readonly record struct Build(WorldQueryField? Field, Exception? Refusal,List<(WorldPlacement Placement, string Reason)> Excluded) {
+    private readonly record struct Build(WorldQueryField? Field, Exception? Refusal, List<(WorldPlacement Placement, string Reason)> Excluded) {
         public WorldDefinition? Document { get; init; }
         public IReadOnlyList<WorldScreen>? Faces { get; init; }
         public WorldDocumentInputs Inputs { get; init; }

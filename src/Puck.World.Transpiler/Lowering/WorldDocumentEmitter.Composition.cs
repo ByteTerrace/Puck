@@ -4,6 +4,7 @@ using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Lowering;
+using Puck.Transpiler.Units;
 
 namespace Puck.World.Transpiler.Lowering;
 
@@ -27,7 +28,7 @@ public static partial class WorldDocumentEmitter {
     // any source, so a world whose declaration only an expansion reaches, or whose name only an evaluation computes,
     // would be a document no reader could find.
     private static void DeclareWorld(WorldDeclarationNode declaration, DocumentScope scope) {
-        if (!scope.Annotations.TryGetValue(key: CompositionAnnotation, value: out var value) || (value is not Composition composition)) {
+        if (DocumentCatalog.OpaqueOrNull<Composition>(name: CompositionAnnotation, scope: scope) is not { } composition) {
             Refuse(message: DiagnosticText.Compose(fix: "Move the 'world' declaration to the top level of the composing source", problem: "A 'world' declaration is written inside a world module"), node: declaration, scope: scope);
             return;
         }
@@ -80,7 +81,7 @@ public static partial class WorldDocumentEmitter {
         composition.Worlds.Add(key: name, value: new PendingWorld(Declaration: declaration, Json: root, Map: map, Name: name, Scope: child));
     }
     private static void DeclareLink(WorldLinkNode declaration, DocumentScope scope) {
-        if (!scope.Annotations.TryGetValue(key: CompositionAnnotation, value: out var value) || (value is not Composition composition)) {
+        if (DocumentCatalog.OpaqueOrNull<Composition>(name: CompositionAnnotation, scope: scope) is not { } composition) {
             Refuse(message: DiagnosticText.Compose(fix: "Move the 'border' or 'door' to the top level of the composing source, beside the worlds it joins", problem: "A 'border' or 'door' is written away from the composition root"), node: declaration, scope: scope);
             return;
         }
@@ -96,9 +97,16 @@ public static partial class WorldDocumentEmitter {
                 Refuse(message: DiagnosticText.Compose(fix: "Write each option once, as 'name: value' or a block", problem: "A link's options repeat a name or are not properties"), node: property, scope: scope);
                 continue;
             }
-            var dimension = p.Name switch { "center" => "position", "width" or "height" or "hysteresis" => (p.Name + "Meters"), "pitch" or "yaw" => (p.Name + "Degrees"), _ => p.Name };
+            var unit = p.Name switch {
+                "center" or "width" or "height" or "hysteresis" => FieldUnit.Meters,
+                "pitch" or "yaw" => FieldUnit.DegreesAngle,
+                _ => FieldUnit.RefuseUnits,
+            };
 
-            options[p.Name] = DocumentLowering.LowerValue(p.Value, scope, dimension);
+            options[p.Name] = DocumentLowering.AtDestination(
+                destination: unit,
+                lower: () => DocumentLowering.LowerValue(expr: p.Value, fieldKey: p.Name, scope: scope)
+            );
         }
         scope.Budget.Spend(count: 1, span: declaration.Span);
         var origin = (scope.SourceMap?.CaptureOrigin(span: declaration.Span) ?? new SourceOrigin(declaration.Span, null, null));
@@ -163,20 +171,16 @@ public static partial class WorldDocumentEmitter {
                 EmitStateFamilies(root: world, scope: pending.Scope);
                 if (scope.SourceMap is { } sourceMap) { pending.Map.Restore(snapshot: sourceMap.Snapshot()); }
             }
-            WorldExpressionJson.Lower(node: world, diagnostics: scope.Diagnostics);
-            WorldChannelNodes.Lower(document: world, type: typeof(WorldDefinition));
         }
         WorldCompositionLinks.Apply(composition.Worlds.ToDictionary(static p => p.Key, static p => p.Value.Json, StringComparer.Ordinal), composition.Links, scope.Diagnostics,
             composition.Worlds.ToDictionary(static p => p.Key, static p => p.Value.Map, StringComparer.Ordinal), scope.Budget);
         var subjects = new List<TestWorldSubject>(capacity: composition.Worlds.Count);
 
         foreach (var pending in composition.Worlds.Values) {
-            var canonical = ((JsonObject)DocumentLowering.Canonicalize(node: pending.Json)!);
-
-            outputs.Add(item: new WorldOutput(pending.Name, canonical, pending.Map, LowerTests(document: canonical, scope: pending.Scope, stem: pending.Name), pending.Declaration.Entry));
+            outputs.Add(item: new WorldOutput(pending.Name, pending.Json, pending.Map, LowerTests(document: pending.Json, scope: pending.Scope, stem: pending.Name), pending.Declaration.Entry));
             subjects.Add(item: new TestWorldSubject(
                 Entry: pending.Declaration.Entry,
-                Json: canonical,
+                Json: pending.Json,
                 Name: pending.Name,
                 Scope: pending.Scope
             ));

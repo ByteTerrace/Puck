@@ -2,6 +2,7 @@ using System.Numerics;
 
 using Puck.Maths;
 using Puck.SignedDistance.Queries;
+using Puck.Text;
 using Xunit;
 
 namespace Puck.SignedDistance.Tests;
@@ -18,6 +19,38 @@ public sealed class SdfFieldRenderReadingLawTests {
     private const float Tolerance = 2e-3f;
 
     private static readonly Vector3 HalfExtents = new(x: 0.2f, y: 0.4f, z: 0.1f);
+
+    [Fact]
+    public void RenderPrimitivesCarryTheirLocalSlope() {
+        var pixels = new FontAtlasImageData(
+            rgbaPixels: [0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 255], height: 2, width: 2);
+        var atlas = new FontAtlas(FontAtlasKind.Mtsdf, "test://gradient", 32, 8, 2, 2, default, [], [], pixels);
+        var voxels = new SdfSampledField(2, 2, 2, [-0.5f, 0.5f, -0.5f, 0.5f, -0.5f, 0.5f, -0.5f, 0.5f]);
+
+        Check((b, m) => b.RegularPolygon(4, 1f, SdfLift.Extrude, 1f, m), new Vector3(.25f, .85f, 0f), Vector3.Normalize(new Vector3(1f, 1f, 0f)));
+        Check((b, m) => b.Star(5, 1f, 2.5f, SdfLift.Extrude, 1f, m), new Vector3(0f, 1.2f, 0f), Vector3.UnitY);
+        Check((b, m) => b.SampledValues(-Vector3.One, 1f, voxels, 0.5f, m), Vector3.Zero, Vector3.UnitX, project: program => {
+            var sealedSamples = program.Sampled[0];
+            _ = voxels.Publish([0.5f, -0.5f, 0.5f, -0.5f, 0.5f, -0.5f, 0.5f, -0.5f]);
+            return program.Project(rootMode: SdfFieldRootMode.IncludeDetail | SdfFieldRootMode.Unculled, sampled: new Dictionary<int, SdfSampledSnapshot> { [0] = sealedSamples });
+        });
+        Check((b, m) => b.Glyph(atlas, Vector2.Zero, Vector2.One, 1f, 1f, 1f, 1f, m), Vector3.Zero, -Vector3.UnitX, pixels);
+
+        static void Check(Func<SdfProgramBuilder, int, SdfProgramBuilder> emit, Vector3 point, Vector3 slope, FontAtlasImageData? glyphAtlas = null, Func<SdfProgram, SdfFieldProjection>? project = null) {
+            var builder = new SdfProgramBuilder();
+            var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+            var program = emit(builder.ResetPoint(), material).Build();
+            var field = ((project is not null)
+                ? new SdfFieldEvaluator(projection: project(arg: program), reading: SdfFieldReading.Render, glyphAtlas: glyphAtlas)
+                : new SdfFieldEvaluator(program: program, reading: SdfFieldReading.Render, glyphAtlas: glyphAtlas));
+            var query = FixedPosition.FromLocal(FixedVector3.FromVector3(point));
+
+            Assert.True(field.TryDistance(query, out var distance, out _));
+            Assert.True(field.TryDistanceBounds(query, query, out var bounds, out _) && bounds.Contains(distance));
+            Assert.True(field.TryGradient(query, out var gradient, FixedQ4816.FromDouble(0.004)));
+            Assert.InRange(Vector3.Distance(gradient.ToVector3(), slope), 0f, 0.02f);
+        }
+    }
 
     // The points the laws read the field at: a lattice through the warped box and the space about it.
     private static IEnumerable<Vector3> Points() {
@@ -140,27 +173,30 @@ public sealed class SdfFieldRenderReadingLawTests {
         Assert.All(collection: SdfFieldEvaluator.RenderWarpOps, action: static op => Assert.True(condition: (SdfFieldEvaluator.IsSupportedOp(op: op, reading: SdfFieldReading.Render) && !SdfFieldEvaluator.IsSupportedOp(op: op, reading: SdfFieldReading.Contact))));
     }
     [Fact]
-    public void AnExcerptAnswersAsTheInstructionsItHolds() {
+    public void AProjectionAnswersAsTheSubtreeAndBindingsItHolds() {
         var builder = new SdfProgramBuilder();
         var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
         var program = builder
-            .ResetPoint().Translate(offset: new Vector3(x: 1f, y: 0f, z: 0f)).Sphere(material: material, radius: 0.25f)
+            .ResetPoint().TransformDynamic(slot: 0).Sphere(material: material, radius: 0.25f)
             .ResetPoint().ConvexPolygon(cornerRadius: 0f, lift: SdfLift.Extrude, liftAmount: 0.1f, material: material, vertices: [new Vector2(x: -0.2f, y: -0.2f), new Vector2(x: 0f, y: 0.3f), new Vector2(x: 0.2f, y: -0.2f)])
             .Build();
         var polygon = Enumerable.Range(start: 0, count: program.Instructions.Count).Where(predicate: index => (program.Instructions[index].Op == SdfOp.ShapeBlend)).Last();
-        var excerpt = program.Excerpt(indices: [.. Enumerable.Range(start: 3, count: (program.Instructions.Count - 3))]);
-        var moved = program.Excerpt(indices: [0, 1, 2], rewrite: (_, instruction) => ((instruction.Op == SdfOp.Translate) ? [instruction with { Data0 = new Vector4(w: 0f, x: -1f, y: 0f, z: 0f) }] : [instruction]));
-        var whole = new SdfFieldEvaluator(program: program);
-        var alone = new SdfFieldEvaluator(program: excerpt);
-        var turned = new SdfFieldEvaluator(program: moved);
+        var projected = program.Project(indices: [.. Enumerable.Range(start: 3, count: (program.Instructions.Count - 3))], rootMode: SdfFieldRootMode.Unculled);
+        var moved = program.Project(
+            indices: [0, 1, 2],
+            poses: new Dictionary<int, DynamicTransform> { [0] = new(Orientation: Quaternion.Identity, Position: new Vector3(x: -1f, y: 0f, z: 0f)) },
+            rootMode: SdfFieldRootMode.Unculled
+        );
+        var alone = new SdfFieldEvaluator(projection: projected);
+        var turned = new SdfFieldEvaluator(projection: moved);
 
-        Assert.Equal(expected: program.Instructions[polygon] with { Data0 = default }, actual: excerpt.Instructions[^1] with { Data0 = default });
-        Assert.Equal(expected: Read(field: whole, point: new Vector3(x: 0f, y: 0f, z: 0.3f)), actual: Read(field: alone, point: new Vector3(x: 0f, y: 0f, z: 0.3f)));
+        Assert.Equal(expected: program.Instructions[polygon] with { Data0 = default }, actual: projected.Instructions[^1] with { Data0 = default });
+        Assert.Equal(expected: 0.2f, actual: Read(field: alone, point: new Vector3(x: 0f, y: 0f, z: 0.3f)), tolerance: 1e-4f);
         Assert.Equal(expected: -0.25f, actual: Read(field: turned, point: new Vector3(x: -1f, y: 0f, z: 0f)), tolerance: 1e-4f);
-        _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => program.Excerpt(indices: [program.Instructions.Count]));
+        _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => program.Project(indices: [program.Instructions.Count]));
     }
     [Fact]
-    public void AnExcerptCarriesThePathsAndSweepsOfTheShapesItKeeps() {
+    public void AProjectionCarriesThePathsAndSweepsOfTheShapesItKeeps() {
         var builder = new SdfProgramBuilder();
         var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
         var square = new SdfPathContour(new Vector2(x: -0.2f, y: -0.2f), [new(new Vector2(x: 0.2f, y: -0.2f)), new(new Vector2(x: 0.2f, y: 0.2f)), new(new Vector2(x: -0.2f, y: 0.2f))]);
@@ -170,13 +206,13 @@ public sealed class SdfFieldRenderReadingLawTests {
             .ResetPoint().Sweep(a: Vector3.Zero, b: new Vector3(x: 0.5f, y: 0.5f, z: 0f), bulge: 0f, c: Vector3.UnitY, material: material, radiusEnd: 0.05f, radiusStart: 0.05f, strandOffset: 0f, strands: 1, twist: 0f)
             .Build();
         var sweep = Enumerable.Range(start: 0, count: program.Instructions.Count).Last(predicate: index => (program.Instructions[index].Op == SdfOp.ShapeBlend));
-        var excerpt = program.Excerpt(indices: [.. Enumerable.Range(start: 2, count: (program.Instructions.Count - 2))]);
-        var swept = new SdfFieldEvaluator(program: program.Excerpt(indices: [.. Enumerable.Range(count: 2, start: (sweep - 1))]));
+        var projected = program.Project(indices: [.. Enumerable.Range(start: 2, count: (program.Instructions.Count - 2))], rootMode: SdfFieldRootMode.Unculled);
+        var swept = new SdfFieldEvaluator(projection: program.Project(indices: [.. Enumerable.Range(count: 2, start: (sweep - 1))], rootMode: SdfFieldRootMode.Unculled));
 
-        // The path and the sweep keep their tables, so each excerpt builds and reads its own: the sweep its curve, the
-        // path its edges (the square's half-depth is nearer the origin than its sides).
-        Assert.Equal(expected: 2, actual: excerpt.Instructions.Count(predicate: static instruction => (instruction.Op == SdfOp.ShapeBlend)));
+        // The path and the sweep keep their tables, so each projection builds and reads its own: the sweep its curve,
+        // the path its edges (the square's half-depth is nearer the origin than its sides).
+        Assert.Equal(expected: 2, actual: projected.Instructions.Count(predicate: static instruction => (instruction.Op == SdfOp.ShapeBlend)));
         Assert.Equal(expected: -0.05f, actual: Read(field: swept, point: Vector3.Zero), tolerance: 1e-3f);
-        Assert.Equal(expected: -0.05f, actual: Read(field: new SdfFieldEvaluator(program: excerpt, reading: SdfFieldReading.Render), point: Vector3.Zero), tolerance: 1e-3f);
+        Assert.Equal(expected: -0.05f, actual: Read(field: new SdfFieldEvaluator(projection: projected, reading: SdfFieldReading.Render), point: Vector3.Zero), tolerance: 1e-3f);
     }
 }

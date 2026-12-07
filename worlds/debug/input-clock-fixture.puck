@@ -1,5 +1,7 @@
 schema: "puck.world.definition.v1"
-basis: "stage"
+documentId: "input-clock"
+
+import "stage" defaults
 music [
   {
     name: "pulse"
@@ -18,56 +20,16 @@ inputHistory {
 }
 state {
   world {
-    row {
-      name: "insideError"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "outsideError"
-      kind: Fixed
-      value: "0"
-    }
-    row {
-      name: "hits"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "misses"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "insideBeat"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "insideBar"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "insideBeatInBar"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "liveBeat"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "liveBar"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "liveBeatInBar"
-      kind: Int
-      value: 0
-    }
+    slot insideError: Fixed = 0
+    slot outsideError: Fixed = 0
+    slot hits = 0
+    slot misses = 0
+    slot insideBeat = 0
+    slot insideBar = 0
+    slot insideBeatInBar = 0
+    slot liveBeat = 0
+    slot liveBar = 0
+    slot liveBeatInBar = 0
   }
 }
 bindingOverlays [{

@@ -42,6 +42,24 @@ public static class SyntaxScopes {
             }
         }
     }
+    private static void AddRuleLocals(List<SyntaxBinder> into, IReadOnlyList<StatementNode> statements) {
+        foreach (var statement in statements) {
+            switch (statement) {
+                case LocalStatementNode local:
+                    into.Add(item: new SyntaxBinder(Declaration: local, Kind: SyntaxBinderKind.RuleLocal, Name: local.Name));
+                    break;
+                case ForStatementNode loop:
+                    AddRuleLocals(into: into, statements: loop.Body);
+                    break;
+                case IfStatementNode branch:
+                    AddRuleLocals(into: into, statements: branch.Then);
+                    if (branch.Else is { } otherwise) {
+                        AddRuleLocals(into: into, statements: otherwise);
+                    }
+                    break;
+            }
+        }
+    }
     private static void AddLoop(List<SyntaxBinder> into, SyntaxNode loop, string? item, string? index) {
         if (item is not null) { into.Add(item: new SyntaxBinder(Declaration: loop, Kind: SyntaxBinderKind.LoopItem, Name: item)); }
         if (index is not null) { into.Add(item: new SyntaxBinder(Declaration: loop, Kind: SyntaxBinderKind.LoopIndex, Name: index)); }
@@ -123,7 +141,7 @@ public static class SyntaxScopes {
                 if (rule.PoolBinding is { } binding) {
                     bound.Add(item: new SyntaxBinder(Declaration: rule, Kind: SyntaxBinderKind.PoolBinding, Name: binding));
                 }
-                bound.AddRange(collection: rule.Statements.OfType<LocalStatementNode>().Select(selector: static local => new SyntaxBinder(Declaration: local, Kind: SyntaxBinderKind.RuleLocal, Name: local.Name)));
+                AddRuleLocals(into: bound, statements: rule.Statements);
                 break;
             default:
                 return [];

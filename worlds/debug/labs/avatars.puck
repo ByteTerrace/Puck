@@ -16,15 +16,16 @@
 // `--world worlds/debug/labs/avatars.puck`. The lab links to the visit alone, which links back here.
 
 schema: "puck.world.definition.v1"
-basis: "../../gallery/set"
 documentId: "lab-avatars"
 
+import "../../gallery/set" defaults
 import "../still-noon"
 import "lab-standard"
 import "../../standard/walker"
 import "../../standard/portal"
 import "lab-kit"
 import "../../standard/inter"
+import "../../standard/visitors"
 
 metadata {
   title: "Avatar lab"
@@ -56,6 +57,9 @@ let avatarDoors = [
 ]
 
 portalsPlaced(portals: avatarDoors)
+
+// The other world's door glass is a window: a session observing this world, which the standard's session row admits.
+admission [sessionAdmissionRow(domain: "*")]
 
 // The seats boot on the floor facing the door to the visit (yaw 0 faces -Z).
 spawnPoints: concat([{ id: "hero", position [0, 0, 4], yawDegrees: 0 }], portalSpawns(avatarDoors))

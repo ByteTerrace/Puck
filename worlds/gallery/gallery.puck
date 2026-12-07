@@ -10,9 +10,9 @@
 // `--world worlds/gallery`.
 
 schema: "puck.world.definition.v1"
-basis: "set"
 documentId: "gallery"
 
+import "set" defaults
 import "defaults"
 import "../standard/benchmark"
 import "../standard/fir-fiber"
@@ -21,6 +21,7 @@ import "building/layout"
 import "building/root"
 import "../games/chess-types"
 import "gallery-world"
+import "introduction"
 import "painting-room"
 import "route"
 
@@ -37,3 +38,10 @@ galleryStand(
   home: "building/"
 )
 galleryWorldChoices(frame: galleryFrame, floors: galleryFloorsAll)
+galleryIntroduction(
+  owner: 0,
+  slot: galleryCompanionSlot,
+  population: galleryWorldCapacity(galleryFloorsAll),
+  keys: galleryIntroKeys,
+  start: galleryIntroStart
+)

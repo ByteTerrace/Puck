@@ -122,14 +122,22 @@ public static partial class RuleCompiler {
     private static bool TrySlotMember(string name, StateChannelRef? cell, string ruleName, string where, RuleCompileContext context, out LiveRow? live, bool whole = false) {
         live = null;
 
-        return ((cell is not null) &&
+        if (!((cell is not null) &&
             (context.FindRow(name: name) is null) &&
             CellName.TryParse(candidate: name, name: out var familyName, reason: out _) &&
             context.Catalog.TryGetFamily(family: out var family, name: familyName) &&
             family.TryFirstOrdinal(ordinal: out var first) &&
             (context.FindRowAt(rowOrdinal: first) is { } member) &&
-            (member.IsSlot || (whole && (member.EffectiveDomain is StateDomain.Tally or StateDomain.Window))) &&
-            TryResolveLiveRow(context: context, name: $"{name}[{cell.Spelling}]", row: out live, ruleName: ruleName, where: where));
+            (member.IsSlot || (whole && (member.EffectiveDomain is StateDomain.Tally or StateDomain.Window))))) {
+            return false;
+        }
+        var spelling = $"{name}[{cell.Spelling}]";
+        if (cell.Call is { Channel: "expr", Arguments: [ChannelArgument.Expression expression] }) {
+            live = LiveRow.OverFamily(family, CompileKeyExpression(expression.Program, ruleName, context, where),
+                spelling, sweepsFamily: context.ForEachFamily is not null);
+            return true;
+        }
+        return TryResolveLiveRow(context: context, name: spelling, row: out live, ruleName: ruleName, where: where);
     }
     /// <summary>Returns whether a name argument spells the binding's own member of a declared row family,
     /// <c>&lt;family&gt;[$member]</c>, inside a rule that sweeps a row family, so a channel or effect naming it is compiled
@@ -302,7 +310,7 @@ public static partial class RuleCompiler {
         }
         if (operand.PoolField is { Pool: { } poolName, Slot: { } slot } poolField) {
             if (!context.Catalog.TryGetPool(name: CellName.Parse(candidate: poolName), pool: out var declaredPool) || (declaredPool is null)) {
-                throw new RuleException(detail: $"'{poolName}' names no declared pool", refusal: RuleRefusal.StateRowUnknown, ruleName: site.RuleName);
+                throw new RuleException(detail: $"'{poolName}' names no declared pool{PoolSuggestion(context: context, name: poolName)}", refusal: RuleRefusal.StateRowUnknown, ruleName: site.RuleName);
             }
             throw new RuleException(
                 detail: ((((uint)slot) >= ((uint)declaredPool.Capacity))
@@ -444,6 +452,13 @@ public static partial class RuleCompiler {
                 site: in site
             );
         }
+        if (call is { Channel: "family", Arguments: [ChannelArgument.Word familyName, ChannelArgument.Expression selector] } &&
+            CellName.TryParse(familyName.Text, out var familyCellName, out _) &&
+            context.Catalog.TryGetFamily(familyCellName, out var selectedFamily)) {
+            var index = CompileKeyExpression(selector.Program, ruleName, context, $"'{site.Verb}' {site.FieldLabel}");
+            return ResolveLiveRowCell(LiveRow.OverFamily(selectedFamily, index, name, context.ForEachFamily is not null),
+                cell, in site, context, describe);
+        }
         if (TryResolveLiveRow(
             context: context,
             name: name,
@@ -464,7 +479,7 @@ public static partial class RuleCompiler {
             value: StateRow.ReservedNamePrefix
         )) {
             throw new RuleException(
-                detail: $"'{name}' carries the reserved '{StateRow.ReservedNamePrefix}' prefix but names none of the reserved channels ({ReservedChannels(context: context)})",
+                detail: $"'{name}' carries the reserved '{StateRow.ReservedNamePrefix}' prefix but names no known reserved channel",
                 refusal: RuleRefusal.StateRowUnknown,
                 ruleName: ruleName
             );
@@ -495,7 +510,7 @@ public static partial class RuleCompiler {
 
         var row = (context.FindRow(name: name)
             ?? throw new RuleException(
-            detail: $"'{name}' names no state row, and is not a reserved channel ({ReservedChannels(context: context)})",
+            detail: $"'{name}' names no declared state row{RowSuggestion(context: context, name: name)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
@@ -562,14 +577,16 @@ public static partial class RuleCompiler {
             verb: site.Verb
         );
 
-        // A read operand must address a cell the row declares today: an undeclared cell reads 0 forever with no
-        // refusal anywhere, so it refuses at compile instead. A draw site's slot cell is declared by its facet.
+        // A read operand must address a cell the row declares today: an undeclared cell reads 0 until a write mints it,
+        // and 0 forever under a misspelled key, so it refuses at compile instead, unless the read states what an unheld
+        // cell means (`??`, `isAbsent`). A draw site's slot cell is declared by its facet.
         if (
+            !site.AbsenceAnswered &&
             !DeclaresCell(context: context, key: resolvedKey, row: row) &&
             !(row.IsDraw && (resolvedKey == StateRow.SlotKey.Value))
         ) {
             throw new RuleException(
-                detail: $"'{site.Verb}' {site.FieldLabel} '{name}' reads cell '{resolvedKey}', which the row does not declare — an undeclared cell reads 0 forever; declare the cell first (an authored 0 is fine)",
+                detail: $"'{site.Verb}' {site.FieldLabel} '{name}' reads cell '{resolvedKey}', which the row does not declare — an undeclared cell reads 0 until a write mints it; declare the cell (an authored 0 is fine), or read it with `?? <resting value>`",
                 refusal: RuleRefusal.StateCellUndeclared,
                 ruleName: ruleName
             );
@@ -601,7 +618,10 @@ public static partial class RuleCompiler {
     private static string Describe(string name, string? key) => $"{name}{((key is { } spelled)
         ? $".{spelled}"
         : string.Empty)}";
-    private static ResolvedOperand ResolveLocalOperand(string name, StateChannelRef? key, string ruleName, string keyFieldLabel, RuleCompileContext context) {
+    // The one door every `$local:` spelling resolves through. A value read of a local the compile writes in place is
+    // that local's own compiled read, or the slot it shares (RuleCompiler.Placement.cs); a read through the slot (a key
+    // binding, throughSlot) marks the local as one that keeps it.
+    private static ResolvedOperand ResolveLocalOperand(string name, StateChannelRef? key, string ruleName, string keyFieldLabel, RuleCompileContext context, bool throughSlot = false) {
         RefuseKeyOnReservedChannel(
             key: key,
             keyFieldLabel: keyFieldLabel,
@@ -620,6 +640,9 @@ public static partial class RuleCompiler {
         var bound = name[RuleFacts.LocalPrefix.Length..];
         if (context.LocalOrdinals.TryGetValue(bound, out var ordinal)) {
             _ = context.LocalReads?.Add(item: ordinal);
+            if (throughSlot) {
+                _ = context.SlotReads.Add(item: ordinal);
+            }
             var local = context.RuleLocals![ordinal];
 
             return new ResolvedOperand(
@@ -627,9 +650,30 @@ public static partial class RuleCompiler {
                 operand: new LocalOperand(name: bound, ordinal: ordinal, source: local, valueKind: local.Kind)
             );
         }
+        if (context.Substituted.TryGetValue(bound, out var substituted)) {
+            if (throughSlot) {
+                throw new InvalidOperationException(message: $"Local '{bound}' is written in place, but a reference reads it through its slot.");
+            }
+            if (context.Extending) {
+                throw new InvalidOperationException(message: $"Rule '{ruleName}': its extension reads local '{bound}', which its declaration (RuleExtension.Declare) did not read, so the local is written in place.");
+            }
+
+            var operand = substituted.Expression.Tokens[0].Operand!;
+
+            // A local written in place over another local, or over a read that shares a slot, reads that slot.
+            if (operand is LocalOperand slot) {
+                _ = context.LocalReads?.Add(item: slot.Ordinal);
+            }
+
+            return new ResolvedOperand(
+                Describe: name,
+                Operand: operand,
+                ValueKind: substituted.Kind
+            );
+        }
 
         throw new RuleException(
-            detail: $"'{name}' names no binding declared before it — a rule's 'bindings' list is read in declared order by later bindings, the gate, and the effects",
+            detail: $"local '{bound}' is read before it is declared: a rule's locals are evaluated in declared order, and each is read by the locals after it, the gate and the effects; declare '{bound}' before the first local that reads it",
             refusal: RuleRefusal.StateCellUnaddressable,
             ruleName: ruleName
         );
@@ -673,7 +717,7 @@ public static partial class RuleCompiler {
             throw Invalid(detail: $"age must be 0..{(history.Capacity - 1)} on '{tokens[1]}'");
         }
 
-        CompiledExpressionToken[]? ageProgram = null;
+        CompiledProgram? ageProgram = null;
 
         if (!literal) {
             if (!ExpressionSpelling.TryParse(
@@ -701,7 +745,7 @@ public static partial class RuleCompiler {
             describe: name,
             operand: new HistoryOperand(
                 age: age,
-                ageProgram: (CompiledProgram?)ageProgram,
+                ageProgram: ageProgram,
                 ring: history,
                 rowOrdinal: ResolveRowOrdinal(
                     context: context,
@@ -764,7 +808,7 @@ public static partial class RuleCompiler {
             into: context.Needs,
             tokens: compiled
         );
-        targetProgram = ((CompiledProgram)compiled);
+        targetProgram = compiled;
     }
     private static ResolvedOperand ResolveOddsOperand(ChannelCall call, string name, StateChannelRef? key, string ruleName, string keyFieldLabel, RuleCompileContext context) {
         RefuseKeyOnReservedChannel(
@@ -1526,7 +1570,7 @@ public static partial class RuleCompiler {
         )) {
             throw new RuleException(
                 detail: ((ordinal < 0)
-                ? $"'{name}' names table '{tokens[0]}', which the document's tables do not declare"
+                ? $"'{name}' names table '{tokens[0]}', which the document's tables do not declare{TableSuggestion(context: context, name: tokens[0])}"
                 : $"'{name}': table '{tokens[0]}' cannot load — {error}"),
                 refusal: RuleRefusal.StateRowUnknown,
                 ruleName: ruleName

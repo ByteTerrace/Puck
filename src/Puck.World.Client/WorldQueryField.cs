@@ -24,7 +24,9 @@ public sealed class WorldQueryField {
         var program = builder.Build(storage: Puck.SdfVm.SdfCompositionFrameSource.ProcessStorage);
 
         try {
-            return new SdfFieldEvaluator(program: program, reading: SdfFieldReading.Contact, regional: true);
+            // It keeps its parts, so a reader of the world from above derives each place from the part of the field that
+            // reaches it (WorldGroundHeights).
+            return new SdfFieldEvaluator(keepsParts: true, program: program, reading: SdfFieldReading.Contact, regional: true);
         } finally {
             program.Release();
         }
@@ -46,6 +48,7 @@ public sealed class WorldQueryField {
     /// <returns>The field, or <see langword="null"/> for no evaluator.</returns>
     [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(parameterName: nameof(field))]
     public static implicit operator WorldQueryField?(SdfFieldEvaluator? field) => ((field is null) ? null : new(fixedPart: field));
+
     /// <summary>Gets the part that changes only with a definition delivery.</summary>
     public SdfFieldEvaluator Fixed { get; }
     /// <summary>Gets the part a response sweep moves, or <see langword="null"/>.</summary>
@@ -66,6 +69,7 @@ public sealed class WorldQueryField {
     /// <param name="hit">The nearer hit, or default.</param>
     /// <returns>Whether any part was hit.</returns>
     public bool SphereCast(FixedPosition origin, FixedVector3 dir, FixedQ4816 radius, FixedQ4816 maxDist, out RayHit hit) => Cast(dir: dir, hit: out hit, maxDist: maxDist, origin: origin, radius: radius);
+
     // The nearer of the parts' hits, each part cast with its own march out to the nearest hit so far: a ray when no radius
     // is given, else a sphere sweep.
     private bool Cast(FixedPosition origin, FixedVector3 dir, FixedQ4816? radius, FixedQ4816 maxDist, out RayHit hit) {
@@ -80,6 +84,7 @@ public sealed class WorldQueryField {
     private static bool CastPart(SdfFieldEvaluator part, FixedPosition origin, FixedVector3 dir, FixedQ4816? radius, FixedQ4816 maxDist, out RayHit hit) => ((radius is { } sphere)
         ? part.SphereCast(dir: dir, hit: out hit, maxDist: maxDist, origin: origin, radius: sphere)
         : part.Raycast(dir: dir, hit: out hit, maxDist: maxDist, origin: origin));
+
     /// <summary>Walks a point ray through the union and records each solid stretch it passes through, nearest first
     /// (<see cref="SdfFieldEvaluator.Crossings"/>): the far side of the <c>k</c>-th is the <c>k</c>-th surface the ray
     /// sees through.</summary>

@@ -588,7 +588,51 @@ public sealed class SdfMeshStore {
     }
     private static bool IsMeshEntry(string name) => name.EndsWith(value: Extension, comparisonType: StringComparison.Ordinal);
     private static bool IsIntermediateEntry(string name) =>
-        name.EndsWith(value: CheckpointExtension, comparisonType: StringComparison.Ordinal) || name.EndsWith(value: SampleExtension, comparisonType: StringComparison.Ordinal);
+        name.EndsWith(value: CheckpointExtension, comparisonType: StringComparison.Ordinal) || name.EndsWith(value: SampleExtension, comparisonType: StringComparison.Ordinal) ||
+        name.EndsWith(value: ModelExtension, comparisonType: StringComparison.Ordinal);
+
+    // A learned model's extension (ReadModel, KeepModel).
+    private const string ModelExtension = ".model";
+    /// <summary>Reads a learned model the store keeps (<see cref="KeepModel"/>): what a cost estimate learned on an
+    /// earlier run, kept among the intermediates, so a later run starts from it as a warm prior. A miss, or an entry that
+    /// is damaged or another key's (which is deleted), reads <see langword="null"/>, and the caller starts from its own
+    /// prior.</summary>
+    /// <param name="identity">The set the model lives in: what the model is a function of (the bake kernel's bytecode for
+    /// its GPU cost).</param>
+    /// <param name="key">The model's name within the set.</param>
+    /// <returns>The model's bytes, or <see langword="null"/>.</returns>
+    internal byte[]? ReadModel(UInt128 identity, UInt128 key) {
+        var path = PathOf(identity, key, ModelExtension);
+
+        try {
+            if (!File.Exists(path: path)) { return null; }
+
+            var entry = File.ReadAllBytes(path: path);
+
+            if (!SdfMeshStoreDecoder.TryPayload(bytes: entry, compressed: out var compressed, key: key, length: out var length, refusal: out _)) {
+                Delete(path);
+                return null;
+            }
+
+            var model = new byte[length];
+
+            if (!SdfMeshStoreDecoder.TryInflate(compressed: compressed, destination: model)) {
+                Delete(path);
+                return null;
+            }
+            Puck.Abstractions.CacheRetention.Stamp(path);
+            return model;
+        } catch (Exception exception) when (Refused(exception: exception)) {
+            return null;
+        }
+    }
+    /// <summary>Keeps a learned model (<see cref="ReadModel"/>) on the store's writer, replacing the one under its key
+    /// atomically; a writer already holding its most pending bytes keeps nothing.</summary>
+    /// <param name="identity">The set the model lives in.</param>
+    /// <param name="key">The model's name within the set.</param>
+    /// <param name="model">The model's bytes, which the store holds until written.</param>
+    internal void KeepModel(UInt128 identity, UInt128 key, byte[] model) =>
+        _ = WriteLater(behind: Behind.Drop, bytes: model.Length, write: () => _ = WriteEntry(PathOf(identity, key, ModelExtension), new SamplePayload(key, model), static (output, entry) => SdfMeshStoreCodec.EncodePayload(output, entry.Key, entry.Samples), queued: true));
     // Whether an entry kind lives in its bake identity's set of finished meshes, rather than among the intermediates.
     private static bool IsFinishedKind(string extension) =>
         (string.Equals(a: extension, b: Extension, comparisonType: StringComparison.Ordinal) || string.Equals(a: extension, b: AdmittedExtension, comparisonType: StringComparison.Ordinal) ||
@@ -1072,8 +1116,9 @@ internal readonly record struct SdfMeshStoreWorkspace(MemoryAccount Account, Tim
     /// only a bake makes.</param>
     /// <returns>The owner.</returns>
     public MemoryAccount.Owner CreateOwner(string name, MemoryAllowance allowance = MemoryAllowance.Play) => Account.CreateOwner(allowance: allowance, memoryClass: MemoryClass.Workspace, name: name);
-    /// <summary>Reserves a read's scratch before it is allocated: admitted when the host pool has room or as the
-    /// process's one forced job, and otherwise after a wait for room no longer than the patience.</summary>
+    /// <summary>Reserves a read's scratch before it is allocated (<see cref="MemoryAccount.Owner.TryReserveWithin"/>):
+    /// a play read is admitted when the host pool has room, or alone while no other owner holds a promise; a bake's read
+    /// takes a slot of the authoring pool; and otherwise either waits for room no longer than the patience.</summary>
     /// <param name="owner">The read's owner.</param>
     /// <param name="bytes">The scratch's bytes.</param>
     /// <returns><see langword="false"/> when the read does without.</returns>

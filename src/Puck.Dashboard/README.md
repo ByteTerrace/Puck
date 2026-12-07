@@ -542,7 +542,7 @@ reports its error without crashing the editor or overwriting stored data.
   than something that runs on every keystroke.
 - A composed-world finding caused by an imported file names the root at line
   0, not the file or line that caused it. The language server likewise
-  publishes a module's or basis's diagnostic under the root's URI with the
+  publishes an imported document's diagnostic under the root's URI with the
   other file's line numbers, so such a finding can sit at an unrelated line of
   the root.
 - A source that declares several worlds is opened as one file; the studio

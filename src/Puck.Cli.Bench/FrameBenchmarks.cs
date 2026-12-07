@@ -18,6 +18,8 @@ public static partial class FrameBenchmarks {
         public readonly Option<string?> Plan = new("--plan") { Description = "Sweep plan whose tour to measure; omitted measures boot, retaining its initial frame history." };
         public readonly Option<string[]> Stops = new("--stop") { AllowMultipleArgumentsPerToken = true, Description = "Tour stop names; omitted selects every stop. Requires --plan." };
         public readonly Option<string[]> Passes = new("--gpu-pass") { AllowMultipleArgumentsPerToken = true, Description = "Exact node/pass names from world.gpu-timing to require and report, e.g. world/sdf.world$glass-shade." };
+        public readonly Option<bool> AllPasses = new("--all-gpu-passes") { Description = "Require a complete timestamp window for and report every GPU pass printed by world.gpu-timing all." };
+        public readonly Option<string[]> Settings = new("--setting") { Description = "Console line applied after boot readiness and prelude before measuring stops (repeatable), e.g. 'world.shadows low'." };
         public readonly Option<int> Ticks = CliOptions.Count("--ticks", "Simulation ticks in each measured frame window (1..600, default 120).", 1, 120, 600);
         public readonly Option<int> Samples = CliOptions.Count("--samples", "Fresh windowed processes (1..100, default 1).", 1, 1, 100);
         public readonly Option<int> Timeout = CliOptions.Count("--timeout-seconds", "Bound for each process, excluding lease admission (default 600).", 1, 600, 7200);
@@ -31,27 +33,30 @@ public static partial class FrameBenchmarks {
         public Command Command { get; }
 
         public Options() => Command = new Command("frames", "Measure windowed boot or sweep-tour frames and named GPU passes.") {
-            World, Artifact, Output, Plan, Stops, Passes, Ticks, Samples, Timeout, Width, Height, Cache, Backend, Window, Headless, Json,
+            World, Artifact, Output, Plan, Stops, Passes, AllPasses, Settings, Ticks, Samples, Timeout, Width, Height, Cache, Backend, Window, Headless, Json,
         };
 
-        public (SweepTour Tour, SweepStop[] Stops, string[] Passes) Selection(ParseResult parse) {
+        public (SweepTour Tour, SweepStop[] Stops, string[] Passes, bool AllPasses, string[] ConsoleSettings) Selection(ParseResult parse) {
             var plan = parse.GetValue(Plan);
             var stops = parse.GetValue(Stops) ?? [];
             var passes = parse.GetValue(Passes) ?? [];
+            var allPasses = parse.GetValue(AllPasses);
+            var consoleSettings = BenchmarkCommand.ValidateConsoleSettings(parse.GetValue(Settings));
             if (passes.Any(string.IsNullOrWhiteSpace) || passes.Distinct(StringComparer.Ordinal).Count() != passes.Length) {
                 throw new ArgumentException("--gpu-pass names must be nonempty and distinct.");
             }
             if (parse.GetValue(Headless) && !parse.GetValue(Window)) { throw new ArgumentException("--headless requires --window."); }
+            if (parse.GetValue(Headless) && (allPasses || (passes.Length > 0))) { throw new ArgumentException("GPU pass timing requires a windowed run; omit --headless."); }
             if (parse.GetValue(Window) && (plan is null)) { throw new ArgumentException("--window requires --plan."); }
             if (plan is null) {
                 if (stops.Length > 0) { throw new ArgumentException("--stop requires --plan."); }
-                return (SweepTour.Empty, [new SweepStop("boot", null, null, [])], passes);
+                return (SweepTour.Empty, [new SweepStop("boot", null, null, [])], passes, allPasses, consoleSettings);
             }
             if (!SweepPlan.TryParse(File.ReadAllText(plan), out var parsed, out var error)) { throw new ArgumentException(error); }
             if (stops.Any(name => !parsed.Tour.Stops.Any(stop => stop.Name == name))) { throw new ArgumentException("--stop names a stop absent from the sweep plan."); }
             var selected = parsed.Tour.Stops.Where(stop => stops.Length == 0 || stops.Contains(stop.Name, StringComparer.Ordinal)).ToArray();
             if (selected.Length == 0) { throw new ArgumentException("The plan has no selected tour stops."); }
-            return (parsed.Tour, selected, passes);
+            return (parsed.Tour, selected, passes, allPasses, consoleSettings);
         }
     }
 
@@ -61,19 +66,24 @@ public static partial class FrameBenchmarks {
         return options.Command;
     }
 
-    public static IReadOnlyDictionary<string, BenchMetric> MetricSchema(string[] arguments) {
+    public static IReadOnlyDictionary<string, BenchMetric> MetricSchema(string[] arguments) =>
+        MetricSchema(arguments: arguments, selectedStops: out _, allGpuPasses: out _);
+
+    public static IReadOnlyDictionary<string, BenchMetric> MetricSchema(string[] arguments, out string[] selectedStops, out bool allGpuPasses) {
         var options = new Options();
         var parse = options.Command.Parse(arguments);
         if (parse.Errors.Count > 0) { throw new ArgumentException(string.Join("; ", parse.Errors.Select(error => error.Message))); }
-        var (_, stops, passes) = options.Selection(parse);
+        var (_, stops, passes, all, _) = options.Selection(parse);
         var window = parse.GetValue(options.Window);
+        selectedStops = stops.Select(stop => stop.Name).ToArray();
+        allGpuPasses = all;
         return stops.SelectMany(stop => (window ? WindowMetricNames(stop.Name) : FrameFields.Select(field => $"{stop.Name}.frames.{field}"))
             .Concat(passes.Select(pass => $"{stop.Name}.gpu.{pass}")))
             .ToDictionary(name => name, name => BenchMetric.Of(WindowUnit(name), new double[parse.GetValue(options.Samples)]), StringComparer.Ordinal);
     }
 
     private static int Run(Options options, ParseResult parse, BenchHostSample? sampleHost, CancellationToken token) {
-        var (tour, stops, passes) = options.Selection(parse);
+        var (tour, stops, passes, allPasses, consoleSettings) = options.Selection(parse);
         var root = RepositoryPaths.RequireRoot();
         var directory = Path.GetFullPath(Path.Combine(parse.GetValue(options.Output) ?? RepositoryPaths.Artifact("frames"), Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(directory);
@@ -90,13 +100,15 @@ public static partial class FrameBenchmarks {
         var boot = parse.GetValue(options.Plan) is null;
         var readings = new Dictionary<string, List<double>>(StringComparer.Ordinal);
         var rows = new List<KeyValuePair<string, string>>();
-        var report = BenchReport.Start("bench frames", BenchBuild.Of(build.Path), samples, new Dictionary<string, string> {
+        var reportSettings = new Dictionary<string, string> {
             ["world"] = PuckPaths.Normalize(Path.GetFullPath(parse.GetValue(options.World)!)),
             ["plan"] = parse.GetValue(options.Plan) ?? "(boot)", ["stops"] = string.Join(",", stops.Select(stop => stop.Name)),
-            ["ticks"] = ticks.ToString(CultureInfo.InvariantCulture), ["gpuPasses"] = string.Join(",", passes),
+            ["ticks"] = ticks.ToString(CultureInfo.InvariantCulture), ["gpuPasses"] = (allPasses ? "(all)" : string.Join(",", passes)),
             ["size"] = $"{parse.GetValue(options.Width)}x{parse.GetValue(options.Height)}", ["backend"] = backend?.ToString() ?? "document",
             ["window"] = (window ? (shape == WorldShape.Headless ? "headless" : "windowed") : "off"),
-        });
+        };
+        if (consoleSettings.Length > 0) { reportSettings["settings"] = string.Join("; ", consoleSettings); }
+        var report = BenchReport.Start("bench frames", BenchBuild.Of(build.Path), samples, reportSettings);
         var complete = false;
         try {
             SweepWorld BootWorld(string log, SuiteBudget budget) {
@@ -123,7 +135,7 @@ public static partial class FrameBenchmarks {
                     var log = Path.Combine(directory, $"sample-{sample:D3}-{stop.Name}");
                     using var world = BootWorld(log, budget);
                     var print = (parse.GetValue(options.Json) ? Console.Error : Console.Out);
-                    var run = new WindowRun(world, tour, root, log, parse.GetValue(options.Headless), passes, (line, authored) => AskOf(world, $"{sample}: {stop.Name}", line, authored), Add, rows, print.Write);
+                    var run = new WindowRun(world, tour, root, log, parse.GetValue(options.Headless), passes, allPasses, consoleSettings, (line, authored) => AskOf(world, $"{sample}: {stop.Name}", line, authored), Add, rows, print.Write);
                     BeginWindow(run);
                     RunWindowStop(run, stop);
                 }
@@ -142,6 +154,10 @@ public static partial class FrameBenchmarks {
                         if (!line.TrimStart().StartsWith("world.lockstep ", StringComparison.Ordinal)) { Ask(line, true); }
                     }
                 } else {
+                    Ask("world.wait ready 60");
+                }
+                if (consoleSettings.Length > 0) {
+                    foreach (var line in consoleSettings) { Ask(line); }
                     Ask("world.wait ready 60");
                 }
                 foreach (var stop in stops) {
@@ -164,18 +180,19 @@ public static partial class FrameBenchmarks {
                         Ask("world.wait bakes 60\nworld.wait ready 60\nworld.wait residency 20");
                         Ask("world.rate resume");
                     }
-                    if (passes.Length > 0) { Ask("world.gpu-timing off\nworld.gpu-timing on"); }
+                    if (allPasses || (passes.Length > 0)) { Ask("world.gpu-timing off\nworld.gpu-timing on"); }
                     if (!boot) { Ask("host.frames reset"); }
                     Ask($"world.wait {ticks}");
-                    if (passes.Length > 0) {
+                    if (allPasses || (passes.Length > 0)) {
                         // A pass mean must contain a full window from this stop, never timestamps from the previous view.
                         Dictionary<string, double>? gpu = null;
                         for (var attempt = 0; attempt < 64; attempt++) {
-                            gpu = ReadGpu(Ask("world.gpu-timing all"), passes);
+                            var timing = Ask("world.gpu-timing all");
+                            gpu = (allPasses ? ReadAllGpu(timing, passes) : ReadGpu(timing, passes));
                             if (gpu is not null) { break; }
                             Ask("world.wait 8");
                         }
-                        if (gpu is null) { throw new InvalidDataException($"{stop.Name}: GPU passes {string.Join(", ", passes)} never completed their timestamp window."); }
+                        if (gpu is null) { throw new InvalidDataException($"{stop.Name}: GPU passes {(allPasses ? "(all)" : string.Join(", ", passes))} never completed their timestamp window."); }
                         foreach (var (pass, value) in gpu) { Add($"{stop.Name}.gpu.{pass}", value); }
                     }
                     var frames = SweepSignals.Read("frames", Ask("host.frames 4096 16.7 0"), null);
@@ -207,12 +224,30 @@ public static partial class FrameBenchmarks {
     }
 
     public static Dictionary<string, double>? ReadGpu(string output, IReadOnlyList<string> passes) {
-        var header = GpuWindowPattern().Match(output);
-        if (!header.Success || !int.TryParse(header.Groups["window"].Value, CultureInfo.InvariantCulture, out var window) || window < 1) { return null; }
-        var rows = GpuPattern().Matches(output).ToDictionary(match => match.Groups["name"].Value,
-            match => (Value: double.Parse(match.Groups["ms"].Value, CultureInfo.InvariantCulture), Frames: int.Parse(match.Groups["frames"].Value, CultureInfo.InvariantCulture)), StringComparer.Ordinal);
+        if (!TryParseGpuRows(output, out var window, out var rows)) { return null; }
         if (passes.Any(pass => !rows.TryGetValue(pass, out var row) || row.Frames < window || !double.IsFinite(row.Value))) { return null; }
         return passes.ToDictionary(pass => pass, pass => rows[pass].Value, StringComparer.Ordinal);
+    }
+
+    public static Dictionary<string, double>? ReadAllGpu(string output, IReadOnlyList<string>? requiredPasses = null) {
+        if (!TryParseGpuRows(output, out var window, out var rows) || (rows.Count == 0)) { return null; }
+        if (rows.Values.Any(row => (row.Frames < window) || !double.IsFinite(row.Value))) { return null; }
+        if ((requiredPasses is not null) && requiredPasses.Any(pass => !rows.ContainsKey(pass))) { return null; }
+        return rows.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary(pair => pair.Key, pair => pair.Value.Value, StringComparer.Ordinal);
+    }
+
+    private static bool TryParseGpuRows(string output, out int window, out Dictionary<string, (double Value, int Frames)> rows) {
+        window = 0;
+        rows = new Dictionary<string, (double Value, int Frames)>(StringComparer.Ordinal);
+        var header = GpuWindowPattern().Match(output);
+        if (!header.Success || !int.TryParse(header.Groups["window"].Value, CultureInfo.InvariantCulture, out window) || (window < 1)) { return false; }
+        foreach (Match match in GpuPattern().Matches(output)) {
+            rows[match.Groups["name"].Value] = (
+                Value: double.Parse(match.Groups["ms"].Value, CultureInfo.InvariantCulture),
+                Frames: int.Parse(match.Groups["frames"].Value, CultureInfo.InvariantCulture)
+            );
+        }
+        return true;
     }
 
     [GeneratedRegex(@"^\[world\.gpu-timing: on window=(?<window>[0-9]+)", RegexOptions.CultureInvariant)]

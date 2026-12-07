@@ -85,16 +85,16 @@ public sealed record WorldRenderSkyFrame(DocumentVector3? Up = null);
 /// <param name="Feather">The width of the mask's edge, an angle in radians. Absent is a hard edge.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldRenderSkyMask(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<double>? Band = null,
+    [property: DocumentUnit("rad")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<double>? Band = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderSkyCone? Cone = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Feather = null
+    [property: DocumentUnit("rad")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Feather = null
 );
 /// <summary>A cone mask: the directions within <paramref name="Spread"/> of <paramref name="Toward"/>, in the sky
 /// frame.</summary>
 /// <param name="Toward">The cone's axis in the sky frame, any nonzero length.</param>
 /// <param name="Spread">The cone's angular radius in radians, in <c>(0, π]</c>.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record WorldRenderSkyCone(DocumentVector3 Toward, double Spread);
+public sealed record WorldRenderSkyCone(DocumentVector3 Toward, [property: DocumentUnit("rad")] double Spread);
 /// <summary>A sky layer's own transform about the sky frame: a turn about its up, then a tilt about its right axis. Each
 /// angle may bind or key on a clock, so a layer turns over a day.</summary>
 /// <param name="Turn">The turn about the sky frame's up. Absent is none.</param>

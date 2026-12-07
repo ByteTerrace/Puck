@@ -252,13 +252,14 @@ the instruction holds the place the table was packed at
 (`SdfProgram.SideTableValues`). That form has three weaknesses that an
 optional operand would turn into silent defects:
 
-- `SdfProgram.Excerpt` lets a caller rewrite one instruction into any number
-  of instructions and gives the source's table entry to the last instruction
-  emitted so far. A relief rewritten into two copies would leave the first
-  with no masks. A relief rewritten into nothing would hand its masks to the
-  instruction before it. For a polygon the existing admission turns both
-  mistakes into a refusal, because a polygon must have vertices. A relief's
-  masks are optional, so the same mistakes would pass.
+- The former excerpt helper let a caller rewrite one instruction into any number
+  of instructions and gave the source's table entry to the last instruction
+  emitted so far (subsequently replaced by `SdfFieldProjection`, which carries
+  decoded masks directly on each relief). A relief rewritten into two copies
+  would leave the first with no masks. A relief rewritten into nothing would
+  hand its masks to the instruction before it. For a polygon the existing
+  admission turns both mistakes into a refusal, because a polygon must have
+  vertices. A relief's masks are optional, so the same mistakes would pass.
 - A copied instruction carries a packed place from another layout in its
   lanes.
 - The geometry key (`SdfMeshGeometryBuilder`) hashes a table's values in
@@ -1061,8 +1062,8 @@ is not bands each followed by one or more pose and primitive pairs; a run and
 its relief in different instances; more than 8 masks or 32 shapes; a primitive
 type off the list; a turn that is not of unit length; and primitive lanes that
 fail the [lane contract](../../rendering/sdf/reference/lipschitz-and-field-correctness.md) row of that shape type. The builder has no method
-that emits a row alone. `SdfProgram.Excerpt` carries a relief's run with the
-relief and refuses a row named by itself.
+that emits a row alone. `SdfFieldProjection` carries a relief's decoded masks
+directly on the relief without needing GPU mask rows.
 
 **Bake and contact.** A band is read as one more wavelength of its relief.
 `CreationNoiseDocument.DetailSpacing` answers the smaller of today's spacing

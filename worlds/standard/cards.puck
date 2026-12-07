@@ -75,23 +75,26 @@ let darkTheme = {
 
 // Slots 0 to 4 and 10 to 11 follow the theme; 5 to 9 are the court figures' own colours.
 let backSlot = 11
-let cardVariants = map([{ name: "light", theme: lightTheme }, { name: "dark", theme: darkTheme }], variant => {
-  name: variant["name"]
-  palette [
-    { color: variant["theme"]["face"], metal: 0.04, roughness: 0.40, specular: 0.04 }
-    { color: variant["theme"]["border"], metal: 0.8, roughness: 0.38, specular: 0.3 }
-    { color: variant["theme"]["backAccent"], metal: 0.8, roughness: 0.38, specular: 0.3 }
-    { color: variant["theme"]["courtField"], metal: 0.10, roughness: 0.55, specular: 0.04 }
-    { color: variant["theme"]["suitRed"], metal: 0, roughness: 0.6, specular: 0.04 }
-    { color: "#F2CFA8", roughness: 0.5, metal: 0, specular: 0.04 }
-    { color: "#F5F0E6", roughness: 0.22, metal: 0.08, specular: 0.04 }
-    { color: "#9E66C7", roughness: 0.22, metal: 0.15, specular: 0.04 }
-    { color: "#7A421F", roughness: 0.45, metal: 0.05, specular: 0.04 }
-    { color: "#2ED6ED", roughness: 0.04, metal: 0.5, specular: 0.04, emissive: 1.5 }
-    { color: variant["theme"]["suitBlack"], metal: 0, roughness: 0.6, specular: 0.04 }
-    { color: variant["theme"]["back"], metal: 0.05, roughness: 0.28, specular: 0.12 }
-  ]
-})
+let cardVariants = map(
+  [{ name: "light", theme: lightTheme }, { name: "dark", theme: darkTheme }],
+  variant => {
+    name: variant["name"]
+    palette [
+      { color: variant["theme"]["face"], metal: 0.04, roughness: 0.40, specular: 0.04 }
+      { color: variant["theme"]["border"], metal: 0.8, roughness: 0.38, specular: 0.3 }
+      { color: variant["theme"]["backAccent"], metal: 0.8, roughness: 0.38, specular: 0.3 }
+      { color: variant["theme"]["courtField"], metal: 0.10, roughness: 0.55, specular: 0.04 }
+      { color: variant["theme"]["suitRed"], metal: 0, roughness: 0.6, specular: 0.04 }
+      { color: "#F2CFA8", roughness: 0.5, metal: 0, specular: 0.04 }
+      { color: "#F5F0E6", roughness: 0.22, metal: 0.08, specular: 0.04 }
+      { color: "#9E66C7", roughness: 0.22, metal: 0.15, specular: 0.04 }
+      { color: "#7A421F", roughness: 0.45, metal: 0.05, specular: 0.04 }
+      { color: "#2ED6ED", roughness: 0.04, metal: 0.5, specular: 0.04, emissive: 1.5 }
+      { color: variant["theme"]["suitBlack"], metal: 0, roughness: 0.6, specular: 0.04 }
+      { color: variant["theme"]["back"], metal: 0.05, roughness: 0.28, specular: 0.12 }
+    ]
+  }
+)
 
 let suitDiamonds = {
   tolerance: 0.001
@@ -959,37 +962,43 @@ let clubStemSpecs = [
   { top: 0.08, bottom: -0.48, neck: 0.03, foot: 0.13, sag: 0.025 }
 ]
 // Per stem: the bow at the neck, the middle, and the foot.
-let clubStemBows = map(clubStemSpecs, s => {
-  top: clubBend["offset"] + s["top"] * (clubBend["linear"] + clubBend["quadratic"] * s["top"])
-  mid: clubBend["offset"] +
-    (s["top"] + s["bottom"]) / 2 * (clubBend["linear"] + clubBend["quadratic"] * ((s["top"] + s["bottom"]) / 2))
-  bottom: clubBend["offset"] + s["bottom"] * (clubBend["linear"] + clubBend["quadratic"] * s["bottom"])
-})
-let clubStems = map(clubStemSpecs, (s, i) => {
-  start [(clubStemBows[i]["top"] - s["neck"]) / clubStemFrame, s["top"] / clubStemFrame]
-  segments [
-    { end [(clubStemBows[i]["top"] + s["neck"]) / clubStemFrame, s["top"] / clubStemFrame] }
-    {
-      end [(clubStemBows[i]["bottom"] + s["foot"]) / clubStemFrame, s["bottom"] / clubStemFrame]
-      control [
-        (2 * (clubStemBows[i]["mid"] + (s["neck"] + s["foot"]) / 2 - s["sag"]) -
-          (clubStemBows[i]["top"] + s["neck"] + clubStemBows[i]["bottom"] + s["foot"]) / 2) /
-          clubStemFrame,
-        (s["top"] + s["bottom"]) / 2 / clubStemFrame
-      ]
-    }
-    { end [(clubStemBows[i]["bottom"] - s["foot"]) / clubStemFrame, s["bottom"] / clubStemFrame] }
-    {
-      end [(clubStemBows[i]["top"] - s["neck"]) / clubStemFrame, s["top"] / clubStemFrame]
-      control [
-        (2 * (clubStemBows[i]["mid"] - (s["neck"] + s["foot"]) / 2 + s["sag"]) -
-          (clubStemBows[i]["top"] - s["neck"] + clubStemBows[i]["bottom"] - s["foot"]) / 2) /
-          clubStemFrame,
-        (s["top"] + s["bottom"]) / 2 / clubStemFrame
-      ]
-    }
-  ]
-})
+let clubStemBows = map(
+  clubStemSpecs,
+  s => {
+    top: clubBend["offset"] + s["top"] * (clubBend["linear"] + clubBend["quadratic"] * s["top"])
+    mid: clubBend["offset"] +
+      (s["top"] + s["bottom"]) / 2 * (clubBend["linear"] + clubBend["quadratic"] * ((s["top"] + s["bottom"]) / 2))
+    bottom: clubBend["offset"] + s["bottom"] * (clubBend["linear"] + clubBend["quadratic"] * s["bottom"])
+  }
+)
+let clubStems = map(
+  clubStemSpecs,
+  (s, i) => {
+    start [(clubStemBows[i]["top"] - s["neck"]) / clubStemFrame, s["top"] / clubStemFrame]
+    segments [
+      { end [(clubStemBows[i]["top"] + s["neck"]) / clubStemFrame, s["top"] / clubStemFrame] }
+      {
+        end [(clubStemBows[i]["bottom"] + s["foot"]) / clubStemFrame, s["bottom"] / clubStemFrame]
+        control [
+          (2 * (clubStemBows[i]["mid"] + (s["neck"] + s["foot"]) / 2 - s["sag"]) -
+            (clubStemBows[i]["top"] + s["neck"] + clubStemBows[i]["bottom"] + s["foot"]) / 2) /
+            clubStemFrame,
+          (s["top"] + s["bottom"]) / 2 / clubStemFrame
+        ]
+      }
+      { end [(clubStemBows[i]["bottom"] - s["foot"]) / clubStemFrame, s["bottom"] / clubStemFrame] }
+      {
+        end [(clubStemBows[i]["top"] - s["neck"]) / clubStemFrame, s["top"] / clubStemFrame]
+        control [
+          (2 * (clubStemBows[i]["mid"] - (s["neck"] + s["foot"]) / 2 + s["sag"]) -
+            (clubStemBows[i]["top"] - s["neck"] + clubStemBows[i]["bottom"] - s["foot"]) / 2) /
+            clubStemFrame,
+          (s["top"] + s["bottom"]) / 2 / clubStemFrame
+        ]
+      }
+    ]
+  }
+)
 let clubStemContour = clubStems[0]
 
 // The spade is its own drawing, in suit units. Its crown is a slender flame: the point leans a little off centre and
@@ -1177,7 +1186,19 @@ template pathMark(name, suit, x, y, size, flipped, rimZ, coreZ, rimDepth, coreDe
   )
 }
 
-template suitMark(name, suit, x, y, size, flipped = 0, rimZ = -0.0215, coreZ = -0.0235, rimDepth = 0.0045, coreDepth = 0.0075, rimMat = 2) {
+template suitMark(
+  name,
+  suit,
+  x,
+  y,
+  size,
+  flipped = 0,
+  rimZ = -0.0215,
+  coreZ = -0.0235,
+  rimDepth = 0.0045,
+  coreDepth = 0.0075,
+  rimMat = 2
+) {
   for (club, i) in filter([suit], s => s["motif"] == 1) {
     clubMark(
       name: name,

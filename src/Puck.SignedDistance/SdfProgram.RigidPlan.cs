@@ -14,7 +14,7 @@ public sealed partial class SdfProgram {
     // repeats, wallpaper and polar folds, elongation), applied between a uniformly scaled pose before it and the pose
     // after it; a fold's recoloring stride reaches the leaves after it as the generic chain carries it. A run of PushFields leading the segment is its head, which
     // mapCore opens before the leaves through the generic push's own body, and a run of PushField/PopField after the
-    // segment's last leaf is its tail, which mapCore runs through the generic loop after the leaves. A rotation after a
+    // segment's last leaf is its tail, which mapCore runs through the generic interpreter after the leaves. A rotation after a
     // stretch, any other point op, a field edit, or a scope opened or closed between leaves stays on the general VM.
     //
     // The invariant: for every chain the plan admits, the leaf's answer is the generic walk's, composed into the running
@@ -69,17 +69,17 @@ public sealed partial class SdfProgram {
     //               (fold count, prefix scale, pose scale, distance scale)
     // An extended leaf (one with a fold run or a non-unit scale) is followed by its extension slot. Original instruction
     // ranges remain available to both generic evaluators.
-    private void PackRigidPlan(int rigidPlanOffsetVectors, in RigidPlan plan) {
+    private static void PackRigidPlan(Span<uint> words, int rigidPlanOffsetVectors, in RigidPlan plan) {
         var leafTableOffsetVectors = (rigidPlanOffsetVectors + plan.Segments.Length);
 
         for (var segment = 0; (segment < plan.Segments.Length); segment++) {
             var segmentPlan = plan.Segments[segment];
             var entryBase = ((rigidPlanOffsetVectors + segment) * WordsPerVector);
 
-            PackedWords[entryBase] = ((uint)(leafTableOffsetVectors + (3 * segmentPlan.FirstLeaf)));
-            PackedWords[(entryBase + 1)] = ((uint)segmentPlan.LeafCount);
-            PackedWords[(entryBase + 2)] = PackTransformSlot(slot: segmentPlan.DynamicSlot);
-            PackedWords[(entryBase + 3)] = (((uint)segmentPlan.TailCount) | (((uint)segmentPlan.HeadCount) << RigidPlanHeadShift));
+            words[entryBase] = ((uint)(leafTableOffsetVectors + (3 * segmentPlan.FirstLeaf)));
+            words[(entryBase + 1)] = ((uint)segmentPlan.LeafCount);
+            words[(entryBase + 2)] = PackTransformSlot(slot: segmentPlan.DynamicSlot);
+            words[(entryBase + 3)] = (((uint)segmentPlan.TailCount) | (((uint)segmentPlan.HeadCount) << RigidPlanHeadShift));
         }
 
         for (var index = 0; (index < plan.Leaves.Count); index++) {
@@ -88,7 +88,7 @@ public sealed partial class SdfProgram {
 
             if (leaf.Slot == RigidLeafSlot.AxisScale) {
                 WriteVector4(
-                    words: PackedWords,
+                    words: words,
                     baseIndex: entryBase,
                     x: leaf.Pose.Scale.X,
                     y: leaf.Pose.Scale.Y,
@@ -99,19 +99,19 @@ public sealed partial class SdfProgram {
             }
             if (leaf.Slot == RigidLeafSlot.Extension) {
                 WriteVector4(
-                    words: PackedWords,
+                    words: words,
                     baseIndex: entryBase,
                     x: leaf.Prefix.Position.X,
                     y: leaf.Prefix.Position.Y,
                     z: leaf.Prefix.Position.Z,
                     w: 0f
                 );
-                PackedWords[(entryBase + 3)] = ((uint)Math.Max(val1: leaf.FoldFirst, val2: 0)) | (leaf.Prefix.Rotation.IsIdentity
+                words[(entryBase + 3)] = ((uint)Math.Max(val1: leaf.FoldFirst, val2: 0)) | (leaf.Prefix.Rotation.IsIdentity
                     ? RigidLeafIdentityRotationFlag
                     : 0u
                 );
                 WriteVector4(
-                    words: PackedWords,
+                    words: words,
                     baseIndex: (entryBase + WordsPerVector),
                     x: leaf.Prefix.Rotation.X,
                     y: leaf.Prefix.Rotation.Y,
@@ -119,26 +119,26 @@ public sealed partial class SdfProgram {
                     w: leaf.Prefix.Rotation.W
                 );
                 WriteVector4(
-                    words: PackedWords,
+                    words: words,
                     baseIndex: (entryBase + (2 * WordsPerVector)),
                     x: 0f,
                     y: leaf.Prefix.Scale.X,
                     z: leaf.Pose.Scale.X,
                     w: leaf.DistanceScale
                 );
-                PackedWords[(entryBase + (2 * WordsPerVector))] = ((uint)leaf.FoldCount);
+                words[(entryBase + (2 * WordsPerVector))] = ((uint)leaf.FoldCount);
                 continue;
             }
 
             WriteVector4(
-                words: PackedWords,
+                words: words,
                 baseIndex: entryBase,
                 x: leaf.Pose.Position.X,
                 y: leaf.Pose.Position.Y,
                 z: leaf.Pose.Position.Z,
                 w: 0f
             );
-            PackedWords[(entryBase + 3)] = ((uint)leaf.ShapeInstruction) | (leaf.Pose.Rotation.IsIdentity
+            words[(entryBase + 3)] = ((uint)leaf.ShapeInstruction) | (leaf.Pose.Rotation.IsIdentity
                 ? RigidLeafIdentityRotationFlag
                 : 0u
             ) | (leaf.IsExtended
@@ -149,7 +149,7 @@ public sealed partial class SdfProgram {
                 : 0u
             );
             WriteVector4(
-                words: PackedWords,
+                words: words,
                 baseIndex: (entryBase + WordsPerVector),
                 x: leaf.Pose.Rotation.X,
                 y: leaf.Pose.Rotation.Y,
@@ -157,7 +157,7 @@ public sealed partial class SdfProgram {
                 w: leaf.Pose.Rotation.W
             );
             WriteVector4(
-                words: PackedWords,
+                words: words,
                 baseIndex: (entryBase + (2 * WordsPerVector)),
                 x: leaf.BoundCenter.X,
                 y: leaf.BoundCenter.Y,
@@ -206,7 +206,7 @@ public sealed partial class SdfProgram {
         var firstLeaf = leaves.Count;
         var commonDynamicSlot = int.MinValue;
         var chainDynamicSlot = NoDynamicTransformSlot;
-        // The first instruction of the scope run after the segment's last leaf, and the chain slot the generic loop reads
+        // The first instruction of the scope run after the segment's last leaf, and the chain slot the generic interpreter reads
         // there; -1 while no scope op has been seen.
         var tailFirst = -1;
         var tailSlot = NoDynamicTransformSlot;
@@ -406,7 +406,7 @@ public sealed partial class SdfProgram {
 
     // A segment either maps to a rigid plan (Planned) or stays on the generic interpreter (the default). A plan opens its
     // HeadCount PushFields, then composes its contiguous leaf run, then runs its TailCount ending scope instructions
-    // through the generic loop. DynamicSlot is shared by the run (NoDynamicTransformSlot when static); requiring one slot
+    // through the generic interpreter. DynamicSlot is shared by the run (NoDynamicTransformSlot when static); requiring one slot
     // lets mapCore hoist the per-frame bone transform once for every coalesced primitive in that segment.
     private readonly record struct RigidSegmentPlan(bool Planned, int FirstLeaf, int LeafCount, int DynamicSlot, int HeadCount, int TailCount);
     // A leaf slot: the pose after any fold run, the prefix before it, and the chain's distance factor. An extended leaf

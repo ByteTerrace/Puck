@@ -1,5 +1,6 @@
 using System.Numerics;
 using Puck.Commands;
+using Puck.Maths;
 using Puck.World.Authoring;
 using Puck.World.Client;
 using Puck.World.Protocol;
@@ -58,7 +59,7 @@ public sealed partial class WorldEditorCommandModule {
             return snapped;
         }
 
-        var lift = (2f * MathF.Max(x: pitch.X, y: MathF.Max(x: pitch.Y, y: pitch.Z)));
+        var lift = (2f * VectorFunctions.MaxComponent(value: pitch));
         var below = seats.SurfaceProbe?.Invoke(
             arg1: slot,
             arg2: new WorldEditorRay(Direction: -Vector3.UnitY, Origin: new Vector3(x: snapped.X, y: (point.Y + lift), z: snapped.Z)),

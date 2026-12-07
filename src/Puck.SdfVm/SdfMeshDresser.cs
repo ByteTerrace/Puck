@@ -52,11 +52,14 @@ public sealed class SdfMeshDresser : IDisposable {
     private int[] m_copyFrames = [];
     private long[] m_copyRevisions = [];
 
+    internal SdfMeshRows.Run RowsFor(SdfMeshBakeGroup group, SdfMesh previous) =>
+        m_groups.TryGetValue(group, out var state) && ReferenceEquals(state.Mesh, previous) ? state.Run : default;
+
     private SdfProgram? m_program;
 
     // The bake's copy layout revision and product revision the last dress reconciled every group at. The group walk
     // stands while both do: the bake moves its product revision on every change to its group list, a group's drawn mesh
-    // or the tier it was baked at (SdfMeshPathBake.Replace, Group.Mesh, Group.ShowOwn, FinishReplacements), and its copy
+    // or the tier it was baked at (SdfMeshPathBake.Replace, Group.SetDraw, FinishReplacements), and its copy
     // layout revision on every change to a group's copies (IndexCopies), which are all a group's rows read.
     private long m_layout = -1;
     private long m_product = -1;
@@ -156,7 +159,8 @@ public sealed class SdfMeshDresser : IDisposable {
         // poses, clips, publishing) reads no group, so the bake's workers publish meanwhile. The row checks read the
         // groups again at the end, and keep the gate.
         if (!SdfRowChecks.Enabled) { access.Release(); }
-        // A copy's own mesh: read at every copy the journal names, and dropped where the list ended before it.
+        // A copy's own mesh: read at every copy the journal names, and dropped where the list ended before it. Each of its
+        // pieces takes one row, as a group's do (RowsOf), so a chunked mesh draws whole.
         if (copiesWhole) {
             m_removedOwn.Clear();
             foreach (var i in m_own.Keys) { if (i >= frame.MeshInstances.Count) { m_removedOwn.Add(item: i); } }
@@ -168,11 +172,16 @@ public sealed class SdfMeshDresser : IDisposable {
                 if (frame.MeshInstances[i].Mesh is not { } mesh) { DropOwn(index: i); continue; }
                 if (!m_own.TryGetValue(key: i, value: out var state)) { m_own.Add(key: i, value: state = new()); }
                 if (ReferenceEquals(objA: mesh, objB: state.Mesh)) { continue; }
-                if (state.Run.Count == 0) { state.Run = m_writer.Allocate(count: 1); }
-                RemoveBindings(run: state.Run);
+                var old = state.Run;
+
+                if (old.Count != mesh.PieceCount) { state.Run = m_writer.Allocate(count: mesh.PieceCount); }
+                RemoveBindings(run: old);
                 state.Mesh = mesh;
-                Bind(state.Run, 0, Binding(mesh, null, i), frame, ref matrices);
-                visited++; updated++;
+                for (var piece = 0; (piece < mesh.PieceCount); piece++) {
+                    Bind(state.Run, piece, Binding(mesh: mesh.Piece(index: piece), group: null, copyIndex: i, piece: piece), frame, ref matrices);
+                    visited++; updated++;
+                }
+                if (old != state.Run) { m_writer.Free(run: old); }
             }
         }
         m_candidates.Clear();
@@ -465,7 +474,15 @@ public sealed class SdfMeshDresser : IDisposable {
             }
             rebuilt.Clear();
         }
-        for (var i = 0; (i < frame.MeshInstances.Count); i++) { if (frame.MeshInstances[i].Mesh is { } mesh) { var binding = new DrawBinding(mesh, null, i); _ = binding.Repose(frame: frame, matrices: ref matrices); expected.Add(item: binding.Draw); } }
+        for (var i = 0; (i < frame.MeshInstances.Count); i++) {
+            if (frame.MeshInstances[i].Mesh is not { } mesh) { continue; }
+            for (var piece = 0; (piece < mesh.PieceCount); piece++) {
+                var binding = new DrawBinding(mesh: mesh.Piece(index: piece), group: null, copyIndex: i, piece: piece);
+
+                _ = binding.Repose(frame: frame, matrices: ref matrices);
+                expected.Add(item: binding.Draw);
+            }
+        }
         SdfSlotClip.Apply(expected, frame.SlotClips);
         foreach (var (row, draw) in m_rows.Live()) {
             var at = expected.FindIndex(match: candidate => candidate.SameStagedContent(other: in draw));
@@ -588,7 +605,7 @@ public sealed class SdfMeshDresser : IDisposable {
                 m_baseMaterialOrder = baseOrder;
                 m_materialOffset = offset;
                 m_draw = new SdfMeshDraw(identity: m_pickIdentity, material: (((m_group is null) ? copy.Material : m_material) + offset),
-                    mesh: ((m_group is null) ? copy.Mesh! : m_mesh), objectToWorld: copy.Matrix) {
+                    mesh: m_mesh, objectToWorld: copy.Matrix) {
                     Audience = copy.Audience,
                     MaterialIndices = materialIndices,
                     FrameSlot = copy.FrameSlot,
@@ -604,6 +621,8 @@ public sealed class SdfMeshDresser : IDisposable {
                     Trace = m_trace,
                     Band = m_band,
                     UsesRootMaterialFrame = copy.UsesRootMaterialFrame,
+                    Bend = copy.TemplateRange?.Bend ?? default,
+                    Thin = copy.Thin,
                 };
                 return true;
             }

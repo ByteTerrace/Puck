@@ -97,6 +97,8 @@ public sealed partial class WorldAdjacencyCorrectionLawTests {
             Trace.Add($"support {responseOrigin} via {previousPosition} -> {position}: {result}");
             return result;
         }
+        public bool TryAxisGround(in FixedVector3 start, FixedQ4816 reach, out FixedAxisGround ground) =>
+            FixedStepUp.TryAxisGround(field, start, FixedVector3.UnitY, reach, out ground);
         public bool TrySupportDistance(in FixedVector3 start, FixedQ4816 reach, out FixedQ4816 descent) {
             var met = field.TrySupportDistance(start, FixedQuaternion.Identity, body.ScaledColliderVolumes(), FixedVector3.UnitY, reach, out descent);
             Trace.Add($"distance {start}, reach={reach}, met={met}, descent={descent}");

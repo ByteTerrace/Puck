@@ -28,6 +28,13 @@ public readonly record struct SdfFrameSettings {
     /// upstream). Every pass block carries it as <c>farDistance</c> (<see cref="SdfFrameBlock"/>), which the cadence
     /// signature folds, so a change re-renders.</summary>
     public float FarDistance { get; init; } = SdfFrame.DefaultFarDistance;
+    /// <summary>The far distance, in world units, the world's bake is planned at (<see cref="SdfMeshBakeGroup.Plan{T}"/>,
+    /// which clamps an unbounded group's bound to it), or <see langword="null"/> for <see cref="FarDistance"/>. A view that
+    /// ends its march at a depth of its own (a sky layer showing another world) sets <see cref="FarDistance"/> alone and
+    /// keeps the world's plan distance, so every residency of a world plans the same groups whichever view draws it, and
+    /// a far product derived from one carries the groups its name plans (<see cref="SdfFarProductOptions.FarDistance"/>).
+    /// Read through <see cref="SdfFrame.PlanDistance"/>.</summary>
+    public float? PlanDistance { get; init; }
     /// <summary>How far the key light's shadow cascades reach (<c>render.shadowCoverage</c>), which
     /// <see cref="SdfMeshShadowCascades.Fit"/> reads; the default is <see cref="SdfShadowCoverage.Default"/>.</summary>
     public SdfShadowCoverage ShadowCoverage { get; init; } = SdfShadowCoverage.Default;
@@ -142,6 +149,9 @@ public readonly record struct SdfFrameSettings {
     public float DisplayShare { get; init; } = 1f;
     /// <summary>The fixed angular and radiometric grids used by indirect captures. Zero leaves values continuous.</summary>
     public SdfIndirectLightingGrid IndirectLightingGrid { get; init; }
+    /// <summary>Gets where the irradiance volume's windows stand and how its middle level spaces its probes; the default is
+    /// the engine's neutral policy.</summary>
+    public SdfIndirectWindow IndirectWindow { get; init; }
     /// <summary>Gets receiver-only application controls, independent of the traced lighting.</summary>
     public SdfIndirectApplication IndirectApply { get; init; } = SdfIndirectApplication.Default;
 }

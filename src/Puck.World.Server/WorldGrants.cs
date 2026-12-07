@@ -32,9 +32,8 @@ namespace Puck.World.Server;
 /// wildcard <see cref="GrantSubject.All"/> ordinary grant is deliberately exempt from rule (1) in both directions —
 /// an existing exclusive concrete hold never blocks a later ordinary wildcard re-grant, and the seeded wildcard never
 /// blocks a later exclusive concrete acquisition: the permissive local defaults seed the console with <c>Drive/all</c>
-/// and seats with <c>Control/all</c>; an admitted peer generation receives that row from its
-/// <c>PeerAdmitted</c> server event
-/// (not <c>Drive</c>) — so by default nothing drives an inhabited body except its own producer, and possessing
+/// and seats with <c>Control/all</c>; a remote peer holds what its admission verdict mints and a locally simulated
+/// inhabitant holds nothing — so by default nothing drives an inhabited body except its own producer, and possessing
 /// one is an explicit <c>world.grant &lt;principal&gt; drive body:&lt;index&gt;</c>. That is the correct default and it
 /// comes for free from the existing seed; no new grant subject or capability is added for inhabitation.
 /// This backdrop must never block a principal (e.g. an addon) from taking an exclusive hold on one specific body —
@@ -175,10 +174,10 @@ public sealed partial class WorldGrants : IWorldGrantsView {
     /// holds Drive over its own body only — never the wildcard (see <see cref="IsLegitimateSubject"/>'s remarks for why
     /// a Seat may still be granted Drive/all later despite not being seeded with it) — plus
     /// Observe/Control/Mutate/Edit over its domain; the console holds Drive over any body (the table's only
-    /// boot-seeded Drive/all) plus Observe/Control/Mutate/Edit over its domain. Each concrete peer generation receives
-    /// only Control over any screen when its <c>PeerAdmitted</c> event applies (population entries engage diegetic
-    /// machines today, exactly like seats — the route capability, not Drive: peers do not submit intents, and get no
-    /// Observe/Mutate/Edit at all). Addons get
+    /// boot-seeded Drive/all) plus Observe/Control/Mutate/Edit over its domain. A peer generation holds only what its
+    /// admission verdict mints when its <c>PeerAdmitted</c> event applies; a locally simulated inhabitant (a
+    /// placement's, the census's, an autonomous traveller) mints nothing, since no grant reader acts for its principal.
+    /// Addons get
     /// nothing — Observe is a newer capability and this posture extends the same deny-by-default rule to
     /// it: Console is fully trusted (grants are honesty, not security) and Seats are trusted locally (seeded
     /// permissive so local play is never gated on this until someone narrows trust); Addon and Peer are the untrusted
@@ -402,21 +401,21 @@ public sealed partial class WorldGrants : IWorldGrantsView {
         // door reads an absent mask as full reach (required for Console's maskless boot rows), so an untrusted row
         // must say which kinds it reaches or be refused before it exists.
         //
-        // An untrusted principal (Addon/Peer) is refused Mutate over a program section outright: its rows desugar into
-        // effects that fire as Principal.World, admitted structurally with no budget or mask enforcement — one gated
-        // act would otherwise launder unbounded, unmetered writes.
+        // A non-operator is refused Mutate over an operator-only section outright (WorldSectionFacts.IsOperatorOnly, the
+        // fact the mutation door refuses its writes by), so no row names a door that never opens. A program section's
+        // rows desugar into effects that fire as Principal.World, admitted structurally with no budget or mask
+        // enforcement; the grants and admission sections decide who may do what and who may connect.
         if (
             !IsOperatorGrantee(grantee: grant.Grantee) &&
             (grant.Capability == WorldCapability.Mutate) &&
             (grant.Subject.Kind == GrantSubjectKind.Section) &&
-            ((WorldSection)grant.Subject.Value).IsProgram()
+            ((WorldSection)grant.Subject.Value).IsOperatorOnly()
         ) {
-            var subjectNoun = ((((WorldSection)grant.Subject.Value) == WorldSection.Rules)
-                ? "rule"
-                : "interaction"
-            );
+            var section = (WorldSection)grant.Subject.Value;
 
-            reason = $"an untrusted mutate grant to {grant.Grantee.Describe()} over {grant.Subject.Describe()} is refused — a {subjectNoun}'s EFFECTS act as the world's own program, which the admission door admits structurally and never meters, so authoring a {subjectNoun} launders every budget and verb mask this row carries through one gated act; a verb mask cannot bound what the row does not dispatch";
+            reason = $"a mutate grant to non-operator {grant.Grantee.Describe()} over {grant.Subject.Describe()} is refused — " + (section.IsProgram()
+                ? $"a {((section == WorldSection.Rules) ? "rule" : "interaction")}'s effects act as the world's own program, which the admission door admits structurally and never meters, so authoring one launders every budget and verb mask this row carries through one gated act"
+                : $"{grant.Subject.Describe()} is operator-only: it decides {((section == WorldSection.Grants) ? "who may do what" : "who may connect and what they are minted")}, so the mutation door refuses every other principal's write whatever it holds");
 
             return true;
         }
@@ -904,7 +903,7 @@ public sealed partial class WorldGrants : IWorldGrantsView {
             reason: out _
         );
         // The shared window-composition authority — seats and the console can drive the live view.override layout/view.override camera
-        // overrides (peers, who get only Control/all above, do not receive this concrete grant). A director can still
+        // overrides (a peer is not seeded here, so it holds this only if its admission mints it). A director can still
         // acquire it exclusively over this concrete subject to own the shot.
         _ = InstallGrant(
             grant: new WorldGrant(
@@ -917,14 +916,10 @@ public sealed partial class WorldGrants : IWorldGrantsView {
         );
 
         foreach (var section in Enum.GetValues<WorldSection>()) {
-            // Grants is META-authority: mutating it authors who may do what. Only the console is seeded over it; a
-            // seat that needs it is granted it deliberately, and AllowsAllSections cannot pass for a seat either. A
-            // program section is the authority's alone: the recipient door refuses a seat's mutation of it by kind,
-            // so a seeded row would name a door that never opens.
-            if (
-                ((section == WorldSection.Grants) || section.IsProgram()) &&
-                !IsOperator(principal: principal)
-            ) {
+            // An operator-only section (grants, admission, the program) is written by the operator alone: the
+            // mutation door refuses everyone else whatever they hold, so a seeded row would name a door that never
+            // opens, and AllowsAllSections cannot pass for a seat either.
+            if (section.IsOperatorOnly() && !IsOperator(principal: principal)) {
                 continue;
             }
 

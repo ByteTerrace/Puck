@@ -360,6 +360,67 @@ public static partial class WorldDefinitionValidator {
             name: new Subject(Member: ".embedEscape", Path: path),
             errors: errors
         );
+
+        if (tuning.Slope is { } slope) {
+            RequireNonNegativeFixed(
+                value: slope.Climb,
+                name: new Subject(Member: ".slope.climb", Path: path),
+                errors: errors
+            );
+            RequireNonNegativeFixed(
+                value: slope.Descend,
+                name: new Subject(Member: ".slope.descend", Path: path),
+                errors: errors
+            );
+        }
+        if (tuning.Facing is { } facing) {
+            RequireNonNegativeFixed(
+                value: facing.Rate,
+                name: new Subject(Member: ".facing.rate", Path: path),
+                errors: errors
+            );
+            RequireNonNegativeFixed(
+                value: facing.AtOnceBelow,
+                name: new Subject(Member: ".facing.atOnceBelow", Path: path),
+                errors: errors
+            );
+            RequireNonNegative(
+                value: facing.HalfLife,
+                name: new Subject(Member: ".facing.halfLife", Path: path),
+                errors: errors
+            );
+
+            if (facing.TurnAround is { } around) {
+                if (string.IsNullOrWhiteSpace(value: around.Timer) || !stateSlots.TryGetValue(key: around.Timer, value: out var timerSlot)) {
+                    errors.Add(item: $"{path}.facing.turnAround.timer '{around.Timer}' names no declared body state slot.");
+                } else if (timerSlot.Kind != ActionStateKind.Timer) {
+                    errors.Add(item: $"{path}.facing.turnAround.timer '{around.Timer}' is a {timerSlot.Kind} slot; the move runs on a Timer.");
+                }
+                RequireRange(
+                    value: around.Beyond,
+                    min: 0f,
+                    max: MathF.PI,
+                    name: new Subject(Member: ".facing.turnAround.beyond", Path: path),
+                    errors: errors,
+                    minExclusive: true
+                );
+                RequireNonNegativeFixed(
+                    value: around.Above,
+                    name: new Subject(Member: ".facing.turnAround.above", Path: path),
+                    errors: errors
+                );
+                RequireNonNegative(
+                    value: around.Skid,
+                    name: new Subject(Member: ".facing.turnAround.skid", Path: path),
+                    errors: errors
+                );
+                RequirePositive(
+                    value: around.Spin,
+                    name: new Subject(Member: ".facing.turnAround.spin", Path: path),
+                    errors: errors
+                );
+            }
+        }
     }
     // A kit's movement rate: a positive fallback speed, its optional seat-time envelope (absent is wide-open), and
     // its optional held multiplier (a misspelled channel name is otherwise a silent, permanent no-op).

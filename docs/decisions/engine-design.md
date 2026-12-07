@@ -33,7 +33,7 @@ new opcode, document shape or addon interface is introduced.
 ## A document owns the paths it names
 
 A world document is self-contained and movable. Every relative path it authors
-resolves beside the document that authored it: a basis, an import, a
+resolves beside the document that authored it: an import, a
 neighbour reference, an asset row's source, an addon module, a pipeline or
 graph source, a probe track, a machine's content, and the window icon. A
 document and the files it names therefore move together, whether they are
@@ -568,7 +568,7 @@ wherever such a seam met a third face (two treads against a wall, two slabs
 under a strip), and the contour drew holes, flipped slivers and turned normals
 there. The authoring rule says never to sculpt relief finer than the cell, and
 the standard is authored, never baked into a primitive
-([AGENTS.md](../../AGENTS.md#puck-is-pre-release)). A box an author wants soft
+([AGENTS.md](../../AGENTS.md#how-the-engine-is-built)). A box an author wants soft
 takes `rounding`; touching boxes meet as one solid.
 
 ## A scaled primitive keeps its authored surface, at a true distance
@@ -647,7 +647,8 @@ What stays exact, each behind its door (the header of
 2. A run belongs to the relief that reads it: a row stands only in a run closed
    by its relief, sharing one instruction owner, so no reset, scope edge or
    instance boundary falls inside a run (`SdfProgram.DecodeReliefRuns`;
-   `SdfProgram.Excerpt` refuses a rewrite that separates them).
+   `SdfFieldProjection` carries each relief's decoded masks directly as an
+   operand).
 3. A row adds nothing to the composed field: it is its own op, and each stream
    walker has a do-nothing arm for it.
 4. Contact and drawing read one masked field, through the same primitive
@@ -797,15 +798,20 @@ code identity passes through: the mesh bake and its stages, the compiled world's
 chunks, the compile cache, the composition layers and `DerivedBytes`. It
 remembers each walk's hash beside the module version of every assembly the walk
 read, and the entry stands only while each of those assemblies still carries
-that version. The entry is keyed by the build's directory as well as the walk's
-roots, because one store serves every build on the machine: keyed by the roots
-alone, two builds would overwrite each other's entry and each would walk again
-on every process. A process of a build an earlier process walked therefore reads
-the hash back and walks nothing, while an edit to an assembly a walk read walks
-it again. The walk reads every reached method's IL, and before it was
-remembered, it was the largest single cost of a warm boot before the first
-frame. A hot-reloaded process still walks, since it asks what the closure reads
-to fold the applied update in.
+that version. Builds with the same roots and assemblies share a record across
+directories. A hot-reloaded process walks to find which types an applied
+update touches, including the types behind marked boundaries.
+
+`CodeIdentityBoundaryAttribute` marks infrastructure such as a job queue. A
+scheduling boundary decides when work runs. The derivation decides whether the
+work is still current, handles faults, and passes its callbacks from code the
+main walk reaches. `CodeClosure` follows marked bodies in a shadow walk and
+folds a hidden dependency into the identity unless that walk has a neutrality
+reason for it. A reason can cover a whole type or namespace that only measures
+or admits work. For mixed types, cite the exact neutral members. The World
+reports each unlisted member once per process with its reachability chain,
+including when it reads a remembered identity. The conservative identity can
+cost a cache miss and the product derives again.
 
 Why: the owner's ruling. Shipped bake products are acceptable so long as Puck
 never again becomes a slave to a recorded artifact, as it did with the deleted

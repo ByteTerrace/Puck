@@ -93,12 +93,15 @@ internal sealed class WorldPinsCommandModule(IServerLink link, WorldSessionLever
                 var seat = WorldSessionLever.NoSeat;
 
                 if ((args.Count >= 7) && !int.TryParse(s: args[6].ToString(), provider: CultureInfo.InvariantCulture, result: out seat)) { return LeverForms.Refuse(); }
-                link.SubmitSessionLever(
-                    lever: new WorldSessionLever(A: lanes[0], B: lanes[1], C: lanes[2], D: lanes[3], Name: args[1].ToString(), Section: section, Seat: seat,
-                        View: ((args.Count == 8) ? args[7].ToString() : null)),
-                    principal: context.Principal
+                var knob = args[1].ToString();
+
+                return link.SubmitSynchronous(
+                    onAccepted: () => new CommandResult(Output: $"[{LeverVerb}: {knob} applied]"),
+                    payload: new WorldSubmissionPayload.Lever(Value: new WorldSessionLever(A: lanes[0], B: lanes[1], C: lanes[2], D: lanes[3], Name: knob, Section: section, Seat: seat,
+                        View: ((args.Count == 8) ? args[7].ToString() : null))),
+                    principal: context.Principal,
+                    verb: LeverVerb
                 );
-                return new CommandResult(Output: $"[{LeverVerb}: {args[1].ToString()} submitted]");
             },
             routing: CommandRouting.Immediate
         );

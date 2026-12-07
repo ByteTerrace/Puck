@@ -3,7 +3,6 @@ using System.Runtime.Versioning;
 using Puck.DirectX.Interfaces;
 using Puck.DirectX.Interop;
 using Puck.DirectX.Messages;
-using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Direct3D;
 using Windows.Win32.Graphics.Direct3D12;
@@ -13,17 +12,20 @@ using Windows.Win32.System.Com;
 namespace Puck.DirectX.Apis;
 
 /// <summary>
-/// The native implementation of <see cref="IDirectXDeviceApi"/>, marshaling to <c>D3D12CreateDevice</c> and the
-/// DXGI adapter entry points used to locate a target adapter.
+/// The native implementation of <see cref="IDirectXDeviceApi"/>: it locates the target adapter through DXGI and creates
+/// the device from the process's Direct3D 12 runtime, the Agility SDK's when the build carries it in a <c>D3D12</c>
+/// folder beside the executable, else the operating system's.
 /// </summary>
 [OpensGpuDevice]
 [SupportedOSPlatform("windows8.1")]
 public sealed unsafe class DirectXNativeDeviceApi : IDirectXDeviceApi {
+    // Every device comes from the process's one runtime (DirectXRuntime): the Agility SDK's when the build carries it,
+    // else the operating system's.
     private static DirectXDevice CreateDevice(IUnknown* adapter, DirectXFeatureLevel minimumFeatureLevel) {
-        var result = PInvoke.D3D12CreateDevice(
-            MinimumFeatureLevel: ((D3D_FEATURE_LEVEL)minimumFeatureLevel),
-            pAdapter: adapter,
-            ppDevice: out ID3D12Device* device
+        var result = DirectXRuntime.Current.CreateDevice(
+            adapter: adapter,
+            device: out var device,
+            minimumFeatureLevel: ((D3D_FEATURE_LEVEL)minimumFeatureLevel)
         );
 
         result.ThrowIfFailed(operation: "D3D12CreateDevice");
@@ -99,17 +101,25 @@ public sealed unsafe class DirectXNativeDeviceApi : IDirectXDeviceApi {
         }
     }
     /// <inheritdoc/>
+    /// <remarks>A development build's redistributed WARP (<c>WARP/d3d10warp.dll</c> beside the executable) is loaded
+    /// first, so the device runs on it rather than the system's; which one served is written once as a
+    /// <c>[d3d12] warp</c> line.</remarks>
     public DirectXDevice CreateWarpDevice(DirectXFeatureLevel minimumFeatureLevel) {
+        DirectXRuntime.PrepareWarp();
+
         var factory = DxgiInterop.CreateFactory();
 
         try {
             factory->EnumWarpAdapter(ppvAdapter: out IDXGIAdapter1* adapter);
 
             try {
-                return CreateDevice(
+                var device = CreateDevice(
                     adapter: ((IUnknown*)adapter),
                     minimumFeatureLevel: minimumFeatureLevel
                 );
+
+                DirectXRuntime.ReportWarp();
+                return device;
             } finally {
                 _ = adapter->Release();
             }
@@ -248,6 +258,7 @@ public sealed unsafe class DirectXNativeDeviceApi : IDirectXDeviceApi {
                 : GpuDeviceIdentity.FormatDirectXDriverVersion(version: driverVersion)
             ),
             DriverVersionRaw: driverVersion,
+            Runtime: DirectXRuntime.Current.Identity,
             VendorId: description.VendorId
         );
     }

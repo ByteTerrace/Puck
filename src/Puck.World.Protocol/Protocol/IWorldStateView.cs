@@ -118,4 +118,8 @@ public enum WorldStateMotion : byte {
 /// <param name="Min">The row's declared lower bound, or <see langword="null"/> when it declares none.</param>
 /// <param name="Max">The row's declared upper bound, or <see langword="null"/> when it declares none.</param>
 /// <param name="Motion">How the read value moves between ticks with no write.</param>
-public readonly record struct WorldStateSample(CellValue Value, long? Min, long? Max, WorldStateMotion Motion);
+/// <param name="PerSecond">The rate, per second, an <see cref="WorldStateMotion.Advancing"/> value moved at over the
+/// step to this read, when that rate is exact (a running body timer counts down one second a second), else zero. A
+/// presentation places such a value at a frame's moment by running it back from this read at the rate, so a value
+/// written mid-step (a timer started) presents from the write rather than sweeping from the value before it.</param>
+public readonly record struct WorldStateSample(CellValue Value, long? Min, long? Max, WorldStateMotion Motion, double PerSecond = 0d);

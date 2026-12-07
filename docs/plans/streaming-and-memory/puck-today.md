@@ -142,13 +142,9 @@ All paths are under `src/` unless stated.
 
 - **One volume per residency** (`MeshIrradiance.Dispose()` in `SdfWorldResidency.Release`, SdfWorldResidency.cs:389)
   **[opened]**.
-- **Window driven by:** `WindowCamera` = `frame.Views[0].Camera.Position` unless that view is `Elsewhere`
-  (SdfMeshIrradiance.cs:573-575); the finest level anchors ahead of `Views[0]` (`WindowAnchor`, :925-938); but
-  `WindowLow` centres each level on "the box of the cells of every view's camera this residency renders ... when that
-  box and the first camera ... fit" (comment :944-954; loop over `frame.Views` from index 1, :966-976) **[opened]**.
-  Probe urgency uses every view (`InAnyView(center: center, snapshot: in snapshot)` at :1919, over
-  `CaptureViewCameras`, :1225-1235) **[opened]**. So the window is *one* window anchored on view 0 that stretches to
-  cover the other views when they fit; it is not per-view.
+- **Window demand at the audit.** One window per level followed the first
+  local view and included other cameras that fit. The probe system then filtered
+  the frame's views itself. It now reads [residency's display demand](../residency.md#one-answer-to-which-views-count).
 - **ProbeCache bound:** none in bytes. `AskRetain(low, high)` has the upkeep forget probes outside the window's resident cells only once
   `table.Count > cells` (:2890-2922) **[opened]**. Bytes are measured for the report (`Bytes()`, :2862-2880;
   `probe-cache-bytes=` in `DescribeCache`, :321) **[opened]**. A reader spins: `Thread.SpinWait(iterations: 1);`
@@ -224,7 +220,7 @@ All paths are under `src/` unless stated.
 | Mesh region (per residency) | SdfWorldTables.MeshRegion.cs:217-229 | Quarter of device-local, ≤ ~4 GiB | Bounded per residency, not across residencies |
 | Every other `GpuRegion` (program tables, probe tables, probe scene, ...) | GpuRegion.cs | `MaxByteCount` only | High-water; grows, shrinks only where an owner calls `Shrink` |
 | `GpuRegion` host copies | GpuRegion.cs:394, 950, 1046, 1177 | None; `NativeMemory` outside `IAllocator` and the account | High-water |
-| `GpuMemoryPool` | Puck.Abstractions/Gpu/Device/GpuMemoryPool.cs:24 | No budget; `allocate` "throws when the device refuses" (:35-36) | High-water; frees an empty block only if it was a resource's own or the key keeps another empty one (:174-184) |
+| `GpuMemoryPool` | `Puck.Abstractions/Gpu/Device/GpuMemoryPool.cs` | No budget; `admit` throws when the account refuses and `allocate` when the device does; a deferring thread's placement is admitted there and refused as deferred while the provisioning thread makes the block | Keeps an emptied block until it stands idle `IdleSeconds` or a trim runs; a kept own block serves only a resource filling half of it |
 | `DirectXHeapArena` | Puck.DirectX/DirectXHeapArena.cs:25-55 | 64 MiB heaps (`HeapBytes`, :27) per (heap type, category, role) | High-water |
 | `VulkanMemoryArena` | Puck.Vulkan/VulkanMemoryArena.cs:18-42 | 64 MiB blocks (`BlockBytes`, :20) per (type, role, image) | High-water |
 | `GpuDeviceMemoryWork` (`memory.<backend>`) | Puck.Abstractions/Gpu/Counters/GpuDeviceMemoryWork.cs:32-81 | None: a ledger of allocated/released/peak by role | Observation only |
@@ -257,7 +253,7 @@ the same physical RAM `MemoryAccount.DefaultBudget` takes 3/4 of **[inference]**
 | **One byte authority** | `MemoryAccount` (Puck.Hosting). `GpuRegion` lives in Puck.Abstractions, below Puck.Hosting, so it can only report through `IAllocationObserver` (Puck.Abstractions/Memory/OwnedBuffer.cs:6-10), the interface `MemoryAccount.Owner` already implements (MemoryAccount.cs:106). Puck.Shaders references Puck.Hosting (Puck.Shaders.csproj:14), so the pipeline budget can reserve directly. `GpuDeviceMemoryWork` would become an owner feed or the account would read it | `ShaderPipelineMemoryBudget`'s separate quarter; each residency's own region limit (SdfWorldTables.cs:205); per-residency `SdfGpuWork` budgets (SdfWorldTables.cs:400); `RegionBudgetBytes` read from one residency's tables (Tiers.cs:65) |
 | **Eviction by priority** | `SdfMeshPathBake.Retier` spare/bias logic (Tiers.cs:232-408) reading one cross-residency reservation; `SdfMeshRegionArena.Plan` refusal (src/Puck.SdfVm/SdfMeshRegionArena.cs:197-213) and `ForgetUnnamed`; `SdfMeshRegionStore.EnsureCapacity` (the same region growth door) catching a device refusal and lowering the limit; the library's weight (SdfMeshLibrary.cs:315, 321-330) charging only cache-only payloads | Arena refusal that leaves draws out (a hole), the throw on refused growth, "coarsen every demand evenly" bias as the only response |
 | **Mapped demand through portal faces** | `SdfMeshDemand` gains points not from `frame.Views` (`Place` exists for offline use, SdfMeshDemand.cs:81-94); the producer is the fitted window camera already computed in `WorldScreenBinder.SharedViewOf` (Device.Session.cs:117-138) and `WorldSessionSceneEmitter` (WorldSessionSceneEmitter.cs:494-497); a residency must pack and upload its tables with no view rendered so `BindsBackgroundWork` (src/Puck.SdfVm/SdfWorldTables.Bindings.cs:61) holds | `ReserveArrivals`/`ReachForArrival`/`RendersForArrival` (`WorldViewGraphHost`), the `ArrivalShare` cases (in `CompleteFootprints`' footprint pass, `DecideFootprint` and `RootFilmedViews`), `WorldPortalVisibility.ArrivalShare`, and the arriving-world reads (`WorldScreenBinder.Nesting.cs:389`) |
-| **Lighting on the demand points** | `SdfMeshIrradiance.CaptureViewCameras`/`WindowAnchor`/`WindowLow`/`CaptureViewCameras` (:573-575, :925-985, :1225-1235) reading the residency's `SdfMeshDemand` instead of re-deriving from `frame.Views`; `StaticKey`/`StartSceneBuild` (:1290-1374) filtering to the window's reach; `ProbeCache.AskRetain` by bytes from the account; `ScenePendingDue` (:1267) | The second demand derivation; the whole-frame trace scene; cell-count retention |
+| **Lighting on the demand points** | `WindowLow` now reads `SdfMeshDemand.Display`. Remaining work includes filtering `StartSceneBuild` to the window's reach and pricing `ProbeCache.AskRetain` by bytes from the account. | Whole-frame trace scene; cell-count retention |
 | **Authored areas** | Candidates for "an existing volume vocabulary": `WorldPlacementSpatialVolume` with `WorldPlacementSpatialRole` `Occupation`/`Clearance`/`Influence` (Puck.World.Schema/WorldPlacementSpatial.cs:13-20, 51-57), whose influence channel "is opaque to the engine and is never interpreted" (:44); and `WorldGravityArea` bounds (WorldGravity.cs:69-75). Neither has openings. Consumption point: `SdfMeshPathBake.Prioritize`/`MeasureDemand` (src/Puck.SdfVm/SdfMeshPathBake.Residency.cs:90-106, 324-336) | Nothing (new) |
 | **Terrain tiles** | `SdfMeshBakeGroup` forms groups by instance, slot or union (`Selector` "its slot, `-(index + 1)` of its first separate instance, or WorldSelector", SdfMeshBakeGroup.cs:26-28); grep finds no `Terrain`/`Tile` class in `src/` | A whole large instance as one group with one tier and one demand box **[inference]** |
 
@@ -271,10 +267,6 @@ the same physical RAM `MemoryAccount.DefaultBudget` takes 3/4 of **[inference]**
    `ShaderPipelineMemoryBudget.DeviceLocalShare = 4UL` (:14), both over the device-local share helper on
    `GpuMemoryProfile`, neither a reservation from anything. The mesh one is per residency, so two routed
    residencies plus a pipeline instance can "own" three quarters at once **[inference]**.
-2. **Demand points derived twice from `frame.Views`:** `SdfMeshDemand.Observe` (SdfMeshDemand.cs:49-74) and
-   `SdfMeshIrradiance.CaptureViewCameras`/`WindowLow`/`WindowCamera` (:1225-1235, :966-976, :573-575), with
-   different filters (the bake skips zero-height and non-finite views; the irradiance skips only `Elsewhere` in
-   `CaptureViewCameras`).
 3. **Four byte ledgers for overlapping things:** `MemoryAccount` owners (host payloads), `GpuDeviceMemoryWork` (device
    allocations by role), the library's own LRU weight over `StorageBytes` (SdfMeshLibrary.cs:50-54, 315), and the
    region's named bytes copied into the bake (`m_regionNamedBytes`, src/Puck.SdfVm/SdfMeshPathBake.Residency.cs:352).

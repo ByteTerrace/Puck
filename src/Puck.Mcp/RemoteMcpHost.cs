@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Puck.Hosting;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -7,14 +6,6 @@ namespace Puck.Mcp;
 
 /// <summary>A composition-owned source of isolated delegated sessions. The caller owns and disposes each returned session.</summary>
 public abstract class RemoteMcpHost {
-    /// <summary>The tool definition for writing state vectors into admitted vector cells.</summary>
-    public static Tool StateVectorWriteTool { get; } = new() {
-        Name = "puck_state_vector_write",
-        Description = "Write a unit-norm signed-int8 vector into a declared vector-kind state row (`world.state.cell.set <row> <key> <vector>`) with the same authority and result shape as puck_exec. Vector dimensions must match the row's space; submitted means accepted, not yet applied.",
-        InputSchema = JsonElement.Parse($$$$$"""{"type":"object","properties":{"row":{"type":"string","description":"Declared vector-kind state row."},"key":{"type":["string","null"],"description":"Cell key; omitted, null, or empty writes $value."},"vector":{"type":"string","description":"Unpadded base64url of 8..1024 signed int8 components (none -128, non-zero, near unit length)."},"timeoutMs":{{{{{OperatorMcpServer.TimeoutMsProperty}}}}}},"required":["row","vector"],"additionalProperties":false}"""),
-        OutputSchema = OperatorMcpServer.ResultSchema,
-        Annotations = new() { DestructiveHint = true, IdempotentHint = false, OpenWorldHint = true, ReadOnlyHint = false },
-    };
     /// <summary>Whether the host is accepting new attachments; health checks never consume a session slot.</summary>
     public abstract bool IsReady { get; }
     /// <summary>Additional explicitly installed service tools. The host must enforce caller-specific grants at dispatch.</summary>

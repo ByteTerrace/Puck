@@ -25,7 +25,7 @@ namespace Puck.World.Server;
 /// capsule scaled unlike in X and Z is the superellipsoid elongated along its segment. Spheres and plain circular cylinders
 /// use their closest-point geometry, a rounded or chamfered rim included.
 /// A creation whose shapes carve, smooth or otherwise blend each other, or that carries relief, collides as its composed
-/// field (<see cref="CollidesAsField"/>); any other finite primitive uses its oriented bounding box
+/// field (<see cref="CreationStampEmitter.CollidesAsField"/>); any other finite primitive uses its oriented bounding box
 /// (<see cref="FixedStaticCollider.Box"/>). A
 /// solid screen still uses its world-axis bounding box, exact only for an axis-aligned slab. A sweep
 /// visits only the colliders a 4 m grid over world X and Z places near its move, and rejects any whose padded world
@@ -290,7 +290,7 @@ public sealed partial class WorldColliderSet : IContactField {
         m_liveFields = new FixedStaticCollider?[attachedRows.Count];
         for (var row = 0; (row < attachedRows.Count); row++) {
             var (placement, creation, _, rotation, reflection) = attachedRows[row];
-            m_fieldContactRows[row] = (movingOnly || CollidesAsField(document: creation.EngineDocument));
+            m_fieldContactRows[row] = (movingOnly || CreationStampEmitter.CollidesAsField(document: creation.EngineDocument));
             m_attachedFields[row] = ReliefCollider(creation.EngineDocument,
                 new FixedCreationStampTransform(FixedVector3.Zero, FixedQuaternion.Identity, attachedRows[row].FrameScale, ((reflection is { } normal) ? rotation.RotateInverse(vector: normal) : null)),
                 placement.Solid!.Margin, partitioned: false);
@@ -357,7 +357,7 @@ public sealed partial class WorldColliderSet : IContactField {
     public int PlaneCount { get; private init; }
     /// <summary>Gets the total collider count.</summary>
     public int SolidCount => ((((SphereCount + BoxCount) + CylinderCount) + PlaneCount) + FieldCount);
-    /// <summary>Gets the number of field colliders in the set: one per stamped copy of a creation that collides as its composed field (<see cref="CollidesAsField"/>).</summary>
+    /// <summary>Gets the number of field colliders in the set: one per stamped copy of a creation that collides as its composed field (<see cref="CreationStampEmitter.CollidesAsField"/>).</summary>
     public int FieldCount { get; private init; }
     /// <summary>Gets the number of solid spheres in the set.</summary>
     public int SphereCount { get; private init; }
@@ -398,7 +398,7 @@ public sealed partial class WorldColliderSet : IContactField {
             var copies = WorldPlacementStamp.Resolve(definition, placement, worldSeed: worldSeed).Count;
 
             // A creation that collides as its composed field compiles one field collider per copy that keeps a contact shape.
-            if (CollidesAsField(document: creation.EngineDocument)) {
+            if (CreationStampEmitter.CollidesAsField(document: creation.EngineDocument)) {
                 if (CreationStampEmitter.EmitsContact(document: creation.EngineDocument)) {
                     placementFields = BinaryIntegerFunctions.AddSaturating(left: placementFields, right: copies);
                 }
@@ -1000,7 +1000,7 @@ public sealed partial class WorldColliderSet : IContactField {
         var cylinders = 0;
         var planes = 0;
         var fields = 0;
-        var composed = CollidesAsField(document: creation.EngineDocument);
+        var composed = CreationStampEmitter.CollidesAsField(document: creation.EngineDocument);
         var rotation = stamp.FixedRotation;
         var fieldsByFrame = (composed ? new Dictionary<FixedCreationStampTransform, Puck.SignedDistance.Queries.SdfFieldEvaluator>() : null);
 
@@ -1438,12 +1438,16 @@ public sealed partial class WorldColliderSet : IContactField {
     /// <param name="displacement">The foot point's displacement under the carrier's translation and yaw, or, on a net
     /// row, the net's own movement under the foot over its latest step.</param>
     /// <param name="supportRow">The moving row whose material surface supplies the displacement.</param>
+    /// <param name="turn">The carrier's rotation over the same refreshes, which a rider's heading turns by; identity
+    /// for a carrier that did not turn, a net and a newly born solid.</param>
     /// <param name="stepTicks">The step's length, in engine ticks, over which a net's movement is read.</param>
     /// <returns>Whether a moving support was found.</returns>
     public bool TryRideDisplacement(FixedVector3 position, in FixedQuaternion orientation, in FixedVector3 up,
-        ReadOnlySpan<FixedBodyColliderVolume> volumes, ulong stepTicks, out FixedVector3 displacement, out int supportRow) {
+        ReadOnlySpan<FixedBodyColliderVolume> volumes, ulong stepTicks, out FixedVector3 displacement, out int supportRow,
+        out FixedQuaternion turn) {
         displacement = FixedVector3.Zero;
         supportRow = -1;
+        turn = FixedQuaternion.Identity;
         var found = false;
         var bestDepth = FixedQ4816.Zero;
         var skin = ContactReach;
@@ -1479,6 +1483,7 @@ public sealed partial class WorldColliderSet : IContactField {
                     supportRow = row;
                     bestDepth = push.Penetration;
                     displacement = carried;
+                    turn = FixedQuaternion.Identity;
                     continue;
                 }
                 if (m_attachedScales[row] != m_previousAttachedScales[row]) {
@@ -1500,6 +1505,7 @@ public sealed partial class WorldColliderSet : IContactField {
                     Y: FusedArithmetic.MultiplyDivide(local.Y, m_attachedScales[row], m_previousAttachedScales[row]),
                     Z: FusedArithmetic.MultiplyDivide(local.Z, m_attachedScales[row], m_previousAttachedScales[row]));
                 displacement = ((m_attachedOrigins[row] + (sameRotation ? local : m_attachedRotations[row].Rotate(vector: local))) - carriedPoint);
+                turn = (sameRotation ? FixedQuaternion.Identity : (m_attachedRotations[row] * m_previousAttachedRotations[row].Conjugate()).Normalize());
             }
         }
         if (!found) {
@@ -1533,7 +1539,8 @@ public sealed partial class WorldColliderSet : IContactField {
                 }
             }
         }
-        return (found && (displacement != FixedVector3.Zero));
+        // A rider on a turning carrier's axis moves nowhere and still turns with it.
+        return (found && ((displacement != FixedVector3.Zero) || (turn != FixedQuaternion.Identity)));
     }
 
     // Every solve runs the static field's own query with the attached solids as its per-tick colliders: RefreshAttached

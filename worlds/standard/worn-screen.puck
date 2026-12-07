@@ -130,10 +130,13 @@ function wornScreenSwings(part, mount, side, isRight, pose = wornScreenPose) = (
 
 // The drivers the screen's swings ride: each arm's raise follows the menu's eased aim (menu.puck's `menuRaise<Side>`),
 // 1 the focused read's whole pose, and its cover rides the same aim at a quarter turn a unit. For a creation's `drivers`.
-let wornScreenDrivers = flatMap([["left", "Left"], ["right", "Right"]], s => [
-  { name: $"worn-screen-{s[0]}", signal: $"state.menuRaise{s[1]}.$body", cadence: 1, when ["always"] }
-  { name: $"worn-screen-cover-{s[0]}", signal: $"state.menuRaise{s[1]}.$body", cadence: 1.5707963, when ["always"] }
-])
+let wornScreenDrivers = flatMap(
+  [["left", "Left"], ["right", "Right"]],
+  s => [
+    { name: $"worn-screen-{s[0]}", signal: $"state.menuRaise{s[1]}.$body", cadence: 1, when ["always"] }
+    { name: $"worn-screen-cover-{s[0]}", signal: $"state.menuRaise{s[1]}.$body", cadence: 1.5707963, when ["always"] }
+  ]
+)
 
 // The chase camera's focus while the menu is open (camera.puck's `focusFraming`): it eases in toward the side whose arm
 // rises, as far as that arm rises (all the way in the focused read, part way in the glance read).

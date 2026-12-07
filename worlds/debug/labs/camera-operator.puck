@@ -21,9 +21,9 @@
 // Its document id is `camera-operator-lab`.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "camera-operator-lab"
 
+import "stage" defaults
 import "lab-standard"
 import "../still-noon"
 import "../../standard/skies"

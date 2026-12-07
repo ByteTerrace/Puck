@@ -42,13 +42,7 @@ public readonly record struct HostStartProfile(HostStartKind Kind, string? Devic
     /// <returns>The token, or <see langword="null"/> for a missing or blank name.</returns>
     public static string? DocumentToken(string? document) => (string.IsNullOrWhiteSpace(value: document)
         ? null
-        : string.Create(length: document.Trim().Length, state: document.Trim(), action: static (span, name) => {
-            for (var index = 0; (index < span.Length); index++) {
-                var character = char.ToLowerInvariant(c: name[index]);
-
-                span[index] = ((char.IsAsciiLetterLower(c: character) || char.IsAsciiDigit(c: character) || (character is '_' or '-')) ? character : '-');
-            }
-        }));
+        : Puck.Confinement.PortablePath.NameOf(keepUnderscore: true, text: document.Trim()));
 
     /// <summary>Returns the document a World booted from a world path is measured under: the path's last name up to its
     /// first dot, as a token (<see cref="DocumentToken"/>). That is a package folder's name or a world file's stem, the same
@@ -66,15 +60,24 @@ public readonly record struct HostStartProfile(HostStartKind Kind, string? Devic
         return DocumentToken(document: ((dot < 0) ? leaf : leaf[..dot]));
     }
     /// <summary>Gets the profile with only the dimensions its kind measures (a device, a store and a document matter to a
-    /// windowed World alone): the key a window of observations is kept under, and the profile a file name or a hold
-    /// records.</summary>
-    public HostStartProfile Class => ((Kind == HostStartKind.WindowedWorld)
-        ? new HostStartProfile(Kind: Kind, Device: (string.IsNullOrWhiteSpace(value: Device) ? null : Device.Trim().ToLowerInvariant()), Store: Store, Document: DocumentToken(document: Document))
-        : new HostStartProfile(Kind: Kind));
+    /// windowed World; a document to an offline bake, whose whole-world run of one document reaches about twice what a
+    /// selection of its prototypes does): the key a window of observations is kept under, and the profile a file name or a
+    /// hold records. An offline bake of a selection names no document, so selections share one window apart from every
+    /// whole-world run.</summary>
+    public HostStartProfile Class => Kind switch {
+        HostStartKind.WindowedWorld => new HostStartProfile(Kind: Kind, Device: (string.IsNullOrWhiteSpace(value: Device) ? null : Device.Trim().ToLowerInvariant()), Store: Store, Document: DocumentToken(document: Document)),
+        HostStartKind.OfflineBake => new HostStartProfile(Kind: Kind, Document: DocumentToken(document: Document)),
+        _ => new HostStartProfile(Kind: Kind),
+    };
     /// <summary>Gets <see cref="Class"/> without its document: the profile of any World of the same kind, backend and store.
-    /// Every observation of a document's start is also one of this profile, so a start of a document this machine has not
-    /// measured, and a start that names no document, is judged by what such Worlds reached here.</summary>
+    /// Every observation of a windowed World's start is also one of this profile, so a start of a document this machine has
+    /// not measured, and a start that names no document, is judged by what such Worlds reached here
+    /// (<see cref="SharesAnyDocument"/>).</summary>
     public HostStartProfile AnyDocument => (Class with { Document = null });
+    /// <summary>Gets whether the profile's observations also teach, and its estimate falls back to, <see cref="AnyDocument"/>:
+    /// a windowed World's, whose documents differ by degree. An offline bake's never: its profile without a document is a
+    /// selection's, which a whole-world run would swamp and which would understate a whole-world run.</summary>
+    public bool SharesAnyDocument => ((Kind == HostStartKind.WindowedWorld) && (Class.Document is not null));
     /// <summary>Gets the name of <see cref="Class"/>: the kind, then the backend when it has one, then <c>cold</c> for a cold
     /// store, joined with dots, then <c>@</c> and the document token when it has one (<c>WindowedWorld</c>,
     /// <c>WindowedWorld.vulkan</c>, <c>WindowedWorld.directx.cold@debug</c>).</summary>

@@ -1,10 +1,12 @@
 using Puck.Assets.Documents;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Lowering;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Parsing;
+using static Puck.Assets.BinaryCacheEntry;
 
 namespace Puck.World.Transpiler.Lowering;
 
@@ -33,14 +35,12 @@ public static partial class WorldDocumentEmitter {
             scope: scope
         ) ?? string.Empty);
 
-        // A bare identifier in the name position that is also a bound template parameter never reached Rename, so
+        // A bare identifier in the name position that is also an active template parameter never reached Rename, so
         // the rule would take the parameter's own spelling and every instantiation would mint the same name.
         if (
+            !rule.NameQuoted &&
             (rule.NameExpression is null) &&
-            IsBoundTemplateParameter(
-            name: written,
-            scope: scope
-        )
+            scope.ActiveTemplateParameters.Contains(item: written)
         ) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.RuleNameNotLiteral,
@@ -63,186 +63,263 @@ public static partial class WorldDocumentEmitter {
         );
 
         // A local is read by its bare name wherever the rule spells an expression, whichever statement declares
-        // it, so the names are gathered before any of the rule's text is parsed.
-        var localNames = new HashSet<string>(comparer: StringComparer.Ordinal);
-
-        foreach (var inherited in (scopeContext?.Locals ?? [])) {
-            if (inherited["name"]?.ToString() is { Length: > 0 } inheritedName) {
-                _ = localNames.Add(item: inheritedName);
-            }
-        }
-        // A compile-time `for` in the body is unrolled first, so the locals it declares are known by their resolved
-        // names before any expression that reads them is bound.
-        var body = DocumentLowering.ExpandBody(
-            scope: scope,
-            statements: rule.Statements
-        ).ToList();
-
-        RefuseLateLocals(statements: body.Select(selector: static item => item.Statement), scope: scope);
-
-        foreach (var (statement, statementScope) in body) {
-            if (statement is LocalStatementNode declared) {
-                _ = localNames.Add(item: DocumentLowering.ResolveLocalName(local: declared, scope: statementScope));
-            }
-        }
+        // it, so the names are gathered before any of the rule's text is parsed. Direct locals and the rule's own
+        // pool binding are registered ahead of ExpandBody so a rule-body `if` never mistakes a local or pool binding
+        // for a compile-time constant of the same name.
+        var bindings = PoolBindings(scope: scope);
+        var poolBindings = bindings.Names;
+        var addedPoolBinding = ((rule.PoolBinding is { } binding) && poolBindings.Add(item: binding));
+        var bindingPools = bindings.Pools;
+        string? previousPool = null;
+        var assignedPool = false;
+        var inRule = default(DocumentAnnotation<bool?>.Holding);
 
         var obj = new JsonObject { ["name"] = ruleName };
-        // The explicit model form can carry a postfix program that exceeds the source operand's nesting limit.
-        // Register its declarations before binding the gate and effects, as for local statements.
-        var keepsExplicitLocals = (localNames.Count == 0);
-        if (keepsExplicitLocals) {
+
+        try {
+            if ((rule.PoolForEach is { } pool) && (rule.PoolBinding is { } poolBinding)) {
+                var resolvedPool = ResolvePoolName(name: pool, scope: scope, span: rule.Span);
+
+                _ = bindingPools.TryGetValue(key: poolBinding, value: out previousPool);
+                bindingPools[poolBinding] = resolvedPool;
+                assignedPool = true;
+                RefusePoolBindingRowCollision(alias: poolBinding, scope: scope, span: rule.Span);
+                obj["poolForEach"] = new JsonObject { ["pool"] = resolvedPool, ["binding"] = poolBinding };
+            }
+
+            var localNames = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+            foreach (var inherited in (scopeContext?.Locals ?? [])) {
+                if (inherited["name"]?.ToString() is { Length: > 0 } inheritedName) {
+                    _ = localNames.Add(item: inheritedName);
+                }
+            }
+            foreach (var direct in rule.Statements) {
+                if ((direct is LocalStatementNode declared) && (declared.NameExpression is null)) {
+                    _ = localNames.Add(item: declared.Name);
+                }
+            }
+
+            using var ruleLocals = BindRuleLocals(scope, localNames);
+
+            // A compile-time `for`, `if`, `let` or rule template in the body is unrolled first, so the locals it
+            // declares are known by their resolved names before any later condition or expression that reads them.
+            var body = new List<(StatementNode Statement, DocumentScope Scope)>();
+
+            foreach (var item in DocumentLowering.ExpandBody(
+                statements: rule.Statements,
+                scope: scope,
+                inRuleBody: true,
+                foldIf: TryFoldCompileTimeIf
+            )) {
+                if (item.Statement is LocalStatementNode declared) {
+                    _ = localNames.Add(item: DocumentLowering.ResolveLocalName(local: declared, scope: item.Scope));
+                }
+                body.Add(item: item);
+            }
+
+            // Pre-lower explicit `locals [...]` properties so their declared names are visible to gates, effects and
+            // sibling locals regardless of where they appear, while preserving exact source order when building `locals`.
+            Dictionary<PropertyNode, JsonNode?>? explicitLocalsByProp = null;
+
             foreach (var (statement, statementScope) in body) {
                 if (statement is PropertyNode { Name: "locals" } property) {
-                    DocumentLowering.AssignMember(
-                        key: property.Name,
-                        scope: statementScope,
-                        span: property.Span,
-                        target: obj,
-                        value: LowerModelMember(holder: typeof(WorldRule), property: property, scope: statementScope)
-                    );
-                }
-            }
-            if (obj["locals"] is JsonArray explicitLocals) {
-                foreach (var local in explicitLocals) {
-                    if ((local is JsonObject declaration) && (declaration["name"]?.ToString() is { Length: > 0 } name)) {
-                        _ = localNames.Add(item: name);
+                    explicitLocalsByProp ??= new Dictionary<PropertyNode, JsonNode?>(comparer: ReferenceEqualityComparer.Instance);
+                    var loweredLocals = LowerModelMember(holder: typeof(WorldRule), property: property, scope: statementScope);
+
+                    explicitLocalsByProp[property] = loweredLocals;
+                    if (loweredLocals is JsonArray explicitLocals) {
+                        foreach (var local in explicitLocals) {
+                            if ((local is JsonObject declaration) && (declaration["name"]?.ToString() is { Length: > 0 } name)) {
+                                _ = localNames.Add(item: name);
+                            }
+                        }
                     }
                 }
             }
-        }
 
-        using var ruleLocals = ExpressionSpelling.WithLocals(locals: localNames);
+            inRule = InRuleAnnotation.Hold(scope: scope, value: true);
 
-        var prevRule = (scope.Annotations.TryGetValue(key: "CurrentRule", value: out var pr) ? pr : null);
+            var effects = new JsonArray();
+            JsonArray? locals = null;
 
-        scope.Annotations["CurrentRule"] = obj;
-
-        var effects = new JsonArray();
-        JsonArray? locals = null;
-        var poolBindings = GetPoolBindings(scope: scope);
-        var addedPoolBinding = ((rule.PoolBinding is { } binding) && poolBindings.Add(item: binding));
-        var bindingPools = GetPoolBindingPools(scope: scope);
-
-        if ((rule.PoolForEach is { } pool) && (rule.PoolBinding is { } poolBinding)) {
-            bindingPools[poolBinding] = pool;
-            RefusePoolBindingRowCollision(alias: poolBinding, scope: scope, span: rule.Span);
-            obj["poolForEach"] = new JsonObject { ["pool"] = pool, ["binding"] = poolBinding };
-        }
-
-        if (scopeContext?.Locals is { Count: > 0 } parentLocals) {
-            locals = [];
-            foreach (var l in parentLocals) {
-                locals.AppendNode(item: l.DeepClone());
+            if (scopeContext?.Locals is { Count: > 0 } parentLocals) {
+                locals = [];
+                foreach (var l in parentLocals) {
+                    locals.AppendNode(item: l.DeepClone());
+                }
             }
-        }
 
-        foreach (var (stmt, stmtScope) in body) {
-            switch (stmt) {
-                case WhenStatementNode when1:
-                    var ruleGate = LowerPredicate(
-                        node: when1.Predicate,
-                        ruleObj: obj,
-                        scope: stmtScope
-                    );
+            foreach (var (stmt, stmtScope) in body) {
+                using var origin = stmtScope.EnterOrigin();
 
-                    // A `when` constants decide true adds no conjunct, so a rule with no other gate has none.
-                    if (IsAlways(gate: ruleGate)) {
+                switch (stmt) {
+                    case WhenStatementNode when1:
+                        var ruleGate = LowerPredicate(
+                            node: when1.Predicate,
+                            ruleObj: obj,
+                            scope: stmtScope
+                        );
+
+                        // A `when` constants decide true adds no conjunct, so a rule with no other gate has none.
+                        if (IsAlways(gate: ruleGate)) {
+                            break;
+                        }
+                        scope.SourceMap?.Register(
+                            jsonPointer: DocumentJsonPointer.Child(name: "gate", pointer: rulePointer),
+                            span: when1.Span
+                        );
+                        obj["gate"] = CombineGates(existing: (obj["gate"] as JsonObject), newGate: ruleGate);
                         break;
-                    }
-                    scope.SourceMap?.Register(
-                        jsonPointer: DocumentJsonPointer.Child(name: "gate", pointer: rulePointer),
-                        span: when1.Span
-                    );
-                    obj["gate"] = CombineGates(existing: (obj["gate"] as JsonObject), newGate: ruleGate);
-                    break;
-                case LocalStatementNode local:
-                    locals ??= [];
-                    scope.SourceMap?.Register(
-                        jsonPointer: DocumentJsonPointer.Child(index: locals.Count, pointer: DocumentJsonPointer.Child(name: "locals", pointer: rulePointer)),
-                        span: local.Span
-                    );
-                    locals.AppendNode(item: LowerLocal(local: local, scope: stmtScope));
-                    break;
-                case DecisionBlockNode decision:
-                    scope.SourceMap?.Register(
-                        jsonPointer: DocumentJsonPointer.Child(name: "decision", pointer: rulePointer),
-                        span: decision.Span
-                    );
-                    obj["decision"] = LowerDecisionBlock(
-                        decision: decision,
-                        scope: stmtScope
-                    );
-                    break;
-                case PropertyNode { Name: "forEach", Value: CallExpressionNode sweep }:
-                    obj["forEach"] = LowerSweepSource(scope: stmtScope, sweep: sweep);
-                    break;
-                case PropertyNode { Name: "locals" } when keepsExplicitLocals:
-                    break;
-                case PropertyNode prop:
-                    var loweredProp = LowerModelMember(holder: typeof(WorldRule), property: ZoneTableLiteral(property: prop, scope: stmtScope), scope: stmtScope);
-                    DocumentLowering.AssignMember(
-                        key: prop.Name,
-                        scope: stmtScope,
-                        span: prop.Span,
-                        target: obj,
-                        value: loweredProp
-                    );
-                    break;
-                case EffectStatementNode or ExpressionStatementNode:
-                    AppendEffect(
-                        effects: effects,
-                        pointer: DocumentJsonPointer.Child(name: "effects", pointer: rulePointer),
-                        ruleObj: obj,
-                        scope: stmtScope,
-                        statement: stmt
-                    );
-                    break;
-            }
-        }
+                    case LocalStatementNode local:
+                        locals ??= [];
+                        var loweredLocal = LowerLocal(local: local, scope: stmtScope);
 
-        if (scopeContext?.Gate is not null) {
-            obj["gate"] = CombineGates(existing: ((JsonObject)scopeContext.Gate.DeepClone()), newGate: (obj["gate"] as JsonObject));
-        }
+                        scope.SourceMap?.Register(
+                            jsonPointer: DocumentJsonPointer.Child(index: locals.Count, pointer: DocumentJsonPointer.Child(name: "locals", pointer: rulePointer)),
+                            span: local.Span
+                        );
+                        locals.AppendNode(item: loweredLocal);
+                        break;
+                    case DecisionBlockNode decision:
+                        scope.SourceMap?.Register(
+                            jsonPointer: DocumentJsonPointer.Child(name: "decision", pointer: rulePointer),
+                            span: decision.Span
+                        );
+                        obj["decision"] = LowerDecisionBlock(
+                            decision: decision,
+                            scope: stmtScope
+                        );
+                        break;
+                    case PropertyNode { Name: "forEach", Value: CallExpressionNode sweep }:
+                        obj["forEach"] = LowerSweepSource(scope: stmtScope, sweep: sweep);
+                        break;
+                    case PropertyNode { Name: "locals" } prop: {
+                            var loweredLocals = ((explicitLocalsByProp is not null) && explicitLocalsByProp.TryGetValue(key: prop, value: out var cached)
+                                ? cached
+                                : LowerModelMember(holder: typeof(WorldRule), property: prop, scope: stmtScope));
 
-        if (scopeContext?.Properties is { Count: > 0 } parentProps) {
-            foreach (var (k, v) in parentProps) {
-                if (!obj.ContainsKey(propertyName: k)) {
-                    obj[k] = v?.DeepClone();
-                } else if ((k == "zones") && (v is JsonArray scopeZones) && (obj["zones"] is JsonArray ruleZones)) {
-                    var existingSet = new HashSet<string>(comparer: StringComparer.Ordinal);
+                            if (loweredLocals is JsonArray arr) {
+                                locals ??= [];
+                                var items = arr.ToList();
 
-                    foreach (var item in ruleZones) {
-                        if (item?.ToString() is { } s) {
-                            existingSet.Add(item: s);
+                                arr.Clear();
+                                foreach (var item in items) {
+                                    scope.SourceMap?.Register(
+                                        jsonPointer: DocumentJsonPointer.Child(index: locals.Count, pointer: DocumentJsonPointer.Child(name: "locals", pointer: rulePointer)),
+                                        span: prop.Span
+                                    );
+                                    locals.AppendNode(item: item);
+                                }
+                            } else {
+                                DocumentLowering.AssignMember(
+                                    key: prop.Name,
+                                    scope: stmtScope,
+                                    span: prop.Span,
+                                    target: obj,
+                                    value: loweredLocals
+                                );
+                            }
+                            break;
                         }
-                    }
-                    foreach (var item in scopeZones) {
-                        if ((item?.ToString() is { } s) && existingSet.Add(item: s)) {
-                            ruleZones.AppendNode(item: item.DeepClone());
+                    case PropertyNode { Name: "effects" } prop: {
+                            var loweredEffects = LowerModelMember(holder: typeof(WorldRule), property: prop, scope: stmtScope);
+
+                            if (loweredEffects is JsonArray arr) {
+                                var items = arr.ToList();
+
+                                arr.Clear();
+                                foreach (var item in items) {
+                                    scope.SourceMap?.Register(
+                                        jsonPointer: DocumentJsonPointer.Child(index: effects.Count, pointer: DocumentJsonPointer.Child(name: "effects", pointer: rulePointer)),
+                                        span: prop.Span
+                                    );
+                                    effects.AppendNode(item: item);
+                                }
+                            } else {
+                                DocumentLowering.AssignMember(
+                                    key: prop.Name,
+                                    scope: stmtScope,
+                                    span: prop.Span,
+                                    target: obj,
+                                    value: loweredEffects
+                                );
+                            }
+                            break;
+                        }
+                    case PropertyNode prop:
+                        var loweredProp = LowerModelMember(holder: typeof(WorldRule), property: ZoneTableLiteral(property: prop, scope: stmtScope), scope: stmtScope);
+                        scope.SourceMap?.Register(
+                            jsonPointer: DocumentJsonPointer.Child(name: prop.Name, pointer: rulePointer),
+                            span: prop.Span
+                        );
+                        DocumentLowering.AssignMember(
+                            key: prop.Name,
+                            scope: stmtScope,
+                            span: prop.Span,
+                            target: obj,
+                            value: loweredProp
+                        );
+                        break;
+                    case EffectStatementNode or ExpressionStatementNode:
+                        AppendExpandedEffect(
+                            effects: effects,
+                            pointer: DocumentJsonPointer.Child(name: "effects", pointer: rulePointer),
+                            ruleObj: obj,
+                            scope: stmtScope,
+                            statement: stmt
+                        );
+                        break;
+                    default:
+                        ReportUnrecognizedSectionStatement(
+                            admitted: "'local', 'when', 'decision', rule properties and effect statements",
+                            scope: stmtScope,
+                            section: "rule",
+                            stmt: stmt
+                        );
+                        break;
+                }
+            }
+
+            if (scopeContext?.Gate is not null) {
+                obj["gate"] = CombineGates(existing: ((JsonObject)scopeContext.Gate.DeepClone()), newGate: (obj["gate"] as JsonObject));
+            }
+
+            if (scopeContext?.Properties is { Count: > 0 } parentProps) {
+                foreach (var (k, v) in parentProps) {
+                    if (!obj.ContainsKey(propertyName: k)) {
+                        obj[k] = v?.DeepClone();
+                    } else if ((k == "zones") && (v is JsonArray scopeZones) && (obj["zones"] is JsonArray ruleZones)) {
+                        var existingSet = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+                        foreach (var item in ruleZones) {
+                            if (item?.ToString() is { } s) {
+                                existingSet.Add(item: s);
+                            }
+                        }
+                        foreach (var item in scopeZones) {
+                            if ((item?.ToString() is { } s) && existingSet.Add(item: s)) {
+                                ruleZones.AppendNode(item: item.DeepClone());
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // An authored `effects:`/`locals:` property is the whole array; the statement-built one only fills in when
-        // no property named it, so neither spelling silently erases the other.
-        if (
-            (effects.Count > 0) ||
-            !obj.ContainsKey(propertyName: "effects")
-        ) {
-            obj["effects"] = effects;
-        }
-        if (locals is not null) {
-            obj["locals"] = locals;
-        }
+            if ((effects.Count > 0) || !obj.ContainsKey(propertyName: "effects")) {
+                obj["effects"] = effects;
+            }
+            if (locals is not null) {
+                RefuseEarlyLocals(locals: [.. locals], scope: scope);
+                obj["locals"] = locals;
+            }
 
-        scope.Annotations["CurrentRule"] = prevRule;
-        if (addedPoolBinding) {
-            _ = poolBindings.Remove(item: rule.PoolBinding!);
-            _ = bindingPools.Remove(key: rule.PoolBinding!);
+        } finally {
+            inRule.Dispose();
+            if (addedPoolBinding) { _ = poolBindings.Remove(item: rule.PoolBinding!); }
+            if (assignedPool) { RestoreBoundPool(alias: rule.PoolBinding!, pools: bindingPools, previous: previousPool); }
+            scope.CurrentPointer = oldPointer;
         }
-        scope.CurrentPointer = oldPointer;
         rulesArr.AppendNode(item: obj);
     }
 
@@ -304,240 +381,289 @@ public static partial class WorldDocumentEmitter {
         value: property.Value
     );
     private static JsonObject LowerLocal(LocalStatementNode local, DocumentScope scope) {
-        var text = BindOperand(operand: local.Expression, scope: scope);
-
-        return new JsonObject {
+        var program = BindOperand(operand: local.Expression, scope: scope);
+        var lowered = new JsonObject {
             ["name"] = DocumentLowering.ResolveLocalName(local: local, scope: scope),
-            ["expression"] = DocumentExpression(text: text),
+            ["expression"] = ExpressionProgramJsonConverter.ToNode(program),
         };
+
+        WrittenLocals.AddOrUpdate(key: lowered, value: new WrittenLocal(Local: local, SourcePath: scope.SourcePath));
+        return lowered;
     }
-    private static void RefuseLateLocals(IEnumerable<StatementNode> statements, DocumentScope scope, bool afterGate = false) {
-        foreach (var statement in statements) {
-            if ((statement is LocalStatementNode local) && afterGate) {
-                scope.Diagnostics.ReportError(
-                    code: PuckDiagnosticCodes.InvalidValue,
-                    message: $"local '{local.Name}' after a gate or effect would read before that statement. Move the local declaration before the first gate or effect.",
-                    span: local.Span
-                );
+    // `cell = cell + n` with a whole number `n` is `cell += n`: the same read, kind and checked addition, so the two
+    // spellings lower to one write. Only an unkeyed cell whose name the operand reads as that cell (no local, binding or
+    // loop variable of the name) qualifies; the right side is `n` alone.
+    private static RhsOperandNode? SelfAdd(SetCellStatementNode statement, DocumentScope scope) {
+        if ((statement.Target.Key is not null) || (statement.Rhs is not RhsOperandNode { Expression: { Syntax: { } syntax } operand } rhs) ||
+            (ExpressionSpelling.Ungrouped(node: syntax) is not ExpressionSpelling.Binary { Operator: "+", Left: ExpressionSpelling.SourceName { Quoted: false } read, Right: ExpressionSpelling.Literal { Value: { Scale: 0 } } step }) ||
+            (read.Name != statement.Target.Name) || (RuleLocalsOf(scope)?.Contains(item: read.Name) == true) ||
+            scope.RuleBinders.Contains(item: read.Name) || scope.Locals.ContainsKey(key: read.Name) || scope.Constants.ContainsKey(key: read.Name)) {
+            return null;
+        }
+        return rhs with { Expression = operand with { Syntax = step } };
+    }
+    // The statement each lowered local was written as, for a refusal that names it (RefuseEarlyLocals).
+    [SideTable(reason: "attaches the authored statement to each lowered local, which no code derives from the lowered node")]
+    private static readonly ConditionalWeakTable<JsonObject, WrittenLocal> WrittenLocals = [];
+    private sealed record WrittenLocal(LocalStatementNode Local, string? SourcePath);
+    // A rule's locals are evaluated in declared order, all of them before its gate and effects, so only a local can
+    // read one declared after it, which has nothing to read yet; that read is refused at the local that makes it, naming
+    // both locals as the author wrote them. Which names a local reads is what its lowered program reads as a local.
+    private static void RefuseEarlyLocals(IReadOnlyList<JsonNode?> locals, DocumentScope scope) {
+        var names = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var declared = new Dictionary<string, JsonObject>(comparer: StringComparer.Ordinal);
+
+        foreach (var node in locals) {
+            if ((node is JsonObject local) && (local["name"]?.GetValue<string>() is { } name)) { names.Add(item: name); declared.TryAdd(key: name, value: local); }
+        }
+        var seen = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+        foreach (var node in locals) {
+            if ((node is not JsonObject local) || (local["name"]?.GetValue<string>() is not { } name)) { continue; }
+            if (WrittenLocals.TryGetValue(key: local, value: out var written) && local["expression"] is { } expression) {
+                var program = ExpressionProgramJsonConverter.FromNode(expression);
+                foreach (var read in LocalNames(program: program).Distinct(comparer: StringComparer.Ordinal)) {
+                    if (!names.Contains(item: read) || seen.Contains(item: read)) { continue; }
+                    var problem = ((read == name)
+                        ? $"'local {name}' reads '{name}', itself, which has no value until it is declared"
+                        : $"'local {name}' reads '{read}' before 'local {read}' declares it, so there is nothing to read yet");
+
+                    scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
+                        code: PuckDiagnosticCodes.LocalReadEarly,
+                        message: DiagnosticText.Compose(fix: $"Declare 'local {read}' above 'local {name}'", problem: problem),
+                        span: written.Local.Expression.Span
+                    ) with {
+                        Related = ((read != name) && declared.TryGetValue(key: read, value: out var later) && WrittenLocals.TryGetValue(key: later, value: out var laterWritten))
+                            ? new DiagnosticRelated(Message: $"'local {read}' is declared here.", SourcePath: laterWritten.SourcePath, Span: laterWritten.Local.Span)
+                            : null,
+                    });
+                }
             }
-            afterGate |= ((statement is WhenStatementNode or EffectStatementNode or ExpressionStatementNode or
-                DecisionBlockNode or RuleBlockNode or RuleScopeNode or StabilizeGroupNode or WorkflowNode) ||
-                (statement is PropertyNode { Name: "gate" or "effects" or "decision" }));
-        }
-    }
-
-    // The text a document holds names a reserved channel and a rule local in full. An expression that reads one is
-    // therefore written in the document's spelling; any other stays as the author wrote it.
-    internal static string DocumentExpression(string text) {
-        if (
-            !ExpressionSpelling.TryParse(
-                error: out _,
-                program: out var program,
-                text: text
-            ) ||
-            !ReadsReserved(program: program)
-        ) {
-            return text;
+            seen.Add(item: name);
         }
 
-        return (ExpressionSpelling.TryPrint(
-            program: program,
-            text: out var printed
-        )
-            ? printed
-            : text
-        );
-
-        static bool ReadsReserved(ExpressionProgram program) => (
-            AnyReserved(instructions: program.Instructions) ||
-            program.Subprograms.Any(predicate: static subprogram => AnyReserved(instructions: subprogram.Instructions))
-        );
-        static bool AnyReserved(IReadOnlyList<Instruction> instructions) => instructions.Any(predicate: static instruction => (
-            (instruction.Payload is InstructionPayload.State state) &&
-            ((state.Name.Call is not null) || (state.Key?.Call is not null))
-        ));
+        static IEnumerable<string> LocalNames(ExpressionProgram program) => program.Instructions.Concat(second: program.Subprograms.SelectMany(selector: static subprogram => subprogram.Instructions))
+            .SelectMany(selector: static instruction => (instruction.Payload is InstructionPayload.State state) ? (IEnumerable<StateChannelRef?>)[state.Name, state.Key] : [])
+            .Select(selector: static channel => channel?.Spelling)
+            .Where(predicate: static spelled => (spelled?.StartsWith(value: RuleFacts.LocalPrefix, comparisonType: StringComparison.Ordinal) == true))
+            .Select(selector: static spelled => spelled![RuleFacts.LocalPrefix.Length..]);
     }
 
     private static JsonObject LowerDecisionBlock(DecisionBlockNode decision, DocumentScope scope) {
         var decisionPointer = DocumentJsonPointer.Child(name: "decision", pointer: scope.CurrentPointer);
         var obj = new JsonObject();
         var options = new JsonArray();
-        decimal? periodSeconds = null;
-        var mode = "HighestScore";
-        var sawMode = false;
-        var scoreKind = "Fixed";
-        var sawScoreKind = false;
-        var commitmentSeconds = 0M;
-        var sawCommitmentSeconds = false;
-        var incumbentBonus = 0M;
-        var sawIncumbentBonus = false;
-        var seed = 0L;
-        var sawSeed = false;
 
-        foreach (var stmt in decision.Statements) {
+        foreach (var (stmt, stmtScope) in DocumentLowering.ExpandBody(
+            statements: decision.Statements,
+            scope: scope,
+            inRuleBody: false
+        )) {
             switch (stmt) {
-                case PropertyNode { Name: "periodSeconds" } p:
-                    periodSeconds = ToDecimalNode(node: LowerExpression(
-                        p.Value,
-                        scope,
-                        p.Name
-                    ));
-                    break;
-                case PropertyNode { Name: "mode" } p:
-                    mode = (LowerModelMember(holder: DecisionModel, property: p, scope: scope)?.ToString() ?? mode);
-                    sawMode = true;
-                    break;
-                case PropertyNode { Name: "scoreKind" } p:
-                    scoreKind = (LowerModelMember(holder: DecisionModel, property: p, scope: scope)?.ToString() ?? scoreKind);
-                    sawScoreKind = true;
-                    break;
-                case PropertyNode { Name: "commitmentSeconds" } p:
-                    commitmentSeconds = ToDecimalNode(node: LowerExpression(
-                        p.Value,
-                        scope,
-                        p.Name
-                    ));
-                    sawCommitmentSeconds = true;
-                    break;
-                case PropertyNode { Name: "incumbentBonus" } p:
-                    incumbentBonus = ToDecimalNode(node: LowerExpression(
-                        p.Value,
-                        scope,
-                        p.Name
-                    ));
-                    sawIncumbentBonus = true;
-                    break;
-                case PropertyNode { Name: "seed" } p:
-                    seed = ((long)ToDecimalNode(node: LowerExpression(
-                        p.Value,
-                        scope,
-                        p.Name
-                    )));
-                    sawSeed = true;
-                    break;
-                case InterruptStatementNode interrupt:
-                    scope.SourceMap?.Register(
-                        jsonPointer: DocumentJsonPointer.Child(name: "interrupt", pointer: decisionPointer),
-                        span: interrupt.Span
-                    );
-                    obj["interrupt"] = LowerPredicate(
-                        node: interrupt.Predicate,
-                        scope: scope
-                    );
-                    break;
-                case PropertyNode { Name: "interrupt" } p:
-                    obj["interrupt"] = LowerModelMember(holder: DecisionModel, property: p, scope: scope);
-                    break;
+                case InterruptStatementNode interrupt: {
+                        var interruptGate = LowerPredicate(
+                            node: interrupt.Predicate,
+                            scope: stmtScope
+                        );
+
+                        if (!IsAlways(gate: interruptGate)) {
+                            stmtScope.SourceMap?.Register(
+                                jsonPointer: DocumentJsonPointer.Child(name: "interrupt", pointer: decisionPointer),
+                                span: interrupt.Span
+                            );
+                            obj["interrupt"] = CombineGates(existing: (obj["interrupt"] as JsonObject), newGate: interruptGate);
+                        }
+                        break;
+                    }
                 case OnNoChoiceBlockNode onNoChoice: {
-                        scope.SourceMap?.Register(
-                            jsonPointer: DocumentJsonPointer.Child(name: "onNoChoice", pointer: decisionPointer),
+                        var onNoChoicePointer = DocumentJsonPointer.Child(name: "onNoChoice", pointer: decisionPointer);
+
+                        stmtScope.SourceMap?.Register(
+                            jsonPointer: onNoChoicePointer,
                             span: onNoChoice.Span
                         );
-                        obj["onNoChoice"] = LowerEffectList(
-                            pointer: DocumentJsonPointer.Child(name: "onNoChoice", pointer: decisionPointer),
-                            ruleObj: null,
-                            scope: scope,
-                            statements: onNoChoice.Effects
+                        DocumentLowering.AssignMember(
+                            key: "onNoChoice",
+                            scope: stmtScope,
+                            span: onNoChoice.Span,
+                            target: obj,
+                            value: LowerEffectList(
+                                pointer: onNoChoicePointer,
+                                ruleObj: null,
+                                scope: stmtScope,
+                                statements: onNoChoice.Effects
+                            )
                         );
                         break;
                     }
-                case OptionBlockNode option:
-                    scope.SourceMap?.Register(
-                        jsonPointer: DocumentJsonPointer.Child(index: options.Count, pointer: DocumentJsonPointer.Child(name: "options", pointer: decisionPointer)),
-                        span: option.Span
+                case OptionBlockNode option: {
+                        var optionPointer = DocumentJsonPointer.Child(index: options.Count, pointer: DocumentJsonPointer.Child(name: "options", pointer: decisionPointer));
+
+                        stmtScope.SourceMap?.Register(
+                            jsonPointer: optionPointer,
+                            span: option.Span
+                        );
+                        options.AppendNode(item: LowerOptionBlock(
+                            option: option,
+                            pointer: optionPointer,
+                            scope: stmtScope
+                        ));
+                        break;
+                    }
+                case PropertyNode { Name: "options" } p: {
+                        var loweredOptions = LowerModelMember(holder: DecisionModel, property: p, scope: stmtScope);
+
+                        if (loweredOptions is JsonArray arr) {
+                            var items = arr.ToList();
+
+                            arr.Clear();
+                            foreach (var item in items) {
+                                stmtScope.SourceMap?.Register(
+                                    jsonPointer: DocumentJsonPointer.Child(index: options.Count, pointer: DocumentJsonPointer.Child(name: "options", pointer: decisionPointer)),
+                                    span: p.Span
+                                );
+                                options.AppendNode(item: item);
+                            }
+                        } else {
+                            stmtScope.SourceMap?.Register(
+                                jsonPointer: DocumentJsonPointer.Child(name: p.Name, pointer: decisionPointer),
+                                span: p.Span
+                            );
+                            DocumentLowering.AssignMember(key: p.Name, scope: stmtScope, span: p.Span, target: obj, value: loweredOptions);
+                        }
+                        break;
+                    }
+                case PropertyNode p: {
+                        stmtScope.SourceMap?.Register(
+                            jsonPointer: DocumentJsonPointer.Child(name: p.Name, pointer: decisionPointer),
+                            span: p.Span
+                        );
+                        DocumentLowering.AssignMember(
+                            key: p.Name,
+                            scope: stmtScope,
+                            span: p.Span,
+                            target: obj,
+                            value: LowerModelMember(holder: DecisionModel, property: p, scope: stmtScope)
+                        );
+                        break;
+                    }
+                default:
+                    ReportUnrecognizedSectionStatement(
+                        admitted: "'option', 'interrupt', 'onNoChoice' and decision properties",
+                        scope: stmtScope,
+                        section: "decision",
+                        stmt: stmt
                     );
-                    options.AppendNode(item: LowerOptionBlock(
-                        option: option,
-                        pointer: DocumentJsonPointer.Child(index: options.Count, pointer: DocumentJsonPointer.Child(name: "options", pointer: decisionPointer)),
-                        scope: scope
-                    ));
                     break;
             }
         }
 
-        if (periodSeconds is { } periodValue) {
-            obj["periodSeconds"] = periodValue;
+        if ((options.Count > 0) || !obj.ContainsKey(propertyName: "options")) {
+            obj["options"] = options;
         }
-        if (
-            sawMode ||
-            !string.Equals(
-            a: mode,
-            b: "HighestScore",
-            comparisonType: StringComparison.Ordinal
-        )
-        ) {
-            obj["mode"] = mode;
-        }
-        if (
-            sawScoreKind ||
-            !string.Equals(
-            a: scoreKind,
-            b: "Fixed",
-            comparisonType: StringComparison.Ordinal
-        )
-        ) {
-            obj["scoreKind"] = scoreKind;
-        }
-        if (
-            sawCommitmentSeconds ||
-            (commitmentSeconds != 0)
-        ) {
-            obj["commitmentSeconds"] = commitmentSeconds;
-        }
-        if (
-            sawIncumbentBonus ||
-            (incumbentBonus != 0)
-        ) {
-            obj["incumbentBonus"] = incumbentBonus;
-        }
-        if (
-            sawSeed ||
-            (seed != 0)
-        ) {
-            obj["seed"] = seed;
-        }
-        obj["options"] = options;
         return obj;
     }
     private static JsonObject LowerOptionBlock(OptionBlockNode option, DocumentScope scope, string pointer) {
-        var obj = new JsonObject { ["name"] = option.Name };
+        var optionName = DocumentLowering.ResolveName(nameExpression: option.NameExpression, scope: scope, written: option.Name);
+        var obj = new JsonObject { ["name"] = optionName };
         var effects = new JsonArray();
 
-        foreach (var stmt in option.Statements) {
+        foreach (var (stmt, stmtScope) in DocumentLowering.ExpandBody(
+            statements: option.Statements,
+            scope: scope,
+            inRuleBody: true,
+            foldIf: TryFoldCompileTimeIf
+        )) {
             switch (stmt) {
-                case WhenStatementNode when1:
-                    obj["gate"] = LowerPredicate(
-                        node: when1.Predicate,
-                        scope: scope
+                case WhenStatementNode when1: {
+                        var optionGate = LowerPredicate(
+                            node: when1.Predicate,
+                            scope: stmtScope
+                        );
+
+                        if (!IsAlways(gate: optionGate)) {
+                            stmtScope.SourceMap?.Register(
+                                jsonPointer: DocumentJsonPointer.Child(name: "gate", pointer: pointer),
+                                span: when1.Span
+                            );
+                            obj["gate"] = CombineGates(existing: (obj["gate"] as JsonObject), newGate: optionGate);
+                        }
+                        break;
+                    }
+                case ScoreStatementNode score:
+                    stmtScope.SourceMap?.Register(
+                        jsonPointer: DocumentJsonPointer.Child(name: "score", pointer: pointer),
+                        span: score.Span
+                    );
+                    DocumentLowering.AssignMember(
+                        key: "score",
+                        scope: stmtScope,
+                        span: score.Span,
+                        target: obj,
+                        value: ExpressionProgramJsonConverter.ToNode(BindOperand(operand: score.Expression, scope: stmtScope))
                     );
                     break;
-                case ScoreStatementNode score:
-                    obj["score"] = DocumentExpression(text: BindOperand(operand: score.Expression, scope: scope));
-                    break;
+                case PropertyNode { Name: "effects" } p: {
+                        var loweredEffects = LowerModelMember(holder: OptionModel, property: p, scope: stmtScope);
+
+                        if (loweredEffects is JsonArray arr) {
+                            var items = arr.ToList();
+
+                            arr.Clear();
+                            foreach (var item in items) {
+                                stmtScope.SourceMap?.Register(
+                                    jsonPointer: DocumentJsonPointer.Child(index: effects.Count, pointer: DocumentJsonPointer.Child(name: "effects", pointer: pointer)),
+                                    span: p.Span
+                                );
+                                effects.AppendNode(item: item);
+                            }
+                        } else {
+                            stmtScope.SourceMap?.Register(
+                                jsonPointer: DocumentJsonPointer.Child(name: p.Name, pointer: pointer),
+                                span: p.Span
+                            );
+                            DocumentLowering.AssignMember(key: p.Name, scope: stmtScope, span: p.Span, target: obj, value: loweredEffects);
+                        }
+                        break;
+                    }
                 case PropertyNode p:
-                    obj[p.Name] = LowerModelMember(holder: OptionModel, property: p, scope: scope);
+                    stmtScope.SourceMap?.Register(
+                        jsonPointer: DocumentJsonPointer.Child(name: p.Name, pointer: pointer),
+                        span: p.Span
+                    );
+                    DocumentLowering.AssignMember(
+                        key: p.Name,
+                        scope: stmtScope,
+                        span: p.Span,
+                        target: obj,
+                        value: LowerModelMember(holder: OptionModel, property: p, scope: stmtScope)
+                    );
                     break;
-                case EffectStatementNode or ExpressionStatementNode or ForStatementNode:
-                    AppendEffect(
+                case EffectStatementNode or ExpressionStatementNode:
+                    AppendExpandedEffect(
                         effects: effects,
                         pointer: DocumentJsonPointer.Child(name: "effects", pointer: pointer),
                         ruleObj: null,
-                        scope: scope,
+                        scope: stmtScope,
                         statement: stmt
+                    );
+                    break;
+                default:
+                    ReportUnrecognizedSectionStatement(
+                        admitted: "'when', 'score', option properties and effect statements",
+                        scope: stmtScope,
+                        section: "option",
+                        stmt: stmt
                     );
                     break;
             }
         }
 
-        obj["effects"] = effects;
+        if ((effects.Count > 0) || !obj.ContainsKey(propertyName: "effects")) {
+            obj["effects"] = effects;
+        }
         return obj;
     }
-    private static decimal ToDecimalNode(JsonNode? node) => node switch {
-        JsonValue v when v.TryGetValue<decimal>(value: out var d) => d,
-        JsonValue v when v.TryGetValue<long>(value: out var l) => l,
-        JsonValue v when v.TryGetValue<double>(value: out var db) => DecimalValues.FromDouble(value: db),
-        _ => 0m,
-    };
     // ---- Gate lowering (§1) --------------------------------------------------------------------------------
 
     // A gate lowers after its compile-time constants fold, so a gate a constant decides is the gate it chooses: a
@@ -550,6 +676,15 @@ public static partial class WorldDocumentEmitter {
     });
     // Whether a lowered gate is the one a constant decides true, which reads nothing and holds always.
     private static bool IsAlways(JsonObject gate) => ((gate["$type"]?.ToString() == "all") && (gate["predicates"] is JsonArray { Count: 0 }));
+    // Folds a rule-body `if`'s condition once: a constant chooses the branch that splices in place, and anything else is
+    // the residual the runtime `if` lowers from (AppendExpandedEffect reads it as it stands). Folding writes nothing
+    // but its diagnostics, which it reports here once: a value the condition reads more than once is a lexical `let`,
+    // evaluated once a kind at run time, so the fold declares no rule local.
+    private static (bool? Chosen, PredicateNode? Residual) TryFoldCompileTimeIf(PredicateNode condition, DocumentScope scope) {
+        var (residual, chosen) = FoldGate(node: condition, scope: scope);
+
+        return ((residual is null) ? (chosen, null) : (null, residual));
+    }
     // The gate with its constants folded, or null and the constant truth it folds to.
     private static (PredicateNode? Gate, bool Constant) FoldGate(PredicateNode node, DocumentScope scope) {
         switch (node) {
@@ -557,8 +692,28 @@ public static partial class WorldDocumentEmitter {
                     var left = FoldOperand(operand: cmp.Left, scope: scope);
                     var right = FoldOperand(operand: cmp.Right, scope: scope);
 
-                    if ((Unwrap(node: left.Syntax) is { } x) && (Unwrap(node: right.Syntax) is { } y) && (OperandBinder.FoldBinary(left: x, operation: cmp.Comparator, right: y) is { } decided)) {
+                    if ((Unwrap(node: left.Syntax) is { } x) && (Unwrap(node: right.Syntax) is { } y) && (ResidualFold.FoldBinary(left: x, operation: cmp.Comparator, right: y) is ExpressionSpelling.Literal decided)) {
                         return (null, (decided.Value != 0m));
+                    }
+                    // A comparison over compile-time non-row values (`null`, records, arrays, or two string literals)
+                    // folds by document equality. A binding holding a string compared against a number or string
+                    // literal is not folded here because in a rule operand a string binding names a state row
+                    // (`site == 1` reads the row named by `site`, and `moodRow == "calm"` reads a Text row).
+                    if ((cmp.Comparator == "!=") && (cmp.Right.Offset == 0) && (cmp.Right.Length == 0) &&
+                        (Unwrap(node: right.Syntax) is ExpressionSpelling.Literal { Value: 0m }) &&
+                        TryCompileTimeGateValue(operand: left, scope: scope, value: out var truthValue) &&
+                        (truthValue is null or JsonObject or JsonArray)) {
+                        return (null, DocumentLowering.IsTruthy(node: truthValue));
+                    }
+                    if ((cmp.Comparator is "==" or "!=") &&
+                        TryCompileTimeGateValue(operand: left, scope: scope, value: out var leftValue) &&
+                        TryCompileTimeGateValue(operand: right, scope: scope, value: out var rightValue) &&
+                        ((leftValue is null or JsonObject or JsonArray) ||
+                         (rightValue is null or JsonObject or JsonArray) ||
+                         ((Unwrap(node: left.Syntax) is ExpressionSpelling.SourceString) && (Unwrap(node: right.Syntax) is ExpressionSpelling.SourceString)))) {
+                        var equal = DocumentValueEqualityComparer.Values.Equals(x: leftValue, y: rightValue);
+
+                        return (null, ((cmp.Comparator == "==") ? equal : !equal));
                     }
                     // A truth test of a gate is the gate: comparisons, and, or and not already yield 0 or 1.
                     if ((cmp.Comparator is "!=" or "==") && (Unwrap(node: right.Syntax) is ExpressionSpelling.Literal { Value: 0m }) && IsGateSyntax(node: Unwrap(node: left.Syntax))) {
@@ -619,6 +774,69 @@ public static partial class WorldDocumentEmitter {
         static bool IsGateSyntax(ExpressionSpelling.SyntaxNode? node) => node switch {
             ExpressionSpelling.Binary { Operator: "==" or "!=" or "<" or "<=" or ">" or ">=" or "and" or "or" } => true,
             ExpressionSpelling.Unary { Operator: "not" } => true,
+            _ => false,
+        };
+    }
+    // The compile-time value a gate operand stands for when it holds a literal, `null`, a string, a record, an array
+    // or a read through one, so compile-time `if` conditions such as `liveScale == null` or `cue != null` fold.
+    private static bool TryCompileTimeGateValue(OperandExpressionNode operand, DocumentScope scope, out JsonNode? value) {
+        value = null;
+        if (operand.Syntax is not { } written) {
+            return false;
+        }
+        var syntax = ExpressionSpelling.Ungrouped(node: written);
+
+        switch (syntax) {
+            case ExpressionSpelling.Literal literal:
+                value = JsonValue.Create(value: literal.Value);
+                return true;
+            case ExpressionSpelling.SourceString text:
+                value = JsonValue.Create(value: text.Value);
+                return true;
+            case ExpressionSpelling.SourceName { Quoted: false, Name: "null" }:
+                value = null;
+                return true;
+            case ExpressionSpelling.SourceName { Quoted: false, Name: "true" or "false" } flag:
+                value = JsonValue.Create(value: (flag.Name == "true"));
+                return true;
+            case ExpressionSpelling.SourceAtom atom:
+                value = DocumentLowering.LowerValue(operand.Atoms[atom.Index].Value, scope);
+                return true;
+            case ExpressionSpelling.SourceName { Quoted: false } name when TryReadCompileTimeName(bound: out var bound, name: name.Name, scope: scope):
+                if (scope.TryRefuseRead(name: name.Name, span: operand.Span)) {
+                    return false;
+                }
+                value = bound;
+                return true;
+            case ExpressionSpelling.SourceAccess or ExpressionSpelling.SourceIndex when HasCompileTimeGateRoot(node: syntax, scope: scope):
+                value = DocumentLowering.LowerValue(CompileTimeOperand(operand: operand, scope: scope), scope);
+                return true;
+            default:
+                return false;
+        }
+
+        static bool HasCompileTimeGateRoot(ExpressionSpelling.SyntaxNode node, DocumentScope scope) {
+            for (var current = node; ; ) {
+                switch (current) {
+                    case ExpressionSpelling.SourceAccess access:
+                        current = access.Target;
+                        break;
+                    case ExpressionSpelling.SourceIndex index:
+                        if (!IsCompileTimeGateIndex(node: index.Index, scope: scope)) {
+                            return false;
+                        }
+                        current = index.Target;
+                        break;
+                    case ExpressionSpelling.SourceName { Quoted: false } root:
+                        return (TryReadCompileTimeName(bound: out var bound, name: root.Name, scope: scope) && (bound is JsonObject or JsonArray));
+                    default:
+                        return false;
+                }
+            }
+        }
+        static bool IsCompileTimeGateIndex(ExpressionSpelling.SyntaxNode node, DocumentScope scope) => ExpressionSpelling.Ungrouped(node: node) switch {
+            ExpressionSpelling.Literal or ExpressionSpelling.SourceString or ExpressionSpelling.SourceAtom => true,
+            ExpressionSpelling.SourceName { Quoted: false } name => TryReadCompileTimeName(bound: out _, name: name.Name, scope: scope),
             _ => false,
         };
     }
@@ -692,8 +910,8 @@ public static partial class WorldDocumentEmitter {
         // vocabulary's operands already use.
         var authoredLeftText = cmp.Left.Text;
         var authoredRightText = cmp.Right.Text;
-        var leftText = BindOperand(operand: cmp.Left, scope: scope);
-        var rightText = BindOperand(operand: cmp.Right, scope: scope);
+        var left = cmp.Left.Syntax is ExpressionSpelling.SourceString ? null : BindOperand(cmp.Left, scope);
+        var right = cmp.Right.Syntax is ExpressionSpelling.SourceString ? null : BindOperand(cmp.Right, scope);
 
         if (!ExpressionComparisons.TryParseSymbol(
             cmp.Comparator,
@@ -706,12 +924,11 @@ public static partial class WorldDocumentEmitter {
         if ((cmp.Left.Syntax is ExpressionSpelling.SourceString) || (cmp.Right.Syntax is ExpressionSpelling.SourceString)) {
             var literalOnRight = (cmp.Right.Syntax is ExpressionSpelling.SourceString);
             var literal = ((cmp.Right.Syntax as ExpressionSpelling.SourceString) ?? ((ExpressionSpelling.SourceString)cmp.Left.Syntax!));
-            var stateText = (literalOnRight ? leftText : rightText);
+            var program = literalOnRight ? left : right;
 
             // The state row is the subject, so a literal written first flips the comparator as a constant's does.
-            if ((ClassifyBareComparison(leftText: stateText, leftToken: out var stateToken, rightText: "0", rightToken: out _) == BareComparisonShape.StateAgainstConstant) &&
-                (stateToken!.Payload is InstructionPayload.State state)) {
-                return NewCompareState(state.Name.Spelling, state.Key?.Spelling, (literalOnRight ? comparison : Enum.GetName(value: parsedComparison.Flip())!), text: literal.Value);
+            if (program?.Instructions is [{ Payload: InstructionPayload.State state }]) {
+                return NewCompareState(state.Name, state.Key, (literalOnRight ? comparison : Enum.GetName(value: parsedComparison.Flip())!), text: literal.Value);
             }
             scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.OperandParse,
                 message: DiagnosticText.Compose(
@@ -729,38 +946,38 @@ public static partial class WorldDocumentEmitter {
             return new JsonObject {
                 ["$type"] = "compareValue",
                 ["comparison"] = comparison,
-                ["left"] = DocumentPoolFieldExpression(scope: scope, text: leftText),
-                ["right"] = DocumentPoolFieldExpression(scope: scope, text: rightText),
+                ["left"] = ExpressionProgramJsonConverter.ToNode(left!),
+                ["right"] = ExpressionProgramJsonConverter.ToNode(right!),
             };
         }
 
         switch (ClassifyBareComparison(
-            leftText: leftText,
+            left: left!,
             leftToken: out var leftToken,
-            rightText: rightText,
+            right: right!,
             rightToken: out var rightToken
         )) {
             case BareComparisonShape.StateAgainstConstant:
                 return NewCompareState(
-                    (((InstructionPayload.State)leftToken!.Payload!)).Name.Spelling,
-                    (((InstructionPayload.State)leftToken!.Payload!)).Key?.Spelling,
+                    (((InstructionPayload.State)leftToken!.Payload!)).Name,
+                    (((InstructionPayload.State)leftToken!.Payload!)).Key,
                     comparison,
                     value: (((InstructionPayload.Constant)rightToken!.Payload!)).Value
                 );
             case BareComparisonShape.StateAgainstState:
                 return NewCompareState(
-                    (((InstructionPayload.State)leftToken!.Payload!)).Name.Spelling,
-                    (((InstructionPayload.State)leftToken!.Payload!)).Key?.Spelling,
+                    (((InstructionPayload.State)leftToken!.Payload!)).Name,
+                    (((InstructionPayload.State)leftToken!.Payload!)).Key,
                     comparison,
-                    comparandState: (((InstructionPayload.State)rightToken!.Payload!)).Name.Spelling,
-                    comparandKey: (((InstructionPayload.State)rightToken!.Payload!)).Key?.Spelling
+                    comparandState: (((InstructionPayload.State)rightToken!.Payload!)).Name,
+                    comparandKey: (((InstructionPayload.State)rightToken!.Payload!)).Key
                 );
             case BareComparisonShape.ConstantAgainstState:
                 // Operands swapped so the live State read is always the CompareState subject — the decompiler never
                 // emits this constant-first spelling, only the compiler tolerates it.
                 return NewCompareState(
-                    (((InstructionPayload.State)rightToken!.Payload!)).Name.Spelling,
-                    (((InstructionPayload.State)rightToken!.Payload!)).Key?.Spelling,
+                    (((InstructionPayload.State)rightToken!.Payload!)).Name,
+                    (((InstructionPayload.State)rightToken!.Payload!)).Key,
                     Enum.GetName(value: parsedComparison.Flip())!,
                     value: (((InstructionPayload.Constant)leftToken!.Payload!)).Value
                 );
@@ -768,8 +985,8 @@ public static partial class WorldDocumentEmitter {
                 return new JsonObject {
                     ["$type"] = "compareValue",
                     ["comparison"] = comparison,
-                    ["left"] = DocumentExpression(text: leftText),
-                    ["right"] = DocumentExpression(text: rightText),
+                    ["left"] = ExpressionProgramJsonConverter.ToNode(left!),
+                    ["right"] = ExpressionProgramJsonConverter.ToNode(right!),
                 };
         }
     }
@@ -782,7 +999,7 @@ public static partial class WorldDocumentEmitter {
         return (
             (name.Segments.Count == 2) &&
             name.IsWellFormed &&
-            GetPoolBindings(scope: scope).Contains(item: binding) &&
+            PoolBindings(scope: scope).Names.Contains(item: binding) &&
             IdentifierSpelling.IsName(text: field)
         );
     }
@@ -792,7 +1009,7 @@ public static partial class WorldDocumentEmitter {
         string? fieldName = null;
 
         if (TryPoolBindingField(binding: out var binding, field: out var bound, scope: scope, text: text)) {
-            _ = GetPoolBindingPools(scope: scope).TryGetValue(key: binding, value: out pool);
+            _ = PoolBindings(scope: scope).Pools.TryGetValue(key: binding, value: out pool);
             fieldName = bound;
         } else if (TryStaticPoolField(reference: out var staticField, scope: scope, text: text)) {
             pool = staticField.PoolField!.Pool;
@@ -815,16 +1032,6 @@ public static partial class WorldDocumentEmitter {
             : "Int"
         );
         return true;
-    }
-    private static JsonNode DocumentPoolFieldExpression(string text, DocumentScope scope) {
-        StateChannelRef? reference = null;
-
-        if (TryPoolBindingField(binding: out var binding, field: out var field, scope: scope, text: text)) {
-            reference = StateChannelRef.OfBindingField(binding: binding, field: field);
-        } else if (TryStaticPoolField(reference: out var typed, scope: scope, text: text)) {
-            reference = typed;
-        }
-        return ((reference is null) ? DocumentExpression(text: text) : ExpressionProgramJsonConverter.ToNode(program: new ExpressionProgram(Instructions: [Instruction.Operand(name: reference)])));
     }
     private static bool TryStaticPoolField(string text, DocumentScope scope, out StateChannelRef reference) {
         reference = null!;
@@ -859,32 +1066,16 @@ public static partial class WorldDocumentEmitter {
     /// <remarks>The decompiler's <c>FormatCompareValue</c> calls this to decide whether a <c>compareValue</c>
     /// node's bare <c>left cmp right</c> text would re-lower to <c>compareState</c>, which is when it must print
     /// the kind annotation even for the default kind.</remarks>
-    /// <param name="leftText">The left operand's verbatim source text.</param>
-    /// <param name="rightText">The right operand's verbatim source text.</param>
+    /// <param name="left">The left operand's program.</param>
+    /// <param name="right">The right operand's program.</param>
     /// <param name="leftToken">The left operand's single token, when it has exactly one; otherwise
     /// <see langword="null"/>.</param>
     /// <param name="rightToken">The right operand's single token, when it has exactly one; otherwise
     /// <see langword="null"/>.</param>
     /// <returns>The shape the comparison lowers to.</returns>
-    internal static BareComparisonShape ClassifyBareComparison(string leftText, string rightText, out Instruction? leftToken, out Instruction? rightToken) {
-        ExpressionSpelling.TryParse(
-            error: out _,
-            program: out var leftProgram,
-            text: leftText
-        );
-        ExpressionSpelling.TryParse(
-            error: out _,
-            program: out var rightProgram,
-            text: rightText
-        );
-        leftToken = ((leftProgram.Instructions.Count == 1)
-            ? leftProgram.Instructions[0]
-            : null
-        );
-        rightToken = ((rightProgram.Instructions.Count == 1)
-            ? rightProgram.Instructions[0]
-            : null
-        );
+    internal static BareComparisonShape ClassifyBareComparison(ExpressionProgram left, ExpressionProgram right, out Instruction? leftToken, out Instruction? rightToken) {
+        leftToken = left.Instructions is [var leftInstruction] ? leftInstruction : null;
+        rightToken = right.Instructions is [var rightInstruction] ? rightInstruction : null;
 
         return (leftToken?.Payload, rightToken?.Payload) switch {
             (InstructionPayload.State, InstructionPayload.Constant) => BareComparisonShape.StateAgainstConstant,
@@ -894,76 +1085,103 @@ public static partial class WorldDocumentEmitter {
         };
     }
 
-    private static JsonObject NewCompareState(string state, string? key, string comparison, decimal? value = null, string? comparandState = null, string? comparandKey = null, string? text = null) {
-        var obj = new JsonObject { ["$type"] = "compareState", ["state"] = state, ["comparison"] = comparison };
+    private static JsonObject NewCompareState(StateChannelRef state, StateChannelRef? key, string comparison, decimal? value = null, StateChannelRef? comparandState = null, StateChannelRef? comparandKey = null, string? text = null) {
+        var obj = new JsonObject { ["$type"] = "compareState", ["state"] = BareComparisonRow(state), ["comparison"] = comparison };
 
         if (key is not null) {
-            obj["key"] = key;
+            obj["key"] = StateChannelRefJsonConverter.ToNode(key);
         }
         if (value is { } v) {
             obj["value"] = v;
         }
         if (text is not null) { obj["text"] = text; }
         if (comparandState is not null) {
-            obj["comparandState"] = comparandState;
+            obj["comparandState"] = BareComparisonRow(comparandState);
         }
         if (comparandKey is not null) {
-            obj["comparandKey"] = comparandKey;
+            obj["comparandKey"] = StateChannelRefJsonConverter.ToNode(comparandKey);
         }
         return obj;
+
+        // Declared pool fields took the compareValue path. The same indexed syntax names a family member's cell
+        // when the declaration comes from an inherited world, which resolves this row reference against its families.
+        static JsonNode BareComparisonRow(StateChannelRef reference) =>
+            StateChannelRefJsonConverter.ToNode(reference.PoolField is null ? reference : StateChannelRef.OfName(reference.Spelling));
     }
     // ---- Effect statement lowering (§2) ---------------------------------------------------------------------
 
     // Null means "refused, and the refusal is already reported": a caller drops it rather than writing a null into
     // an effects array.
     // Lowers one statement of an effect list onto the end of `effects`, whose own pointer is `pointer`, and maps
-    // the element to its span. A compile-time `for` lands the effects it produces, each under its iteration's
-    // bindings, so the list carries the unrolled effects and never the loop.
-    private static void AppendEffect(JsonArray effects, StatementNode statement, DocumentScope scope, string pointer, JsonObject? ruleObj) {
-        foreach (var (produced, iteration) in DocumentLowering.ExpandBody(
-            scope: scope,
-            statements: [statement]
-        )) {
-            var (test, chosen) = ((produced is IfStatementNode choice) ? FoldGate(node: choice.Condition, scope: iteration) : (null, false));
+    // the element to its span. Compile-time `for` and compile-time `if` have already been expanded by
+    // `DocumentLowering.ExpandBody(..., foldIf: TryFoldCompileTimeIf)`, so an `IfStatementNode` arriving here is a
+    // runtime conditional whose condition is already the fold's residual (ConditionFolded); one that reached this
+    // list another way is folded here.
+    private static void AppendExpandedEffect(JsonArray effects, StatementNode statement, DocumentScope scope, string pointer, JsonObject? ruleObj, PredicateNode? runtimeIfCondition = null) {
+        var element = DocumentJsonPointer.Child(index: effects.Count, pointer: pointer);
 
-            // An `if` constants decide is the branch it chooses, spliced in place (its loops and template calls
-            // expanding as any statement's do), so neither the test nor the other branch is shipped or priced.
-            if ((produced is IfStatementNode decided) && (test is null)) {
-                foreach (var branch in (chosen ? decided.Then : (decided.Else ?? []))) {
-                    AppendEffect(effects: effects, pointer: pointer, ruleObj: ruleObj, scope: iteration, statement: branch);
+        if (statement is IfStatementNode conditional) {
+            var (test, chosen) = (conditional.ConditionFolded ? (conditional.Condition, false) : FoldGate(node: conditional.Condition, scope: scope));
+
+            if (test is null) {
+                foreach (var (branchStmt, branchScope) in DocumentLowering.ExpandBody(
+                    statements: (chosen ? conditional.Then : (conditional.Else ?? [])),
+                    scope: scope,
+                    inRuleBody: true,
+                    foldIf: TryFoldCompileTimeIf
+                )) {
+                    AppendExpandedEffect(effects: effects, pointer: pointer, ruleObj: ruleObj, runtimeIfCondition: runtimeIfCondition, scope: branchScope, statement: branchStmt);
                 }
-                continue;
+                return;
             }
+            var loweredIf = LowerIf(condition: test, ifStmt: conditional, pointer: element, ruleObj: ruleObj, scope: scope);
 
-            var element = DocumentJsonPointer.Child(index: effects.Count, pointer: pointer);
+            scope.SourceMap?.Register(
+                jsonPointer: element,
+                span: statement.Span
+            );
+            effects.AppendNode(item: loweredIf);
+            return;
+        }
 
-            if (((produced is IfStatementNode conditional)
-                ? LowerIf(condition: test!, ifStmt: conditional, pointer: element, ruleObj: ruleObj, scope: iteration)
-                : LowerEffectStatement(pointer: element, ruleObj: ruleObj, scope: iteration, stmt: produced)) is { } lowered) {
-                scope.SourceMap?.Register(
-                    jsonPointer: element,
-                    span: produced.Span
-                );
-                effects.AppendNode(item: lowered);
-            }
+        if (LowerEffectStatement(pointer: element, ruleObj: ruleObj, runtimeIfCondition: runtimeIfCondition, scope: scope, stmt: statement) is { } lowered) {
+            scope.SourceMap?.Register(
+                jsonPointer: element,
+                span: statement.Span
+            );
+            effects.AppendNode(item: lowered);
         }
     }
-    private static JsonArray LowerEffectList(IReadOnlyList<StatementNode> statements, DocumentScope scope, string pointer, JsonObject? ruleObj) {
+    private static JsonArray LowerEffectList(IReadOnlyList<StatementNode> statements, DocumentScope scope, string pointer, JsonObject? ruleObj, PredicateNode? runtimeIfCondition = null) {
         var effects = new JsonArray();
 
-        foreach (var statement in statements) {
-            AppendEffect(
+        foreach (var (produced, iteration) in DocumentLowering.ExpandBody(
+            statements: statements,
+            scope: scope,
+            inRuleBody: true,
+            foldIf: TryFoldCompileTimeIf
+        )) {
+            AppendExpandedEffect(
                 effects: effects,
                 pointer: pointer,
                 ruleObj: ruleObj,
-                scope: scope,
-                statement: statement
+                runtimeIfCondition: runtimeIfCondition,
+                scope: iteration,
+                statement: produced
             );
         }
 
         return effects;
     }
-    private static JsonNode? LowerEffectStatement(StatementNode stmt, DocumentScope scope, string pointer, JsonObject? ruleObj = null) => stmt switch {
+    private static JsonNode? LowerEffectStatement(StatementNode stmt, DocumentScope scope, string pointer, JsonObject? ruleObj = null, PredicateNode? runtimeIfCondition = null) => stmt switch {
+        SetCellStatementNode s when (SelfAdd(statement: s, scope: scope) is { } added) => LowerCellEffect(
+            discriminator: "addState",
+            target: s.Target,
+            rhs: added,
+            allowText: false,
+            ruleObj: ruleObj,
+            scope: scope
+        ),
         SetCellStatementNode s => LowerCellEffect(
             discriminator: "setState",
             target: s.Target,
@@ -1048,8 +1266,142 @@ public static partial class WorldDocumentEmitter {
         ClaimPairStatementNode claim => LowerPairPoolClaim(claim: claim, pointer: pointer, ruleObj: ruleObj, scope: scope),
         ReleaseStatementNode release => new JsonObject { ["$type"] = "release", ["binding"] = release.Alias },
         PoolForEachStatementNode each => LowerPoolBlock(alias: each.Alias, body: each.Body, discriminator: "forEachPool", pointer: pointer, pool: each.Pool, ruleObj: ruleObj, scope: scope, span: each.Span),
-        _ => throw new InvalidOperationException(message: $"unrecognized effect statement '{stmt.GetType()}'"),
+        LocalStatementNode or WhenStatementNode or DecisionBlockNode or PropertyNode when (runtimeIfCondition is not null) =>
+            RefuseRuntimeIfMember(condition: runtimeIfCondition, scope: scope, stmt: stmt),
+        _ => ReportUnrecognizedEffect(scope: scope, stmt: stmt),
     };
+    private static JsonNode? RefuseRuntimeIfMember(StatementNode stmt, PredicateNode condition, DocumentScope scope) {
+        var reads = RuntimeReads(condition: condition, scope: scope);
+        var readList = ((reads.Count > 0) ? DiagnosticText.List(items: [.. reads]) : "runtime state");
+        var (problem, fix) = stmt switch {
+            LocalStatementNode local => (
+                $"A 'local' ('{local.Name}') cannot be declared inside a runtime 'if' — its condition reads state ({readList})",
+                $"Declare 'local {local.Name}' outside the 'if' and choose its value with 'condition ? a : b', or make the 'if' condition depend only on compile-time names"
+            ),
+            WhenStatementNode => (
+                $"A 'when' clause cannot appear inside a runtime 'if' — its condition reads state ({readList})",
+                "Combine the condition into the rule's own 'when' with 'and' or 'or', split into a separate rule, or make the 'if' condition depend only on compile-time names"
+            ),
+            DecisionBlockNode => (
+                $"A 'decision' cannot appear inside a runtime 'if' — its condition reads state ({readList})",
+                "Place the 'decision' directly in the rule body, or make the 'if' condition depend only on compile-time names"
+            ),
+            PropertyNode prop => (
+                $"Rule property '{prop.Name}' cannot appear inside a runtime 'if' — its condition reads state ({readList})",
+                "Place the property directly in the rule body, or make the 'if' condition depend only on compile-time names"
+            ),
+            _ => (
+                $"This statement cannot appear inside a runtime 'if' — its condition reads state ({readList})",
+                "Place it directly in the rule body, or make the 'if' condition depend only on compile-time names"
+            ),
+        };
+
+        scope.Diagnostics.Report(diagnostic: Diagnostic.Error(
+            code: PuckDiagnosticCodes.RuntimeIfRuleMember,
+            message: DiagnosticText.Compose(fix: fix, problem: problem),
+            span: stmt.Span
+        ) with {
+            Related = new DiagnosticRelated(
+                Message: "This 'if' condition reads state, so the branch runs at runtime.",
+                SourcePath: scope.SourcePath,
+                Span: condition.Span
+            ),
+        });
+        return null;
+    }
+    // Names the state rows, rule locals, pool fields or runtime fact calls read by a folded runtime gate, in source
+    // order without duplicates, so a diagnostic can explain why the `if` stayed runtime.
+    private static List<string> RuntimeReads(PredicateNode condition, DocumentScope scope) {
+        var reads = new List<string>();
+        var seen = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+        WalkPredicate(node: condition);
+        return reads;
+
+        void Add(string label) {
+            if (seen.Add(item: label)) {
+                reads.Add(item: label);
+            }
+        }
+        void WalkPredicate(PredicateNode node) {
+            switch (node) {
+                case AndPredicateNode and:
+                    foreach (var operand in and.Operands) { WalkPredicate(node: operand); }
+                    break;
+                case OrPredicateNode or:
+                    foreach (var operand in or.Operands) { WalkPredicate(node: operand); }
+                    break;
+                case NotPredicateNode not:
+                    WalkPredicate(node: not.Operand);
+                    break;
+                case ComparisonPredicateNode cmp:
+                    if (cmp.Left.Syntax is { } left) { WalkSyntax(node: left, binders: null); }
+                    if (cmp.Right.Syntax is { } right) { WalkSyntax(node: right, binders: null); }
+                    break;
+                case CallPredicateNode call:
+                    Add(label: $"{call.Call.Name}(...)");
+                    break;
+            }
+        }
+        void WalkSyntax(ExpressionSpelling.SyntaxNode node, HashSet<string>? binders) {
+            switch (node) {
+                case ExpressionSpelling.SourceGroup group:
+                    WalkSyntax(node: group.Value, binders: binders);
+                    break;
+                case ExpressionSpelling.SourceName { Quoted: false } name when (
+                    (name.Name is not ("true" or "false" or "null")) &&
+                    (binders?.Contains(item: name.Name) != true)
+                ):
+                    if (IsRuleLocal(name: name.Name, scope: scope)) {
+                        Add(label: name.Name);
+                    } else if (name.Name.StartsWith(value: '$') || !scope.TryReadBinding(name.Name, out _)) {
+                        Add(label: name.Name);
+                    }
+                    break;
+                case ExpressionSpelling.SourceIndex index:
+                    WalkSyntax(node: index.Target, binders: binders);
+                    WalkSyntax(node: index.Index, binders: binders);
+                    break;
+                case ExpressionSpelling.SourceAccess access:
+                    if (QualifiedName.From(syntax: access)?.ToString() is { } qualified) {
+                        Add(label: qualified);
+                    } else {
+                        WalkSyntax(node: access.Target, binders: binders);
+                    }
+                    break;
+                case ExpressionSpelling.SourceCall call:
+                    if (ExpressionVocabulary.Functions.ContainsKey(key: (ExpressionVocabulary.Aliases.GetValueOrDefault(key: call.Name) ?? call.Name))) {
+                        foreach (var argument in call.Arguments) {
+                            WalkSyntax(node: argument.Value, binders: binders);
+                        }
+                    } else {
+                        Add(label: $"{call.Name}(...)");
+                    }
+                    break;
+                case ExpressionSpelling.SourceLambda lambda: {
+                        var inner = new HashSet<string>(collection: (binders ?? []), comparer: StringComparer.Ordinal) { lambda.Binder };
+
+                        foreach (var extra in lambda.AdditionalParameters) { inner.Add(item: extra); }
+                        WalkSyntax(node: lambda.Body, binders: inner);
+                        break;
+                    }
+                default:
+                    foreach (var child in ExpressionSpelling.SourceChildren(node: node)) {
+                        WalkSyntax(node: child, binders: binders);
+                    }
+                    break;
+            }
+        }
+    }
+    private static JsonNode? ReportUnrecognizedEffect(StatementNode stmt, DocumentScope scope) {
+        ReportUnrecognizedSectionStatement(
+            admitted: "effect statements ('=', '+=', '-=', 'push', 'remove', 'schedule', 'transform', 'draw', 'deal', 'shuffle', 'if', 'transaction', 'claim', 'release', 'for each') and action calls",
+            scope: scope,
+            section: "effect body",
+            stmt: stmt
+        );
+        return null;
+    }
     private static JsonArray LowerPoolScope(
         string alias,
         IReadOnlyList<StatementNode> body,
@@ -1059,36 +1411,32 @@ public static partial class WorldDocumentEmitter {
         DocumentScope scope,
         SourceSpan span
     ) {
-        var effects = new JsonArray();
-        var bindings = GetPoolBindings(scope: scope);
+        var bindings = PoolBindings(scope: scope);
 
         RefusePoolBindingRowCollision(alias: alias, scope: scope, span: span);
-        var added = bindings.Add(item: alias);
-        Dictionary<string, string>? bindingPools = null;
+        var added = bindings.Names.Add(item: alias);
+        string? previous = null;
 
         if (pool is not null) {
-            bindingPools = GetPoolBindingPools(scope: scope);
-            bindingPools[alias] = pool;
+            _ = bindings.Pools.TryGetValue(key: alias, value: out previous);
+            bindings.Pools[alias] = pool;
         }
 
         try {
-            foreach (var nested in body) {
-                AppendEffect(
-                    effects: effects,
-                    pointer: DocumentJsonPointer.Child(name: "effects", pointer: pointer),
-                    ruleObj: ruleObj,
-                    scope: scope,
-                    statement: nested
-                );
-            }
+            return LowerEffectList(
+                pointer: DocumentJsonPointer.Child(name: "effects", pointer: pointer),
+                ruleObj: ruleObj,
+                scope: scope,
+                statements: body
+            );
         } finally {
-            if (added) {
-                bindings.Remove(item: alias);
-                bindingPools?.Remove(key: alias);
-            }
+            if (added) { _ = bindings.Names.Remove(item: alias); }
+            if (pool is not null) { RestoreBoundPool(alias: alias, pools: bindings.Pools, previous: previous); }
         }
-
-        return effects;
+    }
+    private static void RestoreBoundPool(string alias, Dictionary<string, string> pools, string? previous) {
+        if (previous is null) { _ = pools.Remove(key: alias); }
+        else { pools[alias] = previous; }
     }
     // A `claim` or a `for each`: the pool it names, and its body lowered with the alias bound to an instance of it.
     private static JsonObject LowerPoolBlock(string discriminator, string pool, string alias, IReadOnlyList<StatementNode> body, SourceSpan span, DocumentScope scope, string pointer, JsonObject? ruleObj) {
@@ -1117,30 +1465,107 @@ public static partial class WorldDocumentEmitter {
             span: claim.Span
         ),
     };
-    private static HashSet<string> GetPoolBindings(DocumentScope scope) {
-        if (!scope.Annotations.TryGetValue(key: "WorldPoolBindings", value: out var value) || (value is not HashSet<string> bindings)) {
-            bindings = new HashSet<string>(comparer: StringComparer.Ordinal);
-            scope.Annotations["WorldPoolBindings"] = bindings;
-        }
+    // The active aliases and their pools are restored when a rule or effect group leaves scope. A template keys
+    // the bindings it enters with. A value evaluation does not carry that context.
+    private sealed class PoolBindingScope {
+        public HashSet<string> Names { get; } = new(comparer: StringComparer.Ordinal);
+        public Dictionary<string, string> Pools { get; } = new(comparer: StringComparer.Ordinal);
+    }
+    // A read of it notes overlay state (PoolBindings) unless it keys a template expansion, which holds what it read.
+    private static readonly DocumentAnnotation<PoolBindingScope> PoolBindingScopeAnnotation = DocumentAnnotation<PoolBindingScope>.Ledger(name: "WorldPoolBindingScope");
+    private static PoolBindingScope PoolBindings(DocumentScope scope, bool keying = false) {
+        if (!keying) { DocumentKeptEvaluations.NoteOverlayState(); }
+        if (PoolBindingScopeAnnotation.Read(scope: scope) is { } held) { return held; }
+        var bindings = new PoolBindingScope();
+
+        PoolBindingScopeAnnotation.Set(scope: scope, value: bindings);
         return bindings;
     }
-    private static Dictionary<string, string> GetPoolBindingPools(DocumentScope scope) =>
-        GetOrCreateScopeDictionary<string>(key: "WorldPoolBindingPools", scope: scope);
+    // Set while a rule lowers, so a template called inside it is expanded as it stands.
+    private static readonly DocumentAnnotation<bool?> InRuleAnnotation = DocumentAnnotation<bool?>.Context(name: "WorldInRule",
+        digest: static inRule => ((inRule == true) ? UInt128.One : (UInt128)2));
+    private static string TemplatePoolBindings(DocumentScope scope) {
+        var bindings = PoolBindings(scope: scope, keying: true);
+        if (bindings.Names.Count == 0) { return ""; }
+
+        return DocumentCatalogDigests.Texts(texts: bindings.Names.Order(comparer: StringComparer.Ordinal)
+            .SelectMany(selector: name => new[] { name, bindings.Pools.GetValueOrDefault(key: name) })).ToString("x32");
+    }
+    internal sealed record RecordedPoolBinding(string Alias, SourceSpan Span, string? SourcePath, DiagnosticRelated? OriginRelated);
+
+    // Every pool binding the document wrote, judged against its rows once it has lowered.
+    internal static readonly DocumentCatalogEncoding<RecordedPoolBinding> PoolBindingEncoding = new(
+        name: "RecordedPoolBindings", digest: static entry =>
+            DocumentCatalogDigests.Texts(texts: new[] { entry.Alias, entry.SourcePath, SpanDigestText(span: entry.Span) }
+                .Concat(second: entry.OriginRelated?.Chain().SelectMany(selector: static link => new[] { link.Message, link.SourcePath, SpanDigestText(span: link.Span) }) ?? [])),
+        write: static (writer, entry) => {
+            writer.Write(value: entry.Alias);
+            entry.Span.Write(writer: writer);
+            WriteOptionalText(writer: writer, text: entry.SourcePath);
+            DiagnosticRelated.WriteChain(writer: writer, related: entry.OriginRelated);
+        },
+        read: static reader => new RecordedPoolBinding(reader.ReadString(), SourceSpan.Read(reader: reader),
+            ReadOptionalText(reader: reader), DiagnosticRelated.ReadChain(reader: reader)));
+
+    private static DocumentCatalogView<RecordedPoolBinding> RecordedPoolBindings(DocumentScope scope) =>
+        DocumentCatalog<RecordedPoolBinding>.Of(encoding: PoolBindingEncoding, scope: scope);
     private static void RefusePoolBindingRowCollision(string alias, DocumentScope scope, SourceSpan span) {
-        if (
-            !scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rootNode) ||
-            (rootNode is not JsonObject root) ||
-            (root["state"] is not JsonObject state) ||
-            (state["world"] is not JsonArray rows) ||
-            !rows.OfType<JsonObject>().Any(predicate: row => string.Equals(a: row["name"]?.ToString(), b: alias, comparisonType: StringComparison.Ordinal))
-        ) {
+        var recorded = RecordedPoolBindings(scope: scope);
+
+        recorded.Set(key: recorded.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            value: new RecordedPoolBinding(Alias: alias, OriginRelated: scope.OriginRelated, SourcePath: scope.SourcePath, Span: span));
+    }
+
+    internal static void ValidatePoolBindingCollisions(JsonObject root, DocumentScope scope) {
+        if (RecordedPoolBindings(scope: scope) is not { Count: > 0 } recorded) {
             return;
         }
-        scope.Diagnostics.ReportError(
-            code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
-            message: $"pool binding '{alias}' conflicts with a state row of the same name; choose a distinct binding so '{alias}[key]' is unambiguous",
-            span: span
-        );
+
+        var rowNames = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+        if (root["state"] is JsonObject state) {
+            if (state["world"] is JsonArray rows) {
+                foreach (var row in rows.OfType<JsonObject>()) {
+                    if (row["name"]?.ToString() is { Length: > 0 } name) {
+                        _ = rowNames.Add(item: name);
+                    }
+                }
+            }
+            if (state["pools"] is JsonArray pools) {
+                foreach (var pool in pools.OfType<JsonObject>()) {
+                    if (pool["name"]?.ToString() is { Length: > 0 } name) {
+                        _ = rowNames.Add(item: name);
+                    }
+                }
+            }
+            if (state["pairPools"] is JsonArray pairPools) {
+                foreach (var pool in pairPools.OfType<JsonObject>()) {
+                    if (pool["name"]?.ToString() is { Length: > 0 } name) {
+                        _ = rowNames.Add(item: name);
+                    }
+                }
+            }
+        }
+        foreach (var catalog in (ReadOnlySpan<DocumentCatalogView<bool>>)[scope.DeclaredRows, scope.DeclaredPools]) {
+            foreach (var (name, _) in catalog) {
+                _ = rowNames.Add(item: name);
+            }
+        }
+
+        foreach (var entry in recorded.Values) {
+            if (!rowNames.Contains(item: entry.Alias)) {
+                continue;
+            }
+            using var sourceGuard = (((entry.SourcePath is not null) || (entry.OriginRelated is not null))
+                ? scope.Diagnostics.PushSource(related: entry.OriginRelated, sourcePath: entry.SourcePath)
+                : null);
+
+            scope.Diagnostics.ReportError(
+                code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
+                message: $"pool binding '{entry.Alias}' conflicts with a state row of the same name; choose a distinct binding so '{entry.Alias}[key]' is unambiguous",
+                span: entry.Span
+            );
+        }
     }
     private static JsonNode? LowerCompoundAssignment(CompoundAssignStatementNode compound, DocumentScope scope, JsonObject? ruleObj) {
         if ((compound.Operator == "-") && (compound.Rhs is RhsSecondsNode seconds)) {
@@ -1154,26 +1579,26 @@ public static partial class WorldDocumentEmitter {
             return null;
         }
         if (compound.Operator == "-") {
+            var negatedExpression = operand.Expression.Syntax is { } syntax
+                ? operand.Expression with { Syntax = new ExpressionSpelling.Unary("-", syntax) }
+                : operand.Expression;
+
             return LowerCellEffect(discriminator: "addState", target: compound.Target,
-                rhs: operand with {
-                    Expression = Puck.Transpiler.Parsing.PuckParser.CreateOperand(
-                    form: DocumentValueForm.Expression, text: $"-({operand.Expression.Text})"),
-                },
+                rhs: operand with { Expression = negatedExpression },
                 allowText: false, scope: scope, ruleObj: ruleObj);
         }
         var resolved = ResolveEffectTarget(target: compound.Target, scope: scope);
         var obj = new JsonObject { ["$type"] = "setState", ["state"] = resolved.State };
 
-        if (resolved.Key is not null) { obj["key"] = resolved.Key; }
+        if (resolved.Key is not null) { obj["key"] = StateChannelRefJsonConverter.ToNode(resolved.Key); }
         // The write resolves its key before evaluating this expression. Its read uses that same key,
         // without hoisting the computation into the rule's pre-gate locals.
-        var key = ((resolved.Key?.StartsWith(value: '$') == true) ? "$write" : resolved.Key);
-        var left = ExpressionSpelling.Print(program: new ExpressionProgram(Instructions: [Instruction.Operand(
-            name: StateChannelRefJsonConverter.FromNode(node: resolved.State), key: StateChannelRef.OfNullable(spelling: key)
-        )]));
-        var right = BindOperand(operand: operand.Expression, scope: scope);
-
-        obj["expression"] = DocumentExpression(text: $"{left} {compound.Operator} ({right})");
+        var key = resolved.Key is { Call: not null } ? StateChannelRef.Parse("$write") : resolved.Key;
+        var left = Instruction.Operand(name: StateChannelRefJsonConverter.FromNode(resolved.State), key: key);
+        var right = BindOperand(operand.Expression, scope);
+        obj["expression"] = ExpressionProgramJsonConverter.ToNode(right with {
+            Instructions = [left, .. right.Instructions, ExpressionOperators.Binary(compound.Operator)],
+        });
         return obj;
     }
     // `if Gate { ... } [else { ... }]` whose gate still reads something (AppendEffect splices one constants decide)
@@ -1184,6 +1609,7 @@ public static partial class WorldDocumentEmitter {
         var thenArr = LowerEffectList(
             pointer: DocumentJsonPointer.Child(name: "then", pointer: pointer),
             ruleObj: ruleObj,
+            runtimeIfCondition: condition,
             scope: scope,
             statements: ifStmt.Then
         );
@@ -1197,6 +1623,7 @@ public static partial class WorldDocumentEmitter {
             obj["else"] = LowerEffectList(
                 pointer: DocumentJsonPointer.Child(name: "else", pointer: pointer),
                 ruleObj: ruleObj,
+                runtimeIfCondition: condition,
                 scope: scope,
                 statements: elseStatements
             );
@@ -1220,11 +1647,10 @@ public static partial class WorldDocumentEmitter {
         var obj = new JsonObject { ["$type"] = discriminator, ["state"] = resolved.State };
 
         if (resolved.Key is not null) {
-            obj["key"] = resolved.Key;
+            obj["key"] = StateChannelRefJsonConverter.ToNode(resolved.Key);
         }
 
-        var rootObj = ((scope.Annotations.TryGetValue(key: "WorldDocumentRoot", value: out var rObj) && (rObj is JsonObject ro)) ? ro : null);
-        var targetRowSpace = FindRowSpace(rootObj: rootObj, rowName: resolved.Row);
+        var targetRowSpace = FindRowSpace(rowName: resolved.Row, scope: scope);
         var isVectorRow = (targetRowSpace is not null);
 
         if (isVectorRow && (discriminator != "setState")) {
@@ -1248,48 +1674,16 @@ public static partial class WorldDocumentEmitter {
     }
     // An assignment target's key is a key like any read's: a bare word is that key, and anything else is an
     // expression whose compile-time bindings bind here, exactly as they do in a read of the same cell.
-    private static string BindTargetKey(string key, DocumentScope scope) {
-        // A key never holds a dot, so a dotted key over a pool binding is the field it reads, as it is in a read.
-        if ((QualifiedName.Parse(text: key) is { IsQualified: true, Head.Length: > 0 } dotted) && GetPoolBindings(scope: scope).Contains(item: dotted.Head)) {
-            key = (RuleFacts.ExpressionKeyPrefix + key);
-        }
-        if (!key.StartsWith(comparisonType: StringComparison.Ordinal, value: RuleFacts.ExpressionKeyPrefix)) {
-            return key;
-        }
+    private static StateChannelRef BindTargetKey(string key, SourceSpan span, DocumentScope scope) {
+        // A dotted key over a pool binding reads its field, as it does in a read.
+        var expression = key.StartsWith(RuleFacts.ExpressionKeyPrefix, StringComparison.Ordinal)
+            ? key[RuleFacts.ExpressionKeyPrefix.Length..]
+            : QualifiedName.Parse(key) is { IsQualified: true, Head.Length: > 0 } dotted && PoolBindings(scope).Names.Contains(dotted.Head)
+                ? key : null;
+        if (expression is null) { return StateChannelRef.Parse(key); }
 
-        return ExplicitLocalsKey(key: (RuleFacts.ExpressionKeyPrefix + BindOperand(
-            operand: Puck.Transpiler.Parsing.PuckParser.CreateOperand(
-                form: DocumentValueForm.Expression,
-                text: key[RuleFacts.ExpressionKeyPrefix.Length..]
-            ),
-            scope: scope
-        )));
-    }
-    // An expression key is read again after the rule's locals leave scope, so a local keeps its explicit spelling in it
-    // rather than the bare name the source dialect gives it, which would then read a row of that name. A single-local
-    // expression lowers directly to `$local:<name>`, matching `row[local]`.
-    private static string ExplicitLocalsKey(string key) {
-        if (!key.StartsWith(comparisonType: StringComparison.Ordinal, value: RuleFacts.ExpressionKeyPrefix)) {
-            return key;
-        }
-        var expression = key[RuleFacts.ExpressionKeyPrefix.Length..];
-
-        if (
-            ExpressionSpelling.TryParse(error: out _, program: out var program, text: expression) &&
-            ExpressionSpelling.TryPrint(program: program, text: out var printed)
-        ) {
-            if (
-                (program.Instructions.Count == 1) &&
-                (program.Instructions[0].Operation == ExpressionOp.Operand) &&
-                printed.StartsWith(value: RuleFacts.LocalPrefix, comparisonType: StringComparison.Ordinal)
-            ) {
-                return printed;
-            }
-
-            return (RuleFacts.ExpressionKeyPrefix + printed);
-        }
-
-        return (RuleFacts.ExpressionKeyPrefix + expression);
+        return ExpressionSpelling.ComputedKey(BindOperand(PuckParser.CreateOperand(
+            column: span.Column, form: DocumentValueForm.Expression, length: span.Length, line: span.Line, offset: span.Offset, text: expression), scope));
     }
     // `allowText` gates whether an RhsTextNode's Text lands on the object — AddState carries no Text field at all;
     // a string RHS reaching it is already PUCK009 from the parser, and best-effort lowering here emits nothing for
@@ -1332,7 +1726,7 @@ public static partial class WorldDocumentEmitter {
                     scope: scope,
                     span: operand.Span,
                     targetRowSpace: targetRowSpace,
-                    text: BindOperand(operand: operand.Expression, scope: scope)
+                    operand: operand.Expression
                 );
                 break;
         }
@@ -1341,8 +1735,7 @@ public static partial class WorldDocumentEmitter {
         var syntax = ((operand.Syntax is { } written) ? ExpressionSpelling.Ungrouped(node: written) : null);
         var value = syntax switch {
             ExpressionSpelling.SourceAtom atom => DocumentLowering.LowerValue(operand.Atoms[atom.Index].Value, scope),
-            ExpressionSpelling.SourceName { Quoted: false } name when (!GetPoolBindings(scope: scope).Contains(item: name.Name) &&
-                ((ExpressionSpelling.CurrentLocals?.Contains(item: name.Name) != true) || scope.RuleBinders.Contains(item: name.Name)) &&
+            ExpressionSpelling.SourceName { Quoted: false } name when (!IsRuntimeRead(name: name.Name, scope: scope) &&
                 !IsLocalParameter(name: name.Name, scope: scope) &&
                 scope.TryLowerBinding(name.Name, out var bound)) => bound,
             // A member or element read through a compile-time object or array (`look.lit`, `inks[1]`).
@@ -1352,94 +1745,44 @@ public static partial class WorldDocumentEmitter {
 
         return (((value is JsonValue scalar) && scalar.TryGetValue<string>(value: out var text) && !decimal.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _)) ? text : null);
     }
-    // A single unkeyed state read (`row`, no brackets) lowers to a bare `fromState`; a single KEYED read
-    // (`row[key]`) always lowers to a verbatim `expression`, never decomposed into `fromState`+`fromKey`, even
-    // though both spellings are runtime-equivalent — confirmed against `first-witness` (puck.world.json), which
-    // ships `{"$type":"setState","expression":"houndIdentity[$each]",...}` for exactly this RHS shape (§2.3).
-    // `fromState`+`fromKey` together stay reachable through call-form for an author who wants that exact wire
-    // shape.
-    private static void ApplyOperandRhs(JsonObject obj, string text, bool isVectorRow = false, string? targetRowSpace = null, DocumentScope? scope = null, SourceSpan span = default, JsonObject? ruleObj = null) {
-        if (scope is not null) {
-            if ((DocumentPoolFieldExpression(scope: scope, text: text) is JsonObject typed) && TryTypedPoolFieldKind(kind: out _, scope: scope, text: text)) {
-                var typedProgram = ExpressionProgramJsonConverter.FromNode(node: typed);
-                var typedState = ((InstructionPayload.State)typedProgram.Instructions[0].Payload!).Name;
-
-                obj["fromState"] = StateChannelRefJsonConverter.ToNode(value: typedState);
+    // A single unkeyed state read supplies fromState. A keyed read stays an expression.
+    private static void ApplyOperandRhs(JsonObject obj, OperandExpressionNode operand, DocumentScope scope, bool isVectorRow = false, string? targetRowSpace = null, SourceSpan span = default, JsonObject? ruleObj = null) {
+        var folded = FoldOperand(operand, scope);
+        var binder = new OperandBinder(scope);
+        var syntax = binder.BindFolded(folded);
+        if (ExpressionSpelling.Ungrouped(syntax) is ExpressionSpelling.SourceCall { Name: "vector" or "embed" }) {
+            if (!isVectorRow) {
+                scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.VectorLiteralMisplaced,
+                    message: "A vector or embed literal needs a vector row or a vector operation.", span: span);
                 return;
             }
+            if (!ExpressionSpelling.TryCompileVector(syntax, out var vector, out var error)) {
+                scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.VectorLiteralInvalid, message: error, span: span);
+                return;
+            }
+            if (vector is VectorOperand.Embed embed && TryResolveEmbeddedText(embed.Text, embed.Space ?? targetRowSpace, scope, span, out var b64)) {
+                obj["vector"] = b64;
+            } else if (vector is VectorOperand.Literal literal && TryAdmitVectorLiteral(literal.Value, targetRowSpace, scope, span)) {
+                obj["vector"] = literal.Value;
+            }
+            return;
         }
 
-        if (isVectorRow && (scope is not null)) {
-            if (ExpressionSpelling.TryParseVector(error: out var parseErr, text: text, token: out var vecOp)) {
-                if (vecOp is VectorOperand.Embed emb) {
-                    var sp = (emb.Space ?? targetRowSpace);
-
-                    if (TryResolveEmbeddedText(emb.Text, sp, scope, span, out var b64)) {
-                        obj["vector"] = b64;
-                        return;
-                    }
-                    return;
-                }
-                if (vecOp is VectorOperand.Literal lit) {
-                    if (TryAdmitVectorLiteral(scope: scope, space: targetRowSpace, span: span, text: lit.Value)) {
-                        obj["vector"] = lit.Value;
-                    }
-                    return;
-                }
-            } else if (text.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "vector(") || text.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "embed(")) {
-                scope.Diagnostics.ReportError(
-                    code: PuckDiagnosticCodes.VectorLiteralInvalid,
-                    message: DiagnosticText.Compose(
-                    example: "'vector(0.1, 0.2, 0.3)' or 'embed(\"a word\")'",
-                    fix: "Write numbers between the parentheses, or a quoted text for 'embed'",
-                    problem: $"The vector or embed literal is invalid: {parseErr}"
-                ),
-                    span: span
-                );
-                return;
-            }
-        } else if (!isVectorRow && (scope is not null)) {
-            if (text.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "embed(") || text.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "vector(")) {
-                scope.Diagnostics.ReportError(
-                    code: PuckDiagnosticCodes.VectorLiteralMisplaced,
-                    message: DiagnosticText.Compose(
-                    fix: "Use it where a Vector row is read or written, or in a vector operation such as 'nearest'",
-                    problem: "A 'vector(...)' or 'embed(...)' literal is written where no vector is admitted"
-                ),
-                    span: span
-                );
-                return;
-            }
-        }
-
-        ExpressionSpelling.TryParse(
-            error: out _,
-            program: out var parsed,
-            text: text
-        );
-        if (
-            (parsed.Instructions.Count == 1) &&
-            (parsed.Instructions[0] is { Payload: InstructionPayload.Constant constant })
-        ) {
-            if (isVectorRow && (scope is not null)) {
-                scope.Diagnostics.ReportError(
-                    code: PuckDiagnosticCodes.VectorLiteralMisplaced,
-                    message: DiagnosticText.Compose(
-                    fix: "Assign a vector literal, such as 'vector(0.1, 0.2)', or an 'embed(...)' text",
-                    problem: "A plain constant is written to a Vector row, which holds a vector"
-                ),
-                    span: span
-                );
-            } else {
+        var program = binder.Compile(syntax, operand);
+        switch (program.Instructions) {
+            case [{ Payload: InstructionPayload.Constant }] when isVectorRow:
+                scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.VectorLiteralMisplaced,
+                    message: "A vector row needs a vector literal, an embed literal or a vector state read.", span: span);
+                break;
+            case [{ Payload: InstructionPayload.Constant constant }]:
                 obj["value"] = constant.Value;
-            }
-        } else if (
-            (parsed.Instructions.Count == 1) &&
-            (parsed.Instructions[0] is { Payload: InstructionPayload.State { Key: null } state })
-        ) {
-            obj["fromState"] = state.Name.Spelling;
-        } else {
-            obj["expression"] = DocumentExpression(text: text);
+                break;
+            case [{ Payload: InstructionPayload.State { Key: null } state }]:
+                obj["fromState"] = StateChannelRefJsonConverter.ToNode(state.Name);
+                break;
+            default:
+                obj["expression"] = ExpressionProgramJsonConverter.ToNode(program);
+                break;
         }
     }
 
@@ -1475,38 +1818,52 @@ public static partial class WorldDocumentEmitter {
         var binder = new OperandBinder(scope: scope);
 
         if (binder.TryReadWholeValue(operand: operand, value: out var value)) { return value; }
-        var text = binder.BindFolded(operand: operand);
+        if (operand.Form == DocumentValueForm.Expression) {
+            return ExpressionProgramJsonConverter.ToNode(binder.BindProgram(operand));
+        }
+        var syntax = binder.BindFolded(operand);
+        if (operand.Form == DocumentValueForm.Key) {
+            if (ExpressionSpelling.TryCompileKey(syntax, out var key, out var error)) {
+                return IsChannelPosition(scope) ? StateChannelRefJsonConverter.ToNode(key) : JsonValue.Create(key.Spelling);
+            }
+            scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.OperandParse, message: $"'{operand.Text}' {error}", span: operand.Span);
+            return JsonValue.Create(operand.Text);
+        }
+        if (operand.Form == DocumentValueForm.Name) {
+            return LowerBoundName(syntax, operand, scope);
+        }
+        return JsonValue.Create(operand.Text);
+    }
 
-        switch (operand.Form) {
-            case DocumentValueForm.Key:
-                if (ExpressionSpelling.TryParseKey(error: out var keyError, key: out var key, text: text)) {
-                    return JsonValue.Create(value: ExplicitLocalsKey(key: key));
-                }
+    private static bool IsChannelPosition(DocumentScope scope) =>
+        DocumentLowering.MemberContext(scope) is Type type && (Nullable.GetUnderlyingType(type) ?? type) == typeof(StateChannelRef);
 
+    private static bool IsCellNamePosition(DocumentScope scope) =>
+        ReferenceEquals(DocumentLowering.MemberContext(scope), WorldDocumentVocabulary.CellNamePosition);
+
+    private static JsonNode LowerBoundName(ExpressionSpelling.SyntaxNode syntax, OperandExpressionNode operand, DocumentScope scope) {
+        if (syntax is ExpressionSpelling.SourceName name) {
+            return IsChannelPosition(scope)
+                ? StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(name.Name))
+                : JsonValue.Create(name.Name)!;
+        }
+        if (ExpressionSpelling.TryCompileSyntax(syntax, out var program, out _) &&
+            program.Instructions is [{ Payload: InstructionPayload.State { Key: null } state }]) {
+            if ((state.Name.PoolField is not null) && IsCellNamePosition(scope)) {
                 scope.Diagnostics.ReportError(
-                    code: PuckDiagnosticCodes.OperandParse,
-                    message: $"'{operand.Text}' {keyError}",
+                    code: PuckDiagnosticCodes.InvalidValue,
+                    message: $"'{operand.Text}' reads the field '{state.Name.PoolField}' of a pool, and this member names a row, not a field of one.",
                     span: operand.Span
                 );
 
-                return JsonValue.Create(value: text);
+                return JsonValue.Create(operand.Text)!;
+            }
 
-            case DocumentValueForm.Name:
-                if (TryPoolBindingField(binding: out var binding, field: out var bindingField, scope: scope, text: text)) {
-                    return StateChannelRefJsonConverter.ToNode(value: StateChannelRef.OfBindingField(binding: binding, field: bindingField));
-                }
-                if (TryStaticPoolField(reference: out var field, scope: scope, text: text)) {
-                    return StateChannelRefJsonConverter.ToNode(value: field);
-                }
-
-                return JsonValue.Create(value: DocumentReference(text: text));
-
-            case DocumentValueForm.Expression:
-                return DocumentPoolFieldExpression(scope: scope, text: ResolveBooleanLiteral(text: text));
-
-            default:
-                return JsonValue.Create(value: operand.Text);
+            return IsChannelPosition(scope) || state.Name.PoolField is not null
+                ? StateChannelRefJsonConverter.ToNode(state.Name)
+                : JsonValue.Create(state.Name.Spelling)!;
         }
+        return JsonValue.Create(ExpressionSpelling.PrintSyntax(syntax, static _ => string.Empty))!;
     }
     // A StateChannelRef member has one structural representation even when a binding or interpolation computed
     // its spelling. Dots in a name position denote pool fields, never ordinary row names. Keys and expressions
@@ -1525,42 +1882,19 @@ public static partial class WorldDocumentEmitter {
         }
         if (
             (value is JsonValue scalar) && scalar.TryGetValue<string>(value: out var text) &&
-            text.Contains(value: '.') &&
-            ExpressionSpelling.TryParse(error: out _, program: out var program, text: text) &&
-            (program.Instructions is [{ Payload: InstructionPayload.State { Name.PoolField: not null, Key: null } state }]) &&
-            (program.Subprograms.Count == 0)
+            text.Length > 0
         ) {
-            return StateChannelRefJsonConverter.ToNode(value: state.Name);
+            if (text.Contains('.') && ExpressionSpelling.TryParse(text, out var program, out _) &&
+                program.Instructions is [{ Payload: InstructionPayload.State { Name.PoolField: not null, Key: null } state }]) {
+                return StateChannelRefJsonConverter.ToNode(state.Name);
+            }
+            var reference = StateChannelRef.Parse(text);
+            return reference.Call is null ? value : StateChannelRefJsonConverter.ToNode(reference);
         }
 
         return value;
     }
 
-    // A reference is one operand. Its document spelling is what the operand grammar prints for it; text that is not
-    // one operand (a live zone selector) is already in the document's spelling.
-    private static string DocumentReference(string text) {
-        using var noLocals = ExpressionSpelling.WithLocals(locals: System.Collections.Frozen.FrozenSet<string>.Empty);
-
-        if ((text.Length > 2) && (text[0] == '`') && (text[^1] == '`') && (text.IndexOf(startIndex: 1, value: '`') == (text.Length - 1))) {
-            return text[1..^1];
-        }
-
-        return ((
-            ExpressionSpelling.TryParse(error: out _, program: out var program, text: text) &&
-            (program.Instructions.Count == 1) &&
-            (program.Subprograms.Count == 0) &&
-            (program.Instructions[0].Payload is InstructionPayload.State { Name.Call: not null }) &&
-            ExpressionSpelling.TryPrint(program: program, text: out var printed)
-        )
-            ? printed
-            : text
-        );
-    }
-    private static string ResolveBooleanLiteral(string text) => text.Trim() switch {
-        "true" => "1",
-        "false" => "0",
-        _ => text,
-    };
     private static JsonObject LowerPush(PushStatementNode push, DocumentScope scope, JsonObject? ruleObj = null) {
         var obj = new JsonObject { ["$type"] = "pushState", ["state"] = ResolveEffectRow(effect: "push", scope: scope, target: push.Target) };
         // PushState carries no Text/Key/ValueSeconds field; ApplyRhs's text/seconds arms would shape JSON it
@@ -1570,7 +1904,7 @@ public static partial class WorldDocumentEmitter {
                 obj: obj,
                 ruleObj: ruleObj,
                 scope: scope,
-                text: BindOperand(operand: operand.Expression, scope: scope)
+                operand: operand.Expression
             );
         }
         return obj;
@@ -1580,7 +1914,7 @@ public static partial class WorldDocumentEmitter {
         var obj = new JsonObject { ["$type"] = discriminator, ["state"] = resolved.State };
 
         if (resolved.Key is not null) {
-            obj["key"] = resolved.Key;
+            obj["key"] = StateChannelRefJsonConverter.ToNode(resolved.Key);
         }
         return obj;
     }
@@ -1593,7 +1927,7 @@ public static partial class WorldDocumentEmitter {
         };
 
         if (resolved.Key is not null) {
-            obj["key"] = resolved.Key;
+            obj["key"] = StateChannelRefJsonConverter.ToNode(resolved.Key);
         }
         return obj;
     }
@@ -1601,14 +1935,14 @@ public static partial class WorldDocumentEmitter {
     // The cell an effect writes. State is the document's spelling of the row: a pool field's structural reference,
     // or the name a declared family's member or a live row position resolves to. Row is that row as a name, for
     // reading what the document declares about it; Key is the bound cell key, when the target has one.
-    private readonly record struct EffectTarget(JsonNode State, string Row, string? Key);
+    private readonly record struct EffectTarget(JsonNode State, string Row, StateChannelRef? Key);
 
     // Every effect that addresses one cell resolves its target here, so an assignment, a removal and a schedule
     // agree on what a target spelling means and refuse the same targets.
     private static EffectTarget ResolveEffectTarget(RowRefNode target, DocumentScope scope) {
         // A row named by a binding that holds a name (a template parameter, a loop variable) is that row, as the same
         // name read in an expression is.
-        if (!GetPoolBindings(scope: scope).Contains(item: target.Name) && IdentifierSpelling.IsName(text: target.Name) &&
+        if (!PoolBindings(scope: scope).Names.Contains(item: target.Name) && IdentifierSpelling.IsName(text: target.Name) &&
             scope.TryReadBinding(target.Name, out var boundRow) && (boundRow is JsonValue rowName) && rowName.TryGetValue<string>(value: out var named) &&
             !scope.TryRefuseRead(name: target.Name, span: target.Span)) {
             target = target with { Name = named };
@@ -1618,12 +1952,11 @@ public static partial class WorldDocumentEmitter {
                 message: $"Derived state '{target.Name}' is read-only; assign to its source row", span: target.Span);
         }
         if ((target.Operand is { } operand) && !GetOrCreateStateFamilies(scope: scope).ContainsKey(key: target.Name)) {
-            var bound = BindOperand(operand: operand, scope: scope);
+            var program = BindOperand(operand: operand, scope: scope);
 
-            if (ExpressionSpelling.TryParse(error: out _, program: out var program, text: bound) &&
-                (program.Instructions is [{ Payload: InstructionPayload.State state }])) {
+            if (program.Instructions is [{ Payload: InstructionPayload.State state }]) {
                 return new EffectTarget(
-                    Key: state.Key?.Spelling,
+                    Key: state.Key,
                     Row: state.Name.Spelling,
                     State: StateChannelRefJsonConverter.ToNode(value: state.Name)
                 );
@@ -1651,7 +1984,7 @@ public static partial class WorldDocumentEmitter {
 
         var written = ((target.Key is null) ? target.Name : $"{target.Name}[{target.Key}]");
 
-        if ((target.Key is not null) && GetPoolBindings(scope: scope).Contains(item: target.Name)) {
+        if ((target.Key is not null) && PoolBindings(scope: scope).Names.Contains(item: target.Name)) {
             return new EffectTarget(
                 Key: null,
                 Row: QualifiedName.Parse(text: target.Name).Append(member: target.Key).ToString(),
@@ -1674,7 +2007,9 @@ public static partial class WorldDocumentEmitter {
             return new EffectTarget(Key: null, Row: written, State: StateChannelRefJsonConverter.ToNode(value: staticField));
         }
 
-        var resolved = BindRowReference(scope: scope, span: target.Span, text: written);
+        var expressionKey = (target.Key?.StartsWith(comparisonType: StringComparison.Ordinal, value: RuleFacts.ExpressionKeyPrefix) == true);
+        var referenceText = (expressionKey ? target.Name : written);
+        var resolved = BindRowReference(scope: scope, span: target.Span, text: referenceText);
         var row = target.Name;
         var key = target.Key;
 
@@ -1682,22 +2017,26 @@ public static partial class WorldDocumentEmitter {
         // it and the remainder, if any, is the cell key inside that row.
         if (TryLiveRowHead(head: out var liveHead, key: out var liveKey, scope: scope, text: resolved)) {
             row = liveHead;
-            key = liveKey;
-        } else if (resolved != written) {
+            if (!expressionKey) {
+                key = liveKey;
+            }
+        } else if (resolved != referenceText) {
             var open = resolved.IndexOf(value: '[');
             var close = resolved.LastIndexOf(value: ']');
 
             row = ((open < 0) ? resolved : resolved[..open]);
-            key = ((open < 0) ? null : ((close > open) ? resolved[(open + 1)..close] : resolved[(open + 1)..]));
+            if (!expressionKey) {
+                key = ((open < 0) ? null : ((close > open) ? resolved[(open + 1)..close] : resolved[(open + 1)..]));
+            }
         }
         if ((row.Length >= 2) && (row[0] == '`') && (row[^1] == '`')) {
             row = row[1..^1];
         }
 
         return new EffectTarget(
-            Key: ((key is null) ? null : BindTargetKey(key: key, scope: scope)),
+            Key: ((key is null) ? null : BindTargetKey(key: key, scope: scope, span: target.Span)),
             Row: row,
-            State: JsonValue.Create(value: row)
+            State: StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(row))
         );
     }
     // The row a whole-row effect names (`push`, `draw`, `deal`, `shuffle`): resolved as every effect target is, and
@@ -1717,7 +2056,7 @@ public static partial class WorldDocumentEmitter {
     // The pool a `claim` or a `for each` names: a binding that holds a name (a template parameter, a loop variable)
     // is that pool, as the same name is the row it holds in every other effect.
     private static string ResolvePoolName(string name, DocumentScope scope, SourceSpan span) => ((
-        !GetPoolBindings(scope: scope).Contains(item: name) &&
+        !PoolBindings(scope: scope).Names.Contains(item: name) &&
         scope.TryReadBinding(name, out var bound) && (bound is JsonValue value) && value.TryGetValue<string>(value: out var named) &&
         !scope.TryRefuseRead(name: name, span: span)
     ) ? named : name);
@@ -1746,28 +2085,5 @@ public static partial class WorldDocumentEmitter {
             );
         }
         return obj;
-    }
-    // A name is a template parameter's own identifier only where that parameter is live: a document may bind the
-    // same spelling as an ordinary `let`, and a rule named after one of those is the author's literal choice.
-    private static bool IsBoundTemplateParameter(string name, DocumentScope scope) {
-        if (
-            string.IsNullOrEmpty(value: name) ||
-            !scope.Constants.ContainsKey(key: name)
-        ) {
-            return false;
-        }
-
-        foreach (var (_, template) in scope.Templates) {
-            foreach (var parameter in template.Parameters) {
-                if (string.Equals(
-                    parameter.Name,
-                    name,
-                    comparisonType: StringComparison.Ordinal
-                )) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 }

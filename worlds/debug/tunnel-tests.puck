@@ -15,8 +15,8 @@
 // A waypoint's size row reads -1 until the walker reaches it, so a failing line names where the walk stopped.
 
 schema: "puck.world.definition.v1"
-basis: "labs/tunnel"
 documentId: "lab-tunnel"
+import "labs/tunnel" defaults
 import "labs/tunnel-walk"
 
 // How much further than its arrival distance a waypoint's latch reaches across the plan, and how far along up.

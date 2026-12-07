@@ -676,19 +676,6 @@ internal sealed class FakeGpuDevice :
             )
         );
     }
-    IGpuStorageBuffer IGpuBufferFactory.CreateHostVisible(ReadOnlySpan<byte> data, GpuBufferUsage usage, in GpuObjectName name) {
-        Hit(key: "IGpuBufferFactory.CreateHostVisible(data)");
-
-        return Named(
-            kind: GpuObjectKind.Buffer,
-            name: in name,
-            resource: new Resource(
-                creation: Track(kind: "host-visible buffer"),
-                gpu: this,
-                sizeBytes: ((ulong)data.Length)
-            )
-        );
-    }
     IGpuReadbackBuffer IGpuBufferFactory.CreateReadback(ulong sizeBytes, in GpuObjectName name) {
         Hit(key: "IGpuBufferFactory.CreateReadback");
 
@@ -993,6 +980,7 @@ internal sealed class FakeGpuDevice :
         public GpuBufferPages Pages { get; } = new(bytes: checked((long)Math.Max(sizeBytes, sizeof(uint))), writable: false);
         public ulong SizeBytes => sizeBytes;
         public ulong SpareBytes => 0UL;
+        public void EnsureRoom(ulong bytes) { }
 
         public void Dispose() => creation?.Release();
         public void Map(ulong offset, ulong bytes) { }

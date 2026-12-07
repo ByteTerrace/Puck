@@ -153,6 +153,33 @@ public static partial class CreationShapeLaws {
             yield return "lifts by revolve; a revolve reads scale.z as a radial offset, which no contact compiler's per-axis local box describes. Use the extrude lift on a solid row.";
         }
     }
+    // Each shape document's field-contact verdict, worked out once: a reload shares the rows it did not change.
+    private static readonly Puck.Abstractions.CodeDerivedTable<ShapeDocument, System.Runtime.CompilerServices.StrongBox<string?>> FieldContactVerdicts = new();
+
+    /// <summary>Returns why the fixed-point evaluator cannot read a shape's contact lowering, in its own words up to the
+    /// first sentence, or <see langword="null"/> when it can. A creation that collides as one field
+    /// (<see cref="CreationStampEmitter.CollidesAsField"/>) answers contact from that reading of every shape it emits, so
+    /// a solid row owes this of each of them. A detail shape, a sweep and a fold that cannot expand reach no contact
+    /// lowering and answer <see langword="null"/>; the fold is refused by its own law.</summary>
+    /// <param name="shape">The authored shape.</param>
+    /// <returns>The refusal, or <see langword="null"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="shape"/> is <see langword="null"/>.</exception>
+    public static string? FieldContactRefusal(ShapeDocument shape) {
+        ArgumentNullException.ThrowIfNull(shape);
+
+        return FieldContactVerdicts.GetValue(key: shape, derive: static authored => new(value: FieldContactVerdict(shape: authored))).Value;
+    }
+    private static string? FieldContactVerdict(ShapeDocument shape) {
+        if ((shape.Detail == true) || (shape.Type == SdfSolidPrimitive.Sweep) || !ShapeDomainOps.TryExpand(domain: shape.Domain, frames: out _, refusal: out _, subject: shape.Position)) {
+            return null;
+        }
+
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+
+        CreationStampEmitter.EmitFixed(builder: builder, document: new CreationDocument(Schema: null, Name: null, Palette: null, Shapes: [shape], Frames: null), materialFor: _ => material, transform: FixedIdentity);
+        return CpuRefusal(program: builder.Build());
+    }
     /// <summary>Describes a creation's shape laws: a summary line naming the creation and counting each verdict, then one
     /// line a shape (<see cref="CreationShapeLaw.Describe"/>), indented.</summary>
     /// <param name="verb">The verb the summary line opens with, as <c>[verb: …]</c>.</param>

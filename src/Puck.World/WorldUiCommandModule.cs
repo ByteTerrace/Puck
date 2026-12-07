@@ -114,12 +114,9 @@ internal sealed class WorldUiCommandModule(IServerLink link, WorldCaptureSchedul
         var slot = PlayerRoster.SlotFromDisplay(number: player);
 
         if (writesOverride) {
-            // Routed, not written: the server checks Mutate over section:bindings — the section the bar's authoring
-            // lives in — and the client applies it on accept. Over loopback DeliverSessionLever runs synchronously
-            // inside SubmitSessionLever, so the read-back below honestly reports the unchanged override when the
-            // lever was denied.
-            link.SubmitSessionLever(
-                lever: new WorldSessionLever(
+            return link.SubmitSynchronous(
+                onAccepted: FormatStatus,
+                payload: new WorldSubmissionPayload.Lever(Value: new WorldSessionLever(
                     A: ((visibilityOverride is not { } forced)
                 ? WorldSessionLevers.BindingBarAuto
                 : (forced
@@ -128,35 +125,40 @@ internal sealed class WorldUiCommandModule(IServerLink link, WorldCaptureSchedul
                     Name: WorldSessionLevers.BindingBar,
                     Seat: slot,
                     Section: WorldSection.Bindings
-                ),
-                principal: context.Principal
+                )),
+                principal: context.Principal,
+                verb: "world.binding-bar"
             );
         }
 
-        var status = bindingBarControl.Status(slot: slot);
-        var authoring = status.Authoring;
-        var layout = status.Layout;
-        var layoutName = (authoring.Layouts?.FirstOrDefault(predicate: pair => ReferenceEquals(objA: pair.Value, objB: layout)).Key ?? "none");
-        var overrideWord = ((status.Override is null)
-            ? "auto"
-            : (status.Override.Value
-                ? "on"
-                : "off"
-        ));
+        return FormatStatus();
 
-        return new CommandResult(Output: FormattableString.Invariant(formattable: $"[world.binding-bar p{player}: source {status.Source} authored {(authoring.Enabled
-            ? "on"
-            : "off")} text {(authoring.Text
-            ? "on"
-            : "off")} modifiers {(authoring.Modifiers
-            ? "on"
-            : "off")} declaredModifiersOnly {(authoring.DeclaredModifiersOnly
-            ? "on"
-            : "off")} pageLabel {(authoring.PageLabel
-            ? "on"
-            : "off")} visible {((authoring.Visible is null)
-            ? "always"
-            : "predicate")} override {overrideWord} hidden {status.Hidden.ToString().ToLowerInvariant()} reason {status.Reason} presence {status.Presence:0.##} slots {authoring.SlotSet.Count} banks {authoring.Banks.Count} hideUnbound {status.EffectiveHideUnbound.ToString().ToLowerInvariant()} stacked {status.Stacked.ToString().ToLowerInvariant()} page {status.ActivePage.PageId} activeBank {((status.ActiveBank >= 0) ? authoring.Banks[status.ActiveBank].Id : "none")} layoutName {layoutName} groups {status.Compiled.Frames.Length} placedSlots {status.Compiled.Banks.Values.Sum(selector: bank => bank.Plates.Count)} layout buttonSize {layout.ResolvedButtonSize:0.###} banks {(layout.Banks?.Count ?? 0)} anchor {layout.ResolvedAnchor.Edge.ToString().ToLowerInvariant()} {layout.ResolvedAnchor.Inset:0.###} glyphOffsetRatio {layout.ResolvedGlyphOffsetRatio:0.###} glyphSizeRatio {layout.ResolvedGlyphSizeRatio:0.###} scale {status.EffectiveScale:0.###}]"));
+        CommandResult FormatStatus() {
+            var status = bindingBarControl.Status(slot: slot);
+            var authoring = status.Authoring;
+            var layout = status.Layout;
+            var layoutName = (authoring.Layouts?.FirstOrDefault(predicate: pair => ReferenceEquals(objA: pair.Value, objB: layout)).Key ?? "none");
+            var overrideWord = ((status.Override is null)
+                ? "auto"
+                : (status.Override.Value
+                    ? "on"
+                    : "off"
+            ));
+
+            return new CommandResult(Output: FormattableString.Invariant(formattable: $"[world.binding-bar p{player}: source {status.Source} authored {(authoring.Enabled
+                ? "on"
+                : "off")} text {(authoring.Text
+                ? "on"
+                : "off")} modifiers {(authoring.Modifiers
+                ? "on"
+                : "off")} declaredModifiersOnly {(authoring.DeclaredModifiersOnly
+                ? "on"
+                : "off")} pageLabel {(authoring.PageLabel
+                ? "on"
+                : "off")} visible {((authoring.Visible is null)
+                ? "always"
+                : "predicate")} override {overrideWord} hidden {status.Hidden.ToString().ToLowerInvariant()} reason {status.Reason} presence {status.Presence:0.##} slots {authoring.SlotSet.Count} banks {authoring.Banks.Count} hideUnbound {status.EffectiveHideUnbound.ToString().ToLowerInvariant()} stacked {status.Stacked.ToString().ToLowerInvariant()} page {status.ActivePage.PageId} activeBank {((status.ActiveBank >= 0) ? authoring.Banks[status.ActiveBank].Id : "none")} layoutName {layoutName} groups {status.Compiled.Frames.Length} placedSlots {status.Compiled.Banks.Values.Sum(selector: bank => bank.Plates.Count)} layout buttonSize {layout.ResolvedButtonSize:0.###} banks {(layout.Banks?.Count ?? 0)} anchor {layout.ResolvedAnchor.Edge.ToString().ToLowerInvariant()} {layout.ResolvedAnchor.Inset:0.###} glyphOffsetRatio {layout.ResolvedGlyphOffsetRatio:0.###} glyphSizeRatio {layout.ResolvedGlyphSizeRatio:0.###} scale {status.EffectiveScale:0.###}]"));
+        }
     }
     // world.screenshot <path.png> presented [<frames>] [region <x> <y> <width> <height>]: arms a presented capture of the
     // frames the display shows next, holding nothing, and reports every frame and its difference from the one before it

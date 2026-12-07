@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-sky-environment' (sha256/a774e45502d2f00f6df4261ab17fce5f7b0ff7cbf209f5167a84f05a8cd3ea7d). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-sky-environment' (sha256/22ea561b5de3e80f4c54f8a5d110e42a5674a1c4145d748b31456f54cae7041a). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_SKY_ENVIRONMENT
 #define PUCK_SHADER_INTERFACE_SDF_SKY_ENVIRONMENT
 
@@ -88,8 +88,8 @@ struct SdfSkyEnvironmentPass {
     [[vk::offset(44)]] uint _pad44;
     [[vk::offset(48)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfSkyEnvironmentPass> passGroupIsa61836C45 : register(b0, space3);
-#define passGroup passGroupIsa61836C45
+[[vk::binding(0, 3)]] ConstantBuffer<SdfSkyEnvironmentPass> passGroupIsa15C3C264 : register(b0, space3);
+#define passGroup passGroupIsa15C3C264
 [[vk::binding(1, 3)]] StructuredBuffer<SdfSkyBlock> sdfSkyLayoutfdef00bee49d9d72862c99f6620825913262775e3be134143ddefc291414f0b1 : register(t1, space3);
 #define sdfSky sdfSkyLayoutfdef00bee49d9d72862c99f6620825913262775e3be134143ddefc291414f0b1
 [[vk::binding(2, 3)]] StructuredBuffer<SdfSkyLayer> sdfSkyLayersLayoutb8b05e94adeef57d901b9217964b288f590ab8e7f74318d31922800728b169a8 : register(t2, space3);
@@ -237,29 +237,42 @@ void puckCountWork(uint steps, uint texels) {
 // Named rows are disjoint from the plain pass row; the ledger sums both once the submission completes.
 // The active lanes may name different rows (divergent layer evaluation): each distinct row among them in turn
 // sums its lanes' counts across the wave, and that row's first lane adds each sum, so a wave adds once a row
-// rather than once a lane.
+// rather than once a lane. Every active lane stays in the loop, whose exit is a wave-uniform value: the waterfall
+// form (loop until WaveReadLaneFirst(detail) == detail, then break) leaves the other lanes in a loop with no side
+// effect, which DXC's -O3 assumes terminates, so it deletes the test and every lane adds into the first lane's row.
+// Each visit retires at least the lane holding the least pending row, so a wave's lanes are all retired within
+// WaveGetLaneCount() visits however the device groups them; the count bounds the loop on that alone, so it ends on
+// any device, whatever its wave width and whether or not its wave operations meet the lanes the code expects.
 void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
     if (passGroup.workCounterRowDetail == 0u) {
         return;
     }
-    [loop] for (;;) {
-        if (WaveReadLaneFirst(detail) == detail) {
-            uint waveSteps = WaveActiveSum(steps);
-            uint waveTexels = WaveActiveSum(texels);
-            uint waveEvaluations = WaveActiveSum(evaluations);
-            uint waveHashes = WaveActiveSum(hashes);
-            uint waveLoads = WaveActiveSum(loads);
+    bool pending = true;
+    uint visits = WaveGetLaneCount();
 
-            if (WaveIsFirstLane()) {
-                uint row = ((passGroup.workCounterRowDetail + detail) * PuckWorkRowWords);
-                puckAddWork((row + PuckWorkStepsWord), waveSteps);
-                puckAddWork((row + PuckWorkTexelsWord), waveTexels);
-                puckAddWork((row + PuckWorkSkyWord), waveEvaluations);
-                puckAddWork((row + PuckWorkSkyHashesWord), waveHashes);
-                puckAddWork((row + PuckWorkSkyTextureLoadsWord), waveLoads);
-            }
+    [loop] for (uint visit = 0u; (visit < visits); visit++) {
+        uint next = WaveActiveMin(pending ? detail : 0xFFFFFFFFu);
+
+        if (next == 0xFFFFFFFFu) {
             break;
         }
+
+        bool mine = (pending && (detail == next));
+        uint waveSteps = WaveActiveSum(mine ? steps : 0u);
+        uint waveTexels = WaveActiveSum(mine ? texels : 0u);
+        uint waveEvaluations = WaveActiveSum(mine ? evaluations : 0u);
+        uint waveHashes = WaveActiveSum(mine ? hashes : 0u);
+        uint waveLoads = WaveActiveSum(mine ? loads : 0u);
+
+        if (WaveIsFirstLane()) {
+            uint row = ((passGroup.workCounterRowDetail + next) * PuckWorkRowWords);
+            puckAddWork((row + PuckWorkStepsWord), waveSteps);
+            puckAddWork((row + PuckWorkTexelsWord), waveTexels);
+            puckAddWork((row + PuckWorkSkyWord), waveEvaluations);
+            puckAddWork((row + PuckWorkSkyHashesWord), waveHashes);
+            puckAddWork((row + PuckWorkSkyTextureLoadsWord), waveLoads);
+        }
+        pending = (pending && !mine);
     }
 }
 void puckCountShapes(uint shapes, uint gradients) {

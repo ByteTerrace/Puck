@@ -4,11 +4,9 @@ using Puck.World.Protocol;
 namespace Puck.World.Server;
 
 public sealed partial class WorldGrants {
-    // The ordinary public door intentionally remains void: callers submit an authority operation and observe its
-    // attributed echo. Admission re-authorization additionally needs to know whether the row ACTUALLY reached the
-    // live table so a conflict refusal is not later misclassified as an explicit revoke; it uses this identical
-    // implementation and keeps the boolean inside the server.
-    internal bool TryApplyGrant(WorldGrant grant, Principal actor, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) {
+    // Applies one grant row synchronously and returns Ack on acceptance or a named Refusal on denial/rejection, so a
+    // console caller receives the same reason the authority narrates and echoes.
+    internal WorldSubmissionResult TryApplyGrant(WorldGrant grant, Principal actor, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) {
         var label = $"{grant.Grantee.Describe()} {grant.Capability.ToString().ToLowerInvariant()} {grant.Subject.Describe()}";
 
         if (!HoldsForAdministration(
@@ -16,13 +14,18 @@ public sealed partial class WorldGrants {
             capability: grant.Capability,
             subject: grant.Subject
         )) {
+            var denial = $"{actor.Describe()} cannot grant {grant.Capability.ToString().ToLowerInvariant()} over {grant.Subject.Describe()} to {grant.Grantee.Describe()} — it holds none there itself";
+
             Host.Document.DenyGrantTable(
-                denial: $"{actor.Describe()} cannot grant {grant.Capability.ToString().ToLowerInvariant()} over {grant.Subject.Describe()} to {grant.Grantee.Describe()} — it holds none there itself",
+                denial: denial,
                 connectionId: connectionId,
                 correlationId: correlationId
             );
 
-            return false;
+            return new WorldSubmissionResult.Refusal(
+                Code: "world.grant.denied",
+                Detail: denial
+            );
         }
 
         if (TryGrant(
@@ -69,7 +72,7 @@ public sealed partial class WorldGrants {
                 Actor: actor
             ));
 
-            return true;
+            return WorldSubmissionResult.Ack.Instance;
         } else {
             if (Host.Output.HasNarrationSink) {
                 Host.Output.Narrate(
@@ -87,7 +90,10 @@ public sealed partial class WorldGrants {
                 Actor: actor
             ));
 
-            return false;
+            return new WorldSubmissionResult.Refusal(
+                Code: "world.grant.rejected",
+                Detail: $"{label} — {reason}"
+            );
         }
     }
     // THE BOOT CONSENT WITHHOLDING. A document row is applied under the CONSOLE principal, which
@@ -139,8 +145,8 @@ public sealed partial class WorldGrants {
     /// nothing anyway; the refusal states this at the door instead of leaving an operator to infer it from a pool
     /// that silently never moves. <see cref="WorldPopulation.IsAdmittedPeer"/> is currently always
     /// <see langword="false"/>, so this door does not yet trigger.</remarks>
-    internal void ApplyGrant(WorldGrant grant, Principal actor, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) =>
-        _ = TryApplyGrant(
+    internal WorldSubmissionResult ApplyGrant(WorldGrant grant, Principal actor, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) =>
+        TryApplyGrant(
             actor: actor,
             connectionId: connectionId,
             correlationId: correlationId,
@@ -158,7 +164,7 @@ public sealed partial class WorldGrants {
     /// <param name="connectionId">The submitting envelope's connection id (see <see cref="WorldEditEcho.ConnectionId"/>);
     /// defaults to the local connection for a direct caller with no originating envelope.</param>
     /// <param name="correlationId">The submitting envelope's correlation id; defaults to none.</param>
-    internal void ApplyRevoke(WorldGrant grant, Principal actor, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) {
+    internal WorldSubmissionResult ApplyRevoke(WorldGrant grant, Principal actor, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) {
         var label = $"{grant.Grantee.Describe()} {grant.Capability.ToString().ToLowerInvariant()} {grant.Subject.Describe()}";
 
         if (!HoldsForAdministration(
@@ -166,13 +172,18 @@ public sealed partial class WorldGrants {
             capability: grant.Capability,
             subject: grant.Subject
         )) {
+            var denial = $"{actor.Describe()} cannot revoke {grant.Capability.ToString().ToLowerInvariant()} over {grant.Subject.Describe()} from {grant.Grantee.Describe()} — it holds none there itself";
+
             Host.Document.DenyGrantTable(
-                denial: $"{actor.Describe()} cannot revoke {grant.Capability.ToString().ToLowerInvariant()} over {grant.Subject.Describe()} from {grant.Grantee.Describe()} — it holds none there itself",
+                denial: denial,
                 connectionId: connectionId,
                 correlationId: correlationId
             );
 
-            return;
+            return new WorldSubmissionResult.Refusal(
+                Code: "world.revoke.denied",
+                Detail: denial
+            );
         }
 
         var removed = Revoke(
@@ -181,13 +192,14 @@ public sealed partial class WorldGrants {
             capability: grant.Capability,
             subject: grant.Subject
         );
+        var nothingHeld = $"{grant.Grantee.Describe()} held no {grant.Capability.ToString().ToLowerInvariant()} over {grant.Subject.Describe()}";
 
         if (Host.Output.HasNarrationSink) {
             Host.Output.Narrate(
                 channel: "world.revoke",
                 text: (removed
                 ? $"[world.revoke: {label}]"
-                : $"[world.revoke: {grant.Grantee.Describe()} held no {grant.Capability.ToString().ToLowerInvariant()} over {grant.Subject.Describe()}]")
+                : $"[world.revoke: {nothingHeld}]")
             );
         }
         Host.EchoTap?.Invoke(obj: new WorldEditEcho(
@@ -200,6 +212,13 @@ public sealed partial class WorldGrants {
             CorrelationId: correlationId,
             Actor: actor
         ));
+
+        return (removed
+            ? WorldSubmissionResult.Ack.Instance
+            : new WorldSubmissionResult.Refusal(
+                Code: "world.revoke.nothing-held",
+                Detail: nothingHeld
+            ));
     }
     /// <summary>
     /// Applies the admission predicate for a mutation — the one place the whole authority decision for a document write is
@@ -252,7 +271,8 @@ public sealed partial class WorldGrants {
     /// <returns><see langword="true"/> when every gate cleared (and the dispatch was charged, when metered).</returns>
     internal bool TryAdmitMutation(Principal principal, WorldSection section, int kindOrdinal, GrantSubject? rowScopedEditSubject, GrantSubject? rowScopedMutateSubject, bool meter, out WorldMutationAdmission admission) {
         var sectionSubject = GrantSubject.Section(section: section);
-        if (!IsOperator(principal) && (section == WorldSection.Grants || section.IsProgram())) {
+        // The one door an operator-only section's writes pass (WorldSectionFacts.IsOperatorOnly): no grant reaches it.
+        if (!IsOperator(principal) && section.IsOperatorOnly()) {
             admission = new WorldMutationAdmission(WorldMutationAdmissionRule.SectionDenied, default, sectionSubject, sectionSubject, default, 0);
             return false;
         }

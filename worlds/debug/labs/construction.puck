@@ -1,0 +1,343 @@
+// The construction lab (README.md): the Moth builds and digs in play, every edit through the authority. Three stations
+// stand on one floor, each with a sign, facing her as she boots at `hero`:
+//
+//   plate   a build plate 6 by 4 cells of 1 m (../../standard/construction.puck's `buildPlate`) holding the block kit
+//           (`blockKit`): a tile, a post and a panel already stand on it, mounted by their sockets, and she attaches
+//           more; a module a cell holds, a module that would close onto her and a socket that does not take the plug
+//           are refused, and the world is left as it was
+//   wall    one diggable wall 5 m wide, 3 m tall and 0.5 m thick: the `passage` brush cuts a doorway she walks through,
+//           and a fill closes it again, refused while she stands in it; the `scoop` brush carves a round window
+//   port    a board with one port socket that takes the `plug` kind, and a lamp module that snaps into it
+//
+// B picks the tool up (../../standard/contexts/construction.puck): a press steps it from placing to digging to put away.
+// Placing, E attaches the held module where she aims, Q and R turn it, C and X step through the modules; digging, E cuts,
+// F fills, C and X step through the brushes; Z undoes and Y redoes her own edits. The console verbs are the same
+// (`help build`), each taking `at <x> <y> <z>` in place of the view's aim, as the routes do: `dig-front` cuts the
+// doorway from the front, walks through, fills it behind her, opens it again and walks back; `dig-back` does the same
+// from behind; `build-plate` attaches a tile, a post on it and a panel beside it, undoes and redoes the last. Each route
+// leaves the world as it found it. Boot it with `--world worlds/debug/labs/construction.puck`.
+
+schema: "puck.world.definition.v1"
+documentId: "lab-construction"
+
+import "stage" defaults
+import "../still-noon"
+import "lab-standard"
+import "../../standard/benchmark"
+import "../../standard/construction"
+import "../../standard/contexts/construction"
+import "../../standard/visitors"
+import "lab-kit"
+import "../../standard/inter"
+
+metadata {
+  title: "Construction lab"
+  description: "The Moth attaches modules by their sockets and digs and fills a wall, every edit through the authority."
+}
+
+bodies {
+  capacity: 12
+  localSeats: 4
+  networkPlayers: 8
+  seatSpawns [hero]
+}
+
+// Where the stations stand: the plate west, the wall east, the port board north, each a frame its pieces are placed in.
+let platePosition = [-4.5, 0, -1]
+let wallPosition = [4.5, 0, -1]
+let portPosition = [0, 0, -5]
+// The wall's faces, at its half thickness either side of its middle.
+let wallHalf = [2.5, 1.5, 0.25]
+let wallFront = (wallPosition[2] + wallHalf[2])
+let wallBack = (wallPosition[2] - wallHalf[2])
+// Where a body stands to work each face, and the height a brush is aimed at.
+let wallStand = 1.8
+let wallAim = 1
+
+spawnPoints [
+  { id: "hero", position [0, 0, 6], yawDegrees: 0 }
+  { id: "plate", position [platePosition[0], 0, (platePosition[2] + 3.5)], yawDegrees: 0 }
+  { id: "wall-front", position [wallPosition[0], 0, (wallFront + wallStand)], yawDegrees: 0 }
+  { id: "wall-back", position [wallPosition[0], 0, (wallBack - wallStand)], yawDegrees: 180 }
+  { id: "port", position [portPosition[0], 0, (portPosition[2] + 2.5)], yawDegrees: 0 }
+]
+
+commands [
+  goCommand(
+    help: "Poses a body at one of the construction lab's places (hero before the stations, plate, wall-front, wall-back or port) and returns the view to the play layout's chase camera."
+  )
+]
+
+labFloor(halfX: 12, halfZ: 12)
+interText()
+constructionPlay()
+
+buildPlate(id: "build-plate", columns: 6, rows: 4, position: platePosition)
+blockKit()
+
+// Visitors build as local seats do: they attach modules and stroke the wall.
+admission [
+  visitorAdmissionRow(domain: "*", grants: builderGrants(diggable: ["dig-wall"]))
+]
+
+labSign(
+  id: "construction-sign",
+  title: "CONSTRUCTION LAB",
+  note: "B picks up the tool: placing, then digging, then put away. E uses it, Z undoes and Y redoes. The plate is west, the wall east, the port ahead.",
+  x: 0,
+  z: (portPosition[2] - 4)
+)
+labSign(
+  id: "construction-sign-plate",
+  title: "BUILD PLATE",
+  note: "Placing: E attaches the held module to the cell you aim at, Q and R turn it, C and X change it. A tile takes a post or a panel on top.",
+  x: platePosition[0],
+  z: (platePosition[2] - 3)
+)
+labSign(
+  id: "construction-sign-wall",
+  title: "DIGGABLE WALL",
+  note: "Digging: E cuts a doorway, F fills it back, C and X change the brush. A fill is refused while you stand in the doorway.",
+  x: (wallPosition[0] + 4.5),
+  z: wallPosition[2]
+)
+labSign(
+  id: "construction-sign-port",
+  title: "PORT",
+  note: "Hold the lamp (C or X while placing) and aim at the port: it snaps in, and nothing else does.",
+  x: (portPosition[0] - 2.4),
+  z: portPosition[2]
+)
+
+prototypes {
+  // The wall: one box whose dig carves a doorway at the floor (the passage brush's centre is held at 1 m) or a round
+  // window, anywhere along its middle 4 m.
+  prototype "dig-wall" {
+    document {
+      name: "dig-wall"
+      schema: "puck.creation.v2"
+      palette [{ color: "#B9A58C", roughness: 0.85, specular: 0.03 }]
+      shape Box "wall" {
+        material: 0
+        position [0, wallHalf[1], 0]
+        scale: wallHalf
+      }
+    }
+    dig: diggable(min: [-2, -0.1, -0.5], max: [2, 2.1, 0.5])
+  }
+  // The port board: a dark board on two posts, its face toward +Z, with one port socket at its middle that takes a plug.
+  prototype "port-board" {
+    document {
+      name: "port-board"
+      schema: "puck.creation.v2"
+      palette: constructionPalette
+      for side in [-1, 1] {
+        shape Box $"post-{(side < 0) ? "left" : "right"}" {
+          material: 2
+          position [0.6 * side, 0.7, -0.04]
+          scale [0.05, 0.7, 0.04]
+        }
+      }
+      shape Box "board" {
+        material: 0
+        position [0, 1.2, 0]
+        scale [0.7, 0.45, 0.03]
+      }
+      shape Box "port" {
+        material: 2
+        position [0, 1.2, 0.03]
+        scale [0.18, 0.18, 0.01]
+      }
+    }
+    sockets [socket(name: "port", position: [0, 1.2, 0.04], accepts: ["plug"])]
+  }
+  // The lamp: a pale block with a warm face, plugged in by its back.
+  prototype "lamp-plug" {
+    document {
+      name: "lamp-plug"
+      schema: "puck.creation.v2"
+      palette [
+        { color: "#D8D2C6", roughness: 0.6, specular: 0.04 }
+        { color: "#FFD58A", emissive: 4, roughness: 0.4, specular: 0.04 }
+      ]
+      shape Box "body" {
+        material: 0
+        position [0, 0, 0.08]
+        scale [0.15, 0.15, 0.08]
+      }
+      shape Box "face" {
+        material: 1
+        position [0, 0, 0.165]
+        scale [0.12, 0.12, 0.01]
+      }
+    }
+    sockets [socket(name: "back", kind: "plug")]
+  }
+}
+
+placements {
+  placement "dig-wall" {
+    prototype: "dig-wall"
+    position: wallPosition
+    solid
+  }
+  placement "port-board" {
+    prototype: "port-board"
+    position: portPosition
+    solid
+  }
+  // The kit as it boots: a tile, a post standing on it and a panel, each mounted by its plug; the authority poses them.
+  placement "block-tile" {
+    prototype: "block-tile"
+    parent: "build-plate"
+    position [0, 0, 0]
+    mount {
+      socket: "deck"
+      plug: "base"
+      cell [0, 0, 0]
+    }
+    solid
+  }
+  placement "block-post" {
+    prototype: "block-post"
+    parent: "block-tile"
+    position [0, 0, 0]
+    mount {
+      socket: "top"
+      plug: "base"
+    }
+    solid
+  }
+  placement "block-panel" {
+    prototype: "block-panel"
+    parent: "build-plate"
+    position [0, 0, 0]
+    mount {
+      socket: "deck"
+      plug: "base"
+      cell [2, 0, 0]
+      turn: 1
+    }
+    solid
+  }
+}
+
+// The routes. A brush is aimed at the wall's face at the passage's height, from the side the body stands on; a module
+// at the middle of the cell it goes in.
+function constructionLine(text) = { $type: "line", text: text }
+function constructionPress(channel) = { $type: "line", text: $"body.press {channel} 1 0.1" }
+function wallAt(face) = $"at {wallPosition[0]} {wallAim} {face}"
+function wallWalk(z) = { $type: "go", point [wallPosition[0], 0, z], pace: "walk", direct: true, within: 0.4 }
+// A route that digs the doorway from one face, walks through, fills it behind, opens it again and walks back.
+function digRoute(name, spawn, near, far, nearStand, farStand) = {
+  name: name
+  program: "walker"
+  chapters [
+    {
+      name: "the digging tool, facing the wall"
+      steps [
+        { $type: "pose", spawn: spawn }
+        { $type: "rest", seconds: 2 }
+        constructionPress("construct")
+        constructionPress("construct")
+        { $type: "rest", seconds: 1 }
+      ]
+    }
+    {
+      name: "a doorway cut and walked through"
+      steps [
+        constructionLine($"build.cut passage {wallAt(near)}")
+        { $type: "rest", seconds: 1.5 }
+        wallWalk(farStand)
+        { $type: "rest", seconds: 1 }
+      ]
+    }
+    {
+      name: "the doorway filled behind, opened again, and walked back"
+      steps [
+        constructionLine($"build.fill passage {wallAt(far)}")
+        { $type: "rest", seconds: 1.5 }
+        constructionLine("world.undo")
+        { $type: "rest", seconds: 1.5 }
+        wallWalk(nearStand)
+        { $type: "rest", seconds: 1 }
+      ]
+    }
+    {
+      name: "the wall whole again, the tool put away"
+      steps [
+        constructionLine("world.undo")
+        { $type: "rest", seconds: 1.5 }
+        constructionPress("construct")
+        { $type: "rest", seconds: 1 }
+      ]
+    }
+  ]
+}
+// The plate's cell (column, row) middle in the world, at the deck's top.
+function plateCell(column, row) = $"at {(platePosition[0] - 2.5 + column)} 0.1 {(platePosition[2] - 1.5 + row)}"
+
+routes [
+  digRoute(
+    name: "dig-front",
+    spawn: "wall-front",
+    near: wallFront,
+    far: wallBack,
+    nearStand: (wallFront + wallStand),
+    farStand: (wallBack - wallStand)
+  )
+  digRoute(
+    name: "dig-back",
+    spawn: "wall-back",
+    near: wallBack,
+    far: wallFront,
+    nearStand: (wallBack - wallStand),
+    farStand: (wallFront + wallStand)
+  )
+  {
+    name: "build-plate"
+    program: "walker"
+    chapters [
+      {
+        name: "the placing tool, before the plate"
+        steps [
+          { $type: "pose", spawn: plate }
+          { $type: "rest", seconds: 2 }
+          constructionPress("construct")
+          { $type: "rest", seconds: 1 }
+        ]
+      }
+      {
+        name: "a tile, a post on it and a panel beside it"
+        steps [
+          constructionLine("build.module block-tile")
+          constructionLine($"build.place {plateCell(4, 1)}")
+          { $type: "rest", seconds: 1 }
+          constructionLine("build.module block-post")
+          constructionLine($"build.place at {(platePosition[0] - 2.5 + 4)} 0.3 {(platePosition[2] - 1.5 + 1)}")
+          { $type: "rest", seconds: 1 }
+          constructionLine("build.module block-panel")
+          constructionLine("build.turn 1")
+          constructionLine($"build.place {plateCell(5, 1)}")
+          { $type: "rest", seconds: 1 }
+        ]
+      }
+      {
+        name: "the panel undone and redone, then every module taken back"
+        steps [
+          constructionLine("world.undo")
+          { $type: "rest", seconds: 1 }
+          constructionLine("world.redo")
+          { $type: "rest", seconds: 1 }
+          constructionLine("world.undo")
+          constructionLine("world.undo")
+          constructionLine("world.undo")
+          { $type: "rest", seconds: 1 }
+          constructionPress("construct")
+          constructionPress("construct")
+          { $type: "rest", seconds: 1 }
+        ]
+      }
+    ]
+  }
+]

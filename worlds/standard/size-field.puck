@@ -77,6 +77,13 @@
 //   passes:   body registers that, nonzero, give a body `passSize` inside every zone
 //   passSize: the key of `sizes` a pass holder takes (omitted: the first size)
 //   frame:    the frame the zones and sizes stand in (omitted: the world's own, frameIdentity)
+//   liveScale: { row, key }, the world cell holding the frame's scale while the World runs (omitted: fixed at
+//             `frame.scale`); the zones read a body's place in the scaled frame and give sizes at its scale
+//   keep:     boxes, { x0, x1, y0, y1, z0, z1 } in the frame's coordinates, that a live scale carries a body in without
+//             sizing it (omitted: none): a body a keep box holds, and no zone, keeps the size it last took, multiplied
+//             by each change of the live scale, so everyone inside a building grows and shrinks with it and a small body
+//             stays small. Each body's last applied scale is the body register `<name>SizeRatio`, which the field
+//             declares.
 // )
 
 import "frame"
@@ -86,16 +93,21 @@ import "paths"
 // squared length, whose quotient with the foot's offset dotted along the span is its progress. Every value here folds
 // at expansion.
 let sizeFieldNoBox = { x0: 0, x1: 0, y0: 0, y1: 0, z0: 0, z1: 0 }
-function sizeFieldZone(frame, zone) = sizeFieldPrepared(sizeFieldPlaced(frame, ({
-  from [0, 0, 0]
-  to [0, 0, 0]
-  reach: 0
-  box: sizeFieldNoBox
-  end: zone.start
-  ease: 0
-  part [0, 1]
-  arc: null
-} with zone)))
+function sizeFieldZone(frame, zone) = sizeFieldPrepared(
+  sizeFieldPlaced(
+    frame,
+    ({
+      from [0, 0, 0]
+      to [0, 0, 0]
+      reach: 0
+      box: sizeFieldNoBox
+      end: zone.start
+      ease: 0
+      part [0, 1]
+      arc: null
+    } with zone)
+  )
+)
 
 // The exponent a progress t in [0, 1] along a path gives its size curve: t itself at `ease` 0, smoothstep's 3t^2 - 2t^3
 // at 1 (still at both ends), and the blend between. The field's rule reads it over a body's progress and an importer
@@ -143,10 +155,7 @@ let b = ((p.start + p.length) / curve.total) in
   end: curve.end
   reach: (curve.reach.base +
     (curve.reach.bySize *
-      maximum(
-        sizeFieldAt(curve.from, curve.to, a, curve.ease),
-        sizeFieldAt(curve.from, curve.to, b, curve.ease)
-      )))
+      maximum(sizeFieldAt(curve.from, curve.to, a, curve.ease), sizeFieldAt(curve.from, curve.to, b, curve.ease))))
   ease: curve.ease
   part [a, b]
   arc: ((p.kind == "arc") ? { centre: p.centre, radius: p.radius, sweep: p.sweep, e1: p.e1, e2: p.e2 } : null)
@@ -182,6 +191,8 @@ function sizeFieldSpanned(zone, span, spanSquared) = zone with {
   spanSquared: ((spanSquared > 0) ? spanSquared : 1)
   plain: ((zone.ease == 0) and (zone.part[0] == 0) and (zone.part[1] == 1))
   curved: (zone.arc != null)
+  // A zone that names no `end` ends at its `start` (sizeFieldZone), so it holds one size throughout.
+  constantSize: (zone.start == zone.end)
 }
 
 // Box zones on parallel flights can share exactly the same progress and size curve. Only moving axes enter the projection.
@@ -190,7 +201,27 @@ function sizeFieldCurve(z) = {
   from [(z.ax ? z.from[0] : 0), (z.ay ? z.from[1] : 0), (z.az ? z.from[2] : 0)]
 }
 
-template sizeField(name, zones, sizes, register = "size", passes = [], passSize = "", frame = frameIdentity, liveScale = null, outside = "") {
+template sizeField(
+  name,
+  zones,
+  sizes,
+  register = "size",
+  passes = [],
+  passSize = "",
+  frame = frameIdentity,
+  liveScale = null,
+  outside = "",
+  keep = []
+) {
+  // The keep boxes, carried into the world, and the body register each body's last applied live ratio lives in; both
+  // only where a live scale can change under them.
+  let keeps = ((liveScale == null) ? [] : map(keep, b => frameBox(frame, b)))
+  let ratioRegister = $"{name}SizeRatio"
+  if length(keeps) != 0 {
+    state {
+      body [{ name: ratioRegister, kind: "Counter", initial: 1 }]
+    }
+  }
   state {
     world {
       table $"sizeField-{name}": Fixed capacity(auto) {
@@ -201,7 +232,7 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
     }
   }
 
-  let prepared = map(zones, zone => (sizeFieldZone(frame, zone) with { constantSize: (zone.start == zone.end) }))
+  let prepared = map(zones, zone => sizeFieldZone(frame, zone))
   let curves = map(prepared, z => sizeFieldCurve(z))
   let zoneCurves = map(prepared, (zone, i) => (zone with { first: indexOf(curves, curves[i]) }))
   let count = length(zoneCurves)
@@ -216,13 +247,12 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
     }
   }
   rule $"size-field-{name}" {
-    for unused in ((liveScale == null) ? [0] : []) {
+    if liveScale == null {
       local px = bodyPosition(each, x)
       local py = bodyPosition(each, y)
       local pz = bodyPosition(each, z)
-    }
-    for binding in ((liveScale == null) ? [] : [liveScale]) {
-      local ratio = $"{binding.row}"[binding.key] / frame.scale
+    } else {
+      local ratio = $"{liveScale.row}"[liveScale.key] / frame.scale
       local px = frame.position[0] + (bodyPosition(each, x) - frame.position[0]) / ratio
       local py = frame.position[1] + (bodyPosition(each, y) - frame.position[1]) / ratio
       local pz = frame.position[2] + (bodyPosition(each, z) - frame.position[2]) / ratio
@@ -237,59 +267,60 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
     // an arc, so a field of a dozen pieces of a turning path stays inside a rule's locals.
     local size0 = 0.0
     for (zone, z) in zoneCurves {
-      // An arc's progress: the foot's offset from the centre along its two axes, and the angle they make over the arc's
-      // sweep, not held to the arc's ends (a foot outside them is outside the zone).
-      for e in ((zone.curved and (zone.first == z)) ? [z] : []) {
-        local $"arcA{e}" = (
-          ((px - zone.arc.centre[0]) * zone.arc.e1[0]) +
-          ((py - zone.arc.centre[1]) * zone.arc.e1[1]) +
-          ((pz - zone.arc.centre[2]) * zone.arc.e1[2])
-        )
-        local $"arcB{e}" = (
-          ((px - zone.arc.centre[0]) * zone.arc.e2[0]) +
-          ((py - zone.arc.centre[1]) * zone.arc.e2[1]) +
-          ((pz - zone.arc.centre[2]) * zone.arc.e2[2])
-        )
-        local $"along{e}" = arcTangent2($"arcB{e}", $"arcA{e}") / zone.arc.sweep
+      if zone.first == z {
+        // An arc's progress: the foot's offset from the centre along its two axes, and the angle they make over the
+        // arc's sweep, not held to the arc's ends (a foot outside them is outside the zone).
+        if zone.curved {
+          local $"arcA{z}" = (
+            ((px - zone.arc.centre[0]) * zone.arc.e1[0]) +
+            ((py - zone.arc.centre[1]) * zone.arc.e1[1]) +
+            ((pz - zone.arc.centre[2]) * zone.arc.e1[2])
+          )
+          local $"arcB{z}" = (
+            ((px - zone.arc.centre[0]) * zone.arc.e2[0]) +
+            ((py - zone.arc.centre[1]) * zone.arc.e2[1]) +
+            ((pz - zone.arc.centre[2]) * zone.arc.e2[2])
+          )
+          local $"along{z}" = arcTangent2($"arcB{z}", $"arcA{z}") / zone.arc.sweep
+        } else if zone.moving {
+          // A segment's progress: the foot's progress along the path, held to its two ends. The dot product is divided
+          // by the span's squared length here rather than multiplied by a folded reciprocal, so a foot at either end
+          // reads exactly 0 or 1.
+          local $"along{z}" = clamp(
+            (
+              (zone.ax ? ((px - zone.from[0]) * zone.span[0]) : 0) +
+              (zone.ay ? ((py - zone.from[1]) * zone.span[1]) : 0) +
+              (zone.az ? ((pz - zone.from[2]) * zone.span[2]) : 0)
+            ) / zone.spanSquared,
+            0,
+            1
+          )
+        } else {
+          local $"along{z}" = 0.0
+        }
+        // A zone eased or covering part of a longer path reads its exponent from its progress carried into its part
+        // and eased (sizeFieldShareName); a plain zone declares nothing more.
+        if not zone.plain {
+          local $"share{z}" = sizeFieldEase(
+            (zone.part[0] + (clamp($"along{z}", 0, 1) * (zone.part[1] - zone.part[0]))),
+            zone.ease
+          )
+        }
+        if zone.constantSize {
+          local $"zoneSize{z}" = $"sizeField-{name}"[zone.start]
+        } else {
+          local $"zoneSize{z}" = (
+            $"sizeField-{name}"[zone.start] *
+            power($"sizeField-{name}"[zone.end] / $"sizeField-{name}"[zone.start], $"{sizeFieldShareName(zone, z)}")
+          )
+        }
       }
-      // A segment's progress: the foot's progress along the path, held to its two ends. The dot product is divided by the
-      // span's squared length here rather than multiplied by a folded reciprocal, so a foot at either end reads exactly 0
-      // or 1.
-      for e in (((not zone.curved) and zone.moving and (zone.first == z)) ? [z] : []) {
-        local $"along{e}" = clamp(
-          (
-            (zone.ax ? ((px - zone.from[0]) * zone.span[0]) : 0) +
-            (zone.ay ? ((py - zone.from[1]) * zone.span[1]) : 0) +
-            (zone.az ? ((pz - zone.from[2]) * zone.span[2]) : 0)
-          ) / zone.spanSquared,
-          0,
-          1
-        )
-      }
-      for e in (((not zone.curved) and (not zone.moving) and (zone.first == z)) ? [z] : []) {
-        local $"along{e}" = 0.0
-      }
-      // A zone eased or covering part of a longer path reads its exponent from its progress carried into its part and
-      // eased (sizeFieldShareName); a plain zone declares nothing more.
-      for e in (((not zone.plain) and (zone.first == z)) ? [z] : []) {
-        local $"share{e}" = sizeFieldEase(
-          (zone.part[0] + (clamp($"along{e}", 0, 1) * (zone.part[1] - zone.part[0]))),
-          zone.ease
-        )
-      }
-      for e in (((zone.first == z) and zone.constantSize) ? [z] : []) {
-        local $"zoneSize{e}" = $"sizeField-{name}"[zone.start]
-      }
-      for e in (((zone.first == z) and (not zone.constantSize)) ? [z] : []) {
-        local $"zoneSize{e}" = (
-          $"sizeField-{name}"[zone.start] *
-          power($"sizeField-{name}"[zone.end] / $"sizeField-{name}"[zone.start], $"{sizeFieldShareName(zone, e)}")
-        )
-      }
-      // An arc holds a foot between its ends, within reach of its circle in its plane and of its plane.
-      for e in (zone.curved ? [z] : []) {
-        local $"size{e + 1}" = (
-          ($"size{e}" != 0) ? $"size{e}" :
+      // An arc holds a foot between its ends, within reach of its circle in its plane and of its plane; a segment
+      // holds a foot inside its box and within reach of the path's nearest point (a capsule, so a body stepping off
+      // either end within reach takes that end's size exactly).
+      if zone.curved {
+        local $"size{z + 1}" = (
+          ($"size{z}" != 0) ? $"size{z}" :
           (
             (
               ($"along{zone.first}" >= 0) and
@@ -316,12 +347,9 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
             0.0
           )
         )
-      }
-      // A segment holds a foot inside its box, and within reach of the path's nearest point: a capsule, so a body
-      // stepping off either end within reach takes that end's size exactly.
-      for e in (zone.curved ? [] : [z]) {
-        local $"size{e + 1}" = (
-          ($"size{e}" != 0) ? $"size{e}" :
+      } else {
+        local $"size{z + 1}" = (
+          ($"size{z}" != 0) ? $"size{z}" :
           (
             (
               (
@@ -367,17 +395,39 @@ template sizeField(name, zones, sizes, register = "size", passes = [], passSize 
     local hold = bodyState(each, sizeHold)
     local inside = $"size{count}" != 0
     local fieldSize = (($"held{length(passes)}" or (hold != 0)) ? $"sizeField-{name}"[passKey] : $"size{count}")
-    for unused in ((liveScale == null) ? [0] : []) {
+    if liveScale == null {
       local target = fieldSize
-    }
-    for binding in ((liveScale == null) ? [] : [liveScale]) {
+    } else {
       local target = ratio * fieldSize
     }
-    when ((inside or hold) and bodyState(each, register) != target) or (hold == 1 and not inside)
+    // A keep box: the live ratio the body's size was last scaled to, and whether a keep box holds it.
+    if length(keeps) == 0 {
+      local drift = 0
+    } else {
+      local last = bodyState(each, ratioRegister)
+      local kept0 = 0
+      for (b, k) in keeps {
+        local $"kept{k + 1}" = (
+          $"kept{k}" or
+          ((px >= b.x0) and (px <= b.x1) and (py >= b.y0) and (py <= b.y1) and (pz >= b.z0) and (pz <= b.z1))
+        )
+      }
+      local kept = $"kept{length(keeps)}"
+      local drift = last != ratio
+    }
+    when ((inside or hold) and bodyState(each, register) != target) or (hold == 1 and not inside) or drift
     mode: Level
     forEach: $players
     if (inside or hold) and bodyState(each, register) != target {
       setBodyState(key: $each, state: register, expression: target)
+    }
+    if length(keeps) {
+      if not (inside or hold) and kept and drift {
+        setBodyState(key: $each, state: register, expression: bodyState(each, register) * ratio / last)
+      }
+      if drift {
+        setBodyState(key: $each, state: ratioRegister, expression: ratio)
+      }
     }
     if hold == 1 and not inside {
       setBodyState(key: $each, state: "sizeHold", expression: 0.0)

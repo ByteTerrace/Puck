@@ -102,18 +102,21 @@ function chessStationKeys(station) = map(range(0, 32), i => $"{station.id}-piece
 // The holodeck's bodies for one station: piece `n` is `<station>-piece<n>`, spawning over its starting square in the
 // board's frame. A pawn wears a look of its own named for its body, which its rules change when it is queened; every
 // other piece wears its kind's look.
-function chessStationBodies(station) = map(range(0, 32), i => {
-  id: $"{station.id}-piece{i}"
-  prototype: chessStationPrototypeOf(initialPieceCodes[i])
-  look: ((absolute(initialPieceCodes[i]) == 1) ? $"{station.id}-piece{i}" : chessStationPrototypeOf(
-    initialPieceCodes[i]
-  ))
-  at [
-    chessStationSquareAt(initialPieceCells[i])[0],
-    (gameStationSurface + chessStationSpawn)
-    chessStationSquareAt(initialPieceCells[i])[1]
-  ]
-})
+function chessStationBodies(station) = map(
+  range(0, 32),
+  i => {
+    id: $"{station.id}-piece{i}"
+    prototype: chessStationPrototypeOf(initialPieceCodes[i])
+    look: ((absolute(initialPieceCodes[i]) == 1) ? $"{station.id}-piece{i}" : chessStationPrototypeOf(
+      initialPieceCodes[i]
+    ))
+    at [
+      chessStationSquareAt(initialPieceCells[i])[0],
+      (gameStationSurface + chessStationSpawn)
+      chessStationSquareAt(initialPieceCells[i])[1]
+    ]
+  }
+)
 
 // What every station of a world shares, at the world's top level: the pieces' looks (each kind's, and each station's
 // pawns', which `holodeckLook` names) and the kit every piece body moves under. A piece is a rigid body whose box stands
@@ -133,10 +136,16 @@ template chessStationSet(stations) {
     rollingResistance: 0.0015
   )
 }
-function chessStationPawnLooks(stations) = flatMap(stations, station => map(chessStationPawnSlots, i => {
-  name: $"{station.id}-piece{i}"
-  prototype: chessStationPrototypeOf(initialPieceCodes[i])
-}))
+function chessStationPawnLooks(stations) = flatMap(
+  stations,
+  station => map(
+    chessStationPawnSlots,
+    i => {
+      name: $"{station.id}-piece{i}"
+      prototype: chessStationPrototypeOf(initialPieceCodes[i])
+    }
+  )
+)
 
 // A square's two paints on station `index`'s glass: its fill in the station's board ink and its ring in its own.
 function chessStationSquarePaints(station, index, cell) = [
@@ -160,11 +169,14 @@ function chessStationSquarePaints(station, index, cell) = [
 
 // The board area's panels for a station's prototype: two ranks a panel, from the board area's near edge to its far
 // edge, so each carries 32 paints.
-function chessStationPanels(station, index) = map([0, 2, 4, 6], first => {
-  z0: ((first == 0) ? gameStationBoard.z0 : (chessStationZ0 + (chessStationSquare * first)))
-  z1: ((first == 6) ? gameStationBoard.z1 : (chessStationZ0 + (chessStationSquare * (first + 2))))
-  paints: flatMap(range((8 * first), (8 * (first + 2))), cell => chessStationSquarePaints(station, index, cell))
-})
+function chessStationPanels(station, index) = map(
+  [0, 2, 4, 6],
+  first => {
+    z0: ((first == 0) ? gameStationBoard.z0 : (chessStationZ0 + (chessStationSquare * first)))
+    z1: ((first == 6) ? gameStationBoard.z1 : (chessStationZ0 + (chessStationSquare * (first + 2))))
+    paints: flatMap(range((8 * first), (8 * (first + 2))), cell => chessStationSquarePaints(station, index, cell))
+  }
+)
 
 template chessStationPrototypes() {
   chessPiecePrototypes(prefix: "chessStation", sides: chessStationPieces)
@@ -182,31 +194,24 @@ template chessStationDisplayState(stations, look = gameStationLook) {
     light = look.light
     dark = look.dark
   }
-  row {
-    name: "chessStationInks"
-    kind: Text
-    capacity: 7
-    cells [
-      { key: "light", value: look.light }
-      { key: "dark", value: look.dark }
-      { key: "2", value: look.last }
-      { key: "3", value: look.picked }
-      { key: "4", value: look.cursor }
-      { key: "5", value: look.off }
-      { key: "6", value: look.rival }
-    ]
+  table chessStationInks: Text capacity(7) {
+    light = look.light
+    dark = look.dark
+    "2" = look.last
+    "3" = look.picked
+    "4" = look.cursor
+    "5" = look.off
+    "6" = look.rival
   }
-  row {
-    name: "chessStationLines"
-    kind: Text
-    capacity: length(chessStationLineTexts)
-    cells: map(range(0, length(chessStationLineTexts)), code => { key: $"{code}", value: chessStationLineTexts[code] })
+  table chessStationLines: Text capacity(length(chessStationLineTexts)) {
+    for code in range(0, length(chessStationLineTexts)) {
+      $"{code}" = chessStationLineTexts[code]
+    }
   }
-  row {
-    name: "chessStationCodeLooks"
-    kind: Text
-    capacity: 13
-    cells: map(range(-6, 7), code => { key: $"{code}", value: chessStationPrototypeOf(code) })
+  table chessStationCodeLooks: Text capacity(13) {
+    for code in range(-6, 7) {
+      $"{code}" = chessStationPrototypeOf(code)
+    }
   }
   holodeckLookState(looks: chessStationPawnLooks(stations))
 }
@@ -221,7 +226,7 @@ template chessStationBoard(station, index) {
       occupancy: $"chessBoard{index}"
       topology: $"chessBoard{index}"
     }
-    if station.parent != null {
+    if not isAbsent(station.parent) {
       parent: station.parent
     }
     position: station.at

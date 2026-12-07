@@ -77,8 +77,10 @@ same checkout. Shares and counts do not depend on machine load. Times do, so
 the memo gives them only as a scale; the commit that adds this memo carries
 the exact figures and commands. They are the profile the design answers, not
 the code's state today: since step 1 a warm compile of the debug world reads
-about 200 files where it read about 38,000 and allocates about 1 GB, and since
-step 3 a one-colour edit merges 2 compositions where it merged 59. The defects
+about 400 files where it read about 38,000, and since step 3 a one-colour edit
+merges 2 compositions where it merged 59. A warm compile's allocation follows
+what its root expands: the debug root now expands the whole gallery, so read
+it with `--measure` rather than from this page. The defects
 the table shows in `world.reload` (the full install, the reset deals, the
 refusal after a live edit) are fixed.
 
@@ -132,7 +134,7 @@ charging the same budget, so `--measure` reports the whole compile's work.
 
 A world is more than one source. After its own compile, a root is
 **composed**: `WorldDefinitionFileSource.TryComposeChainWithImports` merges
-the root's `basis` chain and every imported document, each compiled in turn
+every document the root imports, each compiled in turn
 through the compile session (`WorldCompileSession`), into one JSON tree
 (`WorldDocumentBasis.TryMergeInto`). The composed tree is serialized, read
 into a `WorldDefinition`, **validated** whole
@@ -243,7 +245,7 @@ compile cache:
 
 | Copy | Who runs it | How it goes stale |
 |---|---|---|
-| The global tool on `PATH` | An editor's language server, a terminal | It keeps its revision while the checkout moves. `puck --version` warns when the commit differs, even for a commit that changed no code, and the cure is a manual pack and reinstall |
+| The global tool on `PATH` | An editor's language server, a terminal | It keeps its revision while the checkout moves. `puck --version` warns when the commits since its build change a build input, and the cure is a manual pack and reinstall |
 | The checkout's `src/Puck.Cli/bin/Release` | The MCP hook, by its `puck-build-ready` stamp | A running process holds the assemblies, so the next build cannot replace them |
 | `.claude/mcp-install` | The MCP adapter, through the launcher stub | The stub follows activated builds and rolls back a build that fails to prove itself |
 | A lane's private copy | A lane's verbs | Copied by hand after every merge, by a rule in the verification skill |
@@ -567,7 +569,7 @@ enforcement is aimed at it.
 
 **The problem.** Three forms describe a document change: the keyed JSON
 overlay `WorldDocumentBasis.Diff` produces (used by the reload's wire delta,
-by the save and by a JSON world that names a basis), the typed
+by the save and by a JSON world that imports defaults), the typed
 `WorldMutation`, and the pointer list `WorldSourceEdits` walks. A file edit
 is cut into the first between two source revisions, member by member, and
 applied as a rebuild.
@@ -642,7 +644,7 @@ session.
    replaces today's proof by recompiling the world with a proof that costs
    what the edit costs.
 4. **What cannot be placed** is refused by name with the generator's
-   location, as today. The JSON delta over the source as its basis stays the
+   location, as today. The JSON delta importing the source as its defaults stays the
    fallback the refusal offers, never the default
    ([the editor plan's decision](../editor.md)).
 5. **A new row** made by duplicating a generated one is written as its
@@ -783,7 +785,7 @@ a session with edits does not replay (replay), a spelling costs more to tune
 | Every read a product depends on is in its key | The stages receive files, parses and declarations only from the session's reader, which records the read. The stage assemblies have no other route to the file system: the direct reads that remain today (`WorldSourceSave`) move behind the reader, and a banned-call check on the transpiler projects holds it | A dependency that is not a read: evaluation order, a process-wide table. `puck compile --tree --check` and the law below see those |
 | A delta merged over its base reproduces its target | The session proves each delta by merging it, as `WorldReloadDelta.Between` does member by member, comparing row digests | Nothing: a delta that fails the proof is not sent |
 | Incremental equals clean over real edits | A law that replays a recorded sequence of source edits through one session and compares each revision's row digests with a fresh session's. It is an invariant test running cannot show, and it claims equality because incremental work claims to change nothing | Edit shapes the corpus lacks. The corpus grows with each defect |
-| A kept evaluation is served only when nothing it read changed | `DocumentKeptEvaluations`, the one door a function call or `let` value is served through: every name lookup reports to it from `DocumentBindings`, every binding value from `DocumentScope`, and anything else a lowering reads (a vocabulary's own lowering, a position it does not keep, the source map, a module instance) makes the record unkeepable | A vocabulary whose `TryLowerValue` reads compile state and answers that it lowered nothing; the place a work-budget exhaustion is reported |
+| A kept evaluation is served only when nothing it read changed | `DocumentKeptEvaluations`, the one door a function call, `let` value or template expansion is served through: every name lookup reports to it from `DocumentBindings`, every binding value from `DocumentScope`, every annotation through its `DocumentAnnotation<T>` key (the scope's annotations have no other reader), every file through `CompileInputs`' thread observer, and anything else a lowering reads (a vocabulary's own lowering, a position it does not keep, the source map, a module instance) makes the record unkeepable | A `Ledger` annotation whose reader proves nothing; state outside the annotations a vocabulary keeps in a static; a read on another thread; the place a work-budget exhaustion is reported |
 | An authority never trusts a sender's validation | The authority validates what the delta reaches itself. Narrowed validators take a view that holds only the sections they declared, so a validator cannot read a section it did not name | A cross-row rule whose reach is declared too small. This is a trust boundary and takes an adversarial review until a check covers it |
 | A save writes only what its author asked for | The save applies its source edit in the session and compares the resulting delta with the one it was asked to save, before writing | Nothing: an edit that reaches further is named, not written |
 | A save never overwrites a change it did not read | Each file is written only against the digest its spans were computed from | Two saves racing inside one file system write, which `AtomicFile` already orders |

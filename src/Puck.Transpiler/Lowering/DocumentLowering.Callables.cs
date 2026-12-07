@@ -28,6 +28,10 @@ public sealed record DocumentCallable(
     public string? Builtin { get; internal init; }
 
     internal string? DefinitionPath { get; init; }
+    // The functions being expanded where a lambda passed as an argument was written, so a call of it runs as if at its
+    // call site (DocumentLowering.ExpandAsBound): a function used inside its own lambda argument is two calls, never a
+    // recursion. Null for a callable not passed as an argument.
+    internal IReadOnlyCollection<SyntaxNode>? Expanding { get; init; }
 
     /// <summary>Invokes a resolved builtin with the original arguments and source location.</summary>
     /// <param name="call">The invocation as written.</param>
@@ -45,7 +49,35 @@ public abstract record DocumentBoundExpression(ExpressionNode Source, DocumentSc
     public sealed override SyntaxNode MapChildren(ISyntaxMap map) => this;
 }
 public static partial class DocumentLowering {
-    private sealed record LazyArgument(ExpressionNode Source, DocumentScope Scope, bool IsDefault) : DocumentBoundExpression(Source, Scope);
+    // A call's argument bound by need (BodyScope): read where the call wrote it, as if at the call (Expanding, the
+    // functions being expanded there; Context, the position the call fills), so `f(f(x))` is two calls, never a
+    // recursion, and a member's spelling is judged where the author wrote it. Its value is evaluated once, at the first
+    // read, at no field (an angle in radians, any dimension in its canonical unit), and every later read of the call,
+    // whatever field it fills, reads that value.
+    // Its value is evaluated only through the by-need door (DocumentKeptEvaluations.ByNeed), which tells a kept evaluation
+    // whether it saw the reads behind the value.
+    private sealed record LazyArgument(ExpressionNode Source, DocumentScope Scope, bool IsDefault, SyntaxNode[] Expanding, object? Context, DocumentByNeed ByNeed, string Name) : DocumentBoundExpression(Source, Scope) {
+        public DocumentBindingValue Value { get; set; }
+    }
+    // A block's `let` bound by need (BindLazily): evaluated where it was written, once for each field it is read for (a
+    // unit converts into the field it fills, as a document-level let's does), and never if nothing reads it.
+    private sealed record LazyLet(ExpressionNode Source, DocumentScope Scope, DocumentByNeed ByNeed, string Name) : DocumentBoundExpression(Source, Scope) {
+        public Dictionary<string, DocumentBindingValue> Values { get; } = new(comparer: StringComparer.Ordinal);
+    }
+    /// <summary>Returns what a kept evaluation reads of a value bound by need (<see cref="IsCallArgument"/>).</summary>
+    /// <param name="expression">The bound expression.</param>
+    /// <returns>The binding's state, or <see langword="null"/> for any other expression.</returns>
+    internal static DocumentByNeed? ByNeedOf(ExpressionNode expression) => expression switch {
+        LazyArgument argument => argument.ByNeed,
+        LazyLet let => let.ByNeed,
+        _ => null,
+    };
+    /// <summary>Returns whether a bound expression is a document value bound by need (a function call's argument or a
+    /// block's <c>let</c>), whose read is its value, evaluated where it was written, as opposed to a vocabulary's own
+    /// lazily lowered argument.</summary>
+    /// <param name="expression">The bound expression.</param>
+    /// <returns><see langword="true"/> for a value bound by need.</returns>
+    public static bool IsCallArgument(DocumentBoundExpression expression) => (expression is LazyArgument or LazyLet);
     private sealed record CallbackBody(DocumentCallable Callable, CallExpressionNode Call) : ExpressionNode {
         public override IReadOnlyList<SyntaxNode> Children() => [];
         public override SyntaxNode MapChildren(ISyntaxMap map) => this;
@@ -71,12 +103,11 @@ public static partial class DocumentLowering {
     /// <param name="name">The called name.</param>
     /// <param name="scope">The scope the call stands in.</param>
     /// <param name="builtinName">A vocabulary's additional builtin spellings, resolved to their canonical name.</param>
-    /// <param name="deferFactoryArguments">Whether a factory may capture runtime operand expressions.</param>
     /// <returns>The callable, or <see langword="null"/> when the name holds no function.</returns>
-    public static DocumentCallable? CallableNamed(string name, DocumentScope scope, Func<string, string?>? builtinName = null, bool deferFactoryArguments = false) {
+    public static DocumentCallable? CallableNamed(string name, DocumentScope scope, Func<string, string?>? builtinName = null) {
         ArgumentNullException.ThrowIfNull(argument: scope);
 
-        return ResolveCallable(bind: true, builtinName: builtinName, deferFactoryArguments: deferFactoryArguments, expression: null, name: name, scope: scope);
+        return ResolveCallable(bind: true, builtinName: builtinName, expression: null, name: name, scope: scope);
     }
     /// <summary>Returns the callable an expression stands for: a lambda, a name holding a function, or a call of a
     /// function whose body is a lambda, whose arguments the lambda then reads as it would a parameter's.</summary>
@@ -108,8 +139,9 @@ public static partial class DocumentLowering {
     // lambda, in the function's body scope with the call's arguments bound (only when `bind`; otherwise the lambda in
     // the function's own scope stands for "a function"). Every hop reads a binding written earlier, so the walk ends;
     // the bound is the depth of names a binding may pass a function through.
-    private static DocumentCallable? ResolveCallable(ExpressionNode? expression, string? name, DocumentScope scope, bool bind, Func<string, string?>? builtinName, bool deferFactoryArguments = false) {
+    private static DocumentCallable? ResolveCallable(ExpressionNode? expression, string? name, DocumentScope scope, bool bind, Func<string, string?>? builtinName) {
         var allowBuiltin = false;
+        IReadOnlyCollection<SyntaxNode>? expanding = null;
 
         for (var hops = 0; (hops < DocumentEvaluationBudget.DepthLimit); hops++) {
             if (name is not null) {
@@ -138,8 +170,9 @@ public static partial class DocumentLowering {
             }
             switch (expression) {
                 case LambdaExpressionNode lambda:
-                    return new DocumentCallable(Body: lambda.Body, Captures: true, Declaration: lambda, Parameters: ParametersOf(lambda: lambda), Scope: scope);
+                    return new DocumentCallable(Body: lambda.Body, Captures: true, Declaration: lambda, Parameters: ParametersOf(lambda: lambda), Scope: scope) { Expanding = expanding };
                 case DocumentBoundExpression bound:
+                    expanding = (((bound as LazyArgument)?.Expanding) ?? expanding);
                     (expression, scope) = (bound.Source, bound.Scope);
                     break;
                 case IdentifierExpressionNode id:
@@ -148,13 +181,11 @@ public static partial class DocumentLowering {
                     break;
                 case CallExpressionNode { IsBuiltin: false } call:
                     using (scope.Budget.Enter(span: call.Span)) {
-                        if (ResolveCallable(expression: null, name: call.Name, scope: scope, bind: bind, builtinName: builtinName, deferFactoryArguments: deferFactoryArguments) is not { Body: LambdaExpressionNode lambda } factory) {
+                        if (ResolveCallable(expression: null, name: call.Name, scope: scope, bind: bind, builtinName: builtinName) is not { Body: LambdaExpressionNode lambda } factory) {
                             return null;
                         }
                         if (!bind) { (expression, scope) = (factory.Body, factory.Scope); break; }
-                        var body = (deferFactoryArguments
-                            ? BindCall(call, factory, scope, static (argument, lexical, isDefault) => new LazyArgument(Scope: lexical, Source: argument, IsDefault: isDefault))
-                            : BodyScope(builtinName: builtinName, call: call, callee: factory, scope: scope));
+                        var body = BodyScope(call: call, callee: factory, scope: scope);
 
                         return ((body is null) ? null : new DocumentCallable(lambda, ParametersOf(lambda: lambda), lambda.Body, body, Captures: true) {
                             DefinitionPath = (factory.DefinitionPath ?? (DocumentScope.DefinitionPathOf(value: factory.Declaration) ?? factory.Scope.SourcePath)),
@@ -171,9 +202,10 @@ public static partial class DocumentLowering {
     /// <param name="call">The call as written.</param>
     /// <param name="callee">The resolved function.</param>
     /// <param name="scope">The scope of the call's arguments.</param>
-    /// <param name="bind">Wraps each argument with its lexical scope and whether it came from a default.</param>
+    /// <param name="bind">Wraps each argument, given the parameter it fills, the argument, its lexical scope and whether
+    /// it came from a default.</param>
     /// <returns>The body scope, or null after reporting a refused argument list.</returns>
-    public static DocumentScope? BindCall(CallExpressionNode call, DocumentCallable callee, DocumentScope scope, Func<ExpressionNode, DocumentScope, bool, ExpressionNode> bind) =>
+    public static DocumentScope? BindCall(CallExpressionNode call, DocumentCallable callee, DocumentScope scope, Func<TemplateParameterNode, ExpressionNode, DocumentScope, bool, ExpressionNode> bind) =>
         BodyScope(call: call, callee: callee, scope: scope, bind: bind);
 
     private static TemplateParameterNode[] ParametersOf(LambdaExpressionNode lambda) {
@@ -184,91 +216,72 @@ public static partial class DocumentLowering {
         }
         return parameters;
     }
-    // The scope a callable's body evaluates in for one call: its own scope with each parameter bound to its argument
-    // (or its default), a value as a local the body reads and a function as a binding a call in the body names. A
-    // declared function's body reads its parameters and nothing the caller binds; a lambda's reads what it captured
-    // too. Null after a refusal, which is reported at the call.
+    // The scope a callable's body evaluates in for one call: its own scope with each parameter bound by need
+    // (BindParameters), as a template's are. A declared function's body reads its parameters and nothing the caller
+    // binds; a lambda's reads what it captured too. Null after a refusal, which is reported at the call.
     private static DocumentScope? BodyScope(CallExpressionNode call, DocumentCallable callee, DocumentScope scope,
-        Func<string, string?>? builtinName = null, Func<ExpressionNode, DocumentScope, bool, ExpressionNode>? bind = null) {
-        if ((BindFunctionArguments(arguments: call.Arguments, name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) ||
-            (BindArguments(defer: (bind is not null), bound: bound, builtinName: builtinName, call: call, callee: callee, functions: out var functions, scope: scope) is not { } values)) {
+        Func<TemplateParameterNode, ExpressionNode, DocumentScope, bool, ExpressionNode>? bind = null) => BodyScope(boundAt: out _, call: call, callee: callee, scope: scope, bind: bind);
+    // `boundAt` is the serial every parameter is bound at (DocumentByNeed.BoundAt), taken before any of its bindings.
+    private static DocumentScope? BodyScope(CallExpressionNode call, DocumentCallable callee, DocumentScope scope, out long boundAt,
+        Func<TemplateParameterNode, ExpressionNode, DocumentScope, bool, ExpressionNode>? bind = null) {
+        boundAt = DocumentBindingSerials.Next();
+        if (BindFunctionArguments(arguments: call.Arguments, name: call.Name, parameters: callee.Parameters, scope: scope, span: call.Span) is not { } bound) {
             return null;
         }
-        return BodyOf(bind: bind, bound: bound, call: call, callee: callee, functions: functions, scope: scope, values: values);
+        var invocation = callee.Scope.WithConstants(invocationConstants: callee.Scope.Constants.Derive());
+        var locals = (callee.Captures ? callee.Scope.Locals.Derive() : new DocumentBindings<JsonNode?>());
+
+        for (var at = 0; (at < bound.Length); at++) {
+            var formal = callee.Parameters[at];
+            var isDefault = (bound[at] < 0);
+            var written = (isDefault ? invocation : scope);
+            var argument = Annotated(argument: (isDefault ? formal.DefaultValue! : call.Arguments[bound[at]].Value), parameter: formal);
+
+            // A captured local of the parameter's name would hide a binding by need, so the argument is a local, read
+            // now.
+            if (callee.Captures && callee.Scope.Locals.ContainsKey(key: formal.Name)) {
+                if (IsCallable(expression: argument, scope: written)) {
+                    scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: DiagnosticText.Compose(
+                        fix: $"Rename the parameter '{formal.Name}'",
+                        problem: $"A lambda's parameter '{formal.Name}' has the name of a value the lambda captures"
+                    ), span: call.Span);
+                    return null;
+                }
+                locals[formal.Name] = EvaluateValue(expr: argument, scope: written);
+                continue;
+            }
+            invocation.BindArgument(
+                caller: written,
+                expression: (bind?.Invoke(formal, argument, written, isDefault) ?? new LazyArgument(ByNeed: new DocumentByNeed(boundAt: boundAt), Context: MemberContext(scope: scope), Expanding: ExpandingFunctions(scope: written), IsDefault: isDefault, Name: formal.Name, Scope: written, Source: argument)),
+                name: formal.Name
+            );
+        }
+        return invocation.WithLocals(lambdaLocals: locals);
     }
-    // One call's arguments in parameter order: each value evaluated where it was written (the call, or the callee for a
-    // default) and carrying its dimension into the body. Callable and deferred arguments keep their syntax and scope.
-    // Null after a refusal, which is reported at the call.
-    private static JsonNode?[]? BindArguments(CallExpressionNode call, DocumentCallable callee, DocumentScope scope, int[] bound,
-        Func<string, string?>? builtinName, bool defer, out bool[]? functions) {
+    // An argument as the parameter it fills reads it: in the parameter's unit when the parameter declares one.
+    private static ExpressionNode Annotated(ExpressionNode argument, TemplateParameterNode parameter) => ((parameter.Unit is { } unit)
+        ? new UnitAnnotationNode(Column: argument.Column, Length: argument.Length, Line: argument.Line, Offset: argument.Offset, Unit: unit, Value: argument)
+        : argument);
+    // The values a kept call is keyed by (DocumentKeptEvaluations.Call), when every argument is one whose value reading
+    // it cannot refuse and no field it lands in converts (a literal with no unit, a colour, a local's value): reading
+    // those for the key changes nothing a call by need reads. Null for any other call, which is evaluated as it stands.
+    private static JsonNode?[]? KeyArguments(CallExpressionNode call, DocumentCallable callee, int[] bound, DocumentScope scope) {
         var values = new JsonNode?[bound.Length];
 
-        functions = null;
         for (var at = 0; (at < bound.Length); at++) {
             var formal = callee.Parameters[at];
-            var parameter = formal.Name;
-            var argument = ((bound[at] >= 0) ? call.Arguments[bound[at]].Value : formal.DefaultValue!);
-            var written = ((bound[at] >= 0) ? scope : callee.Scope);
-            var annotated = ((formal.Unit is { } paramUnit)
-                ? new UnitAnnotationNode(
-                    Column: argument.Column,
-                    Length: argument.Length,
-                    Line: argument.Line,
-                    Offset: argument.Offset,
-                    Unit: paramUnit,
-                    Value: argument
-                )
-                : argument);
+            var written = ((bound[at] < 0) ? callee.Scope : scope);
 
-            if (!defer && !IsCallable(builtinName: builtinName, expression: argument, scope: written)) {
-                var value = EvaluateValue(expr: annotated, fieldKey: DocumentDimensions.ArgumentPosition, scope: written);
-
-                DocumentDimensions.Carry(argument: annotated, scope: written, value: value);
-                values[at] = value;
-                continue;
+            if (formal.Unit is not null) { return null; }
+            switch ((bound[at] < 0) ? formal.DefaultValue : call.Arguments[bound[at]].Value) {
+                case LiteralExpressionNode { Unit: null } or ColorExpressionNode:
+                case IdentifierExpressionNode { Name: var name } when written.Locals.ContainsKey(key: name):
+                    values[at] = EvaluateValue(expr: ((bound[at] < 0) ? formal.DefaultValue! : call.Arguments[bound[at]].Value), scope: written);
+                    break;
+                default:
+                    return null;
             }
-            if (callee.Captures && callee.Scope.Locals.ContainsKey(key: parameter)) {
-                scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: DiagnosticText.Compose(
-                    fix: $"Rename the parameter '{parameter}'",
-                    problem: $"A lambda's parameter '{parameter}' has the name of a value the lambda captures"
-                ), span: call.Span);
-                return null;
-            }
-            (functions ??= new bool[bound.Length])[at] = true;
         }
         return values;
-    }
-    // The body scope of bound arguments (BindArguments): the values as locals, each function as a constant evaluated in
-    // the scope that wrote it.
-    private static DocumentScope BodyOf(CallExpressionNode call, DocumentCallable callee, DocumentScope scope, int[] bound, JsonNode?[] values, bool[]? functions,
-        Func<ExpressionNode, DocumentScope, bool, ExpressionNode>? bind) {
-        var locals = (callee.Captures ? callee.Scope.Locals.Derive() : new DocumentBindings<JsonNode?>());
-        DocumentScope? lexical = null;
-
-        for (var at = 0; (at < bound.Length); at++) {
-            var parameter = callee.Parameters[at].Name;
-
-            if ((functions is null) || !functions[at]) {
-                locals[parameter] = values[at];
-                continue;
-            }
-            var formal = callee.Parameters[at];
-            var argument = ((bound[at] >= 0) ? call.Arguments[bound[at]].Value : formal.DefaultValue!);
-            var written = ((bound[at] >= 0) ? scope : callee.Scope);
-            var annotated = ((formal.Unit is { } paramUnit)
-                ? new UnitAnnotationNode(
-                    Column: argument.Column,
-                    Length: argument.Length,
-                    Line: argument.Line,
-                    Offset: argument.Offset,
-                    Unit: paramUnit,
-                    Value: argument
-                )
-                : argument);
-
-            lexical ??= callee.Scope.WithConstants(invocationConstants: callee.Scope.Constants.Derive());
-            lexical.BindArgument(caller: written, expression: (bind?.Invoke(annotated, written, (bound[at] < 0)) ?? annotated), name: parameter);
-        }
-        return (lexical ?? callee.Scope).WithLocals(lambdaLocals: locals);
     }
 }

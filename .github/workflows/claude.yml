@@ -38,7 +38,7 @@ jobs:
         name: Read the Claude federation identifiers
         uses: ./.github/actions/claude-federation
       - name: Run Claude Code
-        uses: anthropics/claude-code-action@469588f42e6b1e94cd14ad09dccfeaec772ce0fd # v1.0.280
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         with:
           anthropic_federation_rule_id: ${{ steps.federation.outputs.rule }}
           anthropic_organization_id: ${{ steps.federation.outputs.organization }}

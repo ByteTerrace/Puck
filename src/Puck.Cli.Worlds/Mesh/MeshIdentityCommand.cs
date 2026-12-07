@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.Globalization;
 using System.Text;
 
+using Puck.Assets;
 using Puck.SdfVm;
 
 namespace Puck.Cli.Mesh;
@@ -12,8 +13,7 @@ namespace Puck.Cli.Mesh;
 /// bake kernels' bytecode. With <c>--against</c> it names what differs from another build's identity, member by member, so
 /// an edit can be checked to keep or move the stored meshes before any World boots; the value is also the key a cache of
 /// the store is restored and saved under. Uses each target build's own identity code in an isolated, collectible
-/// context and copies its results before unloading; a build without the inspection API is refused. Exit codes: 0 printed; 1 a build could not be
-/// read; 2 a usage error.
+/// context and copies its results before unloading. With <c>--strict</c>, unlisted hidden members fail the check.
 /// </summary>
 public static class MeshIdentityCommand {
     private const string Verb = "mesh identity";
@@ -25,23 +25,25 @@ public static class MeshIdentityCommand {
         var againstOption = new Option<string?>(name: "--against") { Description = "Another build's directory: name each part and code member whose hash differs between the two." };
         var backendOption = new Option<string>(name: "--backend") { DefaultValueFactory = static _ => "directx", Description = "The backend whose bake kernels key the meshes: directx or vulkan." };
         var membersOption = new Option<bool>(name: "--members") { Description = "Also print every code member the bake runs with its hash." };
+        var strictOption = new Option<bool>(name: "--strict") { Description = "Fail if a build has hidden members without a neutrality reason." };
         var whyOption = new Option<string?>(name: "--why") { Description = "Print, for each code member whose name holds this text, the chain of members that reached it from a root of the bake." };
         var command = new Command(
             description: "Prints the bake identity a build keys its stored meshes by: its value, the code the bake runs counted by assembly, and its bake kernels' hashes; with --against, what differs from another build's; with --why, how the walk reached a member.",
             name: "identity"
-        ) { buildOption, againstOption, backendOption, membersOption, whyOption };
+        ) { buildOption, againstOption, backendOption, membersOption, strictOption, whyOption };
 
         command.SetAction(action: parseResult => Run(
             against: parseResult.GetValue(option: againstOption),
             backend: parseResult.GetValue(option: backendOption)!,
             build: parseResult.GetValue(option: buildOption),
             members: parseResult.GetValue(option: membersOption),
+            strict: parseResult.GetValue(option: strictOption),
             why: parseResult.GetValue(option: whyOption)
         ));
 
         return command;
     }
-    private static int Run(string? build, string? against, string backend, bool members, string? why) {
+    private static int Run(string? build, string? against, string backend, bool members, bool strict, string? why) {
         if (!CliWorldDocuments.TryExtension(backend: backend, extension: out var extension, verb: Verb)) {
             return 2;
         }
@@ -61,6 +63,7 @@ public static class MeshIdentityCommand {
         foreach (var (stage, hash) in identity.Stages) {
             output.Append(provider: CultureInfo.InvariantCulture, handler: $"  {stage} {hash:x32}\n");
         }
+        var unlisted = AppendHidden(output, identity);
         if (members) {
             foreach (var (member, hash) in identity.Members) {
                 output.Append(provider: CultureInfo.InvariantCulture, handler: $"    {hash:x32} {member}\n");
@@ -91,11 +94,24 @@ public static class MeshIdentityCommand {
             foreach (var member in changed) {
                 output.Append(provider: CultureInfo.InvariantCulture, handler: $"      {(identity.Members.ContainsKey(key: member) ? (other.Members.ContainsKey(key: member) ? "changed" : "added") : "removed")} {member}\n");
             }
+            unlisted += AppendHidden(output, other, identity);
         }
 
+        if (unlisted > 0) { output.Append("  ").AppendLine(CodeClosure.UnlistedGuidance); }
         Console.Out.Write(value: output.ToString());
 
-        return 0;
+        return strict && (unlisted > 0) ? CliExit.Failed : 0;
+    }
+
+    private static int AppendHidden(StringBuilder output, MeshBuildIdentity identity, MeshBuildIdentity? alreadyPrinted = null) {
+        var unlisted = identity.Hidden.Count(static entry => entry.Value.Reason is null);
+        output.Append(provider: CultureInfo.InvariantCulture, handler: $"  hidden members {identity.Hidden.Count} ({unlisted} unlisted)\n");
+        foreach (var (member, finding) in identity.Hidden) {
+            if (alreadyPrinted is not null && alreadyPrinted.Hidden.TryGetValue(member, out var prior) && (prior == finding)) { continue; }
+            var explanation = finding.Reason ?? "Unlisted. Folded into the identity.";
+            output.Append(provider: CultureInfo.InvariantCulture, handler: $"    {member}\n      {explanation}\n      from {finding.Chain}\n");
+        }
+        return unlisted;
     }
     private static bool TryRead(string directory, string extension, out MeshBuildIdentity identity) {
         try {

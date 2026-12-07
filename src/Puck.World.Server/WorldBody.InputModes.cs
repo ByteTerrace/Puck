@@ -33,6 +33,9 @@ public sealed partial class WorldBody {
     /// <param name="next">The mapping to install.</param>
     /// <param name="kit">The body's kit as compiled for <paramref name="next"/>.</param>
     /// <param name="accepted">The owner's accepted image, addressed under <paramref name="next"/>.</param>
+    /// <param name="scripted">The level the owners routing the body hold through their own presses, addressed under
+    /// <paramref name="next"/> (<see cref="WorldInputRuntime.OwnScriptImage"/>): the read-backs compose it, as the step
+    /// does.</param>
     /// <param name="epoch">The owner's epoch at the barrier.</param>
     /// <param name="reset">Whether no channel continues across the barrier.</param>
     /// <param name="decisions">The barrier's continuation decision for each logical channel it judged.</param>
@@ -40,7 +43,7 @@ public sealed partial class WorldBody {
     /// the producer's staged image is; re-addressed in place.</param>
     /// <param name="recompiled">Whether the mapping was recompiled, so every surviving logical channel keeps its identity.</param>
     public void InstallInputMapping(WorldInputCatalog catalog, WorldInputMapping previous, WorldInputMapping next,
-        FixedWorldKit kit, PlayerIntent accepted, ulong epoch, bool reset, ReadOnlySpan<WorldInputContinuation> decisions, ref PlayerIntent steering, bool recompiled = false) {
+        FixedWorldKit kit, PlayerIntent accepted, PlayerIntent scripted, ulong epoch, bool reset, ReadOnlySpan<WorldInputContinuation> decisions, ref PlayerIntent steering, bool recompiled = false) {
         Span<ulong> timers = stackalloc ulong[ActionLaneCount];
         Span<FixedQ4816> timerValues = stackalloc FixedQ4816[ActionLaneCount];
         Span<bool> previousBits = stackalloc bool[ActionLaneCount];
@@ -93,12 +96,16 @@ public sealed partial class WorldBody {
             if (address < 0) { continue; }
             if (next.Channels.IsRole(ordinal: address)) { submitted = submitted.WithChannel(ordinal: address, value: accepted[address]); } else { held = held.WithChannel(ordinal: address, value: accepted[address]); }
         }
+        // The owners' own presses read through the barrier as the step composes them, so a rule that switched modes on one
+        // does not see it drop for the rest of the tick.
+        var composed = next.Channels.ComposeImages(a: accepted, b: scripted);
+
         InputImagesEdit.Submitted = submitted;
         InputImagesEdit.Held = held;
-        InputReadbacksEdit.ReadComposed = accepted;
+        InputReadbacksEdit.ReadComposed = composed;
         InputReadbacksEdit.ReadHeld = held;
-        InputReadbacksEdit.ReadScalar = accepted;
-        InputReadbacksEdit.EngagedIntent = accepted;
+        InputReadbacksEdit.ReadScalar = composed;
+        InputReadbacksEdit.EngagedIntent = composed;
         InputImagesEdit.TransferHeld = default;
         InputImagesEdit.HasTransferHeld = false;
         for (var offset = 0; (offset < m_tapeCount); offset++) {
@@ -113,6 +120,8 @@ public sealed partial class WorldBody {
             if (staged != producer) { InputImagesEdit.Producer = producer; }
         }
         steering = CarryAcross(carried: carried, continuing: continuing, image: in steering, next: next, reset: reset);
+        // The tick's input pass output, re-addressed for the step that may still read it this tick.
+        m_scriptAccepted = CarryAcross(carried: carried, continuing: continuing, image: in m_scriptAccepted, next: next, reset: reset);
         BindInputMapping(epoch: epoch, kit: kit, next: next, recencySources: recencySources);
     }
     // Carries an image addressed under the mapping being replaced across the barrier: a channel that continues takes

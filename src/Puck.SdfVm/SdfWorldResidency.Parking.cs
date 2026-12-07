@@ -48,8 +48,10 @@ public sealed partial class SdfWorldResidency {
     private string? m_observedBy;
     private bool m_parked;
     private long m_parks;
-    // The tables given back because their background service failed (RenewFaultedTables).
+    // The tables given back because their background service failed (RenewFaultedTables), and the failure last written
+    // whole (EngineDiagnostics.Destination.WriteFailure).
     private long m_renewals;
+    private string? m_renewedFor;
     private long m_wakes;
     // When the residency last woke, on m_clock, while its views wait for what parking took (Waking); zero otherwise.
     private long m_wokenAt;
@@ -92,6 +94,9 @@ public sealed partial class SdfWorldResidency {
     // binds it. When the sight last wanted it, on m_clock. Whether a park is to end at the residency's next preparation.
     private bool m_sighted;
     private long m_wantedAt;
+    // When the current tables first held a frame the views can render (NoteFrameShown), or zero while they have not: the
+    // sight's wait to let the world go starts no earlier, so a world slow to arrive is not let go before it was ever shown.
+    private long m_shownAt;
     private bool m_wakeOwed;
     // Who last wanted the world and why (Want), which world.residency prints.
     private string? m_wantedBy;
@@ -104,13 +109,24 @@ public sealed partial class SdfWorldResidency {
     /// <summary>Gets whether the presentation's sight judges the residency and has not wanted it for
     /// <see cref="SdfResidencyParking.PressedSeconds"/> (when positive): no rendering view sees its glass or is led to
     /// it. A window kept rendering only so the world's meshes arrive is not kept for such a world, whose render would
-    /// otherwise observe it every frame and keep it from ever parking.</summary>
+    /// otherwise observe it every frame and keep it from ever parking. The wait counts from the later of the last want and
+    /// the first frame the tables showed (<see cref="OwesFirstFrame"/>), and never runs while that frame is owed.</summary>
     public bool SightLetGo {
         get {
             var pressed = Parking.PressedSeconds;
+            var shown = Volatile.Read(location: ref m_shownAt);
 
-            return ((pressed > 0d) && m_sighted && (m_clock is { } clock) && (clock.GetElapsedTime(startingTimestamp: m_wantedAt).TotalSeconds >= pressed));
+            return ((pressed > 0d) && m_sighted && (shown != 0L) && (m_clock is { } clock) && (clock.GetElapsedTime(startingTimestamp: Math.Max(val1: m_wantedAt, val2: shown)).TotalSeconds >= pressed));
         }
+    }
+    /// <summary>Gets whether a captured frame still needs its first renderable tables. Preparation continues through
+    /// table and pipeline builds until the frame stands or the build is refused.</summary>
+    public bool OwesFirstFrame => Volatile.Read(ref m_shownAt) == 0L && m_frame is not null &&
+        m_pipelines.Refusal is null && m_pipelineWaiting?.Refusal is null;
+    // Records the first frame the current tables hold that the views can render (SightLetGo counts from it). Called where
+    // the tables become ready.
+    private void NoteFrameShown() {
+        if ((Volatile.Read(location: ref m_shownAt) == 0L) && (m_clock is { } clock)) { Volatile.Write(location: ref m_shownAt, value: clock.GetTimestamp()); }
     }
     /// <summary>Gets whether the residency is parked and stands only on its views' last images: no reader has asked to
     /// render it, and the sight has not wanted it, since it parked. A preparation builds no tables for it.</summary>
@@ -134,9 +150,11 @@ public sealed partial class SdfWorldResidency {
         ClaimWake();
     }
     /// <summary>Marks the residency as judged by the presentation's sight before anything has wanted it, so a residency
-    /// nothing ever renders or wants lets go on the pressed wait (<see cref="SightLetGo"/>), its arrival included, rather
-    /// than waiting on a first want that never comes. Called on the frame thread.</summary>
-    internal void JudgeBySight() => m_sighted = true;
+    /// nothing ever renders or wants lets go on the pressed wait (<see cref="SightLetGo"/>), counted from its first shown
+    /// frame, rather than waiting on a first want that never comes, and a reader that binds its image no longer keeps it
+    /// observed. A pass
+    /// package judges its host so from creation (<see cref="SdfWorldPasses"/>). Called on the frame thread.</summary>
+    public void JudgeBySight() => m_sighted = true;
     /// <summary>Records that a reader of the frame asked for the residency: a view the frame renders, or for a residency
     /// the sight does not judge (<see cref="Sighted"/>), a view the frame reads. A parked residency wakes at its next
     /// preparation.</summary>
@@ -191,7 +209,8 @@ public sealed partial class SdfWorldResidency {
     /// <returns><see langword="true"/> when the tables were given back; <see langword="false"/> when the residency has
     /// none, is released, holds its frame for a capture or has begun the frame's preparation.</returns>
     internal bool Park() {
-        if (m_disposed || (m_tables is not { } tables) || (m_deviceContext is not { } device) || HoldsFrame || (m_pack != PackStage.None) || m_submitted) {
+        if (m_disposed || MeshPathBake.HasSharedDemand || (KernelReloadOwed && m_kernelPublisher is null) ||
+            (m_tables is not { } tables) || (m_deviceContext is not { } device) || HoldsFrame || (m_pack != PackStage.None) || m_submitted) {
             return false;
         }
 
@@ -202,29 +221,45 @@ public sealed partial class SdfWorldResidency {
         m_lightingForgotten = false;
         m_parks++;
         GiveBack(tables: tables, device: device);
+        ParkDemand();
 
         return true;
     }
+    // A parked residency shows nothing, so its readers leave its mesh demand; the capture that wakes it publishes them
+    // again (PublishCaptured). The snapshot it held stays the base the next one is captured against, so the woken readers
+    // keep their camera revisions.
+    private void ParkDemand() {
+        if (DisplayDemand.Observers.IsEmpty) { return; }
+        MeshDemand.Observe(demand: SdfDisplayDemand.Empty);
+    }
     // Gives back tables whose background service failed (SdfGpuWork.Faulted). The service refuses every later pump, and
     // only its disposal drains the failed submission, so the tables go to the retirement as a park's do and the next
-    // preparation builds new ones with a fresh service. The pump that failed threw on its frame; the frames after it
-    // render again. Called on the frame thread between frames, before any residency prepares (Upkeep).
+    // preparation builds new ones with a fresh service. Every renewal names the failure (SdfGpuWork.Failure), written whole
+    // the first time, since one a step inside the host's wait kept was thrown by no pump and reaches the log nowhere else.
+    // Called on the frame thread between frames, before any residency prepares (Upkeep).
     private void RenewFaultedTables(SdfWorldTables tables) {
         if (m_deviceContext is not { } device) { return; }
+        var diagnostics = Puck.Abstractions.EngineDiagnostics.For(source: "Puck.SdfVm");
+
         m_renewals++;
-        Puck.Abstractions.EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
-            handler: $"[sdf.residency] renew residency={Name} why=background-work-failed renewals={m_renewals}"));
+        if (diagnostics is { } output) {
+            var line = string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.residency] renew residency={Name} why=background-work-failed renewals={m_renewals}");
+
+            if (tables.GpuWork.Failure is { } failure) { output.WriteFailure(failure: failure, line: line, written: ref m_renewedFor); } else { output.WriteLine(value: line); }
+        }
         GiveBack(tables: tables, device: device);
     }
     // Hands the tables, their regions, their shadows and their background work to the device's retirement, which disposes
     // them once every submission recorded before now has completed; the residency builds tables again when it is next
     // prepared (EnsureTables).
     private void GiveBack(SdfWorldTables tables, IGpuDeviceContext device) {
+        var bytes = ParkableBytes;
         // The signals reset before the tables go, so a build that finds no tables behind a completed signal knows another
         // is coming (WaitTablesAsync, WaitReadyTablesAsync).
         ResetReady();
         Reset(source: ref m_tablesBuilt);
         Volatile.Write(location: ref m_tables, value: null);
+        MeshPathBake.ForgetTables(tables: tables);
         m_probeTables = null;
         ForgetContent();
         Array.Clear(array: m_renderedSignatures);
@@ -234,7 +269,7 @@ public sealed partial class SdfWorldResidency {
         // Its service leaves the host's waits now: the given-back tables are never pumped again, and the registration
         // would keep them reachable until the retirement disposes them.
         tables.GpuWork.Unregister();
-        device.Services.Retirement.Retire(item: tables);
+        device.Services.Retirement.Retire(item: tables, deviceBytes: bytes);
     }
     // Gives back the measured lighting of a residency parked for Parking.ForgetLightingSeconds (when positive): its
     // irradiance volume (the probe cache's blocks and tables, the volume's words and the trace scene's hierarchies, all
@@ -251,7 +286,7 @@ public sealed partial class SdfWorldResidency {
 
         var forgotten = MeshIrradiance;
 
-        MeshIrradiance = new SdfMeshIrradiance(allocator: MeshPathBake.Library.Allocator);
+        MeshIrradiance = new SdfMeshIrradiance(allocator: MeshPathBake.Library.Allocator, eraBits: m_irradianceEraBits);
         m_lightingForgotten = true;
         m_lightingDrops++;
         forgotten.Dispose();
@@ -273,5 +308,5 @@ public sealed partial class SdfWorldResidency {
     }
     /// <summary>Describes the residency's parking for <c>world.residency</c>.</summary>
     /// <returns>One line.</returns>
-    public string DescribeParking() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"parking parked={(m_parked ? "yes" : "no")} sighted={(m_sighted ? "yes" : "no")} wake-owed={(m_wakeOwed ? "yes" : "no")} parks={m_parks} wakes={m_wakes} unobserved={UnobservedSeconds():0.0}s read-ago={SecondsSince(at: m_observedAt):0.0}s read-by={m_observedBy ?? "none"} wanted={m_wantedWhy ?? "never"}{(float.IsNaN(f: m_wantedMetres) ? string.Empty : $"@{m_wantedMetres:0.0}m")} by={m_wantedBy ?? "none"} wanted-ago={SecondsSince(at: m_wantedAt):0.0}s pressed-after={PressedParkAfter:0.0}s lighting-drops={m_lightingDrops} parkable-device-bytes={ParkableBytes} waking={(Waking is null ? "no" : "yes")}");
+    public string DescribeParking() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"parking parked={(m_parked ? "yes" : "no")} tables-generation={TablesGeneration} kernel-generation={ShaderBatchesInstalled} sighted={(m_sighted ? "yes" : "no")} wake-owed={(m_wakeOwed ? "yes" : "no")} parks={m_parks} wakes={m_wakes} renewals={m_renewals} unobserved={UnobservedSeconds():0.0}s read-ago={SecondsSince(at: m_observedAt):0.0}s read-by={m_observedBy ?? "none"} wanted={m_wantedWhy ?? "never"}{(float.IsNaN(f: m_wantedMetres) ? string.Empty : $"@{m_wantedMetres:0.0}m")} by={m_wantedBy ?? "none"} wanted-ago={SecondsSince(at: m_wantedAt):0.0}s pressed-after={PressedParkAfter:0.0}s lighting-drops={m_lightingDrops} parkable-device-bytes={ParkableBytes} waking={(Waking is null ? "no" : "yes")}");
 }

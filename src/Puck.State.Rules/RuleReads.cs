@@ -6,74 +6,63 @@ namespace Puck.State.Rules;
 /// a fact, and reducing a row. Every address is a catalog row ordinal and an interned cell key.</summary>
 public static class RuleReads {
     /// <summary>Reads one cell as a fact at the reader's own tick pair: the absent fact when the address named no
-    /// cell at all, the faulted fact when computing the address faulted, zero for a cell no row holds, and the live
-    /// value otherwise.</summary>
+    /// cell at all, the faulted fact when computing the address faulted, <see cref="Unheld"/> for a cell no row holds,
+    /// and the live value otherwise.</summary>
     /// <param name="frame">The evaluation in flight.</param>
     /// <param name="rowOrdinal">The row's catalog ordinal, or <c>-1</c> for no row.</param>
     /// <param name="resolved">What the address named — see
     /// <see cref="ResolveKey(IStateReader, CellKey, CompiledCellRef?)"/>. A named invalid key is a cell no row holds.</param>
     /// <param name="kind">The encoding the fact carries.</param>
+    /// <param name="unheldAbsent">Whether a cell no row holds reads as the absent fact rather than zero.</param>
     /// <returns>The fact.</returns>
-    public static Fact ReadCell(ref EvaluationFrame frame, int rowOrdinal, Resolved<CellKey> resolved, CellKind kind) {
+    public static Fact ReadCell(ref EvaluationFrame frame, int rowOrdinal, Resolved<CellKey> resolved, CellKind kind, bool unheldAbsent) {
         if (!resolved.TryNamed(value: out var key)) {
             return ((resolved.Case == FaultCase.Faulted)
                 ? Fact.Faulted(kind: kind)
                 : Fact.Absent(kind: kind));
         }
-        if (
-            (rowOrdinal < 0) ||
-            !key.IsValid
-        ) {
-            // A name no key table interns is a cell no row in this world holds, which reads zero like any other
-            // unheld cell — never the absent fact, which would fault every arithmetic spelled around it.
-            return Fact.Finite(
-                kind: kind,
-                value: 0L
-            );
-        }
 
         var time = frame.Time;
 
-        return Fact.Finite(
-            kind: kind,
-            value: (frame.Arena.TryReadLiveNumber(
-                key: key,
-                rowOrdinal: rowOrdinal,
-                time: in time,
-                value: out var value
-            )
-            ? value
-            : 0L)
-        );
+        // A name no key table interns is a cell no row in this world holds.
+        return (((rowOrdinal >= 0) && key.IsValid && frame.Arena.TryReadLiveNumber(key: key, rowOrdinal: rowOrdinal, time: in time, value: out var value))
+            ? Fact.Finite(kind: kind, value: value)
+            : Unheld(kind: kind, absent: unheldAbsent));
     }
+    /// <summary>Returns what a cell no row holds reads as: zero, so arithmetic spelled around an unwritten cell reads
+    /// its resting value rather than stopping on an absence, or the absent fact for a read whose consumer answers
+    /// absence (the left side of <c>??</c>, or <c>isAbsent</c>), so <c>row[k] ?? 1</c> reads 1 until a write mints the
+    /// cell.</summary>
+    /// <param name="kind">The encoding the fact carries.</param>
+    /// <param name="absent">Whether the read answers absence.</param>
+    /// <returns>The fact.</returns>
+    public static Fact Unheld(CellKind kind, bool absent) => (absent ? Fact.UnheldCell(kind: kind) : Fact.Finite(kind: kind, value: 0L));
     /// <summary>Reads the cell at one position of a lattice or ring row as a fact, the answer <see cref="ReadCell"/>
     /// gives for the key the position's decimal spelling interns, read straight from the position: the absent fact
-    /// when the address named nothing, zero for a position the row does not hold, and the live value
+    /// when the address named nothing, <see cref="Unheld"/> for a position the row does not hold, and the live value
     /// otherwise.</summary>
     /// <param name="frame">The evaluation in flight.</param>
     /// <param name="rowOrdinal">The lattice or ring row's catalog ordinal; the catalog interns the decimal spelling
     /// of each of its in-range positions.</param>
     /// <param name="position">What the address named, as an integer.</param>
     /// <param name="kind">The encoding the fact carries.</param>
+    /// <param name="unheldAbsent">Whether a position the row does not hold reads as the absent fact rather than zero.</param>
     /// <returns>The fact.</returns>
-    public static Fact ReadPosition(ref EvaluationFrame frame, int rowOrdinal, in ResolvedKey position, CellKind kind) {
+    public static Fact ReadPosition(ref EvaluationFrame frame, int rowOrdinal, in ResolvedKey position, CellKind kind, bool unheldAbsent) {
         if (!position.Named) {
             return Fact.Absent(kind: kind);
         }
 
         var time = frame.Time;
 
-        return Fact.Finite(
-            kind: kind,
-            value: (((rowOrdinal >= 0) && (((ulong)position.Index) <= int.MaxValue) && frame.Arena.TryReadLiveNumberAt(
-                position: ((int)position.Index),
-                rowOrdinal: rowOrdinal,
-                time: in time,
-                value: out var value
-            ))
-            ? value
-            : 0L)
-        );
+        return (((rowOrdinal >= 0) && (((ulong)position.Index) <= int.MaxValue) && frame.Arena.TryReadLiveNumberAt(
+            position: ((int)position.Index),
+            rowOrdinal: rowOrdinal,
+            time: in time,
+            value: out var value
+        ))
+            ? Fact.Finite(kind: kind, value: value)
+            : Unheld(kind: kind, absent: unheldAbsent));
     }
     /// <summary>Reads one cell as a fixed-point value, lifting an integer or boolean cell to Q48.16.</summary>
     /// <param name="reader">The evaluation in flight.</param>

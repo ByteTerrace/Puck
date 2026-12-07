@@ -314,7 +314,7 @@ public class TestLoweringLawTests {
         const string Probe = "state {\n  world {\n    table probe { \"0\" = 1 }\n  }\n}\n";
 
         _ = files.WriteText(name: "away-base.puck", text: $"schema: \"puck.world.definition.v1\"\ndocumentId: \"away-base\"\n\nreferences [\n  {{ document: \"beyond\", name: \"beyond\" }}\n]\n\n{Probe}");
-        _ = files.WriteText(name: "away.puck", text: "schema: \"puck.world.definition.v1\"\nbasis: \"away-base\"\ndocumentId: \"away\"\n");
+        _ = files.WriteText(name: "away.puck", text: "schema: \"puck.world.definition.v1\"\ndocumentId: \"away\"\nimport \"away-base\" defaults\n");
         _ = files.WriteText(name: "beyond.puck", text: $"schema: \"puck.world.definition.v1\"\ndocumentId: \"beyond\"\n\n{Probe}");
         var home = files.WriteText(name: "home.puck", text: $"schema: \"puck.world.definition.v1\"\ndocumentId: \"home\"\n\nreferences [\n  {{ document: \"away\", name: \"away\" }}\n]\n\n{Probe}\ntest \"t\" {{\n  expect {{\n    beyond {{\n      probe[0] == 1\n    }}\n    nowhere {{\n      probe[0] == 1\n    }}\n  }}\n}}\n");
         var compilation = WorldCompileSession.Shared.CompileFile(cancellationToken: TestContext.Current.CancellationToken, path: home);
@@ -396,7 +396,7 @@ public class TestLoweringLawTests {
         // fires once and a verdict that would be false before the last tick is never written as a failure.
         Assert.Equal(
             actual: rule["gate"]!.ToJsonString(),
-            expected: """{"$type":"compareState","state":{"channel":"tick"},"comparison":"Equal","value":9}"""
+            expected: """{"$type":"compareState","comparison":"Equal","state":{"channel":"tick"},"value":9}"""
         );
         Assert.Equal(
             actual: rule["effects"]!.AsArray()[0]!["$type"]!.GetValue<string>(),

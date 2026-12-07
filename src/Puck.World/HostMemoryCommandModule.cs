@@ -7,6 +7,7 @@ using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Commands;
 using Puck.Abstractions.Memory;
+using Puck.Hosting;
 using Puck.Hosting.Jobs;
 
 namespace Puck.World;
@@ -37,7 +38,7 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
         for (var index = 0; (index < shown); index++) {
             var owner = owners[index];
 
-            text.Append(CultureInfo.InvariantCulture, $"owner {JsonSerializer.Serialize(owner.Name)} category={owner.Category} pool={PoolName(pool: owner.Pool)} admitted={(owner.Observed ? "no" : "yes")} {(owner.Row ? "row=device-blocks" : $"names native-allocator={owner.Rows.NativeAllocator} native-direct={owner.Rows.NativeDirect} managed={owner.Rows.Managed} device-blocks={owner.Rows.DeviceBlocks}")} owned={owner.Owned} reserved={owner.Reserved} peak-owned={owner.PeakOwned} reservation-peak={owner.ReservationPeak} disposed={owner.Disposed.ToString().ToLowerInvariant()} class={MemoryClasses.NameOf(memoryClass: owner.Class)} allowance={owner.Allowance.ToString().ToLowerInvariant()}{(owner.Forced ? " forced=yes" : string.Empty)}\n");
+            text.Append(CultureInfo.InvariantCulture, $"owner {JsonSerializer.Serialize(owner.Name)} category={owner.Category} pool={PoolName(pool: owner.Pool)} admitted={(owner.Observed ? "no" : "yes")} {(owner.Row ? "row=device-blocks" : $"names native-allocator={owner.Rows.NativeAllocator} native-direct={owner.Rows.NativeDirect} managed={owner.Rows.Managed} device-blocks={owner.Rows.DeviceBlocks}")} owned={owner.Owned} reserved={owner.Reserved} peak-owned={owner.PeakOwned} reservation-peak={owner.ReservationPeak} disposed={owner.Disposed.ToString().ToLowerInvariant()} class={MemoryClasses.NameOf(memoryClass: owner.Class)} allowance={owner.Allowance.ToString().ToLowerInvariant()}\n");
         }
         var omittedOwned = 0L;
         var omittedReserved = 0L;
@@ -53,7 +54,7 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
     }
     // Every charged or reserved owner summed by its name and pool, most owned first: the census owners reads row by row,
     // where thousands of owners of one name (a published mesh's payload each) are each too small to be listed.
-    private static string DescribeOwnerNames(int limit) {
+    private string DescribeOwnerNames(int limit) {
         var snapshot = MemoryAccount.Shared.ReadOwners();
         var names = snapshot.Owners
             .GroupBy(keySelector: static owner => (owner.Name, owner.Pool, owner.Allowance))
@@ -63,7 +64,13 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
         var shown = ((limit == 0) ? names.Length : Math.Min(val1: limit, val2: names.Length));
         var text = new StringBuilder();
 
-        text.Append(CultureInfo.InvariantCulture, $"[host.memory: owners by name shown={shown} total={names.Length} owners={snapshot.Owners.Count}\n");
+        var account = snapshot.Account;
+        var native = ((allocator as IAllocatorStatistics)?.ReadStatistics() ?? default);
+        var host = MemoryAccount.Shared.ReadAdmission(pool: PhysicalMemory.Host);
+
+        // The allocator's and the host pool's own figures ride the header, read beside the census and without the process walk,
+        // so a reader that takes this census repeatedly (puck bench startup --bake) pairs each with the peak it was taken near.
+        text.Append(CultureInfo.InvariantCulture, $"[host.memory: owners by name shown={shown} total={names.Length} owners={snapshot.Owners.Count} | account bytes live={account.Live} reserved={account.Reserved} cached={account.Cached} allocator-stats-committed={native.Committed} allocator-stats-committed-peak={native.CommittedPeak} pool-held={host.Held} pool-peak={host.Peak} private-resident-peak={host.PrivateResidentPeak}\n");
         for (var index = 0; (index < shown); index++) {
             var name = names[index];
 
@@ -118,13 +125,34 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
     // The most takers of a pool's over-limit grants a reading names, most bytes first; the rest are counted.
     private const int OverLimitTakerRows = 8;
 
+    // What the host held at a peak's sample, by who names it (MemoryPeakSplit).
+    private static void AppendSplit(StringBuilder text, string name, MemoryPeakSplit split) =>
+        text.Append(CultureInfo.InvariantCulture, $" {name}=[held:{split.Held},authoring:{split.Authoring},authoring-promised:{split.AuthoringPromised},play:{split.Play},host-device-blocks:{split.HostDeviceBlocks},unnamed:{split.Unnamed},allocator-committed:{split.AllocatorCommitted},allocator-unnamed:{split.AllocatorUnnamed},managed:{split.ManagedCommitted}]");
     // One pool and its physical rows: each row's bytes, the part its owners name and its residual.
     private static void AppendPool(StringBuilder text, MemoryPoolReading pool, string note) {
         var admission = pool.Admission;
 
-        text.Append(CultureInfo.InvariantCulture, $" | pool {PoolName(pool: pool.Pool)} physical={pool.Physical} complete={(pool.Complete ? "yes" : "no")} budget={Bytes(bytes: pool.Budget)} spend-limit={Bytes(bytes: pool.SpendLimit)} held={admission.Held} peak={admission.Peak} retired={admission.Retired} promised={admission.Promised} room={Bytes(bytes: admission.Room)} over-limit={admission.OverLimit} forced={admission.Forced} forced-jobs={admission.ForcedJobs} forced-passed={admission.Passed} over-limit-grants={admission.OverLimitGrants} over-limit-granted-bytes={admission.OverLimitBytes} refusals={admission.Refusals} device-refusals={admission.DeviceRefusals} step-downs={admission.StepDowns} pressure-trims={admission.PressureTrims} pressure-marks={admission.PressureMarks} floors={admission.Floor} admitted={pool.Admitted} reserved={pool.Reserved}{note}");
-        if (pool.Pool == PhysicalMemory.Host) { text.Append(CultureInfo.InvariantCulture, $" bar={Bytes(bytes: admission.Bar)} bar-held={admission.BarHeld} bar-peak={admission.BarPeak} private-resident-peak={admission.PrivateResidentPeak} private-beyond-held={admission.PrivateBeyondHeld} play-beyond-held={admission.PlayBeyondHeld} machine-limit={Bytes(bytes: admission.MachineLimit)} machine-low-memory={(admission.MachineLowMemory ? "yes" : "no")} authoring={(admission.AuthoringOnPlayBar ? "on-play-bar" : "apart")} authoring-held={admission.AuthoringHeld} authoring-promised={admission.AuthoringPromised} authoring-room={Bytes(bytes: admission.AuthoringRoom)} authoring-reclaims={MemoryAccount.Shared.Reclaims}"); }
+        text.Append(CultureInfo.InvariantCulture, $" | pool {PoolName(pool: pool.Pool)} physical={pool.Physical} complete={(pool.Complete ? "yes" : "no")} budget={Bytes(bytes: pool.Budget)} spend-limit={Bytes(bytes: pool.SpendLimit)} held={admission.Held} peak={admission.Peak} retired={admission.Retired} promised={admission.Promised} room={Bytes(bytes: admission.Room)} over-limit={admission.OverLimit} alone={admission.Alone} overrun={admission.Overrun} overrun-charges={admission.OverrunCharges} authoring-waits={admission.AuthoringWaits} over-limit-grants={admission.OverLimitGrants} over-limit-granted-bytes={admission.OverLimitBytes} refusals={admission.Refusals} device-refusals={admission.DeviceRefusals} step-downs={admission.StepDowns} pressure-trims={admission.PressureTrims} pressure-marks={admission.PressureMarks} floors={admission.Floor} admitted={pool.Admitted} reserved={pool.Reserved}{note}");
+        if (pool.Pool == PhysicalMemory.Host) {
+            // Commit apart from the pool's resident rows: the system's charge against its limit, which the machine limit
+            // already takes the smaller of with the free physical memory (HostMemory.AdmissibleBytes); none where the
+            // system enforces no limit (Linux unless strict overcommit).
+            var commit = Puck.Hosting.HostMemory.CommitBytes();
+
+            text.Append(CultureInfo.InvariantCulture, $" bar={Bytes(bytes: admission.Bar)} bar-held={admission.BarHeld} bar-peak={admission.BarPeak} private-resident-peak={admission.PrivateResidentPeak} private-beyond-held={admission.PrivateBeyondHeld} play-beyond-held={admission.PlayBeyondHeld} machine-limit={Bytes(bytes: admission.MachineLimit)} machine-low-memory={(admission.MachineLowMemory ? "yes" : "no")} commit-charge={Bytes(bytes: commit?.Charge)} commit-limit={Bytes(bytes: commit?.Limit)} authoring={(admission.AuthoringOnPlayBar ? "on-play-bar" : "apart")} authoring-held={admission.AuthoringHeld} authoring-promised={admission.AuthoringPromised} authoring-room={Bytes(bytes: admission.AuthoringRoom)} authoring-margin={MemoryAccount.Shared.AuthoringMargin} authoring-budget={Bytes(bytes: admission.AuthoringBudget)} authoring-slots=[{admission.AuthoringSlots}] authoring-carvings={admission.Carvings} authoring-reclaims={MemoryAccount.Shared.Reclaims}");
+        }
+        if (pool.Pool == PhysicalMemory.Host) {
+            text.Append(CultureInfo.InvariantCulture, $" authoring-budget-peak={admission.AuthoringBudgetPeak} pool-resizes={admission.PoolResizes} past-pool={admission.PastPool} past-pool-largest={admission.PastPoolLargest}");
+            AppendSplit(text: text, name: "private-resident-peak-split", split: admission.PrivateResidentPeakSplit);
+            AppendSplit(text: text, name: "allocator-peak-split", split: admission.AllocatorPeakSplit);
+        }
         if (admission.LastRefusedOwner is { } owner) { text.Append(CultureInfo.InvariantCulture, $" last-refused-owner={owner}"); }
+        if (admission.RefusedBy.Count > 0) {
+            text.Append(value: " refused-by=");
+            for (var index = 0; (index < Math.Min(val1: admission.RefusedBy.Count, val2: OverLimitTakerRows)); index++) {
+                text.Append(CultureInfo.InvariantCulture, $"{((index > 0) ? "," : string.Empty)}{admission.RefusedBy[index].Owner}:{admission.RefusedBy[index].Refusals}");
+            }
+        }
         if (admission.OverLimitTakers.Count > 0) {
             text.Append(value: " over-limit-by=");
             for (var index = 0; (index < Math.Min(val1: admission.OverLimitTakers.Count, val2: OverLimitTakerRows)); index++) {
@@ -145,10 +173,56 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
     // What a row's residual is.
     private static string ResidualName(MemoryRowReading row) => row.Backing switch {
         MemoryBacking.DeviceBlocks => "residual: room inside shared blocks and emptied blocks kept for reuse",
-        MemoryBacking.NativeAllocator => "residual: allocator slack, metadata and unnamed native payloads",
+        MemoryBacking.NativeAllocator => "the arenas' resident pages; residual: allocator slack, metadata, freed pages not yet given back and unnamed native payloads",
         MemoryBacking.NativeDirect => "the owners' charges are the row",
         MemoryBacking.Managed => "residual: unnamed managed tenants, kept pool arrays and fragmentation",
-        _ => "the walk's private bytes less its driver-mapped views and the allocator, native-direct and managed rows: code and loader heaps, stacks, the driver's own memory",
+        _ when (row.Name == MemoryAccount.MappedRow) => "the walk's resident mapped views no backend mapped: the runtime's, the drivers' and other libraries' sections and files; walk-mapped-by names them",
+        _ => "the walk's private resident bytes less its driver-mapped views, the private allocations holding a backend's mapped view and the allocator, native-direct and managed rows: code and loader heaps, stacks, the driver's own memory",
+    };
+    // The walk's mapped views by what they hold, the largest, the directories of the files they map, and the allocations
+    // and views holding a backend's mapped view by its family: what names the mapped row and what the device-blocks rows
+    // already charge.
+    private static void AppendMapped(StringBuilder text, ProcessMemoryWalk walk) {
+        if (walk.MappedByKind.Count > 0) {
+            text.Append(value: " | walk-mapped-by");
+            foreach (var each in walk.MappedByKind) {
+                text.Append(CultureInfo.InvariantCulture, $" {KindName(kind: each.Kind)}:views={each.Views},committed={each.Committed},resident={each.Resident},locked={each.Locked},shared={each.Shared},owned={each.Owned}");
+            }
+            text.Append(value: " (file: a file's contents; graphics: a paging-file section mapped write-combined or uncached, a driver's view of memory a device uses; executable: code a runtime writes through a second view; section: other shared memory; locked: pages locked in memory, as a driver locks what a device reads or writes; shared: pages another process holds too; owned: in a view a backend mapped)");
+        }
+        if (walk.LargestMapped.Count > 0) {
+            text.Append(value: " | walk-mapped-largest");
+            foreach (var each in walk.LargestMapped) {
+                text.Append(CultureInfo.InvariantCulture, $" 0x{each.Base:X}:{KindName(kind: each.Kind)},reserved={each.Reserved},committed={each.Committed},resident={each.Resident},locked={each.Locked}{((each.File is { } file) ? $",file={file}" : string.Empty)}{((each.Owner is { } owner) ? $",owner={owner}" : string.Empty)}");
+            }
+        }
+        if (walk.MappedDirectories.Count > 0) {
+            text.Append(value: " | walk-mapped-files");
+            foreach (var each in walk.MappedDirectories) {
+                text.Append(CultureInfo.InvariantCulture, $" {each.Directory}:views={each.Views},committed={each.Committed},resident={each.Resident}");
+            }
+        }
+        if (walk.Owned.Count > 0) {
+            text.Append(value: " | walk-backend-views");
+            for (var index = 0; (index < Math.Min(val1: FamilyRows, val2: walk.Owned.Count)); index++) {
+                var each = walk.Owned[index];
+
+                text.Append(CultureInfo.InvariantCulture, $" {each.Name}:{MemoryName(memory: each.Memory)},allocations={each.Allocations},committed={each.Committed},resident={each.Resident}");
+            }
+            if (walk.Owned.Count > FamilyRows) { text.Append(CultureInfo.InvariantCulture, $" omitted={walk.Owned.Count - FamilyRows}"); }
+            text.Append(value: " (the allocations and views holding a view a backend mapped, by its family and the memory it lies in: device blocks the ledgers charge)");
+        }
+    }
+    private static string KindName(MappedViewKind kind) => kind switch {
+        MappedViewKind.File => "file",
+        MappedViewKind.Graphics => "graphics",
+        MappedViewKind.Executable => "executable",
+        _ => "section",
+    };
+    private static string MemoryName(HostViewMemory memory) => memory switch {
+        HostViewMemory.Private => "private",
+        HostViewMemory.DriverMapped => "driver-mapped",
+        _ => "mapped",
     };
     // The pools, their physical rows and residuals, the host sample, the device reading the account last recorded, and
     // each segment's API figures beside the bytes the backend's ledger placed in it; a segment's usage past its ledger row
@@ -171,7 +245,7 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
         }
         text.Append(CultureInfo.InvariantCulture, $" | sample age={(((long?)pools.SampleAge?.TotalMilliseconds)?.ToString(provider: CultureInfo.InvariantCulture) ?? "none")}ms managed-collection={sample.ManagedCollection.ToString(provider: CultureInfo.InvariantCulture)} negative-residuals={pools.NegativeResiduals}");
         if (sample.Walk is { } walk) {
-            text.Append(CultureInfo.InvariantCulture, $" | walk private={walk.PrivateBytes} ({(walk.PrivateCommitted ? "committed" : "resident anonymous and swap")}) resident={Bytes(bytes: walk.PrivateResident)} driver-mapped={walk.DriverMappedBytes} resident={Bytes(bytes: walk.DriverMappedResident)} mapped={walk.MappedBytes} resident={Bytes(bytes: walk.MappedResident)} image={walk.ImageBytes} resident={Bytes(bytes: walk.ImageResident)} regions={walk.Regions}; host rows in private less driver-mapped: native-allocator, native-direct, managed and runtime-and-driver; driver-mapped is the host's write-combined and uncached views of graphics allocations, counted as device blocks");
+            text.Append(CultureInfo.InvariantCulture, $" | walk private={walk.PrivateBytes} ({(walk.PrivateCommitted ? "committed" : "resident anonymous and swap")}) resident={Bytes(bytes: walk.PrivateResident)} driver-mapped={walk.DriverMappedBytes} resident={Bytes(bytes: walk.DriverMappedResident)} mapped={walk.MappedBytes} resident={Bytes(bytes: walk.MappedResident)} image={walk.ImageBytes} resident={Bytes(bytes: walk.ImageResident)} regions={walk.Regions} mapped-unowned-resident={Bytes(bytes: walk.MappedUnownedResident)}; host rows in private resident less driver-mapped resident: native-allocator, native-direct, managed and runtime-and-driver; driver-mapped is the host's write-combined and uncached views of graphics allocations, counted as device blocks; mapped-unowned is the mapped row");
             if (walk.NativeHeaps is { } heaps) {
                 text.Append(CultureInfo.InvariantCulture, $" | nt-heaps count={heaps.Count} allocated={heaps.Allocated} committed={heaps.Committed} (HeapAlloc's heaps: the CRT's, the loader's and native libraries'; part of runtime-and-driver)");
             }
@@ -188,9 +262,10 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
                     text.Append(CultureInfo.InvariantCulture, $" 0x{each.Base:X}:reserved={each.Reserved},committed={each.Committed},resident={each.Resident}{(each.Allocator ? ",allocator" : string.Empty)}");
                 }
             }
-            if (walk.AllocatorCommitted is { } arenas) {
-                text.Append(CultureInfo.InvariantCulture, $" | allocator-arenas committed={arenas} resident={Bytes(bytes: walk.AllocatorResident)} (the native allocator's arenas by their pages; the native-allocator row reads this)");
+            if (walk.AllocatorResident is { } arenas) {
+                text.Append(CultureInfo.InvariantCulture, $" | allocator-arenas committed={Bytes(bytes: walk.AllocatorCommitted)} resident={arenas} (the native allocator's arenas by their pages; the native-allocator row reads the resident bytes)");
             }
+            AppendMapped(text: text, walk: walk);
         } else {
             text.Append(value: " | walk none (this platform cannot be walked)");
         }
@@ -226,7 +301,11 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
     }
     // The operating system's figures for the process, in bytes. Reading them parses the process's status, and on Linux
     // every thread's, so they are read beside the walk, off the pump.
-    private readonly record struct ProcessFigures(long WorkingSet, long PeakWorkingSet, long Private, TimeSpan Uptime);
+    // PrivateResident is the reading the account's host bar reads (HostMemory.PrivateResidentBytes): the private working set
+    // on Windows, resident anonymous and shared memory on Linux; null where it cannot be read.
+    // Held is what the process holds as its own (HostMemory.HeldBytes), which the account's beyond figure reads, and
+    // SharedCommit the commit of the paging file's sections it maps; null where they cannot be read.
+    private readonly record struct ProcessFigures(long WorkingSet, long PeakWorkingSet, long Private, long? PrivateResident, long? Held, long? SharedCommit, TimeSpan Uptime);
     private readonly record struct Taken(HostMemorySample Sample, ProcessFigures Process);
 
     // Walks the process and reads its figures, on whichever thread the answer is taken on.
@@ -234,7 +313,7 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
         var sample = HostMemorySample.Take(allocator: allocator, walk: true);
         using var process = Process.GetCurrentProcess();
 
-        return new(Sample: sample, Process: new(WorkingSet: process.WorkingSet64, PeakWorkingSet: process.PeakWorkingSet64, Private: process.PrivateMemorySize64, Uptime: (DateTime.Now - process.StartTime)));
+        return new(Sample: sample, Process: new(Held: Puck.Hosting.HostMemory.HeldBytes(processId: Environment.ProcessId), PeakWorkingSet: process.PeakWorkingSet64, Private: process.PrivateMemorySize64, PrivateResident: Puck.Hosting.HostMemory.PrivateResidentBytes(processId: Environment.ProcessId), SharedCommit: Puck.Hosting.HostMemory.SharedCommitBytes(processId: Environment.ProcessId), Uptime: (DateTime.Now - process.StartTime), WorkingSet: process.WorkingSet64));
     }
     // One line: the process, then the managed heap as the last collection left it, in MiB, then the account measured
     // with the sample.
@@ -253,7 +332,7 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
         var uptime = process.Uptime;
         var account = MemoryAccount.Shared.Read();
         var native = ((allocator as IAllocatorStatistics)?.ReadStatistics() ?? default);
-        var accounting = string.Create(CultureInfo.InvariantCulture, $" | account bytes live={account.Live} reserved={account.Reserved} cached={account.Cached} retirement={account.Retirement} metadata={account.Metadata} budget={account.Budget} headroom={account.Headroom} allocator-stats-committed={native.Committed} allocator-stats-reserved={native.Reserved} managed-committed={info.TotalCommittedBytes} process-private={process.Private} deferred-trims={MemoryAccount.Shared.DeferredTrims}");
+        var accounting = string.Create(CultureInfo.InvariantCulture, $" | account bytes live={account.Live} reserved={account.Reserved} cached={account.Cached} retirement={account.Retirement} metadata={account.Metadata} budget={account.Budget} headroom={account.Headroom} allocator-stats-committed={native.Committed} allocator-stats-committed-peak={native.CommittedPeak} allocator-stats-reserved={native.Reserved} managed-committed={info.TotalCommittedBytes} process-private={process.Private} process-private-resident={Bytes(bytes: process.PrivateResident)} process-held={Bytes(bytes: process.Held)} process-shared-commit={Bytes(bytes: process.SharedCommit)} deferred-trims={MemoryAccount.Shared.DeferredTrims}");
 
         return string.Create(
             provider: CultureInfo.InvariantCulture,
@@ -305,7 +384,7 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Host,
             bindability: CommandBindability.Unbindable,
-            description: $"Reads process working set/private bytes, uptime and managed heap generations in MiB, the bytes every thread has allocated so far (a reader diffs two reads), then the process account's live, reserved, cached, retirement and metadata bytes, budget/headroom, and the allocator's committed and reserved bytes as its own statistics count them (allocator-stats-*, which trail its arenas: the native-allocator row and allocator-arenas read the arenas' pages), then measures the account (the allocator's committed bytes, the collector's and a page walk of the process, which also reads every sampled owner; the walk runs off the host loop and the line answers once it completes) and prints each pool by physical memory (host always; a discrete adapter's device memory, named absent on unified memory or without a device) with its physical total, budget, spend limit, the bytes it holds (held, their peak, and the part replaced objects still hold until their readers finish), the bytes it has promised, its room, what stands past the limit, the forced job's bytes and count, the allocations admitted past the limit because their class cannot give way, the refusals, the device's own refusals and the trims pressure fired (in host memory the limit, held and promised bytes are play's, the authored bar's working set, followed by the private bytes beyond what the pool holds and play's part of them, the machine's limit on play and authoring together, whether authoring is apart or on the play bar as in a player's build, and authoring's held, promised and room), then its held and promised bytes by class (fixed, workspace, floors, support, elastic, caches), and its physical rows, which alone add: device-blocks (the ledgers' blocks placed in the pool), and in host memory native-allocator, native-direct (native storage outside the allocator, such as region host copies), managed, and runtime-and-driver (the walk's private bytes less its write-combined and uncached driver views and the other host rows), each with the bytes its owners name and its residual; then the sample's age, the collection the managed figure describes and the residuals sampling skew made negative, then the walk's private, driver-mapped (write-combined and uncached views of graphics allocations, which the device-blocks rows count), mapped and image bytes, each with the part in the working set, the device memory reading the account last recorded (state, serial, whether estimated) and for each segment its API budget, usage and reservation figures beside the bytes the backend ledger placed in it, then each ledger segment's admission (its limit, the limit a device refusal left, and its held, peak and promised bytes; retired bytes are stated by their holders, which name a pool, so they read on the pool), then each ledger segment row with its held bytes, the part the owner families name and the residual, its peak, allocated and released bytes and placement disagreements, then the {FamilyRows} families holding most device memory (owner without its instance, then the part) per segment with their held, peak, allocated and released bytes and the rest summed, then the JIT's compiled-method count, IL bytes and compilation time so far; with an argument it takes the forms {HostMemoryForms.Spelling}. Reservations are future admission promises, not allocated bytes. owners reads one atomic charged/reserved-owner census (default 20 largest rows, 0 all), including categories, the rows each owner names, actual peaks, future promises and disposed owners whose storage is still held; omitted totals reconcile the displayed rows. names sums the same owners by name, pool and allowance (default 20 largest rows, 0 all), each with its owner count and the rows it names, so thousands of small owners of one name (published mesh payloads) read as one row. families reads every device ledger's owner families (default 20 largest rows, 0 all), the census the plain reading cuts to its {FamilyRows} largest, each with what it held when its segment last stood at its peak (at-peak); peak lists the same rows most held at that peak first, which names who held the most the device ever held at once. Registered memory.* backend counters follow as separate observations, with aperture bytes already included in device-local bytes. collect trims cache claims, compacts the LOH and asks the native allocator to collect (under --debug-allocator, checking every quarantined block first); active consumers retain their storage, and deferred-trims counts cache trims still waiting for their owner thread (a residency services its own on its next frame), so a reading taken right after collect can still hold their storage. budget lowers a pool's budget or restores the derived one with auto: host memory when no pool is named, and device caps the pool at a figure where it is below the sum of the device segments' spend limits (a device profile's memory bar is such a cap); a lowered budget trims the caches, nothing held is released, an admission that gives way is refused past it, and a waiting bake group can run alone as the process's one forced job if the authored host cap has room.",
+            description: $"Reads process working set/private bytes, uptime and managed heap generations in MiB, the bytes every thread has allocated so far (a reader diffs two reads), then the process account's live, reserved, cached, retirement and metadata bytes, budget/headroom, and the allocator's committed bytes now and at their peak and its reserved bytes as its own statistics count them (allocator-stats-*, a commit figure: mimalloc on Linux commits each arena whole as it reserves it and counts what it gave back with MADV_DONTNEED as committed still; the native-allocator row and allocator-arenas read the arenas' resident pages), the collector's committed bytes, the process's private bytes and its private resident bytes (process-private-resident, the private working set on Windows and resident anonymous and shared memory on Linux), what the process holds as its own (process-held: the private resident bytes and the resident paging-file sections it maps, which the host bar reads) and the commit of those sections (process-shared-commit), then measures the account (the allocator's committed bytes, the collector's and a page walk of the process, which also reads every sampled owner; the walk runs off the host loop and the line answers once it completes) and prints each pool by physical memory (host always; a discrete adapter's device memory, named absent on unified memory or without a device) with its physical total, budget, spend limit, the bytes it holds (held, their peak, and the part replaced objects still hold until their readers finish), the bytes it has promised, its room, what stands past the limit, the admissions made alone (a play read with no other promise standing, or finishing work in the authoring pool's progress slot), the most bytes authoring held past its slots at once (overrun) with the charges that went past (overrun-charges) and the authoring waits for a slot, the allocations admitted past the limit because their class cannot give way, the refusals (with refused-by: the owners refused most, each with the door that refused it, reserve for a reservation past the room, cache for a cache's charge past it, past-bar for storage that gives way past the authored bar), the device's own refusals and the trims pressure fired (in host memory the limit, held and promised bytes are play's, the authored bar's working set, followed by the private bytes beyond what the pool holds and play's part of them, the machine's limit on play and authoring together, the system's commit charge and commit limit (none where the system enforces no limit), whether authoring is apart or on the play bar as in a player's build, authoring's held, promised and room, and the authoring pool's budget, its free and carved slots by size class and the progress slot, and how many times it was carved), then its held and promised bytes by class (fixed, workspace, floors, support, elastic, caches), and its physical rows, which alone add: device-blocks (the ledgers' blocks placed in the pool), and in host memory, as resident bytes, native-allocator (the allocator's arenas' resident pages), native-direct (native storage outside the allocator, such as region host copies), managed, and runtime-and-driver (the walk's private resident bytes less its write-combined and uncached driver views, the private allocations holding a backend's mapped view and the other host rows), and mapped (the walk's resident mapped views no backend mapped), each with the bytes its owners name and its residual; then the sample's age, the collection the managed figure describes and the residuals sampling skew made negative, then the walk's private, driver-mapped (write-combined and uncached views of graphics allocations, which the device-blocks rows count), mapped and image bytes, each with the part in the working set, the mapped views by what they hold (a file, or a paging-file section mapped for graphics, as code or otherwise) with their locked and shared pages, the largest views, the mapped files by directory, and the allocations and views holding a view a backend mapped, by its family, the device memory reading the account last recorded (state, serial, whether estimated) and for each segment its API budget, usage and reservation figures beside the bytes the backend ledger placed in it, then each ledger segment's admission (its limit, the limit a device refusal left, and its held, peak and promised bytes; retired bytes are stated by their holders, which name a pool, so they read on the pool), then each ledger segment row with its held bytes, the part the owner families name and the residual, its peak, allocated and released bytes and placement disagreements, then the {FamilyRows} families holding most device memory (owner without its instance, then the part) per segment with their held, peak, allocated and released bytes and the rest summed, then the JIT's compiled-method count, IL bytes and compilation time so far; with an argument it takes the forms {HostMemoryForms.Spelling}. Reservations are future admission promises, not allocated bytes. owners reads one atomic charged/reserved-owner census (default 20 largest rows, 0 all), including categories, the rows each owner names, actual peaks, future promises and disposed owners whose storage is still held; omitted totals reconcile the displayed rows. names sums the same owners by name, pool and allowance (default 20 largest rows, 0 all), each with its owner count and the rows it names, so thousands of small owners of one name (published mesh payloads) read as one row; its header adds the account's live, reserved and cached bytes, the allocator's committed bytes now and at their peak and the host pool's held, peak and private-resident peak, without the process walk, so a reader taking it repeatedly pairs each census with the peaks of its moment. families reads every device ledger's owner families (default 20 largest rows, 0 all), the census the plain reading cuts to its {FamilyRows} largest, each with what it held when its segment last stood at its peak (at-peak); peak lists the same rows most held at that peak first, which names who held the most the device ever held at once. Registered memory.* backend counters follow as separate observations, with aperture bytes already included in device-local bytes. collect trims cache claims, compacts the LOH and asks the native allocator to collect (under --debug-allocator, checking every quarantined block first); active consumers retain their storage, and deferred-trims counts cache trims still waiting for their owner thread (a residency services its own on its next frame), so a reading taken right after collect can still hold their storage. budget lowers a pool's budget or restores the derived one with auto: host memory when no pool is named, and device caps the pool at a figure where it is below the sum of the device segments' spend limits (a device profile's memory bar is such a cap); a lowered budget trims the caches, nothing held is released, an admission that gives way is refused past it, and the authoring pool reads it at its next carving.",
             forms: HostMemoryForms,
             handler: (context, args) => {
                 if ((args.Count is 1 or 2) && args.Is(index: 0, value: "owners")) {

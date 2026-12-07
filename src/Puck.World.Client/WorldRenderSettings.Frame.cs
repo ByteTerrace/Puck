@@ -49,6 +49,7 @@ public sealed partial class WorldRenderSettings {
             IndirectBounces = environment.Indirect.Bounces,
             IndirectBudget = ResolveIndirectBudget(authored: environment.Indirect.Budget, row: levers?.IndirectBudget),
             IndirectLightingGrid = environment.Indirect.LightingGrid,
+            IndirectWindow = environment.Indirect.Window,
             IndirectApply = environment.Indirect.Apply,
             Styled = ShadeStyleDocument.ResolveDefault(styled: render.Styled, shown: levers?.StyledOverride),
             Tone = ToneOf(render: render),

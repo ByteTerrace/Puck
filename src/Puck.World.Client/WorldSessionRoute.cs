@@ -8,7 +8,10 @@ namespace Puck.World.Client;
 /// <param name="Presented">Whether the world the session observes is the one the presentation's own frame draws: the
 /// scene is then a second scene of that world, in its coordinates, and plans its meshes at that world's demand as well
 /// as its windows' (<see cref="WorldRoutedScene.HostDemand"/>).</param>
-public readonly record struct WorldSharedScene(WorldSessionMirror Mirror, string Authority, string Name, bool Presented = false);
+public readonly record struct WorldSharedScene(WorldSessionMirror Mirror, string Authority, string Name, bool Presented = false) {
+    /// <summary>The presentation's identity for the proved disclosure class.</summary>
+    public object? Key { get; init; }
+}
 
 /// <summary>
 /// A session screen's access to its destination and its route into a scene it shares, both settled once a frame. While
@@ -69,10 +72,14 @@ public sealed class WorldSessionRoute : IDisposable {
             return;
         }
         if (shared is { } scene) {
-            if ((Window is { } held) && ReferenceEquals(objA: held.Scene.Key, objB: scene.Mirror)) { return; }
+            var key = scene.Key ?? scene.Mirror;
+            if ((Window is { } held) && ReferenceEquals(objA: held.Scene.Key, objB: key)) {
+                held.Scene.FollowMirror(scene.Mirror);
+                return;
+            }
 
             Window?.Dispose();
-            Window = presenter.AttachSharedWindow(authority: scene.Authority, mirror: scene.Mirror, name: scene.Name, presented: scene.Presented);
+            Window = presenter.AttachSharedWindow(authority: scene.Authority, mirror: scene.Mirror, name: scene.Name, presented: scene.Presented, key: key);
 
             return;
         }

@@ -92,6 +92,15 @@
              a build error). $(WindowsSdkNetRefRoot) lives in Directory.Build.targets because
              $(NuGetPackageRoot) is not yet defined when this file is imported. -->
         <WindowsSdkNetRefVersion>10.0.28000.87</WindowsSdkNetRefVersion>
+        <!-- The operating system whose native binaries an output carries (mimalloc in Puck.Platform, the Direct3D 12 vendor
+             binaries in Puck.DirectX): the runtime identifier's when one reaches the project as a global property
+             (`-p:RuntimeIdentifier=`), else the machine's own. A library never sees the identifier a referencing project
+             sets for itself (a player publish's SelfContained, which targets the current runtime), so the machine's own
+             decides there. browser-wasm and other targets take none. -->
+        <PuckNativeOs Condition="'$(RuntimeIdentifier)' == 'win-x64'">windows</PuckNativeOs>
+        <PuckNativeOs Condition="'$(RuntimeIdentifier)' == 'linux-x64'">linux</PuckNativeOs>
+        <PuckNativeOs Condition="'$(PuckNativeOs)' == '' and '$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">windows</PuckNativeOs>
+        <PuckNativeOs Condition="'$(PuckNativeOs)' == '' and '$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Linux'))">linux</PuckNativeOs>
 
         <!-- The SDK synthesizes "foo.cs.csproj" for a file-based program, while the IDE language server's
              virtual project system synthesizes "foo.csproj" for standalone .cs files that have no physical

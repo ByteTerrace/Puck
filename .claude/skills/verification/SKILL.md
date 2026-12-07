@@ -1,6 +1,6 @@
 ---
 name: verification
-description: "Verifies Puck changes: landing bar, ancestry checks, builds, stale DLLs, flake or failure, GPU/heavy leases, coverage exclusions, source-scan laws vs compiler enforcement, which CLI to run, tests."
+description: "Verifies Puck changes: landing bar, ancestry checks, builds, stale DLLs, flake or failure, GPU/heavy leases, source-scan laws vs compiler enforcement, which CLI to run, tests."
 ---
 
 # Verification
@@ -22,7 +22,7 @@ A lane is ready for a batch after steps 1 and 2. Steps 3 and 4 need a windowed W
 
 Gates, parity, canaries, counters and baselines are tools to use when they pay, never preconditions, and no review blocks a landing.
 
-`puck test` boots a World, so it is the lead's: `puck test <source> --filter '<name-or-glob>' --reproduce --jobs 1`. The worker model, replay restore, `--keep` and coverage are in [test-running.md](references/test-running.md#running-puck-test).
+`puck test` boots a World, so it is the lead's: `puck test <source> --filter '<name-or-glob>' --reproduce --jobs 1`. The worker model, replay restore, `--keep` and the suspended coverage target are in [test-running.md](references/test-running.md#running-puck-test).
 
 ## Readings and measurement
 
@@ -31,18 +31,20 @@ Every reading names its window and whether the world was settled. This section o
 - its bakes are done (`[sdf.mesh-bake] done` has printed);
 - every residency has landed (`world.residency` reads `all-landed`);
 - the shade programs are specialized (`world.shaders.tier` shows nothing `compiling`);
-- the lighting has converged (`SdfMeshIrradiance.MeasurementPending`), or under fast-moving lighting its geometry is settled and its relight within its age bound ([lighting changes](../rendering/references/mesh-gi.md#what-counts-as-a-lighting-change));
+- the lighting has settled (`SdfMeshIrradiance.Readiness.Settled`): under still lighting nothing is owed and the history fill is done; while something moves (a moving lighting: a day clock, a moving star, a keyed sky, read from the lighting each frame; or a camera carrying the probe windows across cells) the owed work it keeps recurring is the steady state while it stays within its bound: the relight within the budget's age target per level (`SdfMeshProbeRelight.AgeBoundOf`), and the geometry work a moved window or changed scene owes (trace, refill, unwritten probes, camera samples) no older than the finest level's bound ([lighting changes](../rendering/references/mesh-gi.md#what-counts-as-a-lighting-change));
 - the GPU clock is at speed (`world.gpu-timing`'s `gpu-clock:` line).
 
-`WorldMeasurementState` computes these and stamps readings `settled` or `partial(<what is still moving>)`. Timing, capture and memory readings are never compared across windows or settled states. A deterministic count may be compared across builds when both sides were taken at the same settled state with the same endpoints.
+`WorldMeasurementState` computes these and stamps readings `settled` or `partial(<what is still moving>)`. It names each reason by kind (`WorldMeasurementReasons`): the World's own work still settling, the GPU clock below speed (an idle GPU lowers it, so a paused World cannot clear it), and the device's own standing state, owed work past its bound (`moving-relight-behind`, `moving-geometry-behind:`), a frame-bar failure that waiting does not end. A measured `puck benchmark` run warms up on running frames, opens only with the first two clear, and plays over the third stamped PARTIAL, its numbers kept; the close reads the same rule, and DISTURBED is kept for interference. Timing, capture and memory readings are never compared across windows or settled states. A deterministic count may be compared across builds when both sides were taken at the same settled state with the same endpoints.
 
 Every reading carries a `Puck.Hosting.ReadingProvenance` stamp: the commit and whether its inputs were dirty, the distance behind the integration tip, the machine and profile, the foreign load, and settledness; a timing also carries a quiet stamp, `quiet` or `no verdict: shared machine (...)` ([where it prints](../../../docs/reference/cli.md#reading-provenance)). Read the stamp before the number:
 
 - `PARTIAL, no verdict:` and `no verdict:` are no evidence; take it again settled and quiet.
-- A timing is quiet only under the machine's quiet reservation: run it under `puck lease quiet`, through `puck measure run`, or in a World started with `puck_world_start`'s `measure: true`, which holds the reservation (and holds back every lane's heavy, build and GPU work) until the World stops.
+- A timing is quiet only under the machine's quiet reservation: run it under `puck lease quiet`, through `puck measure run`, or in a World started with `puck_world_start`'s `measure: true`, which holds the reservation (and holds back every lane's heavy, build and GPU work) until the World stops. Run `dotnet build-server shutdown` after the last build and before the reading: a resident compiler server (VBCSCompiler) otherwise counts as foreign load. `puck lease quiet` takes `--holder`, and the program after `--` is given by an absolute path.
 - A wall time is compared only by `puck measure` ([timing requests](references/timing-requests.md)): alternating paired runs under the quiet lease, partial pairs excluded, two sides refused when their stamps differ in anything but the build, and the spread reported over at least two usable pairs. A single run, or two set side by side, is never a verdict; `puck benchmark compare` and `--against` compare counts only.
 - A binary built from another tree is refused (`binaries built at X, tree at Y`, exit 86). Rebuild and rerun; never work around it.
 - Two instruments that observe one quantity and disagree are an instrument error, never a reading.
+
+Readings are planned as one batch, not one run per question (AGENTS.md, systems that answer the same question become one). One build of a commit serves every reading taken at it. One cold bake gives every bake figure (seconds, admission, refusals, memory at peak, estimate errors, owners). The benchmark legs give frame statistics, determinism hashes, arrival ticks and pass timings together, from a warm cache. Readings owed by several lanes wait for one quiet window and run back to back. A reading is folded into another run only where that run's instrument reports it; no second timer is added to make a fold. Write the run list before the first run.
 
 A comparison holds the document, camera, resolution, [quality settings](../../../src/Puck.World/README.md#graphics-options), backend and build configuration fixed, and reports them.
 
@@ -63,7 +65,9 @@ A look is verified against [the visual bar](../../../docs/game/art/README.md#the
 2. `world.view.pick <x> <y>` over every region: it names the placement, prototype and material. Pick does not report volumes yet, so check a region it passes through against the place guide's volume exhibits before calling it a hole (the gallery's dark volume exhibit is often misread as a black blob).
 3. The authored intent: the placement's `.puck` source and the state driving it (`world.state`).
 4. The view's treatment: `world.styled`, `world.exposure`, `world.lighting`.
-5. Then judge the capture (`puck_capture_frame`, settled, sun held for comparisons) against the reference, heading by heading, citing the picks.
+5. Then judge the capture (`puck_capture_frame`, settled, sun held for comparisons) against the reference, heading by heading, citing the picks. `puck look <world> --attach <World>` takes every fixed camera settled in one command, as stills, a contact sheet and a five-value sheet, and prints each still's value bands and strongest hues ([reference](../../../docs/reference/cli.md#puck-looka-place-from-every-side)): read value masses and palette from those before the detail.
+
+A change to anything temporal (the resolve, its history, jitter, reprojection, a rate or reuse decision) is also judged by a presented burst held still after settle (`puck_capture_frame` `mode: presented`, `frames` 30), compared per backend by changed pixels and the per-pixel luma range. A settled still converges its history and so hides a resolve that drops it.
 
 The lead judges; the builder shows geometry with `puck mesh preview` and requests the captures it wants. A second judge (the `look-critic` agent or a fresh `reviewer`, given captures, picks and reference, never the builder's account) is for a milestone or a real doubt. A look change that misses the bar does not land on relative improvement alone, except under the probe rule, and then its verdict stays a fail.
 
@@ -81,7 +85,7 @@ Build `src/Puck.Cli` in Release in your worktree, copy `src/Puck.Cli/bin/Release
 
 A World an agent boots passes `--devices none`, or it reads the owner's pads, keyboard and mouse. Start Worlds through the `puck` server's `puck_world_start` (`checkout`: the worktree's absolute path), which builds the current sources, passes `--devices none` and `--control`, holds the GPU lease for a windowed World, and returns the `processId` for every call; `host.log` reads its stderr and `puck_world_stop` ends it ([details](../puck-world/references/running.md#an-agents-world-opens-no-physical-device)). Drive it with scripted input only; a `[gamepad]` or `[gameinput]` line in stderr means the flag was missed.
 
-`puck_world_start` builds through the checkout's `bin` and `obj`; don't overlap another build of shared projects until it reports `started` or `refused` (CS2012). A stdin-driven windowed World names `--backend directx` or `--backend vulkan`, waits with `world.wait bakes <1-600>`, and is stopped by its PID once readings are in.
+`puck_world_start` builds through the checkout's `bin` and `obj`; don't overlap another build of shared projects until it reports `started` or `refused` (CS2012). A stdin-driven windowed World names `--backend directx` or `--backend vulkan`, waits with `world.wait bakes <1-600>`, and is stopped once readings are in as [the delegate table](../delegate/SKILL.md#commands-that-pass-the-permission-checks) says.
 
 ## Build before you test
 

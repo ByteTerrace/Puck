@@ -109,7 +109,7 @@ public static class WorldRenderRoot {
             root: out var rootName,
             scene: out var scene,
             set: out var set,
-            sources: binder.Mappings.Sources.Instances,
+            sourceSet: binder.Mappings.Sources,
             synthesized: synthesized,
             views: definition.Views
         )) {
@@ -423,14 +423,19 @@ public static class WorldRenderRoot {
             device.Services.Retirement.Drain();
             retired.Drain();
         }
+        // The frame's clock spans the interval the client's poses interpolate over: it starts at the image before the
+        // held one and stands, at the frame's fraction, where the poses stand (WorldSessionMirror.PresentationTicksAt),
+        // so its render time is the time a session view of the same world reads.
         public RootFrame ProduceFrame(in FrameContext context) {
-            var stepTicks = client.StepTicks;
+            var engineTick = client.EngineTick;
+            var interval = Math.Min(val1: client.StepTicks, val2: engineTick);
             var fraction = (presenter.PinsPresentation ? 1f : client.InterpolationAlpha);
+            var start = (engineTick - interval);
             var delivered = context with {
-                ElapsedTicks = client.EngineTick,
-                StepTicks = stepTicks,
+                ElapsedTicks = start,
+                StepTicks = interval,
                 Tick = ((long)presenter.PresentedTick),
-                AccumulatorTicks = ((ulong)(fraction * stepTicks)),
+                AccumulatorTicks = (WorldSessionMirror.PresentationTicksAt(alpha: fraction, engineTick: engineTick, intervalTicks: interval) - start),
             };
 
             var produced = root.ProduceFrame(context: in delivered);

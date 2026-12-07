@@ -91,7 +91,7 @@ A wide filter on a single receiver depth shadows the receiver by its own
 surface: a floor seen at a slant from the light lies nearer the light on one
 side of the disk, and a curved receiver such as a shin curls toward it. Each tap
 therefore compares against the receiver's own plane, extended to that tap's
-texel centre from the hit triangle's normal (`sdfMeshShadowGap`); the triangle
+texel centre from the hit triangle's normal (`sdfMeshShadowTexelTerm`); the triangle
 is what the cascade holds, while the smoothed shading normal tilts away from it
 across an edge the bake rounded. A filter tap sees the light when no caster
 stands in front of that plane by 2.5 texels per texel it lies aside, so the
@@ -105,10 +105,24 @@ the light when its caster also lies inside the light's penumbra cone over the
 receiver point itself; and a tap whose caster lies outside that cone says
 nothing about the point and takes no part in the average. The cone is measured
 from the point rather than the extended plane, which runs on past the corner
-where a wall meets the slab over it, and the penumbra is sized by the nearest
-blocker in the cone rather than the blockers' mean: under a soft sun, a slab's
+where a wall meets the slab over it, and the penumbra is sized by the
+harmonic mean of the blockers' gaps, a blocker in the cone weighing sixteen
+times one outside it, rather than their plain mean: under a soft sun, a slab's
 top seen through a window beside higher floors would otherwise widen the
 filter past the slab's own cone and light the wall under it.
+
+The plane and the clearance stand for the receiver's own surface as the light
+sees it, so they hold only while the light sees that surface at the receiver.
+A receiver whose own texels hold a caster in front of its plane by more than
+the clearance grants within a texel and a half lies under a separate surface:
+a wall under its ceiling, a floor under its roof. Carried out to a tap, its
+plane would run up through that surface, and the clearance would excuse the
+surface as the receiver's own, lighting a closed room's walls in streaks
+however thick its ceiling. Such a receiver keeps neither, and its taps compare
+against its own depth (`sdfMeshShadowBuildReceiver`). The share it keeps eases
+out over a second such allowance and is read bilinearly over the four texels
+about it, so it moves continuously with the receiver, and the block bounds,
+the blocker search and the filter all read the same receiver.
 
 Each light reads its own visibility from its K lane. A directional outside the
 slots is unshadowed, scaled by the surface's ambient occlusion. During a
@@ -210,12 +224,16 @@ in the frame.
 - **Probes.** A probe sits at the centre of a world cell: 1 m apart in a
   48×16×48 window at High, 2 m apart in a
   32×12×32 window at Medium, each probe 144 rays. Two coarser levels nest
-  about it at every tier (`SdfMeshIrradiance.LevelsOf`): a storey level of
-  4 m × 2 m × 4 m cells over 32×24×32, a 128 m × 48 m × 128 m window whose 2 m
-  vertical spacing stands a probe plane in every storey 2.4 m or taller, and a
-  32×12×32 window of 32 m cells reaching 1,024 m. Each level's window centres on the cameras of every view
+  about it at every tier (`SdfMeshIrradiance.LevelsOf`): a middle level of
+  32×24×32 cells, spaced 4 m on every axis unless the world authors otherwise
+  (`render.indirect.window.middleSpacing`), and a 32×12×32 window of 32 m cells
+  reaching 1,024 m. The standard spaces the middle level 4 m × 2 m × 4 m, a
+  128 m × 48 m × 128 m window whose 2 m vertical spacing stands a probe plane in
+  every storey 2.4 m or taller. Each level's window centres on the cameras of every view
   the residency renders when they fit in its middle, and on the first view's
-  alone when they do not, and is toroidal: a cell's probe lives in the slot its
+  alone when they do not; the finest leads that view's gaze by the share of its
+  width the world authors (`render.indirect.window.lookAhead`, a quarter in the
+  standard, none by default). Every window is toroidal: a cell's probe lives in the slot its
   coordinates name modulo the window's size, keyed by the cell, so a camera move
   rewrites only the slots of the cells it brings in, and views reject a slot
   holding another cell's probe.
@@ -246,7 +264,9 @@ in the frame.
   apply as described above. A probe
   stands at its cell's centre unless that lies inside geometry or within
   `SdfMeshIrradianceProbe.Clearance` (0.1 m) of a surface: then the trace moves
-  it to the nearest point of its cell that stands clear, carries the offset in
+  it to the first clear point of a fixed set of trials in its cell, nearest the
+  centre first (`PlaceBatch`), so the point is a deterministic clear one, not
+  always the nearest. It carries the offset in
   its record, and every read (direction, distance, depth tests) uses where it
   stands while its trilinear share stays the cell's. A probe no point of its
   cell frees (its rays mostly meet back faces wherever they start) is invalid and
@@ -340,8 +360,10 @@ in the frame.
   view of another world read that world's own volume, at the tier its
   `render.indirect` authors, so its meter, fixtures and bounce are its own.
 - **What an edit costs.** Probes are cached by cell, so a static world traces
-  each cell once per lighting, and a camera returning to a place reads its
-  cached probes at once. The scene is two-level: each distinct geometry (a
+  each cell once per scene, and a lighting change relights the cached hits. A
+  camera returning to a place reads the probes still in its level's cache and
+  its device hit slots; one whose slot another cell took since, or whose hits
+  the device evicted, is traced again. The scene is two-level: each distinct geometry (a
   mesh's positions and indices) holds its own hierarchy in the mesh's frame,
   and a top hierarchy indexes each draw's subtrees of at most 1,024 triangles,
   carrying the draw's transform and material base. A change of the static
@@ -358,8 +380,8 @@ in the frame.
   (`render.indirect.budget`: probes relit and traced a frame, and the lighting
   age past which the volume prints `[sdf.mesh-gi] behind`), so a day's moving
   sun keeps the relight cycling over the window and overload lengthens the
-  lighting's age, never the frame. `world.budget` prints the age's median and
-  oldest. The part of each probe's light the point and spot lights and the
+  lighting's age, never the frame. `world.budget` prints each level's ages and
+  `debt-due=`, the time until the earliest owed relight leaves its bound. The part of each probe's light the point and spot lights and the
   emitting patches send is kept while they hold still, so a moving sun relights only the
   directional light and the bounce. `render.indirect.lightingGrid` optionally
   snaps indirect captures: `directionDegrees` steps directional azimuth and
@@ -693,8 +715,7 @@ albedo.
 
 ## Flow
 
-A palette slot's `flow` moves its shading along an authored velocity while the
-geometry stands still. The light stage runs it after the weathering
+A palette slot's `flow` moves its shading along an authored velocity. The light stage runs it after the weathering
 (`sdfApplyFlow`): two layers of the weathering's lattice noise, half a cycle
 apart, advect along the velocity's part that runs along the surface and
 cross-fade so neither restart shows, revealing an authored surface over the
@@ -705,6 +726,36 @@ from the presented tick and writes only for a program that carries a flow,
 so a settled capture holds still and a still world's views keep standing.
 Authoring and frames are in
 [`CreationCanonicalizer`](../../../../src/Puck.World.Authoring/Authoring/CreationCanonicalizer.cs).
+
+### Flow bend
+
+A creation used as a mesh template can opt in with `behavior.flowBend`.
+For example, `flowBend { slot: 0, height: 0.33, distance: 0.18 }` uses the
+world-space `flow` in palette slot 0. Heights and maximum offset are in
+creation units. Points at or below the root stay planted, and the bend rises
+smoothly to full weight at the reference height. Omit the bend or use a zero
+distance for a rigid copy.
+
+Each frame, the pose kernel samples the selected flow once at every
+opted-in copy's root, and stores the copy's lean (its sideways reach) in the
+posed vertices. Every raster, shadow and resolve stage then reads that lean
+and bends the copy's vertices by it, so nothing samples the flow per vertex.
+The selected flow material reveals by the same root sample, so a gust lights
+a whole tuft as it leans. Any other world-space flow on the copy runs its own
+pattern. Paints and weathering follow the copy's rest shape, so they stay on
+the surface as it bends.
+
+A flow tick moves the bent copies inside the box that holds them all. Only
+the shadow rectangles and the views whose culls keep that box are redrawn
+for it.
+`lane` multiplies the signed velocity, `coverageLane` scales the bend strength
+and tint coverage, `yawLane` turns the world velocity about +Y in radians,
+and `scaleLane` multiplies the pattern frequency. Bind these world render
+lanes to state to change the flow live. Picking follows the rendered
+surface and contact follows the creation's rest geometry.
+
+The [meadow lab](../../../../worlds/debug/labs/scatter-flow.puck) uses the
+standard grass and flowers with one authored flow and four live controls.
 
 ## Screen lights and the CRT material
 

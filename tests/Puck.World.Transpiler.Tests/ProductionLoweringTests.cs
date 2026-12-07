@@ -18,8 +18,8 @@ public sealed class ProductionLoweringTests {
             source: "_value: range(0, 1000)"
         ));
     }
-    [InlineData("position [d,0,0]\ndelaySeconds: d")]
-    [InlineData("delaySeconds: d\nposition [d,0,0]")]
+    [InlineData("placements { placement \"p\" { prototype: x position [d, 0, 0] } }\nrule \"r\" { scheduleState(state: x, expression: 1, delaySeconds: d) }")]
+    [InlineData("rule \"r\" { scheduleState(state: x, expression: 1, delaySeconds: d) }\nplacements { placement \"p\" { prototype: x position [d, 0, 0] } }")]
     [Theory]
     public void ConstantUnitsAreCheckedAtEveryDestination(string body) {
         var result = WorldCompileSession.Shared.Compile(

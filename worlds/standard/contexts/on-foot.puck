@@ -35,9 +35,11 @@ function onFootControls() = {
             { channel: "forward", id: "back", scale: -1, sources ["keyboard.s", "gamepad.dpadDown"] }
             { channel: "strafe", id: "left", scale: -1, sources ["keyboard.a", "gamepad.dpadLeft"] }
             { channel: "strafe", id: "right", scale: 1, sources ["keyboard.d", "gamepad.dpadRight"] }
-            { command: "player.move.strafe", id: "move", sources ["gamepad.leftStick"] }
+            // The left stick pushes the way the camera looks and the body turns to its push; the right stick turns the
+            // camera alone, except in first person, where the look is the body's aim.
+            { command: "player.move", id: "move", sources ["gamepad.leftStick"] }
             { command: "player.profile.step", id: "profileStep", sources ["gamepad.leftStick.x"] }
-            { command: "player.look.steer", id: "look", sources ["gamepad.rightStick"] }
+            { command: "player.look", id: "look", sources ["gamepad.rightStick"] }
             { command: "player.orbit", id: "orbit", sources ["mouse.button1"] }
             { command: "player.steer", id: "steer", label: "Steer", sources ["mouse.button2"] }
             // The chase camera's boom: the mouse wheel changes the requested distance, and the middle button resets the
@@ -61,7 +63,13 @@ function onFootControls() = {
             { channel: "rise", id: "fly", label: "Fly", scale: 1, sources ["gamepad.rightStickPress"] }
             { channel: "rise", id: "rise", scale: 1, sources ["keyboard.space", "gamepad.buttonSouth"] }
             { channel: "jump", id: "jump", scale: 1, sources ["keyboard.space", "gamepad.buttonSouth"] }
-            { channel: "rise", id: "descend", label: "Descend", scale: -1, sources ["gamepad.buttonEast"] }
+            {
+              channel: "rise"
+              id: "descend"
+              label: "Descend"
+              scale: -1
+              sources ["keyboard.controlLeft", "gamepad.buttonEast"]
+            }
             { channel: "start", id: "start", scale: 1, sources ["gamepad.start"] }
             { channel: "select", id: "select", scale: 1, sources ["gamepad.back"] }
             // The context button: engage what is in reach (a terminal, a screen, a table, a craft), and leave it again.

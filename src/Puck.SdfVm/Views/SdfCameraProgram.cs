@@ -143,14 +143,16 @@ public abstract record SdfCameraOp {
     public sealed record Orbit(SdfCameraScalar Distance, SdfCameraScalar Yaw, SdfCameraScalar Pitch, Vector3 PivotOffset, bool AppliesLook) : SdfCameraOp;
     /// <summary>Establishes the CURRENT subject at a point sampled from <paramref name="Curve"/> by arc-length
     /// fraction, and re-seeds the eye there — <see cref="Anchor"/>'s subject-seeding role, played by a curve sample
-    /// instead of a resolved subject slot. The sampled subject's orientation faces the curve's own tangent under the
-    /// −Z-forward convention (<see cref="VectorFunctions.YawOf(Vector3)"/>), so a following <see cref="LookAt"/> with
-    /// no subject of its own looks ahead along the curve.</summary>
+    /// instead of a resolved subject slot. The sampled subject's orientation faces the curve's own heading under the
+    /// −Z-forward convention (<see cref="VectorFunctions.YawOf(Vector3)"/>), pitched along the three-dimensional
+    /// tangent when <paramref name="FollowsSlope"/>, so a following <see cref="LookAt"/> with no subject of its own
+    /// looks ahead along the curve.</summary>
     /// <param name="Curve">The compiled curve to sample, through <see cref="CompiledCurvatureSpline.Evaluate"/>.</param>
     /// <param name="Fraction">The curve's arc-length fraction to resolve this frame, wrapped (a closed curve) or
     /// clamped to <c>[0, 1]</c> (an open one) in fraction space before it scales the curve's length, so any finite
     /// fraction samples a point; a fraction that is not a number samples the start.</param>
-    public sealed record Path(CompiledCurvatureSpline Curve, SdfCameraScalar Fraction) : SdfCameraOp;
+    /// <param name="FollowsSlope">Whether the subject pitches with the curve's slope rather than staying level.</param>
+    public sealed record Path(CompiledCurvatureSpline Curve, SdfCameraScalar Fraction, bool FollowsSlope = false) : SdfCameraOp;
     /// <summary>Sets the second-order response reported as <see cref="SdfCameraPose.Dynamics"/>;
     /// <see cref="SdfCameraDynamics.None"/> reports no easing. It never moves the resolved pose — the eased result is
     /// the CALLER's to apply (see <see cref="SdfCameraBoomFollower"/>), because where in a host's pipeline the ease
@@ -324,8 +326,6 @@ public readonly record struct SdfCameraClearance(bool Cutaway, float EyeRadius, 
 /// <summary>The per-frame inputs a program evaluates against — everything that varies while the compiled ops do
 /// not.</summary>
 public readonly ref struct SdfCameraProgramFrame {
-    /// <summary>Gets the presentation clocks.</summary>
-    public SdfCameraClock Clock { get; init; }
     /// <summary>Gets the live look sample.</summary>
     public SdfCameraLook Look { get; init; }
     /// <summary>Gets the resolved scalars, indexed by <see cref="SdfCameraScalar.Slot"/>.</summary>
@@ -448,16 +448,17 @@ public static class SdfCameraProgramEvaluator {
 
                     break;
                 case SdfCameraOp.Path pathOp:
-                    var (pathPosition, pathTangentYaw) = SamplePath(
+                    var (pathPosition, pathTangent) = SamplePath(
                         curve: pathOp.Curve,
                         fraction: pathOp.Fraction.Resolve(scalars: scalars)
                     );
 
                     subject = new SdfAnchor(
+                        // Under −Z forward, a positive pitch about X raises the facing by its sine.
                         Orientation: Quaternion.CreateFromYawPitchRoll(
-                            pitch: 0f,
+                            pitch: (pathOp.FollowsSlope ? MathF.Asin(x: Math.Clamp(value: pathTangent.Y, min: -1f, max: 1f)) : 0f),
                             roll: 0f,
-                            yaw: pathTangentYaw
+                            yaw: VectorFunctions.YawOf(facing: pathTangent)
                         ),
                         Position: pathPosition
                     );
@@ -671,7 +672,7 @@ public static class SdfCameraProgramEvaluator {
         rotation: orientation,
         value: -Vector3.UnitZ
     );
-    private static (Vector3 Position, float TangentYaw) SamplePath(CompiledCurvatureSpline curve, float fraction) {
+    private static (Vector3 Position, Vector3 Tangent) SamplePath(CompiledCurvatureSpline curve, float fraction) {
         var wrapped = (curve.Closed
             ? VectorFunctions.Fract(x: ((double)fraction))
             : Math.Clamp(
@@ -683,7 +684,7 @@ public static class SdfCameraProgramEvaluator {
             ? 0d
             : (wrapped * ((double)curve.TotalLength)))));
 
-        return (sample.Position.ToVector3(), VectorFunctions.YawOf(facing: sample.Tangent.ToVector3()));
+        return (sample.Position.ToVector3(), sample.Tangent.ToVector3());
     }
     private static Vector3 Place(in SdfAnchor subject, Vector3 value, bool worldAxes, float scale) {
         var scaled = value * (worldAxes ? scale : scale * subject.FrameScale);
@@ -769,22 +770,17 @@ public sealed class SdfCameraProgramRig : ISdfCameraRig {
     public Span<SdfAnchor> Subjects => m_subjects;
 
     /// <inheritdoc/>
-    public (Vector3 Eye, Vector3 Target, float FovRadians) Resolve(in SdfAnchor anchor, in SdfCameraClock clock) {
-        var pose = ResolvePose(
-            anchor: in anchor,
-            clock: in clock
-        );
+    public (Vector3 Eye, Vector3 Target, float FovRadians) Resolve(in SdfAnchor anchor) {
+        var pose = ResolvePose(anchor: in anchor);
 
         return (pose.Eye, pose.Target, pose.FovRadians);
     }
     /// <summary>Resolves this frame's full pose, including the reported dynamics response.</summary>
     /// <param name="anchor">The reference pose.</param>
-    /// <param name="clock">The presentation clocks.</param>
     /// <returns>The resolved pose.</returns>
-    public SdfCameraPose ResolvePose(in SdfAnchor anchor, in SdfCameraClock clock) {
+    public SdfCameraPose ResolvePose(in SdfAnchor anchor) {
         var pose = SdfCameraProgramEvaluator.Evaluate(
             frame: new SdfCameraProgramFrame {
-                Clock = clock,
                 Look = Look,
                 Scalars = m_scalars,
                 Subjects = m_subjects,

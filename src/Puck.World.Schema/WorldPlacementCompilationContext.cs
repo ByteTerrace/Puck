@@ -231,13 +231,11 @@ public static partial class WorldPlacementStamp {
             var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
 
             foreach (var input in inputs) {
-                foreach (var instance in input.Stamp.Instances) {
-                    CreationStampEmitter.EmitContact(builder, input.Document,
-                        new FixedCreationStampTransform(instance.Origin, input.Stamp.FixedRotation, input.Scale, instance.ReflectionNormal),
-                        material, input.Margin);
-                }
+                WorldSolidContact.Emit(builder: builder, document: input.Document, stamp: input.Stamp, margin: input.Margin, material: material);
             }
-            field = new SdfFieldEvaluator(program: builder.Build()); entry.Inputs = inputs; entry.Field = field;
+            // Regional, recording every region on its way: a projection walks the chains near each copy it lands, and the
+            // work it does is a function of the field and the copies alone, as placement compilation needs.
+            field = new SdfFieldEvaluator(program: builder.Build(), reading: SdfFieldReading.Contact, regional: true, recordsRegions: true); entry.Inputs = inputs; entry.Field = field;
             WorldBootWork.Count(kind: WorldBootWork.SurfaceFields); return field;
         }
         // The ground field a row's surface policy projects onto, compiled once per set of target stamps; null when the row

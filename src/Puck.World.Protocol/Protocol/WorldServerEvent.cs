@@ -28,17 +28,21 @@ public abstract record WorldServerEvent {
     /// <param name="Entries">The admitted peer identities, in point-of-effect order.</param>
     /// <param name="MintedGrants">The grants minted through the ordinary grant door.</param>
     public sealed record PeerAdmitted(IReadOnlyList<WorldPeerEventEntry> Entries, IReadOnlyList<WorldGrant> MintedGrants) : WorldServerEvent;
-    /// <summary>Peer bodies disconnected and every grant/route held by those generations was revoked.</summary>
+    /// <summary>Peer bodies disconnected. Applying it revokes every row those generations hold at that moment, so a row
+    /// an admission still queued ahead of it mints is taken with the rest.</summary>
     /// <param name="Entries">The disconnected peer identities, in point-of-effect order.</param>
-    /// <param name="RevokedGrants">The rows revoked through the ordinary revoke door.</param>
-    public sealed record PeerDisconnected(IReadOnlyList<WorldPeerEventEntry> Entries, IReadOnlyList<WorldGrant> RevokedGrants) : WorldServerEvent;
+    public sealed record PeerDisconnected(IReadOnlyList<WorldPeerEventEntry> Entries) : WorldServerEvent;
     /// <summary>An unembodied session was admitted and the grants its verdict authorizes without a body were minted.</summary>
     /// <param name="Session">The session principal admission minted.</param>
     /// <param name="Templates">The verdict's whole template list: the rows with a subject are
     /// <paramref name="MintedGrants"/>, the body-relative rows wait for an embodiment.</param>
     /// <param name="MintedGrants">The grants minted through the ordinary grant door.</param>
     /// <param name="Tier">The independently admitted disclosure entitlement.</param>
-    public sealed record SessionAdmitted(Principal Session, IReadOnlyList<WorldAdmissionGrant> Templates, IReadOnlyList<WorldGrant> MintedGrants, WorldDisclosureTier Tier = WorldDisclosureTier.Frames) : WorldServerEvent;
+    /// <param name="Admission">The identity of the admission row that admitted the session
+    /// (<see cref="WorldAdmissionVerdict.TrustIdentity"/>), or <see langword="null"/> for a session no row admitted (a
+    /// local input producer's). An admission change re-decides the session against this row alone.</param>
+    public sealed record SessionAdmitted(Principal Session, IReadOnlyList<WorldAdmissionGrant> Templates, IReadOnlyList<WorldGrant> MintedGrants, WorldDisclosureTier Tier = WorldDisclosureTier.Frames,
+        WorldAdmissionTrustIdentity? Admission = null) : WorldServerEvent;
     /// <summary>A session was embodied: its verdict's body-relative grants were minted over the body, beside the rows it
     /// already holds.</summary>
     /// <param name="Session">The session principal.</param>
@@ -47,8 +51,8 @@ public abstract record WorldServerEvent {
     /// session's rows over it are revoked, so it never drives the next occupant.</param>
     /// <param name="MintedGrants">The grants minted through the ordinary grant door.</param>
     public sealed record SessionEmbodied(Principal Session, int BodyIndex, int BodyGeneration, IReadOnlyList<WorldGrant> MintedGrants) : WorldServerEvent;
-    /// <summary>A session ended and every grant it held was revoked; its epoch never names a live session again.</summary>
+    /// <summary>A session ended. Applying it revokes every row the session holds at that moment; its epoch never names a
+    /// live session again.</summary>
     /// <param name="Session">The session principal.</param>
-    /// <param name="RevokedGrants">The rows revoked through the ordinary revoke door.</param>
-    public sealed record SessionEnded(Principal Session, IReadOnlyList<WorldGrant> RevokedGrants) : WorldServerEvent;
+    public sealed record SessionEnded(Principal Session) : WorldServerEvent;
 }

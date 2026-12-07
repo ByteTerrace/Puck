@@ -54,8 +54,7 @@ public sealed class WorldValueDomainLifetimeLawTests {
         mirror: mirror,
         program: definition.Cameras[camera].Rig
     ).Resolve(
-        anchor: in Origin,
-        clock: new SdfCameraClock(AuthoritativeTick: 0UL, PresentationSeconds: 0f)
+        anchor: in Origin
     ).FovRadians;
 
     [Fact]

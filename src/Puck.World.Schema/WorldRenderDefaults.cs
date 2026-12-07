@@ -92,7 +92,7 @@ public static class WorldApplicationDefaults {
 /// light turn a held map tolerates): far shadows by rasterization, which need no ray hardware. Absent draws none.</param>
 /// <param name="FarShadows">How often the device refreshes the far shadow cascade and the light turn a held cascade
 /// tolerates (<see cref="WorldFarShadows"/>). Absent refreshes it every frame.</param>
-/// <param name="ViewsRate">The maximum shared shading footprint and classification tile size. Absent shades every pixel.</param>
+/// <param name="ViewsRate">The largest spacing of the views pass's shading samples (<see cref="SdfViewsRate"/>). Absent shades every pixel.</param>
 /// <param name="Reflections">The screen-space reflections the device traces in its temporal views
 /// (<see cref="SdfScreenReflections"/>): the square of pixels one mirror ray serves and the steps it may march. Absent,
 /// every view reflects the irradiance volume alone, where reflections do not pay on the device.</param>
@@ -124,7 +124,7 @@ public readonly record struct WorldQualityPreset(
     WorldRenderScaleTier RenderScaleFloor = WorldRenderScaleTier.Quarter,
     WorldSkyTier Sky = WorldSkyTier.Low,
     [property: JsonConverter(typeof(StrictEnumConverter<SdfIndirectTier>)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfIndirectTier? Indirect = null,
-    float SkyFieldScale = 1f,
+    [property: DocumentUnit("%")] float SkyFieldScale = 1f,
     Puck.Hosting.BloomQuality Bloom = Puck.Hosting.BloomQuality.Off,
     bool RayQueries = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldDistantShadows? DistantShadows = null,
@@ -231,7 +231,7 @@ public sealed record WorldRenderLane(
 /// (<see cref="WorldDistantShadows"/>); a quality preset's row replaces it. Absent draws none.</param>
 /// <param name="FarShadows">How often the world boots refreshing the far shadow cascade (<see cref="WorldFarShadows"/>);
 /// a quality preset's row replaces it. Absent refreshes it every frame.</param>
-/// <param name="ViewsRate">The maximum shared shading footprint and classification tile size. Absent shades every pixel.</param>
+/// <param name="ViewsRate">The largest spacing of the views pass's shading samples (<see cref="SdfViewsRate"/>). Absent shades every pixel.</param>
 /// <param name="Reflections">The screen-space reflections the world boots tracing in its temporal views
 /// (<see cref="SdfScreenReflections"/>): the square of pixels one mirror ray serves and the steps it may march; a quality
 /// preset's row replaces it. Absent, every view reflects the irradiance volume alone.</param>
@@ -244,17 +244,17 @@ public sealed record WorldRenderLane(
 /// sky view asking for it draws. Declared, the boot world builds it from the start; absent, a product is built with the
 /// defaults only once a sky view asks for it, and a world nothing views from afar builds none.</param>
 /// <param name="AwaitedWorkShare">The share of the frame's idle GPU time (what its own work leaves of the display's
-/// period) the background work an author awaits may take ahead of the next frame: the bakes an edit or a reload owes the
-/// views (the changed forms and their first detail), from the edit until they land, when the owed allowance falls back to
-/// its own share. Awaited work fills idle time and never stretches a frame past its period; a boot's arrival and
-/// streaming take the ordinary shares. Within [0, 1]; absent or zero grants nothing past the ordinary owed allowance.
+/// period) the background work an author awaits may take ahead of the next frame: the bakes a cold boot, an edit or a
+/// reload owes the views (the forms drawing nothing of their own and their first detail), until they land, when the owed
+/// allowance falls back to its own share. Awaited work fills idle time and never stretches a frame past its period;
+/// streaming in play takes the ordinary shares. Within [0, 1]; absent or zero grants nothing past the ordinary owed allowance.
 /// Read off the live definition every frame.</param>
 /// <param name="Parking">The residency-parking timings the world boots with (<see cref="SdfResidencyParking"/>); a
 /// quality preset's row replaces it. Absent runs <see cref="SdfResidencyParking.None"/>.</param>
 public sealed record WorldRenderDefaults(
     ShadowTier Shadows = ShadowTier.Off,
     bool AmbientOcclusion = false,
-    float RenderScale = 1f,
+    [property: DocumentUnit("%")] float RenderScale = 1f,
     float UpscaleSharpness = 0f,
     bool Temporal = false,
     bool DynamicResolution = false,
@@ -266,14 +266,14 @@ public sealed record WorldRenderDefaults(
     WorldRenderEnvironment? Environment = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderAtmosphere? Atmosphere = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldToneCurve? Tone = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? FarDistance = null,
+    [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? FarDistance = null,
     int ShadowLights = 1,
     int ShadowFadeSlots = 0,
     uint ShadowFadeTicks = 0,
     WorldShadowOverflow ShadowOverflow = WorldShadowOverflow.Instant,
     WorldSkyTier SkyQuality = WorldSkyTier.Low,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirect? Indirect = null,
-    float SkyFieldScale = 1f,
+    [property: DocumentUnit("%")] float SkyFieldScale = 1f,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderExposure? Exposure = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShadeStyleDocument? Styled = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Puck.Hosting.CameraBloom? Bloom = null,
@@ -291,7 +291,7 @@ public sealed record WorldRenderDefaults(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfAmbientOcclusion? AmbientObscurance = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldScreenStandby? ScreenStandby = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSurfaceQuality? Surface = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? AwaitedWorkShare = null,
+    [property: DocumentUnit("%")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? AwaitedWorkShare = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfResidencyParking? Parking = null
 ) {
     /// <summary>The largest <see cref="AwaitedWorkShare"/> the validator admits: all of the frame's idle time, past which
@@ -378,7 +378,7 @@ public sealed record WorldRenderExposure(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Minimum = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Maximum = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Compensation = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Adaptation = null,
+    [property: DocumentUnit("s")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Adaptation = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Local = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Hold = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Band = null,
@@ -634,13 +634,29 @@ public sealed record WorldNestedViewQuality(
 /// <param name="Budget">The irradiance work each second grants the volume and the lighting age it reports past; absent
 /// bounds nothing.</param>
 /// <param name="LightingGrid">Fixed angular and radiometric grids for indirect captures; absent leaves them continuous.</param>
+/// <param name="Window">Where the volume's windows stand and how its middle level spaces its probes; absent keeps the
+/// engine's neutral placement.</param>
 public sealed record WorldRenderIndirect(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectSources? Sources = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Bounces = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectApply? Apply = null,
     [property: JsonConverter(typeof(StrictEnumConverter<SdfIndirectTier>))] SdfIndirectTier Tier = SdfIndirectTier.Off,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectBudget? Budget = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectLightingGrid? LightingGrid = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectLightingGrid? LightingGrid = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectWindow? Window = null);
+/// <summary>The irradiance volume's placement policy (<c>render.indirect.window</c>). Every member is optional; an absent
+/// one keeps the engine's neutral choice.</summary>
+/// <param name="LookAhead">The share, from 0 to 0.5, of the finest window's horizontal extent the window leads the
+/// anchoring view's gaze by; absent centres it on the view.</param>
+/// <param name="MiddleSpacing">The middle level's probe spacing in metres along X, Y and Z, each from 0.5 to 32: a world of
+/// storeys spaces Y finer so a probe plane falls in every storey. Absent spaces it 4 m on every axis.</param>
+public sealed record WorldRenderIndirectWindow(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? LookAhead = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? MiddleSpacing = null) {
+    /// <summary>Returns the engine's policy this authors.</summary>
+    /// <returns>The policy, neutral where a member is absent.</returns>
+    public SdfIndirectWindow Resolve() => new(LookAhead: (LookAhead ?? 0f), MiddleSpacing: ((MiddleSpacing is { } spacing) ? (System.Numerics.Vector3)spacing : System.Numerics.Vector3.Zero));
+}
 /// <summary>Fixed grids for indirect light; direct lights remain continuous. Each zero or absent step disables
 /// that grid, and capture history never changes its origin or spacing.</summary>
 /// <param name="DirectionDegrees">Directional azimuth and elevation step in degrees, from zero through 180.</param>
@@ -662,7 +678,7 @@ public sealed record WorldRenderIndirectLightingGrid(
 public sealed record WorldRenderIndirectBudget(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? RelightPerFrame = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TracePerFrame = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Age = null) {
+    [property: DocumentUnit("s")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Age = null) {
     /// <summary>Returns why the budget cannot be run, or <see langword="null"/> when it can: a count under one probe or a
     /// non-positive or non-finite age. Judges an authored world's budget, and a device row's, by one rule.</summary>
     /// <param name="path">The authored path the refusal names.</param>
@@ -759,10 +775,10 @@ public sealed record WorldRenderLightingKey(
 /// illuminance at every distance.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldRenderLightSource(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Position = null,
+    [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Position = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldRenderLightOrbit>? Orbits = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float Radius = 0f,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Distance = null
+    [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float Radius = 0f,
+    [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Distance = null
 ) {
     /// <summary>The most orbits one source rides.</summary>
     public const int MaxOrbits = 4;
@@ -782,7 +798,7 @@ public sealed record WorldRenderLightSource(
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldRenderLightOrbit(
     [property: DocumentName(WorldNameKind.Clock, WorldNameRole.Names)] string Clock,
-    float SemiMajorAxis,
+    [property: DocumentUnit("m")] float SemiMajorAxis,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float Eccentricity = 0f,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float InclinationDegrees = 0f,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float AscendingNodeDegrees = 0f,
@@ -840,12 +856,12 @@ public abstract record WorldRenderLight {
     public sealed record Directional(
         BindableDirection? Direction = null,
         BindableColor? Color = null,
-        BindableScalar? Illuminance = null,
+        [property: DocumentUnit("lx")] BindableScalar? Illuminance = null,
         BindableAngle? AngularRadius = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldShadowMode? Shadow = null,
         [property: DocumentText("a light name a section key addresses")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Temperature = null,
+        [property: DocumentUnit("K")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Temperature = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderLightSource? Source = null
     ) : WorldRenderLight {
         /// <inheritdoc/>
@@ -860,7 +876,7 @@ public abstract record WorldRenderLight {
     /// <param name="Name">The name a section key addresses the light by, unique among the lights.</param>
     public sealed record Rim(
         BindableColor? Color = null,
-        BindableScalar? Luminance = null,
+        [property: DocumentUnit("nit")] BindableScalar? Luminance = null,
         BindableScalar? Power = null,
         [property: DocumentText("a light name a section key addresses")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null
@@ -890,14 +906,14 @@ public abstract record WorldRenderLight {
     /// <param name="Temperature">The light's colour as a black body's, in kelvin, in <c>[1000, 40000]</c>: a warm
     /// bulb about 2,700. Refused beside <paramref name="Color"/>.</param>
     public sealed record Point(
-        BindableVector3? Position = null,
+        [property: DocumentUnit("m")] BindableVector3? Position = null,
         WorldAnchor? Anchor = null,
         BindableColor? Color = null,
-        BindableScalar? Intensity = null,
+        [property: DocumentUnit("cd")] BindableScalar? Intensity = null,
         [property: DocumentText("a light name a section key addresses")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Power = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Temperature = null
+        [property: DocumentUnit("lm")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Power = null,
+        [property: DocumentUnit("K")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Temperature = null
     ) : WorldRenderLight {
         /// <inheritdoc/>
         public override string? LightName => Name;
@@ -922,15 +938,15 @@ public abstract record WorldRenderLight {
     /// beside <paramref name="Color"/>.</param>
     /// <param name="Name">The name a section key addresses the light by, unique among the lights.</param>
     public sealed record Spot(
-        BindableVector3? Position = null,
+        [property: DocumentUnit("m")] BindableVector3? Position = null,
         BindableDirection? Direction = null,
         WorldAnchor? Anchor = null,
         BindableAngle? Angle = null,
         BindableAngle? InnerAngle = null,
         BindableColor? Color = null,
-        BindableScalar? Intensity = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Power = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Temperature = null,
+        [property: DocumentUnit("cd")] BindableScalar? Intensity = null,
+        [property: DocumentUnit("lm")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Power = null,
+        [property: DocumentUnit("K")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Temperature = null,
         [property: DocumentText("a light name a section key addresses")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null
     ) : WorldRenderLight {
@@ -966,14 +982,14 @@ public abstract record WorldRenderLight {
     /// beside <paramref name="Color"/>.</param>
     /// <param name="Name">The name a section key addresses the light by, unique among the lights.</param>
     public sealed record Tube(
-        BindableVector3? From = null,
-        BindableVector3? To = null,
+        [property: DocumentUnit("m")] BindableVector3? From = null,
+        [property: DocumentUnit("m")] BindableVector3? To = null,
         WorldAnchor? Anchor = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float Radius = 0f,
+        [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float Radius = 0f,
         BindableColor? Color = null,
-        BindableScalar? Intensity = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Power = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Temperature = null,
+        [property: DocumentUnit("cd/m")] BindableScalar? Intensity = null,
+        [property: DocumentUnit("lm")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Power = null,
+        [property: DocumentUnit("K")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Temperature = null,
         [property: DocumentText("a light name a section key addresses")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null
     ) : WorldRenderLight {
@@ -992,10 +1008,10 @@ public abstract record WorldRenderLight {
     /// <param name="Weight">The attenuation, in <c>[0, 1]</c>.</param>
     /// <param name="Name">The name a section key addresses the light by, unique among the lights.</param>
     public sealed record Occluder(
-        BindableVector3? Position = null,
-        BindableScalar? Radius = null,
+        [property: DocumentUnit("m")] BindableVector3? Position = null,
+        [property: DocumentUnit("m")] BindableScalar? Radius = null,
         WorldAnchor? Anchor = null,
-        BindableScalar? Weight = null,
+        [property: DocumentUnit("%")] BindableScalar? Weight = null,
         [property: DocumentText("a light name a section key addresses")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null
     ) : WorldRenderLight {
@@ -1080,10 +1096,10 @@ public abstract record WorldRenderSkyLayer {
     /// <param name="Name">The name used by section keys and counted detail rows.</param>
     public sealed record Panel(
         DocumentVector3? Direction = null,
-        DocumentVector2? Size = null,
+        [property: DocumentUnit("rad")] DocumentVector2? Size = null,
         BindableColor? Color = null,
         BindableScalar? Intensity = null,
-        BindableScalar? Blur = null,
+        [property: DocumentUnit("rad")] BindableScalar? Blur = null,
         [property: DocumentText("a sky layer name a section key addresses")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null
     ) : WorldRenderSkyLayer {
@@ -1104,6 +1120,7 @@ public abstract record WorldRenderSkyLayer {
     public WorldSkyBlend? Blend { get; init; }
     /// <summary>Gets the layer's opacity, in <c>[0, 1]</c>, which scales its alpha. Zero draws nothing and counts no work.
     /// Absent is one.</summary>
+    [DocumentUnit("%")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BindableScalar? Opacity { get; init; }
     /// <summary>Gets where the layer draws. Absent is everywhere.</summary>
@@ -1113,6 +1130,7 @@ public abstract record WorldRenderSkyLayer {
     /// carries scales by it (a gradient's stops, a disc's, the stars', the clouds', an aurora's, a noise's, a pattern's,
     /// a panel's, a panorama's image, a view's fallback), so the sky is as bright beside its lights as the real one: a
     /// clear sky's horizon about 7,000, a night sky well under one. Absent is <c>SdfSky.DefaultLuminance</c> (1 nit, unit radiance).</summary>
+    [DocumentUnit("nit")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BindableScalar? Luminance { get; init; }
     /// <summary>Gets the layer's own transform about the sky frame. Absent is none.</summary>
@@ -1219,13 +1237,13 @@ public abstract record WorldRenderSkyLayer {
     /// <param name="Extinction">Beer's-law extinction per unit thickness: how quickly a cloud turns opaque. Absent is
     /// 3.5.</param>
     public sealed record Clouds(
-        BindableScalar? Coverage = null,
-        BindableScalar? Softness = null,
-        BindableScalar? Scale = null,
+        [property: DocumentUnit("%")] BindableScalar? Coverage = null,
+        [property: DocumentUnit("%")] BindableScalar? Softness = null,
+        [property: DocumentUnit("%")] BindableScalar? Scale = null,
         uint? Seed = null,
         BindableColor? Color = null,
         BindableVector2? Drift = null,
-        BindableScalar? Spin = null,
+        [property: DocumentUnit("rad/s")] BindableScalar? Spin = null,
         BindableAngle? Curl = null,
         BindableVector2? Shear = null,
         [property: DocumentText("a sky layer name a section key addresses")]
@@ -1374,11 +1392,11 @@ public abstract record WorldRenderSkyLayer {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
         [property: DocumentText("a destination name")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Destination = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Anchor = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Turn = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Scale = null,
+        [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Anchor = null,
+        [property: DocumentUnit("deg")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Turn = null,
+        [property: DocumentUnit("%")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Scale = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Refresh = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? FarDistance = null,
+        [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? FarDistance = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Shadows = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? AmbientOcclusion = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableColor? Fallback = null,
@@ -1394,7 +1412,7 @@ public abstract record WorldRenderSkyLayer {
     /// <summary>The sphere that bounds what a <see cref="View"/> shows.</summary>
     /// <param name="Center">The sphere's centre, in the destination's coordinates.</param>
     /// <param name="Radius">The sphere's radius, in world units, positive.</param>
-    public sealed record WorldSkyViewBound(DocumentVector3 Center, float Radius);
+    public sealed record WorldSkyViewBound([property: DocumentUnit("m")] DocumentVector3 Center, [property: DocumentUnit("m")] float Radius);
     /// <summary>Far geometry: the same mechanism as <see cref="View"/> over a residency that holds only the named
     /// prototypes of this world, a planet or a ring of monoliths or a city on the horizon, rendered by the one
     /// <c>sdf.world</c> engine sized to its angular bound, so its cost scales with the pixels it covers and is counted under
@@ -1415,11 +1433,11 @@ public abstract record WorldRenderSkyLayer {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
         [property: DocumentName(WorldNameKind.Prototype, WorldNameRole.Names)]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Prototypes = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Anchor = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Turn = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Scale = null,
+        [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Anchor = null,
+        [property: DocumentUnit("deg")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Turn = null,
+        [property: DocumentUnit("%")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Scale = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Refresh = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? FarDistance = null,
+        [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? FarDistance = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Shadows = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? AmbientOcclusion = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableColor? Fallback = null
@@ -1438,7 +1456,7 @@ public sealed record WorldRenderSkyStop(BindableScalar? Elevation = null, Bindab
 /// <param name="Depth">How far a twinkling star dips below its steady brightness, in <c>[0, 1]</c>.</param>
 /// <param name="Rate">The fundamental scintillation rate in hertz. A rate: it keys only on a tick clock, and binds no
 /// state row.</param>
-public sealed record WorldRenderSkyTwinkle(BindableScalar? Share = null, BindableScalar? Depth = null, BindableScalar? Rate = null);
+public sealed record WorldRenderSkyTwinkle([property: DocumentUnit("%")] BindableScalar? Share = null, [property: DocumentUnit("%")] BindableScalar? Depth = null, [property: DocumentUnit("hz")] BindableScalar? Rate = null);
 /// <summary>The air between the camera and what it sees: each kind it states, and nothing it does not. Every value may
 /// be bound to state or keyed on a clock on its own; the kinds are structure, which no key states. An edit lands on the
 /// next frame. The sky share of a pixel, the sky beyond every surface, passes through the haze and the medium; the fog
@@ -1467,7 +1485,7 @@ public sealed record WorldRenderFog(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Density = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableColor? Color = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderAirHeight? Height = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Luminance = null,
+    [property: DocumentUnit("nit")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Luminance = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Anisotropy = null
 );
 /// <summary>An air kind's height profile: its density falls by a factor of e over each <paramref name="Falloff"/> world
@@ -1477,8 +1495,8 @@ public sealed record WorldRenderFog(
 /// <param name="Falloff">The rise over which the density thins by a factor of e, at least
 /// <c>SdfAtmosphere.MinFalloff</c> world units. Absent keeps density uniform.</param>
 public sealed record WorldRenderAirHeight(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Base = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Falloff = null
+    [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Base = null,
+    [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Falloff = null
 );
 /// <summary>The haze: aerial perspective. It takes <paramref name="Amount"/> of the light along a level ray the far
 /// distance (<see cref="WorldRenderDefaults.FarDistance"/>) long, and in-scatters the sky and the light of every
@@ -1504,11 +1522,11 @@ public sealed record WorldRenderHaze(
 /// <param name="Luminance">The luminance, in nits, a <paramref name="Color"/> of one in-scatters at. Absent is zero.</param>
 /// <param name="Radiance">The linear RGB in-scatter in nits. Supply this or the colour and luminance.</param>
 public sealed record WorldRenderMedium(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Surface = null,
+    [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Surface = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Extinction = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableColor? Color = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Luminance = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Radiance = null
+    [property: DocumentUnit("nit")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Luminance = null,
+    [property: DocumentUnit("nit")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Radiance = null
 );
 /// <summary>A world's display transform (<see cref="WorldRenderDefaults.Tone"/>): Uchimura's toe, linear section and
 /// shoulder over exposed scene light, where one is SDR white. Every value is the author's; the standard package names

@@ -8,10 +8,16 @@ namespace Puck.Transpiler.Diagnostics;
 /// <summary>Accumulates diagnostics across compilation stages and formats high-fidelity compiler output.</summary>
 /// <remarks>The bag holds each diagnostic once: one fault reported again, because lowering evaluated the source that
 /// authored it again (a <c>let</c> read under several fields, a template expanded twice), is the one report already
-/// held, under its code, message, severity, span and source alike.</remarks>
+/// held, under its code, message, severity, span and source alike. A source whose value is a refused read's placeholder
+/// (<see cref="MarkRefused"/>) is the cause of every later error or warning whose span encloses it in the same source:
+/// whatever judges that placeholder judges a value the author never wrote, after the refusal was reported, so the bag
+/// drops the report rather than each vocabulary remembering to skip the placeholder.</remarks>
 public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
     private readonly List<Diagnostic> m_diagnostics = [];
     private readonly HashSet<Diagnostic> m_held = [];
+    // The sources whose value is a refused read's placeholder, with the diagnostic count when each was marked.
+    private readonly List<(string? SourcePath, SourceSpan Span, int At)> m_refused = [];
+    private List<(string? SourcePath, string? Alias, IReadOnlyList<string> Names)>? m_failedImports;
 
     private string? m_activeSourcePath;
     private DiagnosticRelated? m_activeRelated;
@@ -22,7 +28,9 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
     /// <param name="sourcePath">The source file owning spans reported inside this scope, or <see langword="null"/> for the root.</param>
     /// <param name="related">Optional use-site location in the caller that entered this source.</param>
     /// <returns>A scope that restores the enclosing attribution when disposed.</returns>
-    public IDisposable PushSource(string? sourcePath, DiagnosticRelated? related = null) {
+    public IDisposable PushSource(string? sourcePath, DiagnosticRelated? related = null) => EnterSource(sourcePath: sourcePath, related: related);
+
+    internal SourceScope EnterSource(string? sourcePath, DiagnosticRelated? related = null) {
         var previousSourcePath = m_activeSourcePath;
         var previousRelated = m_activeRelated;
 
@@ -50,7 +58,7 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
             : (head with { Next = LinkRelated(head: head.Next, tail: tail) }));
     }
 
-    private sealed class SourceScope(DiagnosticBag bag, string? previousSourcePath, DiagnosticRelated? previousRelated) : IDisposable {
+    internal struct SourceScope(DiagnosticBag bag, string? previousSourcePath, DiagnosticRelated? previousRelated) : IDisposable {
         private DiagnosticBag? m_bag = bag;
 
         public void Dispose() {
@@ -63,11 +71,31 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
     internal DocumentEvaluationException Attribute(DocumentEvaluationException error) =>
         error.WithSource(related: m_activeRelated, sourcePath: m_activeSourcePath);
 
+    internal void NoteFailedImport(string? sourcePath, string? alias, IReadOnlyList<string> names) {
+        (m_failedImports ??= []).Add(item: (sourcePath, alias, names));
+    }
+    internal bool MayComeFromFailedImport(string name) {
+        if (m_failedImports is null) { return false; }
+        foreach (var (source, alias, names) in m_failedImports) {
+            if (!Puck.Abstractions.PuckPaths.Comparer.Equals(x: source, y: m_activeSourcePath)) { continue; }
+            var candidate = name;
+            if (alias is not null) {
+                if (name.Length <= alias.Length || name[alias.Length] != Ast.QualifiedName.Separator ||
+                    !name.StartsWith(value: alias, comparisonType: StringComparison.Ordinal)) { continue; }
+                candidate = name[(alias.Length + 1)..];
+            }
+            if (names.Count == 0 || names.Contains(value: candidate, comparer: StringComparer.Ordinal)) { return true; }
+        }
+        return false;
+    }
+
     /// <summary>Gets the count of diagnostics in the bag.</summary>
     public int Count => m_diagnostics.Count;
     /// <summary>Gets how many reports the bag has taken, each one counted whether or not it held an equal report
     /// already: what tells an evaluation that reported a fault from one that reported none.</summary>
     public long Reported { get; private set; }
+    /// <summary>Counts error reports, including repeated reports of the same fault.</summary>
+    public long ReportedErrors { get; private set; }
     /// <summary>Gets whether any error-level diagnostics have been reported.</summary>
     public bool HasErrors => m_diagnostics.Exists(match: d => (d.Severity == DiagnosticSeverity.Error));
     /// <summary>Gets whether any warning-level diagnostics have been reported.</summary>
@@ -93,6 +121,9 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
     /// <param name="sourcePath">The source, or <see langword="null"/> for the compiled source itself.</param>
     public void AttributeFrom(int startIndex, string? sourcePath) {
         if (sourcePath is null) { return; }
+        for (var mark = 0; (mark < m_refused.Count); mark++) {
+            if ((m_refused[mark].At >= startIndex) && (m_refused[mark].SourcePath is null)) { m_refused[mark] = m_refused[mark] with { SourcePath = sourcePath }; }
+        }
         for (var index = startIndex; (index < m_diagnostics.Count); index++) {
             var diagnostic = m_diagnostics[index];
 
@@ -195,6 +226,7 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
         for (var index = count; (index < m_diagnostics.Count); index++) {
             m_held.Remove(item: m_diagnostics[index]);
         }
+        m_refused.RemoveAll(match: mark => (mark.At >= count));
         m_diagnostics.RemoveRange(
             count: (m_diagnostics.Count - count),
             index: count
@@ -209,11 +241,23 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
 
         return m_diagnostics.RemoveAll(match: diagnostic => (match(obj: diagnostic) && m_held.Remove(item: diagnostic)));
     }
-    /// <summary>Reports an existing diagnostic instance, unless the bag already holds an equal one.</summary>
+    /// <summary>Marks a source whose value is a refused read's placeholder: the refusal is already reported, and a later
+    /// error or warning whose span encloses <paramref name="span"/> in the same source judges the placeholder, so the
+    /// bag drops it.</summary>
+    /// <param name="span">The source the placeholder stands for.</param>
+    public void MarkRefused(SourceSpan span) {
+        if (span.Line <= 0) { return; }
+        if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteUnheld(); }
+        m_refused.Add(item: (m_activeSourcePath, span, m_diagnostics.Count));
+    }
+    /// <summary>Reports an existing diagnostic instance, unless the bag already holds an equal one or it judges a
+    /// refused read's placeholder (<see cref="MarkRefused"/>).</summary>
     /// <param name="diagnostic">The diagnostic.</param>
     /// <exception cref="ArgumentNullException"><paramref name="diagnostic"/> is <see langword="null"/>.</exception>
     public void Report(Diagnostic diagnostic) {
         ArgumentNullException.ThrowIfNull(diagnostic);
+        if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteUnheld(); }
+        DocumentKeptEvaluations.Taint();
         Reported++;
         if ((diagnostic.SourcePath is null) && (m_activeSourcePath is not null)) {
             diagnostic = (diagnostic with {
@@ -225,9 +269,24 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
                 Related = ((diagnostic.Related is null) ? m_activeRelated : LinkRelated(head: diagnostic.Related, tail: m_activeRelated)),
             });
         }
-        if (m_held.Add(item: diagnostic)) {
+        if (!JudgesRefused(diagnostic: diagnostic) && m_held.Add(item: diagnostic)) {
             m_diagnostics.Add(item: diagnostic);
         }
+        if (diagnostic.Severity == DiagnosticSeverity.Error) { ReportedErrors++; }
+    }
+    // Whether a marked placeholder's source lies inside the diagnostic's span in the same source.
+    private bool JudgesRefused(Diagnostic diagnostic) {
+        if ((diagnostic.Severity is not (DiagnosticSeverity.Error or DiagnosticSeverity.Warning)) || (m_refused.Count == 0) || (diagnostic.Span.Line <= 0)) { return false; }
+        var start = diagnostic.Span.Offset;
+        var end = (start + diagnostic.Span.Length);
+
+        foreach (var cause in m_refused) {
+            if (string.Equals(a: cause.SourcePath, b: diagnostic.SourcePath, comparisonType: StringComparison.Ordinal) &&
+                (cause.Span.Offset >= start) && ((cause.Span.Offset + cause.Span.Length) <= end)) {
+                return true;
+            }
+        }
+        return false;
     }
     /// <summary>Reports an error diagnostic.</summary>
     public void ReportError(string code, string message, SourceSpan span) =>

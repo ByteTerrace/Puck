@@ -37,6 +37,8 @@ static const uint SdfShadeTileShareHeaderWords = (SDF_SHADE_TILE_SHARED_LIGHTS /
 static const uint SdfViewsFilterDroppedDetail = 0u;
 static const uint SdfViewsFilterClustersDetail = 1u;
 static const uint SdfViewsFilterUnpooledDetail = 2u;
+// The rate decision's row (sdf-world-views-filter.comp.hlsl).
+static const uint SdfViewsFilterRateDetail = 3u;
 
 #if SDF_SHADE_TILE_CLUSTER_WORDS != 9
 #error A tile's cluster words are near (offset, count), far (offset, count), split depth, and four occluder-mask words.

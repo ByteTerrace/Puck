@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-mesh' (sha256/87e3dce7eae895b276da9975ea66222c2474dfe17f16ec55671e2ae68021530d). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-mesh' (sha256/c9a43cc6798962dfc17e12bb58da188b7f9dd10175e2706b2ca43118dbd4254a). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_MESH
 #define PUCK_SHADER_INTERFACE_SDF_MESH
 
@@ -83,53 +83,59 @@ struct SdfMeshPass {
     [[vk::offset(956)]] uint _pad956;
     [[vk::offset(960)]] uint4 occluderMask;
     [[vk::offset(976)]] uint4 poseOverlay;
-    [[vk::offset(992)]] float4 previousView[6];
-    [[vk::offset(1088)]] uint reflectionSteps;
-    [[vk::offset(1092)]] uint screenCount;
-    [[vk::offset(1096)]] float screenFidelity;
-    [[vk::offset(1100)]] uint screenReflections;
-    [[vk::offset(1104)]] float4 screenStandby;
-    [[vk::offset(1120)]] float4 screenWindows[128];
-    [[vk::offset(3168)]] uint4 shadeBinWidths;
-    [[vk::offset(3184)]] uint4 shadeDefault;
-    [[vk::offset(3200)]] float4 shadeDemand;
-    [[vk::offset(3216)]] uint4 shadeIdentity[1];
-    [[vk::offset(3232)]] uint shadePrograms;
-    [[vk::offset(3236)]] uint shadeView;
-    [[vk::offset(3240)]] uint shadowFadeCount;
-    [[vk::offset(3244)]] uint _pad3244;
-    [[vk::offset(3248)]] int4 shadowRoles;
-    [[vk::offset(3264)]] uint shadowSlotCount;
-    [[vk::offset(3268)]] uint _pad3268;
-    [[vk::offset(3272)]] uint _pad3272;
-    [[vk::offset(3276)]] uint _pad3276;
-    [[vk::offset(3280)]] int4 shadowSlots;
-    [[vk::offset(3296)]] float skyPeakLuminance;
-    [[vk::offset(3300)]] uint _pad3300;
-    [[vk::offset(3304)]] uint _pad3304;
-    [[vk::offset(3308)]] uint _pad3308;
-    [[vk::offset(3312)]] float3 stampFade;
-    [[vk::offset(3324)]] float styleMode;
-    [[vk::offset(3328)]] uint4 surfaceQuality;
-    [[vk::offset(3344)]] float tanHalfFieldOfView;
-    [[vk::offset(3348)]] uint temporal;
-    [[vk::offset(3352)]] uint temporalMoved;
-    [[vk::offset(3356)]] uint viewBase;
-    [[vk::offset(3360)]] float4 viewClip;
-    [[vk::offset(3376)]] float3 viewForward;
-    [[vk::offset(3388)]] uint _pad3388;
-    [[vk::offset(3392)]] float3 viewPosition;
+    [[vk::offset(992)]] float4 previousFlowLanes;
+    [[vk::offset(1008)]] float4 previousView[6];
+    [[vk::offset(1104)]] uint reflectionSteps;
+    [[vk::offset(1108)]] uint screenCount;
+    [[vk::offset(1112)]] float screenFidelity;
+    [[vk::offset(1116)]] uint screenReflections;
+    [[vk::offset(1120)]] float4 screenStandby;
+    [[vk::offset(1136)]] float4 screenWindows[128];
+    [[vk::offset(3184)]] uint4 shadeBinWidths;
+    [[vk::offset(3200)]] uint4 shadeDefault;
+    [[vk::offset(3216)]] float4 shadeDemand;
+    [[vk::offset(3232)]] uint4 shadeIdentity[1];
+    [[vk::offset(3248)]] uint shadePrograms;
+    [[vk::offset(3252)]] uint shadeView;
+    [[vk::offset(3256)]] uint shadowFadeCount;
+    [[vk::offset(3260)]] uint _pad3260;
+    [[vk::offset(3264)]] int4 shadowRoles;
+    [[vk::offset(3280)]] uint shadowSlotCount;
+    [[vk::offset(3284)]] uint _pad3284;
+    [[vk::offset(3288)]] uint _pad3288;
+    [[vk::offset(3292)]] uint _pad3292;
+    [[vk::offset(3296)]] int4 shadowSlots;
+    [[vk::offset(3312)]] float skyPeakLuminance;
+    [[vk::offset(3316)]] uint _pad3316;
+    [[vk::offset(3320)]] uint _pad3320;
+    [[vk::offset(3324)]] uint _pad3324;
+    [[vk::offset(3328)]] float3 stampFade;
+    [[vk::offset(3340)]] float styleMode;
+    [[vk::offset(3344)]] uint4 surfaceQuality;
+    [[vk::offset(3360)]] float tanHalfFieldOfView;
+    [[vk::offset(3364)]] uint temporal;
+    [[vk::offset(3368)]] uint temporalMoved;
+    [[vk::offset(3372)]] uint _pad3372;
+    [[vk::offset(3376)]] float4 thinViewer;
+    [[vk::offset(3392)]] uint viewBase;
+    [[vk::offset(3396)]] uint _pad3396;
+    [[vk::offset(3400)]] uint _pad3400;
     [[vk::offset(3404)]] uint _pad3404;
-    [[vk::offset(3408)]] float3 viewRight;
-    [[vk::offset(3420)]] uint _pad3420;
-    [[vk::offset(3424)]] float3 viewUp;
-    [[vk::offset(3436)]] uint viewportCount;
-    [[vk::offset(3440)]] uint4 viewsRate;
-    [[vk::offset(3456)]] uint workCounterRow;
-    [[vk::offset(3460)]] uint workCounterRowDetail;
-    [[vk::offset(3464)]] uint _pad3464;
+    [[vk::offset(3408)]] float4 viewClip;
+    [[vk::offset(3424)]] float3 viewForward;
+    [[vk::offset(3436)]] uint _pad3436;
+    [[vk::offset(3440)]] float3 viewPosition;
+    [[vk::offset(3452)]] uint _pad3452;
+    [[vk::offset(3456)]] float3 viewRight;
     [[vk::offset(3468)]] uint _pad3468;
-    [[vk::offset(3472)]] float4 worldLanes;
+    [[vk::offset(3472)]] float3 viewUp;
+    [[vk::offset(3484)]] uint viewportCount;
+    [[vk::offset(3488)]] uint4 viewsRate;
+    [[vk::offset(3504)]] uint workCounterRow;
+    [[vk::offset(3508)]] uint workCounterRowDetail;
+    [[vk::offset(3512)]] uint _pad3512;
+    [[vk::offset(3516)]] uint _pad3516;
+    [[vk::offset(3520)]] float4 worldLanes;
 };
 [[vk::binding(0, 3)]] ConstantBuffer<SdfMeshPass> passGroup : register(b0, space3);
 [[vk::binding(1, 3)]] StructuredBuffer<uint> sdfMeshRegion : register(t1, space3);
@@ -287,29 +293,42 @@ void puckCountWork(uint steps, uint texels) {
 // Named rows are disjoint from the plain pass row; the ledger sums both once the submission completes.
 // The active lanes may name different rows (divergent layer evaluation): each distinct row among them in turn
 // sums its lanes' counts across the wave, and that row's first lane adds each sum, so a wave adds once a row
-// rather than once a lane.
+// rather than once a lane. Every active lane stays in the loop, whose exit is a wave-uniform value: the waterfall
+// form (loop until WaveReadLaneFirst(detail) == detail, then break) leaves the other lanes in a loop with no side
+// effect, which DXC's -O3 assumes terminates, so it deletes the test and every lane adds into the first lane's row.
+// Each visit retires at least the lane holding the least pending row, so a wave's lanes are all retired within
+// WaveGetLaneCount() visits however the device groups them; the count bounds the loop on that alone, so it ends on
+// any device, whatever its wave width and whether or not its wave operations meet the lanes the code expects.
 void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
     if (passGroup.workCounterRowDetail == 0u) {
         return;
     }
-    [loop] for (;;) {
-        if (WaveReadLaneFirst(detail) == detail) {
-            uint waveSteps = WaveActiveSum(steps);
-            uint waveTexels = WaveActiveSum(texels);
-            uint waveEvaluations = WaveActiveSum(evaluations);
-            uint waveHashes = WaveActiveSum(hashes);
-            uint waveLoads = WaveActiveSum(loads);
+    bool pending = true;
+    uint visits = WaveGetLaneCount();
 
-            if (WaveIsFirstLane()) {
-                uint row = ((passGroup.workCounterRowDetail + detail) * PuckWorkRowWords);
-                puckAddWork((row + PuckWorkStepsWord), waveSteps);
-                puckAddWork((row + PuckWorkTexelsWord), waveTexels);
-                puckAddWork((row + PuckWorkSkyWord), waveEvaluations);
-                puckAddWork((row + PuckWorkSkyHashesWord), waveHashes);
-                puckAddWork((row + PuckWorkSkyTextureLoadsWord), waveLoads);
-            }
+    [loop] for (uint visit = 0u; (visit < visits); visit++) {
+        uint next = WaveActiveMin(pending ? detail : 0xFFFFFFFFu);
+
+        if (next == 0xFFFFFFFFu) {
             break;
         }
+
+        bool mine = (pending && (detail == next));
+        uint waveSteps = WaveActiveSum(mine ? steps : 0u);
+        uint waveTexels = WaveActiveSum(mine ? texels : 0u);
+        uint waveEvaluations = WaveActiveSum(mine ? evaluations : 0u);
+        uint waveHashes = WaveActiveSum(mine ? hashes : 0u);
+        uint waveLoads = WaveActiveSum(mine ? loads : 0u);
+
+        if (WaveIsFirstLane()) {
+            uint row = ((passGroup.workCounterRowDetail + next) * PuckWorkRowWords);
+            puckAddWork((row + PuckWorkStepsWord), waveSteps);
+            puckAddWork((row + PuckWorkTexelsWord), waveTexels);
+            puckAddWork((row + PuckWorkSkyWord), waveEvaluations);
+            puckAddWork((row + PuckWorkSkyHashesWord), waveHashes);
+            puckAddWork((row + PuckWorkSkyTextureLoadsWord), waveLoads);
+        }
+        pending = (pending && !mine);
     }
 }
 void puckCountShapes(uint shapes, uint gradients) {

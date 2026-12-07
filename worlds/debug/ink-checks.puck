@@ -11,8 +11,8 @@
 // shared face is an object boundary. The last form is hatched, so its shade side takes strokes. The joined pair is a
 // smooth blend, whose seam no comparison of neighbouring pixels finds and neither row draws.
 schema: "puck.world.definition.v1"
-basis: "../minimal/minimal"
 documentId: "ink-checks"
+import "../minimal/minimal" defaults
 import "../standard/shading"
 import "../standard/ink"
 

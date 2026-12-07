@@ -104,21 +104,6 @@ internal enum SdfCullInstancesAction {
     Ignore,
 }
 
-internal enum SdfCullBoundAction {
-    Union,
-    SmoothUnion,
-    Local,
-    LocalWithRadius,
-    Disable,
-}
-
-internal enum SdfCullGuardAction {
-    Union,
-    SmoothUnion,
-    Subtraction,
-    Disable,
-}
-
 internal enum SdfCertificateChainAction {
     Identity,
     Translate,
@@ -143,12 +128,18 @@ internal enum SdfCertificateAction {
 // The fixed-point point reader: the entry's generated formula, or a hand-written escape.
 internal enum SdfShapePointAction : byte {
     Formula,
+    PolygonStar,
     ConvexPolygon,
     Path,
+    Glyph,
+    SampledRegion,
     Unsupported,
 }
 
 internal enum SdfShapeIntervalAction : byte {
+    PolygonStar,
+    Glyph,
+    SampledRegion,
     Sphere,
     Box,
     Torus,
@@ -308,14 +299,6 @@ internal enum SdfDistanceGainAction {
     Uncertified,
 }
 
-internal enum SdfBlendDistanceGainAction {
-    Union,
-    SmoothUnion,
-    Subject,
-    Smaller,
-    Uncertified,
-}
-
 internal enum SdfShapeDistanceGainAction {
     Superellipsoid,
     Uncertified,
@@ -384,31 +367,5 @@ internal enum SdfUnboundedFoldAction {
     Bounded,
 }
 
-internal enum SdfIntervalBlendAction {
-    SmoothUnion,
-    Subtraction,
-    Intersection,
-    Xor,
-    SmoothIntersection,
-    SmoothSubtraction,
-    GrooveUnion,
-    PipeUnion,
-    GrooveSubtraction,
-    PipeSubtraction,
-    ChamferUnion,
-    ChamferIntersection,
-    ChamferSubtraction,
-    Union,
-}
-
-internal enum SdfBlendGrowthAction {
-    None,
-    QuarterRadiusFloor,
-    HalfRadius,
-    Radius,
-}
-
-internal enum SdfBlendLipschitzAction { Maximum, RoundSeam, Chamfer }
-internal enum SdfBlendHaloAction { None, Radius, Pipe, ChamferUnion }
 
 internal enum SdfPartShapeAction { Inline, Polygon, Unshared }

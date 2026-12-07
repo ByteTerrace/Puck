@@ -28,14 +28,25 @@ public readonly record struct SdfInstanceCost(int OwnedWords, int Shapes, int Sc
 public readonly record struct SdfSkipSphere(uint Mode, int Slot, Vector3 Center, float Radius);
 public sealed partial class SdfProgram {
     /// <summary>Gets the number of entries in the packed segment directory, after adjacent skippable segments merged.</summary>
-    public int SkipSegmentCount => ((int)PackedWords[(SegmentDirectoryWord() + SegmentCountLane)]);
+    public int SkipSegmentCount {
+        get {
+            var words = PackedWords;
+
+            return ((int)words[(SegmentDirectoryWord(words: words) + SegmentCountLane)]);
+        }
+    }
     /// <summary>Gets the number of directory segments that carry a rigid-leaf plan (<see cref="SegmentRigidPlanFlag"/>).</summary>
     public int RigidSegmentCount {
         get {
+            var words = PackedWords;
+            var segments = SegmentDirectoryWord(words: words);
+            var segmentCount = ((int)words[(segments + SegmentCountLane)]);
             var count = 0;
 
-            for (var segment = 0; (segment < SkipSegmentCount); segment++) {
-                if (SegmentIsRigid(segment: segment)) {
+            for (var segment = 0; (segment < segmentCount); segment++) {
+                var word = ((segments + ((DirectoryHeaderVectors + (BoundRecordVectors * segment)) * WordsPerVector)) + WordsPerVector);
+
+                if ((words[word] & SegmentRigidPlanFlag) != 0u) {
                     count++;
                 }
             }
@@ -45,7 +56,7 @@ public sealed partial class SdfProgram {
     }
 
     /// <summary>Reads whether one segment-directory entry carries a rigid-leaf plan (<see cref="SegmentRigidPlanFlag"/>),
-    /// which <c>mapCore</c> runs in place of its generic loop.</summary>
+    /// which <c>mapCore</c> runs in place of its generic interpreter.</summary>
     /// <param name="segment">The zero-based directory entry, below <see cref="SkipSegmentCount"/>.</param>
     /// <returns><see langword="true"/> when the entry is planned.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The entry is absent.</exception>
@@ -61,11 +72,14 @@ public sealed partial class SdfProgram {
     }
     // The second vector of a directory entry: (mode with its plan flag, slot, first instruction, end instruction).
     private (uint Mode, int First, int End) SegmentMetadata(int segment) {
-        ArgumentOutOfRangeException.ThrowIfNegative(value: segment);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: segment, other: SkipSegmentCount);
-        var word = ((SegmentDirectoryWord() + ((DirectoryHeaderVectors + (BoundRecordVectors * segment)) * WordsPerVector)) + WordsPerVector);
+        var words = PackedWords;
+        var segments = SegmentDirectoryWord(words: words);
 
-        return (PackedWords[word], ((int)PackedWords[(word + 2)]), ((int)PackedWords[(word + 3)]));
+        ArgumentOutOfRangeException.ThrowIfNegative(value: segment);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: segment, other: ((int)words[(segments + SegmentCountLane)]));
+        var word = ((segments + ((DirectoryHeaderVectors + (BoundRecordVectors * segment)) * WordsPerVector)) + WordsPerVector);
+
+        return (words[word], ((int)words[(word + 2)]), ((int)words[(word + 3)]));
     }
 
     /// <summary>Reads the packed skip sphere of one instruction. Only a <see cref="SdfOp.ShapeBlend"/> can carry one.</summary>
@@ -75,18 +89,22 @@ public sealed partial class SdfProgram {
     public SdfSkipSphere ShapeSkipSphere(int instruction) {
         ArgumentOutOfRangeException.ThrowIfNegative(value: instruction);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: instruction, other: InstructionRows.Length);
+        var words = PackedWords;
 
-        return ReadSkipSphere(word: (BoundsWord() + ((BoundRecordVectors * instruction) * WordsPerVector)), modeMask: uint.MaxValue);
+        return ReadSkipSphere(words: words, word: (BoundsWord(words: words) + ((BoundRecordVectors * instruction) * WordsPerVector)), modeMask: uint.MaxValue);
     }
     /// <summary>Reads the packed skip sphere of one segment-directory entry.</summary>
     /// <param name="segment">The zero-based directory entry, below <see cref="SkipSegmentCount"/>.</param>
     /// <returns>The sphere, with <see cref="BoundModeNone"/> when the segment always evaluates.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The entry is absent.</exception>
     public SdfSkipSphere SegmentSkipSphere(int segment) {
-        ArgumentOutOfRangeException.ThrowIfNegative(value: segment);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: segment, other: SkipSegmentCount);
+        var words = PackedWords;
+        var segments = SegmentDirectoryWord(words: words);
 
-        return ReadSkipSphere(word: (SegmentDirectoryWord() + ((DirectoryHeaderVectors + (BoundRecordVectors * segment)) * WordsPerVector)), modeMask: SegmentBoundModeMask);
+        ArgumentOutOfRangeException.ThrowIfNegative(value: segment);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: segment, other: ((int)words[(segments + SegmentCountLane)]));
+
+        return ReadSkipSphere(words: words, word: (segments + ((DirectoryHeaderVectors + (BoundRecordVectors * segment)) * WordsPerVector)), modeMask: SegmentBoundModeMask);
     }
     /// <summary>Reads an instance's live packed cost without re-emitting it or attributing shared tables to it.</summary>
     /// <param name="index">The zero-based instance ordinal.</param>
@@ -97,17 +115,18 @@ public sealed partial class SdfProgram {
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: index, other: m_instances.Length);
         var instance = m_instances[index];
         var instructionCount = (instance.End - instance.First);
-        var segments = SegmentDirectoryWord();
-        var instances = (segments + ((DirectoryHeaderVectors + (BoundRecordVectors * ((int)PackedWords[(segments + SegmentCountLane)]))) * WordsPerVector));
+        var words = PackedWords;
+        var segments = SegmentDirectoryWord(words: words);
+        var instances = (segments + ((DirectoryHeaderVectors + (BoundRecordVectors * ((int)words[(segments + SegmentCountLane)]))) * WordsPerVector));
         var entry = (instances + (((DirectoryHeaderVectors + (BoundRecordVectors * index)) + 1) * WordsPerVector));
-        var firstSegment = ((int)PackedWords[(entry + 2)]);
-        var endSegment = ((int)PackedWords[(entry + 3)]);
-        var rigid = (((int)PackedWords[(segments + SegmentRigidPlanLane)]) * WordsPerVector);
+        var firstSegment = ((int)words[(entry + 2)]);
+        var endSegment = ((int)words[(entry + 3)]);
+        var rigid = (((int)words[(segments + SegmentRigidPlanLane)]) * WordsPerVector);
         var vectors = (((((1 + InstructionDataVectors) + BoundRecordVectors) * instructionCount) + BoundRecordVectors)
             + ((BoundRecordVectors + 1) * (endSegment - firstSegment)));
 
         for (var segment = firstSegment; (segment < endSegment); segment++) {
-            vectors += (3 * ((int)PackedWords[((rigid + (segment * WordsPerVector)) + 1)]));
+            vectors += (3 * ((int)words[((rigid + (segment * WordsPerVector)) + 1)]));
         }
         foreach (var profile in m_convexPolygonProfiles) {
             if (Owns(instruction: profile.InstructionIndex)) { vectors += profile.Vertices.Length.CeilingDivide(divisor: 2); }
@@ -118,10 +137,10 @@ public sealed partial class SdfProgram {
         foreach (var path in m_paths) {
             if (Owns(instruction: path.InstructionIndex)) { vectors += (path.Edges.Count * 2); }
         }
-        var part = (((int)PackedWords[(instances + InstancePartProgramsLane)]) * WordsPerVector);
+        var part = (((int)words[(instances + InstancePartProgramsLane)]) * WordsPerVector);
 
         if (part != 0) {
-            var bindings = ((int)(PackedWords[((part + ((1 + index) * WordsPerVector)) + 2)] & PartLeafCountMask));
+            var bindings = ((int)(words[((part + ((1 + index) * WordsPerVector)) + 2)] & PartLeafCountMask));
 
             vectors += (1 + bindings);
         }
@@ -158,16 +177,16 @@ public sealed partial class SdfProgram {
 
     // The first word of the per-instruction bound table, which follows the instruction data, then of the segment
     // directory that follows it: as the field interpreter finds them (sdfLoadProgramLayout).
-    private int BoundsWord() => (BoundsVectorOf(dataOffset: ((int)PackedWords[ProgramDataOffsetLane]), instructions: InstructionRows.Length) * WordsPerVector);
-    private int SegmentDirectoryWord() => (BoundsWord() + ((BoundRecordVectors * InstructionRows.Length) * WordsPerVector));
-    private SdfSkipSphere ReadSkipSphere(int word, uint modeMask) => new(
-        Mode: PackedWords[(word + WordsPerVector)] & modeMask,
-        Slot: ((int)PackedWords[((word + WordsPerVector) + 1)]),
+    private int BoundsWord(ReadOnlySpan<uint> words) => (BoundsVectorOf(dataOffset: ((int)words[ProgramDataOffsetLane]), instructions: InstructionRows.Length) * WordsPerVector);
+    private int SegmentDirectoryWord(ReadOnlySpan<uint> words) => (BoundsWord(words: words) + ((BoundRecordVectors * InstructionRows.Length) * WordsPerVector));
+    private static SdfSkipSphere ReadSkipSphere(ReadOnlySpan<uint> words, int word, uint modeMask) => new(
+        Mode: words[(word + WordsPerVector)] & modeMask,
+        Slot: ((int)words[((word + WordsPerVector) + 1)]),
         Center: new Vector3(
-            x: BitConverter.UInt32BitsToSingle(value: PackedWords[word]),
-            y: BitConverter.UInt32BitsToSingle(value: PackedWords[(word + 1)]),
-            z: BitConverter.UInt32BitsToSingle(value: PackedWords[(word + 2)])
+            x: BitConverter.UInt32BitsToSingle(value: words[word]),
+            y: BitConverter.UInt32BitsToSingle(value: words[(word + 1)]),
+            z: BitConverter.UInt32BitsToSingle(value: words[(word + 2)])
         ),
-        Radius: BitConverter.UInt32BitsToSingle(value: PackedWords[(word + 3)])
+        Radius: BitConverter.UInt32BitsToSingle(value: words[(word + 3)])
     );
 }

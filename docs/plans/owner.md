@@ -4,23 +4,17 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
 
 ## Decide
 
-- **The Antigravity worktree `puck_gallery_demo_labs`** (under `C:/Users/kittoes0124/.gemini/antigravity/worktrees/Puck/`). Its branch is fully merged into `lead/winter`. It may back your own open Antigravity conversation, so the lead left it in place during the branch cleanup. Delete it, or keep it.
-
-- **The gallery's moon-frame and the new moon package.** The RTX 2060 is building the moon as its own package (`worlds/moon`), linked by the fresh debug world. The gallery keeps its own moon-frame, because a feature lane changes no gallery document. Moving the gallery onto the moon package is a gallery pass, and it waits for you to say how.
-
-- **`origin/lane/quiet-readings`.** The verb review ported and finished its work (quiet stamps on every timing reading) rather than merging it, so the remote branch still holds commits `lead/winter` lacks, mostly work in progress that the port superseded. Deleting a remote branch with unmerged work is yours: delete it, or keep it.
-
-- **Whether a screen or door window obeys `starts`.** A followed row, a sky view and a seam now start nothing by themselves: they read their destination only while something else runs it, unless the author sets `starts` (the RTX 2060's ruling in [worlds and federation](../decisions/worlds-and-federation.md)). A screen or a door's glass still starts its destination whatever `starts` says. Making windows obey it too would change how the gallery's windows behave, so it waits for you.
+- **Warm test workers.** A test worker kept alive between `puck_test` calls reran five test worlds in 3.6 s against 10.8 s cold. Two cross-family reviews found it unsound on a shared machine (16 defects, then 17 after a rebuild). The core problem is that every process's memory admission must see a batch running inside a long-lived worker. A live check of the rebuild also showed no worker ever reused. The cause is narrow: an extension installed in the checkout loads on every boot, and the rebuild retired a worker once one had loaded. The rebuild's unbuilt fix for it is on `lane/test-workers-2`, but the 17 defects stand. It is switched off: `puck_test` runs fresh workers, as the CLI does. The unreached code stays: the World's `--test-serve`, `TestWorkers.Held`, and the standing-process reservation in admission.
+  - **The lead recommends** deleting the warm-worker code and spending the effort on making a cold worker fast instead. A worker's cold cost is mostly compiling each scenario's world from nothing. The kept template expansions now being built (step 10) could be persisted across processes, so a fresh worker reuses them. Every run, CLI and adapter alike, then gains, with no long-lived process for admission to track.
+  - **The alternatives:** a third design round for warm workers, or leaving the unreached code dormant.
 
 ## Review
 
-- **How your rulings are now kept** (AGENTS.md, the paragraph under the title).
-  - Everything under "Puck's purpose" and "Puck is pre-release" is your ruling, and so is any other rule marked "(owner)". Everything else is a process rule the agents wrote.
-  - An agent may reword, condense or move one of your rulings to wherever it works best, but never drops, weakens or contradicts it; only you change it.
-  - Process rules are the agents' to change whenever a process fails.
-  - The commit that records a new ruling says "Owner ruling:" with your words, so git keeps the original.
-
-  This is meant to stop rulings being lost in condensing, as happened in this session's first rewrite, and to stop agents' own inventions being labelled as yours.
+- **The rewritten `AGENTS.md`** (34 KB to under 20 KB, so Antigravity, which reads at most 24,000 bytes of it, sees all of it). You said almost nothing in it was sacred, so the lead kept what serves the engine's long-term goals and cut the rest.
+  - Your rulings are now marked "(owner)" rule by rule or section by section, rather than by which heading they sat under. Agents may reword, condense or move them; only you change their substance.
+  - Kept, condensed: the MMO purpose and the cross-world flagship, the worlds that prove the engine, the engine's principles (structural change, one system per question, performance first, authors rule, Puck code over engine code, ergonomic is optimal, determinism, zero legacy), the bars, the focus, the working method, the owner-only actions and the lead's standing exceptions, the lane caps, and the lane rules. Core rules keep their numbers 1–9 so the documents and code citing them stay right.
+  - Moved to the orchestration skill: the probe's two look-critic rounds, engine gaps going to the front of their area, the wave's deduplication sweep, and Fable's milestone look reviews.
+  - Dropped, restore any you want back: the small labs being made visually clean (the Moth lab's close views included) before the gallery is judged; a feature lane changing no gallery document (now implied by gallery integration waiting for your word); the debug world being booted only for composition, seams and the benchmark route; the Steam Deck and HDR frame verdicts waiting until the RTX 4070 meets both bars; Vulkan's full parity qualification waiting for your call; no standing review passes; "fundamentals, driven by features" as a separate rule; and the long lists of `Puck.Maths` techniques (the `maths-usage` skill holds them).
 - **The documentation clean-up.**
   - Totals:
     - `AGENTS.md`: 11,200 words to 4,700.
@@ -44,8 +38,4 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
     - A design for behaviour already built moves to its decision register.
     - Each of your rulings goes into its area's decision register, marked as yours.
   - **Skill evals.** The process skills' eval suites, about 500 files, are deleted, and evals are now optional, like tests.
-  - **The branch cleanup.** Every branch merged into `lead/winter` is deleted, and so is the idle-work lane's branch, a bench round handed back before this wave. Kept for now:
-    - `lane/withdrawal-door` on the remote, until the Steam Machine's reset lands.
-
-    `lane/dsl-defects` landed with the row-kind rule, so the lead deletes it. `lane/quiet-readings` was ported rather than merged, so its remote copy still holds unmerged commits; deleting it is yours (it is under Decide).
-- **The NVIDIA Vulkan defects page** (`docs/upstream/nvidia-vulkan-spirv-defects.md`) has no driver version, hardware or reproduction. If you have the original sightings, they belong there before a report is filed.
+  - **The branch cleanup.** Every branch merged into the integration branch is deleted, and so is the idle-work lane's branch, a bench round handed back before this wave.

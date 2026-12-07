@@ -14,9 +14,9 @@
 //     at a size inside the solver's ceilings (64 variables, 256 relations); the 9x9 grid needs 81 and 810.
 
 schema: "puck.world.definition.v1"
-basis: "../stage"
 documentId: "lab-sudoku"
 
+import "../stage" defaults
 import "../still-noon"
 import "lab-standard"
 
@@ -95,18 +95,14 @@ state {
     slot sudokuDeal = 0
     slot sudokuScramble = 1
     for rank in sudokuRanks {
-      row {
-        name: $"sudokuRank{rank.name}"
-        kind: "Int"
-        draw {
-          generator {
-            source: "UniformRange"
-            rangeMin: 0
-            rangeMax: rank.top
-          }
-          timing: "Event"
-        }
-      }
+      slot $"sudokuRank{rank.name}": Int draw(
+        generator: {
+          source: UniformRange
+          rangeMin: 0
+          rangeMax: rank.top
+        },
+        timing: Event
+      )
       slot $"sudokuUse{rank.name}" = 0
     }
 
@@ -127,20 +123,10 @@ state {
     // The 4x4 solve: each cell's allowed values (bit v admits digit v + 1), its answer, and the count.
     for k in range(0, 16) {
       slot $"shidokuAllow{k}" = (shidokuGiven[k] == 1) ? (1 << (shidokuAnswer[k] - 1)) : 15
-      row {
-        name: $"shidokuCell{k}"
-        kind: Int
-        value: -1
-        ruleOwned: true
-      }
+      slot $"shidokuCell{k}" = -1 ruleOwned
     }
     slot shidokuRequest = 0
-    row {
-      name: "shidokuVerdict"
-      kind: Int
-      value: -1
-      ruleOwned: true
-    }
+    slot shidokuVerdict = -1 ruleOwned
     slot shidokuCount = 0
     slot shidokuCountExact = 0
   }

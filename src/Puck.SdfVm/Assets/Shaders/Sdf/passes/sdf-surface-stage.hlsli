@@ -3,10 +3,12 @@
 // and cascaded shadow blocker searches on a shared reduced-rate cell grid (`passGroup.surfaceQuality`) with tangent-plane
 // bilateral upsampling, skips non-penumbra tiles, narrows optical extinction reads to glass shadow blocks, and evaluates
 // penumbra percentage-closer filtering with single-instruction 2x2 GatherRed quads, reconstructed by the cubic B-spline over
-// 4x4 texels where the penumbra is narrower than the map resolves (sdfMeshShadowSplineTap).
+// 4x4 texels where the penumbra is narrower than the map resolves (sdfMeshShadowSplineTap). Once the records are stored,
+// a view that decides its shading rate surveys each 8x8 tile the group holds (sdf-views-rate.hlsli).
 #ifndef PASSES_SDF_SURFACE_STAGE_HLSLI
 #define PASSES_SDF_SURFACE_STAGE_HLSLI
 #ifdef SDF_SURFACE_PASS
+#include "sdf-views-rate.hlsli"
 #include "../frame/sdf-mesh-pyramid.hlsli"
 #include "../frame/sdf-optical-depth.hlsli"
 #include "../frame/sdf-shadow-optical.hlsli"
@@ -179,6 +181,42 @@ float4 sdfMeshShadowGather4(uint cascade, float2 base, float invSide, bool exit)
     if (cascade == 1u) { return (exit ? meshShadowFarExit.GatherRed(samplers[SDF_FILTER_NEAREST], uv) : meshShadowFar.GatherRed(samplers[SDF_FILTER_NEAREST], uv)); }
     if (cascade == 2u) { return (exit ? meshShadowSecondExit.GatherRed(samplers[SDF_FILTER_NEAREST], uv) : meshShadowSecond.GatherRed(samplers[SDF_FILTER_NEAREST], uv)); }
     return (exit ? meshShadowDistantExit.GatherRed(samplers[SDF_FILTER_NEAREST], uv) : meshShadowDistant.GatherRed(samplers[SDF_FILTER_NEAREST], uv));
+}
+// One of a gathered quad's texels, as sdfMeshShadowGather4 orders them: w=(0,0), z=(1,0), x=(0,1), y=(1,1).
+float sdfMeshShadowQuadDepth(float4 raw, uint corner) {
+    return ((corner == 0u) ? raw.w : ((corner == 1u) ? raw.z : ((corner == 2u) ? raw.x : raw.y)));
+}
+// A position's bilinear 2x2 shadow texels: `base` is the quad's (0,0) texel, `raw` the gathered depths
+// (sdfMeshShadowQuadDepth reads corner `c`, whose offset from `base` is sdfMeshShadowCornerOffset) and `weights` each
+// corner's bilinear share, indexed by corner. The filter, the blocker search and the receiver's own layer each sum their
+// own per-corner term over it.
+struct SdfShadowBilinearQuad {
+    float2 base;
+    float4 raw;
+    float4 weights;
+};
+// Corner `corner`'s texel offset from the quad's base, in gather order: (0,0), (1,0), (0,1), (1,1).
+float2 sdfMeshShadowCornerOffset(uint corner) {
+    return float2(float(corner & 1u), float(corner >> 1u));
+}
+// The 2x2 texels a bilinear read of cascade texel position `centre` (a texel's centre at +0.5) blends, gathered at once,
+// with their bilinear shares.
+SdfShadowBilinearQuad sdfMeshShadowBilinearQuad(uint cascade, float2 centre, float invSide, bool exit) {
+    SdfShadowBilinearQuad quad;
+    float2 fraction;
+
+    quad.base = floor(centre);
+    fraction = (centre - quad.base);
+    quad.raw = sdfMeshShadowGather4(cascade, quad.base, invSide, exit);
+
+    [unroll]
+    for (uint corner = 0u; (corner < 4u); corner++) {
+        float2 shares = lerp((1.0 - fraction), fraction, sdfMeshShadowCornerOffset(corner));
+
+        quad.weights[corner] = (shares.x * shares.y);
+    }
+
+    return quad;
 }
 
 uint sdfMeshShadowOpticalWord(uint cascade, uint word) {
@@ -360,6 +398,28 @@ void sdfMeshShadowBuildReceiver(uint cascade, float3 surfacePoint, float3 face, 
     r.cone = (1.0 / max(r.slope, 1.0e-4));
     r.clearance = (SdfMeshShadowSlopeBias + (length(float2((lightNormal.x * c.aspect), lightNormal.y))
         * max(((1.0 / max(abs(facing), 1.0e-3)) - (1.0 / abs(edgeOn))), 0.0)));
+
+    // The plane and the clearance stand for the receiver's own surface about it as the light sees it, so they hold only
+    // while the light sees that surface there. Where the layer at the receiver's own texels holds a caster in front of the
+    // plane by more than the clearance grants at the near band, the receiver lies under a separate surface (a wall under
+    // its ceiling): its plane carried to a tap runs up through that surface, and the clearance would excuse the surface as
+    // the receiver's own, so the taps compare against the receiver's own depth instead. The share eases out over a second
+    // allowance and is read bilinearly over the 2x2 texels about the receiver, each against the plane at its centre, so it
+    // moves continuously with the receiver. The block class, the blocker search and the filter all take the receiver from
+    // here, which keeps the class's bounds exact for the taps.
+    SdfShadowBilinearQuad ownQuad = sdfMeshShadowBilinearQuad(cascade, (r.texel - 0.5), (1.0 / texels), exit);
+    float allowance = ((SdfMeshShadowSlopeBias * SdfMeshShadowNearTexels) * texelWorld);
+    float own = 0.0;
+
+    [unroll]
+    for (uint corner = 0u; (corner < 4u); corner++) {
+        float2 next = sdfMeshShadowCornerOffset(corner);
+        float lead = ((r.receiver + dot(r.gradient, (((ownQuad.base + next) + 0.5) - r.texel))) - sdfMeshShadowCaster(c, sdfMeshShadowQuadDepth(ownQuad.raw, corner)));
+
+        own += (ownQuad.weights[corner] * saturate(2.0 - (lead / allowance)));
+    }
+    r.gradient *= own;
+    r.clearance *= own;
 }
 
 bool sdfMeshShadowSelectCascade(float3 surfacePoint, float3 face, uint role, out uint answeringCascade, out float coverage) {
@@ -446,11 +506,6 @@ void sdfMeshShadowTexelTerm(SdfShadowReceiver r, float2 at, float depth, float s
     lit += (share * open);
     known += (share * (open + (blocked * saturate(gapY / soft))));
 }
-// One of a gathered quad's texels, as sdfMeshShadowGather4 orders them: w=(0,0), z=(1,0), x=(0,1), y=(1,1).
-float sdfMeshShadowQuadDepth(float4 raw, uint corner) {
-    return ((corner == 0u) ? raw.w : ((corner == 1u) ? raw.z : ((corner == 2u) ? raw.x : raw.y)));
-}
-
 // The weight a blocker outside the light's cone over the receiver takes in the penumbra estimate against one inside it:
 // the penumbra is the in-cone blockers' wherever any stand, so a sunlit spot under a slab keeps the slab's, and the
 // others' only where none do.
@@ -462,18 +517,13 @@ static const float SdfMeshShadowOutOfCone = 0.0625;
 // share, times SdfMeshShadowOutOfCone outside the light's cone over the receiver) to `blockers.x` and that weight over its
 // gap to `blockers.y`.
 void sdfMeshShadowSearchTap(SdfShadowReceiver r, float invSide, float2 offset, inout float2 blockers) {
-    float2 centre = ((r.texel + offset) - 0.5);
-    float2 base = floor(centre);
-    float2 fraction = (centre - base);
-    float4 raw = sdfMeshShadowGather4(r.cascade, base, invSide, r.exit);
+    SdfShadowBilinearQuad quad = sdfMeshShadowBilinearQuad(r.cascade, ((r.texel + offset) - 0.5), invSide, r.exit);
     SdfShadowGlass glass = sdfMeshShadowGlassAt(r, int2(floor(r.texel + offset)));
 
     [unroll]
     for (uint corner = 0u; (corner < 4u); corner++) {
-        float2 next = float2(float(corner & 1u), float(corner >> 1u));
-        float2 shares = lerp((1.0 - fraction), fraction, next);
-        float caster = sdfMeshShadowCaster(r.c, sdfMeshShadowQuadDepth(raw, corner));
-        float2 delta = (((base + next) + 0.5) - r.texel);
+        float caster = sdfMeshShadowCaster(r.c, sdfMeshShadowQuadDepth(quad.raw, corner));
+        float2 delta = (((quad.base + sdfMeshShadowCornerOffset(corner)) + 0.5) - r.texel);
         float plane = (r.receiver + dot(r.gradient, delta));
         float coned = (r.receiver - (r.texelWorld * max(((length(delta) - SdfMeshShadowNearTexels) * r.cone), 0.0)));
 
@@ -484,7 +534,7 @@ void sdfMeshShadowSearchTap(SdfShadowReceiver r, float invSide, float2 offset, i
         float gap = (plane - caster);
 
         if (gap > 0.0) {
-            float weight = ((shares.x * shares.y) * (((coned - caster) > 0.0) ? 1.0 : SdfMeshShadowOutOfCone));
+            float weight = (quad.weights[corner] * (((coned - caster) > 0.0) ? 1.0 : SdfMeshShadowOutOfCone));
 
             blockers += float2(weight, (weight / max(gap, 1.0e-5)));
         }
@@ -515,18 +565,12 @@ float sdfMeshShadowSearchPenumbraWorld(uint2 patternPixel, SdfShadowReceiver r, 
 
 // One bilinearly weighted 2x2 PCF tap fetched with a single GatherRed instruction, its glass read once at its centre.
 void sdfMeshShadowFilterTap(SdfShadowReceiver r, float invSide, float2 offset, float soft, inout float3 lit, inout float3 known) {
-    float2 centre = ((r.texel + offset) - 0.5);
-    float2 base = floor(centre);
-    float2 fraction = (centre - base);
-    float4 raw = sdfMeshShadowGather4(r.cascade, base, invSide, r.exit);
+    SdfShadowBilinearQuad quad = sdfMeshShadowBilinearQuad(r.cascade, ((r.texel + offset) - 0.5), invSide, r.exit);
     SdfShadowGlass glass = sdfMeshShadowGlassAt(r, int2(floor(r.texel + offset)));
 
     [unroll]
     for (uint corner = 0u; (corner < 4u); corner++) {
-        float2 next = float2(float(corner & 1u), float(corner >> 1u));
-        float2 shares = lerp((1.0 - fraction), fraction, next);
-
-        sdfMeshShadowTexelTerm(r, (base + next), sdfMeshShadowQuadDepth(raw, corner), (shares.x * shares.y), soft, glass, lit, known);
+        sdfMeshShadowTexelTerm(r, (quad.base + sdfMeshShadowCornerOffset(corner)), sdfMeshShadowQuadDepth(quad.raw, corner), quad.weights[corner], soft, glass, lit, known);
     }
 }
 // The texel-limited filter: the receiver's own position reconstructed over the 4x4 texels about it by the cubic B-spline
@@ -551,7 +595,7 @@ void sdfMeshShadowSplineTap(SdfShadowReceiver r, float invSide, float soft, inou
         for (uint texel = 0u; (texel < 4u); texel++) {
             uint2 at = (first + uint2((texel & 1u), (texel >> 1u)));
 
-            sdfMeshShadowTexelTerm(r, (base + float2(at - first)), sdfMeshShadowQuadDepth(raw, texel), (wx[at.x] * wy[at.y]), soft, glass, lit, known);
+            sdfMeshShadowTexelTerm(r, (base + sdfMeshShadowCornerOffset(texel)),sdfMeshShadowQuadDepth(raw, texel), (wx[at.x] * wy[at.y]), soft, glass, lit, known);
         }
     }
 }
@@ -728,6 +772,12 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
         packedNormal = sdfVisibilityPackNormal(normal);
     }
 
+    // The rate survey starts here, so its reads overlap the phases below; their barriers publish its anchors (`fenced`).
+    bool rateDecides = sdfViewsRateDecides(sdfViewMode(view));
+    uint2 rateKeys = uint2(value.visibility.identity, (asuint(value.visibility.material) & SdfVisibilityMaterialMask));
+    bool rateSmooth = sdfViewsRateSurveyBegin(rateDecides, local, active, hit, rateKeys, surfacePoint, value.normal, resolved);
+    bool fenced = false;
+
     uint aoRate = max((passGroup.surfaceQuality.x & 0xFFu), 1u);
     uint aoSamples = max((passGroup.surfaceQuality.x >> 8u), 2u);
     uint shadowSearchRate = max((passGroup.surfaceQuality.y & 0xFFu), 1u);
@@ -754,6 +804,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
 
             sdfSurfaceBuildCells(pixel, local, lane, aoRate, hit, meshHit.t, surfacePoint, packedNormal, face);
             builtCellRate = aoRate;
+            fenced = true;
             if ((lane < cellCount) && (sdfSurfaceCellPixel[lane] != 0xFFFFFFFFu)) {
                 uint slot;
 
@@ -805,14 +856,14 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
 
     // Phase 3: Cascaded soft shadows (low-VGPR per-pixel block classification, tile-wide skip, reduced-rate blocker search,
     // and direct GatherRed penumbra PCF).
-    if (!worldSoftShadowsDisabled() && (passGroup.meshShadowCount > 0u)) {
+    if (and(!worldSoftShadowsDisabled(), (passGroup.meshShadowCount > 0u))) {
         float demand = (hit ? sdfMaterialShadowDemand(value.visibility.material) : 1.0);
 
         if (hit) {
             value.shadows = float4(-1.0, -1.0, -1.0, -1.0);
         }
 
-        if ((shadowSearchRate > 1u) && (builtCellRate != shadowSearchRate)) {
+        if (and((shadowSearchRate > 1u), (builtCellRate != shadowSearchRate))) {
             GroupMemoryBarrierWithGroupSync();
             sdfSurfaceBuildCells(pixel, local, lane, shadowSearchRate, hit, meshHit.t, surfacePoint, packedNormal, face);
             builtCellRate = shadowSearchRate;
@@ -827,7 +878,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
 
             [unroll]
             for (uint entry = 0u; (entry < SDF_MESH_SHADOW_ENTRIES); entry++) {
-                if ((first == SDF_MESH_SHADOW_ENTRIES) && (entry < passGroup.meshShadowCount) && (puckComponent(passGroup.meshShadowRoles, entry) == role)) {
+                if (and(and((first == SDF_MESH_SHADOW_ENTRIES), (entry < passGroup.meshShadowCount)), (puckComponent(passGroup.meshShadowRoles, entry) == role))) {
                     first = entry;
                 }
             }
@@ -839,6 +890,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
             // occlusion's blend above, a preceding role's penumbra) when this one resets them: without this barrier a
             // pixel's penumbra read a reset cell at random and its shadow flipped between frames on unchanged inputs.
             GroupMemoryBarrierWithGroupSync();
+            fenced = true;
             if (lane == 0u) {
                 sdfSurfaceFilterFlag = 0u;
                 sdfSurfaceQueueCount = 0u;
@@ -1008,6 +1060,8 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
     if (active) {
         sdfStoreVisibilityRecord(worldVisibilityRecord(pixel, viewIndex), value);
     }
+    sdfViewsRateSurveyEnd(rateDecides, fenced, pixel, local, viewIndex, active, hit, rateKeys, surfacePoint, value.normal, rateSmooth,
+        view.position.xyz, pixelFootprint);
 }
 
 #endif

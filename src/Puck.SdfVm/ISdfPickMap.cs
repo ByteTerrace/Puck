@@ -25,4 +25,9 @@ public interface ISdfPickMap {
     /// <param name="identity">The packed visibility kind and source.</param>
     /// <returns>The name, or <see langword="null"/>.</returns>
     string? Name(uint identity) => null;
+    /// <summary>Returns the host's name, as <see cref="Name(uint)"/> writes it, for a host identity a resolve answers (as
+    /// <see cref="Resolve"/> returns it); or <see langword="null"/> when the host names nothing there.</summary>
+    /// <param name="target">The host identity.</param>
+    /// <returns>The name, or <see langword="null"/>.</returns>
+    string? NameOf(object target) => null;
 }

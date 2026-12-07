@@ -118,6 +118,8 @@ public sealed record PaletteFlowRegionDocument(DocumentVector3 Center, float Rad
 /// <param name="CoverageLane">The render lane, as <paramref name="Lane"/>, whose value saturated to [0, 1] scales
 /// <paramref name="Coverage"/>. Null keeps the coverage constant.</param>
 /// <param name="Region">A sphere in world coordinates within which the velocity varies.</param>
+/// <param name="YawLane">The world render lane that rotates a world-space flow about +Y, in radians.</param>
+/// <param name="ScaleLane">The world render lane multiplying a world-space flow's pattern frequency.</param>
 public sealed record PaletteFlowDocument(
     DocumentVector3 Velocity,
     float? Scale = null,
@@ -133,7 +135,11 @@ public sealed record PaletteFlowDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfFlowFrame? Frame = null,
     [property: DocumentRenderLane]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? CoverageLane = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PaletteFlowRegionDocument? Region = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PaletteFlowRegionDocument? Region = null,
+    [property: DocumentRenderLane]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? YawLane = null,
+    [property: DocumentRenderLane]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ScaleLane = null
 ) {
     /// <summary>Resolves the engine flow at a placement scale.</summary>
     /// <param name="resolve">The color resolver.</param>
@@ -153,7 +159,9 @@ public sealed record PaletteFlowDocument(
         Lane: Lane,
         Frame: (Frame ?? SdfFlowFrame.Object),
         CoverageLane: CoverageLane,
-        Region: ((Region is { } region) ? new SdfFlowRegion(region.Center.Value, region.Radius, (region.Velocity.Value * scale)) : null)
+        Region: ((Region is { } region) ? new SdfFlowRegion(region.Center.Value, region.Radius, (region.Velocity.Value * scale)) : null),
+        YawLane: YawLane,
+        ScaleLane: ScaleLane
     );
 }
 /// <summary>A paint plane in the winning dynamic frame, or world space when no slot owns the hit.</summary>

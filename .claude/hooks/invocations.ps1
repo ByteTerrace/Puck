@@ -10,8 +10,8 @@
 Set-StrictMode -Version Latest
 
 $script:PolicyMaxDepth = 6
-$script:PolicyReservedWords = @('if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'esac', '!', '{', '}', '[[', ']]')
-$script:PolicySkippedForms = @('for', 'case', 'select', 'function', 'in')
+$script:PolicyReservedWords = @('if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'esac', '!', '{', '}', ']]')
+$script:PolicySkippedForms = @('for', 'case', 'select', 'function', 'in', '[[')
 $script:PolicyPosixShells = @('bash', 'sh', 'zsh', 'dash', 'ksh', 'ash')
 $script:PolicyPwshShells = @('pwsh', 'powershell', 'pwsh-preview')
 # Wrappers that run the command after their own options: the options that take a separate value, and how many
@@ -50,9 +50,11 @@ function Resolve-PolicyPath {
 
 # Writes lists the files a command's output redirections open for writing, each @{ Value; Dynamic }. A command's
 # redirections arrive as an invocation of their own, named ':', so a policy reads them without reading every program.
+# Stdin is @{ Text } holding the heredoc bodies a POSIX command reads (filled in once the tokenizer reaches them), or $null.
 function New-PolicyInvocation {
-    param([string[]] $Argv, [bool[]] $Dynamic, [hashtable] $Env, [string] $Cwd, [string] $Text, [string] $Dialect, [string] $Opaque, [hashtable] $EnvDynamic = @{}, [object[]] $Writes = @())
+    param([string[]] $Argv, [bool[]] $Dynamic, [hashtable] $Env, [string] $Cwd, [string] $Text, [string] $Dialect, [string] $Opaque, [hashtable] $EnvDynamic = @{}, [object[]] $Writes = @(), [hashtable] $Stdin = $null)
     [pscustomobject]@{
+        Stdin   = $Stdin
         Argv    = $Argv
         Dynamic = $Dynamic
         Name    = Get-PolicyExecutable $Argv[0]
@@ -267,7 +269,7 @@ function Get-PolicyShellScript {
 
 # Unwraps one argument vector into the invocations it starts.
 function Resolve-PolicyInvocation {
-    param([string[]] $Argv, [bool[]] $Dynamic, [hashtable] $Env, [string] $Cwd, [string] $Text, [string] $Dialect, [int] $Depth, [hashtable] $EnvDynamic = @{})
+    param([string[]] $Argv, [bool[]] $Dynamic, [hashtable] $Env, [string] $Cwd, [string] $Text, [string] $Dialect, [int] $Depth, [hashtable] $EnvDynamic = @{}, [hashtable] $Stdin = $null)
     while ($Argv.Count -gt 0) {
         # A POSIX NAME=value prefix, wherever the dialect let it through.
         if (-not $Dynamic[0] -and $Argv[0] -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
@@ -308,7 +310,7 @@ function Resolve-PolicyInvocation {
             if ($Depth -lt $script:PolicyMaxDepth) { Get-PolicyInvocations $shell.Script $shell.Dialect $Cwd ($Depth + 1) }
             return
         }
-        New-PolicyInvocation $Argv $Dynamic $Env $Cwd $Text $Dialect $null $EnvDynamic
+        New-PolicyInvocation $Argv $Dynamic $Env $Cwd $Text $Dialect $null $EnvDynamic -Stdin $Stdin
         # find runs its -exec command; a lease runs the command after its own `--`.
         $forward = -1
         $stop = $Argv.Count
@@ -338,11 +340,16 @@ function Get-PolicyPosixInvocations {
     $word = [Text.StringBuilder]::new()
     $started = $false; $dynamic = $false; $quoted = $false
     $redirectTarget = $false; $heredocNext = $false
+    # True inside a bash [[ ... ]] conditional expression, where &&, ||, (, ), < and > are test operators rather than
+    # command separators or file redirections.
+    $inBracketTest = $false
     # What the pending redirection target is: 'file' for an output file, 'dup' for >& (a file unless the target is a
     # descriptor or -), or $false for input.
     $redirectWrite = $false
     $writes = [Collections.Generic.List[object]]::new()
     $pending = [Collections.Generic.List[object]]::new()
+    # Where the bodies of the pending heredocs go: the last command that had one named.
+    $stdin = $null
     $commandStart = 0
     $i = 0
 
@@ -356,12 +363,26 @@ function Get-PolicyPosixInvocations {
                 $redirectTarget = $false; $redirectWrite = $false
             }
             elseif ($heredocNext) { $pending.Add(@{ Delimiter = $value; Quoted = $quoted }); $heredocNext = $false }
-            else { $words.Add([pscustomobject]@{ Value = $value; Dynamic = $dynamic }) }
+            else {
+                if (-not $quoted -and -not $dynamic) {
+                    if (-not $inBracketTest -and $value -eq '[[') {
+                        $atCommandStart = $true
+                        foreach ($w in $words) {
+                            if ($w.Dynamic -or $w.Value -notin $script:PolicyReservedWords) { $atCommandStart = $false; break }
+                        }
+                        if ($atCommandStart) { $inBracketTest = $true }
+                    } elseif ($inBracketTest -and $value -eq ']]') {
+                        $inBracketTest = $false
+                    }
+                }
+                $words.Add([pscustomobject]@{ Value = $value; Dynamic = $dynamic })
+            }
         }
         [void]$word.Clear(); $started = $false; $dynamic = $false; $quoted = $false
     }
     $endCommand = {
         . $endWord
+        $inBracketTest = $false
         $list = @($words)
         $words.Clear()
         $source = $Text.Substring($commandStart, [Math]::Min($i, $n) - $commandStart)
@@ -374,10 +395,18 @@ function Get-PolicyPosixInvocations {
         if ($list.Count -and $list[0].Value -in $script:PolicySkippedForms) { $list = @() }
         $prefix = @{}
         $prefixDynamic = @{}
-        while ($list.Count -and $list[0].Value -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
-            $prefix[$Matches[1]] = $Matches[2]
-            $prefixDynamic[$Matches[1]] = $list[0].Dynamic
-            $list = @($list | Select-Object -Skip 1)
+        while ($list.Count) {
+            if ($list[0].Value -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
+                $prefix[$Matches[1]] = $Matches[2]
+                $prefixDynamic[$Matches[1]] = $list[0].Dynamic
+                $list = @($list | Select-Object -Skip 1)
+                continue
+            }
+            if ($list[0].Value -match '^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=') {
+                $list = @($list | Select-Object -Skip 1)
+                continue
+            }
+            break
         }
         if ($list.Count) {
             $argv = [string[]]@($list | ForEach-Object Value)
@@ -385,12 +414,58 @@ function Get-PolicyPosixInvocations {
             if ((Get-PolicyExecutable $argv[0]) -in @('cd', 'pushd') -and $argv.Count -ge 2) {
                 $Cwd = ($flags[1] -or $argv[1] -eq '-') ? $null : (Resolve-PolicyPath $argv[1] $Cwd)
             }
-            Resolve-PolicyInvocation $argv $flags $prefix $Cwd $source 'posix' $Depth $prefixDynamic
+            if ($pending.Count) { $stdin = @{ Text = '' } }
+            Resolve-PolicyInvocation $argv $flags $prefix $Cwd $source 'posix' $Depth $prefixDynamic $stdin
         }
     }
     $substitute = {
         param([int] $From, [int] $To)
         if ($Depth -lt $script:PolicyMaxDepth) { Get-PolicyPosixInvocations $Text.Substring($From, $To - $From) $Cwd ($Depth + 1) }
+    }
+    # Scans a bash arithmetic (( ... )) or array literal NAME=( ... ) slice for command substitutions outside single quotes.
+    $scanSubstitutions = {
+        param([string] $Slice)
+        for ($k = 0; $k -lt $Slice.Length; $k++) {
+            $ch = $Slice[$k]
+            if ($ch -eq '\') { $k++; continue }
+            if ($ch -eq "'") {
+                $end = $Slice.IndexOf("'", $k + 1)
+                if ($end -lt 0) { break }
+                $k = $end
+                continue
+            }
+            if ($ch -eq '"') {
+                for ($k++; $k -lt $Slice.Length -and $Slice[$k] -ne '"'; $k++) {
+                    if ($Slice[$k] -eq '\') { $k++ }
+                    elseif ($Slice[$k] -eq '$' -and $k + 1 -lt $Slice.Length -and $Slice[$k + 1] -eq '(') {
+                        $close = Find-PolicyClose $Slice ($k + 2)
+                        if ($k + 2 -lt $Slice.Length -and $Slice[$k + 2] -ne '(') {
+                            if ($Depth -lt $script:PolicyMaxDepth) { Get-PolicyPosixInvocations $Slice.Substring($k + 2, [Math]::Max(0, $close - $k - 3)) $Cwd ($Depth + 1) }
+                        }
+                        $k = $close - 1
+                    } elseif ($Slice[$k] -eq '`') {
+                        $close = Find-PolicyBacktick $Slice ($k + 1)
+                        if ($Depth -lt $script:PolicyMaxDepth) { Get-PolicyPosixInvocations $Slice.Substring($k + 1, $close - $k - 1) $Cwd ($Depth + 1) }
+                        $k = $close
+                    }
+                }
+                continue
+            }
+            if ($ch -eq '$' -and $k + 1 -lt $Slice.Length -and $Slice[$k + 1] -eq '(') {
+                $close = Find-PolicyClose $Slice ($k + 2)
+                if ($k + 2 -lt $Slice.Length -and $Slice[$k + 2] -ne '(') {
+                    if ($Depth -lt $script:PolicyMaxDepth) { Get-PolicyPosixInvocations $Slice.Substring($k + 2, [Math]::Max(0, $close - $k - 3)) $Cwd ($Depth + 1) }
+                }
+                $k = $close - 1
+                continue
+            }
+            if ($ch -eq '`') {
+                $close = Find-PolicyBacktick $Slice ($k + 1)
+                if ($Depth -lt $script:PolicyMaxDepth) { Get-PolicyPosixInvocations $Slice.Substring($k + 1, $close - $k - 1) $Cwd ($Depth + 1) }
+                $k = $close
+                continue
+            }
+        }
     }
 
     for ($i = 0; $i -lt $n; $i++) {
@@ -405,6 +480,7 @@ function Get-PolicyPosixInvocations {
                     $line = $Text.Substring($i + 1, $end - $i - 1).TrimEnd("`r")
                     $i = $end
                     if ($line.TrimStart("`t") -ceq $heredoc.Delimiter) { break }
+                    if ($null -ne $stdin) { $stdin.Text += $line + "`n" }
                     # An unquoted delimiter leaves the body open to command substitution.
                     if (-not $heredoc.Quoted) {
                         foreach ($m in [regex]::Matches($line, '\$\(|`')) {
@@ -420,6 +496,7 @@ function Get-PolicyPosixInvocations {
                 }
             }
             $pending.Clear()
+            $stdin = $null
             $commandStart = [Math]::Min($i + 1, $n)
             continue
         }
@@ -494,6 +571,29 @@ function Get-PolicyPosixInvocations {
         }
         if ($c -eq '$' -and $next -match '[A-Za-z0-9_{@*#?!$-]') {
             [void]$word.Append($c); $started = $true; $dynamic = $true
+            continue
+        }
+        if ($inBracketTest -and $c -in @('&', '|', '(', ')', '<', '>')) {
+            if ($started -and -not $quoted -and -not $dynamic -and $word.ToString() -eq ']]') {
+                . $endWord
+            } else {
+                . $endWord
+                continue
+            }
+        }
+        if ($c -eq '(' -and $started -and -not $quoted -and $word.ToString() -match '^[A-Za-z_][A-Za-z0-9_]*\+?=$') {
+            $close = Find-PolicyClose $Text ($i + 1)
+            & $scanSubstitutions $Text.Substring($i + 1, [Math]::Max(0, $close - $i - 2))
+            [void]$word.Append($Text, $i, $close - $i)
+            $i = $close - 1; $dynamic = $true
+            continue
+        }
+        if ($c -eq '(' -and $next -eq '(' -and -not $started) {
+            . $endCommand
+            $close = Find-PolicyClose $Text ($i + 1)
+            & $scanSubstitutions $Text.Substring($i + 2, [Math]::Max(0, $close - $i - 4))
+            $i = $close - 1
+            $commandStart = [Math]::Min($i + 1, $n)
             continue
         }
         if ($c -eq '&' -and $next -eq '>') {

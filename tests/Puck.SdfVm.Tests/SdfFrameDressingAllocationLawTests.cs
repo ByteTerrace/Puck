@@ -148,7 +148,7 @@ public sealed class SdfFrameDressingAllocationLawTests {
         public SdfWorldResidency Residency { get; }
         public readonly FrameContext Context;
 
-        public SdfFrame? Capture() => m_source.CaptureFrame(deltaSeconds: 0f, height: Extent, interpolationAlpha: 0f, width: Extent);
+        public SdfFrame? Capture() => m_source.CaptureOfflineFrame(deltaSeconds: 0f, height: Extent, interpolationAlpha: 0f, width: Extent);
         // Captures until the composition's first frames have run, then hands the dresser the frames it will answer with.
         public void Warm() {
             for (var warm = 0; (warm < 8); warm++) { _ = Capture(); }

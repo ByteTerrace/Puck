@@ -7,9 +7,11 @@ using Xunit;
 namespace Puck.World.Transpiler.Tests;
 
 /// <summary><see cref="PuckLinter.LintReferences"/> — the symbol-resolution pass over lowered JSON — exercised
-/// against every shipped world's decompiled form, plus a fixture per diagnostic code and per basis/module mode.</summary>
+/// against every shipped world's decompiled form, plus a fixture per diagnostic code and per root/module mode.</summary>
 public class LinterSugarTests {
-    // Leaves `document` basis-less, so it lints as a module (`resolveGlobalReferences: false`) — the sourcePath
+    private static JsonObject Operand(string text) => ExpressionProgramJsonConverter.ToNode(ExpressionProgram.Parse(text));
+
+    // Leaves `document` without a schema, so it lints as a module (`resolveGlobalReferences: false`) — the sourcePath
     // is never touched, since a module composes nothing.
     private static DiagnosticBag LintReferencesAsModule(JsonObject document) {
         var diagnostics = new DiagnosticBag();
@@ -24,9 +26,9 @@ public class LinterSugarTests {
     }
     // ---- Fixtures: one deliberately-broken and one deliberately-valid case per new rule ------------------------
 
-    // Turns `document` into a root: gives it a `basis` naming a trivial, empty basis file in a scratch directory,
-    // so composed-catalog resolution runs (`resolveGlobalReferences: true`) without depending on any real shipped
-    // basis content.
+    // Turns `document` into a root: gives it the schema and a defaults import of a trivial, empty document in a
+    // scratch directory, so composed-catalog resolution runs (`resolveGlobalReferences: true`) without depending on
+    // any real shipped content.
     private static DiagnosticBag LintReferencesAsRoot(JsonObject document) {
         using var directory = new TemporaryDirectory(prefix: "puck-lint-refs-");
 
@@ -34,7 +36,8 @@ public class LinterSugarTests {
             name: "basis.world.json",
             text: "{}"
         );
-        document["basis"] = "basis";
+        document["schema"] = "puck.world.definition.v1";
+        document["imports"] = new JsonArray(new JsonObject { ["document"] = "basis", ["defaults"] = true });
         var diagnostics = new DiagnosticBag();
 
         PuckLinter.LintReferences(
@@ -55,8 +58,8 @@ public class LinterSugarTests {
             ["interactions"] = new JsonObject {
                 ["interactions"] = new JsonArray(new JsonObject {
                     ["name"] = "i",
-                    ["left"] = WorldExpressionJson.Node(text: "hound"),
-                    ["right"] = WorldExpressionJson.Node(text: "bone"),
+                    ["left"] = Operand(text: "hound"),
+                    ["right"] = Operand(text: "bone"),
                     ["coOccurrence"] = "Region",
                     ["range"] = 0,
                     ["effects"] = new JsonArray(),
@@ -68,16 +71,19 @@ public class LinterSugarTests {
     }
     [Fact]
     public void BasisSuppliedStateRowResolvesAndIsNotFlagged() {
-        // The basis declares the row the root's own rule reads; the root never repeats it. Composed resolution
-        // must see it, so this is the negative half of RootOwnMisspelledNameIsFlagged below.
+        // The basis is a world (it writes a documentId) and declares the row the root's own rule reads; the root,
+        // writing no documentId of its own, is that world, so its defaults import lends it every name and the root
+        // never repeats the row. Composed resolution must see it, so this is the negative half of
+        // RootOwnMisspelledNameIsFlagged below.
         using var directory = new TemporaryDirectory(prefix: "puck-lint-refs-");
 
         _ = directory.WriteText(
             name: "basis.world.json",
-            text: """{ "state": { "world": [ { "name": "transforms" } ] } }"""
+            text: """{ "documentId": "basis", "state": { "world": [ { "name": "transforms" } ] } }"""
         );
         var document = new JsonObject {
-            ["basis"] = "basis",
+            ["schema"] = "puck.world.definition.v1",
+            ["imports"] = new JsonArray(new JsonObject { ["document"] = "basis", ["defaults"] = true }),
             ["rules"] = new JsonArray(new JsonObject {
                 ["name"] = "r",
                 ["gate"] = new JsonObject { ["$type"] = "compareState", ["state"] = "transforms", ["comparison"] = "Equal", ["value"] = 1 },
@@ -97,7 +103,7 @@ public class LinterSugarTests {
     [Fact]
     public void ChannelPrefixTypoIsFlaggedAsInformation() {
         // The channel-prefix typo check is purely local (a fixed known-prefix list), so it runs whether or not the
-        // document declares a basis; this fixture stays a module.
+        // document is a root; this fixture stays a module.
         var document = new JsonObject {
             ["state"] = new JsonObject { ["world"] = new JsonArray() },
             ["rules"] = new JsonArray(new JsonObject {
@@ -106,8 +112,8 @@ public class LinterSugarTests {
                     ["$type"] = "compareValue",
                     ["comparison"] = "Equal",
                     ["kind"] = "Fixed",
-                    ["left"] = WorldExpressionJson.Node(text: "$tabl:power:1"),
-                    ["right"] = WorldExpressionJson.Node(text: "1"),
+                    ["left"] = Operand(text: "$tabl:power:1"),
+                    ["right"] = Operand(text: "1"),
                 },
                 ["effects"] = new JsonArray(),
             }),
@@ -221,8 +227,8 @@ public class LinterSugarTests {
                     ["$type"] = "compareValue",
                     ["comparison"] = "Equal",
                     ["kind"] = "Fixed",
-                    ["left"] = WorldExpressionJson.Node(text: channel),
-                    ["right"] = WorldExpressionJson.Node(text: "1"),
+                    ["left"] = Operand(text: channel),
+                    ["right"] = Operand(text: "1"),
                 },
                 ["effects"] = new JsonArray(),
             }),
@@ -235,7 +241,7 @@ public class LinterSugarTests {
     }
     [Fact]
     public void ModuleNeverReportsAnUnresolvedName() {
-        // No basis: the document is a module some unknown root may supply "whatever-undeclared" for, so a
+        // No schema: the document is a module some unknown root may supply "whatever-undeclared" for, so a
         // standalone pass over it alone must stay silent.
         Assert.Empty(collection: LintReferencesAsModule(document: new JsonObject {
             ["rules"] = new JsonArray(new JsonObject {
@@ -308,7 +314,7 @@ public class LinterSugarTests {
     [Fact]
     public void UnresolvedShapeParentIsFlaggedAsAWarning() {
         // Shape-parent resolution is scoped to sibling shapes in the same array — a purely local check that runs
-        // whether or not the document declares a basis, so this fixture stays a module.
+        // whether or not the document is a root, so this fixture stays a module.
         var document = new JsonObject {
             ["prototypes"] = new JsonArray(new JsonObject {
                 ["id"] = "chair",
@@ -367,8 +373,28 @@ public class LinterSugarTests {
             filter: d => ((d.Code == "PUCK_LINT_005") && d.Message.Contains(value: "hpp"))
         );
     }
-    [Fact]
-    public void UnresolvedStateTokenInsideACompareValueOperandIsFlagged() {
+    [InlineData(false)]
+    [InlineData(true)]
+    [Theory]
+    public void UnresolvedStateTokenInsideACompareValueOperandIsFlagged(bool computedKey) {
+        var right = Operand(text: "mana");
+
+        if (computedKey) {
+            var keyProgram = new ExpressionProgram([
+                new Instruction(ExpressionOp.LetRead, new InstructionPayload.LetRead(Index: 0)),
+                Instruction.Operand(name: "mana"),
+                Instruction.Of(operation: ExpressionOp.Add),
+            ]);
+            var key = StateChannelRef.OfCall(call: new ChannelCall("expr", [new ChannelArgument.Expression(keyProgram)]));
+            var program = new ExpressionProgram([new Instruction(ExpressionOp.Let, new InstructionPayload.Let(Index: 0, Value: 0, Body: 1))]) {
+                Subprograms = [
+                    new Subprogram(Name: "", Arity: 0, Instructions: [Instruction.Constant(value: 1)]),
+                    new Subprogram(Name: "", Arity: 0, Instructions: [Instruction.Operand(name: StateChannelRef.OfName(name: "hp"), key: key)]),
+                ],
+            };
+            right = ExpressionProgramJsonConverter.ToNode(program: program);
+        }
+
         var document = new JsonObject {
             ["state"] = new JsonObject { ["world"] = new JsonArray(new JsonObject { ["name"] = "hp" }) },
             ["rules"] = new JsonArray(new JsonObject {
@@ -377,16 +403,14 @@ public class LinterSugarTests {
                     ["$type"] = "compareValue",
                     ["comparison"] = "NotEqual",
                     ["kind"] = "Int",
-                    ["left"] = WorldExpressionJson.Node(text: "hp + 1"),
-                    ["right"] = WorldExpressionJson.Node(text: "mana"),
+                    ["left"] = Operand(text: "hp + 1"),
+                    ["right"] = right,
                 },
                 ["effects"] = new JsonArray(),
             }),
         };
 
-        Assert.Contains(
-            collection: LintReferencesAsRoot(document: document),
-            filter: d => ((d.Code == "PUCK_LINT_005") && d.Message.Contains(value: "mana"))
-        );
+        var finding = Assert.Single(collection: LintReferencesAsRoot(document: document), predicate: static d => d.Code == PuckDiagnosticCodes.LintUnresolvedState);
+        Assert.Contains(expectedSubstring: "'mana'", actualString: finding.Message);
     }
 }

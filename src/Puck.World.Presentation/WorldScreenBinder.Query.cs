@@ -53,7 +53,9 @@ public sealed partial class WorldScreenBinder {
         }
 
         handle = CurrentHandle(index: index);
-        fault = ((InstanceOf(screen: index) is { } instance)
+        // A session screen's instance is its view, or the fallback colour that stands in while its session shows
+        // nothing; neither says why, so a session reports its own state.
+        fault = (((ShownOf(screen: index) is not WorldScreenSource.Session) && (InstanceOf(screen: index) is { } instance))
             ? SourceFault(instance: instance)
             : slot.DeclaredFault);
 
@@ -64,7 +66,7 @@ public sealed partial class WorldScreenBinder {
     /// clears the decal the same frame it re-binds the image path.</summary>
     /// <param name="index">The engine screen-surface index.</param>
     public WorldScreenSource.Text? TextSourceAt(int index) {
-        if (!m_slots.TryGetValue(index, out var slot)) { return null; }
+        if (!m_slots.TryGetValue(key: index, value: out var slot)) { return null; }
         if (slot.Text is { } text) { return text; }
         if ((slot.DeclaredSource is not WorldScreenSource.Machine machine) ||
             (MachinesOf(world: WorldDefinitionLoader.BootInstanceName)?.Faults.GetValueOrDefault(key: machine.Instance) is not { } fault)) {
@@ -75,14 +77,15 @@ public sealed partial class WorldScreenBinder {
             // Use the text screen's ordinary font/grid path, escaping diagnostics as literal text.
             const int Columns = 64;
             var lines = new List<string>();
-            foreach (var row in fault.Replace('\r', ' ').Split('\n')) {
-                for (var offset = 0; offset < row.Length; offset += Columns) {
-                    lines.Add(row.Substring(offset, Math.Min(Columns, row.Length - offset)).Replace("{", "{{").Replace("}", "}}"));
+
+            foreach (var row in fault.Replace(newChar: ' ', oldChar: '\r').Split('\n')) {
+                for (var offset = 0; (offset < row.Length); offset += Columns) {
+                    lines.Add(item: row.Substring(offset, Math.Min(val1: Columns, val2: (row.Length - offset))).Replace(newValue: "{{", oldValue: "{").Replace(newValue: "}}", oldValue: "}"));
                 }
             }
             // A verbose provider error must fit the same bounded decal as authored text; status verbs retain it whole.
             slot.FaultText = (fault, new WorldScreenSource.Text(lines, Columns: Columns,
-                Rows: Math.Min(lines.Count, SdfWorldTables.MaxScreenDecalCells / Columns)));
+                Rows: Math.Min(val1: lines.Count, val2: (SdfWorldTables.MaxScreenDecalCells / Columns))));
         }
         return slot.FaultText.Value.Text;
     }

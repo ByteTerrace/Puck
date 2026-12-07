@@ -68,7 +68,7 @@ public sealed class ModuleExpansionTests {
             }
             module outer(part: Module exporting score) {
               use middle as nested(part: part)
-              export nested.score
+              export nested.child.score
             }
             module consumer(part: Module exporting score) { state { world { slot accepted = 1 } } }
             use consumer(part: outer)
@@ -90,14 +90,41 @@ public sealed class ModuleExpansionTests {
             """);
         var error = Assert.Single(collection: cyclic.Diagnostics, predicate: static diagnostic => (diagnostic.Severity == DiagnosticSeverity.Error));
 
-        Assert.Contains("exporting score", error.Message, StringComparison.Ordinal);
+        Assert.Equal(PuckDiagnosticCodes.EvaluationLimit, error.Code);
+    }
+    [Fact]
+    public void AnExportNamingNothingTheModuleDeclaresIsRefusedAtTheExportLine() {
+        var compilation = WorldCompileSession.Shared.Compile(cancellationToken: TestContext.Current.CancellationToken, source: """
+            module leaf() {
+              state { world { slot score = 0 } }
+              export read score
+            }
+            module middle() {
+              use leaf as child()
+              export child.score
+            }
+            module outer() {
+              use middle as nested()
+              export nested.score
+            }
+            use outer()
+            """);
+        var error = Assert.Single(collection: compilation.Diagnostics, predicate: static diagnostic => (diagnostic.Severity == DiagnosticSeverity.Error));
+
+        Assert.Equal(PuckDiagnosticCodes.InvalidValue, error.Code);
+        Assert.Contains("nested$score", error.Message, StringComparison.Ordinal);
+        Assert.Equal(11, error.Span.Line);
     }
     [Fact]
     public void DeepAcyclicReExportContractsRespectTheExpansionDepthLimit() {
         var source = new System.Text.StringBuilder(value: "module m0() { state { world { slot score = 0 } } export read score }\n");
+        var path = "score";
 
+        // Each level re-exports the row through every alias it nests under (`child.child.score` at the second),
+        // the name its instance declares it by.
         for (var index = 1; (index <= 70); index++) {
-            source.Append(value: "module m").Append(value: index).Append(value: "() {\n  use m").Append(value: (index - 1)).Append(value: " as child()\n  export child.score\n}\n");
+            path = $"child.{path}";
+            source.Append(value: "module m").Append(value: index).Append(value: "() {\n  use m").Append(value: (index - 1)).Append(value: " as child()\n  export ").Append(value: path).Append(value: "\n}\n");
         }
         source.Append(value: "module consumer(part: Module exporting score) { state { world { slot accepted = 1 } } }\nuse consumer(part: m70)");
 

@@ -5,9 +5,10 @@ import "../gallery/shapes"
 import "gametable"
 import "board-cursor"
 
-// The granary board: the deployment's storage accounts as pieces on a tabletop board, at the east end of the board game room's
-// row of tables on level 2 (gallery/gallery.puck). granaries.md beside this file says how to read the board,
-// run it against the synthetic feed and point it at a live subscription.
+export read granaryTable
+
+// The granary board deals the deployment's storage accounts as pieces on a tabletop. granaries.md describes the lab
+// and its synthetic and live feeds.
 //
 // An observation (hosting/granaries.extensions.json; `--extensions-config-file`) reads the platform's storage accounts
 // into the keyed text rows granaryNames, granaryResources, granaryRegions, granaryKinds and granarySkus, one cell per
@@ -153,16 +154,19 @@ placements {
           (granarySurface - 0.0075),
           (granaryCorner + (granaryCellSize * (r + 0.5)))
         ]
-        spatial: map(range(0, 5), b => {
-          name: $"cover{b}"
-          role: "Influence"
-          channel: (b == 4) ? "tile" : ((((r * granarySize + c) >> b) & 1) == 1) ? $"bit{b}" : "off"
-          shape {
-            kind: "Box"
-            center [0, 0.0475, 0]
-            halfExtents [0.07, 0.01, 0.07]
+        spatial: map(
+          range(0, 5),
+          b => {
+            name: $"cover{b}"
+            role: "Influence"
+            channel: (b == 4) ? "tile" : ((((r * granarySize + c) >> b) & 1) == 1) ? $"bit{b}" : "off"
+            shape {
+              kind: "Box"
+              center [0, 0.0475, 0]
+              halfExtents [0.07, 0.01, 0.07]
+            }
           }
-        })
+        )
       }
     }
   }
@@ -204,12 +208,6 @@ placements {
     ]
   }
 }
-
-// At the table's -Z edge, 1.6 m from the board's centre and facing it, inside the engage radius: the context button sits
-// her down.
-spawnPoints [
-  { id: "granaries", position [granaryTable[0], galleryFloor[2], (granaryTable[2] - 1.6)], yawDegrees: 180 }
-]
 
 // The board page and the readout. The lectern screen sits on the table's +Z edge, tilted back toward the seat.
 screens [
@@ -685,12 +683,7 @@ rule "granary-seat-step" {
 rule "granary-seat-cursor-shown" {
   when board(engaged, granaryBoard, 1) == 1
   mode: Level
-  poseCell(
-    key: `placement:granaryCursor`,
-    topology: granaryGrid,
-    expression: granarySeat.cursor,
-    offset: [0, 0.004, 0]
-  )
+  poseCell(key: `placement:granaryCursor`, topology: granaryGrid, expression: granarySeat.cursor, offset: [0, 0.004, 0])
 }
 
 rule "granary-seat-cursor-parked" {
@@ -743,128 +736,53 @@ state {
   world {
     // The feed's rows: one cell per storage account, keyed by its name. The observation owns them (the configuration
     // names each), and the deal reads granaryNames and granaryKinds.
-    row {
-      name: "granaryNames"
-      kind: "Text"
-      capacity: 16
-      cells []
-    }
-    row {
-      name: "granaryResources"
-      kind: "Text"
-      capacity: 16
-      cells []
-    }
-    row {
-      name: "granaryRegions"
-      kind: "Text"
-      capacity: 16
-      cells []
-    }
-    row {
-      name: "granaryKinds"
-      kind: "Text"
-      capacity: 16
-      cells []
-    }
-    row {
-      name: "granarySkus"
-      kind: "Text"
-      capacity: 16
-      cells []
-    }
+    table granaryNames: Text capacity(16)
+    table granaryResources: Text capacity(16)
+    table granaryRegions: Text capacity(16)
+    table granaryKinds: Text capacity(16)
+    table granarySkus: Text capacity(16)
 
     // The feed's state, kept by the host: 0 pending (no feed, or no read yet), 1 live, 2 offline.
-    row {
-      name: "granaryFeed"
-      kind: "Int"
-      capacity: 1
-      min: 0
-      max: 2
-      cells [{ key: "status", value: 0 }]
+    table granaryFeed: Int capacity(1) bounds(0..2) {
+      status = 0
     }
 
     // The play board: 1 where a piece stands, over the same grid the pieces are dealt on; and each account's cell.
-    row {
-      name: "granaryBoard"
-      kind: "Int"
-      capacity: granaryCells
-      min: 0
-      max: 1
-      domain: cellsOf(topology: granaryGrid)
-      cells: map(range(0, granaryCells), i => { key: $"{i}", value: 0 })
+    table granaryBoard: Int capacity(granaryCells) bounds(0..1) domain(cellsOf(topology: granaryGrid)) {
+      for i in range(0, granaryCells) {
+        $"{i}" = 0
+      }
     }
-    row {
-      name: "granaryCellOf"
-      kind: "Int"
-      capacity: 16
-      min: 1
-      max: 16
-      cells []
-    }
+    table granaryCellOf: Int capacity(16) bounds(1..16)
 
     // How many providers cover each account's piece.
-    row {
-      name: "granaryWaterCoverage"
-      kind: "Int"
-      capacity: 16
-      min: 0
-      max: 99
-      cells []
-    }
-    row {
-      name: "granaryPowerCoverage"
-      kind: "Int"
-      capacity: 16
-      min: 0
-      max: 99
-      cells []
-    }
+    table granaryWaterCoverage: Int capacity(16) bounds(0..99)
+    table granaryPowerCoverage: Int capacity(16) bounds(0..99)
 
-    row {
-      name: "granaryIrrigationVolumes"
-      kind: "Text"
-      capacity: 3
-      cells: map(range(0, 3), i => { key: $"{i}", value: granaryReachVolume[i] })
+    table granaryIrrigationVolumes: Text capacity(3) {
+      for i in range(0, 3) {
+        $"{i}" = granaryReachVolume[i]
+      }
     }
-    row {
-      name: "granaryIrrigationPatches"
-      kind: "Text"
-      capacity: 3
-      cells: map(range(0, 3), i => { key: $"{i}", value: granaryReachPatch[i] })
+    table granaryIrrigationPatches: Text capacity(3) {
+      for i in range(0, 3) {
+        $"{i}" = granaryReachPatch[i]
+      }
     }
-    row {
-      name: "granaryIrrigationSelected"
-      kind: "Text"
-      value: granaryReachVolume[0]
+    slot granaryIrrigationSelected: Text = granaryReachVolume[0]
+    slot granaryIrrigationPatch: Text = granaryReachPatch[0]
+    table granaryPowerVolumes: Text capacity(3) {
+      for i in range(0, 3) {
+        $"{i}" = granaryReachVolume[i]
+      }
     }
-    row {
-      name: "granaryIrrigationPatch"
-      kind: "Text"
-      value: granaryReachPatch[0]
+    table granaryPowerPatches: Text capacity(3) {
+      for i in range(0, 3) {
+        $"{i}" = granaryReachPatch[i]
+      }
     }
-    row {
-      name: "granaryPowerVolumes"
-      kind: "Text"
-      capacity: 3
-      cells: map(range(0, 3), i => { key: $"{i}", value: granaryReachVolume[i] })
-    }
-    row {
-      name: "granaryPowerPatches"
-      kind: "Text"
-      capacity: 3
-      cells: map(range(0, 3), i => { key: $"{i}", value: granaryReachPatch[i] })
-    }
-    row {
-      name: "granaryPowerSelected"
-      kind: "Text"
-      value: granaryReachVolume[0]
-    }
-    row {
-      name: "granaryPowerPatch"
-      kind: "Text"
-      value: granaryReachPatch[0]
-    }
+    slot granaryPowerSelected: Text = granaryReachVolume[0]
+    slot granaryPowerPatch: Text = granaryReachPatch[0]
     slot granaryPhase = 0 bounds(0..11)
     slot granaryIrrigationRequest = 0 bounds(0..2)
     slot granaryIrrigationStage = 0 bounds(0..2)

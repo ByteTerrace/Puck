@@ -99,56 +99,54 @@ template galleryToybox(frame, home = "") {
   // console rule writes all three and shows the inserted cartridge from `toyboxCartridge`.
   state {
     world {
-      row {
-        name: "toyboxCartridge"
-        kind: Int
-        capacity: length(toyboxStations)
-        cells: map(toyboxStations, s => { key: s.id, value: 0 })
+      table toyboxCartridge: Int capacity(length(toyboxStations)) {
+        for s in toyboxStations {
+          [s.id] = 0
+        }
       }
-      row {
-        name: "toyboxTitle"
-        kind: Int
-        capacity: length(toyboxStations)
-        cells: map(toyboxStations, s => { key: s.id, value: 0 })
+      table toyboxTitle: Int capacity(length(toyboxStations)) {
+        for s in toyboxStations {
+          [s.id] = 0
+        }
       }
       // Each deck's own pick from the owner's local deck folder, drawn once from the world's seeded stream at first
       // fill: a large number its machine folds into the folder's titles (`contentBy.wrapFrom`), so the same seed and the
       // same folder deal every deck the same title, and a deck with no cartridge in runs its pick.
-      row {
-        name: "toyboxPick"
-        kind: Int
-        capacity: length(toyboxStations)
-        cells: map(toyboxStations, s => { key: s.id, value: 0 })
-        draw {
-          generator {
-            source: "UniformRange"
-            rangeMin: toyboxLocalFirst
-            rangeMax: 1048575
-          }
-          timing: "Boot"
+      table toyboxPick: Int capacity(length(toyboxStations)) draw(
+        generator: {
+          source: UniformRange
+          rangeMin: toyboxLocalFirst
+          rangeMax: 1048575
+        },
+        timing: Boot
+      ) {
+        for s in toyboxStations {
+          [s.id] = 0
         }
       }
-      row {
-        name: "toyboxSwap"
-        kind: Int
-        capacity: length(toyboxStations)
-        cells: map(toyboxStations, s => { key: s.id, value: 0 })
+      table toyboxSwap: Int capacity(length(toyboxStations)) {
+        for s in toyboxStations {
+          [s.id] = 0
+        }
       }
     }
   }
   // Every deck runs its own pick from the owner's local deck folder (`toyboxPick`, dealt by `toybox-deal`) while no
   // cartridge is in; before the first deal, and in a clean checkout with no local folder, it boots its library's folder
   // default or its shipped program.
-  machines: map(toyboxStations, s => (deckMachine(s.machine, $"{home}../cartridges/deck/{s.cartridge}.deck") with {
-    contentFolders: toyboxLibrary(home)
-    preferFolderDefault: true
-    contentBy { state: toyboxTitle, key: s.id, wrapFrom: toyboxLocalFirst }
-    attention {
-      within: frameLength(frame, toyboxAttention)
-      behind: frameLength(frame, toyboxBehind)
-      region: toyboxAttendedFrom
-    }
-  }))
+  machines: map(
+    toyboxStations,
+    s => (deckMachine(s.machine, $"{home}../cartridges/deck/{s.cartridge}.deck") with {
+      contentFolders: toyboxLibrary(home)
+      preferFolderDefault: true
+      contentBy { state: toyboxTitle, key: s.id, wrapFrom: toyboxLocalFirst }
+      attention {
+        within: frameLength(frame, toyboxAttention)
+        behind: frameLength(frame, toyboxBehind)
+        region: toyboxAttendedFrom
+      }
+    })
+  )
 
   // Each station's picture stands in its frame (a cabinet's bezel, a television's), upright in a television's and leaning
   // back in a cabinet's (`cabinetPictureUp`), its glass exactly the deck's picture at the largest size the frame holds. A

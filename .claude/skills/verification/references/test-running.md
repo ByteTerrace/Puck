@@ -105,27 +105,16 @@ scratch worlds, never in engine simulation logic.
 ## Coverage
 
 The owner's coverage target is suspended with the other test requirements
-([AGENTS.md](../../../../AGENTS.md#puck-is-pre-release)). The `coverage` job in
-`azure.yml` still reports on every push to `main`, outside what deploy waits
-for, and a red result is not a stop. The standing target, when the owner
-restores it: the smallest set of tests that reaches 100% line coverage of live
-`src/` from the CPU suites (`puck artifacts coverage`), plus a short keep-list
-of invariant tests the owner approves. Dead internals, duplicates and ledgers
-that nothing reaches are deleted, not tested; a product capability that nothing
+([AGENTS.md](../../../../AGENTS.md#how-work-is-done)), so neither CI nor
+the CLI measures coverage, and the test hosts carry no coverage extension. The
+standing target, when the owner restores it: the smallest set of tests that
+reaches 100% line coverage of live `src/` from the CPU suites, plus a short
+keep-list of invariant tests the owner approves, with code only real hardware
+reaches (a GPU, or a session's real mouse and foreground window) kept to a thin
+seam of hardware calls whose decisions are tested apart. Restoring it means
+building the measurement again. Dead internals, duplicates and ledgers that
+nothing reaches are deleted, not tested; a product capability that nothing
 calls yet is wired in, not deleted ("Unreached" is not "unwanted", AGENTS.md).
-
-Code only real hardware reaches (a GPU, or a session's real mouse and
-foreground window) goes, as a thin seam of hardware calls whose decisions are
-tested apart, in `build/CoverageHardwareOnly.txt`, the one exclusion list. To
-see a suite's coverage locally, run it as
-`dotnet <suite>.dll --filter-not-trait Category=Gpu --coverage --coverage-output-format cobertura --coverage-output <dir>/<suite>.cobertura.xml --coverage-settings build/CodeCoverage.config`
-and merge with `puck artifacts coverage --results <dir>`. A line counts where a
-sequence point starts: a branch body, a lambda body on a line of its own and a
-switch-expression arm are lines of their own, and a method ending in a
-null-conditional call (`x?.M();`) or returning from inside a `foreach` can
-leave its closing brace unhit. Code that keeps its device work in a listed file
-reaches it from the CPU side through one expression (a conditional or `&&` over
-a helper there), not a guarded statement.
 
 ## Writing a test
 

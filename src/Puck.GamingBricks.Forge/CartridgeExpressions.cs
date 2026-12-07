@@ -118,6 +118,76 @@ public static class CartridgeExpressions {
 
         return most;
     }
+
+    /// <summary>Emits a validated expression using the target's accumulator, stack, and branch instructions.</summary>
+    /// <typeparam name="TLabel">The target's label type.</typeparam>
+    /// <param name="expression">The validated postfix expression.</param>
+    /// <param name="load">Loads a literal or state read into the accumulator.</param>
+    /// <param name="push">Saves the accumulator on the value stack.</param>
+    /// <param name="unary">Applies an operation to the accumulator.</param>
+    /// <param name="binary">Combines the accumulator with the operand on the stack.</param>
+    /// <param name="clamp">Clamps a value using its bounds in the accumulator and on the stack.</param>
+    /// <param name="newLabel">Allocates a branch target.</param>
+    /// <param name="branchIfZero">Branches to a target when the accumulator is zero.</param>
+    /// <param name="jump">Branches to a target unconditionally.</param>
+    /// <param name="mark">Binds a target to the current instruction.</param>
+    public static void Emit<TLabel>(ExpressionProgram expression, Action<Instruction> load, Action push, Action<ExpressionOp> unary, Action<ExpressionOp> binary, Action clamp,
+        Func<TLabel> newLabel, Action<TLabel> branchIfZero, Action<TLabel> jump, Action<TLabel> mark) {
+        var tokens = expression.Instructions;
+        Span<int> starts = stackalloc int[tokens.Count];
+
+        for (var end = 0; end < tokens.Count; end++) {
+            var start = end;
+
+            for (var operand = Arity(token: tokens[end]); operand > 0; operand--) {
+                start = starts[start - 1];
+            }
+            starts[end] = start;
+        }
+        EmitValue(tokens.Count - 1, starts);
+
+        void EmitValue(int end, ReadOnlySpan<int> starts) {
+            var token = tokens[end];
+
+            if (token.Payload is InstructionPayload.Constant or InstructionPayload.State) {
+                load(token);
+                return;
+            }
+
+            var operation = ExpressionVocabulary.Operation(instruction: token)!.Value;
+            var arity = ExpressionVocabulary.Arity(operation: operation);
+            Span<int> operands = stackalloc int[arity];
+            var next = end;
+
+            for (var index = arity - 1; index >= 0; index--) {
+                operands[index] = next - 1;
+                next = starts[next - 1];
+            }
+            EmitValue(operands[0], starts);
+
+            if (operation == ExpressionOp.Select) {
+                var otherwise = newLabel();
+                var done = newLabel();
+
+                branchIfZero(otherwise);
+                EmitValue(operands[1], starts);
+                jump(done);
+                mark(otherwise);
+                EmitValue(operands[2], starts);
+                mark(done);
+                return;
+            }
+            for (var index = 1; index < operands.Length; index++) {
+                push();
+                EmitValue(operands[index], starts);
+            }
+            switch (arity) {
+                case 1: unary(operation); break;
+                case 2: binary(operation); break;
+                default: clamp(); break;
+            }
+        }
+    }
     /// <summary>Creates a gate comparing two expressions in the whole-number domain.</summary>
     /// <param name="left">The left expression.</param>
     /// <param name="comparison">The comparison.</param>

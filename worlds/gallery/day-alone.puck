@@ -1,10 +1,10 @@
-// The day's whole sky for a root that stands one place alone (gallery.puck and its variants, through defaults.puck): the day cycle (day.puck) and the two
-// clocks it reads that other documents own in the debug world. There the launch field declares the height over the sky
-// seam (launch.puck's `altitude`) and sun-watch.puck adopts the pair's turn from the sun's world (`pair`). A root that
-// imports neither imports this document in day.puck's place: it declares the same height clock, and a `pair` row that
-// turns at the pair's own rate from zero and follows no other world, so the companion still rides the sky.
+// The day's whole sky for a root that stands one place alone (gallery.puck and its variants, through defaults.puck): the
+// day cycle (day.puck) and the two clocks it reads. A world that links others takes these from them (the height over
+// the sky seam from its launch field, the pair's turn from the sun's world). This document declares the same height
+// clock, and a `pair` row that turns at the pair's own rate from zero and follows no other world, so the companion
+// still rides the sky.
 
-import "moon-frame"
+import "day-system"
 import "day"
 
 state {

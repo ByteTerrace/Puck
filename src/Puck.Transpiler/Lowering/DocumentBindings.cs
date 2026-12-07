@@ -14,16 +14,29 @@ public sealed class DocumentBindings<TValue> {
     private const int FlattenDepth = 16;
 
     private Frame? m_top;
-
+    private readonly long m_created = DocumentBindingSerials.Next();
+    private readonly DocumentBindings<TValue>? m_root;
     /// <summary>Initializes a new instance of the <see cref="DocumentBindings{TValue}"/> class, binding nothing.</summary>
     public DocumentBindings() { }
-    private DocumentBindings(Frame? top) => m_top = top;
+    private DocumentBindings(Frame? top, DocumentBindings<TValue> root) => (m_top, m_root) = (top, root);
 
     /// <summary>Gets bindings of nothing, for a scope with no locals. Writing to it is an error.</summary>
     public static DocumentBindings<TValue> Empty { get; } = new();
 
     /// <summary>Gets whether no name is bound.</summary>
     public bool IsEmpty => (m_top is null);
+    internal long FrameSerial => (m_top?.Serial ?? long.MinValue);
+    internal bool Reaches(DocumentBindings<TValue> declaration, long since) {
+        if (ReferenceEquals(objA: this, objB: declaration)) { return true; }
+        if (!ReferenceEquals(objA: (m_root ?? this), objB: (declaration.m_root ?? declaration))) { return false; }
+        var frame = m_top;
+
+        while ((frame is not null) && !ReferenceEquals(objA: frame, objB: declaration.m_top)) {
+            if (!DocumentBindingSerials.MadeSince(serial: frame.Serial, since: since)) { return false; }
+            frame = frame.Parent;
+        }
+        return ReferenceEquals(objA: frame, objB: declaration.m_top);
+    }
     // Whether these are a document's own constants, which every document-level declaration resolves its names in;
     // bindings derived from them are not (DocumentKeptEvaluations keeps only what reads these).
     internal bool IsDocumentLevel { get; private set; }
@@ -57,16 +70,16 @@ public sealed class DocumentBindings<TValue> {
             if (frame.TryGetValue(name: key, value: out value)) {
                 serial = frame.Serial;
                 if (DocumentKeptEvaluations.Recording && (Role != DocumentBindingRole.None)) {
-                    DocumentKeptEvaluations.NoteBinding(found: true, name: key, role: Role, serial: serial, value: value);
+                    DocumentKeptEvaluations.NoteBinding(bindings: this, found: true, name: key, role: Role, serial: serial, value: value);
                 }
                 return true;
             }
             oldest = frame.Serial;
         }
         serial = oldest;
-        // Bindings with no frame asked nothing that could have answered.
-        if ((m_top is not null) && DocumentKeptEvaluations.Recording && (Role != DocumentBindingRole.None)) {
-            DocumentKeptEvaluations.NoteBinding(found: false, name: key, role: Role, serial: serial, value: null);
+        // An empty constants table still answers absence. A later compile can add the missing declaration.
+        if (((m_top is not null) || (Role == DocumentBindingRole.Declaration)) && DocumentKeptEvaluations.Recording && (Role != DocumentBindingRole.None)) {
+            DocumentKeptEvaluations.NoteBinding(bindings: this, found: false, name: key, role: Role, serial: serial, value: null);
         }
         value = default!;
         return false;
@@ -103,10 +116,10 @@ public sealed class DocumentBindings<TValue> {
     /// <returns>The derived bindings, sharing every frame these hold.</returns>
     public DocumentBindings<TValue> Derive() {
         if (m_top is null) {
-            return new();
+            return new(top: null, root: (m_root ?? this));
         }
         m_top.Frozen = true;
-        return new(top: m_top);
+        return new(top: m_top, root: (m_root ?? this));
     }
     /// <summary>Returns bindings that add one name over these, which stay as they are.</summary>
     /// <param name="name">The name.</param>
@@ -150,6 +163,9 @@ public sealed class DocumentBindings<TValue> {
     private void Set(string name, TValue value) {
         if (ReferenceEquals(objA: this, objB: Empty)) {
             throw new InvalidOperationException(message: "The empty bindings are shared and bind nothing.");
+        }
+        if (DocumentKeptEvaluations.Proving || DocumentKeptEvaluations.Recording) {
+            DocumentKeptEvaluations.NoteMadeAt(serial: m_created);
         }
         if ((m_top is null) || m_top.Frozen) {
             m_top = new Frame(parent: (((m_top is not null) && (m_top.Depth >= FlattenDepth)) ? m_top.Flattened() : m_top));

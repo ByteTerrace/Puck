@@ -4,8 +4,9 @@
 // Y is the breath; J, I, L and K are vents 1 to 4. The judge's windows are 1/32, 1/16 and 1/8 of a second (grades 3, 2
 // and 1).
 schema: "puck.world.definition.v1"
-basis: "instrument-judge-fixture"
-documentId: "instrument-judge30-tests"
+documentId: "instrument-judge"
+
+import "instrument-judge-fixture" defaults
 simulation {
   rateHz: 30
 }
@@ -137,6 +138,28 @@ test "two presses inside one step are each judged, in the order they happened" {
     judge.misses1 == 1
     judge.strength1 == 2
     judge.status1 == 0
+  }
+}
+
+// A seat's `body.press` is its own input: it enters the seat's history as a key does, at the start of the interval after
+// the one it is scheduled in, so these land on the beats of ticks 15 and 30.
+test "a seat's console presses are judged as its keys are" {
+  when {
+    ticks 4
+    seat1: body.press breath 1 2
+    ticks 10
+    seat1: body.press vent1
+    ticks 15
+    seat1: body.press vent2
+    ticks 3
+  }
+  expect {
+    channel(1, breath) == 1
+    bodyState(body, 0, breathing) == 1
+    judgeGrade1[0] == 3
+    judgeGrade1[1] == 3
+    judge.step1 == 2
+    judge.misses1 == 0
   }
 }
 

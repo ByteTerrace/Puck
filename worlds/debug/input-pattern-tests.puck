@@ -1,6 +1,7 @@
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "input-pattern-tests"
+
+import "stage" defaults
 channels [
   { name: "directionX", shape: Bipolar, composition: true }
   { name: "directionY", shape: Bipolar, composition: true }
@@ -31,16 +32,8 @@ inputPatterns [
 state {
   body [{ name: "inputFacing", kind: Counter, initial: 1, envelope { $type: "set", values [-1, 1] } }]
   world {
-    row {
-      name: "motions"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "buffered"
-      kind: Int
-      value: 0
-    }
+    slot motions = 0
+    slot buffered = 0
   }
 }
 bindingOverlays [{

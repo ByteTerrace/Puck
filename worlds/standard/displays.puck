@@ -17,7 +17,18 @@ let displayLuminance = 200nit
 // `source` is any screen source: a producer's image (`producer(id: "testPattern")`), a camera's view, or another world
 // through a session, `{ $type: "session", destination: <a destinations row>, camera: <one of its cameras> }`, which
 // observes that world under its own admission and shows what it discloses.
-function fixedDisplay(index, origin, half, source, right = [1, 0, 0], up = [0, 1, 0], depth = 0.005, round = 0, luminance = displayLuminance, adaptation = null) = ({
+function fixedDisplay(
+  index,
+  origin,
+  half,
+  source,
+  right = [1, 0, 0],
+  up = [0, 1, 0],
+  depth = 0.005,
+  round = 0,
+  luminance = displayLuminance,
+  adaptation = null
+) = ({
   index: index
   origin: origin
   right: right

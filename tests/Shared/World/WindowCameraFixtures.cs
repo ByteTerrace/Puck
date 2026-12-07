@@ -1,7 +1,6 @@
 using System.Numerics;
 using Puck.Maths;
 using Puck.SdfVm;
-using Puck.SdfVm.Views;
 using Puck.World.Client;
 using Xunit;
 
@@ -23,15 +22,7 @@ internal static class WindowCameraFixtures {
             Orientation: orientation,
             Position: position
         );
-        var clock = new SdfCameraClock(
-            AuthoritativeTick: 0UL,
-            PresentationSeconds: 0f
-        );
-
-        var (eye, target, _) = rig.Resolve(
-            anchor: in anchor,
-            clock: in clock
-        );
+        var (eye, target, _) = rig.Resolve(anchor: in anchor);
 
         return (eye, target);
     }

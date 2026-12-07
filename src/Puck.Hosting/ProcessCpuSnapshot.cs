@@ -85,8 +85,17 @@ public sealed class ProcessCpuSnapshot {
     /// <param name="count">The most programs to return.</param>
     /// <returns>The programs, most first.</returns>
     public static HostCompetitor[] Between(ProcessCpuSnapshot before, ProcessCpuSnapshot after, int count = HostCompetitor.TopCount) =>
-        HostCompetitor.Rank(count: count, uses: after.m_processes.Select(selector: entry => (entry.Value.Name,
+        HostCompetitor.Rank(count: count, uses: Uses(after: after, before: before));
+    /// <summary>Returns the CPU seconds every process other than this one used between two snapshots of the same machine,
+    /// counted as <see cref="Between"/> counts them. Kernel time no process owns is not in it.</summary>
+    /// <param name="before">The snapshot at the window's opening.</param>
+    /// <param name="after">The snapshot at its close.</param>
+    /// <returns>The CPU seconds.</returns>
+    public static double CpuSecondsBetween(ProcessCpuSnapshot before, ProcessCpuSnapshot after) =>
+        Uses(after: after, before: before).Sum(selector: static use => use.CpuSeconds);
+    private static IEnumerable<(string Name, double CpuSeconds)> Uses(ProcessCpuSnapshot before, ProcessCpuSnapshot after) =>
+        after.m_processes.Select(selector: entry => (entry.Value.Name,
             before.m_processes.TryGetValue(key: entry.Key, value: out var opening)
                 ? Math.Max(val1: 0.0, val2: (entry.Value.CpuSeconds - opening.CpuSeconds))
-                : ((entry.Key.Started > before.m_latestStart) ? entry.Value.CpuSeconds : 0.0))));
+                : ((entry.Key.Started > before.m_latestStart) ? entry.Value.CpuSeconds : 0.0)));
 }

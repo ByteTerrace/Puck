@@ -3,8 +3,8 @@
 // later.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "auction-tests"
+import "stage" defaults
 import "auction"
 
 bodies {

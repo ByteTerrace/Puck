@@ -13,10 +13,11 @@ public readonly record struct WorldEditorPointerHit(Vector3 Point, Vector3 Norma
 /// <param name="Direction">The ray's unit direction.</param>
 public readonly record struct WorldEditorRay(Vector3 Origin, Vector3 Direction);
 /// <summary>Each seat's editor state beyond the document: the grid and snapping values a live <c>world.grid</c> or
-/// <c>world.snap</c> has moved for that seat, the captured snap reference, and the placement the seat last put down or
-/// moved. A value no verb has moved reads through to the document's <c>editor</c> section, so a reload that changes the
-/// section reaches every seat that never overrode it, and a seat's own overrides survive the reload. Presentation state:
-/// nothing here reaches the simulation.</summary>
+/// <c>world.snap</c> has moved for that seat, the captured snap reference, the placement the seat last put down or
+/// moved, and what its construction tool holds (the <c>build.*</c> verbs' module, turn and brush). A value no verb has
+/// moved reads through to the document's <c>editor</c> section, so a reload that changes the section reaches every seat
+/// that never overrode it, and a seat's own overrides survive the reload. Presentation state: nothing here reaches the
+/// simulation.</summary>
 public sealed class WorldEditorSeats {
     private readonly Seat[] m_seats;
 
@@ -45,6 +46,58 @@ public sealed class WorldEditorSeats {
     public Func<int, WorldEditorPointerHit?>? PointerProbe { get; set; }
     /// <summary>Gets a revision that moves whenever any seat's editor state moves.</summary>
     public long Revision { get; private set; }
+
+    /// <summary>Returns the module a seat's construction tool holds in a document: the one it chose while the document
+    /// still holds it as a module (<see cref="WorldBuildTargets.Modules"/>), else the document's first, so a tool
+    /// picked up holds something.</summary>
+    /// <param name="slot">The seat, zero-based.</param>
+    /// <param name="definition">The document.</param>
+    /// <returns>The module, or <see langword="null"/> when the document has none.</returns>
+    public WorldPrototype? HeldModuleOf(int slot, WorldDefinition definition) {
+        var modules = WorldBuildTargets.Modules(definition: definition);
+        var at = WorldBuildTargets.IndexOf(id: At(slot: slot).HeldModule, modules: modules);
+
+        return ((at >= 0) ? modules[at] : modules.FirstOrDefault());
+    }
+    /// <summary>Steps the module a seat's tool holds through the document's modules, round the list.</summary>
+    /// <param name="slot">The seat, zero-based.</param>
+    /// <param name="definition">The document.</param>
+    /// <param name="steps">How many modules to step, negative for back.</param>
+    /// <returns>The module now held, or <see langword="null"/> when the document has none.</returns>
+    public WorldPrototype? CycleModule(int slot, WorldDefinition definition, int steps) {
+        var modules = WorldBuildTargets.Modules(definition: definition);
+
+        if (modules.Count == 0) {
+            return null;
+        }
+
+        var at = Math.Max(val1: 0, val2: WorldBuildTargets.IndexOf(id: At(slot: slot).HeldModule, modules: modules));
+        var next = modules[(int)(((long)at + steps).FloorModulo(modulus: modules.Count))];
+
+        HoldModule(module: next.Id.Value, slot: slot);
+        return next;
+    }
+    /// <summary>Makes a seat's tool hold a module by its creation id.</summary>
+    /// <param name="slot">The seat, zero-based.</param>
+    /// <param name="module">The creation id.</param>
+    public void HoldModule(int slot, string module) { At(slot: slot).HeldModule = module; Moved(); }
+    /// <summary>Returns the turn a seat's tool holds its module at, from zero; a socket reads it round its own
+    /// turns.</summary>
+    /// <param name="slot">The seat, zero-based.</param>
+    /// <returns>The turn.</returns>
+    public int HeldTurnOf(int slot) => At(slot: slot).HeldTurn;
+    /// <summary>Turns the module a seat's tool holds by whole steps.</summary>
+    /// <param name="slot">The seat, zero-based.</param>
+    /// <param name="steps">The steps, negative for back.</param>
+    public void TurnHeld(int slot, int steps) { At(slot: slot).HeldTurn += steps; Moved(); }
+    /// <summary>Returns the brush name a seat's tool digs with, or <see langword="null"/> for each dig's first.</summary>
+    /// <param name="slot">The seat, zero-based.</param>
+    /// <returns>The brush name.</returns>
+    public string? BrushOf(int slot) => At(slot: slot).Brush;
+    /// <summary>Sets the brush a seat's tool digs with, by name; <see langword="null"/> for each dig's first.</summary>
+    /// <param name="slot">The seat, zero-based.</param>
+    /// <param name="brush">The brush name.</param>
+    public void SetBrush(int slot, string? brush) { At(slot: slot).Brush = brush; Moved(); }
 
     /// <summary>Reads whether the seat shows its presentation inspector.</summary>
     public bool InspectorEnabled(int slot) => At(slot: slot).Inspector;
@@ -270,6 +323,10 @@ public sealed class WorldEditorSeats {
 
     private sealed class Seat {
         public bool Inspector;
+        // The construction tool: the module held (a creation id), its turn and the brush, chosen by name in any world.
+        public string? Brush;
+        public string? HeldModule;
+        public int HeldTurn;
 
         public float? AngleStepDegrees { get; set; }
         public string? Current { get; set; }

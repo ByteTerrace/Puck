@@ -32,8 +32,8 @@ namespace Puck.Cli.Host;
 /// <param name="LoneOwnGb">The least commit, in gigabytes, the start is admitted at on an idle machine: for a measured
 /// profile the lesser of its expected commit peak and the kind's fallback, which <paramref name="OwnGb"/> is when the
 /// expected peak exceeds what the machine could hold with no admitted start running; for a profile this machine has not
-/// measured, its expected private working set, which a start alone is admitted at, except a windowed World with a cold store,
-/// which is judged as a measured profile is. A start whose lone need the machine
+/// measured, its expected private working set. A windowed World with a cold store always uses the full cold estimate.
+/// A start whose lone need the machine
 /// could never hold is refused by name (<see cref="HostLoadThresholds.NeverFits"/>).</param>
 /// <param name="LoneResidentOwnGb">The lone need in private working set, in gigabytes.</param>
 /// <param name="Profile">The profile the start was judged by, or <see langword="null"/> for its kind alone.</param>
@@ -41,8 +41,8 @@ namespace Puck.Cli.Host;
 /// start is judged by what any World of its kind reached here, else by the fallback.</param>
 /// <param name="ExpectedOwnGb">The start's expected commit peak, in gigabytes, before any lone figure replaces it:
 /// <paramref name="OwnGb"/> is less than this when the start is judged by a lone figure.</param>
-/// <param name="Held">The reservation of a start admitted as <c>owned</c> (<see cref="HostStartTracker.Judge"/>), which ends
-/// when this is disposed; <see langword="null"/> for any other start.</param>
+/// <param name="Held">The reservation of a start a reserving judgement admitted (<see cref="HostStartTracker.Judge"/>), which
+/// ends when this is disposed; <see langword="null"/> for any other judgement.</param>
 public readonly record struct HostStartDemand(bool CommitCovered, bool PhysicalCovered, double HeadroomGb, double FreeRamGb, double NeedGb, double OwnGb, double GrowthGb, double ResidentNeedGb, double ResidentOwnGb, double ResidentGrowthGb, int Growing, HostStartKind Kind, double WorkingSetOwnGb = double.NaN, double LoneOwnGb = double.NaN, double LoneResidentOwnGb = double.NaN, HostStartProfile? Profile = null, bool Measured = true, double ExpectedOwnGb = double.NaN, IDisposable? Held = null) {
     /// <summary>Gets whether the machine can hold the start: both the commit headroom and free physical memory cover it.</summary>
     public bool Covered => (CommitCovered && PhysicalCovered);
@@ -63,9 +63,8 @@ public readonly record struct HostStartDemand(bool CommitCovered, bool PhysicalC
 /// machine has not measured and a start that names none.
 /// Before a profile has an observation it uses <see cref="HostLoadThresholds.DefaultPeakGb"/> and, for its private working set,
 /// <see cref="HostLoadThresholds.ResidentFraction"/> of its expected commit peak. After, a profile's expected peak in each
-/// quantity is the high percentile of its recent distribution (<see cref="HostPeakWindow"/>: the last ten processes of the
-/// profile, each observed at a plateau or for a full plateau window), so one outlier session raises it only until a few
-/// ordinary starts follow, a sustained rise is learned, and the estimate moves down as readily as up. The windows are shared
+/// quantity comes from <see cref="HostPeakWindow"/>, which keeps the last ten observed processes of the profile. A cold
+/// bake uses the maximum, and other starts use the high percentile. The windows are shared
 /// between CLI processes under the lease root (<see cref="ObservationDirectory"/>), where the file decides: a long-lived
 /// process adds what it observed since its last write and keeps nothing else of its own. A live process above the
 /// estimate is still counted at its own usage, without clipping it. Growth tapers to zero over <see cref="Plateau"/> without
@@ -86,29 +85,39 @@ public readonly record struct HostStartDemand(bool CommitCovered, bool PhysicalC
 /// of it alone (no other Puck process holding commit, admitted or still growing) is judged in commit by its expected private
 /// working set, the least commit it can need, and reserves its whole guess; so the first start of the profile runs and records
 /// what it reached when it stops (<see cref="Finish(Process, WorldReadiness)"/>), and only a machine whose commit limit could
-/// not hold even that is refused. A windowed World with a cold store is never lowered so: it is judged as a measured profile
-/// is, by its cold figure (this machine's cold window of its document, else of any document, else the cold fallback), since
-/// a bake of every mesh reaches that figure whatever the first warm session of the profile would have taught.
+/// not hold even that is refused. A cold windowed start always uses its full cold estimate from the document window,
+/// the general cold window for that backend, or the cold fallback.
 /// <para>Admitted starts come from the live processes each reading lists (<see cref="HostSample.Starts"/>, classified by
 /// <see cref="HostProcesses.RunningStart"/>) with their current private bytes, so a process that exits stops counting at
 /// once and nothing is read from a record that can go stale. The one thing a reading cannot show is a start admitted a
-/// moment ago whose process has not appeared: this tracker holds that start as a reservation of its full peak until a
-/// new live process of its kind appears or <see cref="ReservationHold"/> passes, which is what keeps two starts asked in
-/// a row from both taking the same headroom. A World booted inside the asking process never shows a process of its own, so
-/// its reservation is owned instead (<see cref="Judge"/>): it holds the World's whole expected peak until the World's holder
-/// disposes it, and counts beside the commit charge that already includes what the World has grown, so it overstates the
-/// World's remaining growth by what it has grown and ends the moment the World is gone. Pre-process reservations live in this process's memory only,
-/// so they cover the starts this process admits (an MCP session, the concurrent workers of one verb). What another process
+/// moment ago whose process has not appeared: this tracker holds that start as a reservation of its full peak, which keeps
+/// two starts asked in a row from both taking the same headroom. The start's launch owns the reservation
+/// (<see cref="HostStartDemand.Held"/>) and ends it the moment its process stands and every reader can see it, or has
+/// exited; a start inside a process that already stands (a World booted inside the asking process, or a serving test
+/// worker given its next batch) ends it when the start's work ends. No reading is awaited to answer a reservation. It counts
+/// beside the commit charge that already includes what the start has grown, so it overstates the start's remaining growth
+/// by what it has grown until it ends. A reading taken before a reservation ended still counts it (<see cref="Epoch"/>),
+/// since that reading cannot show the process either. Reservations live in this process's memory only, so they cover the
+/// starts this process admits (an MCP session, the concurrent workers of one verb); another process counts the live
+/// process's growth from its own readings, never beside a reservation. What another process
 /// admitted under a lease is read from the lease root instead (<see cref="HostSample.Holds"/>, recorded at the grant under
 /// the lease's admission lock): each hold counts its holder's process tree toward the hold's expected peak from the grant
 /// on, or the growth of the tracked starts inside the tree when that is more, so two lanes granted one after the other
 /// never read the same headroom, and several heavy holders share the machine by what each still has to grow.</para>
 /// </summary>
 public sealed class HostStartTracker {
-    // Owned: a start with no process of its own to wait for (a World booted inside the asking process) reserves until its holder
-    // gives the reservation back (OwnedReservation), never by a hold passing or another process of its kind appearing.
-    private sealed record Reservation(HostStartKind Kind, long At, double Gb, double ResidentGb, HashSet<(int Id, long StartTicks)> Known, bool Owned = false);
-    // What the holder of an owned reservation disposes: it ends the reservation, once.
+    // A start's reservation lasts until its launch ends it (OwnedReservation): never by a hold passing or a reading showing
+    // a new process.
+    // Within: the standing process a start runs in when it is not a process of its own, whose own growth the reservation
+    // stands for while it lasts.
+    // EndedAt: the epoch the reservation ended at, or zero while it stands. A reading taken before then still counts it.
+    private sealed class Reservation(double gb, double residentGb, int? within) {
+        public double Gb { get; } = gb;
+        public double ResidentGb { get; } = residentGb;
+        public int? Within { get; } = within;
+        public long EndedAt { get; set; }
+    }
+    // What the launch of a start disposes: it ends the reservation, once.
     private sealed class OwnedReservation(HostStartTracker tracker, Reservation reservation) : IDisposable {
         public void Dispose() => tracker.Release(reservation: reservation);
     }
@@ -134,10 +143,8 @@ public sealed class HostStartTracker {
     /// <param name="leaseRoot">The shared lease root; null keeps observations local for injected readings.</param>
     public HostStartTracker(string? leaseRoot = null) { m_root = leaseRoot; }
 
-    /// <summary>How long an admitted start holds its full expected peak before its live process is expected to show.</summary>
-    public static readonly TimeSpan ReservationHold = TimeSpan.FromSeconds(seconds: 90);
-
     private readonly Lock m_gate = new();
+    private long m_epoch;
     private readonly Dictionary<HostStartProfile, HostPeakWindow> m_windows = [];
     private readonly List<Reservation> m_reservations = [];
     // Keyed by process id and start ticks: a recycled id is another start, and carries none of the last one's peak.
@@ -154,7 +161,7 @@ public sealed class HostStartTracker {
     private HostPeakWindow Window(HostStartProfile profile) {
         profile = profile.Class;
         if (!m_windows.TryGetValue(profile, out var window)) {
-            window = new HostPeakWindow();
+            window = new HostPeakWindow(cold: profile.Store == StoreWarmth.Cold);
             m_windows[profile] = window;
         }
 
@@ -162,13 +169,14 @@ public sealed class HostStartTracker {
     }
     // Whether this machine has observed a start of the profile itself (its own class, document and all).
     private bool Measured(HostStartProfile kind) => (m_windows.TryGetValue(kind.Class, out var window) && (window.Count > 0));
-    // The one expected-peak door: the recent observations' high percentile once the profile has any; for a document this
-    // machine has not measured, what any World of its kind, backend and store reached here (AnyDocument); else its fallbacks
+    // The one expected-peak door: the profile window's estimate once it has observations. For a document this
+    // machine has not measured, what any World of its kind, backend and store reached here (AnyDocument, a windowed
+    // World's only: SharesAnyDocument); else its fallbacks
     // (the profile's default commit peak, a fixed share of it as the private working set, and no whole working set, which is
     // reported only and has nothing to stand in for it).
     // The fallbacks are held to the machine's size (installedRamGb, the judging thresholds' InstalledRamGb).
     private HostPeaks Expected(HostStartProfile kind, double? installedRamGb) {
-        if ((m_windows.TryGetValue(kind.Class, out var window) && (window.Count > 0)) || ((kind.Class.Document is not null) && m_windows.TryGetValue(kind.AnyDocument, out window) && (window.Count > 0))) {
+        if ((m_windows.TryGetValue(kind.Class, out var window) && (window.Count > 0)) || (kind.SharesAnyDocument && m_windows.TryGetValue(kind.AnyDocument, out window) && (window.Count > 0))) {
             return new HostPeaks(PrivateGb: window.PrivateGb, ResidentGb: window.ResidentGb, WorkingSetGb: window.WorkingSetGb);
         }
 
@@ -189,19 +197,22 @@ public sealed class HostStartTracker {
     // private working set: every privately resident page is committed, so no start of it can need less, and the first start
     // runs and records what it reached. Beside other work commit judges the whole guess, so admitted work never grows into a
     // start that guessed low. A step is never tracked once it runs, so no start of it teaches a lower figure, and commit
-    // judges its whole guess alone too. A measured profile is never clamped: its own record says what it needs. Nor is a
+    // judges the whole guess alone too; an offline bake runs under a lease hold, whose tree is observed, so it teaches its
+    // profile as a start does. A measured profile's commit is never held to its working set: its own record says what it
+    // needs. Nor is a
     // windowed World with a cold store: its figure (a cold window of this document, else of any document, else the cold
     // fallback) is what a bake of every mesh reaches, which is no guess at a play session, and a cold bake let in at a warm
     // session's least commit exhausts the machine's memory before it can teach the window anything.
     private HostPeaks Lone(HostStartProfile kind, HostLoadThresholds thresholds, HostSample idle, bool alone) {
         var learned = Expected(installedRamGb: thresholds.InstalledRamGb, kind: kind);
+        if (kind.Class.Store == StoreWarmth.Cold) { return learned; }
         var fallback = Fallback(installedRamGb: thresholds.InstalledRamGb, kind: kind);
         var resident = Math.Min(learned.ResidentGb, fallback.ResidentGb);
         var commit = Math.Min(learned.PrivateGb, fallback.PrivateGb);
 
-        if (Measured(kind: kind) || (kind.Class is { Kind: HostStartKind.WindowedWorld, Store: StoreWarmth.Cold })) { return new HostPeaks(PrivateGb: commit, ResidentGb: resident, WorkingSetGb: learned.WorkingSetGb); }
+        if (Measured(kind: kind)) { return new HostPeaks(PrivateGb: commit, ResidentGb: resident, WorkingSetGb: learned.WorkingSetGb); }
 
-        return new HostPeaks(PrivateGb: ((alone && (kind.Kind != HostStartKind.Step)) ? Math.Min(commit, resident) : commit), ResidentGb: Math.Min(resident, thresholds.PhysicalRoomGb(reading: idle)), WorkingSetGb: learned.WorkingSetGb);
+        return new HostPeaks(PrivateGb: ((alone && (kind.Kind is not HostStartKind.Step)) ? Math.Min(commit, resident) : commit), ResidentGb: Math.Min(resident, thresholds.PhysicalRoomGb(reading: idle)), WorkingSetGb: learned.WorkingSetGb);
     }
     // A live process's peaks as one reading shows them.
     private static HostPeaks Reading(HostRunningStart start) => new(PrivateGb: start.PrivateGb, ResidentGb: start.ResidentGb, WorkingSetGb: start.HeldGb);
@@ -241,9 +252,10 @@ public sealed class HostStartTracker {
     // A process is an observation of its profile once it has been seen for a full plateau (live: its growth stopped for one;
     // exited: it was watched for one). Before that it counts only to raise a profile that already has observations, since a
     // short focused check says nothing of an ordinary start's peak. A process already in the window keeps its entry current.
-    // A start of a named document is also an observation of any World of its kind, backend and store (AnyDocument).
+    // A windowed World's start of a named document is also an observation of any World of its kind, backend and store
+    // (AnyDocument, SharesAnyDocument); an offline bake's is its document's alone.
     private void Record(HostStartProfile kind, (int Id, long StartTicks) id, HostPeaks peaks, bool settled) {
-        foreach (var profile in ((kind.Class.Document is null) ? [kind.Class] : (HostStartProfile[])[kind.Class, kind.AnyDocument])) {
+        foreach (var profile in (kind.SharesAnyDocument ? (HostStartProfile[])[kind.Class, kind.AnyDocument] : [kind.Class])) {
             var window = Window(profile: profile);
 
             // Only the judged quantities raise a kind early: a reported working set alone never brings a short run in.
@@ -300,7 +312,7 @@ public sealed class HostStartTracker {
             .OrderBy(static profile => profile.Name, StringComparer.Ordinal)];
     }
 
-    /// <summary>Returns the profile's expected peaks, each the high percentile of its recent observations, read from the
+    /// <summary>Returns the profile's expected peaks, read from the
     /// shared window first. A document this machine has not measured takes the window of its kind, backend and store
     /// (<see cref="HostStartProfile.AnyDocument"/>). Before either has an observation the private bytes are
     /// <see cref="HostLoadThresholds.DefaultPeakGb"/>, the private working set <see cref="HostLoadThresholds.ResidentFraction"/>
@@ -341,26 +353,42 @@ public sealed class HostStartTracker {
             process.Refresh();
             if (process.HasExited) { return; }
 
-            Finish(profile: profile, process: (process.Id, ProcessInspection.StartTicks(processId: process.Id)), peaks: HostProbe.PeaksOf(process: process));
+            Finish(profile: profile, process: (process.Id, ProcessInspection.StartTicks(process: process)), peaks: HostProbe.PeaksOf(process: process));
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or NotSupportedException or Win32Exception or IOException or UnauthorizedAccessException)) { }
     }
-    // Ends an owned reservation; a reservation already gone is no error.
+    // Ends a reservation, once, at a new epoch; a reading taken before that epoch still counts it. A reservation already
+    // ended is no error.
     private void Release(Reservation reservation) {
-        lock (m_gate) { _ = m_reservations.RemoveAll(match: held => ReferenceEquals(held, reservation)); }
+        lock (m_gate) {
+            if ((reservation.EndedAt == 0) && m_reservations.Contains(item: reservation)) { reservation.EndedAt = ++m_epoch; }
+        }
+    }
+    /// <summary>Gets the epoch to read before taking a machine reading and to give <see cref="Judge"/> with it, which
+    /// advances each time a reservation ends: a reservation that ended after the epoch was read still counts for that reading,
+    /// since a reading taken before the start's process stood cannot show it.</summary>
+    public long Epoch {
+        get {
+            lock (m_gate) {
+                return m_epoch;
+            }
+        }
     }
     /// <summary>Reads what a start of <paramref name="kind"/> needs of the headroom <paramref name="reading"/> shows,
     /// folding the reading's processes into the tracker first, and, when <paramref name="reserve"/> is set and the start is
-    /// covered, holds its peak as a reservation in the same step so a concurrent start reads it.</summary>
+    /// covered, holds its peak as a reservation in the same step so a concurrent start reads it. The reservation lasts until
+    /// <see cref="HostStartDemand.Held"/> is disposed.</summary>
     /// <param name="reading">The machine reading.</param>
     /// <param name="kind">The start's profile.</param>
     /// <param name="thresholds">The thresholds that judge the commit headroom (with its reserve) and free physical memory.</param>
-    /// <param name="clock">The clock a reservation's hold is measured on.</param>
+    /// <param name="clock">The clock the processes' observations are measured on.</param>
     /// <param name="reserve">Whether a covered start is admitted by this call and so reserves its peak.</param>
-    /// <param name="owned">Whether the start runs inside the asking process, which shows no process of its own to end the
-    /// reservation: the reservation then lasts until <see cref="HostStartDemand.Held"/> is disposed, not for
-    /// <see cref="ReservationHold"/>.</param>
+    /// <param name="within">The id of the standing process the start runs in when it is not a process of its own (a serving
+    /// test worker given its next batch), or <see langword="null"/>. That process's own growth is not counted beside the
+    /// start, now or while its reservation stands: the start's peak is that growth.</param>
+    /// <param name="readingEpoch">The <see cref="Epoch"/> read before <paramref name="reading"/> was taken; the default
+    /// counts no reservation that has ended.</param>
     /// <returns>The start's demand.</returns>
-    public HostStartDemand Judge(HostSample reading, HostStartProfile kind, HostLoadThresholds thresholds, TimeProvider clock, bool reserve, bool owned = false) {
+    public HostStartDemand Judge(HostSample reading, HostStartProfile kind, HostLoadThresholds thresholds, TimeProvider clock, bool reserve, int? within = null, long readingEpoch = long.MaxValue) {
         lock (m_gate) {
             var live = (reading.Starts ?? []);
             HostStartProfile[] asked = [kind, .. live.Select(static start => start.Profile), .. (reading.Holds ?? []).Select(static hold => hold.Profile)];
@@ -398,33 +426,8 @@ public sealed class HostStartTracker {
             }
             Measurements(asked);
 
-            // A reservation ends when its hold passes or a live process of its kind it did not know of appears; each new
-            // process answers one reservation.
-            var claimed = new HashSet<(int Id, long StartTicks)>();
-            List<Reservation> kept = [];
-
-            foreach (var reservation in m_reservations) {
-                if (reservation.Owned) {
-                    kept.Add(item: reservation);
-
-                    continue;
-                }
-                if (clock.GetElapsedTime(startingTimestamp: reservation.At) >= ReservationHold) { continue; }
-
-                var answered = false;
-
-                foreach (var start in live) {
-                    if ((start.Kind == reservation.Kind) && !reservation.Known.Contains(item: (start.Id, start.StartTicks)) && claimed.Add(item: (start.Id, start.StartTicks))) {
-                        answered = true;
-
-                        break;
-                    }
-                }
-                if (!answered) { kept.Add(item: reservation); }
-            }
-
-            m_reservations.Clear();
-            m_reservations.AddRange(collection: kept);
+            // An ended reservation counts only for a reading taken before it ended.
+            _ = m_reservations.RemoveAll(match: held => ((held.EndedAt != 0) && (held.EndedAt <= readingEpoch)));
 
             var growth = 0.0;
             var residentGrowth = 0.0;
@@ -449,25 +452,35 @@ public sealed class HostStartTracker {
             // appears: the tree still has to grow toward the hold's expected peak, or the tracked starts inside it still have
             // to grow, whichever is more, so a start inside a hold is never counted twice. It tapers and goes idle as a start
             // does, by the tree's private bytes and CPU time.
-            HashSet<int> covered = [];
+            // A standing process an owned start runs in grows by that start's reservation, which is counted below; its own
+            // growth would count the same bytes twice.
+            HashSet<int> covered = [.. m_reservations.Where(predicate: static held => held.Within is not null).Select(selector: static held => held.Within!.Value)];
+
+            if (within is { } host) { _ = covered.Add(item: host); }
             HashSet<(int Id, long StartTicks)> holdIds = [];
 
             foreach (var hold in (reading.Holds ?? [])) {
                 var id = (hold.Id, hold.StartTicks);
-                var (seen, holdBusy) = Follow(clock: clock, cpuSeconds: hold.CpuSeconds, kind: hold.Profile, peaks: new HostPeaks(PrivateGb: hold.PrivateGb, ResidentGb: hold.ResidentGb, WorkingSetGb: double.NaN), seen: m_holds.GetValueOrDefault(id));
+                var (seen, holdBusy) = Follow(clock: clock, cpuSeconds: hold.CpuSeconds, kind: hold.Profile, peaks: new HostPeaks(PrivateGb: hold.PrivateGb, ResidentGb: hold.ResidentGb, WorkingSetGb: hold.WorkingSetGb), seen: m_holds.GetValueOrDefault(id));
                 var holdQuiet = (clock.GetElapsedTime(seen.BusyAt) >= Plateau) || ((hold.IdleSince is not null) && (seen.BusyAt == seen.FirstAt));
                 var tree = Left(clock: clock, expected: Expected(installedRamGb: thresholds.InstalledRamGb, kind: hold.Profile), idle: holdQuiet, privateGb: hold.PrivateGb, residentGb: hold.ResidentGb, seen: seen);
                 var inner = (Commit: 0.0, Resident: 0.0);
 
                 m_holds[id] = seen;
                 Mark(busy: holdBusy, quiet: holdQuiet, markedSince: hold.IdleSince, markKind: hold.Kind, id: hold.Id, startTicks: hold.StartTicks, seen: seen);
+                // A hold's tree is an observation of its profile as a start is, so the next hold of it is admitted at what
+                // this one reached rather than at the fallback.
+                Record(seen.Profile, id, seen.Peaks, settled: (holdQuiet || (clock.GetElapsedTime(seen.GrewAt) >= Plateau)));
                 _ = holdIds.Add(item: id);
                 foreach (var member in hold.Members) {
                     if (covered.Add(item: member) && startsLeft.TryGetValue(key: member, value: out var left)) { inner = ((inner.Commit + left.Commit), (inner.Resident + left.Resident)); }
                 }
                 Add(left: (Math.Max(tree.Commit, inner.Commit), Math.Max(tree.Resident, inner.Resident)));
             }
-            foreach (var gone in m_holds.Keys.Where(predicate: id => !holdIds.Contains(item: id)).ToArray()) { _ = m_holds.Remove(key: gone); }
+            foreach (var (gone, seen) in m_holds.Where(predicate: pair => !holdIds.Contains(item: pair.Key)).ToArray()) {
+                Record(seen.Profile, gone, seen.Peaks, settled: (clock.GetElapsedTime(seen.FirstAt) >= Plateau));
+                _ = m_holds.Remove(key: gone);
+            }
             foreach (var (id, left) in startsLeft) {
                 if (!covered.Contains(item: id)) { Add(left: left); }
             }
@@ -508,10 +521,10 @@ public sealed class HostStartTracker {
             IDisposable? held = null;
 
             if (reserve && commitCovered && physicalCovered && (kind.Kind != HostStartKind.Step)) {
-                var reservation = new Reservation(Kind: kind.Kind, At: clock.GetTimestamp(), Gb: Math.Max(own, learned.PrivateGb), ResidentGb: Math.Max(residentOwn, learned.ResidentGb), Known: liveIds, Owned: owned);
+                var reservation = new Reservation(gb: Math.Max(own, learned.PrivateGb), residentGb: Math.Max(residentOwn, learned.ResidentGb), within: within);
 
                 m_reservations.Add(item: reservation);
-                if (owned) { held = new OwnedReservation(reservation: reservation, tracker: this); }
+                held = new OwnedReservation(reservation: reservation, tracker: this);
             }
 
             return new HostStartDemand(

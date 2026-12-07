@@ -144,7 +144,6 @@ public sealed partial class PuckLanguageServer {
         : null
     ) ?? (word switch {
         "schema" => "**`schema` Directive**\n\nDeclares the document schema family tag (e.g. `puck.world.definition.v1`, `puck.creation.v2`). Enables semantic validation and schema conformance checks.",
-        "basis" => "**`basis` Directive**\n\nSpecifies the base world document path inherited by this world definition. Properties in this document override or compose over the basis.",
         "documentId" => "**`documentId` Directive**\n\nUnique string identifier for this world definition document.",
         "let" => "**`let` Declaration**\n\nDeclares a compile-time evaluated constant or alias (e.g. `let tickRate = 0.25s`, `let tableColor = #1b4d3e`).",
         "template" => "**`template` Definition**\n\nDeclares a reusable parametric template block expanded at compile time with default and named arguments.",
@@ -216,6 +215,9 @@ public sealed partial class PuckLanguageServer {
         var opensStatement = ((first == start) || ((previous >= lineStart) && (text[previous] == '{')));
 
         return members.Any(predicate: member => member.Position switch {
+            // A flag modifier is written bare as well (`evicts`, `ruleOwned`), as the parser reads it
+            // (WorldDocumentVocabulary.IsBareModifier); a property's colon still marks the word as no modifier.
+            WorldMemberPosition.Modifier when (member.Kind == WorldMemberKind.Flag) => ((end >= text.Length) || (text[end] is not ':')),
             WorldMemberPosition.Modifier or WorldMemberPosition.Cell => ((end < text.Length) && (text[end] == '(')),
             WorldMemberPosition.Property => (opensStatement && (end < text.Length) && (text[end] is ':' or '[')),
             _ => false,
@@ -256,25 +258,22 @@ public sealed partial class PuckLanguageServer {
         return lanes;
     }
     // Looks `word` up among the buffer's `state` declarations: first directly in the parsed AST, then in the last
-    // published compile's lowered state section (never compiling synchronously on the message thread).
+    // published compile's lowered state section (never compiling synchronously on the message thread). A row that
+    // writes no kind shows the kind the compiler inferred, which only a compile knows.
     private string? GetStateHoverCard(string uri, string word, DocumentNode? parsedDocument) {
-        if (PuckSymbolResolver.FindStateRowInAst(document: parsedDocument, rowName: word) is { } astRow) {
-            if (astRow.Kind == "enum") {
-                return $"**`{word}`** — enum\n\nMembers: {string.Join(
-                    separator: ", ",
-                    values: astRow.Keys.Select(selector: static member => $"`{member}`")
-                )}";
-            }
+        var astRow = PuckSymbolResolver.FindStateRowInAst(document: parsedDocument, rowName: word);
 
-            return $"**`{word}`** — state row\n\nKind: `{astRow.Kind}`";
+        if (astRow?.Kind == "enum") {
+            return $"**`{word}`** — enum\n\nMembers: {string.Join(
+                separator: ", ",
+                values: astRow.Keys.Select(selector: static member => $"`{member}`")
+            )}";
+        }
+        if (astRow?.Kind is { } written) {
+            return $"**`{word}`** — state row\n\nKind: `{written}`";
         }
 
-        if (
-            !m_lastCompilations.TryGetValue(key: uri, value: out var compilation) ||
-            (compilation.Json?["state"] is not JsonObject stateSection)
-        ) {
-            return null;
-        }
+        var stateSection = ((m_lastCompilations.TryGetValue(key: uri, value: out var compilation) && (compilation.Json?["state"] is JsonObject lowered)) ? lowered : []);
 
         foreach (var (sectionName, section) in stateSection) {
             if (section is not JsonArray rows) {
@@ -313,7 +312,7 @@ public sealed partial class PuckLanguageServer {
                 return $"**`{word}`** — state row\n\nKind: `{kind}`{suffix}";
             }
         }
-        return null;
+        return ((astRow is null) ? null : $"**`{word}`** — state row\n\nKind: inferred from its values when the document compiles");
     }
     // Whether `targetLine`/`targetCol` sits right after `<row>.` or `<row>.<partial key>` — a dot-access read
     // (stage 3) with the key half not yet typed, or only partly typed. `row` excludes a leading `$` (a reserved
@@ -842,13 +841,6 @@ public sealed partial class PuckLanguageServer {
                 items: items,
                 kind: 14,
                 label: "schema"
-            );
-            LspJson.AddCompletion(
-                detail: "Directive: Base world inheritance",
-                insertText: "basis: \"worlds/base\"",
-                items: items,
-                kind: 14,
-                label: "basis"
             );
             LspJson.AddCompletion(
                 detail: "Directive: Document ID tag",
@@ -1620,6 +1612,7 @@ public sealed partial class PuckLanguageServer {
         return ((aStart.CompareTo(other: bEnd) <= 0) && (bStart.CompareTo(other: aEnd) <= 0));
     }
     private void HandleInitialize(JsonNode? id, JsonObject? @params) {
+        NoteWorkspace(@params: @params);
         // `initializationOptions.diagnostics`: "source" runs the source tier alone; anything else, or nothing, is full.
         m_depth = (((@params?["initializationOptions"]?["diagnostics"] is JsonValue depth) && depth.TryGetValue<string>(value: out var named) && (named == "source"))
             ? PuckDiagnosticDepth.Source
@@ -1641,6 +1634,14 @@ public sealed partial class PuckLanguageServer {
         ),
                 },
                 ["hoverProvider"] = true,
+                ["signatureHelpProvider"] = new JsonObject {
+                    ["triggerCharacters"] = new JsonArray(((JsonNode)JsonValue.Create("(")!), ((JsonNode)JsonValue.Create(",")!)),
+                    ["retriggerCharacters"] = new JsonArray(((JsonNode)JsonValue.Create(")")!)),
+                },
+                ["workspaceSymbolProvider"] = true,
+                ["referencesProvider"] = true,
+                ["inlayHintProvider"] = true,
+                ["renameProvider"] = new JsonObject { ["prepareProvider"] = true },
                 ["definitionProvider"] = true,
                 ["codeActionProvider"] = true,
                 ["documentSymbolProvider"] = true,
@@ -1740,6 +1741,30 @@ public sealed partial class PuckLanguageServer {
                     id: id,
                     @params: @params
                 );
+                break;
+
+            case "textDocument/signatureHelp":
+                HandleSignatureHelp(id: id, @params: @params);
+                break;
+
+            case "workspace/symbol":
+                HandleWorkspaceSymbol(id: id, @params: @params);
+                break;
+
+            case "textDocument/references":
+                HandleReferences(id: id, @params: @params);
+                break;
+
+            case "textDocument/inlayHint":
+                HandleInlayHint(id: id, @params: @params);
+                break;
+
+            case "textDocument/prepareRename":
+                HandlePrepareRename(id: id, @params: @params);
+                break;
+
+            case "textDocument/rename":
+                HandleRename(id: id, @params: @params);
                 break;
 
             case "textDocument/definition":

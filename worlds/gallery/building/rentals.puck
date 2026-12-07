@@ -762,64 +762,55 @@ template galleryRentals(frame, home = "") {
       // The loan rows: each device's, cartridge's and key's holder by body index, keyed by its ordinal; -1 while it stands
       // on its stall, rack or stand, and -2 while a cartridge sits in a station's deck. Each thing's carried rows ride the
       // body its cell names.
-      row {
-        name: "rentalLoan"
-        kind: Int
-        capacity: length(rentalDevices)
-        cells: map(rentalDevices, d => { key: $"{d.ordinal}", value: rentalShelved })
+      table rentalLoan: Int capacity(length(rentalDevices)) {
+        for d in rentalDevices {
+          $"{d.ordinal}" = rentalShelved
+        }
       }
-      row {
-        name: "rentalCartridgeLoan"
-        kind: Int
-        capacity: length(rentalCartridgeItems)
-        cells: map(rentalCartridgeItems, c => { key: $"{c.ordinal}", value: rentalShelved })
+      table rentalCartridgeLoan: Int capacity(length(rentalCartridgeItems)) {
+        for c in rentalCartridgeItems {
+          $"{c.ordinal}" = rentalShelved
+        }
       }
-      row {
-        name: "rentalKeyLoan"
-        kind: Int
-        capacity: length(rentalKeyItems)
-        cells: map(rentalKeyItems, k => { key: $"{k.ordinal}", value: rentalShelved })
+      table rentalKeyLoan: Int capacity(length(rentalKeyItems)) {
+        for k in rentalKeyItems {
+          $"{k.ordinal}" = rentalShelved
+        }
       }
       // Whether each key is switched on: 1 on, 0 off. A key leaves its stand switched on.
-      row {
-        name: "rentalKeyLit"
-        kind: Int
-        capacity: length(rentalKeyItems)
-        cells: map(rentalKeyItems, k => { key: $"{k.ordinal}", value: 1 })
+      table rentalKeyLit: Int capacity(length(rentalKeyItems)) {
+        for k in rentalKeyItems {
+          $"{k.ordinal}" = 1
+        }
       }
       // The library title each cartridge carries, which the play floor's unlock (time-puzzles.puck) puts back in a
       // station's deck when its tease ends over an inserted cartridge.
-      row {
-        name: "rentalCartridgeTitle"
-        kind: Int
-        capacity: length(rentalCartridgeItems)
-        cells: map(rentalCartridgeItems, c => { key: $"{c.ordinal}", value: rentalCartridgeSlots[c.slot].title })
+      table rentalCartridgeTitle: Int capacity(length(rentalCartridgeItems)) {
+        for c in rentalCartridgeItems {
+          $"{c.ordinal}" = rentalCartridgeSlots[c.slot].title
+        }
       }
-      row {
-        name: "rentalDevice"
-        kind: Text
-        capacity: length(rentalDevices)
-        cells: map(rentalDevices, d => { key: $"{d.ordinal}", value: d.id })
+      table rentalDevice: Text capacity(length(rentalDevices)) {
+        for d in rentalDevices {
+          $"{d.ordinal}" = d.id
+        }
       }
-      row {
-        name: "rentalDeviceModel"
-        kind: Int
-        capacity: length(rentalDevices)
-        cells: map(rentalDevices, d => { key: $"{d.ordinal}", value: rentalModels[d.model].model })
+      table rentalDeviceModel: Int capacity(length(rentalDevices)) {
+        for d in rentalDevices {
+          $"{d.ordinal}" = rentalModels[d.model].model
+        }
       }
-      row {
-        name: "rentalDeviceColour"
-        kind: Text
-        capacity: length(rentalDevices)
-        cells: map(rentalDevices, d => { key: $"{d.ordinal}", value: rentalColours[d.model][d.colour].name })
+      table rentalDeviceColour: Text capacity(length(rentalDevices)) {
+        for d in rentalDevices {
+          $"{d.ordinal}" = rentalColours[d.model][d.colour].name
+        }
       }
       // Where each device shows: 0 in its cubby, `rentalAtHip` at its holder's hip, `rentalInHands` while its holder plays
       // it (engaged on its screen).
-      row {
-        name: "rentalShown"
-        kind: Int
-        capacity: length(rentalDevices)
-        cells: map(rentalDevices, d => { key: $"{d.ordinal}", value: 0 })
+      table rentalShown: Int capacity(length(rentalDevices)) {
+        for d in rentalDevices {
+          $"{d.ordinal}" = 0
+        }
       }
     }
   }

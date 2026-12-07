@@ -12,10 +12,10 @@ namespace Puck.World;
 /// <c>world.ownership.offer</c>/<c>.accept</c>/<c>.reclaim</c> work the escrow/transfer lane over an already-declared
 /// <see cref="WorldOwnership"/> row (see <see cref="WorldMutation.OfferOwnership"/>/
 /// <see cref="WorldMutation.SettleOwnership"/>); <c>world.groups</c> is the read-back for all of it. Every mutating
-/// verb routes <see cref="CommandRouting.Simulation"/> (they buffer and drain like every other <see cref="WorldMutation"/>)
-/// and returns <see cref="CommandResult.None"/> — the server prints the loud <c>[world.mutation: … applied/rejected]</c> line.
+/// verb routes <see cref="CommandRouting.Simulation"/> and settles through <see cref="WorldDeferredVerbEchoes"/> with
+/// its authoritative verdict.
 /// </summary>
-public sealed class WorldGroupCommandModule(IWorldConsoleAuthority authority) : ICommandModule {
+public sealed class WorldGroupCommandModule(IWorldConsoleAuthority authority, WorldDeferredVerbEchoes echoes) : ICommandModule {
     private static readonly CommandForms WorldGroupFormForms = CommandForms.Of(verb: "world.group.form", "<id> <kindName>");
     private static readonly CommandForms WorldGroupsForms = CommandForms.Of(verb: "world.groups", "[group-id]");
     private static readonly CommandForms WorldOwnershipOfferForms = CommandForms.Of(verb: "world.ownership.offer", "<subject> <recipient> <deadlineTick>");
@@ -171,13 +171,15 @@ public sealed class WorldGroupCommandModule(IWorldConsoleAuthority authority) : 
                     return error;
                 }
 
-                link.SubmitWorldMutation(mutation: new WorldMutation.FormGroup(
-                    Principal: context.Principal,
-                    Id: args[0].ToString(),
-                    KindName: args[1].ToString()
-                ));
-
-                return CommandResult.None;
+                return link.Submit(
+                    echoes: echoes,
+                    mutation: new WorldMutation.FormGroup(
+                        Principal: context.Principal,
+                        Id: args[0].ToString(),
+                        KindName: args[1].ToString()
+                    ),
+                    verb: "world.group.form"
+                );
             },
             routing: CommandRouting.Simulation
         );
@@ -302,14 +304,16 @@ public sealed class WorldGroupCommandModule(IWorldConsoleAuthority authority) : 
                     return error;
                 }
 
-                link.SubmitWorldMutation(mutation: new WorldMutation.OfferOwnership(
-                    Principal: context.Principal,
-                    Subject: subject,
-                    Recipient: recipient,
-                    DeadlineTick: deadline
-                ));
-
-                return CommandResult.None;
+                return link.Submit(
+                    echoes: echoes,
+                    mutation: new WorldMutation.OfferOwnership(
+                        Principal: context.Principal,
+                        Subject: subject,
+                        Recipient: recipient,
+                        DeadlineTick: deadline
+                    ),
+                    verb: "world.ownership.offer"
+                );
             },
             routing: CommandRouting.Simulation
         );
@@ -361,13 +365,15 @@ public sealed class WorldGroupCommandModule(IWorldConsoleAuthority authority) : 
                 return error;
             }
 
-            link.SubmitWorldMutation(mutation: new WorldMutation.SettleOwnership(
-                Principal: context.Principal,
-                Subject: subject,
-                Reclaim: reclaim
-            ));
-
-            return CommandResult.None;
+            return link.Submit(
+                echoes: echoes,
+                mutation: new WorldMutation.SettleOwnership(
+                    Principal: context.Principal,
+                    Subject: subject,
+                    Reclaim: reclaim
+                ),
+                verb: verb
+            );
         }
 
         // Local function: join/leave/kick above take the identical <group-id> <principal> shape and differ only in which
@@ -390,13 +396,15 @@ public sealed class WorldGroupCommandModule(IWorldConsoleAuthority authority) : 
                 return error;
             }
 
-            link.SubmitWorldMutation(mutation: build(
-                args[0].ToString(),
-                member,
-                context.Principal
-            ));
-
-            return CommandResult.None;
+            return link.Submit(
+                echoes: echoes,
+                mutation: build(
+                    args[0].ToString(),
+                    member,
+                    context.Principal
+                ),
+                verb: verb
+            );
         }
     }
 }

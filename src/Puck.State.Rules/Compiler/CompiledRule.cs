@@ -53,7 +53,7 @@ public enum ExpressionStep : byte {
     And,
     /// <summary>Evaluates the token's body only when the truth below fails.</summary>
     Or,
-    /// <summary>Replaces an absent value with the fallback above it.</summary>
+    /// <summary>Evaluates the fallback body only when the value below is absent.</summary>
     Coalesce,
     /// <summary>Reduces a row's cells through the token's fold body.</summary>
     Fold,
@@ -61,7 +61,7 @@ public enum ExpressionStep : byte {
     Call,
     /// <summary>Clamps a value between two bounds.</summary>
     Clamp,
-    /// <summary>Selects one of two values by a condition.</summary>
+    /// <summary>Evaluates one of two bodies, selected by the condition below.</summary>
     Select,
     /// <summary>Extracts a bit field.</summary>
     BitField,
@@ -79,6 +79,10 @@ public enum ExpressionStep : byte {
     Function,
     /// <summary>A unary arithmetic operator over the value below it.</summary>
     Unary,
+    /// <summary>Enters a lexical binding's scope.</summary>
+    Let,
+    /// <summary>Reads a kinded slot of a lexical binding.</summary>
+    LetRead,
 }
 /// <summary>One token in an allocation-free postfix numeric expression. Its <see cref="Step"/> and
 /// <see cref="Consumes"/> are derived from the operation and payload whenever a token is built or one of those is
@@ -157,6 +161,9 @@ public readonly record struct CompiledExpressionToken {
     /// <summary>Gets the arm of the interpreter's dispatch the token runs.</summary>
     public ExpressionStep Step => m_step;
 
+    // An assignment conversion carries the operand's marked absence to its authored consumer.
+    internal bool PreservesAbsence { get; init; }
+
     // The one derivation of a token's arm and arity, in the precedence the interpreter has always applied: the stack
     // and truth operations by operation, then a fold or a call by payload, then the operator families.
     private static (ExpressionStep Step, int Consumes) Shape(ExpressionOp operation, IRuleOperand? operand, CompiledFold? fold, CompiledSubprogram? call) {
@@ -167,6 +174,8 @@ public readonly record struct CompiledExpressionToken {
             ExpressionOp.Constant => ExpressionStep.Constant,
             ExpressionOp.Argument => ExpressionStep.Argument,
             ExpressionOp.Member => ExpressionStep.Member,
+            ExpressionOp.Let => ExpressionStep.Let,
+            ExpressionOp.LetRead => ExpressionStep.LetRead,
             ExpressionOp.Operand => (((operand is not null) && operand.Addresses.IsEmpty && (operand is not IWordFoldOperand))
                 ? ExpressionStep.Read
                 : ExpressionStep.ReadAddressed),
@@ -175,10 +184,10 @@ public readonly record struct CompiledExpressionToken {
             ExpressionOp.And => ExpressionStep.And,
             ExpressionOp.Or => ExpressionStep.Or,
             ExpressionOp.Coalesce => ExpressionStep.Coalesce,
+            ExpressionOp.Select => ExpressionStep.Select,
             _ when (fold is not null) => ExpressionStep.Fold,
             _ when (call is not null) => ExpressionStep.Call,
             ExpressionOp.Clamp => ExpressionStep.Clamp,
-            ExpressionOp.Select => ExpressionStep.Select,
             ExpressionOp.BitField => ExpressionStep.BitField,
             ExpressionOp.BitInsert => ExpressionStep.BitInsert,
             ExpressionOp.BoardShift => ExpressionStep.BoardShift,
@@ -209,8 +218,14 @@ public sealed record CompiledFold(ExpressionOp Operation, int RowOrdinal, string
 /// <param name="Steps">How many tokens one call evaluates, every call site and fold member inside it expanded
 /// (<see cref="RuleWorkBudget.Steps"/>). A body is shared by its call sites, so a chain that calls the level below
 /// twice at each level is short to write and doubles with its depth; this is what lets a walk know that without
-/// taking it.</param>
-public sealed record CompiledSubprogram(string Name, int Arity, CompiledProgram Body, long Steps);
+/// taking it. A choice carries the larger count of its two bodies.</param>
+/// <param name="Alternative">The false arm of a choice, when the call site can select between two bodies.</param>
+public record CompiledSubprogram(string Name, int Arity, CompiledProgram Body, long Steps, CompiledProgram? Alternative = null);
+
+internal readonly record struct CompiledLetSlot(CellKind Kind, CompiledProgram Initializer);
+
+internal sealed record CompiledLet(CompiledProgram Scope, long Work, CompiledLetSlot[] Slots)
+    : CompiledSubprogram(string.Empty, 0, Scope, Work);
 /// <summary>One compiled <see cref="RuleLocal"/>: its ordinal is its slot in the evaluation's bound-value scratch,
 /// and its expression may read only locals with a smaller ordinal.</summary>
 /// <param name="Name">The authored name.</param>
@@ -329,6 +344,12 @@ public record CompiledRule(string Name, ActionTriggerMode Mode, CompiledGate Gat
             context: context,
             tokens: Gate
         ));
+
+        // Every live row the rule spells is selected before the gate (RuleEvaluator.RowsSelected), its index's program
+        // included, whatever the gate then decides.
+        foreach (var reference in (Zones?.References ?? [])) {
+            check += reference.ResolveCost(context: context);
+        }
         var effects = RuleWorkBudget.EffectsCost(
             context: context,
             effects: Effects

@@ -5,7 +5,14 @@ using Puck.SdfVm;
 namespace Puck.World.Client;
 
 public sealed partial class WorldFramePresenter {
-    private ulong m_capturedTick;
+    // The world's presentation time this frame, in seconds: where the frame's poses stand
+    // (WorldSessionMirror.PresentationSecondsAt), the one clock a session view of this world reads too. Everything of
+    // the world that moves over time moves on it, so it all stops while the world is paused.
+    private double m_worldSeconds;
+    // How far m_worldSeconds advanced this frame, in seconds: the step of whatever eases between things the world
+    // places, so it keeps time with the poses it blends.
+    private float m_worldFrameSeconds;
+    private WorldPresentationStep m_worldStep;
     private FrameCaptureRequest? m_convergence;
     private SdfFrame? m_convergedFrame;
     private readonly SdfFrame.Writer m_convergedWriter = new();
@@ -42,26 +49,37 @@ public sealed partial class WorldFramePresenter {
     /// the retained composition's views, as a held frame does, and films nothing.</remarks>
     public SdfFrame? CaptureFrame(uint width, uint height, float deltaSeconds, float interpolationAlpha) {
         // deltaSeconds is the launcher's clamped presentation interval, distinct from its whole-step simulation delta.
-        // It may drive visual-only animation and the FPS witness, but never feeds authoritative world state.
-        var tickedSeconds = TickedSeconds();
+        // It times what stands outside the world (the window's layout transitions, the seat camera's response to the
+        // player's look, the HUD) and the FPS witness; what belongs to the world moves on the world's clock below.
+        var converging = (m_convergence is { Completion.IsCompleted: false });
 
-        if (m_convergence is { Completion.IsCompleted: false }) {
+        if (PinsPresentation) { interpolationAlpha = 1f; }
+
+        // Stepped on a held frame too, so the world time a converging capture holds through is dropped, not caught up.
+        var worldSeconds = WorldSessionMirror.PresentationSecondsAt(alpha: interpolationAlpha, engineTick: m_client.EngineTick, intervalTicks: m_client.StepTicks);
+        var worldDeltaSeconds = m_worldStep.Advance(seconds: worldSeconds);
+
+        if (converging) {
             if (m_convergedFrame is { } frozen) {
                 PlaceComposedFrame();
                 return m_convergedWriter.CopyFrom(content: (frozen.Content with { ProgramChanged = false }), source: frozen);
             }
-            deltaSeconds = 0f;
         } else {
             m_convergedFrame = null;
-
-            // A lockstep frame advances presentation by the ticks completed since the last frame captured, so a frame
-            // the render graph did not ask for drops no time and every run animates the same ticks the same.
-            if (TickLocked) {
-                deltaSeconds = tickedSeconds;
-            }
         }
-        m_elapsedSeconds += deltaSeconds;
-        m_surfaceTexts.Advance(seconds: m_elapsedSeconds);
+
+        m_worldSeconds = worldSeconds;
+        m_worldFrameSeconds = (converging ? 0f : worldDeltaSeconds);
+        if (converging) {
+            deltaSeconds = 0f;
+            worldDeltaSeconds = 0f;
+        } else if (TickLocked) {
+            // A lockstep frame advances presentation by the world time completed since the last frame captured, so a
+            // frame the render graph did not ask for drops no time and every run animates the same ticks the same.
+            deltaSeconds = worldDeltaSeconds;
+        }
+        m_displaySeconds += deltaSeconds;
+        m_surfaceTexts.Advance(seconds: m_worldSeconds);
         m_frameRate.Sample(deltaSeconds: deltaSeconds);
 
         if (m_displayExtentSupplied) {
@@ -77,18 +95,17 @@ public sealed partial class WorldFramePresenter {
         // server-correction offset, so above the fixed-step rate the crowd glides instead of stepping; a frame that banked zero
         // sub-steps holds a stable lerp (previous == current), no snap-back. Presentation only: every body.where
         // still reads the authoritative sim pose server-side.
-        if (PinsPresentation) { interpolationAlpha = 1f; }
         m_client.UpdateRenderPoses(alpha: interpolationAlpha);
         // Bound state presents at this frame's position between the last two ticks before anything reads it: the
         // program build, the transform pack (look lanes, drivers, poses, effectors, body scale), and the cameras,
         // markers and HUD the dress resolves.
         m_client.StateMirror.Apply(fraction: interpolationAlpha);
 
-        // Advance the animated-placement replay cursors on the render clock (hold-style — transforms move; the
+        // Advance the animated-placement replay cursors on the world's clock (hold-style — transforms move; the
         // program itself never rebuilds for a timeline step), and latch the same delta for the scene's own
         // catalog-avatar root followers (WorldSceneEmitter.PackDynamicTransforms consumes it once).
-        m_animator.Tick(deltaSeconds: deltaSeconds);
-        m_emitter.Tick(deltaSeconds: deltaSeconds);
+        m_animator.Tick(deltaSeconds: worldDeltaSeconds);
+        m_emitter.Tick(deltaSeconds: worldDeltaSeconds);
 
         // A no-op after PrepareGraph reconciled this frame's delivery; a capture no graph prepares reconciles here.
         ReconcileDelivery();
@@ -115,7 +132,7 @@ public sealed partial class WorldFramePresenter {
 
             PresentationProbe?.Observer?.Record(tick: m_client.Tick, frame: frame, deltaSeconds: deltaSeconds,
                 interpolationAlpha: interpolationAlpha, scope: m_client.Authority, documentId: m_client.Definition.DocumentId,
-                width: width, height: height);
+                width: width, height: height, viewports: m_viewports, roster: m_roster);
             // A frame that does not yet show what its content calls for is never the one a capture holds.
             if ((m_convergence is { Completion.IsCompleted: false }) && (Waiting is null)) {
                 // The frame the presentation writes again next capture, so the hold keeps a copy of its own.
@@ -125,16 +142,6 @@ public sealed partial class WorldFramePresenter {
         } finally {
             m_continuum.EndFrame();
         }
-    }
-
-    // The seconds of simulation completed since the previous captured frame, at the world's rate.
-    private float TickedSeconds() {
-        var tick = m_client.Tick;
-        var advanced = ((tick > m_capturedTick) ? (tick - m_capturedTick) : 0UL);
-
-        m_capturedTick = tick;
-
-        return (advanced / ((float)Math.Max(val1: 1, val2: m_client.Definition.SimulationRateHz)));
     }
 
     /// <inheritdoc/>

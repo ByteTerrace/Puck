@@ -1,7 +1,8 @@
 namespace Puck.State.Rules;
 
 /// <summary>Walks a compiled effect list together with every effect nested in its arms, the one walk rule-group
-/// compilation and a search judge's admission both read a rule's rewinds through.</summary>
+/// compilation, a search judge's admission and the rule compiler's placement of bound reads read a rule's rewinds
+/// through.</summary>
 public static class RuleEffects {
     /// <summary>Returns whether an effect list, or any arm nested in it, carries a <see cref="RewindGroupEffect"/>.</summary>
     /// <param name="effects">The effect list.</param>

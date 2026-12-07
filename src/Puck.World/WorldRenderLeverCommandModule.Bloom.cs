@@ -43,8 +43,12 @@ public sealed partial class WorldRenderLeverCommandModule {
                 lever = new(WorldSection.Render, WorldSessionLevers.Bloom,
                     (args.Is(index: 0, value: "auto") ? -1d : ((args.Is(index: 0, value: "on") || (args.Is(index: 0, value: "toggle") && !enabled)) ? 1d : 0d)));
             } else { return WorldBloomForms.Refuse(args: in args, got: ((args.Count > 0) ? args[0].ToString() : null)); }
-            link.SubmitSessionLever(lever: lever, principal: context.Principal);
-            return BloomEcho();
+            return link.SubmitSynchronous(
+                onAccepted: BloomEcho,
+                payload: new WorldSubmissionPayload.Lever(Value: lever),
+                principal: context.Principal,
+                verb: "world.bloom"
+            );
         });
     private CommandResult BloomEcho() {
         var output = new StringBuilder();

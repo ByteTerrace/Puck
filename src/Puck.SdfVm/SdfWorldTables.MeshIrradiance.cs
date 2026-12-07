@@ -4,9 +4,9 @@ namespace Puck.SdfVm;
 
 // The mesh path's irradiance table (SdfMeshIrradiance): SdfMeshIrradianceProbe.ProbeWords words a probe, the slots of the
 // active tier's volume, read by the views pass through the World set (sdfMeshIrradiance). It is the probe service's
-// feedback table itself (SdfMeshProbeGpuWork), which its relights read and commit into, so the volume stands once on the
-// device: a publication binds that table and moves the irradiance revision, and copies nothing. Until the volume first
-// publishes into these tables the World set binds the dummy buffer and the volume's parameters are disabled
+// feedback table itself (SdfMeshProbeGpuWork), which its relights read and its publish steps write, so the volume stands
+// once on the device: a publication binds that table and moves the irradiance revision, and copies nothing. Until the
+// volume first publishes into these tables the World set binds the dummy buffer and the volume's parameters are disabled
 // (SdfMeshIrradiance.Stage).
 //
 // Invariant: a feedback table is disposed only once no submission that reads it can still run: the probe jobs that
@@ -14,12 +14,17 @@ namespace Puck.SdfVm;
 // table through (RetireBackgroundResource): a table no World set binds is held behind the jobs submitted before it; a
 // bound one is held until the World sets stop naming it, which happens only at a preparation (SettleMeshIrradiance,
 // since a set is rewritten only in a frame's pack or upload), and the upload carrying that unbinding has reached the
-// queue, after which the retirement's checkpoint follows every view that bound it.
+// queue, after which the retirement's checkpoint follows every view that bound it. That upload is owed whether or not a
+// view renders the residency (RetirementOwesUpload, staged by SdfWorldPasses.StageOwedRetirements), so a still view
+// through a portal or a sky never holds the retired table, or the service waiting on it, without bound.
 //
-// A view reads the feedback as the device last wrote it, which may run a few frames ahead of the published parameters
-// (a commit that landed but was not yet published); every slot carries the cell it holds and the views reject a slot of
-// another cell, and a still view stands until a publication moves the irradiance revision its signature folds. The
-// probe service hands the table to the views' stages (TableReaders) after every write it records.
+// A view reads the feedback as the device's latest publish step left it: a generation the volume had already accepted
+// (SdfMeshIrradiance.Accept), never a relight's results before their acceptance, which lie in a stage no view binds. The
+// table may run a step ahead of the published parameters (a step the device ran and the next staging has not yet
+// published); every slot carries the cell it holds and the views reject a slot of another cell, and a still view stands
+// until a publication moves the irradiance revision its signature folds, which follows the step on the device
+// (SdfMeshIrradiance.NotePublished). The probe service hands the table to the views' stages (TableReaders) after every
+// write it records.
 public sealed partial class SdfWorldTables {
     // The feedback table the World sets bind, or null for the dummy buffer; and the bound table its probe service retired,
     // which the next preparation unbinds.
@@ -36,6 +41,11 @@ public sealed partial class SdfWorldTables {
     /// <summary>Gets the device bytes of the irradiance table the views read: the probe service's feedback table, which
     /// the service's own bytes count (<see cref="SdfMeshProbeGpuWork.OwnedBytes"/>), so no total adds them again.</summary>
     public GpuMemoryBytes MeshIrradianceBufferBytes => new(DeviceLocal: m_meshIrradiance?.SizeBytes ?? 0, HostVisible: 0);
+    /// <summary>Gets the irradiance table the World sets bind, the probe service's feedback table, or
+    /// <see langword="null"/> while they bind the dummy buffer. A relayout for a new volume size or epoch era replaces it
+    /// with another buffer, and the views bind none between the old one's unbinding and the new one's first
+    /// publication.</summary>
+    public IGpuBuffer? MeshIrradianceTable => m_meshIrradiance;
     /// <summary>Gets whether the World sets bind an irradiance table: the views may read the volume.</summary>
     internal bool BindsMeshIrradiance => (m_meshIrradiance is not null);
     /// <summary>Gets the residency's reservation of the lighting's device storage.</summary>
@@ -62,6 +72,7 @@ public sealed partial class SdfWorldTables {
             m_bindingRevision++;
         }
         unbinding.Revision = m_bindingRevision;
+        OweUploadThrough(revision: m_bindingRevision);
     }
 
     // The occluded-light masks the World sets bind (SdfMeshProbeLightMasks), or null for the dummy buffer: the probe
@@ -84,6 +95,7 @@ public sealed partial class SdfWorldTables {
 
         var revision = m_bindingRevision;
 
+        OweUploadThrough(revision: revision);
         m_retired.Hold(item: replaced, pendingUse: () => (m_uploadedBindingRevision < revision));
     }
     // Called on the recording thread by the probe service: retires a mask buffer no World set binds, behind the jobs

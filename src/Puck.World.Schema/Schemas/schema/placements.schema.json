@@ -176,6 +176,11 @@
             "$ref": "./common.schema.json#/$defs/WorldPlacementScatter",
             "description": "On-demand procedural scatter configuration; streams visual copies and collision cells from seed.",
             "default": null
+          },
+          "mount": {
+            "$ref": "./common.schema.json#/$defs/WorldPlacementMount",
+            "description": "The placement\u0027s mount facet (see WorldPlacementMount): the row is a module attached to a socket of its Parent\u0027s creation by a socket of its own, and its pose is the one the mount derives (WorldSocketMount), or null for a row posed by its own transform. Omitted from the wire when null.",
+            "default": null
           }
         },
         "required": [

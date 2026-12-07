@@ -19,15 +19,21 @@ public static partial class WorldDocumentEmitter {
         DocumentScope scope,
         RuleScopeContext? parentContext = null
     ) {
+        var resolvedWorkflowName = DocumentLowering.ResolveName(
+            nameExpression: workflowNode.NameExpression,
+            scope: scope,
+            written: workflowNode.Name
+        );
+
         RefuseReservedScopedName(
-            name: workflowNode.Name,
+            name: resolvedWorkflowName,
             prefix: parentContext?.Prefix,
             scope: scope,
             span: workflowNode.Span
         );
 
         var groupName = PrefixedName(
-            name: workflowNode.Name,
+            name: resolvedWorkflowName,
             prefix: parentContext?.Prefix,
             scope: scope
         );
@@ -42,23 +48,29 @@ public static partial class WorldDocumentEmitter {
             return;
         }
 
-        var context = LowerGroupScope(
+        var context = LowerScopeHeader(
+            expanded: [],
             headerWhen: null,
             parentContext: parentContext,
             prefix: groupName,
-            scope: scope,
-            statements: []
+            scope: scope
         );
         var named = new HashSet<string>(comparer: StringComparer.Ordinal);
         var refused = false;
         var steps = new JsonArray();
 
         foreach (var step in workflowNode.Steps) {
+            var resolvedStepName = DocumentLowering.ResolveName(
+                nameExpression: step.NameExpression,
+                scope: scope,
+                written: step.Name
+            );
+
             if (step.Kind != WorkflowStepKind.Linear) {
                 refused = true;
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.RuleGroupShapeInadmissible,
-                    message: $"workflow '{groupName}' declares '{step.Name}' as a {((step.Kind == WorkflowStepKind.Repeat) ? "repeatStep" : "forEachStep")}; a staged cursor advances one step per committed firing and carries no repeat or iteration of its own. Write a `step` whose gate closes when the work is done.",
+                    message: $"workflow '{groupName}' declares '{resolvedStepName}' as a {((step.Kind == WorkflowStepKind.Repeat) ? "repeatStep" : "forEachStep")}; a staged cursor advances one step per committed firing and carries no repeat or iteration of its own. Write a `step` whose gate closes when the work is done.",
                     span: step.Span
                 );
 
@@ -68,7 +80,7 @@ public static partial class WorldDocumentEmitter {
                 refused = true;
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.RuleGroupShapeInadmissible,
-                    message: $"workflow '{groupName}' step '{step.Name}' holds a `rule` block; a step's body IS one rule's body, so write its `when` and effect statements directly.",
+                    message: $"workflow '{groupName}' step '{resolvedStepName}' holds a `rule` block; a step's body IS one rule's body, so write its `when` and effect statements directly.",
                     span: step.Span
                 );
 
@@ -79,16 +91,13 @@ public static partial class WorldDocumentEmitter {
                 Column: step.Column,
                 Length: step.Length,
                 Line: step.Line,
-                Name: step.Name,
+                Name: resolvedStepName,
                 Offset: step.Offset,
                 Statements: step.Statements
-            );
+            ) { NameQuoted = true };
             // The step's name is whatever the rule lowering resolves its body's to, so the step and the rule it
             // names can never disagree.
-            var stepName = (DocumentLowering.ResolveRuleName(
-                rule: body,
-                scope: scope
-            ) ?? step.Name);
+            var stepName = resolvedStepName;
 
             if (!named.Add(item: stepName)) {
                 refused = true;

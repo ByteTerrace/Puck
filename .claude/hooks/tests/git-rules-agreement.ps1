@@ -11,7 +11,7 @@ $rules = Join-Path $root '.codex/rules/git.rules'
 if (-not (Get-Command codex -ErrorAction SilentlyContinue)) { 'SKIP: no codex CLI on PATH.'; exit 0 }
 
 $shared = @(
-    @('deny', 'git push origin main'), @('deny', 'git push origin HEAD:refs/heads/topic'), @('deny', 'git push'),
+    @('deny', 'git push origin main'), @('deny', 'git push --force origin topic'), @('deny', 'git push --delete origin topic'),
     @('deny', 'git --no-pager push --dry-run origin HEAD:main'), @('deny', 'git stash push -m wip'), @('deny', 'git stash pop'),
     @('deny', 'git stash drop'), @('deny', 'git stash -u'), @('deny', 'git branch -D x'), @('deny', 'git branch -Df x'),
     @('deny', 'git branch -m a b'), @('deny', 'git checkout -B x'), @('deny', 'git switch -C x'),
@@ -32,7 +32,7 @@ $shared = @(
     @('pass', 'git replace -l'), @('pass', 'git reset --hard HEAD')
 )
 $hookOnly = @(
-    'git stash', 'git config user.name x', 'git config alias.p push', 'git fetch origin main:main', 'git -C../x status',
+    'git push origin HEAD:refs/heads/lead/winter', 'git stash', 'git config user.name x', 'git config alias.p push', 'git fetch origin main:main', 'git -C../x status',
     'git branch --quiet -D x', 'gh api repos/o/r/merges -f base=main',
     'git --attr-source HEAD stash', 'git --shallow-file shallow.txt stash', 'git fetch origin -- main:main'
 )

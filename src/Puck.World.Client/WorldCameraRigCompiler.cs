@@ -456,6 +456,7 @@ public static class WorldCameraRigCompiler {
                         ) is { } curveRow) {
                             operations.Add(item: new SdfCameraOp.Path(
                                 Curve: curveRow.Compiled,
+                                FollowsSlope: (pathOp.FollowSlope == true),
                                 Fraction: Scalar(
                                     fallback: 0f,
                                     field: WorldValueFields.PathFraction,
@@ -713,13 +714,10 @@ public static class WorldCameraRigCompiler {
             }
         }
 
-        public (Vector3 Eye, Vector3 Target, float FovRadians) Resolve(in SdfAnchor anchor, in SdfCameraClock clock) {
+        public (Vector3 Eye, Vector3 Target, float FovRadians) Resolve(in SdfAnchor anchor) {
             Refresh(reference: in anchor);
 
-            return m_rig.Resolve(
-                anchor: in anchor,
-                clock: in clock
-            );
+            return m_rig.Resolve(anchor: in anchor);
         }
     }
 }

@@ -10,6 +10,29 @@ namespace Puck.World;
 /// <param name="Width">The pattern framebuffer width in pixels, 1 to <see cref="WorldDefinitionValidator.MaxSurfaceDimension"/>.</param>
 /// <param name="Height">The pattern framebuffer height in pixels, 1 to <see cref="WorldDefinitionValidator.MaxSurfaceDimension"/>.</param>
 public sealed record WorldTestPatternSettings(int Width, int Height);
+/// <summary>The settings of the <c>worldMap</c> producer: the world from above round a body, north up, the ground shaded
+/// as <c>puck map</c> shades it, with the live bodies marked over it each frame; a player's minimap. Only the ground round
+/// the body is derived, as the body moves.</summary>
+/// <param name="Width">The image width in pixels, 1 to <see cref="WorldDefinitionValidator.MaxSurfaceDimension"/>.</param>
+/// <param name="Height">The image height in pixels, 1 to <see cref="WorldDefinitionValidator.MaxSurfaceDimension"/>.</param>
+/// <param name="Span">How many metres the image's width shows, within (0, 4000].</param>
+/// <param name="Body">The body the image is centred on, by index; the first local seat's body by default.</param>
+/// <param name="Cell">The edge of one ground column, in metres, at most <paramref name="Span"/>: finer shows smaller
+/// features and costs more ground to derive. Zero, the default, takes the least power of two no finer than one image
+/// pixel (<see cref="CellOf"/>).</param>
+/// <param name="Top">The height the ground search starts from, in metres: a column shows the highest surface below it,
+/// so a world of rooms under roofs maps its floors with a top under the roofs. 300 by default.</param>
+/// <param name="Marks">What the map marks over the ground besides the live bodies, any of <c>spawns</c>,
+/// <c>placements</c> and <c>routes</c>; none by default.</param>
+public sealed record WorldMapSettings(int Width, int Height, float Span = 80f, int Body = 0, float Cell = 0f, float Top = 300f, IReadOnlyList<string>? Marks = null) {
+    /// <summary>The marks a map may draw (<see cref="Marks"/>).</summary>
+    public static IReadOnlyList<string> MarkNames { get; } = ["spawns", "placements", "routes"];
+
+    /// <summary>Returns the edge of one ground column the map derives: <see cref="Cell"/>, or where that is zero the least
+    /// power of two at least one image pixel (<see cref="Span"/> over <see cref="Width"/>).</summary>
+    /// <returns>The edge, in metres.</returns>
+    public float CellOf() => ((Cell > 0f) ? Cell : MathF.Pow(x: 2f, y: MathF.Ceiling(x: MathF.Log2(x: (Span / Math.Max(val1: 1, val2: Width))))));
+}
 /// <summary>The settings of the <c>qr</c> producer: an authorable QR code (ISO/IEC 18004). The document names a payload
 /// string and the engine derives the scannable module grid (<see cref="Puck.Assets.Qr.QrEncoder"/>), rendered CPU-side
 /// into a static B8G8R8A8 framebuffer and uploaded once, never re-derived from the tick. <c>screen.source &lt;index&gt;
@@ -89,6 +112,8 @@ public static class WorldImageProducerSettings {
     public const string QrId = "qr";
     /// <summary>The test-pattern producer's id.</summary>
     public const string TestPatternId = "testPattern";
+    /// <summary>The world map producer's id.</summary>
+    public const string WorldMapId = "worldMap";
 
     private static readonly Puck.Abstractions.CodeDerivedTable<WorldScreenSource.Producer, Binding> Bindings = new();
 

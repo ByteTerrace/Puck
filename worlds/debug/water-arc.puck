@@ -24,23 +24,9 @@ let arcProbes = ["glacierAt", "lakeAt", "fallsAt", "riverAt", "aquiferAt", "pool
 state {
   world {
     for name in arcProbes {
-      row {
-        name: name
-        kind: "Fixed"
-        capacity: length(arcMilestones)
-        min: "0"
-        max: "4"
-        cells: map(range(0, length(arcMilestones)), i => { key: $"{i}", value: "0" })
-      }
+      table $"{name}": Fixed capacity(length(arcMilestones)) bounds(0..4) = map(range(0, length(arcMilestones)), i => 0)
     }
-    row {
-      name: "totalAt"
-      kind: "Fixed"
-      capacity: length(arcMilestones)
-      min: "0"
-      max: "1000"
-      cells: map(range(0, length(arcMilestones)), i => { key: $"{i}", value: "0" })
-    }
+    table totalAt: Fixed capacity(length(arcMilestones)) bounds(0..1000) = map(range(0, length(arcMilestones)), i => 0)
   }
 }
 

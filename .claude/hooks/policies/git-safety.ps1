@@ -5,7 +5,9 @@
 # |-------------------------------------------------------------|-------------|--------------------------------------------|
 # | Push or gh write reaching main, force, delete, mirror, all, | ask         | deny                                       |
 # | prune, or a destination that cannot be resolved             |             |                                            |
-# | Any other push, gh pr create, gh release writes             | abstain     | deny                                       |
+# | Push to the integration branch (lead/*)                     | abstain     | deny                                       |
+# | Any other push (the lane's own branch)                      | abstain     | abstain                                    |
+# | gh pr create, gh release writes                             | abstain     | deny                                       |
 # | Shared state: stash but list/show, branch/tag delete, move, | abstain     | deny                                       |
 # | copy or force, checkout -B, switch -C, worktree changes,    |             |                                            |
 # | fetch --prune or into a local ref, reflog expire/delete,    |             |                                            |
@@ -19,15 +21,15 @@
 # | Such an argument to a verb refused only for some options    | abstain     | deny                                       |
 #
 # Abstain means the tool's own rules decide: Claude's settings ask rules, Codex's git.rules (which matches the lane
-# column where a prefix rule can say it). A remote partner pushing its own branch from its own session is the prose
-# exception in AGENTS.md; nothing here carves it out.
+# column where a prefix rule can say it). A lane pushes its own branch, fast-forward; main and the integration branch are
+# the owner's and the lead's (owner).
 
 # The verbs Get-GitSharedStateReason refuses only for some options or operands.
 $script:GitConditionalVerbs = @('stash', 'branch', 'checkout', 'switch', 'fetch', 'pull', 'worktree', 'tag', 'reflog', 'symbolic-ref', 'remote', 'notes', 'config', 'replace')
-$script:GitLanePush ='A lane never pushes: leave the work for the lead, who lands and pushes it (a push to main prompts the owner).'
+$script:GitLanePush ='A lane pushes only its own branch, fast-forward: main, the integration branch (lead/*), force, delete, mirror and every-branch pushes are the lead''s or the owner''s.'
 
 # Returns 'main' when a push reaches main, rewrites or deletes remote refs, pushes every branch, or lands somewhere
-# it cannot resolve; otherwise 'branch'.
+# it cannot resolve; 'integration' when it reaches an integration branch (lead/*); otherwise 'branch'.
 function Get-GitPushTarget {
     param([hashtable] $Git)
     $rest = $Git.Rest
@@ -47,8 +49,10 @@ function Get-GitPushTarget {
         $push = Invoke-PolicyGit $Git.Cwd $Git.Globals @('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{push}')
         if ($push.Code -ne 0) { return 'main' }
         $branch = ($push.Out.Trim() -split '/', 2)[-1]
-        return ($branch -eq 'main') ? 'main' : 'branch'
+        if ($branch -eq 'main') { return 'main' }
+        return ($branch.StartsWith('lead/')) ? 'integration' : 'branch'
     }
+    $integration = $false
     foreach ($refspec in $refspecs) {
         if ($refspec.StartsWith('+') -or $refspec -eq ':' -or $refspec.Contains('*')) { return 'main' }
         $parts = $refspec -split ':', 2
@@ -63,9 +67,11 @@ function Get-GitPushTarget {
                 $destination = $head.Out.Trim()
             }
         }
-        if (($destination -replace '^refs/heads/', '') -eq 'main') { return 'main' }
+        $named = ($destination -replace '^refs/heads/', '')
+        if ($named -eq 'main') { return 'main' }
+        if ($named.StartsWith('lead/')) { $integration = $true }
     }
-    return 'branch'
+    return ($integration) ? 'integration' : 'branch'
 }
 
 # Returns 'main', 'branch' or $null for a gh call: merges, ref and contents writes reach main without a git push.
@@ -114,11 +120,13 @@ function Get-GhPushTarget {
     return 'main'
 }
 
-# A gh call passes its known target; a git push is resolved only for the lead, since a lane's push is refused anyway.
+# A gh call passes its known target; a git push is resolved from its options, refspecs and configuration.
 function Get-GitPushDecision {
     param([hashtable] $Context, $Invocation, [hashtable] $Git, [string] $Known)
-    if ($Context.Role -eq 'lane') { return New-PolicyDecision 'deny' $script:GitLanePush }
-    $resolved = if ($Known) { $Known } else { Get-GitPushTarget $Git }
+    $resolved = if ($Known) { $Known } elseif ($Git) { Get-GitPushTarget $Git } else { 'main' }
+    if ($Context.Role -eq 'lane') {
+        return ($resolved -eq 'branch' -and -not $Known) ? $null : (New-PolicyDecision 'deny' $script:GitLanePush)
+    }
     if ($resolved -eq 'main') {
         return New-PolicyDecision 'ask' "This push reaches main, rewrites or deletes remote refs, or lands where git-safety cannot resolve it: $($Invocation.Text). A push to main deploys; confirm it is the owner's."
     }

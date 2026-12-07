@@ -37,7 +37,6 @@ public abstract record SyntaxNode(int Offset = 0, int Length = 0, int Line = 1, 
 }
 /// <summary>Represents a top-level authoring document.</summary>
 /// <param name="Schema">The schema identifier (e.g., 'puck.world.definition.v1').</param>
-/// <param name="Basis">The optional base document path inherited by this document.</param>
 /// <param name="Statements">The top-level statements composing the document.</param>
 /// <param name="Offset">The character offset within the source text.</param>
 /// <param name="Length">The character length of the node span.</param>
@@ -45,7 +44,6 @@ public abstract record SyntaxNode(int Offset = 0, int Length = 0, int Line = 1, 
 /// <param name="Column">The 1-based column number in source text.</param>
 public sealed partial record DocumentNode(
     string? Schema,
-    string? Basis,
     IReadOnlyList<StatementNode> Statements,
     int Offset = 0,
     int Length = 0,
@@ -57,9 +55,6 @@ public sealed partial record DocumentNode(
     Line,
     Column
 ) {
-    /// <summary>Gets the span of the <c>basis:</c> header itself, so a composition failure points at the line that
-    /// named the basis rather than at the document. Defaults to the whole document when none was authored.</summary>
-    public SourceSpan BasisSpan { get; init; }
     /// <summary>Gets the span of the <c>schema:</c> header itself, so the trivia above it is the document's own
     /// rather than the first statement's. Empty when no schema was authored.</summary>
     public SourceSpan SchemaSpan { get; init; }
@@ -192,6 +187,8 @@ public sealed partial record ExportNode(
 ) {
     /// <summary>Gets whether the author wrote an export facet before the names.</summary>
     public bool FacetExplicit { get; init; } = true;
+    /// <summary>Gets the authored span of each name's last segment, in order.</summary>
+    public IReadOnlyList<SourceSpan> NameSpans { get; init; } = [];
 }
 /// <summary>A compile-time variable declaration: <c>let name = expression</c>.</summary>
 /// <param name="Name">The identifier name.</param>
@@ -215,6 +212,8 @@ public sealed partial record LetNode(
 ) {
     /// <summary>Gets the defining source path when this declaration came through an import.</summary>
     public string? DefinitionPath { get; init; }
+    /// <summary>Gets the declaration's authored name span.</summary>
+    public SourceSpan? NameSpan { get; init; }
 }
 /// <summary>A compile-time parametric template: <c>template name(p1 = v1, ...) { ... }</c>.</summary>
 /// <param name="Name">The template identifier.</param>
@@ -247,6 +246,8 @@ public sealed partial record TemplateNode(
     public bool IsRuleBody { get; init; }
     /// <summary>Gets the defining source path when this declaration came through an import.</summary>
     public string? DefinitionPath { get; init; }
+    /// <summary>Gets the declaration's authored name span.</summary>
+    public SourceSpan? NameSpan { get; init; }
 }
 /// <summary>One formal parameter of a template declaration.</summary>
 /// <param name="Name">The parameter name.</param>
@@ -292,7 +293,7 @@ public sealed partial record BlockNode(
     string Identifier,
     string? Name,
     string? Target,
-    IReadOnlyList<StatementNode> Statements,
+    [property: SyntaxBody] IReadOnlyList<StatementNode> Statements,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -346,6 +347,7 @@ public abstract record ExpressionNode(int Offset = 0, int Length = 0, int Line =
 ) {
     /// <summary>Gets whether explicit parentheses make this value an expression when used as a cell key.</summary>
     public bool Parenthesized { get; init; }
+    internal (int Open, int Close)? Group { get; init; }
 }
 /// <summary>A literal scalar value (string, integer, float, boolean, or null) with optional unit suffix.</summary>
 /// <param name="Value">The parsed raw value object.</param>
@@ -415,7 +417,10 @@ public sealed partial record IdentifierExpressionNode(
     Length,
     Line,
     Column
-);
+) {
+    /// <summary>Gets the last segment's authored span when the identifier covers more than that name.</summary>
+    public SourceSpan? NameSpan { get; init; }
+}
 /// <summary>A member access expression: <c>target.member</c>.</summary>
 /// <param name="Target">The object or namespace expression.</param>
 /// <param name="Member">The member identifier.</param>
@@ -435,7 +440,10 @@ public sealed partial record MemberAccessExpressionNode(
     Length,
     Line,
     Column
-);
+) {
+    /// <summary>Gets the authored member name span.</summary>
+    public SourceSpan? NameSpan { get; init; }
+}
 /// <summary>A function or operation invocation: <c>name(arg1, name2: arg2)</c>.</summary>
 /// <param name="Name">The function or operation name.</param>
 /// <param name="Arguments">The positional and named argument expressions.</param>
@@ -458,6 +466,8 @@ public sealed partial record CallExpressionNode(
 ) {
     /// <summary>Whether the call invokes a builtin already resolved at the site that passed it.</summary>
     public bool IsBuiltin { get; internal init; }
+    /// <summary>Gets the authored span of the callee's last segment.</summary>
+    public SourceSpan? NameSpan { get; init; }
 }
 /// <summary>An argument to a call expression, optionally named.</summary>
 /// <param name="Name">The parameter name when explicitly named.</param>
@@ -501,6 +511,99 @@ public sealed partial record BinaryExpressionNode(
     Line,
     Column
 );
+/// <summary>A run of infix operators of one binding level written without grouping, three operands or more:
+/// <c>a + b - c + d</c>. It stands for the left-associated operations <c>((a + b) - c) + d</c>, one node however long
+/// the run, so its length is no nesting: the parser, the trivia walk, the evaluator and the printer each walk its
+/// operands in a loop. Two operands are a <see cref="BinaryExpressionNode"/>; a coalescence (<c>??</c>) never forms
+/// a run.</summary>
+/// <param name="Operands">The operands in written order, at least three.</param>
+/// <param name="Operators">The operators, one fewer than the operands: <c>Operators[i]</c> joins the run before it to
+/// <c>Operands[i + 1]</c>.</param>
+/// <param name="Ends">For each operator, the source offset just past the operand it joins, where the left-associated
+/// operation it stands for ends; every such operation starts where the run does.</param>
+/// <param name="Offset">The character offset within the source text.</param>
+/// <param name="Length">The character length of the node span.</param>
+/// <param name="Line">The 1-based line number in source text.</param>
+/// <param name="Column">The 1-based column number in source text.</param>
+public sealed partial record ChainExpressionNode(
+    IReadOnlyList<ExpressionNode> Operands,
+    IReadOnlyList<string> Operators,
+    IReadOnlyList<int> Ends,
+    int Offset = 0,
+    int Length = 0,
+    int Line = 1,
+    int Column = 1
+) : ExpressionNode(
+    Offset,
+    Length,
+    Line,
+    Column
+) {
+    /// <summary>Returns the left-associated operation the operator at <paramref name="index"/> stands for, over the
+    /// value of the run before it: the node the parser would have built for that operator, with its span.</summary>
+    /// <param name="index">The operator's index.</param>
+    /// <param name="left">The run before the operator, or a stand-in for it.</param>
+    /// <returns>The operation.</returns>
+    public BinaryExpressionNode Link(int index, ExpressionNode left) => new(
+        Column: Column,
+        Left: left,
+        Length: (Ends[index] - Offset),
+        Line: Line,
+        Offset: Offset,
+        Operator: Operators[index],
+        Right: Operands[index + 1]
+    ) {
+        Trivia = Trivia.TokenLink(index),
+    };
+    /// <summary>Returns the run as the left-associated operations it stands for, for a consumer that reads two
+    /// operands at a time. The result nests as deep as the run is long.</summary>
+    /// <returns>The outermost operation, parenthesized when the run is.</returns>
+    public BinaryExpressionNode ToBinary() {
+        var folded = Operands[0];
+
+        for (var index = 0; (index < Operators.Count); index++) {
+            folded = Link(index: index, left: folded);
+        }
+        var outer = (BinaryExpressionNode)folded;
+
+        return (outer with { Parenthesized = Parenthesized, Trivia = (Trivia with { AfterToken = outer.Trivia.AfterToken, BeforeToken = outer.Trivia.BeforeToken, TokenLinks = null }) });
+    }
+}
+/// <summary>A run of one prefix operator written over one operand, two or more: <c>not not ready</c>, <c>- -x</c>. It
+/// stands for the operator applied <see cref="Count"/> times, innermost first, one node however long the run.</summary>
+/// <param name="Operator">The operator token (<c>not</c>, <c>-</c> or <c>~</c>).</param>
+/// <param name="Count">How many times the operator is written, at least two.</param>
+/// <param name="Operand">The expression the innermost operator applies to.</param>
+/// <param name="Offset">The character offset within the source text.</param>
+/// <param name="Length">The character length of the node span.</param>
+/// <param name="Line">The 1-based line number in source text.</param>
+/// <param name="Column">The 1-based column number in source text.</param>
+public sealed partial record PrefixChainExpressionNode(
+    string Operator,
+    int Count,
+    ExpressionNode Operand,
+    int Offset = 0,
+    int Length = 0,
+    int Line = 1,
+    int Column = 1
+) : ExpressionNode(
+    Offset,
+    Length,
+    Line,
+    Column
+) {
+    /// <summary>Returns the run as the nested prefix operations it stands for, for a consumer that reads one operator
+    /// at a time. The result nests as deep as the run is long.</summary>
+    /// <returns>The outermost operation, parenthesized when the run is.</returns>
+    public UnaryExpressionNode ToUnary() {
+        var nested = new UnaryExpressionNode(Column: Column, Length: Length, Line: Line, Offset: Offset, Operand: Operand, Operator: Operator);
+
+        for (var index = 1; (index < Count); index++) {
+            nested = new UnaryExpressionNode(Column: Column, Length: Length, Line: Line, Offset: Offset, Operand: nested, Operator: Operator);
+        }
+        return (nested with { Parenthesized = Parenthesized, Trivia = Trivia });
+    }
+}
 /// <summary>A conditional expression: <c>condition ? whenTrue : whenFalse</c>, the rule language's own spelling of
 /// <c>ExpressionOp.Select</c>. It binds looser than every infix operator and associates to the right, so
 /// <c>a ? x : b ? y : z</c> reads as a chain.</summary>
@@ -686,7 +789,7 @@ public sealed partial record ForStatementNode(
     string Item,
     string? Index,
     ExpressionNode Sequence,
-    IReadOnlyList<StatementNode> Body,
+    [property: SyntaxBody(nameof(ForStatementNode.Sequence))] IReadOnlyList<StatementNode> Body,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -710,8 +813,8 @@ public sealed partial record ForStatementNode(
 /// <param name="Column">The 1-based column number in source text.</param>
 public sealed partial record ConditionalStatementNode(
     ExpressionNode Condition,
-    IReadOnlyList<StatementNode> Then,
-    IReadOnlyList<StatementNode>? Else,
+    [property: SyntaxBody(nameof(ConditionalStatementNode.Condition))] IReadOnlyList<StatementNode> Then,
+    [property: SyntaxBody(alternate: true)] IReadOnlyList<StatementNode>? Else,
     int Offset = 0,
     int Length = 0,
     int Line = 1,
@@ -721,11 +824,7 @@ public sealed partial record ConditionalStatementNode(
     Length,
     Line,
     Column
-) {
-    /// <summary>Gets the source offset of the <c>{</c> that opened <see cref="Then"/>, or <c>-1</c> when constructed
-    /// synthetically without source text.</summary>
-    public int BodyOpenOffset { get; init; } = -1;
-}
+);
 /// <summary>An index read: <c>target[index]</c>. An array takes a whole-number index, an object takes a string
 /// key.</summary>
 /// <param name="Target">The indexed expression.</param>

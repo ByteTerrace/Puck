@@ -19,7 +19,16 @@ public sealed partial class WorldInputRuntime {
         (m_host.Body(index: body) is { } target) && ((source == BodyScriptSource) ||
         ((target.Source.ProducerName == source) && m_host.Population.SupportsSource(body, target.Source, out _))));
 
-    internal PlayerIntent AdmitScriptSnapshot(Principal actor, int body, PlayerIntent image, ulong tick) {
+    /// <summary>Admits the input a body holds for one actor (its presses and its tape) as this tick's complete observation
+    /// through the actor's own controller session, and returns what was accepted, projected onto the body's channels. A
+    /// controller session can never write another owner's history; an owner's own presses are its own
+    /// (<see cref="TryPress"/>), and never held here.</summary>
+    /// <param name="actor">The principal the input was scripted under.</param>
+    /// <param name="body">The body's population index.</param>
+    /// <param name="image">The actor's image on the body's channels this tick.</param>
+    /// <param name="tick">The simulation tick.</param>
+    /// <returns>The accepted image on the body's channels; neutral when the admission was refused.</returns>
+    internal PlayerIntent AdmitBodyScript(Principal actor, int body, PlayerIntent image, ulong tick) {
         m_host.Population.ThrowIfPartitioned();
         if (TryPublishSnapshotCore(actor, body, BodyScriptSource, image, tick, default, out var owner, out var principal, out var batch, out var reason) &&
             TryAdmitSynchronized(alreadyPermitted: (actor.Kind == PrincipalKind.World), batch: in batch, owner: owner!, reason: out reason)) { return ProjectSnapshot(batch: batch, body: body); }
@@ -27,19 +36,23 @@ public sealed partial class WorldInputRuntime {
         m_host.Output.Narrate("input.refused", reason);
         return default;
     }
-    /// <summary>Returns whether a body holds a script controller, whose interval its step admits.</summary>
+    /// <summary>Returns whether a body has scripted input still to admit: a script controller, or an input owner routing
+    /// it whose own presses are in flight or still hold a level. Its step then runs where the input runtime is reached.</summary>
     /// <param name="body">The body's population index.</param>
-    /// <returns><see langword="true"/> when some owner of the body is a script controller.</returns>
+    /// <returns><see langword="true"/> when some owner of the body has scripted input to admit.</returns>
     internal bool HasBodyScripts(int body) {
         if (!m_bodyOwners.TryGetValue(key: body, value: out var owners)) { return false; }
         foreach (var owner in owners) {
-            if (owner.Controller is { Source: BodyScriptSource }) { return true; }
+            if ((owner.Controller is { Source: BodyScriptSource }) || ((owner.Controller is null) && owner.Input.ScriptActive)) { return true; }
         }
         return false;
     }
-    /// <summary>Finishes the interval of every script controller of the body that did not observe this tick. A
-    /// controller admitted under an earlier generation of the body (it left through a door and came back) has no
-    /// interval in this admission and is retired first, so completing the rest never changes the owner list it walks.</summary>
+    /// <summary>Finishes the interval of every script controller of the body that did not observe this tick: a neutral
+    /// observation, which releases what was held and rearms a released source. A controller admitted under an earlier
+    /// generation of the body (it left through a door and came back) has no interval in this admission and is retired
+    /// first, so completing the rest never changes the owner list it walks.</summary>
+    /// <param name="body">The body's population index.</param>
+    /// <param name="tick">The simulation tick.</param>
     internal void CompleteBodyScripts(int body, ulong tick) {
         m_host.Population.ThrowIfPartitioned();
         if (!m_bodyOwners.TryGetValue(key: body, value: out var owners)) { return; }
@@ -61,7 +74,7 @@ public sealed partial class WorldInputRuntime {
 
             if ((owner.Controller is not { Source: BodyScriptSource } origin) || (origin.ObservationTick == tick) ||
                 !m_host.GrantTable.IsLiveSession(principal: owner.Principal)) { continue; }
-            _ = AdmitScriptSnapshot(actor: origin.Actor, body: body, image: default, tick: tick);
+            _ = AdmitBodyScript(actor: origin.Actor, body: body, image: default, tick: tick);
         }
     }
     /// <summary>Admits a world's own compiled producer before its body consumes the resulting image. The
@@ -93,14 +106,15 @@ public sealed partial class WorldInputRuntime {
         return projection;
     }
 
-    private PlayerIntent ProjectSnapshot(int body, in WorldInputBatch batch) {
-        if (batch.Image == default) { return default; }
-        var target = m_host.Body(index: body)!;
-        var mapping = Catalog.Mappings[batch.Mapping];
+    private PlayerIntent ProjectSnapshot(int body, in WorldInputBatch batch) => ((batch.Image == default)
+        ? default
+        : Project(image: batch.Image, mapping: Catalog.Mappings[batch.Mapping], target: m_host.Body(index: body)!.Channels));
+    // Re-addresses an image addressed under an owner's mapping onto a body's channel table, by channel name.
+    private static PlayerIntent Project(in PlayerIntent image, WorldInputMapping mapping, WorldChannelTable target) {
         var channels = mapping.Channels;
-        if (ReferenceEquals(objA: channels, objB: target.Channels)) { return batch.Image; }
+        if (ReferenceEquals(objA: channels, objB: target)) { return image; }
         var accepted = default(ChannelValues);
-        var remap = channels.RemapTo(target: target.Channels);
+        var remap = channels.RemapTo(target: target);
 
         foreach (var logical in mapping.Live) {
             var address = mapping.Address(logicalId: logical);
@@ -110,12 +124,12 @@ public sealed partial class WorldInputRuntime {
 
             if (destination < 0) { continue; }
             if (channels.Shape(ordinal: address) == ChannelShape.Relative) {
-                accepted.SetRelative(ordinal: destination, value: batch.Image.Channels.Relative(ordinal: address));
+                accepted.SetRelative(ordinal: destination, value: image.Channels.Relative(ordinal: address));
             } else {
-                accepted[destination] = batch.Image[address];
+                accepted[destination] = image[address];
             }
         }
-        return batch.Image with { Channels = accepted };
+        return image with { Channels = accepted };
     }
 
     /// <summary>Publishes a complete synthetic observation through a generation-bearing input session. The caller
@@ -183,20 +197,25 @@ public sealed partial class WorldInputRuntime {
         }
         return true;
     }
-    // Observes the snapshot into the owner's producer and publishes its batch, over storage the producer lends.
+    // Observes the snapshot into a controller's producer and publishes its batch, over storage the producer lends. The
+    // producer is resumed from the owner's accepted state, and is only ever published outside a kit step: a refused
+    // sweep rewinds the owner, never the producer, so a publication inside one could leave the two apart.
     private bool TryPublishSnapshotOf(Owner owner, WorldInputCatalog catalog, PlayerIntent image, ulong tick, WorldChannelTable observedChannels,
         ReadOnlySpan<WorldInputEvent> observations, out Owner? resolvedOwner, out Principal principal, out WorldInputBatch batch, out string reason) {
+        if (m_kitStep) { throw new InvalidOperationException(message: "A snapshot producer published inside a kit step, whose refused sweep would rewind its owner and not it."); }
         resolvedOwner = null;
         principal = default;
         batch = default;
         reason = string.Empty;
         var input = owner.Input;
-        var producer = owner.Producer ??= WorldInputProducer.FromAccepted(catalog, input.Mapping, input.Sources,
-            (m_host.Definition.InputHistory?.MaximumEventsPerStep ?? 128), input.Revision, input.Epoch, input.Sequence, input.Image);
+        var stream = owner.Snapshot;
+        var inputSources = input.Sources;
+        var acceptedImage = input.Image;
+        var producer = stream.Producer ??= WorldInputProducer.FromAccepted(catalog, input.Mapping, inputSources,
+            (m_host.Definition.InputHistory?.MaximumEventsPerStep ?? 128), input.Revision, input.Epoch, input.Sequence, acceptedImage);
 
-        producer.Reconcile(input.Revision, input.Epoch, input.Mapping, input.Image, input.Sources);
-        var origin = owner.Controller!.Value;
-        var activationSequence = origin.ActivationSequence;
+        producer.Reconcile(input.Revision, input.Epoch, input.Mapping, acceptedImage, inputSources);
+        var activationSequence = owner.Controller!.Value.ActivationSequence;
         var continuingOnly = ((input.Epoch > 1) && (input.LastSwitch.Tick == tick));
 
         if (!continuingOnly) {
@@ -208,20 +227,19 @@ public sealed partial class WorldInputRuntime {
 
                 if (!accepted) { reason = "input.observation: recorded observation does not belong to the current semantic profile"; return false; }
             }
-            var inputSources = input.Sources;
-            if (!ReferenceEquals(objA: owner.SnapshotChannels, objB: observedChannels) ||
-                !ReferenceEquals(objA: owner.SnapshotCatalog, objB: catalog) ||
-                (owner.SnapshotAddresses.Length != inputSources.Length)) {
-                var addresses = ((owner.SnapshotAddresses.Length == inputSources.Length) ? owner.SnapshotAddresses : new int[inputSources.Length]);
+            if (!ReferenceEquals(objA: stream.Channels, objB: observedChannels) ||
+                !ReferenceEquals(objA: stream.Catalog, objB: catalog) ||
+                (stream.Addresses.Length != inputSources.Length)) {
+                var addresses = ((stream.Addresses.Length == inputSources.Length) ? stream.Addresses : new int[inputSources.Length]);
 
                 for (var sourceIndex = 0; (sourceIndex < inputSources.Length); sourceIndex++) {
                     addresses[sourceIndex] = (observedChannels.TryGetOrdinal(name: catalog.Channels[inputSources[sourceIndex].Source.Channel].Name, ordinal: out var resolved) ? resolved : -1);
                 }
-                owner.SnapshotAddresses = addresses;
-                owner.SnapshotChannels = observedChannels;
-                owner.SnapshotCatalog = catalog;
+                stream.Addresses = addresses;
+                stream.Channels = observedChannels;
+                stream.Catalog = catalog;
             }
-            var cachedAddresses = owner.SnapshotAddresses;
+            var cachedAddresses = stream.Addresses;
             var relative = false;
 
             for (var sourceIndex = 0; (sourceIndex < inputSources.Length); sourceIndex++) {
@@ -234,13 +252,13 @@ public sealed partial class WorldInputRuntime {
                 // A snapshot's newly nonzero channel is one activation; all its later samples retain that origin.
                 _ = producer.ObserveSnapshotAt(index: sourceIndex, rawValue: raw, tick: tick, activationSequence: ref activationSequence);
             }
-            owner.SnapshotRelative = relative;
+            stream.Relative = relative;
         }
-        owner.Controller = origin with { ActivationSequence = activationSequence, ObservationTick = tick };
+        if (owner.Controller is { } origin) { owner.Controller = origin with { ActivationSequence = activationSequence, ObservationTick = tick }; }
         if (producer.CaptureLost) { Reset(owner.Principal); reason = "input.capacity: synthetic snapshot exceeds the event allowance"; return false; }
         resolvedOwner = owner;
         principal = owner.Principal;
-        batch = producer.PublishBorrowed(tick, (continuingOnly ? input.Image.SourceRay : image.SourceRay));
+        batch = producer.PublishBorrowed(tick, (continuingOnly ? acceptedImage.SourceRay : image.SourceRay));
         reason = string.Empty;
         return true;
     }
@@ -265,7 +283,7 @@ public sealed partial class WorldInputRuntime {
                 continue;
             }
             if (TryPublishSnapshot(actor, owner.Body, source, default, tick, out var principal, out var batch, out _) &&
-                !TryAdmit(batch: batch, bodyIndex: owner.Body, principal: principal, reason: out _)) { owner.Producer = null; }
+                !TryAdmit(batch: batch, bodyIndex: owner.Body, principal: principal, reason: out _)) { owner.Snapshot.Producer = null; }
         }
     }
     /// <summary>Cancels a detached, disabled or replaced producer. Reattachment receives a new session generation.</summary>
@@ -275,11 +293,11 @@ public sealed partial class WorldInputRuntime {
                 !m_host.GrantTable.IsLiveSession(principal: owner.Principal)) { continue; }
             Reset(owner.Principal);
             m_host.GrantTable.MarkObserverEnded(session: owner.Principal);
-            owner.Producer = null;
+            owner.Snapshot.Producer = null;
         }
     }
 
     internal void RejectControllerBatch(Principal principal) {
-        if (m_owners.TryGetValue(key: principal, value: out var owner) && (owner.Controller is not null)) { owner.Producer = null; }
+        if (m_owners.TryGetValue(key: principal, value: out var owner) && (owner.Controller is not null)) { owner.Snapshot.Producer = null; }
     }
 }

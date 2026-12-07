@@ -73,7 +73,7 @@ function galleryModulesRested(floors, puzzles, rentals) = {
 }
 // Every module on the floor that holds it: the gallery as the owner laid it out. The holiday firs stand in their own
 // Christmas theme lab, not the gallery (the owner's ruling).
-let galleryScaleMin = 0.25
+let galleryScaleMin = 0.125
 let galleryScaleMax = 2
 let galleryFloorsAll = [
   galleryFloorOf(0, ["lifts", "displays", "tree", "climbingWall", "stewards"])
@@ -305,27 +305,33 @@ function liftShaftBox(car) = {
 let liftPanelAcross = -1.35
 let liftPanelHeight = 1.2
 let liftFront = (0 - liftCarFromEdge)
-let galleryLiftLandings = flatMap(galleryLifts, car => map(range(0, 4), k => {
-  car: car.id
-  key: car.key
-  level: k
-  at: liftPoint(car, [liftPanelAcross, (galleryFloor[k] + liftPanelHeight), (liftFront - 0.04)])
-  yaw: car.yaw
-  reach {
-    x0: minimum(
-      liftPoint(car, [(liftPanelAcross - 0.45), 0, 0])[0],
-      liftPoint(car, [(liftPanelAcross + 0.45), 0, 0])[0]
-    )
-    x1: maximum(
-      liftPoint(car, [(liftPanelAcross - 0.45), 0, 0])[0],
-      liftPoint(car, [(liftPanelAcross + 0.45), 0, 0])[0]
-    )
-    y0: (galleryFloor[k] - 0.5)
-    y1: (galleryFloor[k] + 1)
-    z0: minimum(liftPoint(car, [0, 0, liftFront])[2], liftPoint(car, [0, 0, (liftFront - 1.3)])[2])
-    z1: maximum(liftPoint(car, [0, 0, liftFront])[2], liftPoint(car, [0, 0, (liftFront - 1.3)])[2])
-  }
-}))
+let galleryLiftLandings = flatMap(
+  galleryLifts,
+  car => map(
+    range(0, 4),
+    k => {
+      car: car.id
+      key: car.key
+      level: k
+      at: liftPoint(car, [liftPanelAcross, (galleryFloor[k] + liftPanelHeight), (liftFront - 0.04)])
+      yaw: car.yaw
+      reach {
+        x0: minimum(
+          liftPoint(car, [(liftPanelAcross - 0.45), 0, 0])[0],
+          liftPoint(car, [(liftPanelAcross + 0.45), 0, 0])[0]
+        )
+        x1: maximum(
+          liftPoint(car, [(liftPanelAcross - 0.45), 0, 0])[0],
+          liftPoint(car, [(liftPanelAcross + 0.45), 0, 0])[0]
+        )
+        y0: (galleryFloor[k] - 0.5)
+        y1: (galleryFloor[k] + 1)
+        z0: minimum(liftPoint(car, [0, 0, liftFront])[2], liftPoint(car, [0, 0, (liftFront - 1.3)])[2])
+        z1: maximum(liftPoint(car, [0, 0, liftFront])[2], liftPoint(car, [0, 0, (liftFront - 1.3)])[2])
+      }
+    }
+  )
+)
 // Where a body stands on a landing before a car's door, facing it, and inside the car, facing its door.
 function liftLandingStand(car, level) = liftPoint(car, [0, galleryFloor[level], (liftFront - 1.6)])
 function liftLandingYaw(car) = ((car.yaw + 180) % 360)
@@ -339,20 +345,26 @@ function liftLandingYaw(car) = ((car.yaw + 180) % 360)
 let galleryPortalLevel = 3
 let galleryPortalBayList = map(range(0, 6), i => ((treeBay - 2) + i))
 let galleryPortalBays = concat(
-  map(galleryPortalBayList, b => {
-    side: "south"
-    bay: b
-    at [bayX(b), galleryFloor[galleryPortalLevel], (wingSouth + galleryWall)]
-    yaw: 180
-    wall: (wingSouth + galleryWall)
-  }),
-  map(galleryPortalBayList, b => {
-    side: "north"
-    bay: b
-    at [bayX(b), galleryFloor[galleryPortalLevel], galleryNorth]
-    yaw: 0
-    wall: galleryNorth
-  })
+  map(
+    galleryPortalBayList,
+    b => {
+      side: "south"
+      bay: b
+      at [bayX(b), galleryFloor[galleryPortalLevel], (wingSouth + galleryWall)]
+      yaw: 180
+      wall: (wingSouth + galleryWall)
+    }
+  ),
+  map(
+    galleryPortalBayList,
+    b => {
+      side: "north"
+      bay: b
+      at [bayX(b), galleryFloor[galleryPortalLevel], galleryNorth]
+      yaw: 0
+      wall: galleryNorth
+    }
+  )
 )
 // Whether a window bay centred at `at` along a level-3 outer face keeps clear of every portal bay.
 function galleryPortalClear(at) = (count(
@@ -364,6 +376,10 @@ function galleryPortalClear(at) = (count(
 let bayWidth = 3.2
 let bayHeight = 3.1
 let baySill = 0.6
+// The surround's jambs and the head and sill's run past them (windowSurround), slimmer than the kit's so a bay's
+// surround spans 3.96 m and stops 4 cm short of its neighbour's 4 m along.
+let bayJamb = 0.18
+let bayOverhang = 0.02
 // The nave's end wall is the tallest, most glazed wall (the owner's ruling), in five parts across the nave that never
 // overlap: a lift's shaft in each corner, the climbing wall up the middle from the floor to the ceiling, and between
 // each shaft and the wall a tall bay one window bay wide, clear glass through levels 0 and 1 and stained glass through
@@ -541,13 +557,19 @@ let toyboxPlan = [
   { bay: 8, kind: "cabinet", look: 2, cartridge: "moving-sprite" }
 ]
 // Every station, south then north, with the name of the deck it hosts, its side's row for its kind and its facing.
-let toyboxStations = flatMap(toyboxSides, side => map(toyboxPlan, s => (s with {
-  id: $"{s.kind}-{side.name}-{s.bay}"
-  machine: $"toybox-{s.kind}-{side.name}-{s.bay}"
-  row: ((s.kind == "cabinet") ? side.cabinetRow : side.televisionRow)
-  yaw: side.yaw
-  facing: side.facing
-})))
+let toyboxStations = flatMap(
+  toyboxSides,
+  side => map(
+    toyboxPlan,
+    s => (s with {
+      id: $"{s.kind}-{side.name}-{s.bay}"
+      machine: $"toybox-{s.kind}-{side.name}-{s.bay}"
+      row: ((s.kind == "cabinet") ? side.cabinetRow : side.televisionRow)
+      yaw: side.yaw
+      facing: side.facing
+    })
+  )
+)
 let toyboxMachines = map(toyboxStations, s => s.machine)
 // The stations' screen indices: the debug world's other screens hold 0 to 17 (devices.puck, range.puck, alchemy.puck,
 // desktop.puck, granaries.puck), so the toybox's start at 20, one to a station in toyboxStations' order.
@@ -577,11 +599,17 @@ function galleryFacingNave(z) = ((z < ((arcadeSouth + arcadeNorth) / 2)) ? 0 : 1
 // Every station of a building standing in `frame`, in the world's frame, south row then north, each west to east. A
 // station's creation's floor lies 0.5 m under its origin (the standard's gameStationFloor), so it stands on level 2. A
 // galleryGames reads these coordinates in the local frame and parents the station there.
-function galleryGameStationsIn(frame) = flatMap(galleryGameRows, row => map(range(0, length(galleryGameBays)), n => {
-  id: $"{row.name}{n + 1}"
-  at: galleryAt(frame, [bayX(galleryGameBays[n]), (galleryFloor[gameStationLevel] - 0.5), row.z])
-  yaw: frameYaw(frame, galleryFacingNave(row.z))
-}))
+function galleryGameStationsIn(frame) = flatMap(
+  galleryGameRows,
+  row => map(
+    range(0, length(galleryGameBays)),
+    n => {
+      id: $"{row.name}{n + 1}"
+      at: galleryAt(frame, [bayX(galleryGameBays[n]), (galleryFloor[gameStationLevel] - 0.5), row.z])
+      yaw: frameYaw(frame, galleryFacingNave(row.z))
+    }
+  )
+)
 let galleryGameStations = galleryGameStationsIn(galleryFrame)
 // The stations a building whose level 2 holds its game stations stands (games.puck): the plan's first
 // `galleryRoomStood`, every one, since the stations play one set of rules (game-station.md, "Cost").
@@ -722,10 +750,13 @@ let timeNetOpening = {
 let timeTileCount = 5
 let timeTileRadius = 0.4
 let timeTilesCentre = [bayX(timeButtonBay), galleryFloor[toyboxLevel], tileZ((wallRowNorth - 2))]
-let timeTiles = map(range(0, timeTileCount), i => {
-  id: $"time-tile-{i}"
-  at: (timeTilesCentre + [(1.6 * cosine((200 + (35 * i)) * 1deg)), 0, (1.6 * sine((200 + (35 * i)) * 1deg))])
-})
+let timeTiles = map(
+  range(0, timeTileCount),
+  i => {
+    id: $"time-tile-{i}"
+    at: (timeTilesCentre + [(1.6 * cosine((200 + (35 * i)) * 1deg)), 0, (1.6 * sine((200 + (35 * i)) * 1deg))])
+  }
+)
 let timeTease = 90
 // A field cast at an unlocked station holds it for fifteen minutes of real time, and its caster's next cast waits as
 // long, so the field stays where it was spent.

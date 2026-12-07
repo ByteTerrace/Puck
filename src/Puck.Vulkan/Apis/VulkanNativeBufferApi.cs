@@ -9,6 +9,8 @@ namespace Puck.Vulkan;
 /// memory-type selection, allocation and bind, host mapping, and the matching destroy, through the device's command table.
 /// </summary>
 public sealed unsafe class VulkanNativeBufferApi : IVulkanBufferApi {
+    // The name a buffer's own memory, mapped apart from any arena block, is listed under in HostMappedViews.
+    private const string DedicatedName = "vulkan-dedicated-buffer";
     private const uint MemoryPropertyDeviceLocalBit = 0x00000001;
     private const uint MemoryPropertyHostCoherentBit = 0x00000004;
     private const uint MemoryPropertyHostCachedBit = 0x00000008;
@@ -141,6 +143,7 @@ public sealed unsafe class VulkanNativeBufferApi : IVulkanBufferApi {
             0,
             out var mappedMemory
         ).ThrowIfFailed(device: handles.Device, operation: "vkMapMemory");
+        HostMappedViews.Add(address: mappedMemory, bytes: checked((long)sizeBytes), key: handles.Memory, name: DedicatedName);
 
         return mappedMemory;
     }
@@ -151,6 +154,7 @@ public sealed unsafe class VulkanNativeBufferApi : IVulkanBufferApi {
             return;
         }
 
+        HostMappedViews.Remove(key: handles.Memory);
         handles.Device.UnmapMemory(
             handles.Device.Handle,
             handles.Memory

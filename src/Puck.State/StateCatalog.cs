@@ -111,6 +111,7 @@ public sealed class StateCatalog {
     private readonly int[][] m_containingZones;
     private readonly int[][] m_dependentRows;
     private readonly int[][] m_nestedClocks;
+    private readonly int[][] m_derivedRows;
     private readonly EffectiveBehavior[] m_defaultBehaviors;
     private readonly Dictionary<CellName, EffectiveBehavior>?[] m_cellBehaviors;
 
@@ -196,6 +197,22 @@ public sealed class StateCatalog {
         m_nestedClocks = new int[rows.Length][];
         for (var ordinal = 0; ordinal < rows.Length; ordinal++) {
             m_nestedClocks[ordinal] = (nestedByParent.TryGetValue(key: ordinal, value: out var children) ? children.ToArray() : []);
+        }
+        var derivedBySource = new Dictionary<int, List<int>>();
+        for (var ordinal = 0; ordinal < rows.Length; ordinal++) {
+            if (rows[ordinal].Inverse is not { } inverse) { continue; }
+            foreach (var source in (ReadOnlySpan<CellName>)[inverse.Tokens, inverse.Codes]) {
+                if (!TryResolve(lane: StateLane.Document, name: source.Value, handle: out var sourceHandle)) { continue; }
+                if (!derivedBySource.TryGetValue(key: sourceHandle.Ordinal, value: out var derived)) {
+                    derived = [];
+                    derivedBySource.Add(key: sourceHandle.Ordinal, value: derived);
+                }
+                if (!derived.Contains(item: ordinal)) { derived.Add(item: ordinal); }
+            }
+        }
+        m_derivedRows = new int[rows.Length][];
+        for (var ordinal = 0; ordinal < rows.Length; ordinal++) {
+            m_derivedRows[ordinal] = (derivedBySource.TryGetValue(key: ordinal, value: out var derived) ? derived.ToArray() : []);
         }
         m_pools = Array.AsReadOnly(array: pools);
         m_poolsByName = pools.ToDictionary(keySelector: static pool => pool.Name.Value, comparer: StringComparer.Ordinal);
@@ -289,6 +306,23 @@ public sealed class StateCatalog {
     /// <param name="rowOrdinal">The parent row's catalog ordinal.</param>
     /// <returns>The nested rows in declaration order, or an empty list.</returns>
     public ReadOnlySpan<int> NestedClocks(int rowOrdinal) => RowsOf(table: m_nestedClocks, rowOrdinal: rowOrdinal);
+    /// <summary>Gets the ordinals of every row the arena recomputes when the supplied row changes: each board derived
+    /// from it as its token or code row (<see cref="StateRowShape.Inverse"/>). A write to the row can change a cell of
+    /// each, so they belong to the write's footprint wherever a reader asks what a write can move. Declarations alone
+    /// decide.</summary>
+    /// <param name="rowOrdinal">The source row's catalog ordinal.</param>
+    /// <returns>The derived rows in declaration order, or an empty list.</returns>
+    public ReadOnlySpan<int> DerivedRows(int rowOrdinal) => RowsOf(table: m_derivedRows, rowOrdinal: rowOrdinal);
+    /// <summary>Returns whether a read of one of the row's cells by a literal key goes through a slot the arena plans once
+    /// (<see cref="StateArena.TryReadPlannedNumber"/>): a stored, trait-free numeric document row whose cells the key-to-slot
+    /// map holds (a slot, keyed or ordered row). Any other row resolves the key on every read. Declarations alone decide;
+    /// the arena's own test reads the same facts from its layout.</summary>
+    /// <param name="rowOrdinal">The row's catalog ordinal.</param>
+    /// <returns><see langword="true"/> when a literal read of the row is planned.</returns>
+    public bool PlansReads(int rowOrdinal) => ((((uint)rowOrdinal) < ((uint)m_rows.Count)) &&
+        (m_descriptors[rowOrdinal].Lane == StateLane.Document) && !m_descriptors[rowOrdinal].HostOwned &&
+        (m_descriptors[rowOrdinal].Shape is RowShape.Slot or RowShape.Keyed or RowShape.Ordered) &&
+        (m_rows[rowOrdinal].Kind is not (CellKind.Text or CellKind.Vector)) && !ArenaLayout.HasTraits(row: m_rows[rowOrdinal]));
     // One row's entry in a per-row table of row ordinals, empty past the table.
     private static ReadOnlySpan<int> RowsOf(int[][] table, int rowOrdinal) => (((uint)rowOrdinal < (uint)table.Length) ? table[rowOrdinal] : []);
     /// <summary>Gets the compiled pools in declaration order.</summary>
@@ -1115,54 +1149,72 @@ public sealed class StateCatalog {
             allPoolOrdinals[section!.PairPools![index].Name.Value] = ((section.Pools?.Count ?? 0) + index);
         }
         foreach (var declaredPool in (section?.Pools ?? [])) {
-            var record = recordsByName[declaredPool.Record.Value];
+            if (!recordsByName.TryGetValue(key: declaredPool.Record.Value, value: out var record) ||
+                !ordinalsByName.TryGetValue(key: PoolRowName(pool: declaredPool, "live").Value, value: out var liveOrdinal) ||
+                !ordinalsByName.TryGetValue(key: PoolRowName(pool: declaredPool, "generation").Value, value: out var generationOrdinal)) {
+                continue;
+            }
             var fields = new List<StatePoolFieldDescriptor>();
 
             for (var fieldOrdinal = 0; (fieldOrdinal < (record.Fields?.Count ?? 0)); fieldOrdinal++) {
                 var field = record.Fields![fieldOrdinal];
                 var rowName = PoolRowName(pool: declaredPool, "field", field.Name.Value);
 
+                if (!ordinalsByName.TryGetValue(key: rowName.Value, value: out var fieldRowOrdinal)) {
+                    continue;
+                }
+
                 fields.Add(item: new StatePoolFieldDescriptor(
                     Default: DefaultValue(field: field),
                     Kind: field.Kind,
                     Name: field.Name,
                     Ordinal: fieldOrdinal,
-                    RowOrdinal: ordinalsByName[rowName.Value],
+                    RowOrdinal: fieldRowOrdinal,
                     Declaration: field
                 ));
             }
 
             pools.Add(item: new StatePoolDescriptor(
                 Capacity: declaredPool.Capacity,
-                DomainRowOrdinal: ordinalsByName[PoolRowName(pool: declaredPool, "live").Value],
+                DomainRowOrdinal: liveOrdinal,
                 Fields: fields.AsReadOnly(),
-                GenerationRowOrdinal: ordinalsByName[PoolRowName(pool: declaredPool, "generation").Value],
+                GenerationRowOrdinal: generationOrdinal,
                 Name: declaredPool.Name,
                 Ordinal: pools.Count,
                 Record: declaredPool.Record
             ));
         }
         foreach (var declaredPool in (section?.PairPools ?? [])) {
-            var record = recordsByName[declaredPool.Record.Value];
-            var leftOrdinal = allPoolOrdinals[declaredPool.LeftPool.Value];
-            var rightOrdinal = allPoolOrdinals[declaredPool.RightPool.Value];
-            var capacity = (rows[ordinalsByName[PairPoolRowName(pool: declaredPool, "generation").Value]].Capacity ?? throw new InvalidOperationException(message: "Generated pair generation row has no capacity."));
+            if (!recordsByName.TryGetValue(key: declaredPool.Record.Value, value: out var record) ||
+                !allPoolOrdinals.TryGetValue(key: declaredPool.LeftPool.Value, value: out var leftOrdinal) ||
+                !allPoolOrdinals.TryGetValue(key: declaredPool.RightPool.Value, value: out var rightOrdinal) ||
+                !ordinalsByName.TryGetValue(key: PairPoolRowName(pool: declaredPool, "live").Value, value: out var pairLiveOrdinal) ||
+                !ordinalsByName.TryGetValue(key: PairPoolRowName(pool: declaredPool, "generation").Value, value: out var pairGenerationOrdinal) ||
+                !ordinalsByName.TryGetValue(key: PairPoolRowName(pool: declaredPool, "left").Value, value: out var pairLeftOrdinal) ||
+                !ordinalsByName.TryGetValue(key: PairPoolRowName(pool: declaredPool, "right").Value, value: out var pairRightOrdinal)) {
+                continue;
+            }
+            var capacity = (rows[pairGenerationOrdinal].Capacity ?? throw new InvalidOperationException(message: "Generated pair generation row has no capacity."));
             var fields = new List<StatePoolFieldDescriptor>();
 
             for (var fieldOrdinal = 0; (fieldOrdinal < (record.Fields?.Count ?? 0)); fieldOrdinal++) {
                 var field = record.Fields![fieldOrdinal];
 
+                if (!ordinalsByName.TryGetValue(key: PairPoolRowName(pool: declaredPool, "field", field.Name.Value).Value, value: out var pairFieldRowOrdinal)) {
+                    continue;
+                }
+
                 fields.Add(item: new StatePoolFieldDescriptor(
                     Default: DefaultValue(field: field), Kind: field.Kind, Name: field.Name, Ordinal: fieldOrdinal,
-                    RowOrdinal: ordinalsByName[PairPoolRowName(pool: declaredPool, "field", field.Name.Value).Value], Declaration: field));
+                    RowOrdinal: pairFieldRowOrdinal, Declaration: field));
             }
             pools.Add(item: new StatePoolDescriptor(
                 Ordinal: pools.Count, Name: declaredPool.Name, Record: declaredPool.Record, Capacity: capacity,
-                DomainRowOrdinal: ordinalsByName[PairPoolRowName(pool: declaredPool, "live").Value],
-                GenerationRowOrdinal: ordinalsByName[PairPoolRowName(pool: declaredPool, "generation").Value],
+                DomainRowOrdinal: pairLiveOrdinal,
+                GenerationRowOrdinal: pairGenerationOrdinal,
                 Fields: fields.AsReadOnly(), IsPair: true, LeftPoolOrdinal: leftOrdinal, RightPoolOrdinal: rightOrdinal,
                 MaxLive: declaredPool.MaxLive, Directed: declaredPool.Directed, AllowSelf: declaredPool.AllowSelf,
-                LeftRowOrdinal: ordinalsByName[PairPoolRowName(pool: declaredPool, "left").Value], RightRowOrdinal: ordinalsByName[PairPoolRowName(pool: declaredPool, "right").Value]));
+                LeftRowOrdinal: pairLeftOrdinal, RightRowOrdinal: pairRightOrdinal));
         }
 
         return new StateCatalog(

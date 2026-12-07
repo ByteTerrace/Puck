@@ -35,18 +35,31 @@ Build with `dotnet build src/Puck.SdfVm -c Release -nodeReuse:false`, which runs
 Driver hazards every kernel edit respects:
 
 - One `mapCore` call site per kernel; more samples go through the rolled `[loop]`. Never `[noinline]`: a real SPIR-V call loses the device on NVIDIA Vulkan.
-- One walk in `mapCore`: NVIDIA D3D12 on Turing takes a second walk for instanced programs too.
+- One walk in `mapCore`: NVIDIA D3D12 on Turing takes a second walk for instanced programs too. The walk is one loop with one shape site; a phase that loops on its own, or a second shape site, multiplies WARP's compile time ([WARP's quadratic JIT](../../../docs/upstream/warp-jit-quadratic.md)). Read a kernel's loop-weighted size with `puck shaders loop-weight <kernel>.dxil` before and after a change to the walk.
 - No signed `%` of a value that can be negative: `OpSRem` is wrong on NVIDIA Vulkan. Lift to non-negative and wrap as `uint`, as `sdfMeshIrradianceSlot` does.
 - Index local arrays by constants only; a dynamic index spills to local memory on NVIDIA Vulkan.
 - A fragment stage addresses per-pixel storage only under `!IsHelperLane()`. Check `sdfScreenSurfaceShades` before a screen-table read. Read a hit through `sdfMeshResolveHit`. An out-of-range read returns zero on D3D12 and loses the Vulkan device.
 - Include shared headers as `Shared/<name>.hlsli`, never `../`.
-- Keep control flow uniform around barriers and groupshared gathers.
+- Keep control flow uniform around barriers and groupshared gathers. Every kernel that counts work reaches `puckCountWork`'s group barrier, so a lane with nothing to shade stays, inactive, rather than returning while the rest of its group goes on (the binned quarter groups in `sdf-pixel-entry.hlsli`); only a whole group may leave early.
+- Combine dispatch-wide flags computed before a groupshared fill or barrier with `and()` and `or()`, never `&&` or `||`, the shared predicates they call included (`worldFinalShadingMode`, `sdfDebugComposesFinal`, `sdfViewsRateDecides`). On scalars `&&` and `||` short-circuit into a branch, and NVIDIA D3D12 on Turing then miscompiles the fill behind it ([the tile fill](../../../docs/upstream/nvidia-turing-resolve-fill.md)). Per-lane conditions (a hit, coverage) keep `&&`, and so does a uniform operand that guards a call with outputs.
+- Visit the distinct values of a wave's lanes with a loop every lane stays in, exiting on a wave-uniform value and bounded by `WaveGetLaneCount()` visits, so it ends on any device whatever its wave width or wave-op behaviour (`puckCountDetail`, `sampleScreenSource`). No loop's exit may wait on another group's progress. DXC's `-O3` deletes the waterfall form, `if (WaveReadLaneFirst(x) == x) { …; break; }`, where only the matching lanes leave, so every lane runs the body as one; SPIR-V keeps it, so only D3D12 misbehaves.
+- Bound every loop whose exit is a computed value (a float compare, a wave result, a groupshared counter) by its documented maximum, counted lane-locally, so it ends on any conforming device ([the hazard](../../../docs/development/hazards.md#a-gpu-loop-whose-exit-rests-on-float-or-wave-semantics)). The recorder names every dispatch, copy and clear as a step of its pass, a dispatch after its bound pipeline, so a stalled queue's breadcrumbs name the kernel; `SdfGpuWorkRecording.Step` names a run of them, such as the capture copies.
 
 The upstream defects behind the NVIDIA Vulkan rules are in [NVIDIA Vulkan SPIR-V defects](../../../docs/upstream/nvidia-vulkan-spirv-defects.md).
 
 ## Performance and cost
 
-Use `world.gpu-timing`, `world.budget`, `world.residency`, and `host.memory owners` to find the work and charge. Use `world.counters` to compare the amount of work submitted at matching endpoints. Read registers and spills from the driver's own statistics:
+Use `world.gpu-timing`, `world.budget`, `world.residency`, and `host.memory owners` to find the work and charge. Use `world.counters` to compare the amount of work submitted at matching endpoints.
+
+For a rare long frame:
+
+- `world.gpu-timing`'s `held-spike` keeps the longest host interval since the readout turned on, with its GPU frames around it. A large `start-gap` with frames of ordinary length means the CPU held the queue.
+- `host.frames` names the worst iterations' parts, and a fence wait of 20 ms or more names its `fence-site`.
+- Any frame-thread step of the pack that runs 10 ms or more writes an `[sdf.pack] long` line to stderr naming its sub-steps (`LongSteps`). The steps covered are the residencies' packs, the mesh staging, the store's plan and apply, and an upload's open, record, close and serve; `[d3d12.mapped] long map` and `[d3d12.heap] long create on <thread>` name a mapped growth's and a heap creation's.
+
+The frame thread never makes a device memory block: a frame-thread path that creates GPU memory and can wait a frame enters `GpuMemoryProvisioning.Defer()` and handles the deferred refusal (`GpuMemoryRefusedException.Deferred`) by asking again later. `world.counters gpu.blocks` shows blocks made on the placing thread against the provisioning thread. [The mapped backing](../../../docs/rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing)
+
+Read registers and spills from the driver's own statistics:
 
 - `world.shaders.status` prints `registers`, `waves`, `spilled`, `private` and `shared` per specialized kernel on Vulkan (`statistics=none` on D3D12).
 - `puck kernel-statistics [--directory <passes>] [--kernel <stem>]` prints the same headless.

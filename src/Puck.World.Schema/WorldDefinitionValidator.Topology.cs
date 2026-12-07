@@ -378,7 +378,7 @@ public static partial class WorldDefinitionValidator {
         ) {
             errors.Add(item: $"portals.portalDefaults.holdSeconds {defaults.HoldSeconds} must be finite and positive.");
         } else if (!FixedTickConversion.TryDurationEngineTicksExact(
-            seconds: ((decimal)defaults.HoldSeconds),
+            seconds: DecimalSpelling.Of(value: defaults.HoldSeconds),
             ticks: out _
         )) {
             errors.Add(item: $"portals.portalDefaults.holdSeconds {defaults.HoldSeconds} does not convert to an exact whole tick across the {FixedTickConversion.TicksPerSecond} engine-tick bridge.");
@@ -540,7 +540,7 @@ public static partial class WorldDefinitionValidator {
         }
 
         try {
-            return WorldFactsCompiler.CompileAll(definition: definition);
+            return WorldFactsCompiler.CompileAll(definition, context ??= WorldFactsCompiler.Context(definition));
         } catch (RuleException exception) {
             errors.Add(item: LocateRuleRefusal(
                 definition: definition,
@@ -1188,6 +1188,27 @@ public static partial class WorldDefinitionValidator {
                         ((2 * scatter.Radius) > scatter.Spacing)
                     ) {
                         errors.Add(item: $"{path}.radius must be at least 1 and at most spacing/2 (a disc never leaves its block; was {scatter.Radius} against spacing {scatter.Spacing}).");
+                    }
+
+                    break;
+                case WorldLatticeFill.Stroke stroke:
+                    if (!TopologyCompilation.FitsFixed(value: stroke.Value)) {
+                        errors.Add(item: $"{path} must carry a finite value.");
+                    }
+                    if (stroke.Points.Count < 2) {
+                        errors.Add(item: $"{path}.points needs at least two points (was {stroke.Points.Count}).");
+                    }
+                    foreach (var point in stroke.Points) {
+                        if (!TopologyCompilation.FitsFixed(value: point.X) || !TopologyCompilation.FitsFixed(value: point.Z)) {
+                            errors.Add(item: $"{path}.points must be finite (was {point}).");
+                            break;
+                        }
+                    }
+                    if (!TopologyCompilation.FitsFixed(value: stroke.Width) || (stroke.Width <= 0f)) {
+                        errors.Add(item: $"{path}.width must be finite and positive (was {stroke.Width}).");
+                    }
+                    if (!TopologyCompilation.FitsFixed(value: stroke.Falloff) || (stroke.Falloff < 0f)) {
+                        errors.Add(item: $"{path}.falloff must be finite and at least zero (was {stroke.Falloff}).");
                     }
 
                     break;

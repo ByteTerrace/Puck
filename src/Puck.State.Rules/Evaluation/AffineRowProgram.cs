@@ -7,8 +7,8 @@ namespace Puck.State.Rules;
 /// <para>Each subprogram that does not read the row is evaluated whole by the one evaluator
 /// (<see cref="RuleExpressions.Evaluate"/>), so a fold, a call, a board query or a local keeps exactly the meaning a
 /// live evaluation gives it. Only the steps that carry the row's cells are lowered here: a literal cell read, a sum
-/// over the whole row, addition, subtraction, negation, a product with one factor that does not read the row, and a
-/// select whose condition does not. Each such step is held in the <see cref="CellKind.Int"/> carrier and computes its
+/// over the whole row, addition, subtraction, negation, and a product with one factor that does not read the row.
+/// Each such step is held in the <see cref="CellKind.Int"/> carrier and computes its
 /// value through the same <see cref="ExpressionArithmetic"/> operation the evaluator's node for it applies, so whole
 /// numbers stay exact and the affine form is exact. A Fixed, Bool or Text carrier on any step that carries the row,
 /// or any other operation over the row, leaves the program unlowered.</para>
@@ -27,7 +27,6 @@ public sealed class AffineRowProgram {
         Subtract,
         Negate,
         Multiply,
-        Select,
     }
 
     private readonly record struct Step(StepKind Kind, int Index);
@@ -70,35 +69,22 @@ public sealed class AffineRowProgram {
     public static AffineRowProgram? Lower(CompiledProgram program, CellKind kind, int rowOrdinal, ReadOnlySpan<CellKey> keys) {
         ArgumentNullException.ThrowIfNull(argument: program);
 
-        var tokens = program.Tokens;
-
-        if (tokens.Length == 0) {
+        if (program.Nodes is not [var root]) {
             return null;
         }
 
-        // Each slot is the subtree whose root token stands at End: a subtree is the contiguous run of postfix tokens
-        // from Start to End, so one that reads nothing of the row is evaluated as that span, whole.
-        var slots = new List<Node>();
+        var lowered = new Dictionary<ProgramGraph.Node, Node>();
         var reads = new List<CellAccess>();
         var readsWholeRow = false;
 
-        for (var index = 0; (index < tokens.Length); index++) {
-            var token = tokens[index];
-            var consumes = token.Consumes;
-
-            if (slots.Count < consumes) {
-                return null;
-            }
-
-            var children = slots.GetRange(index: (slots.Count - consumes), count: consumes);
-
-            slots.RemoveRange(index: (slots.Count - consumes), count: consumes);
-
-            var start = ((consumes == 0) ? index : children[0].Start);
+        foreach (var expression in ProgramGraph.Postfix(program.Nodes, openLexical: true)) {
+            if (lowered.ContainsKey(expression)) { continue; }
+            var token = expression.Token;
+            var children = Array.ConvertAll(expression.Inputs, child => lowered[child.OpenLexical()]);
             Node node;
 
             if (ReadsRow(reads: reads, rowOrdinal: rowOrdinal, token: in token)) {
-                if ((consumes != 0) || ((token.CarrierKind ?? kind) != CellKind.Int)) {
+                if ((children.Length != 0) || ((token.CarrierKind ?? kind) != CellKind.Int)) {
                     return null;
                 }
 
@@ -110,27 +96,26 @@ public sealed class AffineRowProgram {
                                 return null;
                             }
 
-                            node = new Node(Kind: StepKind.Cell, Start: start, End: index, Index: at, Children: []);
+                            node = new Node(StepKind.Cell, expression, at, []);
 
                             break;
                         }
                     case ReductionOperand { RowFrom: null, FilterOrdinal: < 0, Range: null, Reduce: StateReduceOp.Sum, ValueKind: CellKind.Int } sum when (sum.RowOrdinal == rowOrdinal):
                         readsWholeRow = true;
-                        node = new Node(Kind: StepKind.Sum, Start: start, End: index, Index: 0, Children: []);
+                        node = new Node(StepKind.Sum, expression, 0, []);
 
                         break;
                     default:
                         return null;
                 }
-            } else if (children.TrueForAll(match: static child => (child.Kind == StepKind.Invariant))) {
-                node = new Node(Kind: StepKind.Invariant, Start: start, End: index, Index: 0, Children: []);
+            } else if (Array.TrueForAll(children, static child => child.Kind == StepKind.Invariant)) {
+                node = new Node(StepKind.Invariant, expression, 0, []);
             } else {
                 var step = (token.Operation switch {
                     ExpressionOp.Add => StepKind.Add,
                     ExpressionOp.Subtract => StepKind.Subtract,
                     ExpressionOp.Negate => StepKind.Negate,
                     ExpressionOp.Multiply => StepKind.Multiply,
-                    ExpressionOp.Select => StepKind.Select,
                     _ => StepKind.Invariant,
                 });
 
@@ -140,41 +125,32 @@ public sealed class AffineRowProgram {
                     (token.Call is not null) ||
                     (token.Fold is not null) ||
                     (token.Board is not null) ||
-                    (consumes != ((step == StepKind.Negate) ? 1 : ((step == StepKind.Select) ? 3 : 2)))
+                    (children.Length != ((step == StepKind.Negate) ? 1 : 2))
                 ) {
                     return null;
                 }
-                // A product is affine only while one factor is fixed across the row's assignments; a select only
-                // while its condition is.
-                if (
-                    ((step == StepKind.Multiply) && (children[0].Kind != StepKind.Invariant) && (children[1].Kind != StepKind.Invariant)) ||
-                    ((step == StepKind.Select) && (children[0].Kind != StepKind.Invariant))
-                ) {
+                // A product is affine only while one factor is fixed across the row's assignments.
+                if ((step == StepKind.Multiply) && (children[0].Kind != StepKind.Invariant) && (children[1].Kind != StepKind.Invariant)) {
                     return null;
                 }
-                // An operand that does not read the row joins the Int arithmetic only in the Int carrier; a select's
-                // condition is read for its truth alone.
-                for (var child = ((step == StepKind.Select) ? 1 : 0); (child < children.Count); child++) {
-                    if ((children[child].Kind == StepKind.Invariant) && ((tokens[children[child].End].CarrierKind ?? kind) != CellKind.Int)) {
+                // An operand that does not read the row joins the Int arithmetic only in the Int carrier.
+                foreach (var child in children) {
+                    if (child.Kind == StepKind.Invariant && (child.Expression.Token.CarrierKind ?? kind) != CellKind.Int) {
                         return null;
                     }
                 }
 
-                node = new Node(Kind: step, Start: start, End: index, Index: 0, Children: [.. children]);
+                node = new Node(step, expression, 0, children);
             }
 
-            slots.Add(item: node);
-        }
-
-        if (slots.Count != 1) {
-            return null;
+            lowered.Add(expression, node);
         }
 
         var steps = new List<Step>();
         var invariants = new List<CompiledProgram>();
         var depth = 0;
 
-        Emit(depth: ref depth, height: 0, invariants: invariants, node: slots[0], steps: steps, tokens: tokens);
+        if (!Emit(lowered[root.OpenLexical()], 0, ref depth, steps, invariants)) { return null; }
 
         return new AffineRowProgram(
             cellCount: keys.Length,
@@ -338,20 +314,6 @@ public sealed class AffineRowProgram {
 
                         break;
                     }
-                case StepKind.Select: {
-                        // Every operand of a select runs (the evaluator's select is eager), and each was proven over the
-                        // box as it was pushed; the condition, fixed across the box, picks one.
-                        var (condition, chosen) = ((top - 3), ((m_values[top - 3] != 0L) ? (top - 2) : (top - 1)));
-
-                        if (m_carries[chosen]) {
-                            Slopes(slot: chosen).CopyTo(destination: Slopes(slot: condition));
-                        }
-
-                        Push(carries: m_carries[chosen], top: condition, value: m_values[chosen]);
-                        top -= 2;
-
-                        break;
-                    }
             }
         }
 
@@ -401,22 +363,24 @@ public sealed class AffineRowProgram {
         return reads.Exists(match: access => (access.RowOrdinal == rowOrdinal));
     }
     // Writes a subtree's steps in postfix order, counting the deepest slot any of them fills.
-    private static void Emit(Node node, int height, ref int depth, List<Step> steps, List<CompiledProgram> invariants, CompiledExpressionToken[] tokens) {
+    private static bool Emit(Node node, int height, ref int depth, List<Step> steps, List<CompiledProgram> invariants) {
         depth = Math.Max(val1: depth, val2: (height + 1));
 
         if (node.Kind == StepKind.Invariant) {
+            if (node.Expression.HasLexicalRead) { return false; }
             steps.Add(item: new Step(Index: invariants.Count, Kind: StepKind.Invariant));
-            invariants.Add(item: new CompiledProgram(tokens: tokens[node.Start..(node.End + 1)]));
+            invariants.Add(node.Expression.Program);
 
-            return;
+            return true;
         }
 
         for (var child = 0; (child < node.Children.Length); child++) {
-            Emit(depth: ref depth, height: (height + child), invariants: invariants, node: node.Children[child], steps: steps, tokens: tokens);
+            if (!Emit(node.Children[child], height + child, ref depth, steps, invariants)) { return false; }
         }
 
         steps.Add(item: new Step(Index: node.Index, Kind: node.Kind));
+        return true;
     }
 
-    private sealed record Node(StepKind Kind, int Start, int End, int Index, Node[] Children);
+    private sealed record Node(StepKind Kind, ProgramGraph.Node Expression, int Index, Node[] Children);
 }

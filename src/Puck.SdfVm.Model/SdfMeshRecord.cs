@@ -10,8 +10,8 @@ namespace Puck.SdfVm;
 /// then the uniform scale a position takes before the translation), the world-space clip plane (<c>dot(n, x) + d</c>, a
 /// point with a negative value not drawn; all zeros draws everything), the shared level table's address and count, the
 /// draw's bounds and selection metadata, the handle of the heights the draw is displaced by
-/// (<see cref="DisplacementWord"/>), the detail band the draw stands in (<see cref="BandWord"/>), and the draw's edge
-/// key (<see cref="EdgeKeyWord"/>).
+/// (<see cref="DisplacementWord"/>), the detail band the draw stands in (<see cref="BandWord"/>), the draw's edge
+/// key (<see cref="EdgeKeyWord"/>), its bend (<see cref="BendWord"/>) and its thinning (<see cref="ThinWord"/>).
 /// <para>
 /// A draw with a frame slot rides it: its object-to-world transform is the slot's row of the frame's dynamic transforms
 /// (position and orientation) at the scale its record holds (<see cref="ScaleWord"/>), so a body that moves rewrites its
@@ -29,7 +29,13 @@ public static class SdfMeshRecord {
     /// object-space unit takes in the world before the carry.</summary>
     public const int ScaleWord = 0;
     /// <summary>The words of one draw's record.</summary>
-    public const int DrawWords = 59;
+    public const int DrawWords = 64;
+    /// <summary>The flow material index, full-weight local height, and maximum local displacement.</summary>
+    public const int BendWord = 59;
+    /// <summary>The first of a thinned draw's two words (<see cref="ThinFlag"/>, <c>SdfMeshThin</c>): its rank and the
+    /// share of its margin it shrinks over, each a 16-bit unorm, rank low; then the band's near and far distances in
+    /// metres, each a half float, near low.</summary>
+    public const int ThinWord = 62;
     /// <summary>The handle, in the frame's sampled table (<see cref="SdfFrameSampled"/>), of the heights a height field's
     /// draw displaces its baked reference by, or <see cref="SdfFrameSampled.None"/> for a draw drawn as it was
     /// baked.</summary>
@@ -106,7 +112,8 @@ public static class SdfMeshRecord {
     /// its vertices.</summary>
     public const int VertexWord = 15;
     /// <summary>The mesh's attribute flags (<see cref="NormalsFlag"/>, <see cref="MaterialsFlag"/>,
-    /// <see cref="SkinFlag"/>, <see cref="WorldMaterialFlag"/>, <see cref="ClipFlag"/>) in its low bits, and the draw's
+    /// <see cref="SkinFlag"/>, <see cref="WorldMaterialFlag"/>, <see cref="ClipFlag"/>, <see cref="BendFlag"/>,
+    /// <see cref="ThinFlag"/>) in its low bits, and the draw's
     /// object key from <see cref="ObjectKeyShift"/> up.</summary>
     public const int FlagsWord = 16;
     /// <summary>The bit of <see cref="FlagsWord"/> the draw's object key starts at (<c>SdfMeshDraw.ObjectKey</c>): what a
@@ -122,6 +129,11 @@ public static class SdfMeshRecord {
     /// <summary>The flag a record carries when its draw is clipped by a plane (a nonzero <see cref="ClipPlaneWord"/>),
     /// so a reader that only asks whether a point lies beside the cut reads the plane for such a draw alone.</summary>
     public const uint ClipFlag = 16u;
+    /// <summary>The flag selecting flow deformation for the whole draw.</summary>
+    public const uint BendFlag = 32u;
+    /// <summary>The flag of a draw a view thins by its distance (<see cref="ThinWord"/>): each view draws it at the share
+    /// of its size its rank keeps there, and none where that share is zero.</summary>
+    public const uint ThinFlag = 64u;
     /// <summary>The word the mesh's first triangle material sits at.</summary>
     public const int TriangleMaterialWord = 17;
     /// <summary>The dynamic-transform slot the draw rides and whose frame the mesh is stored in, or -1.</summary>

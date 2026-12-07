@@ -37,6 +37,14 @@ public sealed class WorkKind {
     /// rather than a total that only goes up.</summary>
     public bool IsPeak { get; }
 
+    /// <summary>Returns a total counted in <c>count</c> units whose readings follow pacing
+    /// (<see cref="WorkClass.Pacing"/>).</summary>
+    /// <param name="name">The dotted name, of the form the constructor takes.</param>
+    /// <returns>The kind.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is not of the stated form.</exception>
+    public static WorkKind PacingCount(string name) => new(name: name, unit: "count", workClass: WorkClass.Pacing);
+
     /// <summary>Initializes a new instance of the <see cref="WorkKind"/> class.</summary>
     /// <param name="name">The dotted name: at least two segments, each lowercase letters and digits joined by single hyphens.</param>
     /// <param name="unit">The unit: one segment of the same form.</param>

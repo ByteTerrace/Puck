@@ -307,9 +307,6 @@ public static class PuckDiagnosticCodes {
     public const string MovingBlend = "PUCK122";
     /// <summary>PUCK_LINT_010: a literal mix weight's share is below 1/64; consider mean over a history table.</summary>
     public const string VectorMixStall = "PUCK_LINT_010";
-    /// <summary>PUCK_LINT_011: division or remainder by a potentially zero divisor in an eager ternary arm.
-    /// Selecting the other arm does not guard the operation.</summary>
-    public const string EagerConditionalArithmetic = "PUCK_LINT_011";
     /// <summary>PUCK124: an <c>allow</c> line that cannot acknowledge anything: it names a code no constant here
     /// declares, gives no reason, or stands where no statement follows it to cover.</summary>
     public const string AllowRefused = "PUCK124";
@@ -357,6 +354,21 @@ public static class PuckDiagnosticCodes {
     /// <summary>PUCK141: the formatter's printed text, parsed again, is not the document the source holds, so the
     /// format is refused and the source left as written.</summary>
     public const string FormatRoundTrip = "PUCK141";
+    /// <summary>PUCK142: a block comment reaches the end of the source before its closing delimiter.</summary>
+    public const string UnclosedComment = "PUCK142";
+    /// <summary>PUCK143: a separator is missing between two items in a delimited list.</summary>
+    public const string MissingSeparator = "PUCK143";
+    /// <summary>PUCK144: two binders with the same name appear in one list.</summary>
+    public const string DuplicateBinder = "PUCK144";
+    /// <summary>PUCK145: formatting would change the source's comments.</summary>
+    public const string FormatCommentLoss = "PUCK145";
+    /// <summary>PUCK146: a rule's <c>local</c> reads a local declared after it, or itself. Locals are evaluated in
+    /// declared order, all before the gate and the effects, so only a local can read one that has no value yet.</summary>
+    public const string LocalReadEarly = "PUCK146";
+    /// <summary>PUCK147: a rule-body-only declaration (<c>local</c>, <c>when</c>, <c>decision</c> or a rule property)
+    /// inside an <c>if</c> whose condition reads state. Only a compile-time <c>if</c> expands rule-body statements; a
+    /// runtime <c>if</c> holds effect statements only.</summary>
+    public const string RuntimeIfRuleMember = "PUCK147";
 
     private static readonly FrozenSet<string> DeclaredCodes = typeof(PuckDiagnosticCodes)
         .GetFields(bindingAttr: System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)

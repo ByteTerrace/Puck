@@ -183,10 +183,10 @@ public class LspDiagnosticSchedulingTests {
     public void TheSemanticPublishCarriesBothTiers() {
         using var directory = new TemporaryDirectory(prefix: "puck-lsp-tiers-");
 
-        // The source tier finds an unused `let` (a lint warning); the semantic tier finds that the basis names no
-        // document.
+        // The source tier finds an unused `let` (a lint warning); the semantic tier finds that a placement names a
+        // prototype the world does not declare.
         var path = Path.Combine(path1: directory.RootPath, path2: "root.puck");
-        var text = "schema: \"puck.world.definition.v1\"\nbasis: \"missing\"\nlet unused = 1\n";
+        var text = "schema: \"puck.world.definition.v1\"\nlet unused = 1\nplacements [ { id: rock prototypeId: missing position [0, 0, 0] yawDegrees: 0 } ]\n";
         var uri = new System.Uri(uriString: path).AbsoluteUri;
 
         File.WriteAllText(contents: text, path: path);
@@ -197,7 +197,7 @@ public class LspDiagnosticSchedulingTests {
         Send(message: Open(text: text, uri: uri, version: 1), server: server, written: written);
         Assert.Equal(actual: Quiet(server: server, written: written), expected: 2);
 
-        var published = Published(written: written);
+        var published = Published(written: written).Where(predicate: message => (message["params"]?["uri"]?.ToString() == uri)).ToArray();
         var codes = published.Select(selector: static message => Assert.IsType<JsonArray>(@object: message["params"]?["diagnostics"])
             .Select(selector: static diagnostic => diagnostic?["code"]?.ToString()).ToHashSet()).ToArray();
 
@@ -231,8 +231,8 @@ public class LspDiagnosticSchedulingTests {
         var root = Path.Combine(path1: directory.RootPath, path2: "root.puck");
         var alone = Path.Combine(path1: directory.RootPath, path2: "alone.puck");
         var basisText = "schema: \"puck.world.definition.v1\"\n";
-        var middleText = "schema: \"puck.world.definition.v1\"\nbasis: \"base\"\n";
-        var rootText = "schema: \"puck.world.definition.v1\"\nbasis: \"middle\"\n";
+        var middleText = "schema: \"puck.world.definition.v1\"\nimport \"base\" defaults\n";
+        var rootText = "schema: \"puck.world.definition.v1\"\nimport \"middle\" defaults\n";
 
         File.WriteAllText(contents: basisText, path: basis);
         File.WriteAllText(contents: middleText, path: middle);

@@ -41,6 +41,17 @@ public sealed partial record SdfMesh {
     /// <returns>The piece.</returns>
     public SdfMesh Piece(int index) => ((Chunks.Count == 0) ? this : Chunks[index]);
 
+    // Refuses a chunked mesh where one piece is meant: the doors a mesh enters the mesh region by (SdfMeshDraw.Mesh,
+    // SdfWorldTables.NameMeshesAhead), since the region places and lands a mesh's own words, the irradiance scene and the
+    // shadows trace a draw's mesh whole, and a published chunked mesh keeps no joined triangles. A null mesh, a default
+    // draw's, passes.
+    internal static SdfMesh RequirePiece(SdfMesh mesh, string paramName) {
+        if ((mesh is not null) && (mesh.Chunks.Count != 0)) {
+            throw new ArgumentException(message: $"One piece of a chunked mesh (SdfMesh.Piece) is drawn or named ahead, never the chunked mesh, whose {mesh.Chunks.Count} pieces each enter the mesh region as a mesh of their own.", paramName: paramName);
+        }
+        return mesh!;
+    }
+
     /// <summary>Gets whether the triangles are outward-wound pieces of closed surfaces, so a face turned from a light is
     /// where that light leaves a solid: true for every baked mesh, and for an authored mesh whose triangles close a volume
     /// (<c>WorldPlacementStamper.MeshOf</c>); false for an authored sheet or soup, which is drawn in both windings and
@@ -395,7 +406,7 @@ public readonly record struct SdfMeshDisplacement(int Handle, SdfDisplacement So
 /// equal, and stages the same content, wherever its slot moves, so a body that only moved changes no draw.</remarks>
 public readonly record struct SdfMeshDraw {
     /// <summary>Initializes a new instance of the <see cref="SdfMeshDraw"/> struct.</summary>
-    /// <param name="mesh">The triangles to draw.</param>
+    /// <param name="mesh">The triangles to draw: one piece, never a chunked mesh (<see cref="Mesh"/>).</param>
     /// <param name="objectToWorld">The object-to-world transform, in the row-vector convention of
     /// <see cref="Puck.Abstractions.Cameras.ViewProjection"/>. A draw placed by its slot (<see cref="PlacedBySlot"/>) keeps
     /// only its scale, the length of its first row; its pose is its slot's row.</param>
@@ -404,15 +415,25 @@ public readonly record struct SdfMeshDraw {
     /// <param name="identity">The host's picking identity, also the fallback motion key when <see cref="MotionIdentity"/>
     /// is absent. <see cref="SdfMeshHistory"/> observes the stable key and mesh at each staged index to seed previous
     /// matrices and invalidate GPU visibility/detail history together.</param>
+    /// <exception cref="ArgumentException"><paramref name="mesh"/> has chunks.</exception>
     public SdfMeshDraw(SdfMesh mesh, Matrix4x4 objectToWorld, int material, object identity) {
-        Mesh = mesh;
+        m_mesh = SdfMesh.RequirePiece(mesh: mesh, paramName: nameof(mesh));
         Matrix = objectToWorld;
         Material = material;
         Identity = identity;
     }
 
-    /// <summary>Gets the triangles to draw.</summary>
-    public SdfMesh Mesh { get; init; }
+    /// <summary>Gets the triangles to draw: one piece, never a mesh with <see cref="SdfMesh.Chunks"/>, each of whose
+    /// pieces is drawn by a draw of its own (<see cref="SdfMesh.Piece"/>, its index in <see cref="Piece"/>). Every reader
+    /// takes a draw's mesh whole: the mesh region places and lands its words, the irradiance scene and the shadows trace
+    /// it, and a published chunked mesh keeps no joined triangles to read.</summary>
+    /// <exception cref="ArgumentException">The mesh has chunks.</exception>
+    public SdfMesh Mesh {
+        get => m_mesh;
+        // Every with-expression's door, as the constructor is the other: no reader of a draw meets a chunked mesh.
+        init => m_mesh = SdfMesh.RequirePiece(mesh: value, paramName: nameof(Mesh));
+    }
+    private readonly SdfMesh m_mesh;
     /// <summary>Gets the material-table index the triangles shade with.</summary>
     public int Material { get; init; }
     // Absolute palette indices supplied by the producer for host demand queries, without restoring triangle planes.
@@ -479,7 +500,7 @@ public readonly record struct SdfMeshDraw {
         ReferenceEquals(objA: Trace, objB: other.Trace) && (Piece == other.Piece) && (Glass == other.Glass) && (CastsNoShadow == other.CastsNoShadow) && (FrameSlot == other.FrameSlot) &&
         (UsesRootMaterialFrame == other.UsesRootMaterialFrame) && (ObjectKey == other.ObjectKey) && (EdgeKey == other.EdgeKey) && CarryRotation.Equals(other: other.CarryRotation) &&
         CarryTranslation.Equals(other: other.CarryTranslation) && CarryScale.Equals(obj: other.CarryScale) && ClipPlane.Equals(other: other.ClipPlane) &&
-        (Displacement == other.Displacement) && (Band == other.Band) && (PlacedBySlot ? SlotScale.Equals(obj: other.SlotScale) : Matrix.Equals(other: other.Matrix));
+        (Displacement == other.Displacement) && (Bend == other.Bend) && (Thin == other.Thin) && (Band == other.Band) && (Audience == other.Audience) && (Incidental == other.Incidental) && (PlacedBySlot ? SlotScale.Equals(obj: other.SlotScale) : Matrix.Equals(other: other.Matrix));
     /// <summary>Returns a hash of the fields <see cref="Equals(SdfMeshDraw)"/> compares.</summary>
     /// <returns>The hash.</returns>
     public override int GetHashCode() =>
@@ -490,7 +511,8 @@ public readonly record struct SdfMeshDraw {
             CarryScale,
             ClipPlane,
             Band,
-            EdgeKey
+            EdgeKey,
+            HashCode.Combine(Bend, Thin)
         );
 
     /// <summary>Gets a stable surface identity for motion history when the picking identity also carries changing pose metadata.</summary>
@@ -505,12 +527,24 @@ public readonly record struct SdfMeshDraw {
     /// (<see cref="Displacement"/>), which reads the frame's sampled values, are never static, whatever
     /// <see cref="IsDynamic"/> says. Glass neither blocks nor bounces the probes' rays, and a draw without a mesh draws
     /// nothing.</summary>
-    public bool IsStatic => ((Mesh is { } mesh) && mesh.VertexMembers.IsEmpty && (Displacement is null) && !IsDynamic && !Glass && (Audience == SdfMeshAudience.Neutral));
+    public bool IsStatic => ((Mesh is { } mesh) && mesh.VertexMembers.IsEmpty && (Displacement is null) && (Bend.Distance == 0f) && !IsDynamic && !Glass && (Audience == SdfMeshAudience.Neutral));
+    /// <summary>Gets the draw's root-relative presentation bend.</summary>
+    public SdfMeshBend Bend { get; init; }
+    /// <summary>Gets how a view thins the draw by its distance (<see cref="SdfMeshThin"/>): a presentation cut each view
+    /// makes, so the static scene still holds the draw whole.</summary>
+    public SdfMeshThin Thin { get; init; }
     /// <summary>Gets the draw tag naming the views that may select the draw (<see cref="SdfMeshAudience"/>): neutral, the
     /// default, for every view. A draw disclosed to one audience is never <see cref="IsStatic"/>, since what every
     /// viewer reads alike (the irradiance volume, the distant shadow map, the far product) must hold nothing one viewer
     /// is withheld.</summary>
     public byte Audience { get; init; }
+    /// <summary>Gets whether the draw is incidental to the world its residency draws: drawn there, but not something the
+    /// world's own document places where it stands, such as a neighbour's authored mesh projected across a seam
+    /// (<see cref="ISdfSceneEmitter.Incidental"/>, <see cref="SdfMeshInstance.Incidental"/>). It stays in the residency's
+    /// static scene, which it lights and shadows like any other draw; only the world's far product
+    /// (<see cref="SdfFarProduct"/>), named by its own document alone, leaves it out. No staged record or pass reads
+    /// it.</summary>
+    public bool Incidental { get; init; }
     /// <summary>Gets the detail tier the drawn mesh was baked at (<see cref="SdfMeshTier"/>), or -1 for a mesh no bake
     /// tiered (an authored mesh). It reports only, in the selection counts
     /// (<see cref="SdfWorldTables.DescribeSelection"/>): no staged record or pass reads it.</summary>
@@ -601,12 +635,46 @@ public readonly record struct SdfMeshDraw {
     /// <param name="other">The draw to compare.</param>
     /// <returns>Whether staging either draw gives the same content.</returns>
     public bool SameStagedContent(in SdfMeshDraw other) => Same(other: in other, groupMesh: false);
-    /// <summary>Returns whether two draws place the same caster: the same staged content, except that a mesh may differ
-    /// where both draws name one bake group's mesh at two tiers (the same non-null <see cref="Trace"/>, the group's floor).
-    /// A held map whose texel is far coarser than a tier's step (the distant shadow map) stands across such a swap.</summary>
+    /// <summary>Returns whether two draws place the same caster in a held drawing of the static scene (the distant shadow
+    /// map): the same mesh, except that it may differ where both draws name one bake group's mesh at two tiers (the same
+    /// non-null <see cref="Trace"/>, the group's floor), since that map's texel is far coarser than a tier's step; the same
+    /// glass and shadow flags, audience, displacement and band; and the same world placement, carry and clip. An opaque
+    /// caster's depth reads its record's placement, mesh and clip alone (<c>sdf-mesh-shadow.vert</c>), so its material is
+    /// left out, and so is what only addresses a draw that is not placed by its slot (<see cref="PlacedBySlot"/>): its frame
+    /// slot, its object and edge keys and its identities. Such a draw keeps its world placement in its matrix, which is the
+    /// pose its frame slot's row holds when it rides one (a rigid copy's root row holds the copy's transform, whose matrix
+    /// the draw carries). A copy that only moved in its roster or took another palette offset is the same caster; one
+    /// whose pose moved is not. A draw placed by its slot compares as <see cref="SameStagedContent"/> does, but for the
+    /// tier.</summary>
     /// <param name="other">The draw to compare.</param>
     /// <returns>Whether either draw places the same caster.</returns>
-    public bool SameCaster(in SdfMeshDraw other) => Same(other: in other, groupMesh: true);
+    public bool SameCaster(in SdfMeshDraw other) {
+        if (PlacedBySlot || other.PlacedBySlot) { return Same(other: in other, groupMesh: true); }
+        if (
+            (!ReferenceEquals(objA: Mesh, objB: other.Mesh) && !((Trace is { } trace) && ReferenceEquals(objA: trace, objB: other.Trace))) ||
+            (Glass != other.Glass) ||
+            (CastsNoShadow != other.CastsNoShadow) ||
+            (IsDynamic != other.IsDynamic) ||
+            (Audience != other.Audience) ||
+            (Displacement != other.Displacement) ||
+            (Band != other.Band) ||
+            (BitConverter.SingleToInt32Bits(value: CarryScale) != BitConverter.SingleToInt32Bits(value: other.CarryScale))
+        ) {
+            return false;
+        }
+
+        var (leftMatrix, rightMatrix) = (Matrix, other.Matrix);
+        var (leftRotation, rightRotation) = (CarryRotation, other.CarryRotation);
+        var (leftShift, rightShift) = (CarryTranslation, other.CarryTranslation);
+        var (leftClip, rightClip) = (ClipPlane, other.ClipPlane);
+
+        return (
+            Bitwise.Equal(left: in leftMatrix, right: in rightMatrix) &&
+            Bitwise.Equal(left: in leftRotation, right: in rightRotation) &&
+            Bitwise.Equal(left: in leftShift, right: in rightShift) &&
+            Bitwise.Equal(left: in leftClip, right: in rightClip)
+        );
+    }
     /// <summary>Returns whether a draw's surface can stand elsewhere than another draw's inside the same box: it draws
     /// another mesh (one bake group's tier swap included, whose two meshes share a box to within a cell however their
     /// surfaces differ) or is cut by another clip plane. Only where neither changed does the displacement of a draw's box
@@ -617,7 +685,7 @@ public readonly record struct SdfMeshDraw {
         var clip = ClipPlane;
         var otherClip = other.ClipPlane;
 
-        return (!ReferenceEquals(objA: Mesh, objB: other.Mesh) || !Bitwise.Equal(left: in clip, right: in otherClip));
+        return (!ReferenceEquals(objA: Mesh, objB: other.Mesh) || (Bend != other.Bend) || !Bitwise.Equal(left: in clip, right: in otherClip));
     }
     /// <summary>Returns how a draw's staged content differs from another's: not at all, in its matrix alone, in the pose
     /// of a slot a static draw rides at one scale, or elsewhere, comparing exact bits as <see cref="SameStagedContent"/>
@@ -665,6 +733,8 @@ public readonly record struct SdfMeshDraw {
             !Equals(objA: this.MotionIdentity, objB: other.MotionIdentity) ||
             (BitConverter.SingleToInt32Bits(value: this.CarryScale) != BitConverter.SingleToInt32Bits(value: other.CarryScale)) ||
             (this.Displacement != other.Displacement) ||
+            (this.Bend != other.Bend) ||
+            (this.Thin != other.Thin) ||
             (this.Band != other.Band) ||
             !Equals(objA: this.Identity, objB: other.Identity)
         ) {
@@ -1149,7 +1219,8 @@ public static class SdfMeshRegion {
         writer[SdfMeshRecord.VertexWord] = ((uint)placement.VertexWord);
         writer[SdfMeshRecord.FlagsWord] =
             (mesh.HasNormals ? SdfMeshRecord.NormalsFlag : 0u) | (mesh.HasTriangleMaterials ? SdfMeshRecord.MaterialsFlag : 0u) | (mesh.VertexMembers.IsEmpty ? 0u : SdfMeshRecord.SkinFlag) | (draw.UsesRootMaterialFrame ? 0u : SdfMeshRecord.WorldMaterialFlag) |
-            ((clip == default) ? 0u : SdfMeshRecord.ClipFlag) | ((draw.ObjectKey & SdfMeshRecord.ObjectKeyMask) << SdfMeshRecord.ObjectKeyShift);
+            ((clip == default) ? 0u : SdfMeshRecord.ClipFlag) | ((draw.Bend.Distance > 0f) ? SdfMeshRecord.BendFlag : 0u) |
+            (draw.Thin.Thins ? SdfMeshRecord.ThinFlag : 0u) | ((draw.ObjectKey & SdfMeshRecord.ObjectKeyMask) << SdfMeshRecord.ObjectKeyShift);
         writer[SdfMeshRecord.TriangleMaterialWord] = ((uint)placement.MaterialWord);
         writer[SdfMeshRecord.FrameSlotWord] = unchecked((uint)(draw.FrameSlot ?? SdfProgram.NoDynamicTransformSlot));
         writer[SdfMeshRecord.SkinWord] = ((uint)placement.SkinWord);
@@ -1175,6 +1246,11 @@ public static class SdfMeshRegion {
         draw.Band.Write(words: band);
         for (var word = 0; (word < SdfMeshRecord.BandWords); word++) { writer[(SdfMeshRecord.BandWord + word)] = band[word]; }
         writer[SdfMeshRecord.EdgeKeyWord] = (draw.EdgeKey & SdfMeshRecord.ObjectKeyMask);
+        writer[SdfMeshRecord.BendWord] = (uint)draw.Bend.Material;
+        writer[SdfMeshRecord.BendWord + 1] = BitConverter.SingleToUInt32Bits(draw.Bend.Height);
+        writer[SdfMeshRecord.BendWord + 2] = BitConverter.SingleToUInt32Bits(draw.Bend.Distance);
+        writer[SdfMeshRecord.ThinWord] = VectorFunctions.PackUnorm2x16(uv: new Vector2(x: draw.Thin.Rank, y: draw.Thin.Shrink));
+        writer[SdfMeshRecord.ThinWord + 1] = (BitConverter.HalfToUInt16Bits(value: (Half)draw.Thin.Near) | ((uint)BitConverter.HalfToUInt16Bits(value: (Half)draw.Thin.Far) << 16));
 
         return new(ChangedWords: writer.ChangedWords, PackedWords: writer.PackedWords, SelectionComputed: boxChanged);
     }
@@ -1204,11 +1280,11 @@ public static class SdfMeshRegion {
         if (rides) {
             basisChanged = (modeChanged || (BitConverter.SingleToUInt32Bits(value: scale) != BitConverter.SingleToUInt32Bits(value: previous.SlotScale)));
             poseChanged = basisChanged;
-            boxChanged = (meshChanged || basisChanged || carryChanged || (draw.Displacement != previous.Displacement));
+            boxChanged = (meshChanged || basisChanged || carryChanged || (draw.Displacement != previous.Displacement) || (draw.Bend.Distance != previous.Bend.Distance));
         } else {
             basisChanged = (modeChanged || !SameNormalBasis(left: in matrix, right: in previousMatrix));
             poseChanged = (modeChanged || !Bitwise.Equal(left: in matrix, right: in previousMatrix));
-            boxChanged = (meshChanged || basisChanged || carryChanged || (draw.Displacement != previous.Displacement) || !SameDrawTranslation(left: in matrix, right: in previousMatrix));
+            boxChanged = (meshChanged || basisChanged || carryChanged || (draw.Displacement != previous.Displacement) || (draw.Bend.Distance != previous.Bend.Distance) || !SameDrawTranslation(left: in matrix, right: in previousMatrix));
         }
         if (poseChanged) { WritePoseWords(matrix: in matrix, record: ref writer, rides: rides, scale: scale); }
 

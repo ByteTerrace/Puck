@@ -380,16 +380,24 @@ presentation's budget (`SdfGpuWorkBudget.Hold`, `holds:` and `holding:` on
 the `work-budget` line): every other budgeted job waits, so the queue drains
 for it, and while the frame is over its period (`over-period:yes`) the credit
 also banks the job's price at the share's rate before it runs. Each client
-cuts jobs at its measured rate (`SdfGpuWorkRate`). The bake fits dispatch
-overhead and time per unit of field work, and restarts the fit when a measured
-job takes more than twice both its submitted and current estimates. The
+cuts jobs at its measured rate (`SdfGpuWorkRate`), whose mean-following kinds
+fit a job's time as a fixed part a dispatch plus a part for each feature it
+holds, by an outlier-resistant decayed least-squares fit
+(`RobustDecayedRegression`). The bake's features are its taps and the
+instructions its lattices' instance masks leave them to walk; the fit's ratio
+of the two is the walk's setup the take prices lattices by
+(`BakePrice.Setup`), and the bake keeps the fit's measurements in its store
+as a warm prior for the next run on the same bake kernel. The
 `work-budget` line prints what is queued (`queued:`), and the
 `gpu-work` line counts the steps the spent allowance held (`deadline-holds`),
 the budgeted jobs measured past what they were taken to fit (`over-allowance`),
 the jobs a client handed over past what was left while work was queued
 (`over-deadline`, a client defect), and names the longest (`most-job`).
 `estimate-error` gives each client's measured job count, underestimate count,
-mean absolute error, and highest actual-to-estimated ratio. The
+the geometric mean of the factor each estimate missed by, the furthest
+underestimate (`most-under`) and overestimate (`most-over`) among jobs
+estimated at a microsecond or more, and the jobs estimated under it (`tiny`)
+with the least time one of them measured. The
 `frames-behind` field counts the claim that background work never costs a
 frame: from each job's span and each frame's on the queue's timestamp clock, the
 frames background work ran directly ahead of or between the submissions of
@@ -1027,22 +1035,37 @@ never reconstructs (its quality restriction,
 view. Beyond that a nested view gives up only what the world's `render.nested`
 table says at its presented share of the display.
 
-A device or quality table can set `viewsRate { maxRate: 2, tileSize: 4 }`.
-`tileSize` is the edge of the region that must qualify together, in render
-pixels (2, 4 or 8). `maxRate` is the largest spacing between shading samples
-along either axis (1 or 2). Full rate is the default. At spacing 2, a temporal
-view checks the preceding resolve's contrast along each axis and its remembered
-features against the current material, receiver, tangent plane and ink. A tile
-can share pairs horizontally or vertically, or one sample across a 2×2 cell.
-The sample rotates with the jitter. A cut, disocclusion or partial tile shades
-at full rate, as do screens and draws that moved or deformed. For the tile counts
-at each rate, read `world.counters gpu pass sdf.world$views-probes` and the
-`steps` for `tiles-1x1`, `tiles-2x1`, `tiles-1x2` and `tiles-2x2`. The same
-reading counts what the probe lookup's slots gave up: `lights-rounded` is the
-traced lights a slot's list of eight had no room for and rounded to seen or
-unseen, and `groups-without-extras` the groups of cells whose extra gathers the
-pool had no room for (its `texels` the gathers they asked for), whose pixels
-then read their cells' representatives.
+A device or quality table can set `viewsRate { maxRate: 2 }`, the largest
+spacing between shading samples along either axis (1 or 2); full rate is the
+default, and the standard's `high` tier sets 2. At spacing 2, a temporal view
+that shades in bins decides each 8×8 tile before its views filter's phases
+(`passes/sdf-views-rate.hlsli`). The surface pass surveys every tile it writes
+into one word (`SdfWorldPackage.ViewsRateTiles`): whether the tile shows one
+surface with its first pixel (identity, material, facing and tangent plane),
+and whether that pixel's draw has not moved, its material is no screen and has
+no narrow specular lobe, and every pixel reprojects onto the receiver the
+preceding resolve marked smooth along both axes. The filter's first lane
+qualifies a tile whose own survey holds both and whose eight neighbours each
+show one surface continuing it, which keeps every edge out of the edge search's
+reach. A qualified tile goes to its bin's quarter twin
+(`SdfWorldPackage.ShadeBinQuarter`), whose groups shade one sample a 2×2 cell
+for four tiles at once, so the lanes a cell's other pixels would have idled
+shade other tiles; its filter group searches no edges and filters only those
+samples. The sample rotates with the jitter, and every tile shades at full
+rate once a jitter period. The filter rates tiles only while the view's plan
+records the quarter bins, reading their widths from the plan the bins pass
+writes, so every quarter tile has a quarter job. A view that shades unbinned
+shades every pixel. For
+the tile counts at each rate, read `world.counters gpu pass
+sdf.world$views-bins`: `no-program` and `program` at full rate,
+`no-program-quarter` and `program-quarter` at the coarser one; the filter's
+`rate-tiles` row counts the tiles that decided as steps and those whose own
+survey qualified as texels. The
+probe lookup's detail rows count what its slots gave up: `lights-rounded` is
+the traced lights a slot's list of eight had no room for and rounded to seen
+or unseen, and `groups-without-extras` the groups of cells whose extra gathers
+the pool had no room for (its `texels` the gathers they asked for), whose
+pixels then read their cells' representatives.
 
 Each view's history is its own fragment's: two versions at the output extent,
 two allocations each, the one the next frame reads through
@@ -1288,7 +1311,16 @@ the wavelength for cellular relief, or the crest's bend of a sine relief or warp
 of these at placement scale; a scoped creation takes its tightest shape's
 spacing. These regions refine surface cells even when their corner signs need
 no topological repair, up to eight subdivisions per coarse axis. This gives thin
-strands smooth surfaces and warped corners enough samples to meet cleanly.
+strands smooth surfaces and warped corners enough samples to meet cleanly. A cell
+only a region refines, at an even split of four or more and held by no glyph
+region, is measured in two rounds (`SdfSampledLattice.RefineNear`). The first
+measures the corners of its sub-cells, each two of its fine cells a side. The
+second measures the sub-cells the surface can enter, judged from the first
+round's values and their second differences, and, in a cell a gap region holds
+(an air gap narrower than a cell between two flat faces), every sub-cell the
+gap's support meets. Every other sub-cell interpolates its corners. [The sparse
+final lattice](../../../plans/field-programs.md#the-sparse-final-lattice) holds
+the test and the invariants it keeps.
 
 A 1.5 cm cell cannot hold what the Moth's armour is made of: shells that thin to
 a knife edge (the top of a shin, the helmet's rim), paint layers a millimetre
@@ -1745,15 +1777,11 @@ make it so, each closing a way the same mesh could be held twice:
 - **One region.** Every residency on a device names its meshes in one mesh
   region (`SdfMeshRegionStore`) and keeps only its draw records, so a mesh
   several of them name is placed, landed and held once.
-- **One demand and one tier for one world.** A second scene of the world the
-  presentation's own frame draws (the debug world's own sessions are handed
-  a scene that differs from a whole reader's by one row a card game
-  withholds, `WorldSessionRoute`) carries that frame's views as demand points
-  (`SdfFrameContent.DemandViews`) and draws each group at the tier the
-  presentation's own residency draws it at (`SdfMeshLibrary.TiersOf`, by the
-  group's shape and where it stands), with no hold and whatever its own
-  budget says: the mesh is already placed, and a tier of its own choosing
-  would be placed beside it.
+- **One demand for a shared scene.** Each routed scene selects mesh detail
+  from its `SdfDisplayDemand`, which includes the fitted cameras of its seats,
+  windows, and sky layers. A scoped scene in the same coordinates can include
+  the host scene's cameras through `SdfFrameContent.BorrowedDemand`.
+  The mesh library shares each geometry and tier across scenes.
 - **A renumbered mesh is its materials.** A mesh taken into a program that
   numbers its materials otherwise shares the first mesh's geometry
   (`SdfMesh.GeometrySource`) and is placed as its triangle materials alone
@@ -1781,10 +1809,14 @@ The indices and materials hold the rest.
 Detail is also given back by time and by a backlog. A group keeps a tier
 finer than its demand asks for `SdfMeshTier.SpareKeptFrames` while the budget
 has room and is then planned at the tier its demand asks, so what a viewer
-walked away from stops standing in the region. Under pressure the spare tiers
-hold the bias only while giving them all back could bring the draws under the
-budget (`SdfMeshPathBake`'s tier decision), so a backlog that could not no
-longer keeps the pool over a lowered limit for as long as its bakes take.
+walked away from stops standing in the region. The keep counts only up to the
+tier decision that last found the rung its demand selects moved
+(`SdfMeshTier.Of`), so a still view keeps every tier it draws until the
+budget presses and a settled scene owes no giveback; `world.residency`'s
+`spares-given` counts each giveback. Under pressure the spare tiers hold the
+bias only while giving them all back could bring the draws under the budget
+(`SdfMeshPathBake`'s tier decision), so a backlog that could not no longer
+keeps the pool over a lowered limit for as long as its bakes take.
 
 What gives way in the mesh region is decided in one order, in one place
 (`SdfMeshRegionArena.Plan`): the floors named ahead are placed first, so a draw
@@ -1820,8 +1852,9 @@ refinement will measure (`SdfSampledLattice.Plan`), the group narrows to what it
 holds, and its refinement waits in one queue for every bake in the process,
 holding its lattice and no worker, and takes the lattice and that count only as
 the queue's door starts it (`SdfMeshPathBake.Refinement`), narrowing to the fine
-samples it measured once it has them. Admissions stop while a refinement waits
-for room, and no bake worker waits on the account
+samples it measured once it has them; a lattice whose region cells take a second
+round holds the plan's count until that round names its own. Admissions stop
+while a refinement waits for room, and no bake worker waits on the account
 (`MemoryAccount.NeverWaitOnThisThread`): a store read it has no room for is
 read again later. A bake's readback is promised as its lattices are taken,
 not whole.
@@ -1839,6 +1872,31 @@ publishes. `GpuMemoryPool.Trim` frees empty blocks under pressure and marks
 live ones for release at their last return, reached through
 `IGpuMemoryOwners.TrimRequested`, and released residencies retire through
 `GpuDeviceRetirement` on `GpuRetirementQueue`.
+
+The frame thread never makes a device memory block. A native block allocation
+(`ID3D12Device::CreateHeap`, `vkAllocateMemory`) takes 10 to 66 ms on an RTX
+2060 near its budget, so the paths that run on the frame thread and can wait a
+frame defer block creation (`GpuMemoryProvisioning.Defer`): the store's growth
+and fit, the probe scenes' upload, and a background job's recording until it
+consumes state. There, a placement the pool has no room for is refused as
+deferred (`GpuMemoryRefusedException.Deferred`) while the provisioning thread
+makes the block, and the caller asks again once it lands. A mapped growth asks
+for all the room its burst of chunks needs at once (`GpuMemoryPool.EnsureRoom`,
+`IGpuMappedBuffer.EnsureRoom`). A deferral holds the store's growth to what the
+region holds without pressing the bakes' budgets, and a mesh named ahead keeps
+the draws of the mesh it replaces until its chunk is backed. A deferred block is
+still admitted on the placing thread, so the payer's reservation and admission
+scope judge it as they would a block made there; only the native allocation
+moves. Every pool makes a block off its lock, so a slow allocation holds up no
+other thread's placement, and its teardown waits for the allocations still
+running. An emptied block is kept for reuse until it has stood empty for
+`GpuMemoryPool.IdleSeconds` or a trim runs, so the resources an arrival frees
+and places reuse blocks rather than making and freeing them; a kept own block
+is taken only by a resource that fills at least half of it. A staged region's
+flush whose staging is refused or deferred throws after keeping its words
+owed, so no caller takes them as copied (`GpuRegion.Flush`).
+`world.counters gpu.blocks` counts blocks made on the placing thread and on the
+provisioning thread, deferred placements and releases by cause.
 
 A mapped destination (`IGpuMappedBuffer`) is created through
 `IGpuBufferFactory.TryCreateMapped`. On Direct3D 12 that is
@@ -1910,8 +1968,8 @@ entry's tolerance (`farShadows.turnDegrees` and `distantShadows.turnDegrees`
 where authored, otherwise the turn that moves the shadow of a caster as tall as
 the entry's reach by a quarter of the penumbra the surface pass draws for it and
 a texel besides, `SdfWorldShadows.PenumbraShare`), its eye crosses into another
-cell or its texels change; the distant map also when a static draw changes
-(`SdfWorldTables.StaticDrawRevision`). A whole redraw is drawn in shares, and
+cell or its texels change; between those, an entry draws again by rectangles
+what changed. A whole redraw is drawn in shares, and
 the world schedules every entry's shares together under one vertex budget an
 upload (`SdfWorldShadows.UploadVertices`), each entry's shares sized by the
 vertices its last redraw measured and never fewer than the far rate's period
@@ -1959,8 +2017,23 @@ precision. A view's shadow tier halves its texels as it does the entries',
 down to 256. It draws only the static scene (`SdfMeshDraw.IsStatic`, derived
 from the draw: never a skinned or displaced draw, which moves without its record
 changing; the selection rejects a record carrying `SdfMeshRecord.DynamicFlag`),
-at the coarsest level whose error fits its texel, follows no motion, and spreads
-each redraw over at least `frames` frames (`SdfDistantShadows.Slices`), more where its measured work asks.
+at the coarsest level whose error fits its texel, and spreads each whole redraw
+over at least `frames` frames (`SdfDistantShadows.Slices`), more where its
+measured work asks. It follows no motion: between whole redraws it follows only
+its casters' changes. The tables' staging names each change to a static caster
+once (`SdfWorldShadows.CasterChanged`): a caster added or removed, one whose
+world placement, shadow flags, clip or mesh changed (`SdfMeshDraw.SameCaster`,
+which leaves out a bake group's tier swap and what only addresses a draw: a
+copy's roster position, slot, keys and palette offset), a static copy whose
+pose moved while its record stood, and a landing the map may have been drawn
+without. Each owes the rectangles of the box the caster held and the box it
+holds, drawn as the other entries draw theirs, so a construction edit or a
+thinned copy redraws its own part of the map. A tier swap, an eviction and a
+moving body owe it nothing. A caster's box is read from its draw, whose matrix
+a static copy keeps as the pose its root row holds; a mesh with members, which
+the host cannot box, owes the whole layer, and rectangles expected to cost more than one upload's
+rectangles may (`SdfWorldShadows.RectangleVertices`) are drawn instead by a
+whole redraw spread over its shares.
 
 A shadow handoff (`SdfShadowHandoff`) is a pass value: while one runs, the
 outgoing light fades from its stable slot's cascade by the handoff's weight, and

@@ -54,13 +54,20 @@ internal static class SdfEncodingTrades {
         return words;
     }
     // The words of a packer that writes every path edge's RadiusA where RadiusB goes and RadiusB where RadiusA goes: each
-    // path's table starts at the vector its instruction's Data0.x bits name, two vectors an edge, the radii the second's
-    // x and y.
+    // path's table starts at the vector its packed instruction Data0.x word names, two vectors an edge, the radii the
+    // second's x and y.
     public static uint[] PathRadiiSwapped(SdfProgram program) {
         var words = program.CopyWords();
+        var dataOffset = ((int)words[SdfProgram.ProgramDataOffsetLane]);
 
-        foreach (var instruction in program.Instructions.Where(predicate: static instruction => ((instruction.Op == SdfOp.ShapeBlend) && (instruction.Shape == ((uint)SdfShapeType.Path))))) {
-            var table = ((int)BitConverter.SingleToUInt32Bits(value: instruction.Data0.X));
+        for (var index = 0; (index < program.Instructions.Count); index++) {
+            var instruction = program.Instructions[index];
+
+            if ((instruction.Op != SdfOp.ShapeBlend) || (instruction.Shape != ((uint)SdfShapeType.Path))) {
+                continue;
+            }
+
+            var table = ((int)words[((dataOffset + (2 * index)) * 4)]);
             var edges = ((int)instruction.Data0.Y);
 
             for (var edge = 0; (edge < edges); edge++) {

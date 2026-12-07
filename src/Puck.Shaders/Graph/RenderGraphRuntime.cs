@@ -248,10 +248,11 @@ public sealed partial class RenderGraphRuntime : ICaptureRequestTarget, IDisposa
     /// work, never hold it. Reading it allocates nothing.</summary>
     public bool FirstFramesCompleted => (FirstInFlight() < 0);
     /// <summary>Gets why <see cref="FirstFramesCompleted"/> is <see langword="false"/>, naming the first instance, in set
-    /// order, whose first submission is still in flight, or <see langword="null"/> when it is
-    /// <see langword="true"/>.</summary>
+    /// order, whose first submission is still in flight, with the queue's breadcrumbs when the device keeps them
+    /// (<see cref="GpuQueueBreadcrumbs.DescribeLive"/>), since no thread waits on that submission to report them; or
+    /// <see langword="null"/> when it is <see langword="true"/>.</summary>
     public string? InFlightReason => ((FirstInFlight() is var index and >= 0)
-        ? $"the instance '{m_set.Instances[index].Name}' has no GPU-completed frame: its first submission is still in flight"
+        ? $"the instance '{m_set.Instances[index].Name}' has no GPU-completed frame: its first submission is still in flight{((GpuQueueBreadcrumbs.DescribeLive() is { } breadcrumbs) ? $" {breadcrumbs}" : string.Empty)}"
         : null);
 
     // The first instance whose node has submitted and has no submission completed on the GPU, or -1.

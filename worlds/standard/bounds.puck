@@ -52,11 +52,14 @@ template boundsBox(label, x0, x1, y0, y1, z0, z1, slot, bevel = 0, rounding = 0)
 function wallClear(a0, openings) = concat([a0], map(openings, open => open.a1))
 function wallRun(name, from, to, y0, y1) = (to - from > 0.001) ? [{ name: name, a0: from, a1: to, y0: y0, y1: y1 }] : []
 function wallPieces(a0, a1, y0, y1, openings) = concat(
-  flatMap(openings, (open, i) => concat(
-    wallRun($"pier-{i}", wallClear(a0, openings)[i], open.a0, y0, y1),
-    ((open.y0 > 0.001) ? [{ name: $"sill-{i}", a0: open.a0, a1: open.a1, y0: y0, y1: y0 + open.y0 }] : []),
-    ((y0 + open.y1 < y1 - 0.001) ? [{ name: $"head-{i}", a0: open.a0, a1: open.a1, y0: y0 + open.y1, y1: y1 }] : [])
-  )),
+  flatMap(
+    openings,
+    (open, i) => concat(
+      wallRun($"pier-{i}", wallClear(a0, openings)[i], open.a0, y0, y1),
+      ((open.y0 > 0.001) ? [{ name: $"sill-{i}", a0: open.a0, a1: open.a1, y0: y0, y1: y0 + open.y0 }] : []),
+      ((y0 + open.y1 < y1 - 0.001) ? [{ name: $"head-{i}", a0: open.a0, a1: open.a1, y0: y0 + open.y1, y1: y1 }] : [])
+    )
+  ),
   wallRun("end", wallClear(a0, openings)[length(openings)], a1, y0, y1)
 )
 // That wall running along x between `z0` and `z1`, from `x0` to `x1`, its openings spanning `a0 .. a1` along x.
@@ -94,7 +97,21 @@ template wallAlongZ(label, x0, x1, y0, y1, z0, z1, openings, slot) {
 // each side's wall holed by its openings (`south` the +z wall and `east` the +x one, each a list `wallAlongX` or
 // `wallAlongZ` takes), and the sides `open` names (`"south"`, say) left out. The walls take palette slot `wallSlot` and
 // the roof `roofSlot`.
-template roomShell(x0, x1, z0, z1, height, wall, south = [], north = [], west = [], east = [], open = [], wallSlot = 0, roofSlot = 1) {
+template roomShell(
+  x0,
+  x1,
+  z0,
+  z1,
+  height,
+  wall,
+  south = [],
+  north = [],
+  west = [],
+  east = [],
+  open = [],
+  wallSlot = 0,
+  roofSlot = 1
+) {
   if contains(open, "south") == 0 {
     wallAlongX(
       label: "south",

@@ -72,7 +72,12 @@ shading normal, so a flat or convex receiver never shadows itself however wide
 the filter. A filter tap counts only a caster inside the light's penumbra cone
 over the receiver, and within a texel and a half of it only one that rises
 toward the light at least 2.5 times as steeply as it lies aside, so the foot of
-a wall facing the light does not darken the floor before it. A cascade's texel
+a wall facing the light does not darken the floor before it. A receiver whose
+own texels already hold a caster in front of its plane by more than that
+clearance lies under a separate surface (a wall under its ceiling), and its
+taps compare against its own depth, with neither plane nor clearance, so a
+closed room's walls take no sun through their ceiling
+([soft shadows](../handbook/lighting-and-shading.md#soft-shadows-cascades-and-a-penumbra-filter)). A cascade's texel
 bounds the shadow's resolution, and a constant bias
 (`SdfMeshShadowCascades.ConstantBias`) and a normal offset
 (`SdfMeshShadowCascades.NormalOffsetTexels`) bound the rest of its acne; a body

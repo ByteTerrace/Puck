@@ -7,6 +7,9 @@ namespace Puck.World.Server;
 /// field writes are coalesced by cell and field, the latest write winning; one-shot teleport/correction hints are
 /// retained by entity generation. The returned image is therefore self-contained for the elapsed interval rather
 /// than merely the last tick sampled.</summary>
+/// <remarks>One sampler is one stream generation's history: a cut replaces it, so nothing it accumulated outlives the
+/// generation it was accumulated for. Within a generation ticks never go back, and a snapshot at the tick last observed
+/// (a paused world's administrative edit) is accepted in record order, charged no time and delivered at once.</remarks>
 public sealed class WorldProjectionSampler {
     private ulong m_accumulatedStepTicks;
     private bool m_hasDeliveredSnapshot;
@@ -30,8 +33,8 @@ public sealed class WorldProjectionSampler {
         SetUpdateSeconds(updateSeconds: updateSeconds);
     }
 
-    private void Accumulate(in WorldSnapshot snapshot) {
-        m_accumulatedStepTicks = m_accumulatedStepTicks.AddSaturating(right: snapshot.StepTicks);
+    private void Accumulate(in WorldSnapshot snapshot, ulong elapsedTicks) {
+        m_accumulatedStepTicks = m_accumulatedStepTicks.AddSaturating(right: elapsedTicks);
 
         if (snapshot.FieldsFull) {
             m_pendingFields.Clear();
@@ -155,34 +158,40 @@ public sealed class WorldProjectionSampler {
         }
 
         m_updateTicks = ((updateSeconds > 0f)
-            ? FixedTickConversion.DurationEngineTicks(seconds: ((decimal)updateSeconds))
+            ? FixedTickConversion.DurationEngineTicks(seconds: DecimalSpelling.Of(value: updateSeconds))
             : 0UL
         );
         m_updateSeconds = updateSeconds;
     }
     /// <summary>Accumulates one borrowed authority snapshot and returns the next projection image when due.</summary>
-    /// <param name="snapshot">The next full-rate snapshot, in increasing tick order.</param>
+    /// <param name="snapshot">The next full-rate snapshot, at the tick last observed or later. One at the tick last
+    /// observed elapsed no time: its <see cref="WorldSnapshot.StepTicks"/> is not charged to the cadence, and it is
+    /// always due, since the edit it carries would otherwise wait on time a paused world never passes.</param>
     /// <param name="projected">The self-contained sampled image when due; otherwise the default value.</param>
     /// <param name="due">Whether the image is owed now whatever the cadence, as the primer of a stream's new generation
     /// is.</param>
     /// <returns><see langword="true"/> when <paramref name="projected"/> should be delivered.</returns>
+    /// <exception cref="ArgumentException"><paramref name="snapshot"/> is earlier than the tick last observed.</exception>
     public bool TryProject(in WorldSnapshot snapshot, out WorldSnapshot projected, bool due = false) => TryProject(snapshot, out projected, due, null);
 
     internal bool TryProject(in WorldSnapshot snapshot, out WorldSnapshot projected, bool due, WorldBodyView? view) {
         if (
             m_hasObservedSnapshot &&
-            (snapshot.Tick <= m_lastObservedTick)
+            (snapshot.Tick < m_lastObservedTick)
         ) {
             throw new ArgumentException(
-                message: $"projection snapshot tick {snapshot.Tick} does not follow {m_lastObservedTick}.",
+                message: $"projection snapshot tick {snapshot.Tick} precedes {m_lastObservedTick}.",
                 paramName: nameof(snapshot)
             );
         }
+        var elapsed = (!m_hasObservedSnapshot || (snapshot.Tick > m_lastObservedTick));
+
         m_hasObservedSnapshot = true;
         m_lastObservedTick = snapshot.Tick;
-        Accumulate(snapshot: in snapshot);
+        Accumulate(snapshot: in snapshot, elapsedTicks: (elapsed ? snapshot.StepTicks : 0UL));
         if (
             !due &&
+            elapsed &&
             m_hasDeliveredSnapshot &&
             snapshot.Cues.IsEmpty &&
             snapshot.MusicBoundary == 0 &&

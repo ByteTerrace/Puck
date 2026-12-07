@@ -57,7 +57,8 @@ public static class CliRevision {
             ? null
             : $"puck: this CLI was built at {built}, but the checkout at {checkout} is at {head}. A CLI from another revision can behave differently from the checkout's code; reinstall it from the checkout ({ReinstallReference}).");
     /// <summary>Reads the checkout holding the working directory and returns the warning <see cref="Compare"/> gives for
-    /// it.</summary>
+    /// it, unless the commits between the build's and HEAD change no build input (only Markdown, <c>docs/</c>,
+    /// <c>worlds/</c> or <c>.claude/</c>), which leaves the CLI the checkout would build unchanged.</summary>
     /// <param name="built">The build's commit, or <see langword="null"/> when it recorded none.</param>
     /// <param name="workingDirectory">The directory whose checkout is read; <see langword="null"/> is the process's working
     /// directory.</param>
@@ -90,13 +91,22 @@ public static class CliRevision {
                 timeout: HeadDeadline
             ).ConfigureAwait(continueOnCapturedContext: false);
 
-            return ((run.ExitCode == 0)
-                ? Compare(
-                    built: built,
-                    checkout: checkout,
-                    head: run.Stdout.Trim()
-                )
-                : null);
+            if ((run.ExitCode != 0) || (Compare(built: built, checkout: checkout, head: run.Stdout.Trim()) is not { } warning)) {
+                return null;
+            }
+            // Commits that changed nothing a project compiles (Markdown, docs/, worlds/, .claude/: the build-input rule
+            // SourceTreeStamp.IsBuildInput states) build the same CLI, so they are no reason to reinstall. A built commit
+            // this checkout cannot diff against keeps the warning.
+            var changed = await CliGit.RunAsync(
+                arguments: ["diff", "--name-only", built, run.Stdout.Trim()],
+                cancellationToken: cancellationToken,
+                repository: checkout,
+                timeout: HeadDeadline
+            ).ConfigureAwait(continueOnCapturedContext: false);
+
+            return (((changed.ExitCode == 0) && !CliText.Lines(text: changed.Stdout).Any(predicate: static path => ((path.Trim() is { Length: > 0 } trimmed) && SourceTreeStamp.IsBuildInput(path: trimmed))))
+                ? null
+                : warning);
         } catch (Exception error) when ((error is TimeoutException or System.ComponentModel.Win32Exception or IOException or InvalidOperationException)) {
             // No git, or one that does not answer: the check is advice, and its absence is not a failure.
             return null;

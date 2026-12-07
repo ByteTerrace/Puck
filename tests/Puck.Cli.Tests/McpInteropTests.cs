@@ -94,7 +94,7 @@ public sealed class McpInteropTests {
         var tools = await client.ListToolsAsync(cancellationToken: Token);
 
         Assert.Equal(
-            ["puck_adapter", "puck_capture_frame", "puck_exec", "puck_state_vector_write", "puck_world_start", "puck_world_start_wait", "puck_world_stop", "puck_worlds"],
+            ["puck_adapter", "puck_capture_frame", "puck_compile", "puck_exec", "puck_library", "puck_test", "puck_world_start", "puck_world_start_wait", "puck_world_stop", "puck_worlds"],
             tools.Select(selector: tool => tool.Name).Order()
         );
         Assert.All(
@@ -102,9 +102,26 @@ public sealed class McpInteropTests {
             tool => Assert.NotNull(value: tool.ProtocolTool.OutputSchema)
         );
         Assert.All(
-            tools.Where(predicate: tool => (tool.Name is not ("puck_adapter" or "puck_worlds" or "puck_world_start" or "puck_world_start_wait" or "puck_world_stop"))),
+            tools.Where(predicate: tool => (tool.Name is not ("puck_adapter" or "puck_compile" or "puck_library" or "puck_test" or "puck_worlds" or "puck_world_start" or "puck_world_start_wait" or "puck_world_stop"))),
             tool => Assert.True(condition: tool.ProtocolTool.InputSchema.GetProperty(propertyName: "properties").TryGetProperty(propertyName: "world", value: out _))
         );
+        // A source with a parse error answers located, structured findings and the warm session's held bytes; its open
+        // output schema admits members a later build adds.
+        var broken = Path.Combine(path1: directory.RootPath, path2: "broken.puck");
+
+        File.WriteAllText(path: broken, contents: "rule broken {\n  when 1 > 0\n  ) \n}\n");
+        var checkedSource = (await client.CallToolAsync(
+            "puck_compile",
+            new Dictionary<string, object?> { ["source"] = broken, ["validate"] = false },
+            cancellationToken: Token
+        )).StructuredContent!.Value;
+
+        Assert.False(condition: checkedSource.GetProperty(propertyName: "success").GetBoolean());
+        Assert.True(condition: (checkedSource.GetProperty(propertyName: "heldBytes").GetInt64() > 0));
+        Assert.Contains(collection: checkedSource.GetProperty(propertyName: "diagnostics").EnumerateArray(),
+            filter: static finding => ((finding.GetProperty(propertyName: "severity").GetString() == "error") && (finding.GetProperty(propertyName: "line").GetInt32() > 0)));
+        Assert.False(condition: tools.Single(predicate: static tool => (tool.Name == "puck_compile")).ProtocolTool.OutputSchema!.Value.TryGetProperty(propertyName: "additionalProperties", value: out _));
+
         var worlds = (await client.CallToolAsync(
             "puck_worlds",
             cancellationToken: Token
@@ -494,7 +511,7 @@ public sealed class McpInteropTests {
                 return result.GetProperty(propertyName: "output").GetString()!;
             }
 
-            foreach (var refused in new Dictionary<string, object?>[] { new() { ["document"] = "src" }, new() { ["checkout"] = directory.RootPath } }) {
+            foreach (var refused in new Dictionary<string, object?>[] { new() { ["document"] = "worlds/no-such-world.puck" }, new() { ["checkout"] = directory.RootPath } }) {
                 var refusal = await CallAsync(arguments: refused, tool: "puck_world_start");
 
                 Assert.Equal(expected: "refused", actual: refusal.GetProperty(propertyName: "status").GetString());
@@ -539,7 +556,7 @@ public sealed class McpInteropTests {
 
             // Each host.log line reads "#<sequence> t<tick> +<seconds>s <stream> <text>" (HostLogCommandModule).
             Assert.Matches(actualString: pinned, expectedRegexPattern: $@"(?m)^#\d+ t{tick} \+\d+\.\d+s err \[world\.at\] tick {tick} ran: world\.status");
-            Assert.Contains(expectedSubstring: "err [world.host] physical input devices are off (--devices none)", actualString: await ExecAsync(command: "host.log text \"physical input devices\" stream err", world: startedProcess));
+            Assert.Contains(expectedSubstring: "err [world.host] physical input devices are off (--devices none)", actualString: await ExecAsync(command: "host.log match \"physical input devices\" stream err", world: startedProcess));
 
             var foreignStop = await CallAsync(tool: "puck_world_stop", arguments: new() { ["world"] = foreign.Id.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) });
 
@@ -613,14 +630,21 @@ public sealed class McpInteropTests {
         }
 
         """);
-    // Starts a headless World from its own build output beside this suite's, publishing its control endpoint in the
-    // directory. The task completes when the World announces it, and faults if its standard error closes first.
+    // Starts a headless World from a private copy so the operator can publish a current build while this World runs.
     private static Process LaunchWorld(out Task announced, TemporaryDirectory directory, string source, string stateName) {
         var output = new DirectoryInfo(path: AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var build = directory.PathOf(name: "world-bin");
+
+        if (!Directory.Exists(path: build)) {
+            CopyTree(
+                source: Path.Combine(path1: RepositoryPaths.RequireRoot(), path2: $"src/Puck.World/bin/{output.Parent!.Name}/{output.Name}"),
+                target: build
+            );
+        }
         var world = new ProcessStartInfo(fileName: "dotnet") { CreateNoWindow = true, RedirectStandardError = true, RedirectStandardInput = true, RedirectStandardOutput = true, StandardInputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false), UseShellExecute = false, WorkingDirectory = directory.RootPath };
 
         foreach (var argument in new[] {
-            Path.Combine(path1: RepositoryPaths.RequireRoot(), path2: $"src/Puck.World/bin/{output.Parent!.Name}/{output.Name}/Puck.World.dll"),
+            Path.Combine(path1: build, path2: "Puck.World.dll"),
             "--world", source,
             "--headless", "true",
             "--devices", "none",
@@ -701,10 +725,13 @@ public sealed class McpInteropTests {
                 errors: errors,
                 process: process
             );
-        } catch {
+        } catch (Exception error) {
             process.Kill(entireProcessTree: true);
+            // The adapter's standard error says where its start stood, which the client's timeout alone does not.
+            var stderr = await errors.ConfigureAwait(continueOnCapturedContext: false);
+
             process.Dispose();
-            throw;
+            throw new InvalidOperationException(message: $"The adapter did not connect; the end of its standard error:{Environment.NewLine}{stderr[Math.Max(val1: 0, val2: (stderr.Length - 4000))..]}", innerException: error);
         }
     }
 

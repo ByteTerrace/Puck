@@ -26,7 +26,7 @@ public sealed class ValidateComposedWorldTests : IDisposable {
     private const string RootJson = """
         {
           "schema": "puck.world.definition.v1",
-          "basis": "basis",
+          "imports": [{ "document": "basis", "defaults": true }],
           "placements": {
             "rows": [
               { "id": "rock", "position": [0, 0, 0], "yawDegrees": 0 }
@@ -119,7 +119,7 @@ public sealed class ValidateComposedWorldTests : IDisposable {
         File.WriteAllText(Path.Combine(path1: m_directory.RootPath, path2: "basis.world.json"), BasisJson);
         const string Source = """
                 module room() {
-                    basis: "basis"
+                    imports [ { document: "basis", defaults: true } ]
                     placements [ { id: "rock" position [0, 0, 0] yawDegrees: 0 } ]
                 }
                 world first = room()

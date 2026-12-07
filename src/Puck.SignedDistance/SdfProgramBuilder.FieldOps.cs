@@ -248,61 +248,6 @@ public sealed partial class SdfProgramBuilder {
         return PopField();
     }
 
-    private SdfProgramBuilder PopFieldStairs(SdfBlendOp blendOp, float radius, int steps) {
-        if (m_fieldScopes is not { Count: > 0 }) {
-            throw new InvalidOperationException(message: "PopField was called with no open field scope (unbalanced PushField/PopField).");
-        }
-
-        RequireFinite(
-            value: radius,
-            paramName: nameof(radius),
-            subject: "A stairs blend radius"
-        );
-        // A zero radius is exactly a plain Union/Subtraction pop; that composition has one spelling.
-        RequirePositive(
-            value: radius,
-            paramName: nameof(radius),
-            subject: "A stairs blend radius"
-        );
-
-        if (steps < 1) {
-            throw new ArgumentOutOfRangeException(
-                paramName: nameof(steps),
-                message: "A stairs blend step count must be at least 1."
-            );
-        }
-
-        var scope = m_fieldScopes.Pop();
-
-        m_fieldScopes.Push(item: (
-            blendOp,
-            radius,
-            scope.ShapeCountAtOpen,
-            default,
-            ((float)steps)
-        ));
-
-        return PopField();
-    }
-
-    /// <summary>Closes the scope and composes its field via continuous stairs union.</summary>
-    /// <param name="radius">The blend radius (&gt; 0).</param>
-    /// <param name="steps">The integer step count (>= 1).</param>
-    public SdfProgramBuilder PopFieldStairsUnion(float radius, int steps) =>
-        PopFieldStairs(
-            blendOp: SdfBlendOp.StairsUnion,
-            radius: radius,
-            steps: steps
-        );
-    /// <summary>Closes the scope and composes its field via continuous stairs subtraction.</summary>
-    /// <param name="radius">The blend radius (&gt; 0).</param>
-    /// <param name="steps">The integer step count (>= 1).</param>
-    public SdfProgramBuilder PopFieldStairsSubtraction(float radius, int steps) =>
-        PopFieldStairs(
-            blendOp: SdfBlendOp.StairsSubtraction,
-            radius: radius,
-            steps: steps
-        );
     /// <summary>Opens a scoped field accumulator (<see cref="SdfOp.PushField"/>): every accumulator-reading op emitted
     /// until the matching <see cref="PopField"/> — the intersection family, and the <see cref="Onion"/>/
     /// <see cref="Dilate"/>/<see cref="Displace"/> field ops — acts on this scope's shapes alone, not on everything
@@ -334,7 +279,7 @@ public sealed partial class SdfProgramBuilder {
             paramName: nameof(compose)
         );
 
-        if (compose is SdfBlendOp.Morph or SdfBlendOp.StairsUnion or SdfBlendOp.StairsSubtraction) {
+        if (SdfFieldBlends.OperandOf(value: compose) != SdfBlendOperand.None) {
             throw new ArgumentException(
                 message: $"Blend operation '{compose}' requires dedicated parameters; use PushFieldMorph or PushFieldStairs instead.",
                 paramName: nameof(compose)
@@ -425,17 +370,21 @@ public sealed partial class SdfProgramBuilder {
 
         return this;
     }
-    /// <summary>Opens a field scope that will compose back into the parent via continuous stairs.</summary>
-    /// <param name="radius">The blend radius (&gt; 0).</param>
-    /// <param name="steps">The integer step count (>= 1).</param>
-    /// <param name="subtraction">Whether the stairs compose is subtraction (true) or union (false).</param>
-    public SdfProgramBuilder PushFieldStairs(float radius, int steps, bool subtraction = false) {
+    /// <summary>Opens a field scope that will compose back into the parent through continuous stairs in a role.</summary>
+    /// <param name="radius">The blend radius, in field units (&gt; 0).</param>
+    /// <param name="steps">The integer step count (&gt;= 1).</param>
+    /// <param name="role">The role the stairs join the scope's solid by.</param>
+    /// <returns>This builder, for further chaining.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="radius"/> is not finite and positive,
+    /// <paramref name="steps"/> is under one, or <paramref name="role"/> is not defined.</exception>
+    /// <exception cref="InvalidOperationException">The scope would nest past <see cref="MaxFieldScopeDepth"/>.</exception>
+    public SdfProgramBuilder PushFieldStairs(float radius, int steps, SdfBlendRole role = SdfBlendRole.Union) {
         RequireFinite(
             value: radius,
             paramName: nameof(radius),
             subject: "A stairs blend radius"
         );
-        // A zero radius is exactly a plain Union/Subtraction pop; that composition has one spelling.
+        // A zero radius is exactly the role's plain pop; that composition has one spelling.
         RequirePositive(
             value: radius,
             paramName: nameof(radius),
@@ -456,9 +405,7 @@ public sealed partial class SdfProgramBuilder {
         }
 
         (m_fieldScopes ??= new(capacity: MaxFieldScopeDepth)).Push(item: (
-            (subtraction
-            ? SdfBlendOp.StairsSubtraction
-            : SdfBlendOp.StairsUnion),
+            SdfFieldBlends.WithRole(value: SdfBlendOp.StairsUnion, role: role),
             radius,
             m_shapeCount,
             default,
@@ -476,22 +423,4 @@ public sealed partial class SdfProgramBuilder {
 
         return this;
     }
-    /// <summary>Opens a field scope that will compose back into the parent via continuous stairs union.</summary>
-    /// <param name="radius">The blend radius (&gt; 0).</param>
-    /// <param name="steps">The integer step count (>= 1).</param>
-    public SdfProgramBuilder PushFieldStairsUnion(float radius, int steps) =>
-        PushFieldStairs(
-            radius: radius,
-            steps: steps,
-            subtraction: false
-        );
-    /// <summary>Opens a field scope that will compose back into the parent via continuous stairs subtraction.</summary>
-    /// <param name="radius">The blend radius (&gt; 0).</param>
-    /// <param name="steps">The integer step count (>= 1).</param>
-    public SdfProgramBuilder PushFieldStairsSubtraction(float radius, int steps) =>
-        PushFieldStairs(
-            radius: radius,
-            steps: steps,
-            subtraction: true
-        );
 }

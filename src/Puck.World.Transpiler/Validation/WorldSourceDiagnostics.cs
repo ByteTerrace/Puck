@@ -206,7 +206,7 @@ public static class WorldSourceDiagnostics {
                     ) is { } composedWorld) {
                         PuckLinter.LintReferences(catalogFingerprint: catalogFingerprint, composed: composedWorld, diagnostics: diagnostics, document: output.Json, machines: machines, sourceMap: output.SourceMap, sourcePath: sourcePath);
                     }
-                } else if ((output.Json["basis"] is null) && (output.Json["imports"] is null)) {
+                } else if (output.Json["imports"] is null) {
                     WorldSemanticValidator.ValidateWorld(output.Json, output.SourceMap, diagnostics, machines: machines, catalogFingerprint: catalogFingerprint);
                 }
             }
@@ -215,7 +215,7 @@ public static class WorldSourceDiagnostics {
 
         var json = compilation.Json!;
         var sourceMap = compilation.SourceMap;
-        var composes = ((json["basis"] is not null) || (json["imports"] is not null));
+        var composes = (json["imports"] is not null);
 
         if (sourcePath is null) {
             if (!composes && WorldSemanticValidator.IsRootDocument(loweredJson: json)) {

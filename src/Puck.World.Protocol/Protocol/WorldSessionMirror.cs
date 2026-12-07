@@ -589,13 +589,57 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     /// exactly like <c>WorldClient.WriteRevision</c>'s own server-revision component, for the identical
     /// reason).</summary>
     public int SnapshotRevision => Volatile.Read(location: ref m_snapshotRevision);
-    /// <summary><see cref="StepTicks"/> converted to seconds — the denominator
-    /// <c>WorldSessionSceneEmitter</c>'s self-derived render alpha divides real elapsed time by.</summary>
+    /// <summary><see cref="StepTicks"/> converted to seconds — the denominator <see cref="InterpolationAlpha"/> divides
+    /// real elapsed time by.</summary>
     public float StepSeconds => BitConverter.Int32BitsToSingle(value: Volatile.Read(location: ref m_stepSecondsBits));
-    /// <summary>The destination's own step width (engine ticks per its authored simulation step) at the latest
-    /// delivered snapshot — the destination presentation clock docs/architecture/worlds.md's "Observation and display"
-    /// names.</summary>
+    /// <summary>Gets the engine ticks the destination's clock advanced between the image the mirror holds and the
+    /// image before it: the interval its interpolation and easers span. A stream sampled at a cadence delivers an
+    /// image every several ticks, so this is that whole interval, never one tick's width
+    /// (<see cref="TickWidthTicks"/>). An image at the tick already held elapsed nothing and leaves it, and
+    /// <see cref="SnapshotArrivalTimestamp"/>, as they were.</summary>
     public ulong StepTicks => unchecked((ulong)Interlocked.Read(location: ref m_stepTicksBits));
+    /// <summary>Gets the width, in engine ticks, of one of the destination's simulation ticks, from its delivered
+    /// document's simulation rate: what one of its ticks spans however its stream is sampled; zero for a document
+    /// whose rate steps nothing or has no whole width.</summary>
+    public ulong TickWidthTicks => (((Definition.SimulationRateHz is var rate and > 0) && FixedTickConversion.TryPerRate(period: out var width, ratePerSecond: ((uint)rate))) ? width : 0UL);
+    /// <summary>Gets the destination's presentation clock, in seconds: the engine time of the tick its held image
+    /// reports (<see cref="EngineTick"/>, the destination's ticks times their widths), less the part of the interval
+    /// to that image (<see cref="StepTicks"/>) that <see cref="InterpolationAlpha"/> has not yet covered. It is the
+    /// time the interpolated poses stand at, so it moves on continuously from one image to the next whatever the
+    /// cadence, reads the held tick's engine time once the interpolation settles, and does not move for an image at
+    /// the tick already held. Presentation only.</summary>
+    public double PresentationSeconds => PresentationSecondsAt(engineTick: EngineTick, intervalTicks: StepTicks, alpha: InterpolationAlpha);
+    /// <summary>Returns a destination's presentation clock, in seconds, for one image and the fraction of the interval to
+    /// it that has passed (<see cref="PresentationSeconds"/>): <see cref="PresentationTicksAt"/> in seconds.</summary>
+    /// <param name="engineTick">The engine tick the image's simulation tick completed at.</param>
+    /// <param name="intervalTicks">The engine ticks between the image and the one before it that advanced the
+    /// tick.</param>
+    /// <param name="alpha">The fraction of that interval that has passed, clamped to <c>[0, 1]</c>.</param>
+    /// <returns>The seconds the interpolated image stands at.</returns>
+    public static double PresentationSecondsAt(ulong engineTick, ulong intervalTicks, float alpha) =>
+        FixedTickConversion.ToSeconds(ticks: PresentationTicksAt(alpha: alpha, engineTick: engineTick, intervalTicks: intervalTicks));
+    /// <summary>Returns the engine tick the interpolated poses of one image stand at: the image's engine tick less the
+    /// part of the interval to it that <paramref name="alpha"/> has not yet covered. It is the one presentation clock
+    /// of a world, read by a session view (<see cref="PresentationSeconds"/>) and by the local view's frame clock
+    /// alike, so both show one world at one time.</summary>
+    /// <param name="engineTick">The engine tick the image's simulation tick completed at.</param>
+    /// <param name="intervalTicks">The engine ticks between the image and the one before it that advanced the tick; an
+    /// interval longer than <paramref name="engineTick"/> spans from engine tick zero.</param>
+    /// <param name="alpha">The fraction of that interval that has passed, clamped to <c>[0, 1]</c>.</param>
+    /// <returns>The engine tick the interpolated image stands at, rounded to the nearest whole tick, between the start of
+    /// the interval and <paramref name="engineTick"/>.</returns>
+    public static ulong PresentationTicksAt(ulong engineTick, ulong intervalTicks, float alpha) =>
+        (engineTick - ((ulong)Math.Round(a: ((1d - Math.Clamp(value: (double)alpha, min: 0d, max: 1d)) * Math.Min(val1: intervalTicks, val2: engineTick)))));
+    /// <summary>Returns whether an image starts a new interpolation interval: it reports a tick other than the one held,
+    /// or nothing has started one yet. An image at the tick held (a paused world's edit, a withdrawal) elapsed no time
+    /// whatever width it carries, so the interval under way, its arrival time and the presentation clock it carries go
+    /// on, and easers decay nothing for it.</summary>
+    /// <param name="heldTick">The tick of the image held.</param>
+    /// <param name="started">Whether an interval is held: an image (or, for the state mirror, an install) has started
+    /// one.</param>
+    /// <param name="tick">The tick the arriving image reports.</param>
+    /// <returns><see langword="true"/> when the arriving image's interval and arrival replace the held ones.</returns>
+    public static bool StartsInterval(ulong heldTick, bool started, ulong tick) => ((tick != heldTick) || !started);
     /// <summary>The destination's latest completed simulation tick — read-back (<c>world.faces</c>'s session echo)
     /// AND the presentation clock <c>WorldSessionSceneEmitter</c> resolves its render alpha against (via
     /// <see cref="StepSeconds"/>/<see cref="SnapshotArrivalTimestamp"/>).</summary>
@@ -603,6 +647,15 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     /// <summary>The destination's latest delivered engine-tick coordinate — what a <c>StateAdvance</c> row's live
     /// value is computed at; never derived from <see cref="Tick"/> at a simulation rate.</summary>
     public ulong EngineTick => unchecked((ulong)Interlocked.Read(location: ref m_engineTickBits));
+    /// <summary>Gets the mirror's image revision: the ordinal of the latest record of the span it holds whose content it
+    /// has applied, zero before any and for records of a stream that numbers none. It moves only after a record's content
+    /// is applied, and to zero when a span ends (before the next span's first record is applied), so a reader that reads
+    /// <see cref="Span"/>, then this, then the content reads content at least as new as the revision, in that span. A
+    /// frame carries it (<see cref="WorldFrameDelivery.Revision"/>) because ticks repeat and ordinals never do.</summary>
+    public long Revision => Interlocked.Read(location: ref m_revision);
+    private long m_revision;
+    // Publishes the revision a record's applied content stands at, after it is applied.
+    private void Applied(in WorldStreamStamp stream) => _ = Interlocked.Exchange(location1: ref m_revision, value: stream.Ordinal);
 
     private static WorldBodyContactMode[] CompileBodyContacts(WorldDefinition definition) =>
         definition.Kits.Select(selector: static kit => kit.BodyContact).ToArray();
@@ -1106,6 +1159,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
             AudioCueFrames.Clear();
         }
         ApplyDefinition(definition: definition, version: version);
+        Applied(stream: in stream);
     }
     /// <inheritdoc/>
     /// <remarks>The rows apply to the held definition without reshaping the state view, which the rows never move.
@@ -1125,6 +1179,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
                 if (!(holdings && rows.MovesHoldingsOnly)) { _ = Interlocked.Increment(location: ref m_composingRevision); }
             }
         }
+        Applied(stream: in stream);
         DocumentDelivered?.Invoke(Document);
         Counted(count: ref m_definitionsApplied);
     }
@@ -1181,6 +1236,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     // and before the next opens (WorldStreamIngress), and when the mirror stops presenting another's image (Unfollow).
     // A span move also ends a binding: what the mirror presents is its own from then on.
     private void Withdraw() {
+        _ = Interlocked.Exchange(location1: ref m_revision, value: 0L);
         if (m_followed is { } followed) {
             followed.Drop(follower: this);
             m_followed = null;
@@ -1228,6 +1284,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         if (!m_ingress.Admit(stream: in stream) || m_unread) { return; }
 
         ApplySnapshot(snapshot: in snapshot);
+        Applied(stream: in stream);
         var cues = WorldPresentationCueFeed.Capture(snapshot);
         if (cues.Cues.Length != 0) { CueFrames.Publish(cues); }
         AudioCueFrames.Publish(cues);
@@ -1235,7 +1292,6 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     }
     private void ApplySnapshot(in WorldSnapshot snapshot) {
         lock (m_snapshotWriteGate) {
-            m_solidScales.Deliver(sizes: snapshot.SolidScales.Span);
             m_inputs.Clear();
             foreach (ref readonly var input in snapshot.Inputs.Span) { m_inputs[input.Owner] = input; }
             m_answers.Clear();
@@ -1256,7 +1312,13 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
                 m_seededRouteEntity = null;
             }
 
-            m_poses.Begin();
+            var tick = Math.Max(val1: snapshot.Tick, val2: (preserveSeed ? m_seededRouteTick : 0UL));
+            // The one decision every per-image endpoint of this delivery reads: the poses, the sampled sizes, the
+            // interval and its arrival.
+            var elapsed = StartsInterval(heldTick: Tick, started: (StepTicks != 0UL), tick: tick);
+
+            m_solidScales.Deliver(sizes: snapshot.SolidScales.Span, startsInterval: elapsed);
+            m_poses.Begin(startsInterval: elapsed);
             // Another authority's snapshot moves every entity's address.
             m_deliveredWhole |= !string.Equals(a: Volatile.Read(location: ref m_authority), b: snapshot.Authority, comparisonType: StringComparison.Ordinal);
 
@@ -1329,12 +1391,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
 
             _ = Interlocked.Exchange(
                 location1: ref m_tickBits,
-                value: unchecked((long)Math.Max(
-                    val1: snapshot.Tick,
-                    val2: (preserveSeed
-                ? m_seededRouteTick
-                : 0UL)
-                ))
+                value: unchecked((long)tick)
             );
             _ = Interlocked.Exchange(
                 location1: ref m_engineTickBits,
@@ -1346,26 +1403,28 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
                     value: snapshot.Authority
                 );
             }
-            _ = Interlocked.Exchange(
-                location1: ref m_stepTicksBits,
-                value: unchecked((long)snapshot.StepTicks)
-            );
             Volatile.Write(
                 location: ref m_snapshotRevision,
                 value: snapshot.Revision
             );
-            Volatile.Write(
-                location: ref m_stepSecondsBits,
-                value: BitConverter.SingleToInt32Bits(value: ((float)FixedTickConversion.ToSeconds(ticks: snapshot.StepTicks)))
-            );
-            var arrival = WorldDeliveryClock.Arrival;
+            if (elapsed) {
+                _ = Interlocked.Exchange(
+                    location1: ref m_stepTicksBits,
+                    value: unchecked((long)snapshot.StepTicks)
+                );
+                Volatile.Write(
+                    location: ref m_stepSecondsBits,
+                    value: BitConverter.SingleToInt32Bits(value: ((float)FixedTickConversion.ToSeconds(ticks: snapshot.StepTicks)))
+                );
+                var arrival = WorldDeliveryClock.Arrival;
 
-            _ = Interlocked.Exchange(
-                location1: ref m_snapshotArrivalTimestamp,
-                value: arrival
-            );
-            m_arrivals[(m_arrivalCount % ArrivalHistory)] = arrival;
-            m_arrivalCount++;
+                _ = Interlocked.Exchange(
+                    location1: ref m_snapshotArrivalTimestamp,
+                    value: arrival
+                );
+                m_arrivals[(m_arrivalCount % ArrivalHistory)] = arrival;
+                m_arrivalCount++;
+            }
             // The entity table is complete: publish it before the field and observer tail, which no copy waits on.
             PublishImage();
 
@@ -1458,6 +1517,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
                 }
             }
         }
+        Applied(stream: in stream);
 
         if (!stamp.ArenaValues) { DocumentDelivered?.Invoke(obj: Document); }
         Counted(count: ref m_statesApplied);

@@ -20,6 +20,9 @@ public sealed class WorldSeatFramings {
     private WorldDefinition? m_definition;
     private WorldCameraProgram? m_program;
     private WorldSeatFraming? m_row;
+    // The body the last held row fades and its radius, kept while the camera eases back out of it.
+    private int m_subjectBody = -1;
+    private float m_subjectRadius;
 
     /// <summary>Gets the id of the row the seat held at its last frame, or <see langword="null"/> when it held none.</summary>
     public string? Active => m_row?.Id;
@@ -37,6 +40,11 @@ public sealed class WorldSeatFramings {
     /// <summary>Gets the body's opacity in the seat's own view as the framing leaves it (<see cref="Hide"/>), from hidden
     /// to solid; one while the eye stands clear of the head.</summary>
     public float BodyOpacity { get; private set; } = 1f;
+    /// <summary>Gets the entity index of the body the framing fades as its eye nears it
+    /// (<see cref="WorldSeatFraming.HideRadius"/>), or -1 when it fades none this frame.</summary>
+    public int SubjectBody => ((SubjectOpacity < 1f) ? m_subjectBody : -1);
+    /// <summary>Gets that body's opacity in the seat's view, from hidden to solid; one while the eye stands clear of it.</summary>
+    public float SubjectOpacity { get; private set; } = 1f;
 
     /// <summary>Hides the body in the seat's own view as the framed eye comes into its head, by the one fade of a body by
     /// its eye (<see cref="WorldCameraViewTransition.Visibility"/>), so a framing whose eye stands at the face (a
@@ -55,9 +63,19 @@ public sealed class WorldSeatFramings {
         var row = (enabled ? HoldingRow(definition: definition, reads: reads) : null);
 
         if (!ReferenceEquals(objA: row, objB: m_row) || !ReferenceEquals(objA: definition, objB: m_definition)) {
+            // A row that cuts back releases at once and leaves the seat its own look (WorldSeatFraming.CutBack).
+            if ((row is null) && (m_row is { CutBack: true })) {
+                m_ease.CutBack();
+            }
+
             m_row = row;
             m_definition = definition;
             m_program = ((row is null) ? null : WorldCameraPrograms.Find(definition: definition, name: row.Program));
+            if ((row is not null) && (m_program is { } program)) {
+                (m_subjectBody, m_subjectRadius) = (((row.HideRadius > 0f) && (AnchoredBody(program: program) is { } body))
+                    ? (body, row.HideRadius)
+                    : (-1, 0f));
+            }
         }
 
         return ((enabled && wasFramed && (m_program is null)) ? m_ease.HeldDirection : null);
@@ -72,18 +90,18 @@ public sealed class WorldSeatFramings {
     /// <param name="domains">The guard the compiled programs map their bound operands through.</param>
     /// <param name="anchor">The seat's body pose, the reference a framing program's ops resolve against.</param>
     /// <param name="anchors">The seat's resolver a framing program's subjects are read through.</param>
-    /// <param name="clock">The frame's camera clock.</param>
     /// <param name="chase">The chase rig's reported dynamics, which time the ease for a program that authors none.</param>
     /// <param name="look">The seat's live look, which turns a row's program where the row asks for it
     /// (<see cref="WorldSeatFraming.Look"/>).</param>
-    /// <param name="deltaSeconds">The frame step, in seconds.</param>
+    /// <param name="deltaSeconds">The step of the world's presentation clock this frame, in seconds: the clock the
+    /// bodies the framing blends between are placed on, so the ease keeps time with them.</param>
     /// <param name="eye">The seat camera's eye, blended in place.</param>
     /// <param name="target">The seat camera's target, blended in place.</param>
     /// <param name="fieldOfView">The seat camera's vertical field of view, in radians, blended in place.</param>
     /// <returns>The camera's near-plane distance, in world units: zero for the seat's own camera, the row's
     /// <see cref="WorldSeatFraming.Near"/> once framed, and the blend between while easing.</returns>
     /// <exception cref="ArgumentNullException">A reference argument is <see langword="null"/>.</exception>
-    public float Apply(WorldDefinition definition, WorldStateMirror mirror, WorldStateLease reads, WorldValueDomainGuard domains, in SdfAnchor anchor, WorldAnchorResolver anchors, in SdfCameraClock clock, in SdfCameraDynamics chase, SdfCameraLook look, float deltaSeconds, ref Vector3 eye, ref Vector3 target, ref float fieldOfView) {
+    public float Apply(WorldDefinition definition, WorldStateMirror mirror, WorldStateLease reads, WorldValueDomainGuard domains, in SdfAnchor anchor, WorldAnchorResolver anchors, in SdfCameraDynamics chase, SdfCameraLook look, float deltaSeconds, ref Vector3 eye, ref Vector3 target, ref float fieldOfView) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: mirror);
         ArgumentNullException.ThrowIfNull(argument: reads);
@@ -92,7 +110,7 @@ public sealed class WorldSeatFramings {
         if ((m_row is not { } row) || (m_program is not { } program)) {
             Cut = null;
 
-            return m_ease.Apply(
+            var released = m_ease.Apply(
                 deltaSeconds: deltaSeconds,
                 dynamics: SdfCameraDynamics.None,
                 eye: ref eye,
@@ -100,6 +118,10 @@ public sealed class WorldSeatFramings {
                 framing: null,
                 target: ref target
             );
+
+            Fade(anchors: anchors, eye: eye);
+
+            return released;
         }
 
         var rig = m_rig.Resolve(anchors: anchors, definition: definition, domains: domains, interactive: row.Look, mirror: mirror, program: program);
@@ -107,19 +129,46 @@ public sealed class WorldSeatFramings {
         rig.Reads = reads;
         rig.Look = (row.Look ? look : default);
 
-        var (frameEye, frameTarget, frameFieldOfView) = rig.Resolve(anchor: in anchor, clock: in clock);
+        var (frameEye, frameTarget, frameFieldOfView) = rig.Resolve(anchor: in anchor);
 
         Cut = rig.Cut;
         Dynamics = (rig.Dynamics.IsLive ? rig.Dynamics : chase);
 
-        return m_ease.Apply(
+        var subject = Subject(anchors: anchors);
+        var near = m_ease.Apply(
             deltaSeconds: deltaSeconds,
             dynamics: Dynamics,
             eye: ref eye,
             fieldOfView: ref fieldOfView,
             framing: (frameEye, frameTarget, row.Near, frameFieldOfView),
+            subject: ((subject is { } centre) ? (centre, m_subjectRadius) : null),
             target: ref target
         );
+
+        Fade(anchors: anchors, eye: eye);
+
+        return near;
+    }
+
+    // Fades the framed body as the blended eye nears its root, by the one fade of a body by an eye.
+    private void Fade(WorldAnchorResolver anchors, Vector3 eye) =>
+        SubjectOpacity = (((Weight > 0f) && (Subject(anchors: anchors) is { } centre))
+            ? WorldCameraViewTransition.Visibility(eye: eye, head: centre, hideRadius: m_subjectRadius)
+            : 1f);
+
+    // The root of the body the held row's eye lives inside, or null when it names none or the body is not resolved.
+    private Vector3? Subject(WorldAnchorResolver anchors) =>
+        (((m_subjectBody >= 0) && anchors(anchor: new WorldAnchor.Entity(Index: m_subjectBody), pose: out var pose)) ? pose.Position : null);
+
+    // The entity the program's first anchor rides, or null for a program anchored on anything else.
+    private static int? AnchoredBody(WorldCameraProgram program) {
+        foreach (var operation in program.Operations) {
+            if (operation is WorldCameraProgramOp.Anchor anchor) {
+                return ((anchor.Subject is WorldCameraSubject.Entity entity) ? entity.Index : null);
+            }
+        }
+
+        return null;
     }
 
     // The first row, in document order, whose condition reads positive for the seat.

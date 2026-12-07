@@ -12,8 +12,18 @@ public sealed partial class WorldDocument {
         WorldDefinition candidate, WorldDefinition next, string contentHash, IReadOnlyList<string> conflicts, WorldReloadPreparation? prepared, byte[]? journalPatch, int requestBytes,
         WorldDefinitionAdmission? admission = null) {
         var current = ((prepared is not null) && ReferenceEquals(objA: prepared.Candidate, objB: candidate));
+        var rows = (current ? prepared!.Rows : null);
         WorldDocumentInputs? machineInputs = null;
         IWorldMachinePreparedPlan? machinePlan = null;
+
+        if (rows is null) { _ = ReloadInstallKindOf(candidate: candidate, live: m_definition, rows: out rows); }
+        // The candidate is validated once, as the change it is, before anything is prepared from it: off the tick when
+        // its preparation still stands, otherwise here. Every step below reads that verdict instead of judging the
+        // candidate again.
+        if (!(current && prepared!.Validated) && !TryValidateEdit(candidate: candidate, kind: kind, previous: m_definition, reason: out var invalid, rows: rows)) {
+            RejectRebuild(connectionId: connectionId, correlationId: correlationId, reason: invalid, verb: verb);
+            return false;
+        }
 
         try {
             if (candidate.Machines.Any(predicate: static machine => machine.PreferFolderDefault)) {
@@ -29,7 +39,8 @@ public sealed partial class WorldDocument {
                     inputs: out var preparedMachineInputs,
                     plan: out machinePlan,
                     reason: out var machineReason,
-                    reload: true
+                    reload: true,
+                    validated: true
                 )) {
                     RejectRebuild(connectionId: connectionId, correlationId: correlationId, reason: $"screen machine {(machineReason ?? "preparation refused")}", verb: verb);
                     return false;
@@ -38,7 +49,7 @@ public sealed partial class WorldDocument {
             }
 
             if (!TryInstallEdit(candidate: candidate, detail: out var detail, kind: kind, principal: principal, reason: out var reason,
-                rows: (current ? prepared!.Rows : null), validated: (current && prepared!.Validated))) {
+                rows: rows, validated: true)) {
                 RejectRebuild(connectionId: connectionId, correlationId: correlationId, reason: reason, verb: verb);
                 return false;
             }
@@ -139,9 +150,7 @@ public sealed partial class WorldDocument {
             return true;
         }
         if (rows is null) { _ = ReloadInstallKindOf(candidate: candidate, live: previous, rows: out rows); }
-        if (!validated && !((kind == WorldInstallKind.Value)
-            ? WorldDefinitionValidator.TryValidateTouchedStateRows(definition: candidate, reason: out reason, rowNames: rows)
-            : WorldDefinitionValidator.TryValidateChange(after: candidate, before: previous, compilation: out _, reason: out reason))) {
+        if (!validated && !TryValidateEdit(candidate: candidate, kind: kind, previous: previous, reason: out reason, rows: rows)) {
             return false;
         }
 
@@ -170,9 +179,18 @@ public sealed partial class WorldDocument {
             NarrateProducts(plan: plan!.Value, population: false);
             detail = ", presentation install, state kept";
         }
+        authority.Reauthorize();
         return true;
     }
 
+    // Validates a narrow install's candidate as the change it makes to `previous`: the touched state rows of a value
+    // install, otherwise the partition units the change reaches, against the machine catalog the machine host prepares
+    // against. While `previous` is the admitted live document the verdict is the whole document's
+    // (WorldDefinitionValidator.TryValidateChange), so nothing prepared from the candidate validates it again.
+    private bool TryValidateEdit(WorldInstallKind kind, WorldDefinition candidate, WorldDefinition previous, IReadOnlyList<string> rows, out string reason) =>
+        ((kind == WorldInstallKind.Value)
+            ? WorldDefinitionValidator.TryValidateTouchedStateRows(definition: candidate, reason: out reason, rowNames: rows)
+            : WorldDefinitionValidator.TryValidateChange(after: candidate, before: previous, compilation: out _, machines: Host.Machines.ValidationCatalog, reason: out reason));
     private string AcceptReload(WorldRebuildRequest request, Principal principal, WorldDefinition next, string contentHash, byte[]? patch, WorldDrawPositions? drawPositions = null) {
         m_revision = new WorldSourceRevision(ContentHash: contentHash, Definition: next);
         if (request.Origin is WorldRebuildOrigin.Store) {

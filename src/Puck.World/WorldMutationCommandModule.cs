@@ -40,6 +40,7 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
     private static readonly CommandForms WorldSaveForms = CommandForms.Of(verb: "world.save", "[path]");
     private static readonly CommandForms WorldLoadForms = CommandForms.Of(verb: "world.load", "<path> [force]");
     private static readonly CommandForms WorldTextForms = CommandForms.Of(verb: "world.text", "[font]");
+    private static readonly CommandForms WorldAdmissionForms = CommandForms.Of(verb: "world.admission", "add <row-json>", "remove <domain> [subject]", "pin <subject> <spki-base64>");
     private static readonly CommandForms WorldFormulaForms = CommandForms.Of(verb: "world.formula", "[shape:<type>|blend:<blend>]");
 
     // Buffer a mutation over the link and return a quiet ack — the server prints the loud accept/reject line when the
@@ -117,10 +118,14 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
                     return WorldKitDefaultForms.Refuse();
                 }
 
-                return link.Submit(mutation: new WorldMutation.SetDefaultSeatKit(
-                    Principal: context.Principal,
-                    Name: args[0].ToString()
-                ));
+                return link.Submit(
+                    echoes: echoes,
+                    mutation: new WorldMutation.SetDefaultSeatKit(
+                        Principal: context.Principal,
+                        Name: args[0].ToString()
+                    ),
+                    verb: "world.kit.default"
+                );
             }
         );
         yield return Simulation(
@@ -161,11 +166,15 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
 
                 // This verb owns the census figures alone; the spawn policy is world.population.spawn's, and each composes
                 // against the population row at application time, so the two never revert each other.
-                return link.Submit(mutation: new WorldMutation.SetPopulationCensus(
-                    Principal: context.Principal,
-                    SeatActivation: seatActivation,
-                    NetworkPlayers: network
-                ));
+                return link.Submit(
+                    echoes: echoes,
+                    mutation: new WorldMutation.SetPopulationCensus(
+                        Principal: context.Principal,
+                        SeatActivation: seatActivation,
+                        NetworkPlayers: network
+                    ),
+                    verb: "world.population.defaults"
+                );
             }
         );
         yield return CommandDefinition.WithWireArgs(
@@ -217,10 +226,14 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
                     return error;
                 }
 
-                return link.Submit(mutation: new WorldMutation.UpsertGrant(
-                    Principal: context.Principal,
-                    Row: grant
-                ));
+                return link.Submit(
+                    echoes: echoes,
+                    mutation: new WorldMutation.UpsertGrant(
+                        Principal: context.Principal,
+                        Row: grant
+                    ),
+                    verb: "world.grant.set"
+                );
             }
         );
         yield return Simulation(
@@ -239,10 +252,14 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
                     return error;
                 }
 
-                return link.Submit(mutation: new WorldMutation.RemoveGrant(
-                    Principal: context.Principal,
-                    Target: grant
-                ));
+                return link.Submit(
+                    echoes: echoes,
+                    mutation: new WorldMutation.RemoveGrant(
+                        Principal: context.Principal,
+                        Target: grant
+                    ),
+                    verb: "world.grant.remove"
+                );
             }
         );
         yield return Simulation(
@@ -555,18 +572,18 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
                     )
                     : "none"
                 );
-                var basis = ((isHost && WorldDefinitionFileSource.TryPeekBasis(
-                    basisPath: out var basisPath,
+                var imports = ((isHost && WorldDefinitionFileSource.TryPeekComposition(
+                    imports: out var peekedImports,
                     path: source,
-                    reason: out var unusedPeekReason
-                ) && (basisPath is { }))
-                    ? Puck.Abstractions.PuckPaths.Normalize(path: basisPath)
+                    reason: out _
+                ) && (peekedImports.Count > 0))
+                    ? string.Join(separator: ",", values: peekedImports.Select(selector: static import => Puck.Abstractions.PuckPaths.Normalize(path: import.Document)))
                     : "none"
                 );
-                // The process's document accounting sits beside `source` and `basis` because it is a fact about the
+                // The process's document accounting sits beside `source` and `imports` because it is a fact about the
                 // documents this process merged, not about the world one of them describes: `shared` counts the
                 // reaches answered from a document already composed here, which is what a shard's four neighbours
-                // and its own basis all naming one island turns into.
+                // and its own defaults all naming one island turns into.
                 var documents = (isHost ? string.Create(
                     provider: CultureInfo.InvariantCulture,
                     handler: $"composed {WorldBootWork.Current.Read(kind: WorldBootWork.Compositions)} shared {WorldBootWork.Current.Read(kind: WorldBootWork.CompositionsShared)} held {WorldDefinitionFileSource.ComposedDocumentsHeld} ({WorldDefinitionFileSource.ComposedDocumentBytes} bytes)"
@@ -580,7 +597,7 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
 
                 var machineFaults = (isOperator ? string.Concat(values: server.Machines.InstanceNames.Select(selector: name => server.Machines.InstanceState(name: name))
                     .Where(predicate: state => (state?.Fault is not null)).Select(selector: state => $" machine {state!.Value.Name} {state.Value.Status}: {state.Value.Fault}")) : string.Empty);
-                var provenance = (isHost ? $" source {source} basis {basis} documents {documents}" : string.Empty);
+                var provenance = (isHost ? $" source {source} imports {imports} documents {documents}" : string.Empty);
                 var sleeping = (isOperator ? $" sleeping {server.Population.SleepingCount}" : string.Empty);
 
                 return new CommandResult(Output: string.Create(
@@ -700,18 +717,13 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
                 return new CommandResult(Output: $"[world.metadata: title {title} description {description} authors {authors} tags {tags} custom {custom}]");
             }
         );
-        yield return CommandDefinition.WithWireArgs(
+        yield return Simulation(
             audience: CommandAudience.Anyone,
-            bindability: CommandBindability.Unbindable,
             name: "world.admission",
-            description: "Reads the admission section back: each row's domain/subject/mode/algorithm and its grant template count, or 'none' when the section is absent or declares zero rows (deny by default — no remote peer can verify and no traveller can arrive). The document half of the admission decision — world.peers echoes the runtime half (which bodies were admitted under which identity).",
+            description: $"Bare, reads the admission section back: each row's domain/subject/mode/algorithm and its grant template count, or 'none' when the section is absent or declares zero rows (deny by default — no remote peer can verify and no traveller can arrive). The document half of the admission decision — world.peers echoes the runtime half (which bodies were admitted under which identity). {WorldAdmissionForms.Spelling}: edits the running authority's admission live, operator only, journalled like any mutation so world.undo, world.save and checkpoints carry it. add upserts one row in its document JSON shape, replacing the row admitting the same domain, subject and arrival kind; remove drops every row admitting the domain and subject (omit the subject for a row that pins none); pin upserts the row that trusts a P-256 key (base64 DER SubjectPublicKeyInfo) signing directly as the subject, under the key's own fingerprint, granting nothing. A peer verified under a removed or narrowed row loses its grants when the edit applies and its connection closes at its next credential check.",
+            forms: WorldAdmissionForms,
             handler: (context, args) => {
-                if (CommandResult.RequireNoArguments(
-                    args: args,
-                    verb: "world.admission"
-                ) is { } refusal) {
-                    return refusal;
-                }
+                if (args.Count > 0) { return SubmitAdmission(context: context, args: in args); }
 
                 var rows = server.ReadView(context: context).Definition.Admission;
 
@@ -728,6 +740,37 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
 
                 return new CommandResult(Output: $"[world.admission: {formatted}]");
             }
+        );
+    }
+
+    // world.admission's edit forms, each composed into its one mutation; the mutation door decides who may apply it.
+    private CommandResult SubmitAdmission(CommandContext context, in WireArgs args) {
+        WorldMutation mutation;
+
+        if (args.Is(index: 0, value: "add") && (args.Count >= 2)) {
+            if (!WorldJsonPayload.TryParse(error: out var error, info: WorldJsonContext.Default.For<WorldAdmissionEntry>(),
+                json: WorldCommandArguments.RawAfter(args: in args, context: context, preserveQuotes: true, tokens: 2), value: out var entry)) {
+                return CommandResult.Error(output: $"[world.admission: {error}]");
+            }
+            mutation = new WorldMutation.UpsertAdmission(Entry: entry, Principal: context.Principal);
+        } else if (args.Is(index: 0, value: "remove") && (args.Count is 2 or 3)) {
+            mutation = new WorldMutation.RemoveAdmission(Domain: args[1].ToString(), Principal: context.Principal, Subject: ((args.Count == 3) ? args[2].ToString() : null));
+        } else if (args.Is(index: 0, value: "pin") && (args.Count == 3)) {
+            byte[] spki;
+
+            try {
+                spki = Convert.FromBase64String(s: args[2].ToString());
+            } catch (FormatException) {
+                return CommandResult.Error(output: "[world.admission: pin's key is not valid base64]");
+            }
+            mutation = new WorldMutation.UpsertAdmission(Entry: WorldAdmissionEntry.Pin(subject: args[1].ToString(), subjectPublicKeyInfo: spki), Principal: context.Principal);
+        } else {
+            return WorldAdmissionForms.Refuse(args: in args);
+        }
+        return link.Submit(
+            echoes: echoes,
+            mutation: mutation,
+            verb: "world.admission"
         );
     }
 

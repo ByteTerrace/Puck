@@ -4,14 +4,15 @@
 // nothing wears this world's own avatar, the Moth.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-avatars-visit"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "../../standard/portal"
 import "lab-kit"
 import "../../standard/inter"
+import "../../standard/visitors"
 
 metadata {
   title: "Avatar lab: the visit"
@@ -54,6 +55,9 @@ let visitDoors = [
 ]
 
 portalsPlaced(portals: visitDoors)
+
+// The other world's door glass is a window: a session observing this world, which the standard's session row admits.
+admission [sessionAdmissionRow(domain: "*")]
 
 // The seats boot on the floor facing the door home (yaw 0 faces -Z).
 spawnPoints: concat([{ id: "hero", position [0, 0, 4], yawDegrees: 0 }], portalSpawns(visitDoors))

@@ -19,6 +19,7 @@ public sealed partial class WorldScreenBinder {
                 captureHostFirst: CaptureHostFirst,
                 inner: source,
                 resolution: resolution,
+                rateBy: feed.Emitter!.RateBy,
                 resolveResolution: (view, width, height) => ResolveResolution(height: height, name: name, view: view, width: width)
             ),
             height: ((uint)resolution.Height),
@@ -31,13 +32,16 @@ public sealed partial class WorldScreenBinder {
             width: ((uint)resolution.Width)
         );
 
+        if (ViewHost is { } host) { residency.FollowShaderReload(publisher: host); }
         RegisterViewWork(
             lifetime: residency.WorkLifetime,
             name: name,
             transforms: source.MovedTransforms,
             work: residency.Work
         );
-        EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.view: {name} renders a residency of its own of '{feed.InstanceName}': no proof lets it share another stream's scene]");
+        EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: ((feed.SourceFar is null)
+            ? $"[world.view: {name} renders a residency of its own of '{feed.InstanceName}': no proof lets it share another stream's scene]"
+            : $"[world.view: {name} draws '{feed.InstanceName}' from its far product: its glass spans under {feed.FarBelow} pixels]"));
 
         return new ViewResidency(
             Residency: residency,
@@ -49,22 +53,13 @@ public sealed partial class WorldScreenBinder {
     private SdfKernelSet ViewKernels() => ((ViewHost is { ShaderBatchesInstalled: > 0 } host)
         ? host.Kernels
         : (m_viewKernels ??= m_viewPipelines!.LoadDeployed(target: ShaderTargets.Of(hostsOnDirectX: m_viewHostsOnDirectX))));
-    /// <summary>Requests a kernel reload (<see cref="SdfWorldResidency.RequestShaderReload"/>) on every residency the
-    /// presentation renders through: the world's own (<see cref="ViewHost"/>), each view and session residency, each
-    /// routed scene's and each infinity layer's, so an edited kernel reaches whichever world a view shows. Each residency
-    /// swaps only its own pipeline leases, and a carried source compiles once into the shared shader cache, so the
-    /// residencies after the first read it as a hit. A residency made later starts from the reloaded set.</summary>
+    /// <summary>Queues one device kernel reload. Every presentation residency follows the installed batches.</summary>
     /// <param name="compiler">The compiler a carried kernel source compiles with.</param>
     /// <param name="tree">The kernel tree to read, or <see langword="null"/> for the deployed tree.</param>
-    /// <returns>The residencies whose request was queued; a residency with a request still pending keeps it.</returns>
+    /// <returns>Whether the reload owner accepted the request.</returns>
     /// <exception cref="ArgumentException">The directory path is invalid.</exception>
-    public int RequestShaderReload(ShaderCompiler compiler, string? tree) {
-        var queued = 0;
-
-        foreach (var residency in Residencies()) {
-            if (residency.RequestShaderReload(compiler: compiler, tree: tree)) { queued++; }
-        }
-        return queued;
+    public bool RequestShaderReload(ShaderCompiler compiler, string? tree) {
+        return ViewHost?.RequestShaderReload(compiler: compiler, tree: tree) == true;
     }
     // Every residency rendering now, the world's own first.
     private IEnumerable<SdfWorldResidency> Residencies() {

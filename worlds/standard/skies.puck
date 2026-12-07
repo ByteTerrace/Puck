@@ -24,10 +24,14 @@ import "stars"
 let daySkyLuminance = 10000
 
 // A simple blue-grey backdrop, with both stops authored in sRGB.
-function gradientBackdrop(name = "backdrop", luminance = daySkyLuminance) = gradient(name: name, luminance: luminance, stops: [
-  { elevation: -1, color: "#383F4B" }
-  { elevation: 1, color: "#59647C" }
-])
+function gradientBackdrop(name = "backdrop", luminance = daySkyLuminance) = gradient(
+  name: name,
+  luminance: luminance,
+  stops: [
+    { elevation: -1, color: "#383F4B" }
+    { elevation: 1, color: "#59647C" }
+  ]
+)
 
 template studioAir(density = 0.015) {
   fog {
@@ -67,10 +71,14 @@ template clearDay(cloudiness = 0.25, sunLight = 0, cloudTier = low, luminance = 
 // A starry night: a near-black gradient and a share of twinkling stars, at a night sky's luminance.
 template starryNight(density = 48, brightness = 1.2, luminance = 2) {
   layers [
-    gradient(name: "air", luminance: luminance, stops: [
-      { elevation: -1, color: "#020306" }
-      { elevation: 1, color: "#070B16" }
-    ])
+    gradient(
+      name: "air",
+      luminance: luminance,
+      stops: [
+        { elevation: -1, color: "#020306" }
+        { elevation: 1, color: "#070B16" }
+      ]
+    )
     stars(
       name: "stars",
       luminance: luminance,
@@ -85,10 +93,14 @@ template starryNight(density = 48, brightness = 1.2, luminance = 2) {
 // A polar night: the starry night under aurora curtains, lit and turned by the given clock.
 template polarNight(clock, intensity = 1.5, density = 48, luminance = 2) {
   layers [
-    gradient(name: "air", luminance: luminance, stops: [
-      { elevation: -1, color: "#020306" }
-      { elevation: 1, color: "#060C18" }
-    ])
+    gradient(
+      name: "air",
+      luminance: luminance,
+      stops: [
+        { elevation: -1, color: "#020306" }
+        { elevation: 1, color: "#060C18" }
+      ]
+    )
     stars(name: "stars", luminance: luminance, density: density, brightness: 1, seed: 11)
     aurora(
       name: "curtains",
@@ -108,10 +120,14 @@ template polarNight(clock, intensity = 1.5, density = 48, luminance = 2) {
 // `overcastAir`.
 template overcast(cover = 0.85, luminance = 3200) {
   layers [
-    gradient(name: "air", luminance: luminance, stops: [
-      { elevation: -1, color: "#4A4F55" }
-      { elevation: 1, color: "#9AA3AB" }
-    ])
+    gradient(
+      name: "air",
+      luminance: luminance,
+      stops: [
+        { elevation: -1, color: "#4A4F55" }
+        { elevation: 1, color: "#9AA3AB" }
+      ]
+    )
     clouds(
       name: "deck",
       luminance: luminance,
@@ -179,14 +195,10 @@ function nightStars(clock) = {
 // up at noon.
 function sunDirection(h, heading, noonElevation) = [
   (((0 - sine(sunHourAngle(h))) * cosine(heading * sunRadiansPerDegree)) +
-    (cosine(sunHourAngle(h)) * cosine(
-      noonElevation * sunRadiansPerDegree
-    ) * sine(heading * sunRadiansPerDegree))),
+    (cosine(sunHourAngle(h)) * cosine(noonElevation * sunRadiansPerDegree) * sine(heading * sunRadiansPerDegree))),
   (cosine(sunHourAngle(h)) * sine(noonElevation * sunRadiansPerDegree)),
   (((0 - sine(sunHourAngle(h))) * sine(heading * sunRadiansPerDegree)) -
-    (cosine(sunHourAngle(h)) * cosine(
-      noonElevation * sunRadiansPerDegree
-    ) * cosine(heading * sunRadiansPerDegree)))
+    (cosine(sunHourAngle(h)) * cosine(noonElevation * sunRadiansPerDegree) * cosine(heading * sunRadiansPerDegree)))
 ]
 
 // The time of day as one clock: a sun that circles the world once a day, and the sky about it (`clearDay`'s gradient,
@@ -223,10 +235,45 @@ function sunDirection(h, heading, noonElevation) = [
 // exposure is the world's to key on the same clock (`render.exposure`'s `minimum`, `maximum`, `compensation` and
 // `ev100` take `{ clock, keys }`).
 //
+// The cloud layer's shapes are the world's: `cloudScale` is the size of one cloud cell (a larger number draws larger
+// clouds) and `cloudSoftness` the width of each cloud's edge, from a crisp painted shape near zero to a haze.
+//
 // Writing the row moves the time (`world.state.cell.set <clock> $value 0.5` is noon), and its advance holds the sun
 // (`world.row.set state <clock> advance {"perSecondNumerator":0,"perSecondDenominator":1}`) and runs it again (the
 // numerator back to one over `daySeconds`).
-template dayCycle(clock = "day", daySeconds = 1440, start = 10, noonElevation = 60, heading = 0, peak = 100000, noonColor = "#FFF0DC", horizonColor = "#FFB278", cloudiness = 0.25, cloudTier = low, daystar = null, sunDistance = 15000, sunRadius = 140, softness = 0.2, illuminance = null, moonPeak = 0.25, moonColor = "#C8D4FF", moonAngularRadius = 0.11, nightLuminance = 2, starLuminance = 2, starDensity = 48, starBrightness = 1.2, starSeed = 7, starOpacity = 0, bodies = [], space = [], airOpacity = 1, cloudOpacity = 1, otherLights = []) {
+template dayCycle(
+  clock = "day",
+  daySeconds = 1440,
+  start = 10,
+  noonElevation = 60,
+  heading = 0,
+  peak = 100000,
+  noonColor = "#FFF0DC",
+  horizonColor = "#FFB278",
+  cloudiness = 0.25,
+  cloudTier = low,
+  daystar = null,
+  sunDistance = 15000,
+  sunRadius = 140,
+  softness = 0.2,
+  illuminance = null,
+  moonPeak = 0.25,
+  moonColor = "#C8D4FF",
+  moonAngularRadius = 0.11,
+  nightLuminance = 2,
+  starLuminance = 2,
+  starDensity = 48,
+  starBrightness = 1.2,
+  starSeed = 7,
+  starOpacity = 0,
+  bodies = [],
+  space = [],
+  airOpacity = 1,
+  cloudOpacity = 1,
+  otherLights = [],
+  cloudScale = 2,
+  cloudSoftness = 0.3
+) {
   let daySun = (daystar ?? star(radius: sunRadius, distance: sunDistance, illuminance: peak, color: noonColor))
   timeline {
     clocks [{ name: clock, state: clock, spanSeconds: 24h }]
@@ -264,17 +311,20 @@ template dayCycle(clock = "day", daySeconds = 1440, start = 10, noonElevation = 
         otherLights
       )
       clock: clock
-      keys: map(range(0, 24), h => {
-        at: h * 3600
-        lights {
-          key: directional(color: ((h <= 7) or (h >= 17)) ? horizonColor : noonColor)
-          moon: directional(
-            direction: sunDirection(h, heading, noonElevation) * -1,
-            color: moonColor,
-            illuminance: moonPeak * maximum(0, 0 - cosine(sunHourAngle(h)))
-          )
+      keys: map(
+        range(0, 24),
+        h => {
+          at: h * 3600
+          lights {
+            key: directional(color: ((h <= 7) or (h >= 17)) ? horizonColor : noonColor)
+            moon: directional(
+              direction: sunDirection(h, heading, noonElevation) * -1,
+              color: moonColor,
+              illuminance: moonPeak * maximum(0, 0 - cosine(sunHourAngle(h)))
+            )
+          }
         }
-      })
+      )
     }
     sky {
       layers: concat(
@@ -298,25 +348,28 @@ template dayCycle(clock = "day", daySeconds = 1440, start = 10, noonElevation = 
             luminance: daySkyLuminance,
             opacity: cloudOpacity,
             coverage: cloudiness,
-            scale: 2,
-            softness: 0.3,
+            scale: cloudScale,
+            softness: cloudSoftness,
             drift: [0.02, 0.005],
             tier: cloudTier
           )
         ]
       )
       clock: clock
-      keys: map(daySkyHours, k => {
-        at: k.hour * 3600
-        layers {
-          air: gradient(
-            luminance: k.luminance + (k.night * nightLuminance),
-            stops: map(k.stops, color => { color: color })
-          )
-          cumulus: clouds(luminance: k.luminance + (k.night * nightLuminance))
-          stars: stars(opacity: k.stars)
+      keys: map(
+        daySkyHours,
+        k => {
+          at: k.hour * 3600
+          layers {
+            air: gradient(
+              luminance: k.luminance + (k.night * nightLuminance),
+              stops: map(k.stops, color => { color: color })
+            )
+            cumulus: clouds(luminance: k.luminance + (k.night * nightLuminance))
+            stars: stars(opacity: k.stars)
+          }
         }
-      })
+      )
     }
   }
 }

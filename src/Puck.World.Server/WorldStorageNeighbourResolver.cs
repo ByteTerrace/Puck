@@ -187,13 +187,13 @@ public sealed class WorldStorageNeighbourResolver : IWorldNeighbourResolver {
                 rootResolvedName: WorldDocumentName.For(id: id),
                 rootBytes: found.Content.ToArray(),
                 composed: out composed,
-                chainBytes: out _,
+                chain: out _,
                 reason: out composeReason
             )) {
-                return WorldNeighbourResolution.Unavailable(reason: $"'{address.Key}' basis chain refused: {composeReason}");
+                return WorldNeighbourResolution.Unavailable(reason: $"'{address.Key}' imports refused: {composeReason}");
             }
         } catch (OperationCanceledException) {
-            return WorldNeighbourResolution.Unavailable(reason: $"'{address.Key}' basis chain compose timed out after {OperationTimeout.TotalSeconds:0}s");
+            return WorldNeighbourResolution.Unavailable(reason: $"'{address.Key}' imports compose timed out after {OperationTimeout.TotalSeconds:0}s");
         }
 
         string json;

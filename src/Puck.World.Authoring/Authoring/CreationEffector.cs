@@ -22,6 +22,11 @@ namespace Puck.World.Authoring;
 /// <param name="Standoff"><see cref="KindSurface"/>: how far off the hit surface, along its normal, the tip is placed,
 /// in creation units as <paramref name="Reach"/> is (null = 0 — the tip lands on the surface). The thickness of a
 /// boot's sole or the gap a claw keeps.</param>
+/// <param name="Lift"><see cref="KindSurface"/>: how far back against <see cref="Direction"/> from the tip the probe
+/// starts, in creation units as <paramref name="Reach"/> is (null = 0 — the probe starts at the tip); it still searches
+/// <paramref name="Reach"/> past the tip. A tip the pose carries into a surface finds that surface's face rather than
+/// the inside of the solid: a foot that swings into a stair's next riser finds the top of its tread. Below zero, or
+/// beyond <see cref="MaxLift"/>, is refused.</param>
 /// <param name="Index"><see cref="KindBody"/>: the population entity index whose pose is the target, fixed in the
 /// document. A body target names this or <paramref name="Reference"/>, never both.</param>
 /// <param name="Offset"><see cref="KindBody"/>: the offset from that body's root (or its <see cref="Part"/>), in the
@@ -44,6 +49,7 @@ public sealed record CreationEffectorTargetDocument(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Direction = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentScalar? Reach = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentScalar? Standoff = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentScalar? Lift = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Index = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Offset = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reference = null,
@@ -68,6 +74,8 @@ public sealed record CreationEffectorTargetDocument(
     public const float MaxReach = 8f;
     /// <summary>The largest <see cref="Standoff"/>, world units.</summary>
     public const float MaxStandoff = 1f;
+    /// <summary>The largest <see cref="Lift"/>, world units.</summary>
+    public const float MaxLift = 1f;
 
     /// <summary>Returns whether a target kind name is one this engine resolves.</summary>
     /// <param name="kind">The kind name.</param>
@@ -104,14 +112,20 @@ public sealed record CreationPlantDocument(
 /// <see cref="Distance"/> from that hold, it steps there, travelling over <see cref="Seconds"/> along an arc that
 /// rises <see cref="Height"/> against the target's probe direction. Effectors whose plants name the same driver step
 /// one at a time, so a pair of feet turning in place, or settling into a stance after a stop, takes alternate steps
-/// instead of sliding. Presentation-only, as every effector is.
+/// instead of sliding. With <see cref="Stride"/> the same step also cuts a moving stance short: while the driver runs, a
+/// tip latched in its window whose target now resolves more than that far from its hold (the body turned over it, or
+/// outran it) steps there and latches again, so a quick turn steps round instead of crossing the legs.
+/// Presentation-only, as every effector is.
 /// </summary>
 /// <param name="Distance">The drift that starts a step, in creation units (world units at the body's scale of one,
 /// multiplied by its scale), in (0, <see cref="MaxDistance"/>].</param>
 /// <param name="Seconds">The step's duration, seconds, in (0, <see cref="MaxSeconds"/>].</param>
 /// <param name="Height">The arc's peak lift, in creation units as <paramref name="Distance"/> is, in
 /// [0, <see cref="MaxHeight"/>].</param>
-public sealed record CreationReplantDocument(float Distance, float Seconds, float Height) {
+/// <param name="Stride">The drift that starts a step while the driver runs, in creation units as
+/// <paramref name="Distance"/> is, in (0, <see cref="MaxDistance"/>]; longer than the slip an ordinary stride leaves.
+/// Omitted (<see langword="null"/>), a moving stance holds its point for its whole window.</param>
+public sealed record CreationReplantDocument(float Distance, float Seconds, float Height, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Stride = null) {
     /// <summary>The largest <see cref="Distance"/>, world units.</summary>
     public const float MaxDistance = 2f;
     /// <summary>The largest <see cref="Height"/>, world units.</summary>

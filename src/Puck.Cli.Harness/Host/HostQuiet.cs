@@ -54,8 +54,8 @@ public static class HostQuiet {
         var samples = 0;
         long? idleSince = null;
         string? reported = null;
-        // The machine's counters and this process's own CPU when the current idle run began, for the baseline.
-        ((ulong Idle, ulong Total)? Times, double Own) idleOpening = default;
+        // Every process's CPU time when the current idle run began, for the baseline.
+        ProcessCpuSnapshot? idleOpening = null;
 
         progress.WriteLine(value: $"lease quiet: waiting for {settle.TotalSeconds:0} seconds of idle machine (at most {timeout.TotalSeconds:0}): no GPU work, no heavy test run, cpu mean under {thresholds.CapacityCpuPercent:0.#}%, no memory pressure.");
 
@@ -78,13 +78,15 @@ public static class HostQuiet {
             if (why is null) {
                 if (idleSince is null) {
                     idleSince = now;
-                    idleOpening = (HostProcessorTime.CpuTimes(), HostProcessorTime.OwnCpuSeconds());
+                    idleOpening = ProcessCpuSnapshot.Take();
                 }
 
                 var idleFor = clock.GetElapsedTime(startingTimestamp: idleSince.Value);
 
                 if (idleFor >= settle) {
-                    var baseline = ForeignLoad.Between(after: HostProcessorTime.CpuTimes(), before: idleOpening.Times, ownCpuSeconds: (HostProcessorTime.OwnCpuSeconds() - idleOpening.Own), wallSeconds: idleFor.TotalSeconds);
+                    var baseline = ((idleOpening is { } opening)
+                        ? ForeignLoad.Of(othersCpuSeconds: ProcessCpuSnapshot.CpuSecondsBetween(after: ProcessCpuSnapshot.Take(), before: opening), wallSeconds: idleFor.TotalSeconds)
+                        : ForeignLoad.Unknown);
 
                     progress.WriteLine(value: $"lease quiet: the machine has been idle for {settle.TotalSeconds:0} seconds; its background load, the baseline readings are judged above, is {baseline}.");
 

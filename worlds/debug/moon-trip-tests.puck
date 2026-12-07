@@ -1,10 +1,11 @@
 // The ship's boarding and lift-off as one deterministic scenario: the Moth beside the standard's ship presses the
-// context button, rides it, and climbs on the rise channel with the boost held. `puck test --reproduce` replays it to
+// context button (the pad's right shoulder; the standard binds no key to it), rides it, and climbs on the rise channel
+// (Space) with the boost (Left Shift) held. `puck test --reproduce` replays it to
 // show the tick a seat boards on re-drives as it ran (the routed input from the pilot to the ship).
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "moon-trip-tests"
 
+import "stage" defaults
 import "../gallery/set-controls"
 import "ship-rows"
 import "noclip"
@@ -41,9 +42,9 @@ test "a seat boards the ship and climbs it at the boost" {
     ticks 15
     seat1: body.pose 2 0.05 0 0 0 0 0
     ticks 2
-    seat1: player.signal keyboard.e press
+    seat1: player.signal gamepad.rightShoulder press
     ticks 2
-    seat1: player.signal keyboard.e release
+    seat1: player.signal gamepad.rightShoulder release
     ticks 10
     seat1: player.signal keyboard.shiftLeft press
     seat1: player.signal keyboard.space press

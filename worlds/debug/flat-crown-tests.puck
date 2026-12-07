@@ -4,9 +4,9 @@
 // clearance (world.view.camera) reads open beside them and far from them: booted with `--world`, `body.pose 0 0.05 0 0
 // 0 0 0` stands the Moth among the trees and `body.pose 0 0.05 150 0 0 0 0` far from them.
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "flat-crown-tests"
 
+import "stage" defaults
 import "../standard/foliage"
 
 prototypes {

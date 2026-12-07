@@ -85,7 +85,7 @@ internal interface ISdfRefinedContourLattice : ISdfContourLattice {
     ReadOnlySpan<SdfCrossedCell> CrossedFineCells { get; }
     (int X, int Y, int Z) Coordinates(long corner);
     // Fine cells along each axis of a coarse cell, at least two; the lattice's cells along each axis are a multiple of it.
-    int Refinement { get; }
+    SdfLatticeAxes Refinement { get; }
     // Whether the coarse cell at coarse coordinates (x, y, z) contours its fine cells. Every fine sample on the faces of
     // a cell that is not refined must be the multilinear interpolation of that cell's coarse corners, so a measured fine
     // sample lies only on refined cells.
@@ -97,7 +97,7 @@ internal interface ISdfRefinedContourLattice : ISdfContourLattice {
     // Refinement. A cell of stride one keeps its fine vertices; one of a larger stride merges the fine vertices of each
     // connected piece of its surface inside each of its own cells into one, as an unmeasured refined cell merges its whole
     // cell's.
-    int Stride(int x, int y, int z);
+    SdfLatticeAxes Stride(int x, int y, int z);
     // Whether the coarse sample at coarse coordinates (x, y, z) lies inside: Inside of its corner, read without the
     // fine corner's coordinates.
     bool CoarseInside(int x, int y, int z);
@@ -232,7 +232,7 @@ internal static class SdfDualContouring {
         for (var z = 0; (z < cellsZ); z++) {
             for (var y = 0; (y < cellsY); y++) {
                 for (var x = 0; (x < cellsX); x++) {
-                    var mask = MaskAt(grid: grid, x: x, y: y, z: z, stride: 1);
+                    var mask = MaskAt(grid: grid, x: x, y: y, z: z, stride: SdfLatticeAxes.One);
 
                     if (
                         (mask == 0) ||
@@ -242,7 +242,7 @@ internal static class SdfDualContouring {
                     }
 
                     var cell = (x + (cellsX * (y + (cellsY * z))));
-                    var topology = TopologyAt(grid: grid, mask: mask, neighbours: Inward(cellsX: cellsX, cellsY: cellsY, cellsZ: cellsZ, x: x, y: y, z: z), stride: 1, x: x, y: y, z: z);
+                    var topology = TopologyAt(grid: grid, mask: mask, neighbours: Inward(cellsX: cellsX, cellsY: cellsY, cellsZ: cellsZ, x: x, y: y, z: z), stride: SdfLatticeAxes.One, x: x, y: y, z: z);
                     var patchOfEdge = PatchOfEdge[topology];
 
                     topologyOfCell[cell] = ((ushort)topology);
@@ -256,7 +256,7 @@ internal static class SdfDualContouring {
                             }
                         }
 
-                        var (px, py, pz) = Place(anchor: out var anchor, beside: out var beside, beyond: out var beyond, crossingNormal: out var crossingNormal, edges: edges, feature: out var feature, flat: out var flat, grid: grid, mask: mask, solved: out var solved, x: x, y: y, z: z);
+                        var (px, py, pz) = Place(anchor: out var anchor, beside: out var beside, beyond: out var beyond, crossingNormal: out var crossingNormal, edges: edges, feature: out var feature, flat: out var flat, grid: grid, mask: mask, solved: out var solved, stride: SdfLatticeAxes.One, x: x, y: y, z: z);
                         var (wx, wy, wz) = grid.World(x: (x + px), y: (y + py), z: (z + pz));
                         var (ax, ay, az) = grid.World(x: (x + anchor.X), y: (y + anchor.Y), z: (z + anchor.Z));
                         var (tx, ty, tz) = SdfContourFacing.Patch(edges: CellEdges, mask: mask, patch: edges);
@@ -301,7 +301,7 @@ internal static class SdfDualContouring {
 
         var (quads, quadCorners, quadAxes) = Connect(products: products, grid: grid, topologyOfCell: topologyOfCell, vertexOfPatch: vertexOfPatch);
 
-        Settle(allocator: grid.Allocator, anchors: anchors.GetSpan(), axes: quadAxes, besides: besides.GetSpan(), features: features.GetSpan(), helpersIdle: helpersIdle, patches: patches, positions: positions, quads: quads, solveds: solveds.GetSpan(), workspace: grid.Workspace);
+        Settle(allocator: grid.Allocator, anchors: anchors.GetSpan(), axes: quadAxes, besides: besides.GetSpan(), features: features.GetSpan(), helpersIdle: helpersIdle, normals: (grid.CrossingNormals ? normals : null), patches: patches, positions: positions, quads: quads, solveds: solveds.GetSpan(), workspace: grid.Workspace);
 
         return new SdfSurface {
             Beside = RentedScope.Copy<sbyte>(products, besides.GetSpan()),
@@ -336,7 +336,7 @@ internal static class SdfDualContouring {
     public static SdfSurface ExtractRefined<TLattice>(TLattice grid, RentedScope? products = null, Func<bool>? helpersIdle = null) where TLattice : ISdfRefinedContourLattice {
         var factor = grid.Refinement;
         var (cellsX, cellsY, cellsZ) = (grid.CellsX, grid.CellsY, grid.CellsZ);
-        var (coarseX, coarseY, coarseZ) = ((cellsX / factor), (cellsY / factor), (cellsZ / factor));
+        var (coarseX, coarseY, coarseZ) = ((cellsX / factor.X), (cellsY / factor.Y), (cellsZ / factor.Z));
         var cells = (stackalloc int[3]);
         var coarse = (stackalloc int[3]);
 
@@ -362,7 +362,7 @@ internal static class SdfDualContouring {
         // refined coarse cell, numbered by its coarse index, then the stride cells of measured cells of a stride past one,
         // numbered after the coarse cells as they are first met.
         using var strideBlocks = new OwnedLongMap<int>(allocator: grid.Allocator, observer: grid.Workspace);
-        var blocks = scope.RentList<(int X, int Y, int Z, int Size)>();
+        var blocks = scope.RentList<(int X, int Y, int Z, SdfLatticeAxes Size)>();
         using var features = new OwnedBuffer<bool>(allocator: grid.Allocator, capacity: vertexEstimate, observer: grid.Workspace);
         using var solveds = new OwnedBuffer<bool>(allocator: grid.Allocator, capacity: vertexEstimate, observer: grid.Workspace);
         using var besides = new OwnedBuffer<sbyte>(allocator: grid.Allocator, capacity: vertexEstimate, observer: grid.Workspace);
@@ -386,8 +386,8 @@ internal static class SdfDualContouring {
         // The faces of the cell whose low corner is fine corner (x, y, z), `stride` fine cells a side (one for a fine cell,
         // the refinement for a coarse cell that contours whole), whose cell across contours at the same resolution: a fine
         // cell across which lies in a refined coarse cell, a whole cell across which lies in one that is not (TopologyAt).
-        int SameResolution(int x, int y, int z, int stride) {
-            var faces = Inward(cellsX: (cellsX / stride), cellsY: (cellsY / stride), cellsZ: (cellsZ / stride), x: (x / stride), y: (y / stride), z: (z / stride));
+        int SameResolution(int x, int y, int z, SdfLatticeAxes stride) {
+            var faces = Inward(cellsX: (cellsX / stride.X), cellsY: (cellsY / stride.Y), cellsZ: (cellsZ / stride.Z), x: (x / stride.X), y: (y / stride.Y), z: (z / stride.Z));
             Span<int> at = [x, y, z];
 
             for (var axis = 0; (axis < 3); axis++) {
@@ -396,10 +396,10 @@ internal static class SdfDualContouring {
 
                     if ((faces & bit) == 0) { continue; }
 
-                    var step = ((side == 0) ? -stride : stride);
+                    var step = ((side == 0) ? -stride[axis] : stride[axis]);
 
                     at[axis] += step;
-                    if (grid.Refined(x: (at[0] / factor), y: (at[1] / factor), z: (at[2] / factor)) != (stride == 1)) { faces &= ~bit; }
+                    if (grid.Refined(x: (at[0] / factor.X), y: (at[1] / factor.Y), z: (at[2] / factor.Z)) != (stride == SdfLatticeAxes.One)) { faces &= ~bit; }
                     at[axis] -= step;
                 }
             }
@@ -424,7 +424,7 @@ internal static class SdfDualContouring {
         using var vertexCells = new OwnedBuffer<VertexCell>(allocator: grid.Allocator, capacity: (crossed.Length + 64), observer: grid.Workspace);
         var vertexCount = 0;
 
-        void AddVertices(int topology, int owner, int x, int y, int z, int stride) {
+        void AddVertices(int topology, int owner, int x, int y, int z, SdfLatticeAxes stride) {
             vertexCells.Add(item: new VertexCell(First: vertexCount, Owner: owner, Stride: stride, Topology: ((ushort)topology), X: x, Y: y, Z: z));
             vertexCount += PatchCount[topology];
         }
@@ -441,11 +441,11 @@ internal static class SdfDualContouring {
                         var mask = CoarseMask(x: cx, y: cy, z: cz);
 
                         if ((mask != 0) && (mask != 0xFF)) {
-                            var topology = TopologyAt(grid: grid, mask: mask, neighbours: SameResolution(stride: factor, x: (cx * factor), y: (cy * factor), z: (cz * factor)), stride: factor, x: (cx * factor), y: (cy * factor), z: (cz * factor));
+                            var topology = TopologyAt(grid: grid, mask: mask, neighbours: SameResolution(stride: factor, x: (cx * factor.X), y: (cy * factor.Y), z: (cz * factor.Z)), stride: factor, x: (cx * factor.X), y: (cy * factor.Y), z: (cz * factor.Z));
 
                             coarseTopologies[index] = ((ushort)topology);
                             coarseVertices[index] = vertexCount;
-                            AddVertices(owner: -1, stride: factor, topology: topology, x: (cx * factor), y: (cy * factor), z: (cz * factor));
+                            AddVertices(owner: -1, stride: factor, topology: topology, x: (cx * factor.X), y: (cy * factor.Y), z: (cz * factor.Z));
                         }
 
                         continue;
@@ -457,12 +457,12 @@ internal static class SdfDualContouring {
                         var crossedCell = crossed[nextCrossed];
                         var (fx, fy, fz) = grid.Coordinates(crossedCell.Corner);
 
-                        if (((fx / factor) != cx) || ((fy / factor) != cy) || ((fz / factor) != cz)) { break; }
+                        if (((fx / factor.X) != cx) || ((fy / factor.Y) != cy) || ((fz / factor.Z) != cz)) { break; }
                         var key = FineKey(x: fx, y: fy, z: fz);
-                        var topology = TopologyAt(grid: grid, mask: crossedCell.Mask, neighbours: SameResolution(stride: 1, x: fx, y: fy, z: fz), stride: 1, x: fx, y: fy, z: fz);
+                        var topology = TopologyAt(grid: grid, mask: crossedCell.Mask, neighbours: SameResolution(stride: SdfLatticeAxes.One, x: fx, y: fy, z: fz), stride: SdfLatticeAxes.One, x: fx, y: fy, z: fz);
 
                         fineCells.Add(key: key, value: (((ushort)topology), vertexCount));
-                        AddVertices(owner: OwnerOf(cx: cx, cy: cy, cz: cz, fx: fx, fy: fy, fz: fz, index: index), stride: 1, topology: topology, x: fx, y: fy, z: fz);
+                        AddVertices(owner: OwnerOf(cx: cx, cy: cy, cz: cz, fx: fx, fy: fy, fz: fz, index: index), stride: SdfLatticeAxes.One, topology: topology, x: fx, y: fy, z: fz);
                     }
                 }
             }
@@ -477,10 +477,10 @@ internal static class SdfDualContouring {
 
             var size = grid.Stride(x: cx, y: cy, z: cz);
 
-            if (size <= 1) { return -1; }
+            if (size == SdfLatticeAxes.One) { return -1; }
 
-            var (bx, by, bz) = (((fx / size) * size), ((fy / size) * size), ((fz / size) * size));
-            var key = ((((((long)bz * (cellsY + 1L)) + by) * (cellsX + 1L)) + bx) * 8L) + BitOperations.Log2(value: ((uint)size));
+            var (bx, by, bz) = (((fx / size.X) * size.X), ((fy / size.Y) * size.Y), ((fz / size.Z) * size.Z));
+            var key = FineKey(x: bx, y: by, z: bz);
 
             if (!strideBlocks.TryGetValue(key: key, value: out var owner)) {
                 owner = (coarseCount + blocks.Length);
@@ -491,12 +491,12 @@ internal static class SdfDualContouring {
             return owner;
         }
         // The block an owner names (OwnerOf): its low corner in fine lattice coordinates and its fine cells a side.
-        (int X, int Y, int Z, int Size) Block(int owner) {
+        (int X, int Y, int Z, SdfLatticeAxes Size) Block(int owner) {
             if (owner >= coarseCount) { return blocks[(owner - coarseCount)]; }
 
             var (bx, by, bz) = ((owner % coarseX), ((owner / coarseX) % coarseY), (owner / (coarseX * coarseY)));
 
-            return ((bx * factor), (by * factor), (bz * factor), factor);
+            return ((bx * factor.X), (by * factor.Y), (bz * factor.Z), factor);
         }
 
         // The vertex of the single-patch cell holding a point in fine lattice coordinates, at the resolution that cell
@@ -508,7 +508,7 @@ internal static class SdfDualContouring {
                 return -1;
             }
 
-            var index = CoarseIndex(x: (fx / factor), y: (fy / factor), z: (fz / factor));
+            var index = CoarseIndex(x: (fx / factor.X), y: (fy / factor.Y), z: (fz / factor.Z));
 
             if (!refined[index]) {
                 return ((PatchCount[coarseTopologies[index]] == 1) ? coarseVertices[index] : -1);
@@ -519,9 +519,13 @@ internal static class SdfDualContouring {
             return ((fineCells.TryGetValue(key: key, value: out var fine) && (PatchCount[fine.Topology] == 1)) ? fine.Vertex : -1);
         }
 
-        using var quads = new OwnedBuffer<int>(allocator: grid.Allocator, observer: grid.Workspace);
-        using var quadCorners = new OwnedBuffer<long>(allocator: grid.Allocator, observer: grid.Workspace);
-        using var quadAxes = new OwnedBuffer<sbyte>(allocator: grid.Allocator, observer: grid.Workspace);
+        // A quad a crossing edge, so the lists start at their final size: grown by doubling from empty, a large surface's
+        // lists would hold up to twice their quads, and the old and new arrays both at each step, which the contour's
+        // reservation (SdfSampledLattice.ContourWorkspaceBytes) would have to cover.
+        var quadEstimate = (grid.CrossingKeys.Length + 64);
+        using var quads = new OwnedBuffer<int>(allocator: grid.Allocator, capacity: (4 * quadEstimate), observer: grid.Workspace);
+        using var quadCorners = new OwnedBuffer<long>(allocator: grid.Allocator, capacity: quadEstimate, observer: grid.Workspace);
+        using var quadAxes = new OwnedBuffer<sbyte>(allocator: grid.Allocator, capacity: quadEstimate, observer: grid.Workspace);
         Span<int> ring = stackalloc int[4];
         Span<int> at = stackalloc int[3];
         Span<int> cell = stackalloc int[3];
@@ -567,12 +571,12 @@ internal static class SdfDualContouring {
                     }
 
                     var (a, b) = CellEdges[edge];
-                    var t = Crossing(index: out _, a: a, b: b, grid: grid, stride: factor, x: (cx * factor), y: (cy * factor), z: (cz * factor));
+                    var t = Crossing(index: out _, a: a, b: b, grid: grid, stride: factor, x: (cx * factor.X), y: (cy * factor.Y), z: (cz * factor.Z));
                     var (ax, ay, az) = Offset(corner: a);
                     var (bx, by, bz) = Offset(corner: b);
-                    var dx = (((cx + ax + (t * (bx - ax))) * factor) - px);
-                    var dy = (((cy + ay + (t * (by - ay))) * factor) - py);
-                    var dz = (((cz + az + (t * (bz - az))) * factor) - pz);
+                    var dx = (((cx + ax + (t * (bx - ax))) * factor.X) - px);
+                    var dy = (((cy + ay + (t * (by - ay))) * factor.Y) - py);
+                    var dz = (((cz + az + (t * (bz - az))) * factor.Z) - pz);
                     var distance = (((dx * dx) + (dy * dy)) + (dz * dz));
 
                     if (distance < bestDistance) {
@@ -593,18 +597,18 @@ internal static class SdfDualContouring {
             for (var k = 1; (k < coarse[v]); k++) {
                 for (var j = 1; (j < coarse[u]); j++) {
                     for (var i = 0; (i < coarse[axis]); i++) {
-                        at[axis] = (i * factor);
-                        at[u] = (j * factor);
-                        at[v] = (k * factor);
+                        at[axis] = (i * factor[axis]);
+                        at[u] = (j * factor[u]);
+                        at[v] = (k * factor[v]);
 
                         var firstCorner = grid.Corner(x: at[0], y: at[1], z: at[2]);
-                        var first = grid.CoarseInside(x: (at[0] / factor), y: (at[1] / factor), z: (at[2] / factor));
+                        var first = grid.CoarseInside(x: (at[0] / factor.X), y: (at[1] / factor.Y), z: (at[2] / factor.Z));
 
-                        at[axis] = ((i + 1) * factor);
+                        at[axis] = ((i + 1) * factor[axis]);
 
                         var secondCorner = grid.Corner(x: at[0], y: at[1], z: at[2]);
 
-                        if (first == grid.CoarseInside(x: (at[0] / factor), y: (at[1] / factor), z: (at[2] / factor))) {
+                        if (first == grid.CoarseInside(x: (at[0] / factor.X), y: (at[1] / factor.Y), z: (at[2] / factor.Z))) {
                             continue;
                         }
 
@@ -665,19 +669,23 @@ internal static class SdfDualContouring {
             }
 
             var complete = true;
+            // On an unsplit axis a coarse crossing also has a unit edge key. Only a refined ring member gives
+            // this pass ownership of that crossing. The coarse pass owns rings made entirely of whole cells.
+            var touchesRefined = false;
 
             for (var corner = 0; (corner < 4); corner++) {
                 cell[axis] = at[axis];
                 cell[u] = (at[u] - (((corner == 0) || (corner == 3)) ? 1 : 0));
                 cell[v] = (at[v] - ((corner < 2) ? 1 : 0));
-                home[0] = (cell[0] / factor);
-                home[1] = (cell[1] / factor);
-                home[2] = (cell[2] / factor);
+                home[0] = (cell[0] / factor.X);
+                home[1] = (cell[1] / factor.Y);
+                home[2] = (cell[2] / factor.Z);
 
                 var index = CoarseIndex(x: home[0], y: home[1], z: home[2]);
                 var vertex = -1;
 
                 if (refined[index]) {
+                    touchesRefined = true;
                     var key = FineKey(x: cell[0], y: cell[1], z: cell[2]);
 
                     if (fineCells.TryGetValue(key: key, value: out var fine)) {
@@ -686,14 +694,14 @@ internal static class SdfDualContouring {
                         vertex = ((patch < 0) ? -1 : (fine.Vertex + patch));
                     }
                 } else if (coarseVertices[index] >= 0) {
-                    var lu = (at[u] - (home[u] * factor));
-                    var lv = (at[v] - (home[v] * factor));
-                    var onU = ((lu == 0) || (lu == factor));
-                    var onV = ((lv == 0) || (lv == factor));
+                    var lu = (at[u] - (home[u] * factor[u]));
+                    var lv = (at[v] - (home[v] * factor[v]));
+                    var onU = ((lu == 0) || (lu == factor[u]));
+                    var onV = ((lv == 0) || (lv == factor[v]));
                     var patch = -1;
 
                     if (onU && onV) {
-                        patch = PatchOfEdge[coarseTopologies[index]][EdgeIndex(axis: axis, u: (lu / factor), v: (lv / factor))];
+                        patch = PatchOfEdge[coarseTopologies[index]][EdgeIndex(axis: axis, u: (lu / factor[u]), v: (lv / factor[v]))];
                     }
                     if (patch < 0) {
                         var t = ((firstValue == secondValue) ? 0.5 : Math.Clamp(max: 1.0, min: 0.0, value: (firstValue / (firstValue - secondValue))));
@@ -703,7 +711,7 @@ internal static class SdfDualContouring {
                             cy: home[1],
                             cz: home[2],
                             faceAxis: (onU ? u : (onV ? v : -1)),
-                            faceSide: (onU ? (lu / factor) : (onV ? (lv / factor) : 0)),
+                            faceSide: (onU ? (lu / factor[u]) : (onV ? (lv / factor[v]) : 0)),
                             index: index,
                             px: (at[0] + ((axis == 0) ? t : 0.0)),
                             py: (at[1] + ((axis == 1) ? t : 0.0)),
@@ -718,7 +726,7 @@ internal static class SdfDualContouring {
                 complete &= (vertex >= 0);
             }
 
-            if (complete) {
+            if (complete && touchesRefined) {
                 Emit(around: ring, axis: axis, firstCorner: firstCorner, firstInside: first, secondCorner: secondCorner);
             }
         }
@@ -753,7 +761,7 @@ internal static class SdfDualContouring {
                 var b = quads[at + ((corner + 1) & 3)];
 
                 if (a == b) { continue; }
-                var side = PackedIntPair.Pack(high: Math.Min(a, b), low: Math.Max(a, b));
+                var side = PackedIntPair.PackUnordered(a: a, b: b);
 
                 if (!sides.TryGetValue(key: side, value: out var incidence)) {
                     sides.Add(key: side, value: 1);
@@ -774,7 +782,7 @@ internal static class SdfDualContouring {
     // A cell ExtractRefined's numbering pass met: its topology (TopologyAt), the block its vertices merge into (OwnerOf) or
     // -1, its low corner in fine lattice coordinates, its fine cells a side, and its first vertex; it holds one vertex a
     // patch of its topology.
-    private readonly record struct VertexCell(ushort Topology, int Owner, int X, int Y, int Z, int Stride, int First);
+    private readonly record struct VertexCell(ushort Topology, int Owner, int X, int Y, int Z, SdfLatticeAxes Stride, int First);
     // Places the vertices ExtractRefined numbered, a run of cells a partition, on as many threads as the caller's
     // helpersIdle allows.
     //
@@ -872,8 +880,8 @@ internal static class SdfDualContouring {
                     var records = ((owner >= 0) && grid.CrossingNormals);
                     var planeStart = planes.Length;
                     var (px, py, pz) = SdfDualContouring.Place(anchor: out var anchor, beside: out var beside, beyond: out var beyond, crossingNormal: out var crossingNormal, edges: edges, feature: out var feature, flat: out var flat, grid: grid, mask: mask, solved: out var solved, stride: stride, worldPlanes: (records ? planes : null), x: x, y: y, z: z);
-                    var (wx, wy, wz) = grid.World(x: (x + (px * stride)), y: (y + (py * stride)), z: (z + (pz * stride)));
-                    var (ax, ay, az) = grid.World(x: (x + (anchor.X * stride)), y: (y + (anchor.Y * stride)), z: (z + (anchor.Z * stride)));
+                    var (wx, wy, wz) = grid.World(x: (x + (px * stride.X)), y: (y + (py * stride.Y)), z: (z + (pz * stride.Z)));
+                    var (ax, ay, az) = grid.World(x: (x + (anchor.X * stride.X)), y: (y + (anchor.Y * stride.Y)), z: (z + (anchor.Z * stride.Z)));
                     var (tx, ty, tz) = SdfContourFacing.Patch(edges: CellEdges, mask: mask, patch: edges);
                     var (nx, ny, nz) = VertexNormal(crossingNormal: crossingNormal, crossings: (feature || flat), grid: grid, x: wx, y: wy, z: wz);
 
@@ -883,7 +891,7 @@ internal static class SdfDualContouring {
                     (m_normals[(3 * vertex)], m_normals[((3 * vertex) + 1)], m_normals[((3 * vertex) + 2)]) = (nx, ny, nz);
                     // A vertex its cell merges hands no crease over: its piece does, as one vertex (Merge).
                     if ((owner < 0) && (beyond is var (bx, by, bz))) {
-                        handoffs.Add(item: (vertex, (x + (bx * stride)), (y + (by * stride)), (z + (bz * stride))));
+                        handoffs.Add(item: (vertex, (x + (bx * stride.X)), (y + (by * stride.Y)), (z + (bz * stride.Z))));
                     }
                     m_planeStarts[vertex] = (records ? planeStart : -1);
                     m_planeEnds[vertex] = planes.Length;
@@ -903,10 +911,10 @@ internal static class SdfDualContouring {
     // FeatureReach past the block, `Inside` is the point the piece's vertex takes instead, the crease handed to the
     // neighbour (`HandOff`). `local` is the caller's scratch for the block's unit-coordinate tangent planes (4 values per
     // crossing).
-    private static (double X, double Y, double Z, double Past, (double X, double Y, double Z)? Inside, bool HandOff, sbyte Beside, bool IsFeature)? MergedFeature<TLattice>(TLattice grid, (double X, double Y, double Z) mean, (int X, int Y, int Z, int Size) block, ReadOnlySpan<double> planes, Span<double> local) where TLattice : ISdfRefinedContourLattice {
+    private static (double X, double Y, double Z, double Past, (double X, double Y, double Z)? Inside, bool HandOff, sbyte Beside, bool IsFeature)? MergedFeature<TLattice>(TLattice grid, (double X, double Y, double Z) mean, (int X, int Y, int Z, SdfLatticeAxes Size) block, ReadOnlySpan<double> planes, Span<double> local) where TLattice : ISdfRefinedContourLattice {
         var factor = block.Size;
         var low = grid.World(x: block.X, y: block.Y, z: block.Z);
-        var high = grid.World(x: (block.X + factor), y: (block.Y + factor), z: (block.Z + factor));
+        var high = grid.World(x: (block.X + factor.X), y: (block.Y + factor.Y), z: (block.Z + factor.Z));
         var (ex, ey, ez) = ((high.X - low.X), (high.Y - low.Y), (high.Z - low.Z));
         double a00 = 0, a01 = 0, a02 = 0, a11 = 0, a12 = 0, a22 = 0, b0 = 0, b1 = 0, b2 = 0;
         var (mx, my, mz) = (((mean.X - low.X) / ex), ((mean.Y - low.Y) / ey), ((mean.Z - low.Z) / ez));
@@ -930,7 +938,7 @@ internal static class SdfDualContouring {
         }
 
         var cell = new CellSolve(A00: a00, A01: a01, A02: a02, A11: a11, A12: a12, A22: a22, B0: b0, B1: b1, B2: b2, Mean: (mx, my, mz));
-        var tolerance = (MergedResidual / factor);
+        var tolerance = (MergedResidual / factor.Max);
         var planarSolved = cell.Solve(bias: FeatureBias, x: out var x, y: out var y, z: out var z);
         var residual = 0.0;
 
@@ -1025,7 +1033,7 @@ internal static class SdfDualContouring {
     // `unheld` names by their roots (fine vertex indices) split at their creases first (SplitAtCreases), which gives
     // their fine vertices new owners in `owners`; `returned` names, the same way, every piece whose merged vertex the
     // settle returned, or is null where it returned none.
-    private static SdfSurface Merge<TLattice>(TLattice grid, RentedScope? products, OwnedBuffer<double> positions, OwnedBuffer<double> normals, OwnedBuffer<double> anchors, OwnedBuffer<double> patches, OwnedBuffer<bool> features, OwnedBuffer<bool> solveds, OwnedBuffer<int> owners, OwnedBuffer<int> quads, OwnedBuffer<long> quadCorners, OwnedBuffer<sbyte> quadAxes, OwnedBuffer<double> planeData, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, OwnedBuffer<sbyte> besides, OwnedBuffer<(int Vertex, double X, double Y, double Z)> handoffs, Func<double, double, double, int> cellVertex, Func<int, (int X, int Y, int Z, int Size)> block, IReadOnlySet<int>? unheld, out HashSet<int>? returned, Func<bool>? helpersIdle) where TLattice : ISdfRefinedContourLattice {
+    private static SdfSurface Merge<TLattice>(TLattice grid, RentedScope? products, OwnedBuffer<double> positions, OwnedBuffer<double> normals, OwnedBuffer<double> anchors, OwnedBuffer<double> patches, OwnedBuffer<bool> features, OwnedBuffer<bool> solveds, OwnedBuffer<int> owners, OwnedBuffer<int> quads, OwnedBuffer<long> quadCorners, OwnedBuffer<sbyte> quadAxes, OwnedBuffer<double> planeData, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, OwnedBuffer<sbyte> besides, OwnedBuffer<(int Vertex, double X, double Y, double Z)> handoffs, Func<double, double, double, int> cellVertex, Func<int, (int X, int Y, int Z, SdfLatticeAxes Size)> block, IReadOnlySet<int>? unheld, out HashSet<int>? returned, Func<bool>? helpersIdle) where TLattice : ISdfRefinedContourLattice {
         var vertexCount = owners.Length;
         var faces = SplitAtCreases(block: block, grid: grid, owners: owners, planeData: planeData, planeEnds: planeEnds, planeStarts: planeStarts, positions: positions, quads: quads, unheld: unheld);
 
@@ -1180,7 +1188,7 @@ internal static class SdfDualContouring {
             var planeCount = ((piece.PlaneEnd - piece.PlaneStart) / PlaneStride);
             var meeting = (((piece.Count > 1) && piece.HasPlanes && (planeCount > 0)) ? MergedFeature(grid: grid, mean: (x, y, z), block: block(owners[root]), planes: piecePlanes.GetSpan().Slice(start: piece.PlaneStart, length: (PlaneStride * planeCount)), local: localPlanes.Slice(start: 0, length: (4 * planeCount))) : null);
             var split = faces.Splits(owner: owners[root]);
-            var tolerance = (MergedResidual / block(owners[root]).Size);
+            var tolerance = (MergedResidual / block(owners[root]).Size.Max);
             var feature = ((meeting is var (fx, fy, fz, past, _, _, _, _) && (past <= tolerance)) ? (fx, fy, fz) : ((double X, double Y, double Z)?)null);
             var isFeature = (piece.Feature || (meeting is { IsFeature: true }));
 
@@ -1278,7 +1286,8 @@ internal static class SdfDualContouring {
 
         using var settled = new OwnedBuffer<int>(allocator: grid.Allocator, observer: grid.Workspace);
 
-        Settle(allocator: grid.Allocator, anchors: mergedAnchors.GetSpan(), axes: mergedAxes, besides: mergedBesides.Span, features: mergedFeatures.Span, helpersIdle: helpersIdle, patches: mergedPatches, positions: mergedPositions, quads: mergedQuads, returned: settled, solveds: mergedSolved.Span, workspace: grid.Workspace);
+        // A merged vertex can average several surface normals. Its patch's lattice directions still apply.
+        Settle(allocator: grid.Allocator, anchors: mergedAnchors.GetSpan(), axes: mergedAxes, besides: mergedBesides.Span, features: mergedFeatures.Span, helpersIdle: helpersIdle, normals: null, patches: mergedPatches, positions: mergedPositions, quads: mergedQuads, returned: settled, solveds: mergedSolved.Span, workspace: grid.Workspace);
         returned = null;
         foreach (var vertex in settled.GetSpan()) {
             if (pieces[vertex].Count > 1) { (returned ??= []).Add(item: pieces[vertex].Root); }
@@ -1326,7 +1335,7 @@ internal static class SdfDualContouring {
     // piece keeps its vertex on that face; the quads that joined the two faces' fine vertices join the two faces'
     // vertices across the block, short of the crease the cells holding it place their vertices on. A fine vertex belongs
     // to the face most of its crossings' planes face nearer, or, crossing neither, to the face whose plane passes nearer.
-    private static CreaseFaces SplitAtCreases<TLattice>(TLattice grid, OwnedBuffer<int> owners, OwnedBuffer<int> quads, OwnedBuffer<double> positions, OwnedBuffer<double> planeData, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, Func<int, (int X, int Y, int Z, int Size)> block, IReadOnlySet<int>? unheld) where TLattice : ISdfRefinedContourLattice {
+    private static CreaseFaces SplitAtCreases<TLattice>(TLattice grid, OwnedBuffer<int> owners, OwnedBuffer<int> quads, OwnedBuffer<double> positions, OwnedBuffer<double> planeData, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, Func<int, (int X, int Y, int Z, SdfLatticeAxes Size)> block, IReadOnlySet<int>? unheld) where TLattice : ISdfRefinedContourLattice {
         var vertexCount = owners.Length;
         var first = 0;
 
@@ -1534,7 +1543,7 @@ internal static class SdfDualContouring {
     // round (`returnedAt`), and tests that quad again. A test reads only its quad's four vertices' positions and their
     // patches, and only a return moves a vertex for good (the search for the one vertex puts back what it tries), so the
     // facing the walk takes is the one testing it then gives.
-    private static void Settle(OwnedBuffer<double> positions, ReadOnlySpan<double> anchors, OwnedBuffer<double> patches, ReadOnlyMemory<int> quads, ReadOnlyMemory<sbyte> axes, Span<bool> features, Span<bool> solveds, Span<sbyte> besides, IAllocator? allocator, IAllocationObserver? workspace, Func<bool>? helpersIdle, OwnedBuffer<int>? returned = null) {
+    private static void Settle(OwnedBuffer<double> positions, ReadOnlySpan<double> anchors, OwnedBuffer<double>? normals, OwnedBuffer<double> patches, ReadOnlyMemory<int> quads, ReadOnlyMemory<sbyte> axes, Span<bool> features, Span<bool> solveds, Span<sbyte> besides, IAllocator? allocator, IAllocationObserver? workspace, Func<bool>? helpersIdle, OwnedBuffer<int>? returned = null) {
         Span<int> moved = stackalloc int[4];
         Span<double> held = stackalloc double[3];
         using var facing = new OwnedBuffer<bool>(allocator: allocator, observer: workspace);
@@ -1558,17 +1567,19 @@ internal static class SdfDualContouring {
 
             _ = PoolFork.RunRanges(count: axes.Length, least: LeastFacingRun, idle: helpersIdle, body: (_, start, end) => {
                 var positionSpan = positions.GetSpan();
+                var normalSpan = (normals is null) ? Span<double>.Empty : normals.GetSpan();
                 var patchSpan = patches.GetSpan();
                 var quadSpan = quads.Span;
                 var axisSpan = axes.Span;
                 var facingSpan = facing.GetSpan();
 
                 for (var quad = start; (quad < end); quad++) {
-                    facingSpan[quad] = (SdfContourFacing.Splits(axis: axisSpan[quad], patches: patchSpan, positions: positionSpan, quad: quadSpan.Slice(start: (4 * quad), length: 4)) is not (false, false));
+                    facingSpan[quad] = (SdfContourFacing.Splits(axis: axisSpan[quad], normals: normalSpan, patches: patchSpan, positions: positionSpan, quad: quadSpan.Slice(start: (4 * quad), length: 4)) is not (false, false));
                 }
             });
 
             var positionsNow = positions.GetSpan();
+            var normalsNow = (normals is null) ? Span<double>.Empty : normals.GetSpan();
             var patchesNow = patches.GetSpan();
             var quadsNow = quads.Span;
             var axesNow = axes.Span;
@@ -1579,7 +1590,7 @@ internal static class SdfDualContouring {
                 var corners = quadsNow.Slice(start: (4 * quad), length: 4);
                 var stale = ((returnedNow[corners[0]] > round) || (returnedNow[corners[1]] > round) || (returnedNow[corners[2]] > round) || (returnedNow[corners[3]] > round));
 
-                if (stale ? (SdfContourFacing.Splits(axis: axesNow[quad], patches: patchesNow, positions: positionsNow, quad: corners) is not (false, false)) : facingNow[quad]) { continue; }
+                if (stale ? (SdfContourFacing.Splits(axis: axesNow[quad], normals: normalsNow, patches: patchesNow, positions: positionsNow, quad: corners) is not (false, false)) : facingNow[quad]) { continue; }
 
                 var count = 0;
 
@@ -1602,7 +1613,7 @@ internal static class SdfDualContouring {
                     if (distance <= farthest) { continue; }
                     slot.CopyTo(destination: held);
                     anchors.Slice(start: (3 * vertex), length: 3).CopyTo(destination: slot);
-                    if (SdfContourFacing.Splits(axis: axesNow[quad], patches: patchesNow, positions: positionsNow, quad: corners) is not (false, false)) {
+                    if (SdfContourFacing.Splits(axis: axesNow[quad], normals: normalsNow, patches: patchesNow, positions: positionsNow, quad: corners) is not (false, false)) {
                         alone = vertex;
                         farthest = distance;
                     }
@@ -1623,12 +1634,12 @@ internal static class SdfDualContouring {
     }
     // Refinement plans from the coarse lattice before it has rings. Use the topology that lattice would contour whole.
     internal static int PatchesAt<TLattice>(TLattice grid, int x, int y, int z) where TLattice : ISdfContourLattice {
-        var mask = MaskAt(grid: grid, x: x, y: y, z: z, stride: 1);
+        var mask = MaskAt(grid: grid, x: x, y: y, z: z, stride: SdfLatticeAxes.One);
         if (DoubledFaces[mask] == 0) { return PatchCount[mask]; }
 
         var neighbours = Inward(x: x, y: y, z: z, cellsX: grid.CellsX, cellsY: grid.CellsY, cellsZ: grid.CellsZ);
 
-        return PatchCount[TopologyAt(grid: grid, mask: mask, x: x, y: y, z: z, stride: 1, neighbours: neighbours)];
+        return PatchCount[TopologyAt(grid: grid, mask: mask, x: x, y: y, z: z, stride: SdfLatticeAxes.One, neighbours: neighbours)];
     }
 
     private static (int X, int Y, int Z) Offset(int corner) =>
@@ -1688,7 +1699,7 @@ internal static class SdfDualContouring {
     // corner and the gap's two walls take vertices of their own. Only the faces in `neighbours` (FaceBit), whose cell
     // across is contoured at this cell's resolution, are asked. The decision reads both cells' corner signs the same way
     // from either side, so the two cells agree and the mesh has no crack.
-    private static int TopologyAt<TLattice>(TLattice grid, int mask, int x, int y, int z, int stride, int neighbours) where TLattice : ISdfContourLattice {
+    private static int TopologyAt<TLattice>(TLattice grid, int mask, int x, int y, int z, SdfLatticeAxes stride, int neighbours) where TLattice : ISdfContourLattice {
         var doubled = (DoubledFaces[mask] & neighbours);
 
         if (doubled == 0) { return mask; }
@@ -1701,7 +1712,7 @@ internal static class SdfDualContouring {
                 if ((doubled & FaceBit(axis: axis, side: side)) == 0) { continue; }
 
                 (at[0], at[1], at[2]) = (x, y, z);
-                at[axis] += ((side == 0) ? -stride : stride);
+                at[axis] += ((side == 0) ? -stride[axis] : stride[axis]);
                 var across = MaskAt(grid: grid, x: at[0], y: at[1], z: at[2], stride: stride);
 
                 if ((DoubledFaces[across] & FaceBit(axis: axis, side: (1 - side))) != 0) { faces |= FaceBit(axis: axis, side: side); }
@@ -1711,13 +1722,13 @@ internal static class SdfDualContouring {
         return (mask | (faces << 8));
     }
 
-    private static int MaskAt<TLattice>(TLattice grid, int x, int y, int z, int stride) where TLattice : ISdfContourLattice {
+    private static int MaskAt<TLattice>(TLattice grid, int x, int y, int z, SdfLatticeAxes stride) where TLattice : ISdfContourLattice {
         var mask = 0;
 
         for (var corner = 0; (corner < 8); corner++) {
             var (dx, dy, dz) = Offset(corner: corner);
 
-            if (grid.Inside(corner: grid.Corner(x: (x + (dx * stride)), y: (y + (dy * stride)), z: (z + (dz * stride))))) {
+            if (grid.Inside(corner: grid.Corner(x: (x + (dx * stride.X)), y: (y + (dy * stride.Y)), z: (z + (dz * stride.Z))))) {
                 mask |= (1 << corner);
             }
         }
@@ -1818,10 +1829,12 @@ internal static class SdfDualContouring {
     // The lattice's crossing on a sign-changing edge, as a fraction from its first corner. A sampled lattice refines
     // this root along the edge before measuring its normal; moving a linear estimate along its normal can find another
     // face of the solid instead. A cell `stride` lattice cells wide reads its corners `stride` samples apart.
-    private static double Crossing<TLattice>(TLattice grid, int x, int y, int z, int a, int b, out int index, int stride = 1) where TLattice : ISdfContourLattice {
+    private static double Crossing<TLattice>(TLattice grid, int x, int y, int z, int a, int b, out int index, SdfLatticeAxes stride) where TLattice : ISdfContourLattice {
         var (ax, ay, az) = Offset(corner: a);
 
-        return grid.Crossing(index: out index, axis: BitOperations.TrailingZeroCount(value: (a ^ b)), length: stride, x: (x + (ax * stride)), y: (y + (ay * stride)), z: (z + (az * stride)));
+        var axis = BitOperations.TrailingZeroCount(value: (a ^ b));
+
+        return grid.Crossing(index: out index, axis: axis, length: stride[axis], x: (x + (ax * stride.X)), y: (y + (ay * stride.Y)), z: (z + (az * stride.Z)));
     }
     // A vertex's unit normal: its crossings' mean normal where the lattice reads normals at its crossings
     // (ISdfContourLattice.CrossingNormals) and they do not cancel, the field's gradient at the vertex otherwise, and up
@@ -1869,7 +1882,7 @@ internal static class SdfDualContouring {
     // crossings' unit world normals.
     // `worldPlanes`, when given, takes the crossings' unit normals and surface points in world space (nx, ny, nz, wx, wy,
     // wz each) for Merge. `anchor` is the crossings' mean, which lies in the cell.
-    private static (double X, double Y, double Z) Place<TLattice>(TLattice grid, int mask, int edges, int x, int y, int z, out (double X, double Y, double Z) crossingNormal, out bool feature, out bool flat, out bool solved, out (double X, double Y, double Z)? beyond, out sbyte beside, out (double X, double Y, double Z) anchor, int stride = 1, OwnedBuffer<double>? worldPlanes = null) where TLattice : ISdfContourLattice {
+    private static (double X, double Y, double Z) Place<TLattice>(TLattice grid, int mask, int edges, int x, int y, int z, out (double X, double Y, double Z) crossingNormal, out bool feature, out bool flat, out bool solved, out (double X, double Y, double Z)? beyond, out sbyte beside, out (double X, double Y, double Z) anchor, SdfLatticeAxes stride, OwnedBuffer<double>? worldPlanes = null) where TLattice : ISdfContourLattice {
         double sxMean = 0, syMean = 0, szMean = 0;
         var crossings = 0;
         beyond = null;
@@ -1883,7 +1896,7 @@ internal static class SdfDualContouring {
         Span<double> crossingPoints = stackalloc double[(3 * CellEdges.Length)];
         var planeCount = 0;
         var lowWorld = grid.World(x: x, y: y, z: z);
-        var highWorld = grid.World(x: (x + stride), y: (y + stride), z: (z + stride));
+        var highWorld = grid.World(x: (x + stride.X), y: (y + stride.Y), z: (z + stride.Z));
         var cellWorld = (X: (highWorld.X - lowWorld.X), Y: (highWorld.Y - lowWorld.Y), Z: (highWorld.Z - lowWorld.Z));
 
         crossingNormal = (0.0, 0.0, 0.0);
@@ -1904,7 +1917,7 @@ internal static class SdfDualContouring {
             var py = (ay + (t * (by - ay)));
             var pz = (az + (t * (bz - az)));
 
-            var (wx, wy, wz) = grid.World(x: (x + (px * stride)), y: (y + (py * stride)), z: (z + (pz * stride)));
+            var (wx, wy, wz) = grid.World(x: (x + (px * stride.X)), y: (y + (py * stride.Y)), z: (z + (pz * stride.Z)));
 
             sxMean += px;
             syMean += py;
@@ -1912,7 +1925,7 @@ internal static class SdfDualContouring {
             crossings++;
             if (!grid.TryCrossingNormal(
                 index: crossingIndex,
-                length: stride,
+                length: stride[BitOperations.TrailingZeroCount(value: (a ^ b))],
                 nx: out var nx,
                 ny: out var ny,
                 nz: out var nz,
@@ -1930,16 +1943,19 @@ internal static class SdfDualContouring {
             if (offset != 0.0) {
                 var (cx, cy, cz) = (grid.CellExtent ?? (grid.CellSize, grid.CellSize, grid.CellSize));
 
-                px -= ((offset * nx) / (stride * cx));
-                py -= ((offset * ny) / (stride * cy));
-                pz -= ((offset * nz) / (stride * cz));
+                px -= ((offset * nx) / (stride.X * cx));
+                py -= ((offset * ny) / (stride.Y * cy));
+                pz -= ((offset * nz) / (stride.Z * cz));
             }
 
-            var (onX, onY, onZ) = grid.World(x: (x + (px * stride)), y: (y + (py * stride)), z: (z + (pz * stride)));
+            var (onX, onY, onZ) = grid.World(x: (x + (px * stride.X)), y: (y + (py * stride.Y)), z: (z + (pz * stride.Z)));
             var (wnx, wny, wnz) = (nx, ny, nz);
 
             // The tangent planes are solved in cell coordinates: a world normal there is scaled by each axis's cell size.
             if (grid.CellExtent is var (ex, ey, ez)) {
+                if (stride.X != stride.Y || stride.Y != stride.Z) {
+                    (ex, ey, ez) = ((ex * stride.X), (ey * stride.Y), (ez * stride.Z));
+                }
                 (nx, ny, nz) = ((nx * ex), (ny * ey), (nz * ez));
 
                 var length = Math.Sqrt(d: (((nx * nx) + (ny * ny)) + (nz * nz)));
@@ -3177,7 +3193,7 @@ internal static class SdfDualContouring {
         return true;
     }
 
-    private static int GatherNeighbourCrossings<TLattice>(TLattice grid, int x, int y, int z, int stride, Span<double> buffer) where TLattice : ISdfContourLattice {
+    private static int GatherNeighbourCrossings<TLattice>(TLattice grid, int x, int y, int z, SdfLatticeAxes stride, Span<double> buffer) where TLattice : ISdfContourLattice {
         if (!grid.CrossingNormals) {
             return 0;
         }
@@ -3186,8 +3202,8 @@ internal static class SdfDualContouring {
         Span<int> baseCoord = [x, y, z];
         var a = (stackalloc int[3]);
         var b = (stackalloc int[3]);
-        var refinedGrid = ((stride == 1) ? (grid as ISdfRefinedContourLattice) : null);
-        var factor = ((refinedGrid is { Refinement: > 1 }) ? refinedGrid.Refinement : 0);
+        var refinedGrid = ((stride == SdfLatticeAxes.One) ? (grid as ISdfRefinedContourLattice) : null);
+        var factor = (refinedGrid?.Refinement ?? SdfLatticeAxes.One);
         var written = 0;
 
         for (var axis = 0; (axis < 3); axis++) {
@@ -3195,29 +3211,29 @@ internal static class SdfDualContouring {
             var v = ((axis + 2) % 3);
 
             for (var i = -1; (i <= 1); i++) {
-                var along = (baseCoord[axis] + (i * stride));
+                var along = (baseCoord[axis] + (i * stride[axis]));
 
-                if ((along < 0) || ((along + stride) > cells[axis])) { continue; }
+                if ((along < 0) || ((along + stride[axis]) > cells[axis])) { continue; }
                 for (var j = -1; (j <= 2); j++) {
-                    var uAt = (baseCoord[u] + (j * stride));
+                    var uAt = (baseCoord[u] + (j * stride[u]));
 
                     if ((uAt < 0) || (uAt > cells[u])) { continue; }
                     for (var k = -1; (k <= 2); k++) {
                         if ((i == 0) && (j is 0 or 1) && (k is 0 or 1)) { continue; }
 
-                        var vAt = (baseCoord[v] + (k * stride));
+                        var vAt = (baseCoord[v] + (k * stride[v]));
 
                         if ((vAt < 0) || (vAt > cells[v])) { continue; }
                         a[axis] = along;
                         a[u] = uAt;
                         a[v] = vAt;
-                        if ((factor > 0) && ((a[0] >= cells[0]) || (a[1] >= cells[1]) || (a[2] >= cells[2]) || !refinedGrid!.Measured(x: (a[0] / factor), y: (a[1] / factor), z: (a[2] / factor)))) {
+                        if ((factor != SdfLatticeAxes.One) && ((a[0] >= cells[0]) || (a[1] >= cells[1]) || (a[2] >= cells[2]) || !refinedGrid!.Measured(x: (a[0] / factor.X), y: (a[1] / factor.Y), z: (a[2] / factor.Z)))) {
                             continue;
                         }
                         b[0] = a[0];
                         b[1] = a[1];
                         b[2] = a[2];
-                        b[axis] = (along + stride);
+                        b[axis] = (along + stride[axis]);
 
                         var first = grid.Inside(corner: grid.Corner(x: a[0], y: a[1], z: a[2]));
                         var second = grid.Inside(corner: grid.Corner(x: b[0], y: b[1], z: b[2]));
@@ -3225,16 +3241,16 @@ internal static class SdfDualContouring {
                         if (first == second) { continue; }
                         if ((written + PlaneStride) > buffer.Length) { return written; }
 
-                        var t = grid.Crossing(index: out var crossingIndex, axis: axis, length: stride, x: a[0], y: a[1], z: a[2]);
+                        var t = grid.Crossing(index: out var crossingIndex, axis: axis, length: stride[axis], x: a[0], y: a[1], z: a[2]);
 
                         if (crossingIndex < 0) { continue; }
 
-                        var px = (a[0] + ((axis == 0) ? (t * stride) : 0.0));
-                        var py = (a[1] + ((axis == 1) ? (t * stride) : 0.0));
-                        var pz = (a[2] + ((axis == 2) ? (t * stride) : 0.0));
+                        var px = (a[0] + ((axis == 0) ? (t * stride[axis]) : 0.0));
+                        var py = (a[1] + ((axis == 1) ? (t * stride[axis]) : 0.0));
+                        var pz = (a[2] + ((axis == 2) ? (t * stride[axis]) : 0.0));
                         var (wx, wy, wz) = grid.World(x: px, y: py, z: pz);
 
-                        if (!grid.TryCrossingNormal(index: crossingIndex, length: stride, nx: out var nx, ny: out var ny, nz: out var nz, offset: out var offset, wx: wx, wy: wy, wz: wz)) {
+                        if (!grid.TryCrossingNormal(index: crossingIndex, length: stride[axis], nx: out var nx, ny: out var ny, nz: out var nz, offset: out var offset, wx: wx, wy: wy, wz: wz)) {
                             continue;
                         }
 

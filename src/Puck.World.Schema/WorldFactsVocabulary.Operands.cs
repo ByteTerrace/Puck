@@ -76,6 +76,10 @@ public static partial class WorldFactsVocabulary {
             $"{WorldRuleFacts.ProducerPrefix}<bodyRef>:held|possessed|down",
             $"{WorldRuleFacts.ParkedPrefix}<bodyRef>",
             $"{WorldRuleFacts.LinkPrefix}<adjacencyName>",
+            $"{WorldRuleFacts.CurvePointPrefix}<curve>:x|y|z:<distance>",
+            $"{WorldRuleFacts.CurveDirectionPrefix}<curve>:x|y|z:<distance>",
+            $"{WorldRuleFacts.CurveLengthPrefix}<curve>",
+            $"{WorldRuleFacts.CurveStationPrefix}<curve>:<point>",
             $"{WorldRuleFacts.ChannelPrefix}<seat>|<bodyRef>:<channelName>",
             $"{WorldRuleFacts.PointerPrefix}<seat>|any:<screenIndex>|<placement>:x|y|on|press:<channelName>|region:<id>|row:<id>",
             "$contact:each:seat|device|id|phase|x|y",
@@ -1884,6 +1888,20 @@ public static partial class WorldFactsVocabulary {
                         name: row.Name.Value
                     ),
                     valueKind: CellKind.Int,
+                    world: world
+                );
+            } else if (WorldCurveOperand.ReadingOf(channel: call?.Channel) is { } curveReading) {
+                RuleCompiler.RefuseKeyOnReservedChannel(
+                    key: cell,
+                    keyFieldLabel: site.KeyFieldLabel,
+                    name: name,
+                    ruleName: ruleName
+                );
+                fact = WorldCurveOperand.Compile(
+                    call: call!,
+                    name: name,
+                    reading: curveReading,
+                    ruleName: ruleName,
                     world: world
                 );
             } else if (BoardSeatFacetOf(name: name) is { } seatFacet) {

@@ -209,10 +209,6 @@ internal static class WorldDocumentCorpus {
     }
 
     private static IEnumerable<string> ComposedNames(JsonObject document) {
-        if ((document[WorldDocumentBasis.BasisMemberName] is JsonValue basis) && basis.TryGetValue<string>(value: out var basisName)) {
-            yield return basisName;
-        }
-
         if (document[WorldDocumentBasis.ImportsMemberName] is JsonArray imports) {
             foreach (var import in imports) {
                 if ((import?[WorldImport.DocumentMemberName] is JsonValue value) && value.TryGetValue<string>(value: out var importName)) {

@@ -26,8 +26,13 @@ namespace Puck.SdfVm;
 // asks, under the budget, as they do any group drawing finer than it asks. Where it stops: a rung another residency's
 // bake landed is found only at the group's own plan, and a group already sampling keeps its own bake.
 public sealed partial class SdfMeshPathBake {
-    // The far distance of the latest prepared frame, which a rung planned outside a frame's own call is clamped by.
-    private float m_farDistance;
+    // The plan distance of the latest prepared frame (SdfFrame.PlanDistance), which every group the bake holds was planned
+    // at (PrepareFrame restarts the bake when it moves) and a rung planned outside a frame's own call is clamped by.
+    private float m_planDistance;
+
+    /// <summary>Gets the far distance, in world units, every group the bake holds is planned at: the latest prepared
+    /// frame's <see cref="SdfFrame.PlanDistance"/>. Read on the frame's thread.</summary>
+    internal float PlanDistance => m_planDistance;
 
     // The rungs landed since TakeLandedRungs last ran, by shape and tier (Draw queues them, under the gate, on whichever
     // thread finished the group), and each shape's tiers among them, one bit a tier, while a scan reads them.
@@ -115,30 +120,6 @@ public sealed partial class SdfMeshPathBake {
     /// from any thread.</summary>
     public bool Filling => ((Volatile.Read(location: ref m_filling) != 0) && (System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: Volatile.Read(location: ref m_decidedAt)) < FillingPatience));
 
-    // The takes asked of the bake as Driven last read them, and when they last moved. Read and written by Driven alone.
-    private long m_drivenAsks;
-    private long m_drivenAt;
-
-    /// <summary>The longest the bake may go unasked for a lattice and still count as driven
-    /// (<see cref="Driven"/>).</summary>
-    public static TimeSpan DrivenPatience { get; } = TimeSpan.FromSeconds(seconds: 1);
-
-    /// <summary>Gets whether the bake's residency is being drawn: its background GPU work asked the bake for a lattice
-    /// within <see cref="DrivenPatience"/>, as it does every frame a view renders the residency. A bake that is not
-    /// driven lands nothing, whatever it owes, so a wait on the bakes of a residency besides the world's own holds on
-    /// one only while this is true. Read by one thread at a time (the host's pump).</summary>
-    public bool Driven {
-        get {
-            var asks = Asks;
-            var now = System.Diagnostics.Stopwatch.GetTimestamp();
-
-            if (asks != m_drivenAsks) {
-                m_drivenAsks = asks;
-                m_drivenAt = now;
-            }
-            return ((m_drivenAt != 0L) && (System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: m_drivenAt, endingTimestamp: now) < DrivenPatience));
-        }
-    }
 
     // The groups whose load the account had no room for, each with when it was declined, when its next read is due
     // whatever the account does, and the account's room epoch then (Reload). Under the gate.
@@ -164,19 +145,6 @@ public sealed partial class SdfMeshPathBake {
 
             group.LoadRetries++;
             m_reloads.Add(item: (group, now, (now + (seconds * System.Diagnostics.Stopwatch.Frequency)), HostAccount.RoomEpoch));
-        }
-    }
-    // Ends a tier's replacement whose stored mesh the account had no room to read: it is done with nothing of its own,
-    // still drawing the mesh of the group it replaces, and FinishReplacements gives that group its place back, not to
-    // be asked that tier again until its demand names another. False for a group that replaces none. On the pool.
-    private bool Decline(Group group) {
-        using (EnterGate(site: SdfMeshBakeReport.Gate.Load)) {
-            if (group.Retired || !GroupList.Holds(group: group) || (group.Replaces is null) || group.Fill) { return false; }
-            group.Declined = true;
-            group.Contouring = false;
-            m_loadsDone++;
-            group.Done = true;
-            return true;
         }
     }
     // Gives a replacement's place back to the group it stood in for, which drew throughout, and lets the replacement
@@ -249,8 +217,8 @@ public sealed partial class SdfMeshPathBake {
         }
         var readsSampled = (planned.SampledSnapshots.Length > 0);
 
-        if (!m_rungKeys.TryGetValue(key: planned.Shape, value: out var keys) || (keys.Far != m_farDistance) || (readsSampled && !ReferenceEquals(objA: keys.Sampled, objB: m_sampled))) {
-            m_rungKeys[planned.Shape] = keys = new RungKeys(far: m_farDistance, sampled: (readsSampled ? m_sampled : null));
+        if (!m_rungKeys.TryGetValue(key: planned.Shape, value: out var keys) || (keys.Far != m_planDistance) || (readsSampled && !ReferenceEquals(objA: keys.Sampled, objB: m_sampled))) {
+            m_rungKeys[planned.Shape] = keys = new RungKeys(far: m_planDistance, sampled: (readsSampled ? m_sampled : null));
         }
         ref var key = ref keys.Keys[tier];
         if (!key.Known) {
@@ -273,7 +241,7 @@ public sealed partial class SdfMeshPathBake {
 
         _ = SdfMeshBakeGroup.Refresh(
             create: static (selector, dynamic) => new Group(dynamic: dynamic, selector: selector),
-            farDistance: m_farDistance,
+            farDistance: m_planDistance,
             groups: plans,
             program: program,
             sampled: m_sampled,

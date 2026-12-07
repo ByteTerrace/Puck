@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 
 using Puck.Abstractions;
 using Puck.Abstractions.Memory;
+using Puck.Maths;
 using Puck.SignedDistance.Baking;
 using BakeGate = Puck.SdfVm.SdfMeshBakeReport.Gate;
 using BakeStage = Puck.SdfVm.SdfMeshBakeReport.Stage;
@@ -162,17 +163,19 @@ public sealed partial class SdfMeshPathBake {
         internal static void Level(SdfMeshChunks.Pieces pieces, int part, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator) =>
             pieces.Level(allocator: allocator, owner: owner, part: part, preserveFeatures: preserveFeatures);
         internal static SdfMesh Join(SdfMeshChunks.Pieces pieces) => pieces.Join();
-        // Simplifies a mesh Split leaves whole.
-        internal static SdfMesh Run(SdfMesh mesh, bool glass, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator, bool surfaceOnly) {
-            if (glass && !preserveFeatures) {
-                // Glass shades and measures thickness from its base mesh. Fit near-coplanar faces within half the
-                // smallest contour cell and the silhouette budget before merging, so normal noise cannot keep their grid.
-                var halfCell = (0.5f * MathF.Min(x: mesh.BakeCell.X, y: MathF.Min(x: mesh.BakeCell.Y, y: mesh.BakeCell.Z)));
-                mesh = SdfMeshPlanarMerge.Flatten(mesh, MathF.Min(x: halfCell, y: SdfSampledLattice.SilhouetteError), SdfMeshCollapse.NormalDegrees[0]);
-            }
-            var merged = SdfMeshPlanarMerge.Merge(mesh, owner, allocator);
-            return glass || surfaceOnly ? merged : SdfMeshCollapse.Levels(merged, preserveFeatures, owner, allocator);
+        // Merges a mesh Split leaves whole, the first half of its simplification.
+        internal static SdfMesh Merge(SdfMesh mesh, bool glass, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator) {
+            // Glass draws only its base mesh, with no cull or depth test, so every crease vertex's slivers are drawn. It shades
+            // and measures thickness from that mesh: near-coplanar faces are fitted, and straight creases straightened,
+            // within half the smallest contour cell and the silhouette budget, so normal noise cannot keep their grid.
+            var tolerance = ((glass && !preserveFeatures) ? MathF.Min(x: (0.5f * VectorFunctions.MinComponent(value: mesh.BakeCell)), y: SdfSampledLattice.SilhouetteError) : 0f);
+
+            if (tolerance > 0f) { mesh = SdfMeshPlanarMerge.Flatten(mesh, tolerance, SdfMeshCollapse.NormalDegrees[0]); }
+            return SdfMeshPlanarMerge.Merge(mesh, owner, allocator, creaseTolerance: tolerance);
         }
+        // Levels a merged mesh Split leaves whole, the second half; glass and a surface-only library keep the merged mesh.
+        internal static SdfMesh Collapse(SdfMesh merged, bool glass, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator, bool surfaceOnly) =>
+            (glass || surfaceOnly) ? merged : SdfMeshCollapse.Levels(merged, preserveFeatures, owner, allocator);
     }
 
     // Whether a take hands a group's next lattice to the store instead of dispatching it; under the gate, from the take,
@@ -215,7 +218,7 @@ public sealed partial class SdfMeshPathBake {
         var pending = request;
 
         GrantReadback(bytes: request.OutputBytes);
-        Enqueue(group: group, urgent: true, work: () => LoadSamples(group, pending, keys));
+        EnqueueStage(group: group, urgent: true, work: () => LoadSamples(group, pending, keys));
     }
 
     // Keys a probed lattice's samples, reads them and answers the group with them, or hands the lattice back to the next

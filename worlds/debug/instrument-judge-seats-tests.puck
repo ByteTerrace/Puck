@@ -1,10 +1,10 @@
-// The instrument expanded for two local seats with the standard's own controls (`puck test
+// The instrument expanded for two local seats with the standard's own trigger chords (`puck test
 // worlds/debug/instrument-judge-seats-tests.puck --reproduce`): Z then X squeeze both triggers and breathe. Seat 1 plays a
 // phrase through its bindings while seat 2 holds the instrument down, and seat 2's judge cells and register stay as they
 // were. A press scheduled in tick T lands in interval T plus 2 (see the 30 Hz scenarios).
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "instrument-judge-seats-tests"
+import "stage" defaults
 import "../standard/standard"
 import "../standard/instrument"
 import "score"
@@ -22,7 +22,30 @@ inputModes {
   families [instrumentFamily()]
 }
 
-instrumentPlay(music: score, seats: 2)
+// The keys the scenario signals, bound here because only a signalled key carries an offset inside a tick: Z and X are
+// the triggers, X the breath, and J, I, L and K vents 1 to 4.
+instrumentPlay(
+  music: score,
+  seats: 2,
+  modifiers: [
+    {
+      id: "lt"
+      label: "LT"
+      pressThreshold: 0.55
+      releaseThreshold: 0.35
+      sources ["gamepad.leftTrigger", "keyboard.z"]
+    },
+    {
+      id: "rt"
+      label: "RT"
+      pressThreshold: 0.55
+      releaseThreshold: 0.35
+      sources ["gamepad.rightTrigger", "keyboard.x"]
+    }
+  ],
+  breathSources: ["keyboard.x"],
+  ventSources: [["keyboard.j"], ["keyboard.i"], ["keyboard.l"], ["keyboard.k"]]
+)
 
 test "a seat's phrase is graded on its squeeze and leaves the other seat's cells alone" {
   when {

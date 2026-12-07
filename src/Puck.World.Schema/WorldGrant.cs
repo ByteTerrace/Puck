@@ -203,9 +203,24 @@ public enum WorldSection : byte {
     Tables,
     /// <summary>The authoritative input-mode selectors, finite combinations and directed continuity policy.</summary>
     InputModes,
+
+    /// <summary>The <c>admission</c> rows (<see cref="WorldAdmissionEntry"/>): which identities a running authority
+    /// admits and what each is minted — targeted by <c>WorldMutation.UpsertAdmission</c> /
+    /// <c>WorldMutation.RemoveAdmission</c>. Operator-only (<see cref="WorldSectionFacts.IsOperatorOnly"/>): a row
+    /// here mints authority, so a peer that could write one could admit itself anything.</summary>
+    Admission,
 }
 /// <summary>The facts about a <see cref="WorldSection"/> that more than one door decides by.</summary>
 public static class WorldSectionFacts {
+    /// <summary>Returns whether only the operator and the authority mutate a section, whatever grants say: the world's
+    /// own program (<see cref="IsProgram"/>), who may do what (<see cref="WorldSection.Grants"/>), and who may connect
+    /// and what they are minted (<see cref="WorldSection.Admission"/>). The mutation door refuses any other principal's
+    /// mutation of one before it reads a grant, the grant door refuses a <c>Mutate</c> row over one to any grantee that is
+    /// not an operator, and no seat is seeded a row over one.</summary>
+    /// <param name="section">The section.</param>
+    /// <returns><see langword="true"/> for the program sections, grants and admission.</returns>
+    public static bool IsOperatorOnly(this WorldSection section) =>
+        section is WorldSection.Grants or WorldSection.Admission || section.IsProgram();
     /// <summary>Returns whether a section's content is the world's own program: rows the world compiles and runs as
     /// <see cref="Principal.World"/>, whose reads reach any row through expressions and whose effects the grant
     /// table admits structurally. Authoring one is authorship of the world, so only the operator and the authority

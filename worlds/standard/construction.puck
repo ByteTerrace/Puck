@@ -1,0 +1,193 @@
+// Construction: the modules a body attaches in play, the plates they attach to, and the brushes it digs with. A library:
+// it hands its importers lets, functions and templates and emits no document. The tool a seat builds with is
+// contexts/construction.puck's.
+//
+// The mechanism is the engine's, and every choice is authored here:
+//
+//   a socket    `socket(...)`: a frame on a creation where another attaches. `kind` is the kind the socket plugs in as,
+//               which makes the creation a module a seat can hold; `accepts` the kinds it takes; `turns` the headings
+//               a module may face round its up axis; `cells` a lattice of mounting points (`lattice(...)`); and `clear`
+//               whether a module that would close onto a body is refused. The engine's defaults take nothing, turn
+//               once, mount at one point and refuse no body.
+//   a module    a creation with a plug. `build.place` sends which socket, cell, plug and turn the seat chose; the
+//               authority derives where the module stands, in fixed point, and a placement written with a `mount`
+//               facet in a document is posed the same way, so an author writes an attachment and never its pose. A
+//               socket cell holds one module.
+//   a dig       `diggable(...)`: a creation that takes strokes. `build.cut` and `build.fill` send a brush and a cell of
+//               the creation's quantum lattice; the authority appends the brush after the creation's own shapes, a
+//               subtraction or a union in the dig's material, and never past its bounds or its stroke count.
+//
+// Every edit goes through the authority's mutation path, so `world.undo` takes it back and a refused edit leaves nothing
+// to undo. A world lets its visitors build with `builderGrants(...)` on their admission row.
+//
+//   import "../standard/construction"
+//   buildPlate(id: "plate", columns: 6, rows: 4, position: [0, 0, -4])
+//   blockKit()
+
+// The kinds the block kit's modules plug in as.
+let blockKinds = ["tile", "post", "panel"]
+
+// A socket. `position` and `yaw` are in the creation's frame (up +Y, a yaw of 0 faces -Z).
+function socket(
+  name,
+  position = [0, 0, 0],
+  yaw = 0,
+  kind = null,
+  accepts = null,
+  turns = null,
+  cells = null,
+  clear = false
+) = {
+  name: name
+  position: position
+  yawDegrees: yaw
+  kind: kind
+  accepts: accepts
+  turns: turns
+  cells: cells
+  clear: clear
+}
+
+// A flat lattice of `columns` by `rows` mounting points `pitch` apart, along the socket's x and z, the first at the
+// socket's own position.
+function lattice(columns, rows, pitch) = {
+  count [columns, 1, rows]
+  step [pitch, 1, pitch]
+}
+
+// The palette the kit wears: a warm grey plate, pale stone modules and a darker trim.
+let constructionPalette = [
+  { color: "#8E8A84", roughness: 0.7, specular: 0.04 }
+  { color: "#D8D2C6", roughness: 0.6, specular: 0.04 }
+  { color: "#5E5A55", roughness: 0.6, specular: 0.04 }
+]
+
+// A build plate: a slab 10 cm thick on the floor, `columns` by `rows` cells of `pitch` metres, whose top is a lattice
+// socket taking `accepts` at four turns. Its socket is `clear`, so a module that would close onto a body or sink into
+// another module is refused.
+template buildPlate(
+  id,
+  columns,
+  rows,
+  pitch = 1,
+  accepts = blockKinds,
+  position = [0, 0, 0],
+  yaw = 0,
+  palette = constructionPalette
+) {
+  let halfX = (0.5 * columns * pitch)
+  let halfZ = (0.5 * rows * pitch)
+  prototypes {
+    prototype $"{id}" {
+      document {
+        name: id
+        schema: "puck.creation.v2"
+        palette: palette
+        shape Box "slab" {
+          material: 0
+          position [0, 0.05, 0]
+          scale [halfX, 0.05, halfZ]
+        }
+      }
+      sockets [
+        socket(
+          name: "deck",
+          position: [((0.5 * pitch) - halfX), 0.1, ((0.5 * pitch) - halfZ)],
+          accepts: accepts,
+          turns: 4,
+          cells: lattice(columns: columns, rows: rows, pitch: pitch),
+          clear: true
+        )
+      ]
+    }
+  }
+  placements {
+    placement $"{id}" {
+      prototype: id
+      position: position
+      yawDegrees: yaw
+      solid
+    }
+  }
+}
+
+// One block module's creation row: a box `half` metres either way standing on its plug at the creation's origin, with a
+// socket on its top taking `takes`, each at `turns` headings.
+template blockModule(id, kind, half, takes, turns = 4, material = 1, palette = constructionPalette) {
+  document {
+    name: id
+    schema: "puck.creation.v2"
+    palette: palette
+    shape Box "block" {
+      material: material
+      position [0, half[1], 0]
+      scale: half
+    }
+  }
+  sockets [
+    socket(name: "base", kind: kind)
+    socket(name: "top", position: [0, (2 * half[1]), 0], accepts: takes, turns: turns, clear: true)
+  ]
+}
+
+// The block kit for a plate of 1 m cells: a floor tile that takes a post or a panel on top, a post that takes a tile or
+// another post, and a wall panel that takes another panel, half turns only. `prefix` names the creations.
+template blockKit(prefix = "block", palette = constructionPalette) {
+  prototypes {
+    prototype $"{prefix}-tile" {
+      blockModule(
+        id: $"{prefix}-tile",
+        kind: "tile",
+        half: [0.48, 0.1, 0.48],
+        takes: ["post", "panel"],
+        palette: palette
+      )
+    }
+    prototype $"{prefix}-post" {
+      blockModule(
+        id: $"{prefix}-post",
+        kind: "post",
+        half: [0.12, 1, 0.12],
+        takes: ["tile", "post"],
+        material: 2,
+        palette: palette
+      )
+    }
+    prototype $"{prefix}-panel" {
+      blockModule(
+        id: $"{prefix}-panel",
+        kind: "panel",
+        half: [0.48, 1, 0.06],
+        takes: ["panel"],
+        turns: 2,
+        palette: palette
+      )
+    }
+  }
+}
+
+// The brushes a dig carves and fills with: `passage`, a doorway 1 m wide and 2.2 m tall a body walks through, centred
+// 25 cm past the face it is aimed at; and `scoop`, a ball of 40 cm radius centred 20 cm past the face.
+let digBrushes = [
+  { name: "passage", type: Box, scale [0.5, 1.1, 0.5], depth: 0.25 }
+  { name: "scoop", type: Sphere, scale [0.4, 0.4, 0.4], depth: 0.2 }
+]
+
+// A creation's dig facet: strokes land on a `quantum` lattice in the creation's frame and stay, brush and all, inside
+// the box from `min` to `max`, in palette slot `material`, at most `strokes` of them. `clear` refuses a fill that would
+// close onto a body.
+function diggable(min, max, brushes = digBrushes, quantum = 0.25, material = 0, strokes = 256, clear = true) = {
+  quantum: quantum
+  bounds { min: min, max: max }
+  brushes: brushes
+  material: material
+  strokes: strokes
+  clear: clear
+}
+
+// The grants that let an admitted visitor build: attach modules anywhere sockets take them, and stroke the creations
+// named `diggable`. A row admits them beside its own (visitors.puck's `visitorAdmissionRow(grants: ...)`).
+function builderGrants(diggable = [], budget = 64) = concat(
+  [{ budget: budget, capability: Mutate, subject: "section:Placements", kindMask: "Attach" }],
+  map(diggable, id => { budget: budget, capability: Mutate, subject: $"creation:{id}", kindMask: "Stroke" })
+)

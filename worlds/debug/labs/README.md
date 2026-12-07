@@ -27,12 +27,12 @@ Start a lab directly with the `puck` server: `puck_world_start` with
 `document: worlds/debug/labs/<lab>.puck` (and `windowed: true` on a granted GPU
 leg). By hand, `--world worlds/debug/labs/<lab>.puck` on the
 [puck-world recipe](../../../.claude/skills/puck-world/SKILL.md#running-it).
-Every lab on a floor is built on the labs' stage (`basis: "stage"`,
+Every lab on a floor is built on the labs' stage (`import "stage" defaults`,
 [stage.puck](stage.puck): the debug set on an 18 m inspection floor, seating the
 Moth through the standard player module at its centre spawn `stage`), and a lab
 standing its own site (the tree's) or seating another character (the avatar
 lab's home, which seats the standard's walker) on the set itself
-(`basis: "../set"`), which seats no one, composing its own player. A lab
+(`import "../set" defaults`), which seats no one, composing its own player. A lab
 that declares a spawn point names where its seats boot (`bodies.seatSpawns`),
 or composition refuses it, and `puck reach` checks every lab's spawns and route
 points stand on ground and are walked to
@@ -168,8 +168,8 @@ converged; read `world.exposure`'s `camera=` there before judging.
 
 ### Session cut
 
-[session-cut.puck](session-cut.puck): a closed room on the stage whose only
-light is a screen showing a second world,
+[session-cut.puck](session-cut.puck): a closed room on the stage, lit by four
+bare bulbs, whose screen shows a second world,
 [session-cut-shown.puck](session-cut-shown.puck), through a session that world
 admits. A camera films the screen for a probe. When the second world stops
 letting the session see, the picture, its light on the walls, the probe's
@@ -177,6 +177,23 @@ frames and a frame comparison held before the cut all go;
 [session-cut.md](session-cut.md) holds the console recipe for each check and
 the names it needs. Place: `hero`, in the room facing the screen. The light is
 read settled, once the lighting has converged.
+
+### Far disclosure
+
+[far-disclosure.puck](far-disclosure.puck): two worlds hanging in the sky over a
+floor, each a sky view asking for its world's far product, which holds every
+static placement of that world. Both show the watched columns
+([shown-columns.puck](shown-columns.puck)). On the left, `whole`
+([session-cut-shown.puck](session-cut-shown.puck)) admits the sky's session
+whole, so the view draws its far product and holds no residency of its world.
+On the right, `part` ([far-disclosure-shown.puck](far-disclosure-shown.puck))
+admits it at the `Presentation` disclosure, less than its whole scene, so the
+view draws that world as its session delivers it and names, reads and builds
+no product of it ([the decision](../../../docs/decisions/rendering.md#a-far-viewer-draws-a-worlds-far-product)).
+The boot log says which: a `[world.far: …/whole shows 'whole' …]` line naming
+the product, and `…/part shows 'part' whole as its session delivers it`.
+`world.far` lists a product for `whole` and none for `part`. Place: `hero`,
+facing the two.
 
 ### Lights
 
@@ -221,6 +238,37 @@ eases in.
 temporal history and trailing what its cut uncovers (`history: Trail`): a
 zoom step dissolves the wall it cuts through, halving its share every 0.15 s,
 instead of removing it at once.
+
+### Construction
+
+[construction.puck](construction.puck): the Moth builds and digs in play, every
+edit a mutation through the authority, on a studio floor under the held noon.
+Three stations: a build plate of 6 by 4 one-metre cells holding the standard's
+block kit ([construction.puck](../../standard/construction.puck): a tile, a post
+and a panel, each mounted by its sockets), a diggable wall 5 m wide and 0.5 m
+thick, and a board whose one port takes the lamp module's plug.
+
+B picks the tool up ([contexts/construction.puck](../../standard/contexts/construction.puck)),
+and each press steps it from placing to digging to put away. Placing, E
+attaches the held module to the nearest free mounting point of a socket that
+takes it, Q and R turn it and C and X change it; digging, E cuts the held brush
+and F fills it, C and X change the brush; Z and Y undo and redo the seat's own
+edits. The seat's view marks where its next edit lands: the socket's lattice
+about the mounting point, or the dig's quantum lattice about the stroke. The
+same verbs run from the console (`help build`), each taking `at <x> <y> <z>`
+in place of the view's aim, and `build.aim` echoes what the next edit would
+name. The authority refuses, leaving the world and the undo depth as they
+were, a module a cell already holds, a plug no socket in reach takes, a
+module or a fill that would close onto a body where the socket or dig is
+marked clear, and a stroke past the dig's bounds or count.
+
+The routes `dig-front` and `dig-back` cut the doorway from one face, walk
+through, fill it behind, open it again with an undo and walk back; the route
+`build-plate` attaches a tile, a post on it and a panel beside it, undoes and
+redoes the panel and takes all three back. Each leaves the world as it found
+it. Visitors are admitted with the standard's builder grants, so a remote seat
+builds as a local one does. Places: `hero`, `plate`, `wall-front`,
+`wall-back` and `port`.
 
 ### Cinematic
 
@@ -280,11 +328,16 @@ What each part uses, all of it the standard's:
   `questWaypoints` and `companionQuest`), all in
   [companion-guides.puck](companion-guides.puck); `lab.flight` starts it;
 - gadgets: each companion carries the hand torch (`companionTorch`,
-  `companion.torch <owner> 1`), and body 11 carries a camera (`companionCamera`,
-  `companion0-camera`) shown by a HUD frame in the window's corner and by the
-  left wrist glass of seat 1's worn screen while her menu is open;
+  `companion.torch <owner> 1`);
+- its eye: what body 11 sees (`companionEye`, `companion0-eye`, the camera at its
+  own eye, nothing carried) is shown by a HUD frame in the window's corner and by
+  the left wrist glass of seat 1's worn screen while her menu is open;
   `companion-chase` rides 2.8 m behind body 11, in the frame its driver turns
-  along its flight, and frames it.
+  along its flight, and frames it. The guided flight it serves is not what the
+  owner asked for (the companion introducing a place through its own eye,
+  [play](../../../docs/decisions/play.md#the-game)); the gallery's introduction
+  prototype (`worlds/gallery/introduction.puck`) replaces it once it moves into
+  the standard.
 
 The route `companion-run` (`world.benchmark run companion-run`, or
 `puck benchmark --headless --world worlds/debug/labs/companion.puck --route companion-run`)
@@ -468,6 +521,16 @@ read by the standard player module).
   ([cli](../../../docs/reference/cli.md#puck-motiontick-pinned-motion-stills-and-contact-sheets)),
   and `debug.go motion` stands her at the grid lane's start.
 
+Her motion is proved two ways. [moth-motion-tests.puck](moth-motion-tests.puck)
+holds the trials, `puck test worlds/debug/labs/moth-motion-tests.puck`: it walks,
+sprints and jumps her over the terrain station's ramps, steps and stairs and
+claims each run's counts and speeds through the standard's motion watch
+([motion-watch.puck](../../standard/motion-watch.puck)), the drawn body's path
+included. Play is judged after the fact: `body.trace 0 <file> <reads>` writes her
+motion each tick while you play, and `puck motion --trace <file>` plots it and
+lists what stands out, pops, blips, refusals and stalls
+([cli](../../../docs/reference/cli.md)).
+
 `moth.frame <station>` stands her at a station's spawn point and shows it from
 a fixed overview camera, the same every time; `debug.go` hands back the chase
 camera. The lab's air is a clear day's (the standard's `clearDayAir`), so a
@@ -532,6 +595,21 @@ The lab opens on `motion-nod`. Watch the throat flex as the head nods. Once
 
 Places: `hero` and `gallery` at the console, and a spawn point per exhibit.
 
+### Blends
+
+[blends.puck](blends.puck): every seam profile in every role it takes, each a grey
+box joined to an orange sphere by one blend, standing on a plinth. A row is a
+profile (hard, the three smooth minimums, round, chamfer, stairs, groove, pipe,
+the square and V sections, then xor and the tube) and a column a role: union on
+the left, intersection in the middle, subtraction on the right. Judge each seam
+from every side on a settled scene: a smooth or round seam should read as one
+surface, a chamfer as a flat bevel, stairs as even steps, a groove or pipe as a
+round channel or bead of constant size, and the orange should cover exactly the
+surface the sphere wins.
+
+Places: `hero` before the rows, and a spawn point named for each row's profile in
+the aisle on its right.
+
 ### Board games
 
 [board-games.puck](board-games.puck): the physical chess table beside a game
@@ -581,8 +659,8 @@ wears the visit's own Moth; one claiming the Moth is substituted in the home,
 since her looks read rows no module carries yet. Each world's door leads to
 the other. Both stand under the labs' midday ([still-noon.puck](../still-noon.puck)),
 its sky mode and the set's controls and noclip (lab-standard). The home stands
-on the debug set (`basis: "../set"`), the visit on the labs' stage, which seats
-the Moth (`basis: "stage"`). Each floor carries a sign that says where you are and what
+on the debug set (`import "../set" defaults`), the visit on the labs' stage, which seats
+the Moth (`import "stage" defaults`). Each floor carries a sign that says where you are and what
 to do, and each door shows its destination's title on its lintel.
 
 Places: `hero` on each floor, `door` 3.2 m before the door; `debug.go <place>`
@@ -599,12 +677,19 @@ built for the debug world, its home, and names no lab, yet its frame sends each
 traveller back out of the door it came through: a body that leaves through this
 lab's door comes back through it, and one that left the debug world's lawn goes
 back to the lawn. A traveller carries that way back from world to world, and
-`body.place` names it (`came=<authority>:<placement>/<face>`, first to last,
-each followed by `@<host:port>` when its world listens). The lab and the moon
-may run on two hosts: the lab declares its own namespace (`lab-world-link`) and
-admits visitors, so the moon's frame returns a body to the address the lab
-listens at, through the same reservation a door to another host takes, and a
-lab that does not answer sends it through the frame's fallback. One that came
+`body.place` names it (`came=<authority>:<placement>/<face>`, first to last).
+The lab and the moon may run on two hosts: the lab declares its own namespace
+(`lab-world-link`) and admits visitors, so the moon's frame returns a body to
+the address the moon's own admission rows vouch for the lab at (the `endpoint`
+of the pin naming `lab-world-link`, which `puck world federate` writes),
+through the same reservation a door to another host takes. A lab no row
+vouches for, or one that does not answer, sends it through the frame's
+fallback. On two hosts the lab's door glass and sky show nothing of the moon:
+a window or sky view observes only a world its own host runs, and starting a
+copy of the moon beside the moon's own authority would show it past that
+authority's admission, so the lab refuses it by name until the moon's host
+relays what they show ([remote content](../../../docs/plans/remote-content.md),
+step 7). One that came
 by no door (a seat booted on the moon, a body that climbed through
 the sky seam) takes the frame's fallback, the debug world. The moon's day,
 beacon, sky and seam read its home only while something runs it, and a read
@@ -661,7 +746,7 @@ and its walkway alone, with just enough of the building for every branch to
 land: the hall's floor about the trunk, a stretch of balcony at each landing,
 the magic barrier behind each level-1 landing and the doorway at each level-2
 and level-3 landing, under the debug world's day, on the debug set
-(`basis: "../set"`) with the Moth composed as its player.
+(`import "../set" defaults`) with the Moth composed as its player.
 [tree-walk-tests.puck](../tree-walk-tests.puck) plays the walkway's route
 `tree-walk` through seat 1's own controls on this lab and reads where the walk
 got to and why it stopped, if it did. Place: `hero`, at the walkway's approach.
@@ -748,36 +833,50 @@ Its `test` block is the determinism proof (`puck test worlds/debug/labs/chance.p
 end where the scores put them and agree after the undo and the replay, the draws finish and cover their grids, the
 fractions are the simplest ones, and the live bag's odds follow a removal and a re-add.
 
-### Scatter
+### Wind
 
-[scatter.puck](scatter.puck) isolates ground-coupled
-procedural scatter, background streaming, shared shading/density masks, and
-solid hashed `jitter` colliders.
+[scatter-flow.puck](scatter-flow.puck) uses one world flow to bend and tint
+scattered grass and flowers. The `meadow-detail` camera shows planted roots
+and moving tips. The `meadow-fronts` camera shows the gusts across the patch.
+The `meadow-walk` benchmark follows the meadow from its edge.
 
-- Shared terrain bands (`turfBand`, `rockBand`, `ridgeBand`) drive both
-  `terrainMaterial` surface shading on `scatter-ground` and placement density
-  in `scatter-rocks` and `scatter-tufts` through `terrainBandScatterDensity` /
-  `terrainBandMask` (`terrain.puck` and `scatter.puck` in `worlds/standard/`).
-- Field-coupled thinning paints `moisture` across the `scatterGrid` lattice
-  inside the concave `damp-bowl`, sampled directly by `field("moisture",
-  surface.position)` in `moistTuftProgram()`, beside concave curvature
-  weighting and distance-based progressive thinning (`thinFrom`..`thinTo`).
-- Streamed multi-variant collision and distant plateau streaming place
-  `scatter-rocks` (`rock-boulder`, `rock-slab`) with zero-bake `materialOffset`
-  across both the near hillside/cliff and `distant-plateau` (`> 120 m` from the
-  hero spawn), plus sparse `scatterState` keyed overrides; `world.view.pick`
-  names a rock's key as `scatter=<id>`.
-- The scatter placements stand off the origin with bounds in their own frame,
-  and `scatter-tufts` is turned 25 degrees, so a placement's position and turn
-  move its cells.
-- Hashed solid `jitter` (`jitter-stone`, `flavor: Blue`) places solid
-  stepping stones at `jitter-pad` backed by exact physics contact.
+### Highland
 
-Places: `hero`, `slope-band`, `moisture-valley`, `jitter-pad` and `far-plateau`
-(`debug.go <place>`); cameras: `scatter-overview`, `scatter-slope-band`,
-`scatter-moisture-valley` and `scatter-far-stream`.
+[highland.puck](highland.puck) is Puck's procedural generation in one place, at the gallery's visual bar: a remote upland
+basin part-way through being surveyed, somewhere else in the same universe (its design is
+[the highland plan](../../../docs/plans/highland.md)). A layered cliff of stacked flows closes it to the north, a meadow
+runs south from its foot, a damp hollow sends a stream bed south-west, a survey outpost stands on a terrace, and an
+ancient machine lies half sunk in a boulder field to the east.
 
-[scatter-tests.puck](scatter-tests.puck) is the determinism proof (`puck test worlds/debug/labs/scatter-tests.puck
---reproduce --jobs 1`): the lab with its override table running on the clock, a walker crossing the rocks' collision
-cells at the hill and at the far plateau, and the `moisture` field edited mid-run so the replay restores the edited
-lattice.
+- One set of terrain bands (`terrainBand`) paints the ground and the cliff by slope and altitude
+  (`terrainMaterial`) and gives the scatter its density (`terrainBandScatterDensity`), so turf, scree and slate are
+  where the cover says they are. Over the bands the meadow is painted in patches of the lattices its covers read
+  (`terrainPatch`), so the paint lies under each cover and carries its pattern past where the cover streams, and the
+  cliff's faces are painted as standing columns (`terrainJoints`).
+- The survey's field lattice holds `moisture` (wet in the hollow and along the stream) and `track` (along the service
+  track), each painted as a stroke. The reeds and tall grass read the first and every cover reads the second through
+  `field(...)`, so the track grows nothing.
+- Seven covers stream round the viewer: a sward, flower drifts, tall grass, reeds, scrub on the cliff's shelves and
+  rubble on its talus, each thinning and shrinking into the ground toward its reach (`thinShrink`), and solid slate
+  boulders in three silhouettes, which stream whole. The boulders' collision is built round a body as it nears, the
+  survey's sparse table (`highlandSurvey`) overrides single boulders (`world.view.pick` names a boulder's key as
+  `scatter=<id>`), and a rare surveyed variant shows the survey's paint. The flowers stand off the origin and turned
+  25 degrees, so a placement's position and turn move its cells.
+- Water stands in the hollow and runs down the stream bed as one sheet wearing the standard's flow layer (`flowed`).
+- The far rim is two rings of peaks (`terrainPeak`), each paler and bluer than the one before it.
+- Every plant bends in one gust flow (`flowBend`).
+- Stepping stones across the stream are one solid hashed `jitter`.
+- The outpost (a relay mast whose fan antenna opens with the `highlandRelay` slot, a drill rig over an excavation, a
+  cabin and survey stakes) wears the architecture kit; the ruins wear a weathered, mossed alloy.
+- The cabin's survey screen shows the basin from above round the body (the `worldMap` producer, the map `puck map`
+  and `world.map` draw); its first image lands a few minutes after boot, while the map draws beside the frame.
+
+Places: `hero`, `cliff-foot`, `hollow`, `terrace` and `ruins` (`debug.go <place>`); cameras: `highland-overview`,
+`highland-cliff`, `highland-hollow`, `highland-terrace`, `highland-rim`, `highland-ruins` and
+`highland-survey-screen`, and close ones on the details (`highland-track`, `highland-ramp`, `highland-pool`,
+`highland-stream`, `highland-rig`).
+
+[highland-tests.puck](highland-tests.puck) is the determinism proof (`puck test worlds/debug/labs/highland-tests.puck
+--reproduce --jobs 1`): the lab with its override table running on the clock, a walker crossing the boulders' collision
+cells in the boulder field and at the cliff's foot, and the `moisture` field edited mid-run so the replay restores the
+edited lattice.

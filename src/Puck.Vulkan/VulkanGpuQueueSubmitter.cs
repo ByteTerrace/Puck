@@ -91,10 +91,15 @@ public sealed class VulkanGpuQueueSubmitter(IVulkanDeviceContext deviceContext, 
         ++m_waitCount;
     }
     /// <inheritdoc/>
-    public IGpuSubmissionFence CreateSubmissionFence() => new VulkanGpuSubmissionFence(
-        device: deviceContext.LogicalDevice.Commands,
-        frameSynchronizationApi: frameSynchronizationApi
-    );
+    public IGpuSubmissionFence CreateSubmissionFence() {
+        // The queue submitter is not behind the services' door, so its creations hold the device themselves.
+        using var hold = deviceContext.HoldDevice();
+
+        return new VulkanGpuSubmissionFence(
+            device: deviceContext.LogicalDevice.Commands,
+            frameSynchronizationApi: frameSynchronizationApi
+        );
+    }
     /// <inheritdoc/>
     public void BeginBatch() => deviceContext.LogicalDevice.Batch.Begin();
     /// <inheritdoc/>
@@ -152,6 +157,9 @@ public sealed class VulkanGpuQueueSubmitter(IVulkanDeviceContext deviceContext, 
     }
     /// <inheritdoc/>
     public void SubmitAndWait(ReadOnlySpan<nint> commandBufferHandles) {
+        // The wait creates its fence on the device, so the device is held through the drain: its destruction drains the
+        // queue first anyway, and the drain waits on no thread.
+        using var hold = deviceContext.HoldDevice();
         var logicalDevice = deviceContext.LogicalDevice;
 
         logicalDevice.Batch.Split(cause: GpuQueueCause.Drain);
@@ -171,7 +179,7 @@ public sealed class VulkanGpuQueueSubmitter(IVulkanDeviceContext deviceContext, 
 
 /// <summary>
 /// The Vulkan <see cref="IGpuSubmissionFence"/>: one unsignaled <c>VkFence</c>, armed by a fenced queue submit and
-/// drained by a bounded <c>vkWaitForFences</c> (<see cref="VulkanFenceWait"/>) + reset. Its batch and alias states are the shared
+/// drained by a sliced <c>vkWaitForFences</c> (<see cref="VulkanFenceWait"/>) + reset. Its batch and alias states are the shared
 /// <see cref="GpuBatchedSubmissionFence"/>'s: a fence answering from its batch's owner waits on the owner's
 /// <c>VkFence</c> without resetting it. A completion signal is the shared fence watcher's, which waits the
 /// <c>VkFence</c> in the driver and is withdrawn before the fence is reset or destroyed.
@@ -224,9 +232,9 @@ internal sealed class VulkanGpuSubmissionFence : GpuBatchedSubmissionFence {
         return true;
     }
     /// <inheritdoc/>
-    /// <remarks>Bounded by <see cref="VulkanFenceWait.TimeoutNanoseconds"/>: a hung GPU surfaces as a device loss
-    /// (ThrowIfFailed maps <c>VK_ERROR_DEVICE_LOST</c> to the neutral <see cref="DeviceLostException"/> the host pump's
-    /// recovery catches).</remarks>
+    /// <remarks>Waits however long the device takes (<see cref="VulkanFenceWait"/>); only the driver's
+    /// <c>VK_ERROR_DEVICE_LOST</c> ends it early, which ThrowIfFailed maps to the neutral
+    /// <see cref="DeviceLostException"/> the host pump's recovery catches.</remarks>
     protected override void WaitNative() => VulkanFenceWait.Wait(
         api: m_frameSynchronizationApi,
         device: m_device,
@@ -247,10 +255,11 @@ internal sealed class VulkanGpuSubmissionFence : GpuBatchedSubmissionFence {
     /// once since the fence is not externally synchronized for it; a device loss or any other failure counts as
     /// reached, and the woken waiter's <c>vkGetFenceStatus</c> reports it.</remarks>
     protected override bool WaitNativeFor(TimeSpan slice) =>
-        (m_frameSynchronizationApi.WaitForFence(
+        (VulkanFenceWait.WaitSlice(
+            api: m_frameSynchronizationApi,
             device: m_device,
             fenceHandle: m_fenceHandle,
-            timeout: ((ulong)Math.Max(val1: 0L, val2: (slice.Ticks * 100L)))
+            slice: slice
         ) != VkResult.Timeout);
     /// <inheritdoc/>
     /// <remarks>Destroys the fence without waiting (the frame-ring owner drains the device before teardown, and a

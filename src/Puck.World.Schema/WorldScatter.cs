@@ -28,12 +28,14 @@ public readonly record struct WorldScatterCellKey(int Placement, int X, int Y, i
 /// <param name="Rotation">The world orientation.</param>
 /// <param name="Scale">The world uniform scale.</param>
 /// <param name="MaterialOffset">The palette offset, never negative.</param>
-/// <param name="Rank">The progressive thinning rank in <c>[0, 1)</c>.</param>
+/// <param name="ThinRank">What a view's thinning compares (<c>SdfMeshThin.Rank</c>), in <c>[0, 1)</c>: the sample's
+/// progressive rank as a share of the density it was kept at, so thinning keeps a share of what the density kept and a
+/// sparse region thins through the band as a dense one does.</param>
 /// <param name="Bounds">A world box certified to hold every variant's drawn and contact shape at this transform.</param>
 [StructLayout(LayoutKind.Auto)]
 public readonly record struct WorldScatterInstance(ulong Id, int Variant, FixedVector3 Position, FixedQuaternion Rotation, FixedQ4816 Scale,
-    int MaterialOffset, FixedQ4816 Rank, FixedAabb Bounds);
-/// <summary>An immutable generated cell: its instances in rank order, each identified within the cell by its index, and
+    int MaterialOffset, FixedQ4816 ThinRank, FixedAabb Bounds);
+/// <summary>An immutable generated cell: its instances in thinning-rank order, each identified within the cell by its index, and
 /// the union of their bounds.</summary>
 public sealed class WorldScatterCell {
     /// <summary>Initializes a new instance of the <see cref="WorldScatterCell"/> class.</summary>
@@ -55,7 +57,7 @@ public sealed class WorldScatterCell {
     public WorldScatterCellKey Key { get; }
     /// <summary>Gets the input stamp the cell was generated against (<see cref="WorldScatterGenerator.Stamp"/>).</summary>
     public ulong Stamp { get; }
-    /// <summary>Gets the instances, in rank order.</summary>
+    /// <summary>Gets the instances, in thinning-rank order (<see cref="WorldScatterInstance.ThinRank"/>).</summary>
     public WorldScatterInstance[] Instances { get; }
     /// <summary>Gets the union of the instances' bounds; empty for an empty cell.</summary>
     public FixedAabb Bounds { get; }
@@ -492,10 +494,10 @@ public sealed class WorldScatterGenerator {
 
         return new WorldScatterCell(instances: kept.Span[..count].ToArray(), key: key, stamp: stamp);
     }
-    // Orders instances by rank, ties by identity: a total order over distinct identities, so every run keeps the same
-    // instances when a cell holds more than its cap.
+    // Orders instances by thinning rank, ties by identity: a total order over distinct identities, so every run keeps the
+    // same instances when a cell holds more than its cap, and the cap keeps those a view's thinning keeps longest.
     private readonly struct RankThenId : IComparer<WorldScatterInstance> {
-        public int Compare(WorldScatterInstance x, WorldScatterInstance y) => ((x.Rank.CompareTo(other: y.Rank) is var rank and not 0) ? rank : x.Id.CompareTo(value: y.Id));
+        public int Compare(WorldScatterInstance x, WorldScatterInstance y) => ((x.ThinRank.CompareTo(other: y.ThinRank) is var rank and not 0) ? rank : x.Id.CompareTo(value: y.Id));
     }
     /// <summary>Applies a placement's state override to one instance.</summary>
     /// <param name="placement">The placement's index.</param>
@@ -660,8 +662,12 @@ public sealed class WorldScatterGenerator {
         var extent = FixedQ4816.Zero;
 
         foreach (var radius in entry.VariantRadii) { extent = FixedQ4816.Max(x: extent, y: radius); }
+        // The density kept the sample only while its rank lay below it, so the share is below one; a placement with no
+        // program keeps every sample, at a density of one.
+        var kept = ((entry.Program is null) ? FixedQ4816.One : result.Density);
+
         instance = new WorldScatterInstance(Bounds: FixedAabb.Around(center: position, radius: (extent * scale)), Id: mixed, MaterialOffset: Math.Max(val1: 0, val2: offset),
-            Position: position, Rank: rank, Rotation: rotation, Scale: scale, Variant: variant);
+            Position: position, Rotation: rotation, Scale: scale, ThinRank: (rank / kept), Variant: variant);
         return true;
     }
     private static Entry Compile(WorldDefinition definition, IReadOnlyDictionary<string, CompiledPlacementFrame> frames, WorldPlacement placement, ulong worldSeed) {

@@ -708,6 +708,31 @@
               "additionalProperties": false,
               "default": null,
               "title": "WorldRenderIndirectLightingGrid"
+            },
+            "window": {
+              "description": "Where the volume\u0027s windows stand and how its middle level spaces its probes; absent keeps the engine\u0027s neutral placement.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "lookAhead": {
+                  "description": "The share, from 0 to 0.5, of the finest window\u0027s horizontal extent the window leads the anchoring view\u0027s gaze by; absent centres it on the view.",
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "middleSpacing": {
+                  "$ref": "#/$defs/DocumentVector3",
+                  "description": "The middle level\u0027s probe spacing in metres along X, Y and Z, each from 0.5 to 32: a world of storeys spaces Y finer so a probe plane falls in every storey. Absent spaces it 4 m on every axis.",
+                  "default": null
+                }
+              },
+              "additionalProperties": false,
+              "default": null,
+              "title": "WorldRenderIndirectWindow"
             }
           },
           "additionalProperties": false,
@@ -1022,7 +1047,7 @@
                     "type": "integer"
                   },
                   "growth": {
-                    "description": "Picoseconds per arena growth unit (Work): copying, clearing and re-addressing a changed row\u0027s cells, or taking the change back.",
+                    "description": "Picoseconds per arena growth unit: copying, clearing and re-addressing a changed row\u0027s cells, or taking the change back, measured against the work the storage performed (ReservationWorkCharged) and applied to the price admission charges (Price), which bounds that work.",
                     "type": "integer"
                   },
                   "build": {
@@ -1087,7 +1112,7 @@
         },
         "viewsRate": {
           "$ref": "#/$defs/SdfViewsRate",
-          "description": "The maximum shared shading footprint and classification tile size. Absent shades every pixel.",
+          "description": "The largest spacing of the views pass\u0027s shading samples (SdfViewsRate). Absent shades every pixel.",
           "default": null
         },
         "farProduct": {
@@ -1171,7 +1196,7 @@
           "default": null
         },
         "awaitedWorkShare": {
-          "description": "The share of the frame\u0027s idle GPU time (what its own work leaves of the display\u0027s period) the background work an author awaits may take ahead of the next frame: the bakes an edit or a reload owes the views (the changed forms and their first detail), from the edit until they land, when the owed allowance falls back to its own share. Awaited work fills idle time and never stretches a frame past its period; a boot\u0027s arrival and streaming take the ordinary shares. Within [0, 1]; absent or zero grants nothing past the ordinary owed allowance. Read off the live definition every frame.",
+          "description": "The share of the frame\u0027s idle GPU time (what its own work leaves of the display\u0027s period) the background work an author awaits may take ahead of the next frame: the bakes a cold boot, an edit or a reload owes the views (the forms drawing nothing of their own and their first detail), until they land, when the owed allowance falls back to its own share. Awaited work fills idle time and never stretches a frame past its period; streaming in play takes the ordinary shares. Within [0, 1]; absent or zero grants nothing past the ordinary owed allowance. Read off the live definition every frame.",
           "type": [
             "number",
             "null"
@@ -1725,6 +1750,11 @@
               "shadeMode": {
                 "$ref": "#/$defs/SdfShadeOverride",
                 "description": "How Shade meets each material\u0027s own program: laid over it (the default, Wrap), or replacing it.",
+                "default": null
+              },
+              "clock": {
+                "$ref": "#/$defs/WorldCameraClock",
+                "description": "The clock the program moves on over time; absent, the world\u0027s (World).",
                 "default": null
               }
             },
@@ -2556,9 +2586,9 @@
             "default": "World",
             "title": "ChannelFrame",
             "x-enumDescriptions": {
-              "World": "Raw world axes \u2014 what the sim reads; the kit\u0027s own MoveFrame/FacingSnap decide the rest.",
-              "Camera": "Relative to the seat\u0027s camera yaw \u2014 latched the tick movement begins, so the camera may orbit mid-run without steering \u2014 and the body\u0027s HEADING turns to the way it moves (the seat composes the direction into the FaceX/FaceZ roles) \u2014 the third-person scheme.",
-              "Heading": "Relative to the body\u0027s own heading, which the Turn role steers and movement never turns \u2014 the keyboard scheme: strafe sidesteps (the drawn attitude angling toward the travel under the kit\u0027s facing snap, the heading intact), turn turns, the camera is its own control."
+              "World": "Raw world axes \u2014 what the sim reads; the kit\u0027s own MoveFrame/Facing decide the rest.",
+              "Camera": "Relative to the seat\u0027s camera yaw \u2014 latched the tick movement begins, so the camera may orbit mid-run without steering \u2014 the third-person scheme: a kit with a WorldFacing turns the body to the way it moves.",
+              "Heading": "Relative to the body\u0027s own heading, which the Turn role steers \u2014 the keyboard scheme: strafe sidesteps, turn turns, the camera is its own control. A kit that turns to its travel (WorldFacing) would chase its own sidestep round a circle under it, so such a kit walks under another frame."
             }
           },
           "relative": {
@@ -2817,10 +2847,71 @@
                 "default": "World",
                 "title": "MotionMoveFrame"
               },
-              "facingSnap": {
-                "description": "Under a frame that submits world axes only (SubmitsWorldAxes): whether the body\u0027s drawn ATTITUDE snaps to Atan2 of the commanded planar direction every tick that carries input (no turn-rate ramp, no skid) \u2014 the body angles toward its travel, a strafe included \u2014 while its HEADING (the Turn role\u0027s integral, WorldBody.FixedYaw, the frame a Heading pair moves in) holds, and the attitude returns to the heading the tick movement stops. Only the Face roles turn the heading itself. Ignored under Heading, where attitude is the integrated heading by construction. Omission leaves the attitude unsnapped.",
-                "type": "boolean",
-                "default": false
+              "facing": {
+                "description": "Under a frame that submits world axes only (SubmitsWorldAxes): how the body\u0027s heading turns toward the way it is pushed while nothing else faces it \u2014 see WorldFacing. Omitted (null), only the Turn and Face roles and a faced point turn it.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "rate": {
+                    "description": "The fastest the heading turns toward the travel, radians per second; zero (the default) sets no limit.",
+                    "type": "number",
+                    "default": 0
+                  },
+                  "halfLife": {
+                    "description": "The seconds in which the angle between the heading and the travel halves: each step the heading closes its share of what remains, quickly through a large angle and gently into a small one, and a push that keeps turning (a stick swept round in a circle) is trailed by a bounded angle rather than one that grows. Zero (the default) closes it at once, up to Rate.",
+                    "type": "number",
+                    "default": 0
+                  },
+                  "atOnceBelow": {
+                    "description": "The planar speed, world units per second, below which the heading turns at once whatever Rate and HalfLife say, as a body starting from standing faces its push before its first step. Zero (the default) never does.",
+                    "type": "number",
+                    "default": 0
+                  },
+                  "turnAround": {
+                    "description": "How the body turns round when pushed back against its heading at speed, or null (the default) to turn as the facing does whatever the angle.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "timer": {
+                        "description": "The body timer register the move runs on; the body declares it.",
+                        "type": "string"
+                      },
+                      "beyond": {
+                        "description": "The angle, radians in (0, \u03C0], between the push and the heading past which a push turns the body round.",
+                        "type": "number"
+                      },
+                      "above": {
+                        "description": "The planar speed, world units per second and scaled with the body as its speed is, at or above which the body turns round rather than turning at the facing\u0027s rate. Zero turns round from standing too.",
+                        "type": "number",
+                        "default": 0
+                      },
+                      "skid": {
+                        "description": "How long the body brakes holding its heading before it pivots, seconds; zero pivots at once.",
+                        "type": "number",
+                        "default": 0
+                      },
+                      "spin": {
+                        "description": "How long the pivot takes, seconds; positive. A step that ends inside it turns the heading through its share of the remaining angle, so the last step lands it on the push.",
+                        "type": "number",
+                        "default": 0
+                      }
+                    },
+                    "required": [
+                      "timer",
+                      "beyond"
+                    ],
+                    "additionalProperties": false,
+                    "default": null,
+                    "title": "WorldTurnAround"
+                  }
+                },
+                "additionalProperties": false,
+                "default": null,
+                "title": "WorldFacing"
               },
               "holds": {
                 "description": "The ordered list of what may hold this body \u2014 see WorldHold \u2014 read by the ResolveHold/ApplyHold operations. A Motion-kind kit authoring none refuses validation by name: the hold list is the only spelling of a vertical channel, so a kit with no vertical law of its own still authors one row of kind None.",
@@ -3217,6 +3308,28 @@
                 "description": "How far, in metres, a body that takes this kit while its new collider is embedded in static geometry (leaving a volumeless kit inside a wall, or taking a taller form under a low ceiling) may be moved to the nearest pose where it is free: searched in sixty-fourths of this distance along the body\u0027s up first, then world X and Z, never down, with no sweep along the way, so a reach longer than the geometry about the body can set it past a ceiling or a wall. Zero, the default, moves it nowhere: the ordinary contact solve resolves it from where it stands. Must be finite and non-negative.",
                 "type": "number",
                 "default": 0
+              },
+              "slope": {
+                "description": "How a grade changes a grounded walk\u0027s speed \u2014 see WorldSlope. Omitted (null), a body walks along any walkable ground at the speed its drive asks, up a slope, down it or across it.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "climb": {
+                    "description": "The share of its walk a body keeps travelling straight up; one (the default) keeps all of it, less slows a climb and more speeds it.",
+                    "type": "number",
+                    "default": 1
+                  },
+                  "descend": {
+                    "description": "The share of its walk a body keeps travelling straight down; one (the default) keeps all of it.",
+                    "type": "number",
+                    "default": 1
+                  }
+                },
+                "additionalProperties": false,
+                "default": null,
+                "title": "WorldSlope"
               }
             },
             "required": [
@@ -4458,6 +4571,11 @@
             "$ref": "#/$defs/WorldPlacementScatter",
             "description": "On-demand procedural scatter configuration; streams visual copies and collision cells from seed.",
             "default": null
+          },
+          "mount": {
+            "$ref": "#/$defs/WorldPlacementMount",
+            "description": "The placement\u0027s mount facet (see WorldPlacementMount): the row is a module attached to a socket of its Parent\u0027s creation by a socket of its own, and its pose is the one the mount derives (WorldSocketMount), or null for a row posed by its own transform. Omitted from the wire when null.",
+            "default": null
           }
         },
         "required": [
@@ -5041,6 +5159,19 @@
               "$ref": "#/$defs/BindableScalar",
               "description": "A literal or state.\u003Crow\u003E[.\u003Ckey\u003E] binding (a $body key reads the seat\u0027s body) that, while it reads nonzero, resolves the seat\u0027s movement in its body\u0027s heading and lets no travel turn that heading, as a held face under Body does: a body the rules keep facing a locked target then strafes round it whichever way the camera looks. null never does.",
               "default": null
+            },
+            "jump": {
+              "description": "What a third-person look does when its body jumps: a pose or teleport, or an arrival under a new authority (a door, a seam or a spawn in another world). Default Keep.",
+              "enum": [
+                "Keep",
+                "Recenter"
+              ],
+              "default": "Keep",
+              "title": "WorldSeatJump",
+              "x-enumDescriptions": {
+                "Keep": "The camera keeps its place around the body: the look and the eased boom turn by the turn the body was seen to take, so a body carried through a turned door is seen as the door\u0027s window showed it.",
+                "Recenter": "The camera cuts to behind the body\u0027s new heading, keeping its pitch and distance."
+              }
             }
           },
           "required": [
@@ -5470,6 +5601,16 @@
               },
               "look": {
                 "description": "Whether the seat\u0027s live look turns the row\u0027s program, as it turns a camera mode\u0027s: its orbits add the look to their angles and a look-at with no subject looks where the seat looks, so a player aims the framing (a first-person view the player runs about in). false, the default, holds the program at its authored angles.",
+                "type": "boolean",
+                "default": false
+              },
+              "hideRadius": {
+                "description": "The radius, in world units, about the root of the body the program\u0027s anchor names (an entity subject) within which that body fades from the seat\u0027s view as the camera\u0027s eye nears it: solid from twice the radius out, gone at the radius. A camera that eases onto another body\u0027s own eye passes through that body dissolved, never cut open by the near plane. While the camera eases onto the row from beyond three times the radius, its look holds on that body, so the camera flies into it with it in frame and takes up the program\u0027s own look as it passes inside. Zero, the default, fades nothing and eases the look straight onto the program\u0027s. Non-negative.",
+                "type": "number",
+                "default": 0
+              },
+              "cutBack": {
+                "description": "Whether the seat\u0027s camera cuts straight back to its own, with its own look, when the row stops holding: for a framing that ends far from the seat (a tour that finishes across the world), whose ease back would carry the eye along the straight line between them through whatever stands in between. false, the default, eases back on the response the row eased in on, keeping the framing\u0027s last look.",
                 "type": "boolean",
                 "default": false
               }
@@ -6746,6 +6887,24 @@
                           "additionalProperties": false,
                           "default": null,
                           "title": "PaletteFlowRegionDocument"
+                        },
+                        "yawLane": {
+                          "description": "The world render lane that rotates a world-space flow about \u002BY, in radians.",
+                          "type": [
+                            "integer",
+                            "null",
+                            "string"
+                          ],
+                          "default": null
+                        },
+                        "scaleLane": {
+                          "description": "The world render lane multiplying a world-space flow\u0027s pattern frequency.",
+                          "type": [
+                            "integer",
+                            "null",
+                            "string"
+                          ],
+                          "default": null
                         }
                       },
                       "required": [
@@ -7525,6 +7684,50 @@
                   ],
                   "additionalProperties": false,
                   "title": "WorldLatticeFillScatter"
+                },
+                {
+                  "description": "A stroke along a path: every cell whose XZ centre lies within half of Width of the polyline through Points takes Value, and a cell within Falloff beyond that edge moves toward it by the share of the falloff it lies inside, so a way, a stream or a hedge paints as one continuous band with a soft edge. Distances are exact in Q48.16, so the fill is bit-identical everywhere.",
+                  "properties": {
+                    "$type": {
+                      "const": "stroke"
+                    },
+                    "value": {
+                      "description": "The value written along the stroke\u0027s core.",
+                      "type": "number"
+                    },
+                    "width": {
+                      "description": "The core\u0027s whole width, in world units; positive.",
+                      "type": "number"
+                    },
+                    "falloff": {
+                      "description": "The soft edge\u0027s width beyond each side of the core, in world units; zero for a hard edge.",
+                      "type": "number",
+                      "default": 0
+                    },
+                    "points": {
+                      "description": "Gets the path\u0027s points in world units, only X and Z read.",
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 3,
+                        "maxItems": 3
+                      }
+                    },
+                    "field": {
+                      "description": "Gets the filled row\u0027s name -- compile-stamped, never authored inside a trait.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "width",
+                    "points"
+                  ],
+                  "additionalProperties": false,
+                  "title": "WorldLatticeFillStroke"
                 },
                 {
                   "description": "Every cell drawn from a numeric authored-randomness source \u2014 the per-cell lattice draw. The fill is one pass of the row\u0027s own draw stream (seeded through the same ladder as a state-row site, under the row\u0027s state.\u003Crow\u003E descriptor): the cells, in cell-index order, each take the next sample the row\u0027s stream draws from drawCursor, so a weighted source under an exhausting mode draws its units across the field and restarts as it goes. The pass advances the cursor by the raw words it consumed, a bounded range\u0027s rejected words included. The row\u0027s DrawCursor/DrawnMasks name the pass currently painted; generate \u003Crow\u003E advances them one whole pass and repaints. Draw occupies its authored paint position (overwriting earlier fills and preceding later fills); boot, rebuild, load/reset, and a draw-rewinding undo repaint the pass the document names.",
@@ -10358,21 +10561,16 @@
       "title": "WorldFarShadows"
     },
     "SdfViewsRate": {
-      "description": "The maximum square shading footprint and the tile classified together, in render pixels.",
+      "description": "The largest spacing a view\u0027s shading samples may take, in render pixels. A temporal view that shades in bins decides each 8 by 8 tile together: a tile whose image holds still shades one sample a 2 by 2 cell, the jitter\u0027s phase rotating it through the cell.",
       "type": [
         "object",
         "null"
       ],
       "properties": {
         "maxRate": {
-          "description": "Shading samples are at most this many pixels apart along each axis.",
+          "description": "Shading samples are at most this many pixels apart along each axis: 1, every pixel, or 2.",
           "type": "integer",
           "default": 1
-        },
-        "tileSize": {
-          "description": "Edge length of the region that must qualify together.",
-          "type": "integer",
-          "default": 8
         }
       },
       "additionalProperties": false,
@@ -10695,7 +10893,7 @@
         },
         "viewsRate": {
           "$ref": "#/$defs/SdfViewsRate",
-          "description": "The maximum shared shading footprint and classification tile size. Absent shades every pixel.",
+          "description": "The largest spacing of the views pass\u0027s shading samples (SdfViewsRate). Absent shades every pixel.",
           "default": null
         },
         "nested": {
@@ -14174,7 +14372,7 @@
           "title": "WorldScreenResolution"
         },
         "fallback": {
-          "description": "The colour the face shows, as #RRGGBB, when the screen is as many screens deep as the presentation nests (views.nestingDepth), so two portals facing each other end on it; or null for black. Omitted from the wire when null.",
+          "description": "The colour the face shows, as #RRGGBB, whenever it has no view of its destination to draw: when the screen is as many screens deep as the presentation nests (views.nestingDepth), so two portals facing each other end on it, and while the destination refuses the session (world.screens names why); or null for black. Omitted from the wire when null.",
           "type": [
             "string",
             "null"
@@ -14195,6 +14393,14 @@
           "description": "The share, in [0, 1], of its own exposure the opening carries: zero shows the physical unadapted radiance beyond the glass under the viewer\u0027s exposure, one shows the destination at its own exposure. Requires Window. Absent is zero.",
           "type": "number",
           "default": 0
+        },
+        "farProductBelow": {
+          "description": "The display pixels, finite and positive, under which the glass draws its destination\u0027s far product (the destination\u0027s render.farProduct) instead of the destination itself, so a window seen small from afar holds no residency of the world it shows. It is measured as the height the whole glass spans from the viewer\u0027s eye, and the window draws the world itself again once the glass spans this many pixels. Requires Window. Absent never draws the far product. Omitted from the wire when null.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
         }
       },
       "required": [
@@ -14796,7 +15002,7 @@
       "title": "WorldCameraProgramOpOrbit"
     },
     "WorldCameraProgramOpPath": {
-      "description": "Establishes the CURRENT subject at a point sampled from a named curves row by arc-length fraction, and re-seeds the eye there \u2014 the same subject-seeding role Anchor plays, so at most one of the two may appear in a program, and when present this must be the first operation. The sampled subject\u0027s orientation faces the curve\u0027s own tangent direction at that point. A following Offset with WorldAxes: false (the default) rotates its offset into that tangent frame, and a following LookAt with no subject of its own looks ahead along it; a following Orbit pivots at the traveling point but resolves its own yaw/pitch as literal world-frame angles regardless of the tangent \u2014 it never reads the subject\u0027s orientation. A dollied eye is path \u002B LookAt \u002B FieldOfView; a dollied pivot is path \u002B Orbit with an authored yaw that already accounts for the curve\u0027s own heading. Composes with Dynamics\u0027s boom follower untouched. Carries no rate field: a constant-rate dolly binds Fraction to a state row carrying the advance trait (base \u002B rate\u00B7ticks) rather than duplicating a rate spelling here.",
+      "description": "Establishes the CURRENT subject at a point sampled from a named curves row by arc-length fraction, and re-seeds the eye there \u2014 the same subject-seeding role Anchor plays, so at most one of the two may appear in a program, and when present this must be the first operation. The sampled subject\u0027s orientation faces the curve\u0027s own heading at that point, level unless FollowSlope tilts it along the curve\u0027s three-dimensional tangent. A following Offset with WorldAxes: false (the default) rotates its offset into that tangent frame, and a following LookAt with no subject of its own looks ahead along it; a following Orbit pivots at the traveling point but resolves its own yaw/pitch as literal world-frame angles regardless of the tangent \u2014 it never reads the subject\u0027s orientation. A dollied eye is path \u002B LookAt \u002B FieldOfView; a dollied pivot is path \u002B Orbit with an authored yaw that already accounts for the curve\u0027s own heading. Composes with Dynamics\u0027s boom follower untouched. Carries no rate field: a constant-rate dolly binds Fraction to a state row carrying the advance trait (base \u002B rate\u00B7ticks) rather than duplicating a rate spelling here.",
       "properties": {
         "$type": {
           "const": "path"
@@ -14808,6 +15014,14 @@
         "fraction": {
           "$ref": "#/$defs/BindableScalar",
           "description": "The curve\u0027s arc-length fraction to sample, in [0, 1] for an open row (values outside clamp) or unrestricted for a closed row (values wrap) \u2014 a literal, or a state binding."
+        },
+        "followSlope": {
+          "description": "Whether the subject also pitches with the curve\u0027s slope, so a following LookAt looks ahead along the three-dimensional tangent and an Offset rides the tilted frame. Omitted or false, the subject stays level, facing the curve\u0027s heading.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
         },
         "opcode": {
           "description": "Gets this op\u0027s authored $type token \u2014 the one spelling a refusal, a read-back, and the document all use.",
@@ -15277,6 +15491,18 @@
       "x-enumDescriptions": {
         "Wrap": "The surface\u0027s own program runs under the laid program (Over): each output the laid program writes replaces the same output of the surface\u0027s, and its surface phase reads what the surface\u0027s wrote as its material, so a surface keeps its pattern and takes the laid light, composition or ink.",
         "Replace": "The laid program alone shades every surface, over each material\u0027s own values, whatever program the material names."
+      }
+    },
+    "WorldCameraClock": {
+      "enum": [
+        "World",
+        "Wall",
+        null
+      ],
+      "title": "WorldCameraClock",
+      "x-enumDescriptions": {
+        "World": "The presentation time of the world the program frames (WorldSessionMirror.PresentationSecondsAt): the camera stops when its world pauses, and a local view and a portal or session view of the same world move together.",
+        "Wall": "The process\u0027s wall clock: the camera keeps moving while its world is paused, for presentation outside the world such as a menu or an editor camera. Not reproducible run to run."
       }
     },
     "WorldAnchorNonNullable": {
@@ -16252,6 +16478,48 @@
       "additionalProperties": false
     },
     "ShapeNonNullable12": {
+      "properties": {
+        "op": {
+          "enum": [
+            "Let"
+          ]
+        },
+        "index": {
+          "type": "integer"
+        },
+        "initializer": {
+          "type": "integer"
+        },
+        "body": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "op",
+        "index",
+        "initializer",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "ShapeNonNullable13": {
+      "properties": {
+        "op": {
+          "enum": [
+            "LetRead"
+          ]
+        },
+        "index": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "op",
+        "index"
+      ],
+      "additionalProperties": false
+    },
+    "ShapeNonNullable14": {
       "enum": [
         "BoardShift",
         "BoardRay",
@@ -16259,10 +16527,10 @@
         "BoardSlide"
       ]
     },
-    "ShapeNonNullable13": {
+    "ShapeNonNullable15": {
       "properties": {
         "op": {
-          "$ref": "#/$defs/ShapeNonNullable12"
+          "$ref": "#/$defs/ShapeNonNullable14"
         },
         "topology": {
           "type": "string"
@@ -16278,7 +16546,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable14": {
+    "ShapeNonNullable16": {
       "properties": {
         "op": {
           "enum": [
@@ -16295,7 +16563,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable15": {
+    "ShapeNonNullable17": {
       "properties": {
         "op": {
           "enum": [
@@ -16312,7 +16580,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable16": {
+    "ShapeNonNullable18": {
       "enum": [
         "All",
         "Any",
@@ -16322,10 +16590,10 @@
         "ArgMaximum"
       ]
     },
-    "ShapeNonNullable17": {
+    "ShapeNonNullable19": {
       "properties": {
         "op": {
-          "$ref": "#/$defs/ShapeNonNullable16"
+          "$ref": "#/$defs/ShapeNonNullable18"
         },
         "family": {
           "type": "string"
@@ -16345,7 +16613,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable18": {
+    "ShapeNonNullable20": {
       "type": "object",
       "required": [
         "zone"
@@ -16357,7 +16625,7 @@
         }
       }
     },
-    "ShapeNonNullable19": {
+    "ShapeNonNullable21": {
       "type": "object",
       "required": [
         "expression"
@@ -16369,7 +16637,7 @@
         }
       }
     },
-    "ShapeNonNullable20": {
+    "ShapeNonNullable22": {
       "anyOf": [
         {
           "type": "string"
@@ -16378,14 +16646,14 @@
           "type": "number"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable18"
+          "$ref": "#/$defs/ShapeNonNullable20"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable19"
+          "$ref": "#/$defs/ShapeNonNullable21"
         }
       ]
     },
-    "ShapeNonNullable21": {
+    "ShapeNonNullable23": {
       "type": "object",
       "required": [
         "channel"
@@ -16398,12 +16666,12 @@
         "arguments": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable20"
+            "$ref": "#/$defs/ShapeNonNullable22"
           }
         }
       }
     },
-    "ShapeNonNullable22": {
+    "ShapeNonNullable24": {
       "type": "object",
       "required": [
         "binding",
@@ -16419,7 +16687,7 @@
         }
       }
     },
-    "ShapeNonNullable23": {
+    "ShapeNonNullable25": {
       "type": "object",
       "required": [
         "pool",
@@ -16447,17 +16715,17 @@
           "type": "string"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable21"
-        },
-        {
-          "$ref": "#/$defs/ShapeNonNullable22"
-        },
-        {
           "$ref": "#/$defs/ShapeNonNullable23"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable24"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable25"
         }
       ]
     },
-    "ShapeNonNullable24": {
+    "ShapeNonNullable26": {
       "properties": {
         "op": {
           "enum": [
@@ -16477,7 +16745,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable25": {
+    "ShapeNonNullable27": {
       "properties": {
         "$type": {
           "const": "cell"
@@ -16495,7 +16763,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable26": {
+    "ShapeNonNullable28": {
       "properties": {
         "$type": {
           "const": "literal"
@@ -16510,7 +16778,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable27": {
+    "ShapeNonNullable29": {
       "properties": {
         "$type": {
           "const": "embed"
@@ -16528,7 +16796,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable28": {
+    "ShapeNonNullable30": {
       "type": "object",
       "title": "ExpressionVectorOperand",
       "required": [
@@ -16536,17 +16804,17 @@
       ],
       "anyOf": [
         {
-          "$ref": "#/$defs/ShapeNonNullable25"
-        },
-        {
-          "$ref": "#/$defs/ShapeNonNullable26"
-        },
-        {
           "$ref": "#/$defs/ShapeNonNullable27"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable28"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable29"
         }
       ]
     },
-    "ShapeNonNullable29": {
+    "ShapeNonNullable31": {
       "properties": {
         "op": {
           "enum": [
@@ -16556,10 +16824,10 @@
           ]
         },
         "left": {
-          "$ref": "#/$defs/ShapeNonNullable28"
+          "$ref": "#/$defs/ShapeNonNullable30"
         },
         "right": {
-          "$ref": "#/$defs/ShapeNonNullable28"
+          "$ref": "#/$defs/ShapeNonNullable30"
         }
       },
       "required": [
@@ -16569,7 +16837,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable30": {
+    "ShapeNonNullable32": {
       "type": "object",
       "title": "ExpressionInstruction",
       "required": [
@@ -16583,26 +16851,32 @@
           "$ref": "#/$defs/ShapeNonNullable11"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable13"
+          "$ref": "#/$defs/ShapeNonNullable12"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable14"
+          "$ref": "#/$defs/ShapeNonNullable13"
         },
         {
           "$ref": "#/$defs/ShapeNonNullable15"
         },
         {
+          "$ref": "#/$defs/ShapeNonNullable16"
+        },
+        {
           "$ref": "#/$defs/ShapeNonNullable17"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable24"
+          "$ref": "#/$defs/ShapeNonNullable19"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable29"
+          "$ref": "#/$defs/ShapeNonNullable26"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable31"
         }
       ]
     },
-    "ShapeNonNullable31": {
+    "ShapeNonNullable33": {
       "type": "object",
       "required": [
         "instructions"
@@ -16617,7 +16891,7 @@
         "instructions": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable30",
+            "$ref": "#/$defs/ShapeNonNullable32",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         }
@@ -16635,20 +16909,20 @@
           "description": "The postfix instructions, in evaluation order.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable30",
+            "$ref": "#/$defs/ShapeNonNullable32",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         },
         "subprograms": {
-          "description": "Gets the shared subprograms this program\u0027s Call and fold instructions index into. The call graph is a directed acyclic graph over at most RuleCapacity.MaxSubprograms entries: the compiler refuses a cycle by name and compiles each subprogram once, so a call chain nests at most that many deep at evaluation.",
+          "description": "Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable31"
+            "$ref": "#/$defs/ShapeNonNullable33"
           }
         }
       }
     },
-    "ShapeNonNullable32": {
+    "ShapeNonNullable34": {
       "type": "object",
       "required": [
         "zone"
@@ -16660,7 +16934,7 @@
         }
       }
     },
-    "ShapeNonNullable33": {
+    "ShapeNonNullable35": {
       "type": "object",
       "required": [
         "expression"
@@ -16672,7 +16946,7 @@
         }
       }
     },
-    "ShapeNonNullable34": {
+    "ShapeNonNullable36": {
       "anyOf": [
         {
           "type": "string"
@@ -16681,14 +16955,14 @@
           "type": "number"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable32"
+          "$ref": "#/$defs/ShapeNonNullable34"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable33"
+          "$ref": "#/$defs/ShapeNonNullable35"
         }
       ]
     },
-    "ShapeNonNullable35": {
+    "ShapeNonNullable37": {
       "type": "object",
       "required": [
         "channel"
@@ -16701,7 +16975,7 @@
         "arguments": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable34"
+            "$ref": "#/$defs/ShapeNonNullable36"
           }
         }
       }
@@ -16714,13 +16988,13 @@
           "type": "string"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable35"
+          "$ref": "#/$defs/ShapeNonNullable37"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable22"
+          "$ref": "#/$defs/ShapeNonNullable24"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable23"
+          "$ref": "#/$defs/ShapeNonNullable25"
         }
       ]
     },
@@ -16798,7 +17072,7 @@
       "additionalProperties": false,
       "title": "ActionPredicateCompareState"
     },
-    "ShapeNonNullable36": {
+    "ShapeNonNullable38": {
       "properties": {
         "op": {
           "enum": [
@@ -16818,7 +17092,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable37": {
+    "ShapeNonNullable39": {
       "properties": {
         "$type": {
           "const": "cell"
@@ -16836,7 +17110,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable38": {
+    "ShapeNonNullable40": {
       "type": "object",
       "title": "ExpressionVectorOperand",
       "required": [
@@ -16844,17 +17118,17 @@
       ],
       "anyOf": [
         {
-          "$ref": "#/$defs/ShapeNonNullable37"
+          "$ref": "#/$defs/ShapeNonNullable39"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable26"
+          "$ref": "#/$defs/ShapeNonNullable28"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable27"
+          "$ref": "#/$defs/ShapeNonNullable29"
         }
       ]
     },
-    "ShapeNonNullable39": {
+    "ShapeNonNullable41": {
       "properties": {
         "op": {
           "enum": [
@@ -16864,10 +17138,10 @@
           ]
         },
         "left": {
-          "$ref": "#/$defs/ShapeNonNullable38"
+          "$ref": "#/$defs/ShapeNonNullable40"
         },
         "right": {
-          "$ref": "#/$defs/ShapeNonNullable38"
+          "$ref": "#/$defs/ShapeNonNullable40"
         }
       },
       "required": [
@@ -16877,7 +17151,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable40": {
+    "ShapeNonNullable42": {
       "type": "object",
       "title": "ExpressionInstruction",
       "required": [
@@ -16891,26 +17165,32 @@
           "$ref": "#/$defs/ShapeNonNullable11"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable13"
+          "$ref": "#/$defs/ShapeNonNullable12"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable14"
+          "$ref": "#/$defs/ShapeNonNullable13"
         },
         {
           "$ref": "#/$defs/ShapeNonNullable15"
         },
         {
+          "$ref": "#/$defs/ShapeNonNullable16"
+        },
+        {
           "$ref": "#/$defs/ShapeNonNullable17"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable36"
+          "$ref": "#/$defs/ShapeNonNullable19"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable39"
+          "$ref": "#/$defs/ShapeNonNullable38"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable41"
         }
       ]
     },
-    "ShapeNonNullable41": {
+    "ShapeNonNullable43": {
       "type": "object",
       "required": [
         "instructions"
@@ -16925,7 +17205,7 @@
         "instructions": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable40",
+            "$ref": "#/$defs/ShapeNonNullable42",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         }
@@ -16943,20 +17223,20 @@
           "description": "The postfix instructions, in evaluation order.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable40",
+            "$ref": "#/$defs/ShapeNonNullable42",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         },
         "subprograms": {
-          "description": "Gets the shared subprograms this program\u0027s Call and fold instructions index into. The call graph is a directed acyclic graph over at most RuleCapacity.MaxSubprograms entries: the compiler refuses a cycle by name and compiles each subprogram once, so a call chain nests at most that many deep at evaluation.",
+          "description": "Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable41"
+            "$ref": "#/$defs/ShapeNonNullable43"
           }
         }
       }
     },
-    "ShapeNonNullable42": {
+    "ShapeNonNullable44": {
       "type": "object",
       "required": [
         "zone"
@@ -16968,7 +17248,7 @@
         }
       }
     },
-    "ShapeNonNullable43": {
+    "ShapeNonNullable45": {
       "type": "object",
       "required": [
         "expression"
@@ -16980,7 +17260,7 @@
         }
       }
     },
-    "ShapeNonNullable44": {
+    "ShapeNonNullable46": {
       "anyOf": [
         {
           "type": "string"
@@ -16989,14 +17269,14 @@
           "type": "number"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable42"
+          "$ref": "#/$defs/ShapeNonNullable44"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable43"
+          "$ref": "#/$defs/ShapeNonNullable45"
         }
       ]
     },
-    "ShapeNonNullable45": {
+    "ShapeNonNullable47": {
       "type": "object",
       "required": [
         "channel"
@@ -17009,7 +17289,7 @@
         "arguments": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable44"
+            "$ref": "#/$defs/ShapeNonNullable46"
           }
         }
       }
@@ -17022,17 +17302,17 @@
           "type": "string"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable45"
+          "$ref": "#/$defs/ShapeNonNullable47"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable22"
+          "$ref": "#/$defs/ShapeNonNullable24"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable23"
+          "$ref": "#/$defs/ShapeNonNullable25"
         }
       ]
     },
-    "ShapeNonNullable46": {
+    "ShapeNonNullable48": {
       "properties": {
         "op": {
           "enum": [
@@ -17052,7 +17332,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable47": {
+    "ShapeNonNullable49": {
       "properties": {
         "$type": {
           "const": "cell"
@@ -17070,7 +17350,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable48": {
+    "ShapeNonNullable50": {
       "type": "object",
       "title": "ExpressionVectorOperand",
       "required": [
@@ -17078,17 +17358,17 @@
       ],
       "anyOf": [
         {
-          "$ref": "#/$defs/ShapeNonNullable47"
+          "$ref": "#/$defs/ShapeNonNullable49"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable26"
+          "$ref": "#/$defs/ShapeNonNullable28"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable27"
+          "$ref": "#/$defs/ShapeNonNullable29"
         }
       ]
     },
-    "ShapeNonNullable49": {
+    "ShapeNonNullable51": {
       "properties": {
         "op": {
           "enum": [
@@ -17098,10 +17378,10 @@
           ]
         },
         "left": {
-          "$ref": "#/$defs/ShapeNonNullable48"
+          "$ref": "#/$defs/ShapeNonNullable50"
         },
         "right": {
-          "$ref": "#/$defs/ShapeNonNullable48"
+          "$ref": "#/$defs/ShapeNonNullable50"
         }
       },
       "required": [
@@ -17111,7 +17391,7 @@
       ],
       "additionalProperties": false
     },
-    "ShapeNonNullable50": {
+    "ShapeNonNullable52": {
       "type": "object",
       "title": "ExpressionInstruction",
       "required": [
@@ -17125,26 +17405,32 @@
           "$ref": "#/$defs/ShapeNonNullable11"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable13"
+          "$ref": "#/$defs/ShapeNonNullable12"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable14"
+          "$ref": "#/$defs/ShapeNonNullable13"
         },
         {
           "$ref": "#/$defs/ShapeNonNullable15"
         },
         {
+          "$ref": "#/$defs/ShapeNonNullable16"
+        },
+        {
           "$ref": "#/$defs/ShapeNonNullable17"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable46"
+          "$ref": "#/$defs/ShapeNonNullable19"
         },
         {
-          "$ref": "#/$defs/ShapeNonNullable49"
+          "$ref": "#/$defs/ShapeNonNullable48"
+        },
+        {
+          "$ref": "#/$defs/ShapeNonNullable51"
         }
       ]
     },
-    "ShapeNonNullable51": {
+    "ShapeNonNullable53": {
       "type": "object",
       "required": [
         "instructions"
@@ -17159,7 +17445,7 @@
         "instructions": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable50",
+            "$ref": "#/$defs/ShapeNonNullable52",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         }
@@ -17178,15 +17464,15 @@
           "description": "The postfix instructions, in evaluation order.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable50",
+            "$ref": "#/$defs/ShapeNonNullable52",
             "description": "One postfix instruction: \u0027op\u0027 names the operation and the remaining members are that operation\u0027s payload."
           }
         },
         "subprograms": {
-          "description": "Gets the shared subprograms this program\u0027s Call and fold instructions index into. The call graph is a directed acyclic graph over at most RuleCapacity.MaxSubprograms entries: the compiler refuses a cycle by name and compiles each subprogram once, so a call chain nests at most that many deep at evaluation.",
+          "description": "Gets the subprograms referenced by calls, folds, and lexical bindings. The compiler refuses cycles and caps the number of callable subprograms at RuleCapacity.MaxSubprograms.",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShapeNonNullable51"
+            "$ref": "#/$defs/ShapeNonNullable53"
           }
         }
       }
@@ -20030,9 +20316,12 @@
           "default": null
         },
         "streamRadius": {
-          "description": "Distance, in metres, from any active view within which cells stream in on a presentation.",
-          "type": "number",
-          "default": 96
+          "description": "Distance, in metres, from any active view within which cells stream in on a presentation, for a placement with no thinning band; null takes DefaultStreamRadius. A placement with a band streams to ThinTo instead and authors none (StreamReach).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
         },
         "thinFrom": {
           "description": "Optional distance in metres where progressive-rank distance thinning begins.",
@@ -20043,7 +20332,15 @@
           "default": null
         },
         "thinTo": {
-          "description": "Optional distance in metres where density reaches zero (requires ThinFrom).",
+          "description": "Optional distance in metres where density reaches zero (requires ThinFrom), which is also how far the placement streams. A solid placement has no band: what collides is drawn.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "thinShrink": {
+          "description": "The share of each copy\u0027s thinning margin, in [0, 1], over which a view shrinks it to nothing before its rank drops it (SdfMeshThin); null keeps each copy at its size until it is dropped. Requires a band.",
           "type": [
             "number",
             "null"
@@ -20092,6 +20389,45 @@
       ],
       "additionalProperties": false,
       "title": "WorldPlacementScatter"
+    },
+    "WorldPlacementMount": {
+      "description": "A placement\u0027s mount facet: the row is a module attached to a socket of its parent\u0027s creation by a socket of its own (its plug), at one of the parent socket\u0027s cells and one of its turns. The row\u0027s pose is the mount\u0027s, derived in fixed point by TryDerive: a submission names the attachment and never a pose, and the validator refuses a mounted row whose stored pose is not its mount\u0027s.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "socket": {
+          "description": "The parent creation\u0027s socket the row mounts on.",
+          "type": "string"
+        },
+        "plug": {
+          "description": "The row\u0027s own creation\u0027s socket that mates with it.",
+          "type": "string"
+        },
+        "cell": {
+          "description": "The socket\u0027s mounting point, three indices; null for the origin.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer"
+          },
+          "default": null
+        },
+        "turn": {
+          "description": "Which of the socket\u0027s evenly spaced headings the row takes, from zero.",
+          "type": "integer",
+          "default": 0
+        }
+      },
+      "required": [
+        "socket",
+        "plug"
+      ],
+      "additionalProperties": false,
+      "title": "WorldPlacementMount"
     },
     "WorldSpeakerSourceNone": {
       "description": "No signal is bound \u2014 honest silence (the emitter holds its place; audio.emitters reads the state).",
@@ -20275,6 +20611,11 @@
           "$ref": "#/$defs/SdfShadeOverride",
           "description": "How Shade meets each material\u0027s own program: laid over it (the default, Wrap), or replacing it.",
           "default": null
+        },
+        "clock": {
+          "$ref": "#/$defs/WorldCameraClock",
+          "description": "The clock the program moves on over time; absent, the world\u0027s (World).",
+          "default": null
         }
       },
       "required": [
@@ -20386,7 +20727,7 @@
         "Text": "A fixed-cell text run \u2014 the authored Text string, or (when Binding names one) the live-resolved binding\u0027s text form.",
         "Gauge": "A fill-bar readout of a bound binding\u0027s normalized 0..1 value (0 when unbound).",
         "Plot": "A scrolling recent series in an authored range, with an optional reference line.",
-        "Frame": "A sampled frame: the element rect shows the frame a WorldFrameSource produces (camera/view/probe/capture) \u2014 the picture-in-picture element kind (e.g. a face-cam overlay)."
+        "Frame": "A sampled frame: the element rect shows the frame a WorldFrameSource produces (a view, a probe, or an image producer such as a camera, a capture or the world map): a face cam, a minimap."
       }
     },
     "WorldHudStyleToken": {
@@ -20629,7 +20970,7 @@
         },
         "source": {
           "$ref": "#/$defs/WorldFrameSource",
-          "description": "A Frame element\u0027s sampled frame \u2014 the same WorldFrameSource vocabulary a screen row or probe socket plugs into (camera/view/probe/capture). Required for Frame; refused on every other kind. Omitted from the wire when null.",
+          "description": "A Frame element\u0027s sampled frame \u2014 the same WorldFrameSource vocabulary a screen row or probe socket plugs into: a view, a probe, or any image producer (a camera, a capture, a map, a pattern), each read through the image a screen showing it reads. Required for Frame; refused on every other kind. Omitted from the wire when null.",
           "default": null
         },
         "fit": {
@@ -22943,6 +23284,11 @@
         "scatter": {
           "$ref": "#/$defs/WorldPlacementScatter",
           "description": "On-demand procedural scatter configuration; streams visual copies and collision cells from seed.",
+          "default": null
+        },
+        "mount": {
+          "$ref": "#/$defs/WorldPlacementMount",
+          "description": "The placement\u0027s mount facet (see WorldPlacementMount): the row is a module attached to a socket of its Parent\u0027s creation by a socket of its own, and its pose is the one the mount derives (WorldSocketMount), or null for a row posed by its own transform. Omitted from the wire when null.",
           "default": null
         }
       },

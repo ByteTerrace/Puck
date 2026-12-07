@@ -1,7 +1,8 @@
 // Architectural pieces in the canyon-workshop building language (docs/game/art/canyon-workshop-pack): thick cream and
 // ochre shells with rounded corners over darker teal recesses, brass trim and small functional lights. A module library:
 // it hands its importers palettes and templates and emits no document. Each template takes `base`, the palette slot of
-// its palette's first entry, so a creation appends the palette after its own slots and passes where it starts.
+// its palette's first entry, so a creation appends the palette after its own slots and passes where it starts; a light
+// fitting that carries its own light (`hangingBulb`) is instead a whole prototype, expanded beside a world's others.
 //
 // Every piece is a creation, so it faces out along its front (-Z). The constants and arguments that name a point on a
 // piece (`at`, the plinth's console, a stair's flights, the cabinet's picture) are written for the piece facing +Z, a half
@@ -95,7 +96,20 @@ function faceFill(at, rotation, half, color, round = 0, depth = 0.03) = {
   rounding: round
   color: color
 }
-function faceText(at, rotation, half, template, ink, em, align = "center", wrap = false, markup = false, spacing = 1, depth = 0.03, anchor = null) = {
+function faceText(
+  at,
+  rotation,
+  half,
+  template,
+  ink,
+  em,
+  align = "center",
+  wrap = false,
+  markup = false,
+  spacing = 1,
+  depth = 0.03,
+  anchor = null
+) = {
   type: "Box"
   position: at
   rotation: rotation
@@ -346,26 +360,29 @@ let kitAlong = [0, 0, -0.7071, 0.7071]
 // A window bay's surround, facing -Z: a thick cream head and sill with rounded edges and ochre jambs between them,
 // standing proud of a wall `wall` thick whose centre plane is z 0, about an opening `width` by `height` that starts
 // `sill` above the bay's origin on the floor. Its palette is the kit's from `base`. The sill stands `windowSillProud`
-// proud of the wall's +Z face, so a piece set against that face clears it by that much.
+// proud of the wall's +Z face, so a piece set against that face clears it by that much. Each jamb is `jamb` wide, and
+// the head and sill run `overhang` past the jambs, so the surround spans the opening's width and 2 × (2 × `jamb` +
+// `overhang`) more; bays set closer than that span overlap their neighbours.
 let windowSillProud = 0.14
-template windowSurround(base, width, height, sill, wall) {
+template windowSurround(base, width, height, sill, wall, jamb = 0.22, overhang = 0.04) {
+  let reach = ((width / 2) + ((2 * jamb) + overhang))
   shape Box "bay-head" {
     material: (base + kitCream)
     position [0, ((sill + height) + 0.3), -0.03]
-    scale [((width / 2) + 0.48), 0.3, ((wall / 2) + 0.13)]
+    scale [reach, 0.3, ((wall / 2) + 0.13)]
     rounding: 0.09
   }
   shape Box "bay-sill" {
     material: (base + kitCream)
     position [0, (sill - 0.24), -0.05]
-    scale [((width / 2) + 0.48), 0.24, (((wall / 2) + windowSillProud) + 0.05)]
+    scale [reach, 0.24, (((wall / 2) + windowSillProud) + 0.05)]
     rounding: 0.07
   }
   for side in [-1, 1] {
     shape Box $"bay-jamb-{side}" {
       material: (base + kitOchre)
-      position [(0 - (side * ((width / 2) + 0.22))), (sill + (height / 2)), -0.01]
-      scale [0.22, (height / 2), ((wall / 2) + 0.06)]
+      position [(0 - (side * ((width / 2) + jamb))), (sill + (height / 2)), -0.01]
+      scale [jamb, (height / 2), ((wall / 2) + 0.06)]
       chamfer: 0.03
     }
   }
@@ -375,8 +392,8 @@ template windowSurround(base, width, height, sill, wall) {
 // one pane of glass; and the short bracket a fan shade's hub stands on, at the low transom's crossing. Every shape is a
 // box joined by union, so the bay collides as drawn and glass holds a body in.
 function windowHubHeight(height, sill) = (sill + (height * 0.36))
-template windowBay(base, width = 3.2, height = 3.3, sill = 0.55, wall = 0.3) {
-  windowSurround(base: base, width: width, height: height, sill: sill, wall: wall)
+template windowBay(base, width = 3.2, height = 3.3, sill = 0.55, wall = 0.3, jamb = 0.22, overhang = 0.04) {
+  windowSurround(base: base, width: width, height: height, sill: sill, wall: wall, jamb: jamb, overhang: overhang)
   for side in [-1, 1] {
     shape Box $"bay-frame-{side}" {
       material: (base + kitTeal)
@@ -463,8 +480,18 @@ function stainedGlassPalette(colors, lead = "#2B2C30", depth = 0.008, frost = 0.
 )
 // A window bay glazed with stained glass instead of the kit's frame and pane: the surround (windowSurround, whose kit
 // palette starts at `base`) about a leaded light filling the opening (stainedGlass, whose palette starts at `stained`).
-template stainedGlassBay(base, stained, cells, width = 3.2, height = 3.3, sill = 0.55, wall = 0.3) {
-  windowSurround(base: base, width: width, height: height, sill: sill, wall: wall)
+template stainedGlassBay(
+  base,
+  stained,
+  cells,
+  width = 3.2,
+  height = 3.3,
+  sill = 0.55,
+  wall = 0.3,
+  jamb = 0.22,
+  overhang = 0.04
+) {
+  windowSurround(base: base, width: width, height: height, sill: sill, wall: wall, jamb: jamb, overhang: overhang)
   stainedGlass(lead: stained, glass: (stained + 1), cells: cells, width: width, height: height, foot: sill)
 }
 
@@ -522,11 +549,12 @@ template fanShade(base, signal, dynamics, radius = 1.9, leaves = 6, spread = 150
 // handrail caps it, and against a wall or a pier's foot half of it is engaged. An end another length or a doorway's
 // post carries on from takes none. Lengths laid end to end along +X each close their -X end and only the last its +X
 // end, so every post of a run of any number of lengths stands one bay from the next and none is doubled.
-// `balustradeSpans` gives the bays a length takes. Boxes joined by union, so it collides as drawn.
+// `balustradeSpans` gives the bays a length takes. Each post stands on a foot bracket reaching `footDepth` either side
+// of the line. Boxes joined by union, so it collides as drawn.
 let balustradeBay = 1.3
 let balustradeCap = 0.04
 function balustradeSpans(length) = maximum(1, round((length / balustradeBay)))
-template balustrade(base, length = 4, spans = 3, height = 1.1, ends = [1, 1]) {
+template balustrade(base, length = 4, spans = 3, height = 1.1, ends = [1, 1], footDepth = 0.075) {
   let pitch = (length / spans)
   let pivot = floor((spans / 2))
   let at = ((pivot * pitch) - (length / 2))
@@ -542,7 +570,7 @@ template balustrade(base, length = 4, spans = 3, height = 1.1, ends = [1, 1]) {
     shape Box "rail-foot" {
       material: (base + kitTeal)
       position [at, 0.05, 0]
-      scale [0.07, 0.05, 0.075]
+      scale [0.07, 0.05, footDepth]
       chamfer: 0.012
       domain [repeat(spacing: [pitch, 1, 1], start: [first, 0, 0], stop: [last, 0, 0], origin: [at, 0, 0])]
     }
@@ -571,10 +599,10 @@ template balustrade(base, length = 4, spans = 3, height = 1.1, ends = [1, 1]) {
 // rise at the top of step n of `count`, `stairStepHeight`. The count rounds up past the share a size-1 body takes, by
 // the growth over one step (`size1 / size0`'s larger over its smaller, less one), so a riser never exceeds the share
 // at its smaller end. Equal sizes give `risers / size0` even risers: the plain flight at size 1.
-function stairRiserCount(risers, size0, size1) = ((size0 == size1) ? ceiling((risers / size0)) : ceiling((((risers *
-  absolute(((1 / size1) - (1 / size0)))) /
-  absolute(logarithm((size1 / size0), 2.718281828459045))) +
-  ((maximum(size0, size1) / minimum(size0, size1)) - 1))))
+function stairRiserCount(risers, size0, size1) = ((size0 == size1) ? ceiling((risers / size0)) : ceiling(
+  (((risers * absolute(((1 / size1) - (1 / size0)))) / absolute(logarithm((size1 / size0), 2.718281828459045))) +
+    ((maximum(size0, size1) / minimum(size0, size1)) - 1))
+))
 function stairStepSize(n, count, size0, size1) = (1 / ((1 / size0) + ((((1 / size1) - (1 / size0)) * n) / count)))
 function stairStepHeight(n, count, size0, size1) = ((size0 == size1) ? (n / count) : logarithm(
   (stairStepSize(n, count, size0, size1) / size0),
@@ -615,7 +643,19 @@ template stairFlight(label, material, x0, x1, foot, head, y0, rise, risers, soff
 // with a rail across the first flight's head. `size0` and `size1` are the sizes a body takes at the storey's foot and
 // head on the standard's size curve (the stair's riser schedule), the half landing taking the curve's middle, so each
 // flight grows finer toward the smaller. Boxes joined by union, so it collides as drawn.
-template switchbackStair(base, width = 5, depth = 6.25, landing = 2.5, rise = 4.5, risers = 18, spine = 0.2, guard = 0, rail = 1.1, size0 = 1, size1 = 1) {
+template switchbackStair(
+  base,
+  width = 5,
+  depth = 6.25,
+  landing = 2.5,
+  rise = 4.5,
+  risers = 18,
+  spine = 0.2,
+  guard = 0,
+  rail = 1.1,
+  size0 = 1,
+  size1 = 1
+) {
   let front = (depth / 2)
   let back = (0 - (depth / 2))
   let half = (rise / 2)
@@ -697,7 +737,20 @@ template switchbackStair(base, width = 5, depth = 6.25, landing = 2.5, rise = 4.
 // and the panes and handrail keep their even steps along it, each pane reaching half a step below its tread's top so
 // the finer treads under it meet its foot. The treads, newel and panes are boxes and a cylinder joined by union and
 // collide as drawn; the handrail is drawn only.
-template spiralStair(base, radius = 2.5, newel = 0.5, rise = 4.5, risers = 18, turn = 360, start = 90, thickness = 0.3, reach = 0.6, rail = 0.95, size0 = 1, size1 = 1) {
+template spiralStair(
+  base,
+  radius = 2.5,
+  newel = 0.5,
+  rise = 4.5,
+  risers = 18,
+  turn = 360,
+  start = 90,
+  thickness = 0.3,
+  reach = 0.6,
+  rail = 0.95,
+  size0 = 1,
+  size1 = 1
+) {
   let step = (turn / risers)
   let halfStep = ((absolute(step) * pi) / 360)
   let rim = (((radius * sine(halfStep)) / cosine(halfStep)) + 0.02)
@@ -1749,7 +1802,19 @@ function latticeNetGrid(cells, pitch, height, net, frame = 0.09, sill = 1) = {
 // (`latticeNetGrid`), the upright set in the bar colour and the level set in the rail colour, a knot in the knot colour
 // where they cross, and with no sill a strand along the floor. The strands are drawn only (`detail`); drawn along the
 // lines between knots, they move with the facet's nodes.
-template lattice(base, cells, pitch, height, bar = 0.025, frame = 0.09, rail = 0.05, rails = 6, upright = 1, sill = 1, net = null) {
+template lattice(
+  base,
+  cells,
+  pitch,
+  height,
+  bar = 0.025,
+  frame = 0.09,
+  rail = 0.05,
+  rails = 6,
+  upright = 1,
+  sill = 1,
+  net = null
+) {
   let length = (cells * pitch)
   if (net != null) and (upright == 1) and (net.strand > 0) {
     let grid = latticeNetGrid(cells: cells, pitch: pitch, height: height, net: net, frame: frame, sill: sill)
@@ -1909,10 +1974,13 @@ function latticeNetOver(length, grid, strand, rope) = rope with {
 // stands at y (spring + radius) / 2.
 function archOutline(radius, spring, segments = 24) = concat(
   [[-1, -1]],
-  map(range(0, (segments + 1)), n => [
-    cosine((180 - ((180 * n) / segments)) * 1deg),
-    (((2 * (spring + (radius * sine((180 - ((180 * n) / segments)) * 1deg)))) / (spring + radius)) - 1)
-  ]),
+  map(
+    range(0, (segments + 1)),
+    n => [
+      cosine((180 - ((180 * n) / segments)) * 1deg),
+      (((2 * (spring + (radius * sine((180 - ((180 * n) / segments)) * 1deg)))) / (spring + radius)) - 1)
+    ]
+  ),
   [[1, -1]]
 )
 // A magic barrier filling an arch: a pane in the arch's shape (archOutline: a half circle `radius` across springing from
@@ -1952,12 +2020,15 @@ template filmArch(base, radius, spring, films, inset = 0.24, gap = 0.035, thickn
 // sheet's hue `step` of a cycle on from the one outside it, so the nested sheets show the palette's run of colours.
 function filmArchPalette(film, centre, tints, pane = "#F4F8FF", glow = 60, step = 0.17) = concat(
   [magicFilmed({ color: pane, roughness: 0.02, emissive: glow, glass { depth: 0.04, ior: 1.2 } }, film, centre)],
-  map(tints, (tint, k) => magicFilmed(
-    { color: tint, roughness: 0.03, emissive: glow, glass { depth: 0.012, ior: 1.05 } },
-    film,
-    centre,
-    phase: ((k + 1) * step)
-  ))
+  map(
+    tints,
+    (tint, k) => magicFilmed(
+      { color: tint, roughness: 0.03, emissive: glow, glass { depth: 0.012, ior: 1.05 } },
+      film,
+      centre,
+      phase: ((k + 1) * step)
+    )
+  )
 )
 
 // A pendant lamp hung from a ceiling at `at` (the ceiling point, +Y up): a rose against the ceiling, a cord down to a
@@ -2004,6 +2075,52 @@ template pendantLamp(base, at, drop, shade = 0.2, glow = 0.17) {
     scale [glow, 0.008, glow]
     rounding: 0.004
     detail: true
+  }
+}
+
+// The luminance, in nits, of a frosted glass sphere `radius` in radius that sends `power` lumens out alike every way: its
+// exitance over pi, power / (4 pi^2 radius^2), so the glass a bulb's light stands under shows the light it gives.
+function bulbLuminance(power, radius) = (power / (4 * pi * pi * radius * radius))
+// A bare bulb hung from a ceiling, the whole of prototype `id` with its light: a dark cord from the creation's origin,
+// the ceiling point (+Y up), down to a frosted glass sphere `radius` in radius whose centre hangs `drop` under it, and a
+// point light of `power` lumens at colour temperature `temperature` just under the glass. The glass glows at the
+// luminance the light gives it (`bulbLuminance`), in `glass`'s colour. A world places the prototype at each ceiling point
+// it hangs a bulb from.
+template hangingBulb(
+  id,
+  drop = 0.7,
+  radius = 0.06,
+  power = 800,
+  temperature = 2700K,
+  glass = "#FFE2B8",
+  cord = "#23262B"
+) {
+  prototypes {
+    prototype $"{id}" {
+      document {
+        name: id
+        schema: "puck.creation.v2"
+        palette [
+          { color: cord, roughness: 0.6, specular: 0.04 }
+          { color: glass, roughness: 0.3, emissive: bulbLuminance(power, radius) }
+        ]
+        shape Cylinder "cord" {
+          material: 0
+          position [0, (0 - ((drop - radius) / 2)), 0]
+          scale [0.006, ((drop - radius) / 2), 0.006]
+          detail: true
+        }
+        shape Sphere "glass" {
+          material: 1
+          position [0, (0 - drop), 0]
+          scale [radius, radius, radius]
+          detail: true
+        }
+      }
+      lights [
+        point(name: "bulb", position: [0, (0 - (drop + radius + 0.02)), 0], temperature: temperature, power: power)
+      ]
+    }
   }
 }
 

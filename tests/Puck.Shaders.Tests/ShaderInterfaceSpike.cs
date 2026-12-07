@@ -252,6 +252,7 @@ internal static class ShaderInterfaceSpike {
         );
 
         var steps = ShaderCompiler.StepsOf(
+            dxilOptimization: ShaderCompiler.DefaultDxilOptimization,
             entryPoint: entryPoint,
             spirvOptimization: ShaderCompiler.DefaultSpirvOptimization,
             stage: profile[..2] switch {

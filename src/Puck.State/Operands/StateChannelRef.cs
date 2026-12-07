@@ -33,7 +33,7 @@ public sealed record StateChannelRef {
         { Binding: { } binding } poolField => $"{binding}.{poolField.Field}",
         { Pool: { } pool, Slot: { } slot } poolField => $"{pool}[{slot}].{poolField.Field}",
         _ => (Call switch {
-        { Channel: "zones", Arguments: [ChannelArgument.Zone zone] } => $"{RuleFacts.LiveZonePrefix}{zone.Index}]",
+        { Channel: "zones", Arguments: [ChannelArgument.Zone zone] } => zone.Spelling,
         { } call => ChannelSpelling.Print(call: call),
             null => Name!,
         }),
@@ -87,21 +87,18 @@ public sealed record StateChannelRef {
         )) {
             return OfCall(call: call);
         }
-        if (
-            spelling.StartsWith(
-                comparisonType: StringComparison.Ordinal,
-                value: RuleFacts.LiveZonePrefix
-            ) &&
-            spelling.EndsWith(value: ']')
-        ) {
+        if (IsLiveZoneSpelling(spelling)) {
             return OfCall(call: new ChannelCall(
-                Arguments: [new ChannelArgument.Zone(Index: spelling[RuleFacts.LiveZonePrefix.Length..^1])],
+                Arguments: [new ChannelArgument.Zone(ExpressionProgram.Parse(spelling[RuleFacts.LiveZonePrefix.Length..^1]))],
                 Channel: "zones"
             ));
         }
 
         return OfName(name: spelling);
     }
+    internal static bool IsLiveZoneSpelling(string spelling) =>
+        spelling.StartsWith(RuleFacts.LiveZonePrefix, StringComparison.Ordinal) && spelling.EndsWith(']');
+
     /// <summary>Parses a nullable spelling into a reference.</summary>
     /// <param name="spelling">The spelling, or <see langword="null"/>.</param>
     /// <returns>The reference, or <see langword="null"/> when <paramref name="spelling"/> is <see langword="null"/>.</returns>
@@ -131,21 +128,10 @@ public sealed class StateChannelRefJsonConverter : JsonConverter<StateChannelRef
     private static JsonNode ArgumentNode(ChannelArgument argument) => (argument switch {
         ChannelArgument.Word word => word.Text,
         ChannelArgument.Number number => number.Value,
-        ChannelArgument.Zone zone => new JsonObject { ["zone"] = ExpressionNode(infix: zone.Index) },
-        ChannelArgument.Expression expression => new JsonObject { ["expression"] = ExpressionNode(infix: expression.Infix) },
+        ChannelArgument.Zone zone => new JsonObject { ["zone"] = ExpressionProgramJsonConverter.ToNode(zone.Program) },
+        ChannelArgument.Expression expression => new JsonObject { ["expression"] = ExpressionProgramJsonConverter.ToNode(expression.Program) },
         _ => throw new JsonException(message: "a channel argument is a word, a number, a zone, or an expression"),
     });
-    private static JsonNode ExpressionNode(string infix) => ExpressionProgramJsonConverter.ToNode(program: ExpressionProgram.Parse(text: infix));
-    private static string ExpressionInfix(JsonNode? node) {
-        if (!ExpressionSpelling.TryPrint(
-            program: ExpressionProgramJsonConverter.FromNode(node: node),
-            text: out var infix
-        )) {
-            throw new JsonException(message: "a channel argument's expression does not print back to infix text");
-        }
-
-        return infix;
-    }
     private static ChannelArgument ReadArgument(JsonNode? node) {
         switch (node) {
             case JsonValue value when value.TryGetValue<string>(value: out var text):
@@ -164,9 +150,9 @@ public sealed class StateChannelRefJsonConverter : JsonConverter<StateChannelRef
 
                 return new ChannelArgument.Number(Value: number);
             case JsonObject { Count: 1 } obj when (obj["zone"] is { } zone):
-                return new ChannelArgument.Zone(Index: ExpressionInfix(node: zone));
+                return new ChannelArgument.Zone(ExpressionProgramJsonConverter.FromNode(zone));
             case JsonObject { Count: 1 } obj when (obj["expression"] is { } expression):
-                return new ChannelArgument.Expression(Infix: ExpressionInfix(node: expression));
+                return new ChannelArgument.Expression(ExpressionProgramJsonConverter.FromNode(expression));
             default:
                 throw new JsonException(message: "a channel argument is a string, a number, a zone, or an expression");
         }
@@ -235,9 +221,8 @@ public sealed class StateChannelRefJsonConverter : JsonConverter<StateChannelRef
     /// reserved channel, an argument has an invalid shape, or a number exceeds the Decimal range.</exception>
     public static StateChannelRef FromNode(JsonNode? node) {
         if ((node is JsonValue value) && value.TryGetValue<string>(value: out var text)) {
-            // A live zone is a call as much as a channel is, so the test is what the text parses to.
-            if (StateChannelRef.Parse(spelling: text).Call is { } spelled) {
-                throw new JsonException(message: $"'{text}' spells a reserved channel as text — write it as {{ \"channel\": \"{spelled.Channel}\", … }}");
+            if (ChannelSpelling.IsChannel(text) || StateChannelRef.IsLiveZoneSpelling(text)) {
+                throw new JsonException(message: $"'{text}' spells a reserved channel as text. Write an object with a 'channel' member.");
             }
 
             return StateChannelRef.OfName(name: text);

@@ -147,7 +147,8 @@ can withhold from it) and says so with `DeliverCut`, which carries no content;
 a terminal cut ends the stream. A restored checkpoint cuts every stream. The
 authority's own fan-out is stream zero (`WorldStreamStamp.Own`), whose
 generation is its timeline: zero at boot, one more at each restored
-checkpoint. A `WorldSessionMirror`'s `WorldStreamIngress` is the one writer of
+checkpoint, and whose ordinal rises with every record it fans out, so a
+reader's image revision orders what it applied at one tick. A `WorldSessionMirror`'s `WorldStreamIngress` is the one writer of
 the span it holds: it takes records only from the stream that bound it, at or
 past its generation and after its last ordinal, and a terminal record or a
 lost remote connection closes the span and withdraws what the mirror held. A
@@ -186,9 +187,10 @@ Checked snapshots supply the current cells. Hydration reconstructs
 the separate state topologies from those disclosed declarations.
 `ApplyFieldCells` names the
 rows a snapshot moved, field rows and the document rows whose cells (with their
-trait clocks) ride the same channel, and `WorldStateMirror.RefreshRows` re-reads
-them; a re-read cell still easing joins the slots each later tick reads until it
-rests. A
+trait clocks) ride the same channel, and `WorldStateMirror.Advance` re-reads
+them in the image's one refresh, so an image at the tick already held keeps each
+eased slot's previous endpoint; a re-read cell still easing joins the slots each
+later tick reads until it rests. A
 `WorldSessionMirror` keeps the rows its state deliveries moved until
 `FollowState` takes them, so a session view or a seat routed to that authority
 (through `WorldAuthorityEndpoint.FollowState`) reads only moved slots. It applies

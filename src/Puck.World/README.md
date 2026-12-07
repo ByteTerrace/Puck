@@ -224,13 +224,13 @@ directory and the world it booted. A composition with no entry and no
 `--entry`, an `--entry` the source does not declare, and an `--entry` beside a
 world that is not a composition each refuse the boot by name.
 
-A document reference inside a world (`basis`, `imports`, `references`) names a
+A document reference inside a world (`imports`, `references`) names a
 document, such as `games/poker`, never a file. It resolves to the `.puck`
 source beside the referrer when one exists and to the `.world.json` document
 otherwise, so a package's source tree and its compiled copy
 (`puck compile --tree`, which carries compiled documents) boot the same worlds.
 
-A `.puck` source compiles once: the boot, every basis and import it reads, and
+A `.puck` source compiles once: the boot, every import it reads, and
 `world.reload` compile through one cache, kept per user in `compilations` under
 the [per-user Puck directory](../../docs/development/contributing.md#per-user-directory)
 and shared with the CLI, so a second boot of
@@ -274,7 +274,9 @@ frames ([Direct3D 12](../../docs/rendering/directx.md#validation),
 `--backend directx`) creates the Direct3D 12 device on WARP, the software
 rasterizer, so a machine whose GPU another job holds, or one with none, boots the
 same frames on the CPU, slowly; its bake keys meshes by the same identity as a
-hardware bake. `--capture-tool pix|renderdoc`
+hardware bake. A development build runs it on the redistributed WARP in its `WARP/`
+folder, and the boot log's `[d3d12] warp` line names the one that loaded
+([the runtime](../../docs/rendering/directx.md#the-runtime)). `--capture-tool pix|renderdoc`
 loads a GPU capture tool into the process before the device exists (PIX for
 Direct3D 12 only, RenderDoc for either backend) and names the device's objects,
 so `gpu.capture` can capture chosen frames
@@ -358,7 +360,17 @@ disclosure tier, plus a `population:` group naming admitted and transferred
 remote bodies, including control sessions without a QUIC listener. Verified
 identities and endpoints are included only for the host console;
 `world.admission` echoes the document's own authored entries and each
-one's `disclosure`. `world.projection` echoes what this authority would hand a
+one's `disclosure`. The operator edits them on the running authority with no
+restart or reload: `world.admission add <row-json>` upserts a row (keyed by
+domain, subject and arrival kind), `world.admission pin <subject>
+<spki-base64>` upserts the row that trusts one P-256 key signing directly as
+that subject (`WorldAdmissionEntry.Pin`, the row `puck world federate` writes),
+and `world.admission remove <domain> [subject]` drops the identity's rows. Each
+is a journalled `admission` mutation, so `world.undo`, `world.save` and
+checkpoints carry it. A peer already connected under a removed or narrowed row
+is re-authorized in the tick the edit applies, as a reload would: it loses the
+grants the row no longer mints, and its connection closes at its next
+credential check. `world.projection` echoes what this authority would hand a
 peer at each tier—the byte size and the section inventory—or at the tier a
 named federation namespace resolves to.
 
@@ -1285,7 +1297,7 @@ Facts a script needs:
 - `Assets/`—the engine's own content: the default recording. The World ships no
   world. While the current campaign runs, the one live world is the asset
   package `worlds/debug/` at the repository root (`--world worlds/debug`): its
-  entry `debug.puck`, with its basis `avatars/moth/suits.puck`, the `quality.puck`
+  entry `debug.puck`, with its defaults import `avatars/moth/suits.puck`, the `quality.puck`
   presets that avatar imports, the `skies.puck` and `shapes.puck` modules it
   imports, the standard package's skin, controls, camera feel and shared
   binding-bar layouts (`worlds/standard/`). The prior-art debug world
@@ -1301,7 +1313,7 @@ Facts a script needs:
   state, the safety net under everything at y = -64, and its debug texture);
   its districts under `worlds/modules/` (`modules/README.md`) and the tabletop
   games under `worlds/games/`, each an imported fragment; the corner shards
-  under `worlds/shards/`, each a `basis` delta over the island. The island
+  under `worlds/shards/`, each a delta importing the island as its defaults. The island
   owns the reciprocal half of the seam: `references`/`destinations` name each
   shard (`nw`/`ne`/`se`/`sw`), and four `adjacencies` rows (`north`/`east`/
   `south`/`west`) site the invisible ownership boundary at the island's own
@@ -1343,11 +1355,11 @@ default, magazine selector) folds only into a section the world authors. The
 host's named machine declarations are written into `machines`, and every
 advancing `state` row/cell settles to its live value with its projected epoch
 reset to 0, so a reload resumes exactly where the save observed it instead of
-reading frozen. The live document itself is never touched. A world with a
-`basis` or `imports` saves as a delta over them. `world.status` reports the
+reading frozen. The live document itself is never touched. A world with
+`imports` saves as a delta over them. `world.status` reports the
 caller's disclosed counts and parameters; source, process accounting, sleeping
 count, machine faults, drift and journal length are operator-only. `world.imports` reads back the whole
-basis-and-imports composition graph in merge order, each import with the alias
+import composition graph in merge order, each import with the alias
 it composed under (see
 [`Puck.World.Schema`](../Puck.World.Schema/README.md)'s document-composition
 section).
@@ -1356,7 +1368,7 @@ For a `.puck` origin, `world.save` prints changed authored nodes into the source
 and retains the surrounding text, including constants, comments and templates.
 It recompiles and composes the result before replacing the file. A template,
 compile-time `for` or module-generated row refuses by name; edit its generator
-or save a JSON target whose `basis` names the source. A live duplicate must
+or save a JSON target that imports the source as its defaults. A live duplicate must
 receive an authored id before it can be saved as source.
 An explicit new `.puck` target is printed from the snapshot. A refused save
 leaves the file and undo journal intact.
@@ -2132,44 +2144,47 @@ named camera's view for export, sharing the SAME view instance a
 screen gains export at no extra render cost); an export-only camera is a view
 the display shows directly, so it renders at its refresh, at its declared
 extent, even with no screen wired to it.
-On Windows the exported image is a Direct3D 12 simultaneous-access texture a
-Direct3D 11 `OpenSharedResource1` opens elsewhere in the process: the render
-device's own on the Direct3D 12 host, and one the binder's headless Direct3D 12
-device makes and the render device imports on the Vulkan host. Elsewhere (Linux
-on Vulkan) nothing crosses an API: the exported image is an image of the render
-device alone, and the kernel that reads it runs on the render device too
-(`GpuDeviceProbeKernelHost`). The view's node renders into
-images of its own, which its screens sample, and copies each frame into the one
-exported image in its `export copy` pass. A shared lease admits concurrent
-readers of the completed image and defers the next copy until all of them
-retire. On Windows each copy is published with the value it signals on the
-image's shared fence, which the reader waits for on its own device; on the
-render device the reader's work is queued after the copy, which orders it.
-Nothing drains a queue.
+In the normal case (every reader runs on the render device through
+`GpuDeviceProbeKernelHost`) nothing crosses devices: the exported image is a
+device-local image of the render device alone, read on the same queue behind the
+`export copy` pass. Only when a camera-triggered probe on a Direct3D 11 camera
+graph retains the view does the export use a shared Direct3D 12 texture and
+shared fence (the render device's own on Direct3D 12, or one made on the
+binder's headless Direct3D 12 device and imported on Vulkan). The view's node
+renders into images of its own, which its screens sample, and copies each frame
+into the one exported image in its `export copy` pass. A shared lease admits
+concurrent readers of the completed image and defers the next copy until all of
+them retire. Nothing drains a queue.
 
 ## HUD frame elements
 
 A HUD `Frame` element (`WorldHudElementKind.Frame`) shows a live frame inside
-the banded overlay—the same `WorldFrameSource` vocabulary a screen samples (a
-`producer`, a `view`, a `probe`), never a pipeline of its own; the camera and
-capture producers are the ones it shows.
-`WorldScreenBinder.DeclareFrameSource`/`TryAcquireFrame` take an explicit
-enclosing SEAT (the owning identity panel's slot for a player-scope panel,
-or seat 1 for a world-scope one) alongside the source, since a bare `camera`
-source (no authored `seat`) means "this panel's own seat"—the seat argument
-is what resolves that, not a value baked into the source record. They are the
-registry every non-screen consumer of a `WorldFrameSource` shares: the former
-opens a non-camera producer's underlying feed the first time anything asks
-for it (idempotent—a view a retained frame names is shown directly by the
-display, so it renders at its refresh; a probe reads whatever its own kernel
-publishes, a capture opens through the same ladder a declared screen's capture
-source uses); a `camera` source declares nothing here at all—it instead
-rides `RetainFrameSource`/`ReleaseFrameSource`'s reference-counted table,
-whose membership is one of the inputs `ReconcileCameraDemand`
-(`WorldScreenBinder.FrameSources.cs`) recomputes camera demand from every
+the banded overlay. It uses the same `WorldFrameSource` vocabulary a screen
+samples (a `producer`, a `view`, a `probe`) and never a pipeline of its own:
+a camera, a capture, the world map (the standard's `minimapPanel`) or any
+other image producer.
+
+While the HUD's structure names a producer or probe source,
+`WorldScreenBinder.NameFrameSource` joins it to the source instances the render
+graph runs (`WorldScreenMappingSet.ReconcileFrames`). It is the same instance a
+screen showing that source reads (`WorldSourceInstances.InstanceOf`), so a HUD
+frame and a screen showing one source show one image, opened by the same
+producers. The overlay instance reads each of them by name
+(`WorldSourceInstances.Frames`, `WorldRootGraph.AppendOverlay`), and
+`TryAcquireFrame` samples it on the render thread once per produced frame.
+`ForgetFrameSource` lets it go when the structure no longer names it. A view
+is a view instance of its own, registered while a visible panel retains it.
+
+Every one of these calls takes an explicit enclosing seat alongside the
+source: the owning identity panel's slot for a player-scope panel, or seat 1
+for a world-scope one. A bare `camera` source (no authored `seat`) means "this
+panel's own seat", so its instance names that seat
+(`WorldSourceInstances.InSeat`). A camera's device opens only while a visible
+panel retains the source (`RetainFrameSource`/`ReleaseFrameSource`): that
+table is one of the inputs `ReconcileCameraDemand`
+(`WorldScreenBinder.FrameSources.cs`) recomputes camera demand from on every
 produced frame, alongside every camera-bound screen slot and retained probe
-socket—see the seated-camera section above; the latter (`TryAcquireFrame`)
-reads the current frame, render-thread-side, once per produced frame. `WorldOverlayFrameSources` (`Puck.Overlays.IOverlayFrameSources`)
+socket (see the seated-camera section above). `WorldOverlayFrameSources` (`Puck.Overlays.IOverlayFrameSources`)
 is the integer-keyed adapter the compositor addresses: `WorldHudFeed.BuildPanel`
 resolves each of a `Frame` element's ranked source candidates to a key on the structure rebuild (world
 panels at seat 1, a joined seat's own panel at its own seat), and the
@@ -2227,30 +2242,29 @@ because one kernel run has one host graph; `profile` is honored while source
 `controls` are refused in favor of probe control bindings or camera-screen
 authoring), `view` (a named `cameras[]` row's offscreen render, exported at the
 camera's extent into an image that holds the last complete frame while a
-kernel reads; on Windows a Direct3D 12 simultaneous-access texture, each frame
-published with the value the exporting engine signals on the texture's shared
-fence, which the kernel waits for, and on the Vulkan host the texture and
-fence come from the binder's headless Direct3D 12 device and the render device
-imports both; elsewhere an image of the render device that a kernel on the
-render device reads after the copy its queue holds. A camera extent edit makes
-the export again),
+kernel reads: a device-local image of the render device read on the same queue
+by `GpuDeviceProbeKernelHost`, or — only when a camera-triggered probe on a
+Direct3D 11 camera graph retains the view — a shared Direct3D 12 texture and
+shared fence, imported on Vulkan from the binder's headless Direct3D 12 device;
+a camera extent edit makes the export again),
 `probe` (another declared probe's
 own texture output, read back as a ring). Any other producer is part of the
 shared frame-source vocabulary but is refused on a probe socket until a kernel
 input host exists for it. The kind's `trigger`
 socket decides which host a run attaches to: bound to a `camera` producer
-source, the kernel runs on that sensor's own camera graph; bound to a `view` or
-a `probe` source in a row that binds no camera, it runs on the rendered kernel
-host, which the binder opens and signals once a frame and which cycles the
-kernel whenever its trigger publishes a frame (the shipped `average` kind
-measuring a view is the smallest such probe). On Windows that host is a
-Direct3D 11 device of its own on the render adapter, running the build's
-`<stem>.<entry>.dxbc`; elsewhere it is the render device itself
-(`GpuDeviceProbeKernelHost`), running the build's `<stem>.<entry>.spv` on the
-render thread's queue. A kind that
+source, the kernel runs on that sensor's own camera graph (`Win32D3D11ProbeKernel`,
+`<stem>.<entry>.dxbc`); bound to a `view` or
+a `probe` source in a row that binds no camera, it runs on the render device's
+own kernel host (`GpuDeviceProbeKernelHost`), which the binder opens on the
+render device and signals once a frame on Direct3D 12 (`<stem>.<entry>.dxil`)
+and Vulkan (`<stem>.<entry>.spv`) alike, cycling the kernel on the render queue
+whenever its trigger publishes a frame (the shipped `average` kind measuring a
+view is the smallest such probe). A kind that
 declares an `output` writes a texture each cycle, at the extent its own
-`output.of` socket's source renders at, into a ring the binder provisions (on
-Windows with a shared fence the kernel signals); a screen shows it as a `probe` source
+`output.of` socket's source renders at, into a ring the binder provisions
+(device-local images on the render device for a rendered probe, or shared
+textures and a shared fence when a camera graph's Direct3D 11 device writes
+it); a screen shows it as a `probe` source
 (`screen.source <index> probe <id>`), an imported source instance handed out
 through the capture gate like a camera's, whose order `world.screens` reports,
 and another probe's `probe` socket may read it back as an input in turn.
@@ -2260,7 +2274,7 @@ capture in both boot shapes (headless, every camera/view/probe socket faults
 by name for want of a live feed and a parameter binding finds no composed
 pass; a track-input probe and every axis binding run in full), resolving each
 socket against the binder's live state and (re)attaching the kernel to its
-host (the trigger sensor's open graph, or the render adapter's own host) whenever any socket's generation—or the output
+host (the trigger sensor's open graph, or the render device's own host) whenever any socket's generation—or the output
 ring's—changes; a socket whose source is not ready yet (an unpublished ring,
 an unopened camera) idles the whole probe with that fault and retries every
 frame until it resolves. A camera socket retains its own (seat, sensor,
@@ -2368,8 +2382,8 @@ The `render.skyFieldScale` boot value and a preset's `skyFieldScale` default
 to one; preset application and `world.save` retain the selected fraction. The names are
 the engine's one quality vocabulary (`QualityTiers`), and a preset the world
 does not author is refused by name. The shipped worlds share one table,
-`worlds/standard/quality.puck`: the standard and the Moth basis import it, and a world on
-another basis imports it by name, so every presenting world answers each tier
+`worlds/standard/quality.puck`: the standard and the Moth's suits import it, and a world on
+other defaults imports it by name, so every presenting world answers each tier
 without moving its own boot levers. Render scale applies
 to both seat views and named cameras as each view's ceiling. A layout
 transition's `renderScale` multiplies only the grid rendered inside
@@ -2506,8 +2520,9 @@ every count allocated (`world.counters.read`, measured with
 adds the `gpu` section. Its header names
 the device as its backend reported it at creation — `backend`, `adapter`, PCI
 `vendor` and `device`, the driver version as displayed (`driver`) and as
-reported (`driver.raw`), `api`, and on Vulkan `driver.name`, `driver.id`,
-`conformance` and `pipeline-cache.uuid` — or says `device unavailable` before the device is brought up.
+reported (`driver.raw`), `api`, on Vulkan `driver.name`, `driver.id`,
+`conformance` and `pipeline-cache.uuid`, and on Direct3D 12 the `runtime` its
+device was created from (`os <version>` or `agility <version>`) — or says `device unavailable` before the device is brought up.
 The identity is recorded, never branched on. Once the device is up, a
 `capabilities` line (and a `capabilities` object under `--json`) records what
 it can bind: `descriptor-sets` or `root-signature-words`,

@@ -10,9 +10,9 @@
 // Read the answer with `world.state seatingReport`. `help seating` lists the verbs.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "lab-seating"
 
+import "stage" defaults
 import "../still-noon"
 import "lab-standard"
 import "lab-kit"
@@ -59,52 +59,22 @@ state {
     }
     // Every guest's allowed mask packed in one number, and the key the answer was solved or last refused for.
     slot seatingKey = 0
-    row {
-      name: "seatingSolvedKey"
-      kind: Int
-      value: -1
-      ruleOwned: true
-    }
-    row {
-      name: "seatingRefusedKey"
-      kind: Int
-      value: -1
-      ruleOwned: true
-    }
+    slot seatingSolvedKey = -1 ruleOwned
+    slot seatingRefusedKey = -1 ruleOwned
     // What the solver last said: 0 answered, 1 no legal seating, 2 work budget exhausted. The solve records it itself.
-    row {
-      name: "seatingVerdict"
-      kind: Int
-      value: 0
-      ruleOwned: true
-    }
+    slot seatingVerdict = 0 ruleOwned
     // The answer: each guest's table, -1 before the first solve.
     for g in range(0, guestCount) {
-      row {
-        name: $"seatingSeat{g}"
-        kind: Int
-        value: -1
-        ruleOwned: true
-      }
+      slot $"seatingSeat{g}" = -1 ruleOwned
     }
     // How many seatings the current pins admit, counted beside each answer, and whether the count finished (1) or ran
     // out of its own budget first (0, a lower bound).
     slot seatingCount = 0
     slot seatingCountExact = 0
-    row {
-      name: "seatingStatusText"
-      kind: Text
-      value: "NOT SOLVED"
-      ruleOwned: true
-    }
+    slot seatingStatusText: Text = "NOT SOLVED" ruleOwned
     slot seatingEpoch = 0
     slot seatingShown = -1
-    row {
-      name: "seatingReport"
-      kind: Text
-      value: ""
-      ruleOwned: true
-    }
+    slot seatingReport: Text = "" ruleOwned
   }
 }
 
@@ -156,12 +126,7 @@ rule "seating-solve" {
 // seating exists.
 rule "seating-starved" {
   when seatingRequest == 2
-  transform solveFinite(
-    budget: 1,
-    variables: seatUnknowns,
-    relations: rules,
-    refusal: seatingVerdict
-  )
+  transform solveFinite(budget: 1, variables: seatUnknowns, relations: rules, refusal: seatingVerdict)
   seatingRefusedKey = seatingKey
   seatingStatusText = "UNKNOWN WORK BUDGET EXHAUSTED, NOT PROVEN INFEASIBLE, PREVIOUS SEATING STANDS"
   seatingEpoch += 1

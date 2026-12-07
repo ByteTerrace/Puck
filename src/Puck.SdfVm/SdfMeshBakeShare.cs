@@ -10,8 +10,8 @@ namespace Puck.SdfVm;
 /// <para>Invariant: a waiter is never left waiting on a bake that will not finish. The library's gate is the one place a
 /// share is joined, left and resolved, so a share resolved (its leader done or retired) is gone from the registry before
 /// any later group can join it, and every waiter joined before is handed back. The leader's group resolves its share
-/// through its own <c>Done</c> and <c>Retired</c> setters, the one door every path that finishes or drops a group passes;
-/// a waiter whose leader's bake no frame drives deserts it (<c>SdfMeshPathBake.DesertStalled</c>).</para>
+/// once the group's worker and GPU work have retired. A waiting scene contributes demand to the scene driving the
+/// attempt, so parking cannot strand it.</para>
 /// <para>Which group bakes a geometry never changes what it meshes: a mesh is a function of its geometry and the bake's
 /// identity, which the share's key holds, so the share stays outside the bake's code identity
 /// (<see cref="SdfMeshBakeClosure"/>).</para>
@@ -31,11 +31,7 @@ public sealed class SdfMeshBakeShare {
     /// <summary>Counts each waiting group whose leader finished with no mesh in the library (retired, failed, or its mesh
     /// trimmed from the library before the waiter took it), which then started its geometry again.</summary>
     public static readonly WorkKind Abandoned = new(name: "sdf.mesh-shares.abandoned", unit: "groups", workClass: WorkClass.Pacing);
-    /// <summary>Counts each waiting group that deserted a leader whose residency's background work was never asked for a
-    /// lattice while the waiter's was (a residency no frame renders), and started its geometry itself.</summary>
-    public static readonly WorkKind Stalled = new(name: "sdf.mesh-shares.stalled", unit: "groups", workClass: WorkClass.Pacing);
-
-    private static readonly WorkKind[] DeclaredKinds = [Joined, Landed, SamplesSaved, Abandoned, Stalled];
+    private static readonly WorkKind[] DeclaredKinds = [Joined, Landed, SamplesSaved, Abandoned];
 
     /// <summary>Gets the kinds the counters count, in report order, for a reader that registers the source before a
     /// library exists.</summary>
@@ -57,6 +53,7 @@ public sealed class SdfMeshBakeShare {
     internal SdfMeshGeometry Geometry { get; }
     internal SdfMeshPathBake Bake { get; }
     internal long Samples { get; set; }
+    internal SdfProductOutcome Outcome { get; set; }
 
     // The groups waiting on the share, and whether it has resolved. Under the library's gate.
     internal List<Waiter> Waiters { get; } = [];
@@ -67,7 +64,11 @@ public sealed class SdfMeshBakeShare {
 
     internal bool HasWaiters => (Volatile.Read(location: ref m_waiting) > 0);
 
-    internal void Recount() => Volatile.Write(location: ref m_waiting, value: Waiters.Count);
+    internal void Recount() {
+        var count = Waiters.Count;
+        var was = Interlocked.Exchange(ref m_waiting, count);
+        Bake.ChangeSharedDemand(count - was);
+    }
 
     /// <summary>One group waiting on a share: its bake, the group, and the priority its bake last measured it at, which
     /// the leader's bake ranks its group by when that is higher (<c>SdfMeshPathBake.Prioritize</c>).</summary>

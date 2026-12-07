@@ -2,8 +2,10 @@ namespace Puck.World;
 
 /// <summary>One of the kinematic witnesses a body's own step keeps (<see cref="WorldRuleFacts.KinematicsPrefix"/>):
 /// what its contact phase decided about stepping, snapping, leaving and meeting the ground, sliding off a slope,
-/// pressing without moving and ending a solve inside a surface. Each is a total or a high-water mark over the body's
-/// life since it was activated, never reset, so a reader takes a window by reading at both ends.</summary>
+/// pressing without moving and ending a solve inside a surface, and how fast its latest step moved it. A count or a
+/// longest run is a total or a high-water mark over the body's life since it was activated, never reset, so a reader
+/// takes a window by reading at both ends; a current run, the latest depth, the latest refusal and the speeds say what
+/// the latest step left.</summary>
 public enum WorldKinematicsWitness : byte {
     /// <summary>The step-ups taken: risers the body walked up onto.</summary>
     StepUps = 0,
@@ -51,6 +53,15 @@ public enum WorldKinematicsWitness : byte {
     RefusalY,
     /// <summary>The z coordinate, in metres, of where the body stood when its latest step-up was refused.</summary>
     RefusalZ,
+    /// <summary>How fast the latest step moved the body across its up, in metres a second: the committed displacement
+    /// over the step's own length, whatever drove it.</summary>
+    PlanarSpeed,
+    /// <summary>How fast the latest step moved the body along its up, in metres a second, negative falling: the
+    /// committed displacement over the step's own length.</summary>
+    RiseSpeed,
+    /// <summary>How fast the latest step moved where the body is drawn along its up, in metres a second, negative
+    /// falling: the body's own rise with the change in the ground line that draws it along a stair's pitch.</summary>
+    ShownRiseSpeed,
 }
 /// <summary>Spells and reads <see cref="WorldKinematicsWitness"/> names as a world rule writes them
 /// (<c>kinematics(body, 0, stepUps)</c>).</summary>
@@ -58,7 +69,8 @@ public static class WorldKinematicsVocabulary {
     private static readonly string[] Names = [
         "stepUps", "stepRefusals", "stepRise", "snaps", "leaves", "landings", "airborne", "airborneLongest", "stuck",
         "stuckLongest", "slopeRefusals", "depth", "penetration", "refusalOutcome", "refusalHeight", "refusalNormalX",
-        "refusalNormalY", "refusalNormalZ", "refusalX", "refusalY", "refusalZ",
+        "refusalNormalY", "refusalNormalZ", "refusalX", "refusalY", "refusalZ", "planarSpeed", "riseSpeed",
+        "shownRiseSpeed",
     ];
 
     /// <summary>Gets every witness name, in the order of <see cref="WorldKinematicsWitness"/>.</summary>
@@ -88,7 +100,8 @@ public static class WorldKinematicsVocabulary {
             WorldKinematicsWitness.Penetration or WorldKinematicsWitness.RefusalHeight or
             WorldKinematicsWitness.RefusalNormalX or WorldKinematicsWitness.RefusalNormalY or
             WorldKinematicsWitness.RefusalNormalZ or WorldKinematicsWitness.RefusalX or WorldKinematicsWitness.RefusalY or
-            WorldKinematicsWitness.RefusalZ => CellKind.Fixed,
+            WorldKinematicsWitness.RefusalZ or WorldKinematicsWitness.PlanarSpeed or WorldKinematicsWitness.RiseSpeed or
+            WorldKinematicsWitness.ShownRiseSpeed => CellKind.Fixed,
         _ => CellKind.Int,
     });
 }

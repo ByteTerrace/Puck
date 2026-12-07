@@ -63,5 +63,9 @@ internal static partial class LawRegistry {
             claim: Subjects.CurvatureSplineNearestStation,
             id: "curvature-spline.nearest-station"
         ),
+        ClaimCase(
+            claim: Subjects.CurvatureSplineThroughPoints,
+            id: "curvature-spline.through-points"
+        ),
     ];
 }

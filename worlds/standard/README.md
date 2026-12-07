@@ -1,5 +1,11 @@
 # Puck standard
 
+Every template, function and value the standard declares is listed with its
+signature and what it does in [the standard library
+reference](../../docs/reference/standard-library.md), generated from the comments
+above the declarations. `puck library search <terms>` finds one by what it does.
+This page describes how the pieces fit together.
+
 [`benchmark.puck`](benchmark.puck) is an optional HUD panel imported by the
 debug world. `world.benchmark overlay on|off|auto` shows it on demand, hides
 it, or shows it during a run, and `route.play <route> quiet` plays a route with
@@ -84,9 +90,10 @@ pinned driver ([addons/companion.wat](addons/companion.wat)) flies the body.
 `companionUnlock` and `companionSight` keep what it learns on its owner's
 identity. It carries gadgets as placements attached to its own:
 `companionGadgets` once, then `companionTorch(owner, slot)` (the hand torch of
-[flashlight.puck](flashlight.puck), faced ahead of its owner while lit) and
-`companionCamera(owner, slot)` (a camera that rides it and films its owner, for a
-screen or a HUD frame). The debug world's faerie is one
+[flashlight.puck](flashlight.puck), faced ahead of its owner while lit).
+`companionEye(owner, slot)` is the companion's own eye: a camera on its body
+looking the way it faces, nothing carried, for a screen, a HUD frame or a seat
+framing. The debug world's faerie is one
 (`../debug/companion.puck`), and its lab is `../debug/labs/companion.puck`.
 
 [player-rows.puck](player-rows.puck) holds the one convention every per-player row follows: a row keyed by body declares
@@ -118,6 +125,16 @@ clears a cylinder about its line of sight to just past the wall its zoom step
 names (the camera program's `cut` op), narrowing the view a step at a time, with
 every surface it shows wearing the lens's own look (`lensSight`, the program's
 `shade`). Its lab is `../debug/labs/lens.puck`.
+[construction.puck](construction.puck) is building in play: `socket(...)` and
+`lattice(...)` author where a creation takes another, a creation with a plug
+socket is a module a seat can hold, `buildPlate(...)` lays a lattice plate,
+`blockKit()` adds a tile, a post and a panel that stack by their sockets,
+`diggable(...)` with `digBrushes` lets a creation take cut and fill strokes on a
+quantum lattice inside its bounds, and `builderGrants(...)` lets a world's
+visitors do the same. The authority derives every module's pose from its mount,
+and an authored placement with a `mount` facet is posed the same way. The tool
+a seat builds with is [contexts/construction.puck](contexts/construction.puck).
+Its lab is `../debug/labs/construction.puck`.
 [marks.puck](marks.puck) is players' marks: `playerMarks(place)` gives a ping the
 group sees and a placed mark kept in the character's `marks` crossing pool
 ([identity.puck](identity.puck)), read back with `record(…)` into rows only the
@@ -156,6 +173,7 @@ documents under [`contexts/`](contexts/) hold them:
 | At a tabletop | [`contexts/tabletop.puck`](contexts/tabletop.puck) | `tabletopControls()`: the `tabletop` group's Board page, and the seat library a game's rules read a seated player through (`seatButtons`, `seatHeld`, `seatPress`, `seatStepCell`) | The seat sits at a board: `engagement` reads `tabletop` |
 | At a terminal | [`contexts/terminal.puck`](contexts/terminal.puck) | `terminalPlay(terminals)`, `terminalFamily()`, `terminalCamera(...)`, `terminalRoute()` and `pointerCapture()` | The context button, within a terminal's reach |
 | In conversation | [`contexts/conversation.puck`](contexts/conversation.puck) | `conversationPlay(speakers, script)`: speakers a seat talks with, a script of choices each speaker shows and answers (on a sign whose text reads `conversationLine(number)`), what a choice does (body registers it sets, an action for the world's rules, whether it ends the talk), the `conversation` group and `conversationFamily()` | The context button, within a speaker's reach |
+| Building on foot | [`contexts/construction.puck`](contexts/construction.puck) | `constructionPlay()`: the `construct` row and channel, the pick-up key on the resting page, and the `construct-place` and `construct-dig` groups, whose pages bind the `build.*` verbs and the seat's undo and redo | The pick-up key steps the body's `construct` cell: 1 places, 2 digs, 0 puts the tool away |
 | At a terminal's console | [`contexts/terminal-console.puck`](contexts/terminal-console.puck) | `terminalPlay(console: ...)`'s hidden command line, kept per terminal for the terminal's own screen to show: the `terminal-console` group, `terminalConsoleFamily()`, `terminalConsoleScreen(...)` and `terminalConsolePrompt(...)` for the screen's text, and `terminalWrap(...)` for replies | The console key (the backtick), while engaged at a desk-view terminal |
 
 `contexts/modes.puck` holds the other half of a context: which actions the
@@ -490,12 +508,12 @@ strength that a miss lowers by one, a run of misses that ends the phrase and a m
 all as rows and rules a world refines by id. One `forEach: inputEvents(seat)` rule a seat judges every press a step
 admitted, oldest first, up to `pressesPerStep`. It names no instrument, so a dance's moves are the same call with
 different presses. `instrument.puck` is a library built on it: `instrumentPlay(...)` authors the breath and four vent
-channels, the blank binding page that opens while both triggers are squeezed, the rules that raise and lower the
+channels, the binding page that opens while both triggers are squeezed (blank unless a world passes `breathSources` and
+`ventSources`), the rules that raise and lower the
 instrument, the `instrumentBeat` row of the beat each raised instrument last felt and its `haptics` rows
 (`instrument-beat-<seat>`), and the judge over the vents, and `instrumentFamily(...)` is the input family a world lists
-in its `inputModes` so the vents are accepted only while the instrument is up. The debug
-world's [`bard.puck`](../debug/bard.puck) expands it against its [score](../debug/score.puck); the breath and the vents
-are pressed through the console, since the standard binds no key or button to them.
+in its `inputModes` so the vents are accepted only while the instrument is up. The [bard world](../debug/bard.puck)
+plays the [debug score](../debug/score.puck) on the labs' stage. Press breath and the vents through the console.
 
 `typing.puck` is a library: `typingPlay(...)` authors a typing game with no place or look in it. Words come down lanes
 toward a seat on its world's beat, the seat types one to clear it, and one that arrives costs a life. It authors the

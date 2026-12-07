@@ -22,11 +22,12 @@ namespace Puck.Commands;
 /// <para>Two latches make transitions safe:</para>
 /// <list type="bullet">
 /// <item><description>A source press latches the binding list it resolved, and the matching release resolves to
-/// that same list even if the page — or the active group — changed in between; a held action stays itself, new
-/// presses use the new page. <see cref="SetActiveGroup"/> deliberately touches neither the latches nor the
-/// tracker: a mode flip is a pointer-level switch.</description></item>
-/// <item><description>A completed command chord stays armed until any member releases, regardless of page or
-/// group flips in between — its release edge always fires against the row that pressed.</description></item>
+/// that same list across page flips and across active-group switches that keep the binding; a context change drops
+/// only latches and armed chord rows whose bindings the new group no longer carries, while keeping the chord tracker
+/// intact.</description></item>
+/// <item><description>A completed command chord stays armed until any member releases, or until a group switch moves
+/// into a context that no longer binds that chord — its release edge always fires against the row that
+/// pressed.</description></item>
 /// </list>
 /// All state mutates on the router's single snapshot thread; only the two published references cross threads — the
 /// <see cref="BindingPageView"/> the render-side UI reads via <see cref="ViewFor"/>, and the
@@ -51,11 +52,16 @@ public sealed class PagedInputBindings : IInputBindings, IChordEdgeSource, IInpu
 
     private bool m_scheduledEdgesPending;
 
+    event Action<int>? IInputBindingsReloadSource.ContextChanged {
+        add => ContextChanged += value;
+        remove => ContextChanged -= value;
+    }
     event Action<int?> IInputBindingsReloadSource.Reloading {
         add => Reloading += value;
         remove => Reloading -= value;
     }
 
+    private event Action<int>? ContextChanged;
     private event Action<int?>? Reloading;
 
     private sealed class SlotState {
@@ -226,6 +232,88 @@ public sealed class PagedInputBindings : IInputBindings, IChordEdgeSource, IInpu
     private static void Publish(SlotState state) {
         state.View = state.Profile.ViewOf(rowIndex: state.PageRowIndex);
         state.Wheel = state.Profile.WheelOfRow(rowIndex: state.PageRowIndex);
+    }
+    // Prunes armed command chords and press latches whose bindings the slot's new active group no longer carries.
+    // Still-bound holds keep their latches and armed rows intact so their later releases resolve cleanly; unbound
+    // ones are cancelled by InputRouter on ContextChanged and dropped here so their later physical releases cannot
+    // emit duplicate completions or fire stale bindings.
+    private static void PruneForActiveGroup(SlotState state) {
+        var profile = state.Profile;
+        var groupIndex = state.GroupIndex;
+
+        for (var rowIndex = 0; (rowIndex < state.ArmedRows.Length); rowIndex++) {
+            if (!state.ArmedRows[rowIndex]) {
+                continue;
+            }
+
+            var command = profile.RowAt(rowIndex: rowIndex).Command!;
+
+            if (!profile.GroupBinds(groupIndex: groupIndex, source: command.Source, command: command.Command)) {
+                state.ArmedRows[rowIndex] = false;
+            }
+        }
+
+        if (state.Latches.Count == 0) {
+            return;
+        }
+
+        List<string>? removedLatches = null;
+        List<(string Source, IReadOnlyList<CommandBinding> Surviving)>? updatedLatches = null;
+
+        foreach (var (source, bindings) in state.Latches) {
+            var retainedCount = 0;
+
+            for (var index = 0; (index < bindings.Count); index++) {
+                var binding = bindings[index];
+                var ownerSource = ((binding.Mode == BindingEntryMode.Toggle)
+                    ? BindingSourceIdentity.ForCommand(command: binding.Command, mode: BindingEntryMode.Toggle)
+                    : source);
+
+                if (profile.GroupBinds(groupIndex: groupIndex, source: ownerSource, command: binding.Command)) {
+                    retainedCount++;
+                }
+            }
+
+            if (retainedCount == bindings.Count) {
+                continue;
+            }
+
+            if (retainedCount == 0) {
+                (removedLatches ??= []).Add(item: source);
+
+                continue;
+            }
+
+            var surviving = new CommandBinding[retainedCount];
+            var write = 0;
+
+            for (var index = 0; (index < bindings.Count); index++) {
+                var binding = bindings[index];
+                var ownerSource = ((binding.Mode == BindingEntryMode.Toggle)
+                    ? BindingSourceIdentity.ForCommand(command: binding.Command, mode: BindingEntryMode.Toggle)
+                    : source);
+
+                if (profile.GroupBinds(groupIndex: groupIndex, source: ownerSource, command: binding.Command)) {
+                    surviving[write++] = binding;
+                }
+            }
+
+            (updatedLatches ??= []).Add(item: (source, surviving));
+        }
+
+        if (removedLatches is not null) {
+            for (var index = 0; (index < removedLatches.Count); index++) {
+                _ = state.Latches.Remove(key: removedLatches[index]);
+            }
+        }
+
+        if (updatedLatches is not null) {
+            for (var index = 0; (index < updatedLatches.Count); index++) {
+                var (source, surviving) = updatedLatches[index];
+
+                state.Latches[source] = surviving;
+            }
+        }
     }
     // Abandons a page's in-flight activator progress when it stops being the active page (see SyncChordState,
     // SetActiveGroup, Reset) — a partial Held/Tapped sequence must not silently complete after the player has
@@ -433,6 +521,43 @@ public sealed class PagedInputBindings : IInputBindings, IChordEdgeSource, IInpu
         return fired;
     }
 
+    /// <inheritdoc/>
+    public bool Binds(int slot, string source, string command) {
+        var profile = m_profile;
+        var hasState = (
+            m_slots.TryGetValue(key: slot, value: out var state) &&
+            ReferenceEquals(objA: state.Profile, objB: profile)
+        );
+        var groupIndex = (hasState
+            ? state!.GroupIndex
+            : ResolveGroupIndex(profile: profile, slot: slot)
+        );
+
+        if (profile.GroupBinds(groupIndex: groupIndex, source: source, command: command)) {
+            return true;
+        }
+
+        // A Held row activator's tracker is page-row-scoped and resets when the active page changes. It stays live
+        // only while that exact page row remains active and its tracker is still open.
+        if (hasState) {
+            var activators = profile.ActivatorsOf(rowIndex: state!.PageRowIndex);
+
+            for (var index = 0; (index < activators.Count); index++) {
+                var entry = activators[index];
+
+                if (
+                    (entry.Edge.Mode == BindingEntryMode.Hold) &&
+                    (state.ActivatorTrackers[entry.ActivatorIndex]?.IsHeldOpen ?? false) &&
+                    string.Equals(a: entry.Edge.Source, b: source, comparisonType: StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(a: entry.Edge.Command, b: command, comparisonType: StringComparison.OrdinalIgnoreCase)
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
     /// <inheritdoc/>
     public ReadOnlySpan<BindingChordEdge> DrainChordEdges(int slot) {
         if (
@@ -690,10 +815,11 @@ public sealed class PagedInputBindings : IInputBindings, IChordEdgeSource, IInpu
     /// when the profile declares no such group.</summary>
     /// <param name="group">The group name to look up.</param>
     public string? RestingPageIdOf(string group) => m_profile.RestingPageIdOf(group: group);
-    /// <summary>Sets a slot's active group — the runtime mode flip. A pointer-level switch on the compiled
-    /// profile: the active page re-resolves in the new group against the same held modifiers, while the press
-    /// latches, the chord tracker, and any armed command chords survive untouched (see remarks). The request is
-    /// remembered per slot, so a later <see cref="Reload"/> re-applies it to the new profile.</summary>
+    /// <summary>Sets a slot's active group — the runtime context switch. The active page re-resolves in the new
+    /// group against the same held modifiers, while latches and armed command chords survive for every binding the new
+    /// group still carries and are pruned for bindings it no longer carries; <see cref="IInputBindingsReloadSource.ContextChanged"/>
+    /// notifies the router to keep still-bound holds and cancel only unbound ones. The request is remembered per slot,
+    /// so a later <see cref="Reload"/> re-applies it to the new profile.</summary>
     /// <param name="slot">The logical player slot.</param>
     /// <param name="group">The group name to activate, or <see langword="null"/> for the profile's default group.</param>
     /// <returns><see langword="false"/> when the profile declares no such group (the slot keeps its current group).</returns>
@@ -711,6 +837,15 @@ public sealed class PagedInputBindings : IInputBindings, IChordEdgeSource, IInpu
             return false;
         }
 
+        var hadState = (
+            m_slots.TryGetValue(key: slot, value: out var existing) &&
+            ReferenceEquals(objA: existing.Profile, objB: profile)
+        );
+        var previousGroupIndex = (hadState
+            ? existing!.GroupIndex
+            : ResolveGroupIndex(profile: profile, slot: slot)
+        );
+
         if (group is null) {
             _ = m_requestedGroups.TryRemove(
                 key: slot,
@@ -725,6 +860,11 @@ public sealed class PagedInputBindings : IInputBindings, IChordEdgeSource, IInpu
         if (state.GroupIndex != groupIndex) {
             state.GroupIndex = groupIndex;
             ResolveAndPublishPage(state: state);
+            PruneForActiveGroup(state: state);
+        }
+
+        if (previousGroupIndex != groupIndex) {
+            ContextChanged?.Invoke(obj: slot);
         }
 
         return true;

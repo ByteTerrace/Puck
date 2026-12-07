@@ -10,7 +10,7 @@ public static partial class TestCommand {
     // A worker process stays alive across its legs and boots each scenario in a fresh native host. VerifyHash checks
     // every recorded tick's incremental authority hash against a full recompute during the authored run; the first
     // --workers count carries it, since every count runs the same writes, and --reproduce checks its replay instead.
-    private static bool RunBatch(IReadOnlyList<TestWorld> worlds, string artifact, string runDirectory, int chunk, int[] indices, bool reproduce, string? cacheDirectory, TestLeg leg, bool record, bool verifyHash, bool heavy) {
+    private static bool RunBatch(TestWorkers runner, IReadOnlyList<TestWorld> worlds, string artifact, string runDirectory, int chunk, int[] indices, bool reproduce, string? cacheDirectory, TestLeg leg, bool record, bool verifyHash, bool heavy) {
         var legs = new List<object>();
 
         foreach (var index in indices) {
@@ -34,19 +34,19 @@ public static partial class TestCommand {
                 VerifyHash = verifyHash,
             });
         }
-        return RunWorker(artifact: artifact, batch: Path.Combine(path1: runDirectory, path2: $"batch-{chunk}-{leg.Name}.json"), heavy: heavy, legs: legs);
+        return RunWorker(artifact: artifact, batch: Path.Combine(path1: runDirectory, path2: $"batch-{chunk}-{leg.Name}.json"), heavy: heavy, legs: legs, runner: runner);
     }
     // Writes the legs to `batch` and runs them in one worker process, its streams beside the batch file. A worker that
     // stops advancing (no leg begun or tick reported within the budgets) is cancelled. Each worker process is admitted by
     // the host before it starts, so the replicas of a --workers or --reproduce run never start into another lane's peak.
-    private static bool RunWorker(string artifact, string batch, bool heavy, IReadOnlyList<object> legs) {
+    private static bool RunWorker(string artifact, string batch, bool heavy, IReadOnlyList<object> legs, TestWorkers runner) {
         File.WriteAllText(path: batch, contents: JsonSerializer.Serialize(value: legs));
-        WorldLaunch launch;
+        TestWorkers.Admitted launch;
 
         // The wait comes before the watchdog starts: the watchdog bounds a started worker's progress, never the host's headroom.
         try {
-            launch = WorldLaunch.Admit(request: new WorldLaunchRequest(Artifact: artifact, Step: "test worker") {
-                Arguments = ["--test-batch", batch],
+            launch = runner.Admit(request: new WorldLaunchRequest(Artifact: artifact, Step: "test worker") {
+                Arguments = runner.Arguments(batch: batch),
                 HeavySuite = heavy,
                 Shape = WorldShape.TestBatch,
             });
@@ -63,9 +63,10 @@ public static partial class TestCommand {
         using var error = new StreamWriter(path: (batch + ".stderr.log"));
 
         try {
-            var process = admitted.Run(
-                input: string.Empty, cancellationToken: watchdog.Token, timeout: Timeout.InfiniteTimeSpan,
-                retainOutput: false,
+            var exitCode = runner.Run(
+                admitted: admitted,
+                batch: batch,
+                cancellationToken: watchdog.Token,
                 onOutput: line => {
                     ((line.Stream == CliProcessOutputStream.Stdout) ? output : error).WriteLine(value: line.Line);
                     if (line.Line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[test.batch: begin ")) {
@@ -78,10 +79,10 @@ public static partial class TestCommand {
 
             output.Flush();
             error.Flush();
-            if (process.ExitCode != 0) {
-                Console.Error.WriteLine(value: $"ERROR: test batch {batch} exited {process.ExitCode}; transcripts under {batch}.*.log");
+            if (exitCode != 0) {
+                Console.Error.WriteLine(value: $"ERROR: test batch {batch} exited {exitCode}; transcripts under {batch}.*.log");
             }
-            return (process.ExitCode == 0);
+            return (exitCode == 0);
         } catch (OperationCanceledException) when (watchdog.IsCancellationRequested) {
             error.WriteLine(value: "The test batch stopped advancing; unfinished legs are refused.");
         } catch (Exception exception) when ((exception is InvalidOperationException or System.ComponentModel.Win32Exception)) {

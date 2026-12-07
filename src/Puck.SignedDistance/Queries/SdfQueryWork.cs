@@ -20,8 +20,12 @@ public static class SdfQueryWork {
     public static WorkKind GradientTaps { get; } = new(name: "sdf.queries.gradient-taps", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gradients answered by one forward-mode walk (a region's tape, or the culled stream), in place of six taps.</summary>
     public static WorkKind GradientWalks { get; } = new(name: "sdf.queries.gradient-walks", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>The instructions the forward-mode gradient walks visited, a refused walk's included: the gradient
+    /// reader's peer of the point walk's <c>sdf.point.instructions</c>.</summary>
+    public static WorkKind GradientInstructions { get; } = new(name: "sdf.queries.gradient-instructions", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gradient requests whose taps or normalization could not produce a gradient.</summary>
     public static WorkKind FailedGradients { get; } = new(name: "sdf.queries.gradients.failed", unit: "count", workClass: WorkClass.Pacing);
-    /// <summary>Process totals; read twice to measure a window. March samples are accumulated locally and published once per march.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.queries", kinds: [Marches, Samples, ExactSamples, BoundSamples, FailedSamples, Gradients, GradientWalks, GradientTaps, FailedGradients]);
+    /// <summary>Process totals; read twice to measure a window. March samples are accumulated locally and published once
+    /// per march. Every field-reading thread counts here, so the counts are sharded per thread.</summary>
+    public static ShardedWorkCounterSet ProcessWork { get; } = new(name: "sdf.queries", kinds: [Marches, Samples, ExactSamples, BoundSamples, FailedSamples, Gradients, GradientWalks, GradientInstructions, GradientTaps, FailedGradients]);
 }

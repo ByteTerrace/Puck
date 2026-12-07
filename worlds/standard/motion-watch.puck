@@ -1,0 +1,179 @@
+// Motion watch: what a body's movement did, tick by tick, over windows a test chooses, for its `expect` lines to judge.
+// A test that reads a body only where it ends proves where it got to, not how: a climb that stumbles up a stair, a run
+// that stalls at every edge or a slope that speeds the body up all end in the right place. A module library: it hands
+// its importers one template and emits no document.
+//
+//   import "../../standard/motion-watch"
+//   motionWatch(windows: [{ name: "flight", box: [[66.8, -1, -17.2], [69.2, 3, -14]] }], states: ["mantling"])
+//
+//   test "she walks up the stair" {
+//     when { … }
+//     expect {
+//       motionLeaves["flight"] == 0
+//       motionSpeedMin["flight"] >= 4.9
+//       mantlingTicks["flight"] == 0
+//     }
+//   }
+//
+// A window watches the ticks after `motionFrom[w]` through `motionTo[w]`, both counted on the world's own `$tick` (the
+// window's own `from` and `to`, which a test's `given` may move; with neither, the whole run), on which the body's foot
+// point stands inside the window's `box`, the corners of an axis-aligned box in world metres; a window with no box
+// watches wherever the body is. Each row below is keyed by window name. Speeds are the body's own kinematic witnesses
+// (`planarSpeed` and `riseSpeed`), metres a second over each step's own length, so a claim reads the same at any
+// simulation rate. Over the ticks a window watched:
+//
+//   motionTicks, motionGrounded   the ticks, and of them the ticks the body ended standing on ground
+//   motionSpeedMax/Min/Mean       how fast a grounded step moved the body across its up: the fastest, the slowest and
+//                                 the mean
+//   motionPathMax/Min             how fast a grounded step moved it along its path, across and along up together: the
+//                                 walk's own speed on a slope or a stair
+//   motionRiseMax, motionFallMax  the fastest a grounded step moved it up and down along its up, both positive
+//   motionShownPathMax/Min        how fast a grounded step moved where the body is drawn along its path (`shownRiseSpeed`
+//                                 with `planarSpeed`): on a stair, the walk along the flight's line, where the body
+//                                 itself climbs a riser at a time
+//   motionAirborne                the longest airborne run, in seconds, the window saw
+//   motionLeaves, motionLandings, motionStepUps, motionStepRefusals, motionSnaps, motionSlopeRefusals
+//                                 the body's kinematic counts the window's steps added
+//   motionTopY                    the highest the foot point stood, metres
+//   motionLeftX/Y/Z               where the foot point stood on the first watched tick the body had left the ground, so
+//                                 a claim reads how far past an edge it went before it fell; 0 until it leaves
+//   <state>Ticks                  for each of `states`, the ticks one of the body's state registers read above zero (a
+//                                 timer that runs while an action holds, such as a mantle)
+//
+// `bodyIndex` is the watched body's population index.
+
+template motionWatch(windows, bodyIndex = 0, states = []) {
+  let names = map(windows, w => w.name)
+  let counts = [
+    { row: "motionLeaves", witness: "leaves" }
+    { row: "motionLandings", witness: "landings" }
+    { row: "motionStepUps", witness: "stepUps" }
+    { row: "motionStepRefusals", witness: "stepRefusals" }
+    { row: "motionSnaps", witness: "snaps" }
+    { row: "motionSlopeRefusals", witness: "slopeRefusals" }
+  ]
+
+  state {
+    world {
+      table motionFrom capacity(length(names)) {
+        for w in windows {
+          $"{w.name}" = (w.from ?? 0)
+        }
+      }
+      table motionTo capacity(length(names)) {
+        for w in windows {
+          $"{w.name}" = (w.to ?? 1000000000)
+        }
+      }
+      // `<count>Seen` holds the body's count as the window's rule last read it; `motionPrimed` says it has read once.
+      for row in concat(
+        ["motionTicks", "motionGrounded", "motionPrimed"],
+        map(counts, c => c.row),
+        map(counts, c => $"{c.row}Seen"),
+        map(states, s => $"{s}Ticks")
+      ) {
+        table $"{row}" capacity(length(names)) {
+          for n in names {
+            $"{n}" = 0
+          }
+        }
+      }
+      for row in ["motionSpeedMax", "motionSpeedSum", "motionSpeedMean", "motionPathMax", "motionShownPathMax", "motionRiseMax",
+        "motionFallMax", "motionAirborne", "motionLeftX", "motionLeftY", "motionLeftZ"
+      ] {
+        table $"{row}" capacity(length(names)) {
+          for n in names {
+            $"{n}" = 0.0
+          }
+        }
+      }
+      // A minimum starts above any speed or height a body reaches, so the first watched tick sets it; a maximum height
+      // starts below any.
+      for row in ["motionSpeedMin", "motionPathMin", "motionShownPathMin"] {
+        table $"{row}" capacity(length(names)) {
+          for n in names {
+            $"{n}" = 1000000.0
+          }
+        }
+      }
+      table motionTopY capacity(length(names)) {
+        for n in names {
+          $"{n}" = -1000000.0
+        }
+      }
+    }
+  }
+
+  for w in windows {
+    let key = w.name
+    let box = (w.box ?? [[-1000000, -1000000, -1000000], [1000000, 1000000, 1000000]])
+
+    rule $"motion-watch-{key}" {
+      local planar = kinematics(body, bodyIndex, planarSpeed)
+      local rise = kinematics(body, bodyIndex, riseSpeed)
+      local shownRise = kinematics(body, bodyIndex, shownRiseSpeed)
+      local x = bodyPosition(body, bodyIndex, x)
+      local y = bodyPosition(body, bodyIndex, y)
+      local z = bodyPosition(body, bodyIndex, z)
+      when $tick > motionFrom[key] and $tick <= motionTo[key]
+      mode: Level
+      if x >= box[0][0] and x <= box[1][0] and y >= box[0][1] and y <= box[1][1] and z >= box[0][2] and z <= box[1][2] {
+        motionTicks[key] = (motionTicks[key] + 1)
+        if motionPrimed[key] == 1 {
+          if motionLeaves[key] == 0 and kinematics(body, bodyIndex, leaves) > motionLeavesSeen[key] {
+            motionLeftX[key] = x
+            motionLeftY[key] = y
+            motionLeftZ[key] = z
+          }
+          for c in counts {
+            $"{c.row}"[key] = ($"{c.row}"[key] + (kinematics(body, bodyIndex, c.witness) - $"{c.row}Seen"[key]))
+          }
+        }
+        if kinematics(body, bodyIndex, airborne) > motionAirborne[key] {
+          motionAirborne[key] = kinematics(body, bodyIndex, airborne)
+        }
+        if y > motionTopY[key] {
+          motionTopY[key] = y
+        }
+        if fact(body, bodyIndex, Grounded) == 1 {
+          motionGrounded[key] = (motionGrounded[key] + 1)
+          motionSpeedSum[key] = (motionSpeedSum[key] + planar)
+          motionSpeedMean[key] = (motionSpeedSum[key] / motionGrounded[key])
+          if planar > motionSpeedMax[key] {
+            motionSpeedMax[key] = planar
+          }
+          if planar < motionSpeedMin[key] {
+            motionSpeedMin[key] = planar
+          }
+          if squareRoot(((planar * planar) + (rise * rise))) > motionPathMax[key] {
+            motionPathMax[key] = squareRoot(((planar * planar) + (rise * rise)))
+          }
+          if squareRoot(((planar * planar) + (rise * rise))) < motionPathMin[key] {
+            motionPathMin[key] = squareRoot(((planar * planar) + (rise * rise)))
+          }
+          if squareRoot(((planar * planar) + (shownRise * shownRise))) > motionShownPathMax[key] {
+            motionShownPathMax[key] = squareRoot(((planar * planar) + (shownRise * shownRise)))
+          }
+          if squareRoot(((planar * planar) + (shownRise * shownRise))) < motionShownPathMin[key] {
+            motionShownPathMin[key] = squareRoot(((planar * planar) + (shownRise * shownRise)))
+          }
+          if rise > motionRiseMax[key] {
+            motionRiseMax[key] = rise
+          }
+          if (0 - rise) > motionFallMax[key] {
+            motionFallMax[key] = (0 - rise)
+          }
+        }
+        for s in states {
+          if bodyState(body, bodyIndex, s) > 0 {
+            $"{s}Ticks"[key] = ($"{s}Ticks"[key] + 1)
+          }
+        }
+      }
+      for c in counts {
+        $"{c.row}Seen"[key] = kinematics(body, bodyIndex, c.witness)
+      }
+      motionPrimed[key] = 1
+    }
+  }
+}

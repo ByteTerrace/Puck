@@ -2,9 +2,9 @@
 // --prototype <id>` judges its form in seconds without a World.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "gallery-kit"
 
+import "stage" defaults
 import "../standard/architecture"
 
 // The fan shade's easing, and the cell its preview follows.

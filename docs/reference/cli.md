@@ -125,9 +125,12 @@ The index below links each verb to the section that explains what help cannot
 | [`puck lanes`](#puck-lanesone-line-per-worktree) |
 | [`puck laws`](#puck-laws-provea-law-against-its-fix) |
 | [`puck lease`](#puck-leaseshared-machine-work) |
+| [`puck library`](#puck-librarythe-standard-library) |
 | [`puck lint`](#the-puck-dsl-verbs) |
 | [`puck locks`](#puck-locksrestore-lock-files) |
+| [`puck look`](#puck-looka-place-from-every-side) |
 | [`puck lsp`](#the-puck-dsl-verbs) |
+| [`puck map`](#puck-mapa-world-from-above) |
 | [`puck mcp`](../../src/Puck.Mcp/README.md) |
 | [`puck measure`](#puck-measurequeued-measurement-windows) |
 | [`puck mesh`](#puck-mesh-auditbaked-mesh-audit) |
@@ -231,7 +234,8 @@ same trap with a private cache per run, in `.github/actions/setup-puck`.
 An installed tool keeps its revision while the checkout moves on. Run inside a
 Puck checkout, `puck --version` and `puck mcp --profile operator` print
 `puck: this CLI was built at <commit>, but the checkout at <root> is at <HEAD>`
-on stderr when the two differ; reinstall as above when the tool's behavior
+on stderr when the commits between the two change a build input (anything but
+Markdown, `docs/`, `worlds/` and `.claude/`); reinstall as above when the tool's behavior
 should match the checkout's. An MCP client launches the installed tool, so its
 server log carries that line. Outside a checkout, or without git, the check
 says nothing; the tool never needs a checkout to run.
@@ -311,13 +315,12 @@ committed or compared by a gate.
 ```sh
 puck artifacts capture | restore | test-world
 puck artifacts test-windows [--shard <index> --shards <count>]
-puck artifacts coverage [--results <directory>]
 puck docs build [--output <directory>] [--site <path>]
 puck bundle create <directory> <commit>
 puck bundle verify <directory> <commit>
 puck world prepare <primary-world> --output <directory>
 puck world federate <world>@<ip:port> <world>@<ip:port>... --output <directory>
-puck world player <package|entry> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--worlds-only] [--bake-seconds <seconds>] [--channel-url <url> [--channel-name <name>]]
+puck world player <package|entry> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--worlds-only] [--bake-seconds <seconds>] [--direct3d-agility] [--channel-url <url> [--channel-name <name>]]
 puck world host build <package> --output <directory> [--extension <project>...] [--tls-front]
 puck world host fetch <signed tree> --to <install root> [--source <url|directory>]
 puck world host install | serve --silo <file> [--mcp <file>] [--extensions-dir <directory>] | tls --machine <file> | guard <request> | probe | request <method> <path> [--timeout-seconds <seconds>]
@@ -349,14 +352,8 @@ that read a build tree (`--filter-not-trait Category=BuildTree`), which a
 restored archive is not. `--shard <index> --shards <count>` runs one zero-based
 shard of the manifest, one per CI runner: the shards deal it round-robin in
 ordinal order, so together they run every assembly exactly once. Without them
-the one shard is the whole manifest. Each run also writes a Cobertura line-coverage
-report beside its TRX report (`build/CodeCoverage.config` selects the `Puck.*`
-assemblies), kept in its compact form (`.coverage.tsv`: per file, the lines hit and missed). `coverage` merges every report, Cobertura or compact, under `--results` (default
-`artifacts/test-results`), writes the verdict and every uncovered line range to
-`coverage.txt` there, and exits 1 unless every measured `src/` line is covered and
-every `src/` project in `Puck.slnx` was loaded, leaving out the verification harnesses (the `Puck.*.Post` emulator
-batteries, which the suites run to reach the cores they check) and the prefixes
-`build/CoverageHardwareOnly.txt` lists as reachable only on real hardware (a GPU, or a real mouse and foreground window). `docs build` is described with [the `docs` family](#puck-docsthe-documentation-family). `bundle create` writes a stable
+the one shard is the whole manifest. Each run writes its TRX report to
+`artifacts/test-results`. `docs build` is described with [the `docs` family](#puck-docsthe-documentation-family). `bundle create` writes a stable
 deployment manifest containing the source commit and every file's SHA-256.
 `bundle verify` checks provenance, containment, hashes, and the complete inventory,
 including hidden files.
@@ -396,8 +393,14 @@ and contacts the supplied host. `wasm build` exports the Rust guest variants
 in `wasm/builds.json` through the addon loader's counted cache; its `dist` outputs
 are ignored exports. `world prepare` also writes a prewarmed `derived` store into
 its output, holding only what the prepared worlds reference: the AGB BIOS when a
-machine of the `advanced-gaming-brick` engine takes the bundled firmware, and each
-Rust addon guest variant an addon row's module path names. A world that references
+machine of the `advanced-gaming-brick` engine takes the bundled firmware, each
+Rust addon guest variant an addon row's module path names, and the map's ground of
+each world that shows its map (a screen or HUD frame naming the `worldMap`
+producer). That ground is derived from the field a World presents the world with
+(`WorldPresentationField.Of`), over the lattice the map producer draws, so the
+player's minimap reads it at its first boot. It takes the highland about five
+seconds on twelve threads. A world whose field reads values no key names (a
+sampled field) is skipped and named, and its player derives the ground. A world that references
 neither needs no `clang`, `ld.lld` or Rust toolchain; one that does needs them at
 prepare time. `prewarm --output <player>` prepares every BIOS and addon variant the
 engine can derive, for a player executable directory; the artifact producer
@@ -414,12 +417,14 @@ extensions, or the engine's own, provide that sign-in, selected as a booting Wor
 selects it. A player of the build then joins with
 `--connect <host:port> --authentication-config-file world-authentication.json`. The verb then builds `Puck.World` in Release
 with SPIR-V under the build lease and publishes it self-contained for this
-machine's runtime; publishes the stub and the installer (`Puck.Launcher.Setup`)
+machine's runtime, without the Direct3D 12 Agility SDK unless `--direct3d-agility`
+opts the build into it and its licence duties ([vendor binaries](../decisions/runtime-and-delivery.md#vendor-binaries));
+publishes the stub and the installer (`Puck.Launcher.Setup`)
 self-contained, one file each, into `launcher/`; and ships only the packages the entry
 reads. The argument is a package folder (its manifest names the entry) or a `.puck`
 source or `.world.json` document inside one. The verb composes the entry's worlds
 and records every file the composition reads through the compile door
-(`CompileInputs`: each import, basis, neighbour, library and asset); the package
+(`CompileInputs`: each import, neighbour, library and asset); the package
 owning a file is the nearest `manifest.json` at or above it
 (`WorldPackageManifest.TryFindRoot`). It compiles the world sources among those
 files into `worlds/` and copies every other file of those packages beside them
@@ -429,9 +434,9 @@ compiled, copied or validated, and `player.json` lists the shipped ones under
 `packages`. A file the composition reads that lies in no package ships as itself.
 `--worlds-only` stops after `worlds/`, with no engine publish, cache or boot, and
 leaves the folder marked incomplete. The verb also exports the composed worlds' specialized shading kernels into
-`derived/` as `world prepare` does, prewarms the AGB BIOS and Rust addon guests
-those worlds reference there (so a world that references them needs the toolchains
-above), and prepares every file a machine of the
+`derived/` as `world prepare` does, prewarms the AGB BIOS, the Rust addon guests
+and the map grounds those worlds reference there (so a world that references the
+first two needs the toolchains above), and prepares every file a machine of the
 package can mount from its content folders into `cache/derived/`. It then boots
 the published engine itself, windowed, with `--cache-dir cache`. Every boot
 waits for its bakes to settle where it spawns and then at each spawn point the
@@ -789,7 +794,7 @@ AppBundle), the world schema bundle (the same `WorldSchema.Export`/`Bundle` path
 `--worlds` package's entry reads, named relative to the worlds tree that holds
 the packages), the world documents it authors, the one fully-composed root
 world (the package manifest's entry, resolved through its whole
-basis-and-imports graph, parsed, migrated, validated, and re-serialized), and every off-disk asset a music/table/tune/patch row
+imports graph, parsed, migrated, validated, and re-serialized), and every off-disk asset a music/table/tune/patch row
 references—all content-addressed under
 `<tree>/objects/sha256/<hex[0..2]>/<hex64>` (the same layout `puck publish`'s
 dry-run and `Puck.Launcher.Release.DirectoryReleaseSource` already read) and
@@ -839,7 +844,7 @@ case-insensitively: two files whose document names differ only in case
 
 The `documents` list holds every document that workspace authors, anywhere
 under the worlds directory. A document is named by its document name, the
-spelling a `basis` or an `imports[].document` uses: `games/klondike`, `puck`,
+spelling an `imports[].document` uses: `games/klondike`, `puck`,
 `standard`, `shards/quilt-ne`. `sources` is the only list whose names are
 files. Each document carries its JSON (a source's compiled output, or a
 sourceless document's own bytes), and its `source` names the `sources` file
@@ -857,7 +862,7 @@ declaring `north` beside `beacons/North.world.json` or `beacons/North.puck` is
 refused, and so is the exact name beside `beacons/north.world.json` or
 `beacons/north.puck`, because a reference to `beacons/north` resolves to that
 file and never to the declared world. Each role is derived from the document: `shard` under
-`shards/`, `basis` for `standard`, `world` for a document with a `documentId`,
+`shards/`, `standard` for `standard`, `world` for a document with a `documentId`,
 and `fragment` otherwise. The root is the world production hosts, `debug`
 (`worlds/debug/debug.puck`, the same world `world prepare`
 packages for the silo). It resolves by name like every other document, so it can
@@ -891,6 +896,7 @@ puck shaders compare <expected> [<actual>] [--build [--cache <directory>]]
 puck shaders compile <source> --output <directory> [--name <name>] [--toolchain <directory>] [--stage compute|vertex|fragment] [--entry <name>]
 puck shaders generate [--check]
 puck shaders interface <source> [--write] [--echo]
+puck shaders loop-weight <file>... [--toolchain <directory>]
 puck shaders package <source> --output <directory> [--root <directory>] [--toolchain <directory>] [--cache <directory>] [--json]
 puck shaders pipeline <source> [--inspect] [--toolchain <directory>] [--cache <directory>]
 puck shaders specialize <world> [--tree <directory>] [--target dxil|spirv] [--cache <directory>] [--includes] [--compile] [--serial] [--profile <directory>] [--edit-probe]
@@ -906,6 +912,14 @@ plan returns exit code 1, and compilation errors identify the source location.
 A missing source, an unknown `--stage`, an unreadable file, a
 missing shader tool, or a source edited while it was read is a refusal: exit 2,
 reported as `puck shaders <verb>: <path>: <why>`.
+
+`loop-weight` prints, for each function a DXIL kernel defines, its instruction
+count, its deepest loop nesting, how many instructions sit at each loop depth,
+and the sum over its instructions of 2 raised to each one's depth. WARP's shader
+JIT does work that grows with that sum
+([WARP's quadratic JIT](../upstream/warp-jit-quadratic.md)). A `.dxil` file
+is disassembled with `dxc -dumpbin`; any other file is read as the disassembly
+`dxc -Fc` writes. A Windows build writes each kernel's DXIL beside its source.
 
 `specialize` composes one world's declared shade programs and plans the same
 per-program kernels as runtime specialization, without booting a World or opening a GPU
@@ -1300,8 +1314,9 @@ floor left over (`ram-covered`). The line also prints the kind's expected whole 
 judges: the difference is clean mapped-file and image pages the system shares and reclaims,
 so a refusal can be read against both. The expected figures are this machine's own: each
 kind of start (a windowed World also by backend and by warm or cold mesh store) keeps its
-last ten observed peaks under the lease root and expects their high percentile, and a World
-that reported ready records its peaks as it stops. Until a kind has a record its private bytes
+last ten observed peaks under the lease root. Cold windowed bakes use the largest recent peak.
+Other starts use their high percentile. A ready World records its peaks before an interactive
+shutdown. Until a kind has a record its private bytes
 are the World's memory budget here (three quarters of installed memory, at most the
 large-machine figure) and its private working set is 0.7 of that, held to the free memory
 the idle machine leaves above the pressure floor, so a kind never measured still runs on a
@@ -1780,10 +1795,9 @@ assembly changed), so a boot runs precompiled code rather than compiling every
 method it calls. Every MSBuild run the CLI starts in a checkout (`dotnet build`,
 `publish`, `pack`, `restore` or `msbuild`, whichever verb starts it) first takes
 that checkout's `obj/puck-build.lock` (`CliCheckoutBuildLock`) and holds it
-until the run exits, so two builds never write one checkout's outputs at once;
-a run that waits says so on standard error. A `dotnet build` started by hand
-takes no lock: run it through `puck lease build -- dotnet build …` when a tool
-may build the same checkout meanwhile. A World started from the checkout's
+until the run exits. A run that waits says so on standard error. Follow the
+[checkout build rules](../development/contributing.md#build-output-and-hard-links)
+for a hand build. A World started from the checkout's
 `bin` (`dotnet run`) holds those assemblies open, so a store build of the same
 checkout fails while it runs. A run that finds another run building the same key waits for that build
 and uses it. The progress line
@@ -2030,6 +2044,7 @@ puck test <path> --record <dir>        keep each world's hashes, snapshots, expo
                                        under <dir>/<world> (lane scratch, never committed)
 puck test <path> --compare <dir>       require each world to match its recording under <dir>
 puck test <path> --cache-dir <dir>     share this device-cache root across workers and runs
+puck test <path> --measure             report compile work and allocation for preparation and kept publication at exit
 puck test <path> --json                one JSON object per world, then one of totals, on standard
                                        output; every text line goes to standard error
 puck test -h / --help                  this text
@@ -2055,7 +2070,7 @@ overrides their root. Cache entries publish atomically; concurrent misses may
 derive the same entry, and eviction simply makes the next reader derive it again.
 
 A source compiles through the compile cache the game shares (`compilations` in
-the [per-user Puck directory](../development/contributing.md#per-user-directory)), as does every basis and import its test
+the [per-user Puck directory](../development/contributing.md#per-user-directory)), as does every import its test
 worlds are staged with, so a run over an unchanged source compiles nothing a
 previous run or boot already compiled. A held compile stands only while every
 file it read, and every path it probed, is unchanged.
@@ -2090,7 +2105,13 @@ the extra shutdown ticks). Executable build reuse is reported separately.
 A worker process stays alive across its scenarios (the first boot in a process
 pays the one-time start-up; later boots are cheaper) and boots each scenario
 through the normal World composition root into a fresh native host with its own
-state directory. No authority, clock, session allocator, guest memory, client
+state directory. The CLI and the local Operator's `puck_test` run one batch per
+worker (`--test-batch`). A worker can also serve batch after batch
+(`--test-serve`, `TestWorkers.Held`), so a later run reuses its compiled code and
+kept evaluations. That stays off until other processes' admission can see a kept
+worker's batch and its build stays pinned while it runs. A directory's sweep stays
+inside the checkout it starts in. It descends into no nested checkout (a worktree
+under `.claude/worktrees`) and follows no link (`WorldCompileSession.TryCarriers`). No authority, clock, session allocator, guest memory, client
 input producer or schedule carries from one scenario to the next. Reproduction
 requires a capturable starting checkpoint. Native dependency validation,
 singleton identity in child scopes and caller ownership of supplied singleton
@@ -2380,9 +2401,79 @@ error or a file that is not a readable report.
 
 ---
 
+## `puck look`—a place from every side
+
+`puck look <world> --attach <running World>` captures a running World through each of the world's fixed cameras and
+writes the stills, one contact sheet of them and the same sheet in five grey values. A look is judged from every side
+on settled scenes, and this takes all of them in one command.
+
+```sh
+puck look worlds/debug/labs/highland.puck --attach <process id> --cameras highland-overview,highland-cliff --output look
+```
+
+- **What it does at each camera.** It frames the camera (`view.override layout <name>`), waits for the bakes to stand
+  at their demanded detail (`world.wait residency`, up to `--settle` seconds, 1 to 600, 90 by default) and takes a settled
+  capture. The World keeps the last camera's view.
+- **The cameras.** Every fixed camera the document authors, in order, or those `--cameras` names. A world that
+  imports the standard also holds its character cameras, so a place usually names its own.
+- **What it writes** into `--output` (`look` by default): `<camera>.png` for each still; `sheet.png`, the stills
+  box-filtered to tiles `--tile` pixels wide (64 to 1920, 640 by default), row-major in the order taken, two columns for up to
+  four stills and three beyond; and `values.png`, the same sheet with each pixel at the grey of its value band, which
+  shows a scene's value masses with its colour and detail taken away.
+- **What it prints** for each still: its tile on the sheets; its mean luma (Rec. 709 weights over the display-encoded
+  channels); the share of its pixels in each of five equal value bands, dark to light; its three strongest hues among
+  twelve named ones, each with its share of the pixels and its mean saturation (pixels under 0.15 saturation count
+  toward no hue); whether its bakes settled; and the capture's own answer. A scene with one band holding most of its
+  pixels has no value structure, and a palette is read from the hue line as numbers.
+
+Exit codes: 0 written, 1 the World or the document could not be read or no still was taken, 2 a usage error.
+
+---
+
+## `puck map`—a world from above
+
+`puck map <world>` draws a world from above as a PNG and prints one legend line for each mark, headless and
+deterministically from the world's own documents, so a person, a test or an agent can read what is where without a
+screenshot. A running World draws the same map with its live bodies (`world.map`), and the `worldMap` image producer
+shows it round a body on a screen or in a HUD panel (the standard's `minimapPanel`, in `maps.puck`).
+
+```sh
+puck map worlds/debug/labs/highland.puck --output .claude/scratch/highland.png --field moisture
+```
+
+- **The ground** is the world's presentation query field (the solid scene a camera, a probe and a pick ask), as its
+  ground query answers it, shaded by height with a light from the north-west and contour lines, and greyed where it
+  is too steep to walk.
+- **Over it** lie a field lattice row as a wash (`--field <row>`), every scatter copy the world's generator places at
+  the fields' authored values as a dot coloured by prototype (dense cover as a faint wash; `--no-scatter` leaves them
+  out), each other placement's origin, the routes' paths, the fixed cameras' view wedges and the spawn points.
+- **The rectangle** defaults to the spawn points and fixed cameras, padded 40 m; `--bounds minX,minZ,maxX,maxZ` names
+  one. `--pixels` sets the longer side (16 to 4096, default 512). North (-Z) is up.
+
+The ground's heights are one derived product (`WorldGroundHeights`) that `puck map`, `world.map` and the `worldMap`
+producer share.
+
+- **Tiles:** the ground is the world's own lattice, anchored at its origin, so maps of one cell share their tiles. Each
+  tile of 32 columns is derived from the part of the solid field that can hold a surface over it
+  (`SdfFieldEvaluator.TryRestrictOver`): the instances whose solid reaches its column, evaluated alone.
+- **Proofs:** each tile proves the air over its columns empty with that part's box bounds, so each column's probe starts
+  just above its own ground. The probes take over-relaxed sphere steps and stop within a sixty-fourth of a column.
+- **Cache:** a tile is cached across runs under the key of that part, its place, the column edge and the heights
+  searched. An edit re-derives only the tiles of the instances it changed: moving the highland's ruins a metre
+  re-derives 16 of its 182 tiles in about two seconds. A change to only a look (a colour, a paint) keeps every key. A
+  player package carries the minimap's tiles prewarmed (`world prepare`, above).
+- **One field:** the map builds the same field a World presents (`WorldPresentationField.Of`, its screen faces
+  included), so the tools and a World share their tiles.
+
+The output's second line says how many tiles were read back and how many derived. It also gives the box bounds,
+probes and field samples the derived tiles took, and how many regions the field's index recorded. The highland
+basin's 386-by-372 map derives from nothing in about six seconds on the Steam Machine's twelve threads. Scatter copies
+cost more than the ground, since each is a ground projection of its own; `--no-scatter` leaves them out.
+
 ## `puck motion`—tick-pinned motion stills and contact sheets
 
-`puck motion` is the one command for judging how the Moth moves. It boots the
+`puck motion` is the one command for judging how the Moth moves, and how a
+camera moves ([camera shots](#camera-shots)). It boots the
 real `Puck.World` on the world `--world` names (required: the world whose layout
 the scenarios or the route are written for; windowed, always with `--devices none`, with a
 state directory of its own that the run removes), turns `world.lockstep` on
@@ -2594,8 +2685,10 @@ old debug world's prior-art manifest sits in `experimental/debug-world/motion.sc
 | `pose` / `spawn` | `[x, y, z, yawDegrees]` or a `spawnPoints` id (`spawn` replaces `pose`). World coordinates; the shipped file defaults to the grid lane's start, `[32, 0, -26.5, 0]`. |
 | `settle` | Ticks body 0 stands still after the reset and before tick 0, at least 8. Default 45. |
 | `steps` | `{ "at": <tick>, "run": "<console line>" }`, pinned `at` ticks after tick 0: `body.fly`, `body.press`, `player.signal`, `body.pose`, any verb `world.at` admits. `world.at`, `world.wait`, `quit` and `world.screenshot` are refused; the verb owns them. A step at a tick runs before the still of that tick, and a `body.*` step applies in the tick after it, so a still at the step's own tick shows the state before it. |
-| `capture` | The ticks to capture, counted from tick 0: whole numbers and `{ "from", "to", "step" }` ranges. |
+| `capture` | The ticks to capture, counted from tick 0: whole numbers and `{ "from", "to", "step" }` ranges. Any tick, here or in `steps`, is at most 9000 (five minutes at 30 ticks a second). |
 | `tail` | Ticks the scenario runs past its last step or capture before the next scenario resets. Default 0. |
+| `track` | `true` makes the scenario a camera shot ([below](#camera-shots)): the first seat's camera is recorded on every tick from 0 to the last and judged. Default `false`. |
+| `subjects` | For a shot, the points it frames, as `{ "<name>": [x, y, z] }` in world metres: each one's place in the frame is plotted and measured, and it is marked on the plan. |
 
 Each scenario starts with `body.stop 0`, a `body.pose`, `view.reseed 0` and the
 suit press if needed, so it does not depend on the one before it, with three
@@ -2606,6 +2699,89 @@ ends), the form it ends in (a suit press in its steps is counted), and a
 reset cancels. The run reads `body.rig 0` at tick 0 and reports a body that
 wears the wrong creation as a problem, and every pinned line the World refuses
 is a problem.
+
+### Camera shots
+
+A scenario with `"track": true` judges a camera instead of the feet: a fly-through,
+a hand-over between cameras, a framing a seat eases onto. Write it for a layout
+that shows the seat's own view (the standard player's `play`, whose one slot
+the stills name `seat0`), start the shot with a step, and capture it through.
+The gallery's introduction is the worked example
+(`worlds/gallery/introduction.scenarios.json`):
+
+```text
+puck motion --world worlds/gallery/gallery.puck --scenarios worlds/gallery/introduction.scenarios.json
+```
+
+The run pins `world.view.trace begin` before tick 0 and writes the track to
+`<name>/track.json` a few ticks after the last, and every still also reads
+`world.view.camera`. Under lockstep each tick presents its own completed tick,
+so the track is the authored motion itself, free of the machine's frame pacing.
+A run with a shot starts its World with `--budgeted-lighting`: a camera that
+crosses a whole world relights it on nearly every tick, and converging that
+before each frame costs seconds a tick, so lockstep pins the ticks and stills
+while the lighting is the budgeted lighting a player sees. Its stills are
+therefore not bound to repeat pixel for pixel, and `--reproduce` refuses a shot.
+Beside the sheets the run writes `<name>/track.png` and `<name>/track.txt`:
+
+- curves of the eye's speed, acceleration and jerk, the look's turn rate, the
+  look lead (the angle between where the eye looks and where it travels), the
+  eye's height, the field of view, the eye's clearance from the world's
+  geometry, and each subject's place across and up the frame;
+- a plan seen from above: the path coloured by speed, the look drawn every
+  second, `t+` tick offsets every ten seconds (the offsets the sheet's cells
+  carry), the subjects, and the world's geometry cut at the height the eye
+  passed each place;
+- a section unrolled along the path: the geometry straight above and below the
+  eye at every moment, so a skimmed ceiling or a crossed net shows where it
+  happened;
+- figures: quartiles and the worst frame of each rate, cuts, pops, the least
+  clearance and every near miss (the eye within 0.3 m of geometry) named by the
+  nearest placement, and each subject's time in the frame, its longest unbroken
+  stretch there and where in the frame it sat.
+
+A cut is a jump to the next shot rather than motion: a step that pops as the
+camera's source changes (a framing handing the view back to the seat's own
+camera), or one beyond 100 m/s or 1800 degrees a second. Each is listed with
+how far the eye and the look jumped, and no rate is taken across one, so a cut
+back neither sets the maximum speed nor counts as a pop.
+
+The geometry is the one the clearance check reads (`MotionClearance`: the
+world's static placements through the CPU field evaluator, holding no body). A
+body the camera's carrier strikes (a companion meeting a standing body, say)
+shows only in the motion: a pop, a stall or a look lead near 180 degrees.
+A shot's cells are labelled with what the camera did (what placed it, its
+heading and pitch, the eye's height) instead of the feet. A slot with no camera
+program, a seat's view, is checked at the eye its still's `world.view.camera`
+read names and fails only an eye inside geometry, since a seat view frames
+whatever its world points it at.
+
+`puck motion --trace <track.json> [--world <world>] [--subject <name>=<x>,<y>,<z> ...]`
+judges a track taken any other way, a live `world.view.trace` of real play for
+one, booting nothing: `--world` adds the clearance, the plan's floor and the
+section, read on the CPU, and each `--subject` its place in the frame. It
+writes `trace.png` and `trace.txt` to `--output`, or beside the track. Its
+seconds are the presentation clock's (each frame's tick and interpolation
+fraction), so a live track's rates are free of when the CPU composed each frame,
+and its frame pacing is reported beside them.
+
+`puck motion --trace <body.jsonl>` judges a body's motion the same way from a
+`body.trace` file (`puck.body.trace.v1`, one line a tick), booting nothing. It
+plots the body's speed across up, along its path and along the path it is
+drawn on, its height beside where it is drawn, when it was grounded and when a
+stair's line graded its walk, and its path from above. It then lists the moments
+worth a look, found from the trace alone with no claim to author:
+
+- a pop, a grounded tick whose drawn path speed or speed across up stands apart
+  from both neighbours while they agree, as a stumble, a hitch at an edge or a
+  drawn body catching up shows;
+- a blip, an airborne run of one or two ticks in a grounded walk, and every
+  longer leave with where it landed;
+- a refused step-up or slope, a stall, and a deeper penetration.
+
+A trial claims what a world must do (`motion-watch.puck`); this finds what the
+claims did not think to ask, from a run of real play: take `body.trace <body>
+<file> <reads>`, play, and judge the file.
 
 ### Reproducing
 
@@ -3148,12 +3324,20 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   after `world.wait bakes` and `world.wait residency` (60 s on a place's first side, 15 s on the others, 240 s for the
   pass). Each capture is listed in its run's `captures` with its path, a `partial` flag when a wait released unsettled,
   and the waits' answers; a capture the pass's time ran out before is listed as not taken.
-- **Where a run starts.** The World boots paused, and a windowed World waits with authority held, at most ten minutes, until its
-  settled stamp (`world.benchmark settled`) reads settled, so a run measures a settled world rather than the boot's bake; one
-  still moving at the bound plays anyway and its run's `settledAtStart` names what stood. A remote client settles the same way
-  once its body is delivered. The route is then armed before the first tick: `--at <tick>` names the tick
-  the first chapter's first line lands at (otherwise four ticks after the boot), and every line then lands on the same
-  absolute tick in every run. The report's `start` says `fresh`; a run typed into a running World with `world.benchmark
+- **Where a run starts.** A windowed World boots paused and waits up to ten minutes for its own work to settle
+  (`world.benchmark settled work`: bakes and landings, residency, shaders, lighting). A remote client settles the same way
+  once its body is delivered. The route is then armed as a measured run (`settled required`) and the World resumes: it plays
+  a warm-up of `WorldBenchmarkCommandModule.WarmupSeconds` of the world's ticks on the route's first pose, unrecorded, which
+  brings the GPU clock an idle paused boot lowered back to speed and lands what the running pose and its moving lighting
+  ask for. The window's opening reads the whole `world.benchmark settled` stamp once: the World's work or GPU clock still
+  standing leaves the route unrun and names them; the device's own state alone (owed work past its bound) lets the
+  route play, its report and every reading stamped partial with that state, no verdict. The close is read by the same
+  rule: owed work within its bound while the lighting or the camera moves is the route's steady state and stamps
+  nothing; owed work past its bound leaves the run PARTIAL (`machine.partial`), its numbers kept. DISTURBED is kept for
+  interference (foreign load, another World, no quiet reservation, a held clock). On a paused boot the route is
+  armed before the first tick. `--at <tick>` names the tick
+  the first chapter's first line lands at (otherwise four ticks after the boot, or the warm-up's end for a measured run), and
+  every line then lands on the same absolute tick in every run. The report's `start` says `fresh`; a run typed into a running World with `world.benchmark
   run` is `attached`, and its state hashes are informational and never compared. `--loops <n>` (1..16) plays the route
   again from the state the run left, armed as each loop ends, and the report calls the first loop cold, the second warm and
   the rest steady. A chapter arrives from whatever state the one before it left: its first tick releases every control
@@ -3162,10 +3346,13 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   the one before it ends, from its tick hook; its arrival is its seat program's (`arrived`, or `failed` with the kind,
   the tick and the place: a stick held while the body goes nowhere, a step out of the places its path crosses, a lost path, a pose that did
   not land, its time limit).
-- **Profile.** `--profile <name|auto|none>` (default `auto`) applies a device profile before the first chapter, by
+- **Profile and console settings.** `--profile <name|auto|none>` (default `auto`) applies a device profile before the first chapter, by
   sending the World `world.device-profile`: a name of the world's `render.devices` rows, the row whose `match` the
   adapter's name contains, or none. Applying writes the profile's quality table through the `world.quality` levers
-  (windowed or offscreen) and caps the device and host memory pools at the profile's bars. The run's `profile` object
+  (windowed or offscreen) and caps the device and host memory pools at the profile's bars. Repeatable
+  `--setting <console-line>` applies single-line console commands right after `world.device-profile` and before
+  settling (for example `--setting 'world.shadows low'`), recording them under `conditions.settings` so comparisons
+  never mix unlike settings. The run's `profile` object
   in `run.json` names the profile, how it was selected, the adapter, the table and the caps with the limits the
   process account admitted against, and its `topology` object names the authority endpoint the seat's body stood in
   and whether that is `in-process` or `remote`. The profile is one of the report's conditions, so a comparison sets
@@ -3250,9 +3437,9 @@ one-shape edit cost beyond that. It is an instrument, never a gate: it records n
 says only whether every window was read (`0`), a window failed (`1`) or the reading was refused (`2`).
 
 ```sh
-puck benchmark idle --world worlds/debug/labs/scatter.puck --backend vulkan \
-  --state-edit 'world.state.cell.set scatterState 0 1' \
-  --shape-edit 'world.row.set creations scatter-ground document.shapes[name=rolling-hill].position [16,-2.7,-42]'
+puck benchmark idle --world worlds/debug/labs/highland.puck --backend vulkan \
+  --state-edit 'world.state.cell.set highlandSurvey 0 1' \
+  --shape-edit 'world.row.set creations highland-ruins document.shapes[name=core].position [-11,1.4,9]'
 puck benchmark idle --attach <World process id> --ticks 1200
 puck benchmark idle --headless --no-trace
 ```
@@ -3304,34 +3491,58 @@ pointer: MSYS rewrites an argument starting with `/` into a Windows path, and
 Lanes record timing questions; the lead answers them on a quiet machine. `request` freezes the complete output directory of each `Puck.World.dll`, records the command, numeric metrics and decision criterion, and publishes the request in the main checkout's ignored measurement scratch, shared across worktrees beside the leases. It prints the complete directory; `MeasureCommand` owns its location. Rebuilding the source output or pruning its build store cannot change the copied pair. Use one artifact or commit per side; commit inputs are exported through `RevisionExport` and built through `WorldArtifactBuild`, including both shader formats, before publication.
 
 ```sh
-puck measure request --name 'startup comparison' \
-  --before-world-artifact /frozen/before/Puck.World.dll \
-  --before-input-tree /frozen/before-inputs \
-  --after-world-artifact /frozen/after/Puck.World.dll \
-  --after-input-tree /frozen/after-inputs \
-  --metric /metrics/startup/median \
-  --decides 'lower startup median, with paired difference larger than the IQR' \
-  -- bench startup worlds/debug --headless --samples 1
+puck measure request --name 'cold-bake leap' \
+  --before-commit <before-revision> \
+  --after-commit <after-revision> \
+  --figures bake \
+  --decides 'joint cold-bake verdict carried by lower cold-bake time and stage walls without raising peak held bytes' \
+  -- bench startup worlds/debug --bake --backend directx --samples 1
 puck measure list
-puck measure run --holder lead --window-seconds 600 --repeats 5 --wait 600 --settle 30
+puck measure run --holder lead --window-seconds 600 --repeats 5 --wait 600 --settle 30 --confidence 0.95 --shrinkage 0.5 --resamples 2000 --block-length 1 --unit run
 puck measure withdraw <request-id> --reason 'its change landed; the question no longer decides anything'
+puck measure experiment request --name 'render knobs' \
+  --commit HEAD \
+  --factor 'views-rate=world.views-rate 1|world.views-rate 2' \
+  --factor 'shadows=world.shadows low|world.shadows high' \
+  --factor 'gi=world.gi off|world.gi on' \
+  --fraction 1 \
+  --figures gpu-passes \
+  --decides 'main effects of views-rate, shadows and gi across all GPU passes' \
+  -- benchmark --route gallery-quick --backend directx
+puck measure experiment list
+puck measure experiment run --holder lead --window-seconds 1800 --repeats 3 --seed 1
+puck measure experiment withdraw <experiment-id> --reason 'superseded by updated settings'
 ```
 
 `--before-commit <revision>` and `--after-commit <revision>` replace the artifact and input-tree options for their side. Each commit side freezes its whole revision tree, including worlds and plan inputs, beside its build. Each artifact side requires `--before-input-tree <root>` or `--after-input-tree <root>` to declare the inputs it pairs with. A git input tree snapshots tracked and nonignored untracked files from disk; a standalone tree copies all its contents. The command runs inside each side's frozen tree, so later edits and removal of the requesting checkout cannot change it. Use repository-relative input paths; absolute paths inside the requesting checkout become relative, and paths escaping it are refused.
 
-Forward the command after `--`, without the leading `puck`. Supported forms are `bench world`, `bench startup`, `bench frames`, [`benchmark`](#puck-benchmarkthe-route-benchmark) and `sweep`; the runner supplies `--world-artifact` and `--output`, which the request must omit. A headless `host.frames` run or an individual sweep signal uses an ordinary sweep plan (`sweep --plan <plan.json> --no-scenarios`). `--metric` is a repeatable JSON pointer into the existing command's `report.json`, such as `/metrics/idle-tick/median` for `bench world`, `/metrics/startup/median` for startup, `/metrics/boot.frames.p99/median` for windowed boot frames or `/signals/0/metrics/<key>` for a sweep; the bench lanes write the one `puck.bench.v1` report described under [`puck bench world`](#puck-bench-world). Numeric JSON strings from sweep metrics are accepted; absent or nonfinite values refuse. Use `~1` for `/` and `~0` for `~` within a key.
+Forward the command after `--`, without the leading `puck`. Supported forms are `bench world`, `bench startup`, `bench frames`, [`benchmark`](#puck-benchmarkthe-route-benchmark) and `sweep`; the runner supplies `--world-artifact` and `--output`, which the request must omit. A headless `host.frames` run or an individual sweep signal uses an ordinary sweep plan (`sweep --plan <plan.json> --no-scenarios`). Pass `--figures <preset>`, repeatable `--metric <JSON-pointer>`, or both:
+
+- `--figures gpu-passes` collects every GPU pass's per-frame time from `benchmark` (`*.gpu.*.mean`) or windowed `bench frames` (`*.gpu.*`, appending `--all-gpu-passes` automatically when `bench frames` names no pass), keeping per-chapter or per-stop pass tables in route order for `--unit chapter`.
+- `--figures bake` collects the cold-bake vector from `bench startup --bake`: total bake duration (`cold-bake`), every CPU stage's summed worker wall time (`bake.stage.*`), managed allocation (`bake.allocated`), collector pause (`bake.gc-pause`) and held host memory (`bake.private-resident-peak`, `bake.private-resident`, `bake.allocator-committed-peak`, `bake.allocator-committed`, `bake.census-account`, `bake.census-owned`).
+- `--metric` names an explicit numeric JSON pointer into the command's `report.json`, such as `/metrics/idle-tick/median` for `bench world`, `/metrics/startup/median` for startup, `/metrics/cold-bake/median` or `/metrics/bake.*/median` for `bench startup --bake`, `/metrics/boot.frames.p99/median` for windowed boot frames or `/signals/0/metrics/<key>` for a sweep; the bench lanes write the one `puck.bench.v1` report described under [`puck bench world`](#puck-bench-world). Numeric JSON strings from sweep metrics are accepted; absent or nonfinite values refuse. Use `~1` for `/` and `~0` for `~` within a key.
 
 Replication inside a request is the run's paired ABAB rounds alone. A bench command's own sample count (`--samples` for `bench startup` and `bench frames`, `--repeats` for `bench world`) must be 1 or absent: `request` refuses a larger one by name, and freezes an absent one as `--samples 1` or `--repeats 1` (`bench startup` defaults to 3 fresh processes). Refusing keeps one question from paying its replication twice, and a refusal at filing cannot be missed the way a silently lowered count in a report could; raise `run --repeats` for more samples instead.
 
-`puck measure` is the one comparison of wall times: every other place that set two timings side by side compares counts only (`puck benchmark compare` and `--against`). Each sample is stamped with its [reading provenance](#reading-provenance): the frozen build it ran (or the commit a commit side was frozen from), the CPU every process outside the sample's own tree used across it, and the settled ends and device the command's own report states. A pair with a partial side is excluded and named on its own line and in the report's `Excluded`; a pair whose sides differ in anything but the build (machine, device, checkout) fails the request; and an answer needs at least two usable pairs, since a lone pair has no spread to judge its difference by. `list` prints the provenance a window drained from the checkout would stamp, and each request's before and after build stamps and, once answered, how many pairs it was drawn from.
+`puck measure` is the one comparison of wall times: every other place that set two timings side by side compares counts only (`puck benchmark compare` and `--against`). Each sample is stamped with its [reading provenance](#reading-provenance): the frozen build it ran (or the commit a commit side was frozen from), the CPU every process outside the sample's own tree used across it, and the settled ends and device the command's own report states. A failed or partial sample excludes its entire pair and the remaining pairs still run. Reports count usable and partial pairs and name each exclusion in `Excluded`. A pair whose sides differ in anything but the build (machine, device, checkout) fails the request; an answer needs at least two usable pairs, and the regularized Hotelling joint verdict needs at least three effective units (more than the varying figures when `--shrinkage` is 0), reporting `NO VERDICT (insufficient-units)` or `NO VERDICT (singular-covariance)` rather than guessing when the sample cannot support the test. `list` prints the provenance a window drained from the checkout would stamp, and each request's before and after build stamps and, once answered, how many pairs it was drawn from beside the joint verdict tag.
 
 `run [request-ids...]` takes one [`quiet` lease](#puck-lease-quieta-settle-window) for the pending snapshot, then runs before, after, before, after for `--repeats` paired rounds per request (2–100, default 5). New requests wait for the next window. `--window-seconds` bounds the whole window, including lease acquisition and settling (1–7200, default 600: ten minutes). At expiry no further request or sample starts; the active sample's process tree is stopped and reaped through the existing process runner before quiet priority is released. An incomplete request stays pending, retains its partial answer evidence, and starts again from the first pair in the next window. The runner prints the IDs and names left pending from its snapshot after releasing its leases. Deadline expiry is a normal window close (exit 0 unless a request already failed); caller cancellation remains cancellation. `--wait` separately bounds lease acquisition; `--settle` defaults to 30 idle seconds; `--timeout-seconds` bounds each command including shutdown (default 600).
 
-Before it takes the lease, `run` prints an estimate of the drain: for each request, its samples (two per round) at the median wall seconds earlier samples of the same command recorded in the queue's reports, when each request should finish inside the window and whether that is past the deadline, and a total. A command with no recorded sample is shown with its `--timeout-seconds` ceiling instead, so the first window of a new command is sized by its first pair. After each pair it prints that pair's wall seconds (before and after) and the time the rest of the request needs at that pace, and the report carries every sample's `WallSeconds` and `PairWallSeconds`. These wall times only size windows: the existing bench and sweep harnesses own every measurement, and no answer reads them. Reports retain raw samples with their provenance and source reports, plus median and interquartile range (linearly interpolated quartiles) for before and after, and the median, interquartile range and range (lowest and highest) of the paired **after minus before** difference over the usable pairs. The paired median is computed from each pair's difference, not by subtracting the two independent medians.
+Statistical parameters on `run` are explicit options with neutral defaults (`Puck.Maths.JointComparison`): `--confidence` (strictly between 0 and 1, default `0.95`), `--shrinkage` (diagonal covariance shrinkage in `0..1`, default `0.5`: 0 unregularized, 1 diagonal), `--resamples` (bootstrap and null-calibration resamples, `100..100000`, default `2000`), `--block-length` (contiguous circular block bootstrap and batch-mean length, `1..100`, default `1` for paired bootstrap over independent units), `--unit` (`run` for each alternating AB pair by default, or `chapter` to align chapters or stops across usable pairs), and `--resample-seed` (`Pcg32XshRr` seed, default `1`).
+
+Before it takes the lease, `run` prints an estimate of the drain: for each request, its samples (two per round) at the median wall seconds earlier samples of the same command recorded in the queue's reports, when each request should finish inside the window and whether that is past the deadline, and a total. A command with no recorded sample is shown with its `--timeout-seconds` ceiling instead, so the first window of a new command is sized by its first pair. After each pair it prints that pair's wall seconds (before and after) and the time the rest of the request needs at that pace, and the report carries every sample's `WallSeconds` and `PairWallSeconds`. These wall times only size windows: the existing bench and sweep harnesses own every measurement, and no answer reads them. Reports retain raw samples with their provenance and source reports, per-figure median and IQR for before, after and paired **after minus before** differences, per-figure mean difference and paired or circular-block bootstrap confidence intervals, and one `Joint` Hotelling verdict (`MeasurementJointVerdict`) over the common figure vector, naming which figures carry a detected change and listing any unmatched side-only figures. The paired statistics are computed from each paired unit's difference vector, never from individual frames or independent medians.
+
+### Designed experiments (`puck measure experiment`)
+
+`puck measure experiment` estimates main effects and resolvable interactions across named settings or options on one frozen build in one set of quiet runs, instead of one A/B pair per knob (`Puck.Maths.FractionalFactorial` and `Puck.Maths.JointComparison`). Its queue sits under `experiments/` inside the shared measurement scratch and shares `run.guard` and `build-store` with paired requests.
+
+- `experiment request` freezes one build (`--commit <rev>`, or `--world-artifact` with `--input-tree`) and takes repeatable `--factor <name>=<low>|<high>` definitions. Each side is a single-line console setting (forwarded via `--setting`, accepted by `benchmark` and `bench frames`), explicit CLI tokens starting with `--` (double-quote values holding spaces), or empty for the baseline level; identical low and high levels are refused. `--fraction <p>` (default `0` for full `2^k`) selects standard minimum-aberration Box–Hunter–Hunter / Montgomery generators for `2^(k-p)`, or repeatable `--generator <generated>=<base1>*<base2>[*...]` overrides them; designs with resolution below III are refused before any build is frozen. `--max-order` (default `2`) sets the highest interaction order estimated. Filing checks each treatment's expanded command, catalogued console grammar and selected figures before freezing. It prints the design's resolution and each estimable effect's alias chain.
+- `experiment run [experiment-ids...]` takes one priority `quiet` lease, runs `--repeats` randomized replicate blocks (`Pcg32XshRr.Shuffle` per replicate from `--seed`, default `1`; `--repeats` defaults to `3`, minimum `2` for `--unit run` and `1` for `--unit chapter`), and persists partial evidence after every run. A failed or partial sample excludes its entire replicate block and the remaining blocks still run. Reports count usable and partial blocks. Usable runs must match on build, machine, device and checkout provenance. For each estimable effect up to `--max-order`, `FractionalFactorial.Analyze` forms per-block high-minus-low contrast vectors (per replicate under `--unit run`, or per `(replicate, chapter)` slice in route order under `--unit chapter`) and feeds them into `JointComparison.Evaluate` with the same `--confidence` (`0.95`), `--shrinkage` (`0.5`), `--resamples` (`2000`) and `--block-length` (`1`) options as `measure run`. The report records grand means, every effect's alias chain (`[clear]` or `(= ...)`), joint verdict, carriers, per-figure low/high/contrast distributions and bootstrap intervals, and any unmatched figures absent from at least one treatment run.
+- `experiment list` shows queued, withdrawn, failed and answered experiments with their design, build stamp, usable replicates and changed effects; `experiment withdraw <experiment-id> --reason <text>` withdraws a pending or failed experiment and deletes its frozen build directory.
 
 ### Reading provenance
 
-Every reading Puck's tools produce carries one stamp (`Puck.Hosting.ReadingProvenance`): the commit the binaries were built from and whether the build inputs were dirty (`BuildStamp`, embedded at build time as `"Puck.SourceRevision"` and `"Puck.SourceTree"` in the executable's runtime configuration by `build/SourceTreeStamp.cs`), where the checkout stands (its head, its tree and its distance behind `origin/<integration branch>`), the machine and device profile, the foreign load (CPU every other process used over the window, read from the operating system's counters, `ForeignLoad`), and whether the subject was settled at the window's opening and close (the [settled definition](../../.claude/skills/verification/SKILL.md#readings-and-measurement)). A timing reading (a frame time, a GPU pass time, a bake's or an edit loop's seconds, a benchmark, a bench lane, a `puck measure` sample) also carries a quiet stamp (`Puck.Hosting.QuietWindow`): it is `quiet` only when the process that took it held, or ran beneath, the machine's [quiet reservation](#puck-lease-quieta-settle-window) from before the window opened to its close, and the foreign load above the reservation's settle baseline stayed under `ForeignLoad.LimitCores` (`ForeignLoad.DisturbedShare` of the machine's logical processors, at least `ForeignLoad.DisturbedFloorCores`). Otherwise it reads `no verdict: shared machine (...)`, naming the other lease holders, the load and the programs that used most. Every way to stamp a reading asks whether it is a timing, so no instrument can stamp one without the test; a count (`world.counters since`) carries no quiet stamp. The reservation is read from the lease directory and the operating system's process tree, never from anything a caller asserts: `puck lease quiet -- <command>`, `puck measure run`, and a World started with `puck_world_start`'s `measure: true` hold it, and the World and every process beneath them read it as theirs. A reading whose timing window was not quiet, whose foreign load passes its limit or is unknown, or which was not settled at both ends is partial: its line starts `PARTIAL, no verdict:` with the reasons, its JSON says `"usable": false`, and no comparison uses it. It is printed by the World's `[sdf.mesh-bake] done` line, `host.frames` (its rolling window opens at `host.frames reset`, at the host's start until one; its tick window at `ticks begin`), `world.counters since`, `world.benchmark`'s run report, `puck benchmark` and its idle mode, every `puck bench` report (`hostLoad.provenance`), `puck host load`, and `puck measure`; `world.gpu-timing`, `world.iteration` and `puck test`'s leg times print the quiet stamp alone.
+Every reading Puck's tools produce carries one stamp (`Puck.Hosting.ReadingProvenance`): the commit the binaries were built from and whether the build inputs were dirty (`BuildStamp`, embedded at build time as `"Puck.SourceRevision"` and `"Puck.SourceTree"` in the executable's runtime configuration by `build/SourceTreeStamp.cs`), where the checkout stands (its head, its tree and its distance behind `origin/<integration branch>`), the machine and device profile, the foreign load (CPU every other process used over the window, read from the operating system's counters, `ForeignLoad`), and whether the subject was settled at the window's opening and close (the [settled definition](../../.claude/skills/verification/SKILL.md#readings-and-measurement)). A timing reading (a frame time, a GPU pass time, a bake's or an edit loop's seconds, a benchmark, a bench lane, a `puck measure` sample) also carries a quiet stamp (`Puck.Hosting.QuietWindow`): it is `quiet` only when the process that took it held, or ran beneath, the machine's [quiet reservation](#puck-lease-quieta-settle-window) from before the window opened to its close, and the foreign load above the reservation's settle baseline stayed under `ForeignLoad.LimitCores` (`ForeignLoad.DisturbedShare` of the machine's logical processors, at least `ForeignLoad.DisturbedFloorCores`). Otherwise it reads `no verdict: shared machine (...)`, naming the other lease holders, the load and the programs that used most. Every way to stamp a reading asks whether it is a timing, so no instrument can stamp one without the test; a count (`world.counters since`) carries no quiet stamp. The reservation is read from the lease directory and the operating system's process tree, never from anything a caller asserts: `puck lease quiet -- <command>`, `puck measure run`, `puck measure experiment run`, and a World started with `puck_world_start`'s `measure: true` hold it, and the World and every process beneath them—including bench and World processes running inside a frozen measurement tree inside the checkout (`LeaseFiles.RootOf`)—read it as theirs, while `puck measure` preserves any non-quiet child verdict so parent and child never disagree. A reading whose timing window was not quiet, whose foreign load passes its limit or is unknown, or which was not settled at both ends is partial: its line starts `PARTIAL, no verdict:` with the reasons, its JSON says `"usable": false`, and no comparison uses it. It is printed by the World's `[sdf.mesh-bake] done` line, `host.frames` (its rolling window opens at `host.frames reset`, at the host's start until one; its tick window at `ticks begin`), `world.counters since`, `world.benchmark`'s run report, `puck benchmark` and its idle mode, every `puck bench` report (`hostLoad.provenance`), `puck host load`, and `puck measure`; `world.gpu-timing`, `world.iteration` and `puck test`'s leg times print the quiet stamp alone.
 
 The verbs that run Worlds refuse a `--world-artifact` that sits in a checkout and was built from another tree (`binaries built at X, tree at Y`); a build outside any checkout (a frozen measurement side, a player install) is the caller's on purpose. Every test assembly checks the same at startup (`tests/Shared/BuildMatchesTree.cs`) and exits 86 naming both trees, so `dotnet test --no-build` over stale binaries fails at once instead of reporting phantom failures.
 
@@ -3477,8 +3688,10 @@ cost, `RuleWorkBudget.DoorUnits` on the sheet), other effect unit, host unit and
 seven scenario worlds, each adding one quantity to the one before it, runs them in this process with every binding
 judged in place every tick (the sheet's worst case), times each tick's rule part (`HostFrameWorkPart.TickRules`)
 and divides by the evaluator's own spent counts (`WorldRuleHost.SpentTotals`). Growth is timed apart against
-the units each change of room charges (`ArenaReservation.Work`), over two growable rows that take turns doubling
-beside a full fixed row, so growth in place and a row's move to the end of the arena are both measured. The host unit (a decision perception's freeze and neighbourhood rebuild units,
+the work units each change of room performs (`StateArena.ReservationWorkCharged`), over two growable rows that take
+turns doubling beside a full fixed row, so growth in place and a row's move to the end of the arena are both
+measured. Admission applies the figure to each change's price (`ArenaReservation.Price`), which bounds that work
+wherever the row sits. The host unit (a decision perception's freeze and neighbourhood rebuild units,
 `WorldRuleSpent.HostUnits`) is not measured yet and takes the check figure, which the build note says; a flock
 affinity runs on the rule evaluator and is priced at the binding and check figures.
 
@@ -3584,12 +3797,12 @@ puck bench startup --bake --backend directx --samples 1 --timeout-seconds 600
 `--cache-dir` forwards the World's cache root to every sample: an empty root
 shows counted cold misses and subsequent warm hits, including firmware and addons.
 Without it, each sample gets a fresh cache below its output directory.
-`--backend` selects the windowed backend. `--bake` measures the interval from
-the first mesh-bake start until every residency listed by `world.residency`
-after `world.wait bakes` completes its bake, matched by residency identity rather
-than display name. Late-starting residencies are included; a reported residency
-with no completion fails the sample with its reason. The report retains each
-residency's identity and observed endpoints. It uses `--paused --lockstep` to pin
+`--backend` selects the windowed backend. `--bake` uses the release of
+`world.wait bakes` to judge settling. The World holds this wait while a reported
+view residency prepares its program or bakes its geometry. The interval runs from
+the first recorded bake start to the last recorded completion before the release.
+The report retains each residency's identity and observed endpoints as diagnostics.
+It uses `--paused --lockstep` to pin
 authority and display clocks before the first frame. Lockstep forces lighting
 convergence and can leave the readiness barrier waiting long after every bake
 finished; allow for that work in `--timeout-seconds`.
@@ -3598,6 +3811,50 @@ It requires a windowed sample and its fresh cache and records
 `/metrics/cold-bake/median` in milliseconds. Boot, shutdown, the readiness barrier,
 frame capture and lighting convergence are outside that interval. Use it through
 `puck measure request` for a cold-bake wall-time comparison in the quiet window.
+A `--bake` sample does not hold the bake with one long wait. It drives the World interactively over `WorldProcess`, alternating `world.wait bakes 2` with `host.memory names 40` until `world.wait bakes` reports settled, so the World's owner census is read about every two seconds through the entire bake without a fixed buffer cutoff and stops as soon as the bakes finish (the wait holds only the sample's own console lines; the bake's workers run on, and the census takes the account's lock only for the owners' reads). Once the bakes settle it also asks `host.memory`
+and records what the bake cost the host, per sample and as `bake.*` metrics:
+
+- the host pool's refusals and the most bytes authoring held past its slots at once
+  (`bake.overrun`), and the admission wait and deferrals
+  summed over the bakes' done lines;
+- each CPU stage's summed worker wall time (`bake.stage.<stage>` in seconds, parsed from
+  every done line's `stages=[…]`), the process's managed allocation (`bake.allocated` in
+  MiB from `host.memory`'s `allocated-bytes`, falling back to `managed=[allocated:…]`) and
+  collector pause (`bake.gc-pause` in seconds);
+- the native allocator's committed bytes, now and at their peak, against the
+  process's private resident bytes, now and at their peak;
+- from the bake's `[sdf.mesh-bake] job` lines, the ratio of each GPU job's
+  measured time to its estimate: p50, p90, p99 and max over the jobs a measured
+  rate priced, leaving out jobs priced from the rate's prior, with the jobs
+  furthest off by the ratio's logarithm, each marked `over` or `under`, and the
+  operations their lattices walk. A job estimated under a microsecond
+  (`SdfGpuWork.LeastEstimateSeconds`) sets neither the max nor the worst list:
+  those jobs are counted apart as `tiny`, with the least time one of them
+  measured, which is about what a dispatch costs however little it holds. Every answered job
+  is kept in the sample with its lattices, work, samples, and the instructions
+  its lattices' instance masks leave visible (`masked-instructions`, summed over
+  the lattices, and `masked-work`, weighted by each lattice's samples and taps),
+  which a fitted price reads;
+- the owner census taken when the account's charge stood highest
+  (`bake.census-*`): the census with the most live plus reserved bytes, which
+  is what admission charges (the allocator's committed bytes cannot pick it,
+  since on Linux they only grow and stand highest after the bake). It records
+  the owner names with their owner counts and owned, reserved and per-row
+  bytes, the owned total and the residual (committed less what the census
+  names, which includes allocator slack), the time the census was written, and
+  the private resident peak beside it. Beside it, `peaks` holds one row per
+  name listed in any census with its largest owned and its largest reserved
+  bytes, which is what decides a claim about who held memory during the bake.
+  The `sdf-programs` owner holds the
+  programs' native instructions and words; the managed instruction rows and
+  rigid leaves a program build holds are charged to it as managed bytes while
+  the build runs;
+- the collapse's work counters (`sdf.collapse`, from `world.counters sdf.collapse`
+  once the bakes settle) as `bake.collapse-*`: runs, kept, stopped, passes,
+  dropped-passes, priced, quiet, tried, taken, listed and measured, and
+  `bake.collapse-dropped`, runs less kept, the levels not kept under the kept
+  share. `stopped` counts those of them a pass's projection stopped early, and
+  `dropped-passes` the passes the levels not kept paid.
 The default windowed run uses 1280×720. Each sample receives a new persistence
 directory, requests `world.status`, waits one tick, requests a frame capture,
 and checks `wire.errors`. Console readiness is the observed status response;
@@ -3610,7 +3867,7 @@ cannot lose its capture to a fixed shutdown timer. The process timeout still
 bounds failed runs. Shutdown time is excluded from both readiness intervals.
 `--headless` measures only console readiness and does not prove render startup.
 
-`--samples` defaults to 3 and `--timeout-seconds` to 120 per process. `--output`
+`--samples` defaults to 3 and `--timeout-seconds` (1..7200) defaults to 120 per process for startup or 3600 with `--bake`, so a cold bake is never cut off by the warm-start default. `--output`
 selects the parent of a unique run directory (default `artifacts/startup`).
 The directory holds logs, captures, and `report.json`, updated after each child.
 Each sample's `timeline.log` retains the observed milliseconds since process launch,
@@ -3703,7 +3960,8 @@ The `puck.bench.v1` report contains `<stop>.frames.avg`, `.p50`, `.p99` and
 times, not a percentile computed by pooling their windows. Raw console answers
 are kept under `rows`, and process streams alongside the report.
 
-Repeat `--gpu-pass <node/pass>` with the exact names shown by `world.gpu-timing`.
+Repeat `--gpu-pass <node/pass>` with the exact names shown by `world.gpu-timing`, or pass
+`--all-gpu-passes` to require and report every pass printed by `world.gpu-timing all`.
 Each selected pass becomes `<stop>.gpu.<node/pass>` in ms; escape its slash in
 a pointer, for example `/metrics/pool.gpu.world~1sdf.world$glass-shade/median`.
 Timing is rearmed for every stop and the harness waits for all selected passes
@@ -3747,7 +4005,9 @@ puck bench frames --plan worlds/debug/sweep.json --stop route-blends-display --w
 ```
 
 `--backend`, `--width` and `--height` select the renderer and window (2560×1440
-by default, the frame bar's size on the RTX 4070); `--cache-dir` forwards the World cache root. `--timeout-seconds`
+by default, the frame bar's size on the RTX 4070); repeatable `--setting <console-line>`
+applies single-line console commands after renderer readiness and before settling
+(recorded in `settings`); `--cache-dir` forwards the World cache root. `--timeout-seconds`
 bounds each process and its calls (default 600, 1..7200); `--output` selects a
 parent for a unique report directory. `--json` prints the report. Exit 0 means
 every window completed, 1 keeps incomplete evidence, and 2 refuses arguments
@@ -3836,6 +4096,31 @@ puck vocabulary -h / --help   this text
 
 Exit codes: **0** wrote or matched, **1** drift, **2** usage error or missing
 repository root.
+
+## `puck library`—the standard library
+
+Finds what the standard library (`worlds/standard`) offers, and writes its
+reference. Both read every top-level `template`, `function` and `let` and the
+comment lines directly above each (`Puck.Transpiler.Modules.DocumentDeclarations`),
+the description an editor's hover shows.
+
+```text
+puck library search <terms…>            the declarations every term finds in a name, a comment or a path,
+                                        best first: kind, signature with defaults, source:line, first sentence
+puck library search <terms…> --in <dir> search another package's sources
+puck library search <terms…> --limit 50 print more than the default 20
+puck library reference                  write docs/reference/standard-library.md
+puck library reference --check          regenerate in memory and compare; exit 1 naming the first differing line
+```
+
+The reference lists each source's templates and functions with their
+signatures and first sentences, then its values, and counts the templates and
+functions that have no comment. The local Operator's `puck_library` tool runs the
+same search in the adapter's process.
+
+Exit codes for `search`: **0** something matched, **1** nothing did, **2** usage
+error. For `reference`: **0** wrote or matched, **1** drift or a source that does
+not parse, **2** usage error or missing repository root.
 
 ## `puck scan`—source sweep
 
@@ -4023,7 +4308,7 @@ another line says how many groups the store holds at no tier.
 
 Its header also reads the rest scene's program as `mapCore` walks it: the
 segment directory's entries, how many a skip sphere bounds, how many carry a
-rigid-leaf plan and how many run the generic loop. It then counts the entries
+rigid-leaf plan and how many run the generic interpreter. It then counts the entries
 that hold only scope pushes and the entries that compose nothing (point ops
 with no shape), and lists the most common instruction patterns of the generic
 entries. Each count and pattern names its first instruction and the instance,
@@ -4072,9 +4357,11 @@ these lines alone, with no bake.
   are reported as `closed`. A group whose field the evaluator refuses is named
   as such. A stored-mesh audit has no record of the discarded air surfaces.
   Its header line counts the collapse's work over every mesh it levelled
-  (`SdfMeshCollapse.ProcessWork`: levels run and kept, passes, places priced,
-  collapses tried and taken), which is how a change to the levels is costed in
-  bake work.
+  (`SdfMeshCollapse.ProcessWork`: levels run, kept and stopped early, passes
+  and those of levels not kept, places priced and left out quiet, collapses
+  tried and taken, the tries each test refused (shape, fold, facing, links,
+  samples, lines, strays), and the samples listed and measured), which is how a change
+  to the levels is costed in bake work.
 - `--tier <n>` plans every group at that detail tier (`SdfMeshTier`: tier
   `n`'s cell is 1 mm times two to the `n`), held to the rungs that change each
   group's mesh. With `--cpu` the bake refines no finer than the tier's cell,
@@ -4234,31 +4521,34 @@ and the restored one print their GPU export's words, the bytes exporting
 allocated beyond the returned words, and `tree-hash`: a hash of the exported
 tree as the trace walks it, independent of where the export placed each node,
 so two builds of the CLI that claim to export the same scene print the same
-hash. `--change` names the static group by text its label holds
-(absent, the group with the most triangles); `--cache-dir`, `--build`,
+hash. Each piece of a chunked group is a draw of its own, labelled with its
+piece (`hall-slab-0 piece 2`), as the presentation draws it. `--change` names
+the static draw by text its label holds (absent, the draw with the most
+triangles); `--cache-dir`, `--build`,
 `--identity` and `--backend` name the store as for `mesh audit`. Exit codes: 0
 timed; 1 the world failed to load or no static group had a stored mesh; 2 a
 usage error.
 
 `puck mesh identity [--build <dir>] [--backend directx|vulkan] [--against
-<dir>] [--members] [--why <member-text>]` prints the bake identity a build keys its stored meshes by
+<dir>] [--members] [--why <member-text>] [--strict]` prints the bake identity a build keys its stored meshes by
 (`SdfMeshBakeIdentity`): its value, the identities of sampling, contouring,
 simplification and landing, the store's entry format version
 (`SdfMeshStore.EntryVersion`), the code the bake runs
 (`SdfMeshBakeClosure`, its members counted by assembly) and the hashes of the
 mask and bake kernels' bytecode, read from the build's assemblies and kernels
 with no device. Each target's own closure policy, identity implementation and
-reason chains run in an isolated collectible load context; the CLI does not
-apply its current policy to an older build. The directory must contain the
+reason chains run in an isolated collectible load context. The directory must contain the
 target's inspection API, managed dependencies and complete deployed kernel set;
 missing files are refused, without borrowing the CLI's application assemblies
 or loading native libraries. `--build` names the World build's directory (absent,
 this CLI's own); `--against <dir>` names another build and lists each code member that
 changed, was added or was removed between them. It also reports which stages
 can reuse their stored products. `--members` prints every member with its hash, and `--why` prints matching
-members' dependency chains under that target's policy. The value is the key a
-saved copy of the store is restored under. Exit codes: 0 printed; 1 a build
-could not be read; 2 a usage error.
+members' dependency chains under that target's policy. The report names hidden
+members in the bake and its stages, with their reasons and chains. `--strict`
+exits 1 if either build has an unlisted hidden member. A successful report
+exits 0, and a usage or inspection error exits 2. The identity is the key a
+saved copy of the store is restored under.
 
 ## `puck schema`—world.def JSON Schema
 
@@ -4416,7 +4706,7 @@ Exit **0** means a value, **1** an evaluation or source error, and **2** an unre
 it was declared. `--uses` adds the authored uses of that declaration across the
 source, its imports and the sources that import it, including uses under other
 import aliases. Use the qualified name for an aliased import. It resolves
-top-level `let`s, functions and templates, and prototypes in a composed world.
+top-level `let`s, functions and templates, plus state rows and prototypes in a composed world.
 Output follows the C# queries' `path:line:col decl|ref kind name` format.
 With `--uses` it searches the source's checkout by default (its directory
 outside Git); `--root` and `--not` choose where importers are searched and
@@ -4425,6 +4715,18 @@ nothing, reporting the verdict in the exit code alone. Exit **0** means a
 declaration matched, **1** none matched, and **2** a source that does not parse
 or resolve its imports, or a usage error. `puck declarations` and
 `puck references` answer the same questions of C# code.
+
+`lsp` serves an editor over stdin and stdout:
+
+- diagnostics, completion, formatting and code actions;
+- hover and go-to-definition, across imports;
+- signature help inside a template or function call, with the parameter the cursor fills marked and the comment above the declaration;
+- workspace symbols, which search the declarations under the workspace's `worlds/` the way `puck library search` does;
+- find references, which reads the same declarations and uses as `symbol --uses` (`DocumentSymbolUses`), across the workspace's `worlds/` sources, using an open buffer's text in place of its file;
+- inlay hints:
+  - the value each computed top-level `let` in view folds to, evaluated for at most a quarter second per request;
+  - the kind a state row written without one is given, read from the buffer's last published compile;
+- rename, for templates, functions and lets. It edits the declaration and every use, or refuses when a use cannot be placed exactly. A state row or prototype is also named in strings no walk reads, so it is renamed by hand.
 
 `compile` requires source paths unless `--tree <root>` is supplied. With
 `--tree` and no source paths, it selects every world `.puck` source (one whose
@@ -4438,9 +4740,10 @@ it, so a destination that would refuse is refused here; a reached document that 
 than the root itself, is refused by the reference that reaches it and the chain of documents from the root); a world
 source has no committed document beside it. With source paths, it
 may report elapsed time, peak process working set, managed allocation and live
-managed bytes with `--measure`, then the five sources that charged the most evaluation work units (the
-`DocumentEvaluationBudget` count that PUCK047 refuses past its 16 million limit), each with its share of that limit;
-these measurements are observations, not gates. With `--validate --budget <lines>` it prints each composed world's
+managed bytes with `--measure`, then the five sources that charged the most evaluation work units, each with its share
+of `DocumentEvaluationBudget.WorkLimit`. The last measure line reports bytes of kept evaluations published and the
+time spent encoding and writing them. The command waits for those writes before it returns. With
+`--validate --budget <lines>` it prints each composed world's
 rule price sheet, the one `world.budget.rules` reads in a running World: the tick's work units, the worst tick in
 time on every device the world authors against the rules' budget (`WorldRuleTimePricing`), each module instance's
 summed lines, and the costliest `<lines>` lines, ordered by their time on the device admission holds to the budget,
@@ -4492,7 +4795,7 @@ not write. Run over the game's Release catalog, it proves the tree compile is
 deterministic across processes; [`puck affected`](#puck-affectedthe-checks-a-change-needs)
 chooses it when a shipped world or the code the compile's output depends on
 changes.
-A world source that names no schema or basis, declares no world, and holds only
+A world source that names no schema, declares no world, and holds only
 `let`, `template` or `module`, `import` and `test` statements at its top
 level, such as a module library like `skies.puck` that only declares sky
 templates, emits no document: `compile` writes nothing for it, prints nothing,
@@ -4509,8 +4812,8 @@ composed where the source sits and drawn for the `boot` instance under the CLI's
 machine catalog, and prints one `Compiled world '<path>'` line. A document that
 does not parse and draw as a world on its own, such as a module fragment, has no
 compiled world: `compile` prints one `Module fragment '<path>' declares no world`
-line and still succeeds, since a module fragment (a document with no `schema` and
-no `basis`) imports what it lacks from its importer. A document that declares a
+line and still succeeds, since a module fragment (a document with no `schema`)
+imports what it lacks from its importer. A document that declares a
 world and does not draw is refused, with one `No compiled world for '<path>'`
 line naming why. A `.world.json` path compiles to its compiled
 world alone, beside the document or at `--output` (a `.puckb` path, or a document
@@ -4564,25 +4867,24 @@ file from where it lands.
 See [file assets and world composition](../authoring/README.md#pinning-file-assets)
 for examples and the distinction between compilation pins and runtime assets.
 
-`--validate` composes the document's `basis` and `imports` graph **before**
-validating, rooted at the source file's own directory—the same order
-`PuckWorldLoader` uses at boot. Validating the uncomposed root would report every
-field the basis supplies as missing, so a document naming a basis only validates
-correctly this way.
+`--validate` composes the document's `imports` graph **before** validating,
+rooted at the source file's own directory—the same order `PuckWorldLoader` uses
+at boot. Validating the uncomposed root would report every field its imports
+supply as missing, so a document naming imports only validates correctly this
+way.
 
 Cartridge sources select `puck.cartridge.v1` and use `CartridgeDocuments.Validate` through the same adapter in
 `compile --validate`, `lint`, and LSP diagnostics. The language server supplies cartridge completions, including
 for unsaved buffers. Forge paths map back to authored properties and rows.
 
 World engine-schema validation runs only on a ROOT—a document declaring
-`schema: "puck.world.definition.v1"`, a `basis`, or both
-(`WorldSemanticValidator.IsRootDocument`). A World fragment is a MODULE some
+`schema: "puck.world.definition.v1"` (`WorldSemanticValidator.IsRootDocument`). A World fragment is a MODULE some
 other, unknown root supplies fields for, and validating it as a world would
 report those fields as missing; `--validate` on a module is therefore a no-op,
 and `puck lint` applies the identical test, so the two verbs never contradict
 each other on the same file. `puck lint`'s separate symbol-resolution pass
 (`Puck.World.Transpiler.Validation.PuckLinter.LintReferences`) composes any
-document naming a `basis` or `imports` to resolve names those supply, but
+document naming `imports` to resolve names those supply, but
 reports an unresolved name only for a root—see
 [the transpiler README](../../src/Puck.World.Transpiler/README.md#reference-resolution-lint).
 
@@ -4596,7 +4898,7 @@ Every verb that validates or composes a world document—`compile --validate`,
 does at boot, so a document naming a shipped `screens[]` engine validates
 identically here and there.
 
-`decompile` writes beside its source when `--output` is omitted. A basis or import path
+`decompile` writes beside its source when `--output` is omitted. An import path
 inside the document resolves relative to the `.puck` file, so a round trip must
 write the `.puck` next to the JSON it came from. Pass `--embeddings <file.embeddings.json>`
 to decompile vector cell arrays back into their original authored text literals when present
@@ -5531,10 +5833,9 @@ never stops or times out the process; its owner decides that. `puck lease list` 
 that reports ready also releases its reserve: the launch reads the World's output and marks it ready (`WorldReadiness`, a mark beside the leases) once a headless World answers on its console or publishes its attachment, or a device World's renderer is ready or its bakes settle, and from then on its actual usage is what counts. Beyond that usage a ready World reserves exactly the host bytes its own memory account has promised and not yet allocated, which no reading from outside the process can see: the World prints `[memory: host promised B bytes]` (`MemoryPromiseLine`) whenever that figure moves by 64 MiB or more or reaches or leaves zero, and the launch records the latest figure (`HostPromises`, a mark under `host-promise` in the lease root). The figure is the World's promise, not an estimate, and a World that has printed none promises nothing: a bake it begins after ready (a reload, a row edit, demand resampling finer, a promotion) prices each group exactly once it plans the group's lattice and admits it against the machine's measured free memory in process (`MemoryAccount`'s authoring allowance), so until then its own door paces it, and a start admitted meanwhile slows the bake without overcommitting the machine. Each start names its profile (`HostStartProfile`): its kind (a windowed World, a headless World, or a `--test-batch` replica) and, for a windowed World, the backend it boots on, whether its mesh store is warm or cold, and the world document it boots (`HostStartProfile.DocumentOfWorld`: the `--world` path's last name up to its first dot, so a checkout's `worlds/debug`, its `debug.puck` and a player install's compiled document of it are all `debug`, and a gallery-only root world beside it is measured apart; a run that boots a staged copy names the world it stands for, `WorldLaunchRequest.AdmissionWorld`). The launch predicts the store once (`WorldLaunchRequest.PredictProfile`): a World reads and fills only the set of its `--cache-dir`'s `meshes` folder, or of the per-user store, that its build's bake identity names (`MeshBuildIdentity.ValueOf`, read through the build's own code, the identity `puck mesh identity` prints), so the store is warm only when that set holds an entry, a store holding only another build's sets bakes every mesh as an empty one does, and a build whose identity cannot be read is predicted cold and records the profile for every observer (`StartProfiles`, a file named by process id and start ticks under `start-profile` in the lease root); the World's own `[sdf.mesh-bake] start ... baking=N` report before it is ready makes its store cold whatever was predicted, so the cold bake's far larger peak is learned apart from a warm session's.
 `HostStartTracker` keeps, per profile, the private-byte, private working-set and working-set peaks of its last ten observed
 processes (plateaued, or finished after a full plateau window; a shorter run counts only to raise a profile that has
-observations) and expects the high percentile of them (the fourth fifth), so one unusual session raises the
-estimate only until five observations exist and leaves the window after ten newer starts, a rise to a new level
-is learned once three of ten starts reach it, and a fall is learned as readily. A live process above the
-estimate is still counted at its own usage, without clipping real peaks. The windows persist per machine in the
+observations). The estimate uses the largest recent peak for a cold windowed bake and the 80th percentile
+for other starts. A peak ages out after ten newer observations. A live process above the estimate is still
+counted at its own usage. The windows persist per machine in the
 shared lease root, one file per profile name (`WindowedWorld`, `WindowedWorld.vulkan`, `WindowedWorld.directx.cold`, `WindowedWorld.vulkan@debug`, `HeavySuite`) under `HostStartTracker.ObservationDirectory` (a line per process:
 start ticks, process id, private GB, private working-set GB, working-set GB). Every CLI copy on the machine
 rewrites these files, so a change to their lines or names takes a new directory name and raises `CliLease.Protocol`. An exclusive sibling guard merges each process's own new
@@ -5574,8 +5875,7 @@ the bake being what sets a session's peak. That is five eighths of the machine: 
 10 GB private a windowed World read there, and above every profile's figure from 32 GB up. `HostLoadThresholds.ResidentFraction` (0.7) of the profile's expected
 private-byte peak is the private working-set fallback until the profile's private working set is measured. The ordinary host samplers feed this same tracker,
 including during a benchmark; no separate admission or sampling service runs.
-Pre-process reservations remain local and expire when a matching process appears
-or after `HostStartTracker.ReservationHold`. The wait is the same bounded, heartbeat-printing one, and a start the bound refuses fails with `HostAdmissionRefusedException`, which a verb reports as it reports any process that would not start. Every World joins a job the operating system ends with the CLI on Windows, so a killed verb leaves no World running. The in-process World boots of `bench` and `determinism` pass the admission through `WorldAdmission.WaitInProcess`, which returns the World's reservation: it shows no process to answer it, so it holds the World's expected peak until the World is disposed, and a row of Worlds booted one after another never stacks.
+A start's reservation stays local to the process that admitted it, and the start's launch (`WorldLaunch`) owns it: the launch ends it as soon as the World's process stands and is marked with its profile, so every reader counts it as a live start, or when the process has exited, and no reading is awaited to answer it. A reading taken before the reservation ended still counts it (`HostStartTracker.Epoch`), so a start never goes uncounted between a reading and its process. A start inside a process that already stands (a World booted by `WorldAdmission.WaitInProcess`, which `bench` and `determinism` use, or a serving test worker's next batch) holds its expected peak until the launch or the World's holder disposes it, so a row of them never stacks. A caller that owns no reservation (`puck lease`, `puck gate`) reserves nothing in its own process; another process counts the lease it holds from the lease's record. The wait is the same bounded, heartbeat-printing one, and a start the bound refuses fails with `HostAdmissionRefusedException`, which a verb reports as it reports any process that would not start. Every World joins a job the operating system ends with the CLI on Windows, so a killed verb leaves no World running.
 
 ### `puck lease list`—who holds what and who waits
 

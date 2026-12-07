@@ -113,7 +113,6 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
     // The local seats this host embodies — the ONE seam into a desktop's client/roster/seat-router/input-router.
     // WorldEmbodiedSeats.None for a host with no local seats.
     private readonly IWorldEmbodiedSeats m_seats;
-    private readonly WorldRoutedSeatTurns m_routedTurns;
     private readonly WorldStateRoot m_stateRoot;
     // Fixed at composition and null in every production composition: told of each traveler route wrapper this host
     // newly creates, after the wrapper and its published endpoint exist and before the seat's claim is held and
@@ -554,8 +553,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         m_lookStepTicks = stepTicks;
         m_seats.AdvanceSeatViews(
             carried: (m_carriesLookStep ??= CarriesLookStep),
-            deltaSeconds: ((float)FixedTickConversion.ToSeconds(ticks: stepTicks)),
-            remoteInPlaceTurn: m_routedTurns.Advance
+            deltaSeconds: ((float)FixedTickConversion.ToSeconds(ticks: stepTicks))
         );
 
         if (!stepsBoot) {
@@ -1543,7 +1541,6 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         ArgumentNullException.ThrowIfNull(argument: machineHostFactory);
 
         m_seats = seats;
-        m_routedTurns = new WorldRoutedSeatTurns(seatCount: seats.SeatCount);
         m_resolver = resolver;
         m_machineId = machineId;
         m_stateRoot = stateRoot;
@@ -1581,6 +1578,8 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         m_avatarModules.AddExports(definition: row.Server.Definition);
         row.Server.CustodyPeers = ResolveCustodyPeer;
         m_instances[row.Name] = row;
+        // A resolved generation's instance comes to run here, so its generation is minted here.
+        m_resolver.NoteRunning(instanceName: row.Name);
         _ = m_issuedAuthorities.Add(item: row.Server.AuthorityIdentity);
         if (
             row.Server.AuthorityIdentity.StartsWith(
@@ -1753,10 +1752,13 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
             AppliedTransferHighWater: row.DrainedTransfers.HighWater,
             AppliedTransferIds: [.. row.DrainedTransfers.Above],
             ElapsedEngineTicks: row.ElapsedEngineTicks,
+            Follows: row.Server.CaptureFollows(),
             ForwardedBodies: forwarded,
             FreshCounter: m_freshCounters.GetValueOrDefault(key: row.Name),
+            Generations: m_resolver.DescribeRunning(instanceName: row.Name),
             InDoubtTransfers: inDoubt,
             IsPaused: row.IsPaused,
+            NextGenerationId: m_resolver.NextGenerationId,
             NextTransferId: row.NextTransferId,
             PortalOccupancy: row.PortalOccupancy.Capture(),
             Retained: m_retainedInstances.Contains(item: row.Name),
@@ -1778,13 +1780,16 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
     /// binds a later-admitted local destination by authority identity, never by registry name alone. Finalized
     /// forwarding routes retain their original source credential and remain capturable while a destination is
     /// unavailable. Remote destinations reconnect lazily through QUIC using their captured endpoint, definition,
-    /// and expected authority identity; no network I/O is required to install this slice.</summary>
+    /// and expected authority identity; no network I/O is required to install this slice. The session resolver takes
+    /// back the keys it gave the row and its generation counter (<see cref="WorldSessionResolver.Restore"/>), and each
+    /// followed row where it stood against its leader, a delayed follow's lines in flight included.</summary>
     /// <param name="row">The row to restore onto — already admitted (<see cref="Admit"/>), not yet stepped.</param>
     /// <param name="slice">The captured host-engine slice to restore.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">An in-doubt or forwarding record has mismatched ownership, duplicate
-    /// identities, invalid slots or endpoints, or inconsistent member, definition, or continuation data.
-    /// No host slice is installed.</exception>
+    /// identities, invalid slots or endpoints, or inconsistent member, definition, or continuation data; a session
+    /// key the slice carries already resolves to another instance here; or a follow state names no followed row of
+    /// the world. No host slice is installed.</exception>
     public void RestoreRow(WorldInstance row, WorldAuthorityHostRowCheckpoint slice) {
         ArgumentNullException.ThrowIfNull(argument: row);
         ArgumentNullException.ThrowIfNull(argument: slice);
@@ -1797,7 +1802,15 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
             row,
             slice.ForwardedBodies
         );
+        var restoreFollows = row.Server.PrepareFollows(rows: (slice.Follows ?? []));
 
+        // The last check of the slice: it installs only once every key it carries is consistent with this host.
+        m_resolver.Restore(
+            generations: (slice.Generations ?? []),
+            instanceName: row.Name,
+            nextGenerationId: slice.NextGenerationId
+        );
+        restoreFollows();
         row.ScheduleAccumulatorTicks = slice.ScheduleAccumulatorTicks;
         row.ElapsedEngineTicks = slice.ElapsedEngineTicks;
         row.IsPaused = slice.IsPaused;

@@ -115,8 +115,10 @@ public sealed partial class SdfFieldEvaluator {
             worldPosition: worldPosition
         );
 
-        PointWork.Count(kind: PointEvaluations);
-        PointWork.Add(amount: walked, kind: (m_marksRegions ? PointMarkedInstructions : PointInstructions));
+        var work = PointWork.ThreadShard;
+
+        work.Count(kind: PointEvaluations);
+        work.Add(amount: walked, kind: (m_marksRegions ? PointMarkedInstructions : PointInstructions));
         powerWork.Publish();
 
         return (resultDistance, resultMaterial, ((int)walked));

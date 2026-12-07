@@ -19,9 +19,20 @@ public interface IGpuMappedBuffer : IGpuPagedBuffer {
     ulong MappedBytes { get; }
     /// <summary>Gets the device bytes the device holds for the chunks of its mapped buffers that no chunk is mapped to:
     /// memory already allocated, which only a <see cref="Map"/> of some mapped buffer on the device takes. Chunks given
-    /// back from many of the device's blocks leave it behind them, since a block is freed only once it is empty. The
-    /// same figure for every mapped buffer of one device.</summary>
+    /// back from many of the device's blocks leave it behind them, since a block is freed only once it is empty, and an
+    /// emptied block is kept until it has stood idle (<see cref="GpuMemoryPool{TKey, TBlock}.IdleSeconds"/>). The same
+    /// figure for every mapped buffer of one device.</summary>
     ulong SpareBytes { get; }
+
+    /// <summary>Makes sure the device holds backing for <paramref name="bytes"/> of chunks before a burst of mappings takes
+    /// it, on a thread that defers block creation (<see cref="GpuMemoryProvisioning.Defer"/>): when it does not, the
+    /// blocks the shortfall needs are made on the provisioning thread, all at once, and the call refuses as deferred
+    /// (<see cref="GpuMemoryRefusedException.Deferred"/>). On any other thread it does nothing. <see cref="Map"/> asks
+    /// this itself for the chunks it backs; a caller that maps many ranges in turn asks it once for all of them.</summary>
+    /// <param name="bytes">The bytes of the chunks the burst backs.</param>
+    /// <exception cref="GpuMemoryRefusedException">The backing is being made, or the device's last block for chunks was
+    /// refused.</exception>
+    void EnsureRoom(ulong bytes);
 
     /// <summary>Backs every chunk the range touches that holds no backing yet, all or none: the backing is admitted and
     /// placed for every such chunk before any mapping is queued, so a refusal leaves the buffer as it was.</summary>

@@ -107,7 +107,7 @@ public sealed record WorldTestForeign(string Document, int Line, string Gate, IR
     /// <param name="reason">The refusal when the document already carries the verdict's name, otherwise
     /// <see langword="null"/>.</param>
     /// <param name="inheritedState">The composed state section the sibling document inherits through its
-    /// <c>basis</c> and <c>imports</c>, when it has any.</param>
+    /// <c>imports</c>, when it has any.</param>
     /// <returns><see langword="true"/> when the expectation was added.</returns>
     public bool TryApply(JsonObject world, out string? reason, JsonObject? inheritedState = null) {
         ArgumentNullException.ThrowIfNull(argument: world);
@@ -149,14 +149,6 @@ public sealed record WorldTestForeign(string Document, int Line, string Gate, IR
             rows: rows,
             state: state
         );
-        // The verdict's copies were added as authored text after the rule itself was lowered (a record read's copy
-        // is an expression over its channel), so they are lowered the same way here, before the rule joins the staged
-        // copy; lowering what is already lowered changes nothing.
-        var holder = new JsonObject { ["rules"] = new JsonArray(rule) };
-
-        WorldExpressionJson.Lower(node: holder);
-        WorldChannelNodes.Lower(document: holder, type: typeof(WorldDefinition));
-        holder["rules"]!.AsArray().Clear();
         rules.AppendNode(item: rule);
         reason = null;
 
@@ -193,11 +185,13 @@ public static partial class WorldDocumentEmitter {
     /// <param name="Document">The generated document's own name.</param>
     /// <param name="Json">The document being built.</param>
     /// <param name="Scope">The scope this document's own rows and constants resolve in.</param>
-    /// <param name="InheritedState">The composed state section the document inherits through its <c>basis</c> and
-    /// <c>imports</c>, when it has any.</param>
+    /// <param name="InheritedState">The composed state section the document inherits through its <c>imports</c>,
+    /// when it has any.</param>
     private sealed record TestTarget(string? World, string Document, JsonObject Json, DocumentScope Scope, JsonObject? InheritedState = null);
 
-    private const string InheritedStateAnnotation = "WorldInheritedState";
+    // The composed state section the document inherits through its imports: no fact asks it again, so an evaluation that
+    // reads one is not kept.
+    private static readonly DocumentAnnotation<JsonObject> InheritedStateAnnotation = DocumentAnnotation<JsonObject>.Input(name: "WorldInheritedState");
     private const string TestsAnnotation = "WorldTests";
 
     // The status cell of a generated verdict row: a reserved key the verdict row mints, so no value the expectation
@@ -211,20 +205,9 @@ public static partial class WorldDocumentEmitter {
     // awaiting its answer, which the reconciliation refuses.
     internal const ulong MinimumSettleTicks = 6UL;
 
-    private static List<CollectedTest> GetOrCreateTests(DocumentScope scope) {
-        if (
-            !scope.Annotations.TryGetValue(
-            key: TestsAnnotation,
-            value: out var held
-        ) ||
-            (held is not List<CollectedTest> tests)
-        ) {
-            tests = [];
-            scope.Annotations[TestsAnnotation] = tests;
-        }
-
-        return tests;
-    }
+    // The tests collected against the scope, each holding the scope it was written in: state no fact can ask about.
+    private static List<CollectedTest> GetOrCreateTests(DocumentScope scope) =>
+        DocumentCatalog.Opaque(create: static () => new List<CollectedTest>(), name: TestsAnnotation, scope: scope);
 
     /// <summary>Collects a <c>test</c> block written at the root of the document or module body being lowered.</summary>
     /// <param name="scope">The scope the block was written in.</param>
@@ -241,7 +224,7 @@ public static partial class WorldDocumentEmitter {
     // of the same name takes an ordinal so each generated world keeps its own name.
     // A world declaration's own name already heads every world its tests generate, so it brings them unqualified.
     private static void HoistModuleTests(CallExpressionNode call, DocumentScope scope, DocumentScope? invocation, string instance, bool qualify = true) {
-        if (scope.Annotations.GetValueOrDefault(key: "IncludeTests") is false) { return; }
+        if (IncludeTestsAnnotation.Read(scope: scope) is false) { return; }
         if (invocation is null) {
             return;
         }
@@ -350,19 +333,21 @@ public static partial class WorldDocumentEmitter {
             : null
         );
     }
-    // Every (row, key) a lowered gate reads. A `compareValue` node holds operand text rather than a row, so it
+    // Every (row, key) a lowered gate reads. A `compareValue` node holds a program rather than a row, so it
     // folds nothing: what it read is an expression, and the verdict row holds cells.
+    private static string? ChannelText(JsonNode? node) => node is null ? null : StateChannelRefJsonConverter.FromNode(node).Spelling;
+
     private static void CollectGateReads(JsonNode? node, List<(string State, string? Key)> into) {
         switch (node) {
             case JsonObject obj:
                 if (
                     (obj["$type"]?.GetValue<string>() == "compareState") &&
-                    (obj["state"]?.GetValue<string>() is { } state)
+                    (obj["state"] is { } state)
                 ) {
-                    into.Add(item: (state, obj["key"]?.GetValue<string>()));
+                    into.Add(item: (StateChannelRefJsonConverter.FromNode(state).Spelling, ChannelText(obj["key"])));
 
-                    if (obj["comparandState"]?.GetValue<string>() is { } comparand) {
-                        into.Add(item: (comparand, obj["comparandKey"]?.GetValue<string>()));
+                    if (ChannelText(obj["comparandState"]) is { } comparand) {
+                        into.Add(item: (comparand, ChannelText(obj["comparandKey"])));
                     }
                 }
                 foreach (var (_, child) in obj) {
@@ -426,7 +411,7 @@ public static partial class WorldDocumentEmitter {
 
     private static JsonObject SetVerdictCell(string row, string key, long value) => new() {
         ["$type"] = "setState",
-        ["key"] = key,
+        ["key"] = StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(key)),
         ["state"] = row,
         ["value"] = value,
     };
@@ -460,7 +445,7 @@ public static partial class WorldDocumentEmitter {
     );
 
     private static IReadOnlyList<WorldTestWorld> LowerTests(JsonObject? document, IReadOnlyList<TestWorldSubject>? composition, DocumentScope scope, string stem) {
-        if (scope.Annotations.GetValueOrDefault(key: "IncludeTests") is false) { return []; }
+        if (IncludeTestsAnnotation.Read(scope: scope) is false) { return []; }
         var tests = GetOrCreateTests(scope: scope);
 
         if (tests.Count == 0) {
@@ -573,7 +558,7 @@ public static partial class WorldDocumentEmitter {
             targets = [
                 new TestTarget(
                 Document: name,
-                InheritedState: (scope.Annotations.GetValueOrDefault(key: InheritedStateAnnotation) as JsonObject),
+                InheritedState: InheritedStateAnnotation.Read(scope: scope),
                 Json: ((JsonObject)enclosing.DeepClone()),
                 Scope: scope,
                 World: null
@@ -608,19 +593,8 @@ public static partial class WorldDocumentEmitter {
         ArmSiblings(targets: targets);
         RerootSiblingReferences(targets: targets);
 
-        foreach (var target in targets) {
-            WorldExpressionJson.Lower(
-                diagnostics: scope.Diagnostics,
-                node: target.Json
-            );
-            WorldChannelNodes.Lower(
-                document: target.Json,
-                type: typeof(WorldDefinition)
-            );
-        }
-
         return new WorldTestWorld(
-            Json: ((JsonObject)DocumentLowering.Canonicalize(node: targets[0].Json)!),
+            Json: targets[0].Json,
             Name: name,
             Subject: ((test.Declaration.Subject is { } written)
                 ? PuckPrinter.PrintExpression(expression: written)
@@ -630,7 +604,7 @@ public static partial class WorldDocumentEmitter {
             Foreign = foreign,
             Siblings = [
                 .. targets.Skip(count: 1).Select(selector: static target => new WorldTestSibling(
-                    Json: ((JsonObject)DocumentLowering.Canonicalize(node: target.Json)!),
+                    Json: target.Json,
                     Name: target.Document
                 )),
             ],
@@ -1001,13 +975,14 @@ public static partial class WorldDocumentEmitter {
             }
         }
     }
-    // A test's when steps with every loop expanded, a `for`'s bound names substituted into each seat step's command.
-    private static IEnumerable<(string? World, TestStepNode Step)> WhenLines(IReadOnlyList<TestStepNode> steps, string? world, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
+    // A test's when steps with every loop expanded, a `for`'s bound names substituted into each seat step's command and
+    // each `ticks` step's count read with them; Ticks is zero on every other step.
+    private static IEnumerable<(string? World, TestStepNode Step, ulong Ticks)> WhenLines(IReadOnlyList<TestStepNode> steps, string? world, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
         foreach (var step in steps) {
             switch (step) {
                 case TestWhenWorldNode addressed:
                     foreach (var seat in addressed.Steps) {
-                        yield return (addressed.World, Substituted(bound: bound, scope: scope, seat: seat));
+                        yield return (addressed.World, Substituted(bound: bound, scope: scope, seat: seat), 0UL);
                     }
 
                     break;
@@ -1029,11 +1004,15 @@ public static partial class WorldDocumentEmitter {
 
                     break;
                 case TestSeatStepNode seat:
-                    yield return (world, Substituted(bound: bound, scope: scope, seat: seat));
+                    yield return (world, Substituted(bound: bound, scope: scope, seat: seat), 0UL);
+
+                    break;
+                case TestTicksStepNode ticks:
+                    yield return (world, ticks, TickCount(bound: bound, scope: scope, ticks: ticks));
 
                     break;
                 default:
-                    yield return (world, step);
+                    yield return (world, step, 0UL);
 
                     break;
             }
@@ -1080,6 +1059,27 @@ public static partial class WorldDocumentEmitter {
         );
 
         return 0L;
+    }
+    private static ulong TickCount(TestTicksStepNode ticks, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
+        var evalScope = Evaluating(bound: bound, scope: scope);
+        var inferred = DocumentDimensions.Infer(expression: ticks.Ticks, scope: evalScope);
+
+        if (
+            ((inferred.Knowledge != DimensionKnowledge.Known) || inferred.Dimension.IsNone) &&
+            (DocumentLowering.EvaluateValue(expr: ticks.Ticks, scope: evalScope) is JsonValue value) &&
+            value.TryGetValue(value: out long count) &&
+            (count > 0L)
+        ) {
+            return (ulong)count;
+        }
+
+        scope.Diagnostics.ReportError(
+            code: PuckDiagnosticCodes.TestStepInadmissible,
+            message: "'ticks' carries a whole positive number of simulation ticks known at compile time and no unit — a test's tick grid is counted in ticks, since a duration cannot say which tick a step lands on",
+            span: ticks.Ticks.Span
+        );
+
+        return 0UL;
     }
     // `{name}` in a seat step written inside a `for` is the bound element's text; `{{` and `}}` are literal braces.
     private static TestStepNode Substituted(TestSeatStepNode seat, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
@@ -1145,9 +1145,9 @@ public static partial class WorldDocumentEmitter {
         var cursor = 1UL;
         var last = 0UL;
 
-        foreach (var (addressed, step) in ((when is null) ? [] : WhenLines(bound: null, scope: scope, steps: when.Steps, world: null))) {
-            if (step is TestTicksStepNode ticks) {
-                cursor += ((ulong)ticks.Ticks);
+        foreach (var (addressed, step, ticks) in ((when is null) ? [] : WhenLines(bound: null, scope: scope, steps: when.Steps, world: null))) {
+            if (step is TestTicksStepNode) {
+                cursor += ticks;
 
                 continue;
             }
@@ -1376,7 +1376,7 @@ public static partial class WorldDocumentEmitter {
                 ["gate"] = new JsonObject {
                     ["$type"] = "compareState",
                     ["comparison"] = "Equal",
-                    ["state"] = RuleFacts.Tick,
+                    ["state"] = StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(RuleFacts.Tick)),
                     ["value"] = VerdictTick(
                     exportTick: exportTick,
                     target: target,
@@ -1415,18 +1415,6 @@ public static partial class WorldDocumentEmitter {
             ["mode"] = "Level",
             ["name"] = row,
         };
-        var holder = new JsonObject { ["rules"] = new JsonArray(rule) };
-
-        WorldExpressionJson.Lower(
-            diagnostics: scope.Diagnostics,
-            node: holder
-        );
-        WorldChannelNodes.Lower(
-            document: holder,
-            type: typeof(WorldDefinition)
-        );
-        holder["rules"]!.AsArray().Clear();
-
         return new WorldTestForeign(
             Document: document,
             Gate: PuckPrinter.PrintGate(predicate: expectation.Predicate),
@@ -1465,7 +1453,7 @@ public static partial class WorldDocumentEmitter {
                     cells.AppendNode(item: new JsonObject { ["key"] = reduceKey, ["value"] = 0 });
                     effects.AppendNode(item: new JsonObject {
                         ["$type"] = "setState",
-                        ["fromState"] = readState,
+                        ["fromState"] = StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(readState)),
                         ["key"] = reduceKey,
                         ["state"] = row,
                     });
@@ -1489,7 +1477,8 @@ public static partial class WorldDocumentEmitter {
                     recordCells.AppendNode(item: new JsonObject { ["key"] = recordKey, ["value"] = UnseenValue(kind: CellKind.Fixed) });
                     effects.AppendNode(item: new JsonObject {
                         ["$type"] = "setState",
-                        ["expression"] = $"({readState}) ?? -1",
+                        ["expression"] = ExpressionProgramJsonConverter.ToNode(new ExpressionProgram(
+                            [Instruction.Operand(readState), Instruction.Constant(-1m), Instruction.Of(ExpressionOp.Coalesce)])),
                         ["key"] = recordKey,
                         ["state"] = WitnessRow(kind: CellKind.Fixed, verdict: row),
                     });
@@ -1583,13 +1572,13 @@ public static partial class WorldDocumentEmitter {
 
             var fold = new JsonObject {
                 ["$type"] = "setState",
-                ["fromState"] = fromState,
+                ["fromState"] = StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(fromState)),
                 ["key"] = key,
                 ["state"] = into,
             };
 
             if (fromKey is not null) {
-                fold["fromKey"] = fromKey;
+                fold["fromKey"] = StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(fromKey));
             }
             effects.AppendNode(item: fold);
         }

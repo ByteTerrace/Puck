@@ -63,12 +63,10 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     /// <param name="shadowSettings">The presentation's live slot policy.</param>
     /// <param name="skyLayers">The presentation's session-only layer audition.</param>
     /// <param name="domains">The guard that holds the last valid value of a bound value and reports its transitions.</param>
-    /// <param name="buildsInBackground">Whether the scene's rebuilt programs build on the thread pool
-    /// (<see cref="SdfCompositionFrameSource.BuildsInBackground"/>).</param>
     /// <param name="session">The host's live render levers that reach the destination (its cel-shading override and
     /// exposure pin); absent follows the destination's document.</param>
-    public WorldRoutedScene(WorldAuthorityEndpoint endpoint, Func<SdfFrame?> hostFrame, WorldValueDomainGuard domains, Func<WorldShadowSettings>? shadowSettings = null, WorldSkyAudition? skyLayers = null, bool buildsInBackground = false, WorldRenderSettings? session = null)
-        : this(authority: endpoint?.Identity!, buildsInBackground: buildsInBackground, domains: domains, endpoint: endpoint, hostFrame: hostFrame,
+    public WorldRoutedScene(WorldAuthorityEndpoint endpoint, Func<SdfFrame?> hostFrame, WorldValueDomainGuard domains, Func<WorldShadowSettings>? shadowSettings = null, WorldSkyAudition? skyLayers = null, WorldRenderSettings? session = null)
+        : this(authority: endpoint?.Identity!, domains: domains, endpoint: endpoint, hostFrame: hostFrame,
             key: endpoint!, mirror: endpoint?.Mirror!, name: endpoint?.Identity!, session: session, shadowSettings: shadowSettings, skyLayers: skyLayers) { }
     /// <summary>Initializes the scene several session screens share: one session's mirror, drawn for every session whose
     /// stream its authority proved is handed the same scene inputs. It holds no endpoint, so no seat is presented in
@@ -82,15 +80,14 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     /// <param name="domains">The guard that holds the last valid value of a bound value and reports its transitions.</param>
     /// <param name="shadowSettings">The presentation's live slot policy.</param>
     /// <param name="skyLayers">The presentation's session-only layer audition.</param>
-    /// <param name="buildsInBackground">Whether the scene's rebuilt programs build on the thread pool.</param>
     /// <param name="session">The host's live render levers that reach the destination.</param>
     /// <exception cref="ArgumentNullException">A required argument is <see langword="null"/>.</exception>
-    public WorldRoutedScene(WorldSessionMirror mirror, string authority, string name, Func<SdfFrame?> hostFrame, WorldValueDomainGuard domains, Func<WorldShadowSettings>? shadowSettings = null, WorldSkyAudition? skyLayers = null, bool buildsInBackground = false, WorldRenderSettings? session = null)
-        : this(authority: authority, buildsInBackground: buildsInBackground, domains: domains, endpoint: null, hostFrame: hostFrame,
+    public WorldRoutedScene(WorldSessionMirror mirror, string authority, string name, Func<SdfFrame?> hostFrame, WorldValueDomainGuard domains, Func<WorldShadowSettings>? shadowSettings = null, WorldSkyAudition? skyLayers = null, WorldRenderSettings? session = null)
+        : this(authority: authority, domains: domains, endpoint: null, hostFrame: hostFrame,
             key: mirror, mirror: mirror, name: name, session: session, shadowSettings: shadowSettings, skyLayers: skyLayers) { }
     // The one constructor both scene kinds and the presenter build through: what the scene is keyed by, the endpoint a
     // seat may be presented through (none for a shared scene), and the mirror it draws.
-    internal WorldRoutedScene(object key, WorldAuthorityEndpoint? endpoint, WorldSessionMirror mirror, string authority, string name, Func<SdfFrame?> hostFrame, WorldValueDomainGuard domains, Func<WorldShadowSettings>? shadowSettings, WorldSkyAudition? skyLayers, bool buildsInBackground, WorldRenderSettings? session, Puck.Hosting.Jobs.JobPool? jobs = null) {
+    internal WorldRoutedScene(object key, WorldAuthorityEndpoint? endpoint, WorldSessionMirror mirror, string authority, string name, Func<SdfFrame?> hostFrame, WorldValueDomainGuard domains, Func<WorldShadowSettings>? shadowSettings, WorldSkyAudition? skyLayers, WorldRenderSettings? session, Puck.Hosting.Jobs.JobPool? jobs = null) {
         ArgumentNullException.ThrowIfNull(argument: domains);
         ArgumentNullException.ThrowIfNull(argument: key);
         ArgumentNullException.ThrowIfNull(argument: mirror);
@@ -115,8 +112,8 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
             dresser: this,
             emitters: [m_emitter],
             storage: SdfCompositionFrameSource.ProcessStorage
-        ) { BuildsInBackground = buildsInBackground };
-        m_stamper = new WorldFrameStamper(read: () => (mirror.Span, mirror.Tick), source: FrameSource);
+        );
+        m_stamper = new WorldFrameStamper(read: () => (Mirror.Span, Mirror.Tick, Mirror.Revision), source: FrameSource);
     }
 
     // Names the deliveries of the mirror each of the scene's frames was composed from.
@@ -128,7 +125,14 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     /// which no seat is presented in.</summary>
     public WorldAuthorityEndpoint? Endpoint { get; }
     /// <summary>Gets the mirror the scene draws from.</summary>
-    public WorldSessionMirror Mirror { get; }
+    public WorldSessionMirror Mirror { get; private set; }
+
+    internal void FollowMirror(WorldSessionMirror mirror) {
+        if (ReferenceEquals(Mirror, mirror)) { return; }
+        m_emitter.FollowMirror(mirror);
+        Mirror = mirror;
+        m_dressedDocument = null;
+    }
     /// <summary>Gets the identity of the world the scene draws.</summary>
     public string Authority { get; }
     /// <summary>Gets the scene's name, unique among the presentation's scenes: the endpoint's identity, or a shared
@@ -144,16 +148,9 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     public int ViewCount => m_views.Count;
     /// <summary>Gets how many windows are attached to the scene.</summary>
     public int WindowCount => m_windows.Count;
-    /// <summary>Gets or sets the demand of the presentation's own frame, for a scene that is a second scene of the world
-    /// that frame draws: the views the presentation renders that world through, each with the height its sizes are
-    /// measured in. The scene's frames carry them as demand points alone (<see cref="SdfFrameContent.DemandViews"/>), so
-    /// the scene plans each group at the tier the presentation's own residency draws it at and the two name the same
-    /// meshes. <see langword="null"/>, the default, for a scene of any other world.</summary>
-    public Func<IReadOnlyList<SdfViewSnapshot>>? HostDemand { get; set; }
-    /// <summary>Gets or sets what names the world the presentation's own frame draws, where this scene is a second scene
-    /// of it (<see cref="HostDemand"/>): the scene's frames carry it (<see cref="SdfFrameContent.DemandWorld"/>), so its
-    /// bake draws each group at the tier the presentation's own residency draws it at.</summary>
-    public object? HostWorld { get; set; }
+    /// <summary>Demand from the presentation's own frame when both scenes use the same world coordinates.</summary>
+    public Func<SdfDisplayDemand>? HostDemand { get; set; }
+    private SdfDisplayDemand m_displayDemand = SdfDisplayDemand.Empty;
     /// <summary>Gets or sets what films the world's cameras into each dressed frame: handed the frame's views, the seats'
     /// and windows' first, it adds a view of each camera of the world a screen shows, at an index the caller records.
     /// <see langword="null"/>, the default, films none.</summary>
@@ -206,8 +203,8 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
     }
     /// <inheritdoc/>
     /// <remarks>The session emitter dresses first, so its stamp pool advances and its dressed definition is retained
-    /// exactly as a session screen's; the frame then takes the seats' views and the windows' after them, the host frame's
-    /// presentation clock and cadence. The sky, its clock and the environment stay the emitter's: this world's own.</remarks>
+    /// exactly as a session screen's; the frame then takes the seats' views and the windows' after them and the host
+    /// frame's cadence. The time, the sky, its clock and the environment stay the emitter's: this world's own.</remarks>
     public SdfFrame Dress(SdfProgram program, DynamicTransform[] transforms, SdfMovedTransforms moved, SdfMeshDrawList meshDraws, uint width, uint height, float deltaSeconds, float interpolationAlpha) {
         var frame = m_emitter.Dress(
             deltaSeconds: deltaSeconds,
@@ -248,15 +245,15 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
 
         // The scene's stamp pool takes the boot presentation's levers (the presenter's PresentStamps), so its next pack
         // rates its bodies by the views and shadow cascades this frame renders the world through, as the boot world's pool
-        // is rated by its own. The scene also takes the boot presentation's clock and lockstep.
+        // is rated by its own. The scene also takes the boot presentation's lockstep; its time stays the emitter's, the
+        // presentation time of the world it shows.
         var host = m_hostFrame();
-        var content = (frame.Content with { Views = m_frameViews });
+        var content = frame.WithViews(m_frameViews);
 
-        if ((HostWorld is { } world) && (HostDemand?.Invoke() is { Count: > 0 } demand)) { content = (content with { DemandViews = demand, DemandWorld = world }); }
+        content = content with { BorrowedDemand = HostDemand?.Invoke() };
 
         if (host is not null) {
             content = (content with {
-                Time = host.Time,
                 TickLocked = host.TickLocked,
                 ConvergesLighting = host.ConvergesLighting,
             });
@@ -272,7 +269,9 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
         // The scene's one frame, written again for each capture from the emitter's, which the emitter writes again too.
         _ = m_frameWriter.Write(content: in content, settings: (Interest(settings: frame.Settings) with { DiagnosticSource = m_diagnosticSource, Delivery = m_stamper.Dress() }));
 
-        var dressed = m_emitter.TakeLevers(frame: m_frameWriter, height: height, host: host, views: m_frameViews, width: width);
+        var dressed = m_emitter.TakeLevers(frame: m_frameWriter, host: host);
+        m_displayDemand = dressed.CaptureDisplayDemand(height, m_displayDemand);
+        m_emitter.RateBy(dressed);
 
         // The world as the capture found it when it began (Follow), so a delivery that arrived while it packed or dressed
         // differs from the record and the next frame captures it.

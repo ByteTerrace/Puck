@@ -13,15 +13,32 @@ namespace Puck.SdfVm;
 /// a view reads a draw's vertex at its set's first vertex plus the draw's first plus the vertex.
 /// </para>
 /// <para>
-/// The pose table is words: one a staged draw, the draw's first vertex in a set or <see cref="Unposed"/> for a rigid
-/// draw; then the job count; then the jobs, <see cref="JobWords"/> words each (the draw, its first vertex the job poses,
-/// how many it poses, at most <see cref="GroupSize"/>, and that vertex's place in a set), one pose kernel group each; then
-/// a row of four words a set (its overlay's first slot, slot count and first overlay row, all zero for the shared rows,
-/// and the set's first vertex). The pose kernel's pushed index holds the staged draws, the word of the job count, below
-/// <see cref="SdfKernelInterfaces.MeshLevelShift"/> and the set above it.
+/// A bent draw (<see cref="SdfMeshRecord.BendFlag"/>) keeps its rigid vertices, which its readers place themselves, and
+/// takes one place in a set for its lean: the lateral reach its bend shears its vertices by this frame, sampled once at
+/// its root from the flow it bends by, as two floats (then two zero words). Its readers fetch the lean and bend each
+/// vertex by it, so no raster stage or shaded pixel samples the flow per vertex.
+/// </para>
+/// <para>
+/// The pose table is words: one a staged draw, the draw's first vertex in a set, its lean's place with
+/// <see cref="BendFlag"/> set for a bent draw, or <see cref="Unposed"/> for a rigid draw; then the job count; then the
+/// jobs, <see cref="JobWords"/> words each (the draw, its first vertex the job poses, how many it poses, at most
+/// <see cref="GroupSize"/>, and that vertex's place in a set; a job of bent draws holds <see cref="BendJob"/> for its first
+/// vertex and poses the leans of that many consecutive staged draws from its draw, at consecutive places), one pose kernel
+/// group each; then the <see cref="FlowWords"/> words of the flow the leans are posed under (the flow clock, then the four
+/// world lanes, as float bits); then a row of four words a set (its overlay's first slot, slot count and first overlay
+/// row, all zero for the shared rows, and the set's first vertex). The pose kernel's pushed index holds the staged draws,
+/// the word of the job count, below <see cref="SdfKernelInterfaces.MeshLevelShift"/> and the set above it.
 /// </para>
 /// </summary>
 public static class SdfMeshPosed {
+    /// <summary>The pose table bit of a bent draw's word, whose other bits are its lean's place in a set. A posed
+    /// draw's first vertex stays below it.</summary>
+    public const uint BendFlag = 0x80000000u;
+    /// <summary>The first-vertex word of a job that poses the leans of consecutive bent draws.</summary>
+    public const uint BendJob = uint.MaxValue;
+    /// <summary>The words of the flow the leans are posed under, after the jobs: the flow clock and the four world lanes,
+    /// padded to a whole vector.</summary>
+    public const int FlowWords = 8;
     /// <summary>The words of one posed vertex: its world position as three floats, then its world normal (the normal rows'
     /// image of its object normal) as one word of two 16-bit signed octahedral coordinates, the code a mesh's own vertex
     /// normals carry (<c>SdfMeshVertexGrid.NormalCode</c>), so a unit direction within 7e-5 radians (0.004

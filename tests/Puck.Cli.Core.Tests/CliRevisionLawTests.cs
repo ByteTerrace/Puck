@@ -51,6 +51,15 @@ public sealed class CliRevisionLawTests {
             workingDirectory: nested
         ));
 
+        // Commits that change only what no project compiles leave the CLI the checkout builds unchanged; one that
+        // changes a source makes the build stale again.
+        checkout.Write(name: "docs/guide.md", text: "a guide\n");
+        _ = checkout.Commit(message: "docs only");
+        Assert.Null(@object: await CliRevision.StaleWarningAsync(built: head, cancellationToken: Token, workingDirectory: nested));
+        checkout.Write(name: "src/readme.txt", text: "y\n");
+        _ = checkout.Commit(message: "source");
+        Assert.NotNull(@object: await CliRevision.StaleWarningAsync(built: head, cancellationToken: Token, workingDirectory: nested));
+
         // The same commit history without a solution file is not a Puck checkout, so it is never read.
         File.Delete(path: Path.Combine(path1: checkout.Root, path2: "Puck.slnx"));
         _ = checkout.Commit(message: "not puck");

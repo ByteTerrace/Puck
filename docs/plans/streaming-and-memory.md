@@ -282,9 +282,15 @@ Puck admits.
 the larger of a tenth of it and the account's headroom. The host pool's limit
 is the smaller of `MemoryAccount.DefaultBudget` and what the host has
 available plus what Puck already holds, less the headroom: the machine's limit,
-which play and authoring share. A device profile also holds play to its
-authored host bar, less play's part of the private bytes outside the host
-pool's holdings. A
+which play and authoring share. Authoring apart from play reserves slots of the
+authoring pool, whose budget is the machine's free memory less its margin
+(`MemoryAccount.AuthoringMargin`, an eighth of what is installed), read when
+no slot is held and followed, without taking a slot back, while slots are held
+([the residency decision](../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice)). A device
+profile also holds play to its authored host bar, less play's part of the
+bytes the process holds outside the host pool's holdings
+(`HostMemory.HeldBytes`, which counts the resident sections a driver maps
+beside the private working set). A
 discrete card's device pool is limited by its segments.
 On unified memory the one pool takes the host's limit, because it is the
 host's memory, and a device allocation obeys its segment's limit as well: host
@@ -431,18 +437,13 @@ An allocation with no reservation behind it draws on unreserved room or is
 refused. Two callers can no longer spend the same spare bytes, because the
 promise is taken under the account's lock before either allocates.
 
-**Forced progress.** A job admitted whatever the budget holds is what makes
-work always settle. It is one allowance for the process
-(`MemoryAccount.Owner.TryReserveForced`): one forced job at a time across every
-bake, drawn from the workspace class, in place of one per bake. The allowance covers the step that needs room
-past the pool's, and its holder hands it on once that step holds what it needs, keeping its reservation
-(`MemoryAccount.Owner.PassForced`): a bake group passes it on once its admission or its refinement's narrowed
-peak is reserved, so the group's later stages never keep the next group's step waiting. What passed reservations
-stand past the room is one total (`MemoryAdmissionReading.Passed`), excused from pressure and never past the largest
-forced grant among them and the holder's, and a forced refinement leaves a whole readback under the machine's floor,
-so work that finishes a refined group always comes before refining another. A job whose peak passes the whole class is
-split where it can be (a lattice baked in parts) and failed by name where it
-cannot (`SdfMeshBakeReport.Failed`).
+**Progress.** Authoring work always settles because the authoring pool keeps a
+progress slot only finishing work takes (`MemoryAccount.Owner.TryReserve` with
+`finishing: true`): while a finishing job holds a slot it ends and gives it
+back, and while none does, the progress slot is free for the head of the
+refinement queue. Nothing is admitted past the pool but a finishing job larger
+than all of it, which runs once every other job waits on it and is counted, and
+nothing admitted is refused a charge ([the residency decision](../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice)).
 
 **Evidence.** Each residency reads its own limit and budgets alone, and its
 budget is unbounded until the first limit is read
@@ -454,8 +455,7 @@ one is large. Shipped practice splits the same way: a floor that must be
 resident and an elastic pool that streams **[external: Microsoft residency]**.
 
 **Closes.** Limits summing past the device; a quarter of the GPU per residency;
-the refused growth that ends the World; the unbounded first plan; a forced job
-per residency; background work paced by presentation. **Leaves open.** Stopping
+the refused growth that ends the World; the unbounded first plan; background work paced by presentation. **Leaves open.** Stopping
 growth is not giving memory back: this decision keeps a pool from growing past
 its limit and says nothing about a pool already over one, which is
 [decision 8](#decision-8-pages-are-three-things-and-only-one-changes)'s. The
@@ -1114,7 +1114,7 @@ this order, and each step is honest about which amount it moves:
 
 Compaction, where a store is fragmented, takes its room from the workspace
 class reserved in advance, never from the pool it is trying to relieve. The
-backend pool's kept empty block (`GpuMemoryPool`) is released by the same
+backend pool's kept empty blocks (`GpuMemoryPool`) are released by the same
 pressure, through that pool, not through a second trimming allocator.
 Rows remain published during physical compaction: queue order excludes reads
 between copy-out and copy-back. Page generations guard writes and publication;
@@ -1153,7 +1153,9 @@ proves it.
 
 **The unit is a source tile, and a tile is an ordinary group.** A terrain
 placement declares a tile size, and the stamper emits one static instance per
-tile, the field cut by the tile's box in the field's own space. Each is its
+tile whose cell can hold surface, the field cut by the tile's box in the
+field's own space, that box the hull of the cell's surface grown by the
+overlap; a cell the field proves wholly solid or wholly air emits nothing. Each is its
 own bake group, so it has its own tier, demand box, floor and identity, and
 the selector needs no new unit. `SdfMeshChunks` stays what it is: a partition
 of one tier's contour along that contour's own edges, for drawing and
@@ -1322,8 +1324,8 @@ rtx2060`, Direct3D 12, a warm store, `world.benchmark run debug`:
   at 7,163, its region naming 415 MB against the world's 250 MB. The session's
   lighting held 19 MB of hits and 12 MB of feedback, the coarse levels its
   nested table asks for, against the world's 62 MB and 48 MB.
-- The tier board (`SdfMeshLibrary.TierBoard`), through which the second scene
-  follows the tiers the world draws, led 612 of the session's 7,343 groups
+- The former tier board, through which the second scene followed the world's
+  drawn tiers, led 612 of the session's 7,343 groups
   (`board-led`), and 6,731 groups holding 204 MB had no entry. A group's place
   on the board was read from its box after the bake's lattices narrowed it
   (`SdfMeshBakeGroup.Low`), which depends on the tier each residency baked or
@@ -1344,7 +1346,7 @@ rtx2060`, Direct3D 12, a warm store, `world.benchmark run debug`:
 | Option | Gives | Costs |
 |---|---|---|
 | A. One `SdfWorldResidency` a content, each instance an overlay of tables (its draws, transforms and lights) over shared ones | Every content-derived store held once by construction, the tiers decided once | The tables, the bake and the lighting rebuilt around two frames. A session's frame is what its stream discloses, so its overlay must replace the host's dynamic state, never add to it, and disclosure is never traded for a saving |
-| B. Residencies stay a frame each; every content-derived store is keyed by content and consulted at its own door | Meshes once (`SdfMeshRegionStore`, `SdfMeshLibrary`), trace geometries and bottoms once (`SdfMeshIrradianceScene.GeometryKey`, `SdfMeshTraceBottoms`), tiers once (the board) | Each residency keeps its tables, shadows and graphs; a store shares only what is keyed alike, so two programs that group alike are the precondition |
+| B. Residencies stay a frame each; every content-derived store is keyed by content and consulted at its own door | Meshes once (`SdfMeshRegionStore`, `SdfMeshLibrary`), trace geometries and bottoms once (`SdfMeshIrradianceScene.GeometryKey`, `SdfMeshTraceBottoms`), demand shared across scenes | Each residency keeps its tables, shadows and graphs; a store shares only what is keyed alike, so two programs that group alike are the precondition |
 | C. Leave the residencies as they are | Nothing | Every portal and screen to an occupied world pays for that world again |
 
 **Ruling: B now, as the content half of A.** The stores B keys are the stores
@@ -1355,12 +1357,9 @@ store's one door: the region places a mesh once whichever residencies name it
 (`SdfMeshRegionStore.Plan`); the library hands one mesh to every group of one
 geometry and tier; the trace scene takes the geometry another scene built of
 the same positions and level (`SdfMeshIrradianceScene.GeometryKey.Of`), and
-every bottom is claimed by geometry; the board holds each shape's drawn tiers
-and answers a second scene's group with the drawn tier nearest its own demand
-(`SdfMeshLibrary.TierBoard.TryGet`, read by `SdfMeshPathBake.FollowedTiers`). A
-shape's mesh at a tier is one mesh however many copies draw it, so the set of
-tiers a shape is drawn at is all a follower must match to name only meshes the
-world holds; which copy draws which is no part of the content. The guarantee
+every bottom is claimed by geometry. Scenes in the same coordinates share
+observer demand (`SdfFrameContent.BorrowedDemand`) and share geometry at
+each selected tier. The guarantee
 stops at a shape only one program draws, at the lighting, and at the shadows. A world's shadows bind its dynamic casters, which are instance
 state, so they stay per instance; this step makes them cost less instead.
 
@@ -1407,9 +1406,7 @@ Built with it:
    to the first's residency with its own frame as an overlay of tables. The
    moon in the sky and the moon through its portal (`sky$moon`,
    `routed$6~global4~moon`, 13 groups each, 40 MB and 59 MB named) are the
-   first pair: one is an infinity layer's entry, the other a routed scene, and
-   neither follows the other's tiers, since the board leads only a second
-   scene of the world the presentation draws (`SdfFrameContent.DemandWorld`).
+   first pair. Readers with equivalent delivery now share the endpoint scene.
    Check: `world.residency` lists one residency a content.
 
 **Settled with it.**
@@ -1432,7 +1429,7 @@ Built with it:
   deal template whose dealt or variant row can withhold, a card back dealt in
   a withheld cell's place, a responding row whose condition reads such a
   row). The run of such proofs continues across the identity changes every
-  deal makes (`WorldSceneShare.ContentFirst`), and the endpoint door admits
+  deal makes (`WorldSceneShare.ContentStart`), and the endpoint door admits
   it (`WorldInstanceHost.ShareOf`). The screen binder then films
   the session as a view of the World's own residency with an audience of its
   own (`SdfViewSnapshot.Audience`, allocated per session mirror in
@@ -1712,7 +1709,7 @@ executor it finds.
 |---|---|---|
 | 0–3 readings ([3](#step-3-one-reservation)) | Quiet-window baseline of `seams` route, per-segment API vs ledger readings on both backends (4070, 2060 player build, Deck), and `MemoryAccount` pressure/trim checks | Built; GPU legs owed |
 | [5. Floor and eviction](#step-5-the-floor-and-eviction) | Complete coverage check (`SdfMeshTraceJudge` against field), out-of-view floors, priority-ordered eviction across residencies, rungs past the floor, and in-device relocation so no missing mesh ever leaves a hole | Step 3; step 7 for physical relief |
-| [4. Staged by demand](#step-4-staged-by-demand) | Plan and stage a residency's meshes from demand points without requiring a render (`SdfFrameContent.DemandViews`), enabling warm portal/seam arrivals and fixing `world.wait residency` | Step 3 |
+| [4. Staged by demand](#step-4-staged-by-demand) | Plan and stage a residency's meshes from demand points without requiring a render (`SdfFrameContent.BorrowedDemand`), enabling warm portal/seam arrivals and fixing `world.wait residency` | Step 3 |
 | [7. Backing and compaction](#step-7-the-backing) | Qualify sparse mapped regions on hardware (D3D12 and Vulkan), add page-only credit, placement policy and physical compaction so memory returns to the OS/driver without buffer replacement | Step 3; GPU leg |
 | [6. CPU copies](#step-6-cpu-copies) | Evictable CPU mesh library/document copies widened through `SdfMesh.Hold`, and static draw rows freed once lighting stops tracing fine meshes | Steps 2, 5, 9 |
 | [8. Observed use](#step-8-observed-use) | Feed `SdfMeshOcclusion` visibility back to `SdfMeshPathBake.Retier` so unseen groups release fine tiers before visible detail coarsens | Step 5 |
@@ -1730,8 +1727,8 @@ executor it finds.
   backend allocates without counting, which the API's usage against the
   ledger shows.
 - *What a pool holds and has promised stays under its limit through every
-  admission, apart from the forced job and storage that cannot give way, both
-  counted.* One private arithmetic in the account, which its three doors call
+  admission, apart from storage that cannot give way and authoring's charges
+  past its slots, both counted.* One private arithmetic in the account, which its three doors call
   and nothing else adds a promise past. A limit that falls leaves what is held
   standing, read as `MemoryAdmissionReading.OverLimit`.
 - *A grant is settled once.* `GpuMemoryGrant` refuses a second settlement.
@@ -1740,8 +1737,9 @@ executor it finds.
 - *A pipeline's promise ends with its build.* The reservation is one sum of
   what the instance owns and its promises, set at every event; the build's
   promise is cleared where the build is taken, on each of its three ways out.
-- *One forced job at a time.* One field in the account, taken and released
-  under its lock.
+- *A slot is taken from the carving it was counted in.* The authoring pool is
+  carved only while no slot is held, and every slot is given back once, by
+  `ReleaseReservation`.
 - *A region's buffers are allocated only under its reservation.* The tables
   reserve before they plan (`SdfResidencyGrant.ReserveGrowth`) and the arena
   places nothing past what was reserved (`SdfMeshRegionArena.SetLimit`). It
@@ -1807,7 +1805,7 @@ executor it finds.
 
 **Check.** The laws: `MemoryAdmissionLawTests` (held plus promised along a
 falling budget, a covered allocation, two grants before either is counted,
-the floor, the device's refusal and its probe, the one forced job, the host's
+the floor, the device's refusal and its probe, the authoring pool's slots, the host's
 free memory spent once, transient work that waits for room, the pressure trim
 fired once), `SdfResidencySelectorLawTests` (four residencies' grants under
 the limit at every step of a falling budget, the one bias, a report made
@@ -2223,10 +2221,12 @@ pages too. A page still intersecting a live range stays mapped, even if most
 of its bytes are empty. A renewed request during retirement takes a new
 generation after the unmap completes; it cannot resurrect the old ticket.
 
-Add pressure trimming to `GpuMemoryPool` itself. Under pressure its normally
-kept empty block is released, and a block that empties when a pending unmap
-finishes is released too: the trim request persists through the pending
-retirements. No live placement is freed by this trim. Microsoft explicitly
+`GpuMemoryPool` trims itself under pressure
+([the handbook](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing)):
+its kept empty blocks are released, a block that empties when a pending unmap
+finishes is released too, since the trim request persists through the pending
+retirements, and a block the provisioning thread lands after the trim is
+freed. No live placement is freed by this trim. Microsoft explicitly
 distinguishes unmapping from [destroying heaps to reclaim
 residency](https://learn.microsoft.com/en-us/windows/win32/direct3d12/residency).
 Vulkan likewise requires freeing the actual memory allocation. Therefore

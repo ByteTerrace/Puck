@@ -22,6 +22,8 @@ public static class WorldRecipientMutations {
         switch (mutation) {
             case WorldMutation.UpsertPlacement upsert:
                 return Is(upsert.Placement.Id, out id) || Is(upsert.Placement.Parent, out id);
+            case WorldMutation.Attach attach:
+                return Is(attach.Placement.Id, out id) || Is(attach.Placement.Parent, out id);
             case WorldMutation.RemovePlacement remove:
                 return Is(remove.Id, out id);
             case WorldMutation.Batch batch:
@@ -117,6 +119,8 @@ public static class WorldRecipientMutations {
     private static bool AdmitsDerived(WorldRecipientView view, WorldMutation mutation) => mutation switch {
         WorldMutation.UpsertPlacement upsert => view.AdmitsPlacement(upsert.Placement.Id) &&
             ((upsert.Placement.Parent is not { } parent) || view.AdmitsPlacement(parent)),
+        WorldMutation.Attach attach => view.AdmitsPlacement(attach.Placement.Id) &&
+            ((attach.Placement.Parent is not { } socketOwner) || view.AdmitsPlacement(socketOwner)),
         WorldMutation.RemovePlacement remove => view.AdmitsPlacement(remove.Id),
         WorldMutation.TransformState transform => view.AdmitsTransform(transform.Transform),
         _ => true,
@@ -146,10 +150,13 @@ public static class WorldRecipientMutations {
         [typeof(WorldMutation.SetProperty)] = "a property's tags live in the keyed row of its name, admitted with the name",
         [typeof(WorldMutation.UpsertPlacement)] = "a placement is admitted with its installed chain and the template its id spells",
         [typeof(WorldMutation.RemovePlacement)] = "a placement is admitted with its installed chain and the template its id spells",
+        [typeof(WorldMutation.Attach)] = "a placement is admitted with its installed chain and the template its id spells",
         [typeof(WorldMutation.TransformState)] = "a transform is admitted with every row it resolves to",
         [typeof(WorldMutation.Batch)] = "each member and each guard is admitted on its own",
         [typeof(WorldMutation.SetDefaultSeatKit)] = "it replaces a kit's name, which spells no state row",        [typeof(WorldMutation.UpsertGrant)] = "a grant change is the grants' own transition",
         [typeof(WorldMutation.RemoveGrant)] = "a grant change is the grants' own transition",
+        [typeof(WorldMutation.UpsertAdmission)] = "an admission change is the operator's alone, and the grants' own transition re-authorizes its peers",
+        [typeof(WorldMutation.RemoveAdmission)] = "an admission change is the operator's alone, and the grants' own transition re-authorizes its peers",
         [typeof(WorldMutation.UpsertGroupKind)] = "a group change is the grants' own transition",
         [typeof(WorldMutation.RemoveGroupKind)] = "a group change is the grants' own transition",
         [typeof(WorldMutation.FormGroup)] = "a group change is the grants' own transition",
@@ -168,6 +175,7 @@ public static class WorldRecipientMutations {
         WorldMutation.RemoveKit remove => view => view.AdmitsReplaced(WorldRowKeys.Kits, static document => document.Kits, remove.Name),
         WorldMutation.UpsertCreation upsert => view => view.AdmitsReplacing(WorldRowKeys.Creations, static document => document.Creations, upsert.Creation),
         WorldMutation.RemoveCreation remove => view => view.AdmitsReplaced(WorldRowKeys.Creations, static document => document.Creations, remove.Id),
+        WorldMutation.Stroke stroke => view => view.AdmitsReplaced(WorldRowKeys.Creations, static document => document.Creations, stroke.Creation),
         WorldMutation.UpsertAddon upsert => view => view.AdmitsReplacing(WorldRowKeys.Addons, static document => document.Addons, upsert.Addon),
         WorldMutation.RemoveAddon remove => view => view.AdmitsReplaced(WorldRowKeys.Addons, static document => document.Addons, remove.Name),
         WorldMutation.UpsertCamera upsert => view => view.AdmitsReplacing(WorldRowKeys.Cameras, static document => document.Cameras, upsert.Camera),
@@ -226,6 +234,7 @@ public static class WorldRecipientMutations {
     // The name a refusal over a derived footprint carries: what the submission spelled for the value it writes.
     private static string? Subject(WorldMutation mutation) => mutation switch {
         WorldMutation.UpsertPlacement upsert => upsert.Placement.Id,
+        WorldMutation.Attach attach => attach.Placement.Id,
         WorldMutation.RemovePlacement remove => remove.Id,
         WorldMutation.TransformState transform => transform.Transform.Subjects() is { Count: > 0 } subjects ? subjects[0].Name : SectionName(WorldSection.State),
         WorldMutation.RemoveScreen => SectionName(WorldSection.Screens),

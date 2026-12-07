@@ -1,6 +1,7 @@
 using Puck.Confinement;
 using System.Text;
 using Puck.Assets;
+using Puck.Assets.Documents;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Parsing;
 using Puck.World.Transpiler.Lowering;
@@ -60,6 +61,21 @@ public sealed class WorldDirectoryClaims {
     /// <param name="name">The document name, relative to the directory.</param>
     /// <returns>The source's claims, or <see langword="null"/> when no such source is there.</returns>
     public WorldDocumentClaims? PassedSource(string name) => (m_stems.TryGetValue(key: name, value: out var source) ? source : null);
+
+    internal bool TrySelectDocument(string name, out WorldDocumentCarrier? carrier, out string reason) {
+        var claims = Carrying(name);
+        carrier = null;
+        if (!WorldDocumentName.TryCarriers(claims: claims, carriers: out var carriers, reason: out reason)) {
+            _ = WorldDocumentName.TryCarriers(
+                carriers: out _,
+                claims: claims.Select(selector: static claim => claim with { Path = WorldDocumentLabel.Of(path: claim.Path) }),
+                reason: out reason
+            );
+            return false;
+        }
+        if (carriers.Count > 0) { carrier = carriers[0]; }
+        return true;
+    }
 }
 /// <summary>
 /// The one index of the document names a directory carries: each <c>.world.json</c> document its own name, and each
@@ -131,6 +147,36 @@ public static class WorldSourceIndex {
 
             return (held.Claims, held.Canonical);
         }, declarer: DeclarerName, directory: directory);
+    }
+
+    internal static bool TryResolveImport(string directory, string name, out string? path, out bool library, out string reason) {
+        path = null;
+        library = false;
+        if (!WorldDefinitionFileSource.TryResolveDocumentIn(directory, name, out var document, out _, out reason)) { return false; }
+
+        var slash = document.LastIndexOf('/');
+        var leaf = WorldDocumentName.OfDocumentFile(path: document[(slash + 1)..]);
+        var index = Index(directory: document[..slash]);
+        if (index.PassedSource(name: leaf) is { Names.Count: 0 } module) {
+            path = module.Path;
+            library = true;
+            return true;
+        }
+        if (!index.TrySelectDocument(name: leaf, carrier: out var carrier, reason: out reason)) { return false; }
+        if (carrier is not { } found) {
+            reason = $"Imported '{name}' has neither a source nor a document.";
+            return false;
+        }
+
+        path = found.Path;
+        if (!found.IsSource || Declaration(path: found.Path) is not null) { return true; }
+
+        var faults = ParseFaults(path: found.Path);
+        var intro = DiagnosticText.Compose(problem: $"The imported source '{name}' does not parse");
+        reason = (faults.Count == 0)
+            ? intro
+            : $"{intro} The source reports:\n{Diagnostic.Summarize(diagnostics: faults, filePath: found.Path)}";
+        return false;
     }
     // A directory's claims, built from its listing and what each source there declares, read through the door, or the
     // claims held for the same listing and digests. The one function behind both a claims fact's recording (Index) and

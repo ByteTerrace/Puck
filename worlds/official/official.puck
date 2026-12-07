@@ -4,7 +4,7 @@
 // world-level choice itself:
 //
 //   who it is      its authority namespace, which a client joining from another machine names its authority by
-//   who plays      the Moth (the gallery's player module), under the gallery's day and moon, with the set's controls
+//   who plays      the Moth (the gallery's player module), under the gallery's day, with the set's controls
 //   who it seats   one to four local players in split screen (the standard player's per-seat-count panes), and up to
 //                  `officialVisitors` networked players, each in a body of its own
 //   who it admits  sessions that watch it whole, and visitors from any authority that completes the federation
@@ -21,7 +21,6 @@ import "../gallery/set" defaults
 import "../standard/noclip"
 import "../gallery/player"
 import "../gallery/day-alone"
-import "../gallery/moon-frame"
 import "../gallery/set-controls"
 import "../gallery/exposure"
 import "../standard/place"

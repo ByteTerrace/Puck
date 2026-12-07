@@ -62,8 +62,8 @@ public abstract class WorldImageProducerShape<T> : WorldImageProducerShape where
     }
 }
 /// <summary>
-/// The image producers a document may name, by id: the five the engine ships (<c>testPattern</c>, <c>qr</c>,
-/// <c>color</c>, <c>camera</c>, <c>capture</c>) and every one a host adds through <see cref="Register"/>. The validator refuses a
+/// The image producers a document may name, by id: the six the engine ships (<c>testPattern</c>, <c>qr</c>,
+/// <c>color</c>, <c>worldMap</c>, <c>camera</c>, <c>capture</c>) and every one a host adds through <see cref="Register"/>. The validator refuses a
 /// <see cref="WorldScreenSource.Producer"/> naming an id no shape is registered under, and otherwise refuses what the
 /// producer's shape refuses; adding a producer changes neither the document model nor its generated schemas.
 /// Registration is process-wide, as the other document vocabularies are, and refuses a second shape under a taken id.
@@ -78,6 +78,7 @@ public static class WorldImageProducerVocabulary {
         registry.Register(producer: new TestPatternShape());
         registry.Register(producer: new QrShape());
         registry.Register(producer: new ColorShape());
+        registry.Register(producer: new WorldMapShape());
         registry.Register(producer: new CameraShape());
         registry.Register(producer: new CaptureShape());
 
@@ -293,6 +294,34 @@ public static class WorldImageProducerVocabulary {
                 version: out _
             )) {
                 errors.Add(item: $"{path}.payload: {capacityError}.");
+            }
+        }
+    }
+    private sealed class WorldMapShape : WorldImageProducerShape<WorldMapSettings> {
+        public override ImageContentClass Content => ImageContentClass.Presentation;
+        public override string Id => WorldImageProducerSettings.WorldMapId;
+        public override ImageSourceTransport Transport => ImageSourceTransport.Uploaded;
+
+        protected override void Check(WorldMapSettings settings, WorldDefinition definition, string path, List<string> errors) {
+            if ((settings.Width <= 0) || (settings.Height <= 0) || (settings.Width > WorldDefinitionValidator.MaxSurfaceDimension) || (settings.Height > WorldDefinitionValidator.MaxSurfaceDimension)) {
+                errors.Add(item: $"{path} dimensions must be within 1..{WorldDefinitionValidator.MaxSurfaceDimension}.");
+            }
+            if (!float.IsFinite(f: settings.Span) || (settings.Span <= 0f) || (settings.Span > 4000f)) {
+                errors.Add(item: $"{path}.span {settings.Span} must be a width in metres within (0, 4000].");
+            }
+            if (settings.Body < 0) {
+                errors.Add(item: $"{path}.body {settings.Body} must be a body index of zero or more.");
+            }
+            if (!float.IsFinite(f: settings.Cell) || (settings.Cell < 0f) || (settings.Cell > settings.Span)) {
+                errors.Add(item: $"{path}.cell {settings.Cell} must be a column edge in metres within [0, span], zero to take one from the span.");
+            }
+            if (!float.IsFinite(f: settings.Top)) {
+                errors.Add(item: $"{path}.top {settings.Top} must be a finite height in metres.");
+            }
+            foreach (var mark in (settings.Marks ?? [])) {
+                if (!WorldMapSettings.MarkNames.Contains(value: mark, comparer: StringComparer.Ordinal)) {
+                    errors.Add(item: $"{path}.marks names '{mark}', which is none of {string.Join(separator: ", ", values: WorldMapSettings.MarkNames)}.");
+                }
             }
         }
     }

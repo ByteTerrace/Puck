@@ -7,8 +7,8 @@
 // player's is blue's own and scored over blue's memory.
 
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "skirmish-disclosure"
+import "stage" defaults
 import "skirmish"
 
 bodies {

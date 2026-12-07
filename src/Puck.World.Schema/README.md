@@ -505,10 +505,10 @@ regardless of the zone's own disclosure. Author `capacity` on a `keysOf` row
 to both price and disclose it correctly.
 
 Each imported game under `Assets/worlds/games/` is a document fragment,
-composed through `imports` (see "Document composition" below) rather than a
-single-parent `basis` chain: a `basis` chain cannot express "several
+composed through ordinary `imports` (see "Document composition" below) rather
+than `defaults` imports: one document refining another cannot express "several
 independent slices of one document" without imposing an artificial order
-between unrelated games, while imports can, because sibling imports are
+between unrelated games, while sibling imports can, because they are
 collision-checked rather than silently overridden—a same-name member of an
 object or of a same-key row, or an unkeyed list, two games both declare refuses
 by name unless the importing file's own body restates it. Content genuinely shared between two
@@ -616,7 +616,8 @@ live as imported fragments under `worlds/games/`. The corner shards
 `worlds/shards/` are non-game adjacency/federation stress content, each a
 `basis` delta over the island (see "Document composition" below). The movement platform
 every kit rides is documented on its kit's `WorldMotion`
-row (`Speed`/`Turn`, `MoveFrame`/`FacingSnap`, the up-axis steering ceilings
+row (`Speed`/`Turn`, `MoveFrame`, `Facing` (the rate a body turns toward its
+push, and the speed below which it turns at once), the up-axis steering ceilings
 `upTurn` (field/contact) and the obstruction-witness latch `obstruction`
 (displacement/idleThreshold/graceSeconds)—both default to the engine's own
 rates; `WorldTurn.MaxPitch` is the drive frame's own pitch clamp; `groundSnap` is
@@ -624,8 +625,8 @@ the downward reach within which a grounded walker follows a surface (0.3 m
 by default, scaled with the body, zero disables it); `stepHeight` is the tallest riser a grounded walker
 walks up onto, scaled with the body, zero by default and never negative), the
 frame its MoveAdvance/MoveStrafe channel rows are authored in
-(`channels[].frame`, `ChannelFrame`: `World` raw, `Camera` camera-relative and
-facing its travel, `Heading` body-relative with `Turn` steering—the stick's
+(`channels[].frame`, `ChannelFrame`: `World` raw, `Camera` camera-relative,
+`Heading` body-relative with `Turn` steering—the stick's
 `player.move` is camera-framed by its own definition, so keyboard-in-heading
 beside stick-in-camera is one document), and the seat rig's own `dynamics` op
 (a named `dynamics` row shaping the boom ease). Beside `holds`, the motion row's
@@ -776,16 +777,13 @@ distinct registers across the document, and passes on a screen's slab.
 rows: `Screen`/`Address`/`Length`)—the machine-memory-watch event family's
 addon-scoped declaration.
 
-**Document composition.** A world file may name a `basis`—another document it
-layers over, resolved against its own directory—and/or `imports`—an ORDERED
-list of fragment entries it fans in, each `{"document": "<path>"}` resolved
-against its own directory the same way, optionally `"as": "<alias>"`
-(`WorldImport`), letting several files each own one disjoint slice of a world
-(one per game in the garden) instead of forcing every slice through the
-single-parent basis chain. An import can carry `"defaults": true` to supply
-values that ordinary imports refine. Composition applies the basis, defaults
-imports, ordinary imports, and the file's own body in order. Each tier folds
-its imports in list order. Across layers, authored members override, omitted members inherit, an
+**Document composition.** A world file may name `imports`—an ORDERED list of
+entries, each `{"document": "<path>"}` resolved against its own directory,
+optionally `"as": "<alias>"` (`WorldImport`). An entry carrying
+`"defaults": true` names a document the file refines; the others let several
+files each own one disjoint slice of a world (one per game in the garden).
+Composition applies the defaults imports, the ordinary imports, and the file's
+own body in order. Each tier folds its imports in list order. Across layers, authored members override, omitted members inherit, an
 authored `null` clears, `$type`-changed union objects replace wholesale, and
 an object carrying `"$replace": true` replaces wholesale with its member order and literal nulls preserved
 (the marker is consumed). The inverse diff uses this when merging cannot reproduce an object's key order.
@@ -793,20 +791,20 @@ Identity-keyed row lists (the first of `id`/`name`/`key`/`index` on every row of
 both sides—`key` covers a state row's own `cells`—or a grant row's
 `grantee`+`capability`+`subject` triple) merge by key with
 `{"…", "$drop": true}` tombstones and a leading `{"$replace": true}` marker for
-wholesale replacement. Between basis and a derived document that relationship is
-a refine (the derived row always wins); between two imports in the same tier it is a
+wholesale replacement. Between a layer and the one above it that relationship is
+a refine (the upper row always wins); between two imports in the same tier it is a
 collision—a same-name member of an object or of a same-key row (whose other
 members combine), or the same unkeyed list, authored by both refuses by name UNLESS the importing file's own body also declares that
 same path (the explicit resolution; two imports merely agreeing on an inherited
-value, e.g. through a shared basis, never collides, and an empty list authors no
+value, e.g. through a shared import, never collides, and an empty list authors no
 row to collide with). `WorldDocumentBasis.cs`
 owns the merge, the import fold (`TryMergeImports`), and the inverse diff;
-`WorldDefinitionFileSource.cs` resolves the whole basis-and-import graph
-(depth-capped, cycles refused by name, both edge types sharing the one ceiling)
-on every file load—boot, `world.load`/`world.reload`, replay re-drives, and
-neighbour resolution—strips the consumed `basis`/`imports` members, and hands
-the composed tree to the one strict parse → migrate → validate gate, so a live
-document never carries either and every wire egress is self-contained. A
+`WorldDefinitionFileSource.cs` resolves the whole import graph (depth-capped,
+cycles refused by name) on every file load—boot, `world.load`/`world.reload`,
+replay re-drives, and neighbour resolution—strips the consumed `imports`
+member, and hands the composed tree to the one strict parse → migrate →
+validate gate, so a live document never carries it and every wire egress is
+self-contained. A
 derived document's content pin folds each distinct document's SHA-256 digest in
 first-read order (`TryComposeChainBytes`), so a template or import edit moves every dependent
 pin. Callers that need the effective scalar's authored file, JSON pointer and
@@ -826,13 +824,13 @@ basis before entering the same mutation path, preserving independent inputs and
 results; cached images store bytes, never caller-owned mutable trees.
 
 `world.save` preserves the derivation of the file it overwrites
-(`SavePreservingBasis`): the delta is taken against the canonical form of the
-basis-plus-imports stack, so a row the save left alone stays out of it, and it
+(`SavePreservingImports`): the delta is taken against the canonical form of the
+composed imports, so a row the save left alone stays out of it, and it
 is proved before anything lands by composing the bytes to be written through
 the same composer a load uses and comparing the parsed result with the saved
 definition. A delta that composition refuses (a host restating a row its import
 does not export) or that parses to anything else degrades to a flat save with a
-named note. `world.status` echoes the source file's basis;
+named note. `world.status` echoes the source file's imports;
 `world.imports` prints the whole resolved composition stack in merge order, each
 file paired with the alias it composed under and the top-level keys its own JSON
 declares. A partial template or
@@ -849,14 +847,13 @@ compile-cache, compiled-world and physical asset-read/preparation counts depend
 on held products, so they are pacing-class; the remaining kinds follow their
 `WorldBootWork` declarations. The loaders are static, so they count into the
 ledger a flow attributes (`WorldBootWork.Attribute`) or else the process
-ledger; a law attributes its own. `IWorldDocumentSource` generalizes the basis-chain walk (but not the
-import fan-in) onto any byte-level document source, so storage sync
+ledger; a law attributes its own. `IWorldDocumentSource` generalizes import
+composition onto any byte-level document source, so storage sync
 (`Puck.World.Server`'s `WorldStorageDocumentSource`, over a flat
-`puck/worlds/basis/` cloud namespace) composes a synced basis delta exactly like
-a directory load does. The wire still never
-carries a basis- or import-bearing document: a live document's `Basis`/`Imports`
-are always `null` (stripped at load), so nothing reaches the wire un-flattened
-regardless.
+`puck/worlds/basis/` cloud namespace) composes a synced delta exactly like a
+directory load does. The wire still never carries an import-bearing document: a
+live document's `Imports` are always `null` (stripped at load), so nothing
+reaches the wire un-flattened regardless.
 
 **Name registry and aliased imports.** A model property declares its module namespace, spelling and export facet with
 `DocumentNameAttribute`. `DocumentTextAttribute` identifies literal text and names that
@@ -889,13 +886,17 @@ underscores), refused by name otherwise. The same fragment composes twice under
 two aliases (`experimental/tests/Puck.World.Fixtures/twin-tictactoe-host.puck`),
 and an entry with no `as` composes its names unchanged.
 
-**Exports: a module's names are private by default.** A module document may
-carry an `exports` record (`WorldExports.cs`) with three lists—`reads`,
+**Exports: a module's names are private by default.** Every import is a module
+except a `defaults` import of a world by a document that is that world (the
+imported document writes a `documentId`, and the importer writes the same one or
+none), which lends the importer and the imports beside it every name it
+declares. A module
+document may carry an `exports` record (`WorldExports.cs`) with three lists—`reads`,
 `actions`, `bindings`—each naming declarations of the module as the module
 spells them. Everything the module declares and does not list is internal to
 it: at compose time (`WorldModuleExports.cs`, in the same pass that prefixes an
 alias) every other layer of the composition—the importing file's own body,
-its basis, each sibling import—is walked over the same registry, and the
+its `defaults` imports, each sibling import—is walked over the same registry, and the
 first registered site spelling a module's private name refuses by name, quoting
 the site's JSON path, the module, and the export list that would admit it. The
 list a site binds through is the registry field's facet
@@ -3152,14 +3153,31 @@ read back with `world.dynamics` (`Puck.World.Console`), which reports the
 derived decay/oscillation/k3 constants through the identical fixed-point
 derivation the simulation uses, plus a live reference count.
 
-## The `curves` section—the curvature-first spline table
+## The `curves` section—the engine's one curve system
 
-`WorldCurveRow` (`WorldCurves.cs`): named `{name, closed, knots}` rows. An
-author declares intent per knot (position, tangent direction, signed
-curvature); `WorldCurveRow.Compiled` derives the machinery—the cubic-Bézier
-tangent lengths that reproduce it exactly, via `Puck.Maths.CurvatureSpline`
-(Steven Wittens' curvature-continuous construction)—so no control-point
-document shape ever ships. A knot's optional `incomingCurvature` is the
+`WorldCurveRow` (`WorldCurves.cs`): named rows, each authored in exactly one
+of two forms and compiled to one form, `Puck.Maths.CompiledCurvatureSpline`:
+three-dimensional cubic-Bézier segments in fixed point with an arc-length table
+along the three-dimensional curve. Every consumer samples that one form through
+its one sampler. The validator refuses a row with both forms or neither, by
+name.
+
+- **`knots`**, `{name, closed, knots}`: the curvature-first form for roads. An
+  author declares intent per knot (position, tangent direction, signed
+  curvature); `WorldCurveRow.Compiled` derives the cubic-Bézier tangent lengths
+  that reproduce it exactly, via `Puck.Maths.CurvatureSpline.Compile` (Steven
+  Wittens' curvature-continuous construction), so no control-point document
+  shape ever ships. The elevation passes through every knot at one grade on
+  both sides, so a climb has no kink at its knots, and a level stretch stays
+  level (`CurvatureSpline.Compile` states the grade rule).
+- **`points`**, `{name, closed, points, alpha}`: positions the curve passes
+  through, compiled by `CurvatureSpline.CompileThroughPoints` as a centripetal
+  Catmull-Rom spline (`alpha` 0.5 when omitted; 0 uniform, 1 chordal). No
+  curvature solve runs, so the compile is cheap. At least two points (three
+  closed), at most `WorldCurves.MaxKnots`, consecutive points at least
+  `CurvatureSpline.MinChordLength` apart; a `knots` row authors no `alpha`.
+
+A knot's optional `incomingCurvature` is the
 curvature the segment arriving there reaches, so an arc can end into a
 straight with its tangent continuous and its curvature jumping. A segment
 whose end curvatures are both zero and whose tangents point along its chord
@@ -3172,25 +3190,30 @@ counts are validated against `WorldCurves`' own (`MaxKnots`, `MaxRows`). The
 section is optional and every reference is nullable, so an unauthored world is
 unchanged; every reference resolves through `WorldDefinitionRows.FindCurve`
 and refuses a dangling name, and removing a still-referenced row is refused
-naming the referrer. `WorldCurveRow.Compiled` caches the row's
-`Puck.Maths.CurvatureSpline.Compile` derivation per row instance
-(`ConditionalWeakTable`, the `DynamicsRow.Compiled` precedent)—the SAME
+naming the referrer. `WorldCurveRow.Compiled` caches the row's derivation per
+row instance and shares it by shape across rows and instances—the same
 derivation `WorldDefinitionValidator` runs at the door as its own last
-compile-refusal gate, so a validated row always compiles again for free.
+compile-refusal gate, so a validated row always compiles again for free. Across
+processes the compiled spline is a derived product (`DerivedBytes`), keyed by
+the shape's fixed-point inputs and the code that compiles and encodes it, so a
+process that validates or boots a curve an earlier one compiled reads it back;
+`world.boot.curve-compiles` counts only the compiles that ran.
 Authored with `world.row.set curves <row-json>` /
 `world.row.remove curves <name>`; read back with `world.curves`
-(`Puck.World.Console`), which reports every row's authored shape, its
-compiled segment count and total arc length, and a live reference count split
-by camera/follow consumer. Consumers: a camera program's `path` op (dollies
-the eye/pivot along the curve by arc-length fraction, `Puck.World.Client`'s
-`WorldCameraRigCompiler` + the compiled `CompiledCurvatureSpline` it
-evaluates—never a second solver) and a
-body-motion program's `curve` target source
+(`Puck.World.Console`), which reports every row's form and authored count (a
+`points` row's alpha and points too), its compiled segment count and total arc
+length, and a live reference count split by camera/follow consumer. Consumers,
+all sampling the one compiled form: a camera program's `path` op (dollies the
+eye/pivot along the curve by arc-length fraction, `Puck.World.Client`'s
+`WorldCameraRigCompiler`), a body-motion program's `curve` target source
 (`Puck.Physics.Motion.BodyTargetSource.CurveFollow`, `Puck.World.Server`'s
-arc advance over the engine ticks each producer step covers)—the seed the kart-track charter inherits. A follower
-joins its curve at the station nearest where it stands when its producer is
-selected (`CompiledCurvatureSpline.NearestStationRaw`), so bodies placed along
-one curve keep their spacing.
+arc advance along the three-dimensional curve over the engine ticks each
+producer step covers), a rig's `curve:<row>` wave (`WorldGaitDrivers`), and a
+rule's `curvePoint`, `curveDirection`, `curveLength` and `curveStation` reads
+(`WorldCurveOperand`). A follower joins its curve at the station nearest where
+it stands in three dimensions when its producer is selected
+(`CompiledCurvatureSpline.NearestStationRaw`), so bodies placed along one curve
+keep their spacing.
 
 ## The `bodyMotionPrograms` section—operations and their parameters
 

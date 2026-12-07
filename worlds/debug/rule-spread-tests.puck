@@ -6,8 +6,9 @@
 // `puck test worlds/debug/rule-spread-tests.puck --jobs 1 --reproduce` replays every tick with the schedules off,
 // which must carry exactly the same work on exactly the same ticks.
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "rule-spread-tests"
+
+import "stage" defaults
 
 let spreadGroups = 16
 let spreadKeys = 128
@@ -19,17 +20,9 @@ simulation {
 
 state {
   world {
-    row {
-      name: "spreadGo"
-      kind: Int
-      value: 0
-    }
+    slot spreadGo = 0
     // The marks set so far, over every sweep.
-    row {
-      name: "spreadMarked"
-      kind: Int
-      value: 0
-    }
+    slot spreadMarked = 0
     for g in range(0, spreadGroups) {
       table $"spreadMarks{g}" capacity(spreadKeys) = map(range(0, spreadKeys), k => 0)
     }

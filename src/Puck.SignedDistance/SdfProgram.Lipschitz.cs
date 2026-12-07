@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Maths;
 
 namespace Puck.SignedDistance;
 
@@ -129,7 +130,7 @@ public sealed partial class SdfProgram {
     // maskSlopes: per instruction, the summed slope of a masked relief's masks per unit of the frame it samples (the
     // door's ReliefMaskSlopes), null when none is masked. reliefCharges: per instruction, what each relief added to its
     // accumulator, for AnalyzeStepScaleBinder; null for a program with no relief.
-    private static float AnalyzeLipschitz(Span<SdfInstruction> instructions, (int InstructionIndex, Vector2[] Vertices)[] convexPolygonProfiles, SdfSweepCurve[] sweepCurves, float[]? maskSlopes, HashSet<int>? rawExcerptShapes, out List<float> chainFactors, out float[]? reliefCharges, out float[]? shapeStepScales) {
+    private static float AnalyzeLipschitz(Span<SdfInstruction> instructions, (int InstructionIndex, Vector2[] Vertices)[] convexPolygonProfiles, SdfSweepCurve[] sweepCurves, float[]? maskSlopes, out List<float> chainFactors, out float[]? reliefCharges, out float[]? shapeStepScales) {
         chainFactors = AnalyzeChainLipschitz(
             convexPolygonProfiles: convexPolygonProfiles,
             instructions: instructions,
@@ -164,7 +165,7 @@ public sealed partial class SdfProgram {
                 case SdfCompositionLipschitzAction.ShapeBlend: {
                         var factor = chainFactors[chainIndex];
 
-                        if (!readsMagnitude[index] && (factor > 1f) && !(rawExcerptShapes?.Contains(item: index) ?? false)) {
+                        if (!readsMagnitude[index] && (factor > 1f)) {
                             shapeStepScales ??= new float[instructions.Length];
                             shapeStepScales[index] = (1f / factor);
                             factor = 1f;
@@ -265,13 +266,6 @@ public sealed partial class SdfProgram {
     private static float MinAxis(Vector3 scale) => MathF.Max(
         x: SdfDerivedLanes.ScaleCorrection(scale: scale),
         y: float.Epsilon
-    );
-    private static float MaxAxis(Vector3 scale) => MathF.Max(
-        x: scale.X,
-        y: MathF.Max(
-            x: scale.Y,
-            y: scale.Z
-        )
     );
     // Pass 1 of the Lipschitz analysis (see AnalyzeLipschitz): the per-CHAIN candidate factor, one entry per chain in
     // stream order. A chain closes at each ResetPoint past instruction 0; the last (or only) chain closes at the end.
@@ -485,18 +479,18 @@ public sealed partial class SdfProgram {
                         // Reach-DEPENDENT like Bend/Twist (its shear term scales with the chain's XZ reach), unlike
                         // LogSphere/Displace/NoiseDisplace's reach-independent products — so it is stashed here and
                         // folded at chain-close against the FINAL reach, exactly like CellJitter's boundary factor.
-                        chainReachWarps.Add(item: (instruction, MinAxis(scale: chainScale), MaxAxis(scale: chainScale), chainTranslateReach));
+                        chainReachWarps.Add(item: (instruction, MinAxis(scale: chainScale), VectorFunctions.MaxComponent(value: chainScale), chainTranslateReach));
                         break;
                     }
                 case SdfChainLipschitzAction.Shear: {
                         // Reach-DEPENDENT like Bend/Twist/AxialProfile (the slope grows with the chain's Y reach) — stashed
                         // here and folded at chain-close against the FINAL reach (SdfProgram.ShearOperatorNorm).
-                        chainReachWarps.Add(item: (instruction, MinAxis(scale: chainScale), MaxAxis(scale: chainScale), chainTranslateReach));
+                        chainReachWarps.Add(item: (instruction, MinAxis(scale: chainScale), VectorFunctions.MaxComponent(value: chainScale), chainTranslateReach));
                         break;
                     }
                 case SdfChainLipschitzAction.GaussianPush: {
                         // The derivative bound is global; its displacement also expands preceding warps' input domains.
-                        chainReachWarps.Add(item: (instruction, MinAxis(scale: chainScale), MaxAxis(scale: chainScale), chainTranslateReach));
+                        chainReachWarps.Add(item: (instruction, MinAxis(scale: chainScale), VectorFunctions.MaxComponent(value: chainScale), chainTranslateReach));
                         chainDisplaceWarpProduct *= GaussianPushLipschitz(
                             push: new Vector3(
                                 x: instruction.Data0.W,

@@ -11,7 +11,10 @@ namespace Puck.State.Rules;
 /// <param name="FieldLabel">The field the operand name was spelled in.</param>
 /// <param name="KeyFieldLabel">The field its key was spelled in.</param>
 /// <param name="AllowText">Whether a <see cref="CellKind.Text"/> row is admissible here.</param>
-public readonly record struct OperandSite(string RuleName, string Verb, string FieldLabel, string KeyFieldLabel, bool AllowText = false);
+/// <param name="AbsenceAnswered">Whether the read's consumer answers an absent cell (the left side of <c>??</c>, or
+/// <c>isAbsent</c>), so a literal key the row does not declare compiles as a read that stays absent until a write mints
+/// the cell, rather than being refused.</param>
+public readonly record struct OperandSite(string RuleName, string Verb, string FieldLabel, string KeyFieldLabel, bool AllowText = false, bool AbsenceAnswered = false);
 /// <summary>One family of reserved operand spellings — a document project registers one per prefix it answers, and
 /// the compiler consults the registered families before its own.</summary>
 public abstract class OperandFamily {

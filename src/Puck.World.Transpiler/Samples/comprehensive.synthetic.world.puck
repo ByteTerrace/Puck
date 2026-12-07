@@ -1,5 +1,4 @@
 schema: "puck.world.definition.v1"
-basis: "worlds/base"
 documentId: "comprehensive-synthetic-v1"
 
 // Compile-time constants
@@ -13,6 +12,7 @@ let accentColor = #ffaa00ff
 let doubleFps = 60 * 2
 
 // Imports: a module library and a document
+import "worlds/base" defaults
 import "extensions/rules"
 import "modules/arcade"
 
@@ -67,7 +67,7 @@ views {
   seatControl {
     maxPitch: 0.01
     minPitch: -0.01
-    yawReference: "World"
+    yawReference: World
   }
 
   seatRigPreset("pilot", turnAngle, 2.5m)

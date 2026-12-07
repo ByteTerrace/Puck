@@ -5,8 +5,6 @@ namespace Puck.SdfVm;
 
 /// <summary>The presentation context and live transform range used to compose field geometry.</summary>
 /// <param name="Probe">An offline diagnostic emission; ordinary composition never probes a worst-case scene.</param>
-/// <param name="Time">The presentation clock (seconds), for time-based emission (a hover bob, an eased glow) —
-/// never simulation state; a static emitter ignores it.</param>
 /// <param name="RenderOrigin">The render-relative origin an emitter authoring render-relative geometry should
 /// subtract from world-space positions before emitting. <see cref="Vector3.Zero"/> today (every current host anchors
 /// render-relative space at its spawn cell) — reserved for a future emitter that needs it.</param>
@@ -28,7 +26,6 @@ namespace Puck.SdfVm;
 /// fraction itself.</param>
 public readonly record struct SdfEmitContext(
     bool Probe,
-    float Time,
     Vector3 RenderOrigin,
     Vector3 ParkPosition,
     int SlotBase,
@@ -94,10 +91,12 @@ public interface ISdfSceneEmitter {
     /// vacated owner's parked range through <see cref="SdfMovedTransforms.Owe"/>. Every slot an owner leaves unused
     /// holds <see cref="SdfEmitContext.ParkPosition"/>, never a stale or zero transform: a parked slot must read as
     /// hidden, not as identity-posed geometry at the origin.
-    /// </para></summary>
+    /// </para>
+    /// <para>It is called every packed frame whatever <see cref="DynamicSlotCount"/> is, zero included, so whatever an
+    /// emitter derives from its slots (media riding them, cues, forms) follows them as they empty.</para></summary>
     /// <param name="slots">The shared dynamic-transform table.</param>
-    /// <param name="context">This call's context — supplies <see cref="SdfEmitContext.SlotBase"/>,
-    /// <see cref="SdfEmitContext.ParkPosition"/>, and <see cref="SdfEmitContext.Time"/>.</param>
+    /// <param name="context">This call's context — supplies <see cref="SdfEmitContext.SlotBase"/>
+    /// and <see cref="SdfEmitContext.ParkPosition"/>.</param>
     /// <param name="moved">The frame's moved set, which every repacked or vacated owner reports to.</param>
     void PackDynamicTransforms(DynamicTransform[] slots, in SdfEmitContext context, SdfMovedTransforms moved) { }
 
@@ -139,6 +138,14 @@ public interface ISdfSceneEmitter {
     /// makes a stride grown later safe by construction rather than by remembering. Default <see langword="false"/>.
     /// </para></summary>
     bool OwnsMaterialScope => false;
+    /// <summary>Gets whether everything this emitter emits is incidental to the world the composition draws: drawn there,
+    /// but not placed by that world's own document, such as a neighbour's geometry projected across a seam. The
+    /// composition records the program instances each such emitter's <see cref="Emit"/> declared
+    /// (<see cref="SdfFrame.IncidentalInstances"/>), which a world's far product (<see cref="SdfFarProduct"/>) leaves
+    /// out with every incidental copy and draw (<see cref="SdfMeshInstance.Incidental"/>,
+    /// <see cref="SdfMeshDraw.Incidental"/>), which the emitter marks itself. It must stay constant for the emitter's
+    /// lifetime. Default <see langword="false"/>.</summary>
+    bool Incidental => false;
     /// <summary>Gets the mesh draws this emitter's current content carries (<see cref="SdfFrame.MeshDraws"/>): the draws
     /// its last live <see cref="Emit"/> fixed, and any its last <see cref="PackDynamicTransforms"/> posed. The host reads
     /// it after packing, every frame, and composes every emitter's draws in list order.

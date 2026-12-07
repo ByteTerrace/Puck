@@ -323,6 +323,26 @@ public static class WorldAdmissionDoor {
 
         return WorldAdmissionRefusal.NoArrivalAuthority;
     }
+    /// <summary>Finds the row that still admits an arrival under the row identity its admission retained
+    /// (<see cref="WorldAdmissionVerdict.TrustIdentity"/>): the federated-authority row with the same key
+    /// (<see cref="WorldRowKeys.Admission"/>) and mode that still authorizes <paramref name="kind"/>. A row that was removed,
+    /// re-pinned under another mode or split to the other arrival kind admits it no longer.</summary>
+    /// <param name="entries">The admission rows the arrival is re-decided against.</param>
+    /// <param name="admission">The admitting row's identity, retained from the arrival's verdict.</param>
+    /// <param name="kind">The arrival kind.</param>
+    /// <returns>The admitting row, or <see langword="null"/> when no row with that identity admits the arrival.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="admission"/> is <see langword="null"/>.</exception>
+    public static WorldAdmissionEntry? AdmittingArrivalRow(IReadOnlyList<WorldAdmissionEntry>? entries, WorldAdmissionTrustIdentity admission, WorldAdmissionArrival kind) {
+        ArgumentNullException.ThrowIfNull(argument: admission);
+
+        foreach (var entry in (entries ?? [])) {
+            if ((entry.Mode == WorldAdmissionTrustMode.FederatedAuthority) && entry.AdmitsArrival(kind: kind) && AllowsOperatorTemplates(entry: entry) &&
+                (WorldAdmissionTrustIdentity.FromEntry(entry: entry) == admission)) {
+                return entry;
+            }
+        }
+        return null;
+    }
 
     // Parses a session-qualified client authority (`<64-hex-domain>/<subject>/<32-hex-session>`, which
     // WorldAttestedAuthenticator derives from a session-bound claim, the domain being a direct key's or an issuer root's
@@ -399,8 +419,8 @@ public static class WorldAdmissionDoor {
     }
     /// <summary>Matches the exact verified trust identity against admission entries, retaining mode, pinned key,
     /// domain and subject from <see cref="TryAdmit"/> at first connection — factored out so
-    /// a later re-authorization (a whole-document rebuild re-checking an already-connected peer against the
-    /// current policy rather than the connection-time one — see <c>Server.WorldGrants.RemintPeerAdmissionGrants</c>)
+    /// a later re-authorization (an admission change or a reset re-checking an already-connected peer against the
+    /// current policy rather than the connection-time one — see <c>Server.WorldGrants.ReauthorizePeers</c>)
     /// can never drift from what a fresh connection would decide. This performs no cryptographic verification at
     /// all — the caller already holds a verified identity; this only asks "does this set of admission entries still
     /// trust it, and if so, what does the matching entry mint."</summary>

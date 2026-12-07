@@ -76,13 +76,8 @@ template galleryBuilding(frame, floors, seats, players, home = "", portalLibrary
   let has = galleryModulesOf(floors)
   state {
     world {
-      row {
-        name: "galleryScale"
-        kind: Fixed
-        capacity: 1
-        min: $"{galleryScaleMin}"
-        max: $"{galleryScaleMax}"
-        cells [{ key: "factor", value: frame.scale }]
+      table galleryScale: Fixed capacity(1) bounds(galleryScaleMin..galleryScaleMax) {
+        factor = frame.scale
       }
     }
   }
@@ -154,9 +149,12 @@ template galleryBuilding(frame, floors, seats, players, home = "", portalLibrary
     frameRoot(
       id: "gallery",
       frame: (frame with { scale: "state.galleryScale.factor" }),
-      spatial: map(galleryInterior, zone => {name: zone.name, role: Influence, channel: "building", carriesBodies: true,
-        shape { kind: Box, center: ((zone.lo + zone.hi) * 0.5), halfExtents: ((zone.hi - zone.lo) * 0.5) }
-      }),
+      spatial: map(
+        galleryInterior,
+        zone => {name: zone.name, role: Influence, channel: "building", carriesBodies: true,
+          shape { kind: Box, center: ((zone.lo + zone.hi) * 0.5), halfExtents: ((zone.hi - zone.lo) * 0.5) }
+        }
+      ),
       detailEffect: formMaterialize(delay: 0, seconds: 0.4, motes: 160)
     )
     for item in galleryModuleFrames {
@@ -242,7 +240,9 @@ let hallLampLevels = map(range(0, 4), k => { key: $"level{k}", level: k, value: 
 // scale than the world's own. A body in the building is the building's size, so its collider, speeds, gravity, jump,
 // step height and reach follow the frame's scale (bodies.scale) and moving through a scaled building feels as moving
 // through the full-size one does; the entrance carries a body between the world's size outside and the building's inside
-// as it walks through the doorway. The live frame scales the rooms and the inside endpoint. The outside endpoint stays
+// as it walks through the doorway. The rooms are keep boxes: a live change of the building's scale (`gallery.scale`, for
+// stunts while people play) carries every body inside by the same factor, a small one included, and sizes no one. The
+// live frame scales the inside endpoint. The outside endpoint stays
 // at one world unit.
 let galleryEntranceDepth = galleryTile
 let galleryEntranceZone = {
@@ -264,21 +264,13 @@ let galleryInterior = [
   { name: "wing", lo [wingWest, (galleryFloor[wingLevel] - 0.5), wingSouth], hi [galleryEast, galleryParapet, 0] }
 ]
 template gallerySizeField(frame, has, liveScale = null) {
-  let rooms = map(
-    galleryInterior,
-    z => {
-      box { x0: z.lo[0], x1: z.hi[0], y0: z.lo[1], y1: z.hi[1], z0: z.lo[2], z1: z.hi[2] }
-      start: "full"
-      end: "full"
-    }
-  )
   sizeField(
     name: "gallery",
     zones: concat(
       (((liveScale != null) or (frame.scale != 1)) ? [galleryEntranceZone] : []),
-      (has.wonder ? wonderZones : []),
-      ((liveScale != null) ? rooms : [])
+      (has.wonder ? wonderZones : [])
     ),
+    keep: map(galleryInterior, z => { x0: z.lo[0], x1: z.hi[0], y0: z.lo[1], y1: z.hi[1], z0: z.lo[2], z1: z.hi[2] }),
     sizes: concat(wonderSizes, [{ key: "world", value: (1 / frame.scale) }]),
     passes: (has.wonder ? wonderPasses : []),
     passSize: "full",
@@ -536,21 +528,24 @@ template galleryHall(frame, has) {
   }
 
   // One camera per bookmarked viewpoint (look.puck's lookShots), its eye and aim placed in the building's frame when the frame moves; `gallery.shot` selects one. The displays' station views are the station's own (shapeStation).
-  cameras: map(lookShots, view => {
-    name: $"gallery-shot-{view.name}"
-    rig {
+  cameras: map(
+    lookShots,
+    view => {
       name: $"gallery-shot-{view.name}"
-      version: "puck.camera.program.v1"
-      operations [
-        { $type: "anchor", subject { $type: "placement", placementId: gallery } }
-        { $type: "offset", value: view.eye }
-        { $type: "lookAt", subject { $type: "placement", placementId: gallery }, targetOffset: view.aim }
-        { $type: "fieldOfView", fieldOfViewRadians: (view.fov * 0.017453293) }
-      ]
+      rig {
+        name: $"gallery-shot-{view.name}"
+        version: "puck.camera.program.v1"
+        operations [
+          { $type: "anchor", subject { $type: "placement", placementId: gallery } }
+          { $type: "offset", value: view.eye }
+          { $type: "lookAt", subject { $type: "placement", placementId: gallery }, targetOffset: view.aim }
+          { $type: "fieldOfView", fieldOfViewRadians: (view.fov * 0.017453293) }
+        ]
+      }
+      renderWidth: 1672
+      renderHeight: 941
     }
-    renderWidth: 1672
-    renderHeight: 941
-  })
+  )
 
   commands [
     {

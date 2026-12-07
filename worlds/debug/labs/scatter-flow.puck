@@ -1,0 +1,118 @@
+schema: "puck.world.definition.v1"
+documentId: "lab-scatter-flow"
+
+import "stage" defaults
+import "lab-standard"
+import "../still-noon"
+import "../../standard/benchmark"
+import "../../standard/camera"
+import "../../standard/foliage"
+import "../../standard/scatter"
+
+metadata {
+  title: "Meadow in motion"
+  description: "Scattered grass and flowers bend and change colour in the same gusts. Walk from the edge through the meadow to see the gust fronts travel."
+}
+
+let gusts = meadowWind with {
+  lane: "gustSpeed"
+  coverageLane: "gustStrength"
+  yawLane: "gustYaw"
+  scaleLane: "gustFrequency"
+}
+
+state {
+  world {
+    slot gustSpeed = 1.0
+    slot gustStrength = 1.0
+    slot gustYaw = 0.0
+    slot gustFrequency = 1.0
+  }
+}
+
+render {
+  lanes [
+    { name: "gustSpeed", value: "state.gustSpeed" }
+    { name: "gustStrength", value: "state.gustStrength" }
+    { name: "gustYaw", value: "state.gustYaw" }
+    { name: "gustFrequency", value: "state.gustFrequency" }
+  ]
+}
+
+prototypes {
+  grassTuft("meadow-grass", wind: gusts)
+  flowerCluster("meadow-flowers", wind: gusts)
+  prototype "meadow-ground" {
+    document {
+      schema: "puck.creation.v2"
+      name: "meadow-ground"
+      palette [{ color: "#586B36", roughness: 0.94 }]
+      shape Box "soil" {
+        material: 0
+        position [0, -0.35, -40]
+        scale [25, 0.35, 40]
+      }
+    }
+  }
+}
+
+placements {
+  placement "floor" {
+    prototype: "meadow-ground"
+    position [0, 0, 0]
+    solid
+  }
+  placement "meadow" {
+    prototype: "meadow-grass"
+    position [0, 0, -45]
+    groundScatter(
+      bounds: scatterBounds([-21, 0, -32], [21, 0, 30]),
+      minSpacing: 0.45,
+      cellSize: 8,
+      maxPerCell: 360,
+      thinFrom: 24,
+      thinTo: 46,
+      thinShrink: 0.5,
+      variants: [
+        scatterVariant("meadow-grass", weight: 9, scaleRange: [0.82, 1.14])
+        scatterVariant("meadow-flowers", weight: 1, scaleRange: [0.86, 1.12])
+      ]
+    )
+  }
+}
+
+spawnPoints [
+  { id: "meadowEdge", position [0, 0.05, -13], yawDegrees: 0 }
+]
+
+bodies {
+  seatSpawns [meadowEdge]
+}
+
+cameras [
+  lookCamera("meadow-detail", [0, 0.55, -16], [0, 0.16, -19], 0.9, width: 1920, height: 1080)
+  lookCamera("meadow-fronts", [10, 8, -13], [-8, 0, -45], 0.86, width: 1920, height: 1080)
+]
+
+views {
+  cameraLayout("meadow-detail")
+  cameraLayout("meadow-fronts")
+}
+
+routes [
+  {
+    name: "meadow-walk"
+    program: "walker"
+    chapters [
+      {
+        name: "Across the gust fronts"
+        steps [
+          { $type: "pose", spawn: meadowEdge }
+          { $type: "go", point [-5, 0, -29], pace: "", within: 0.5 }
+          { $type: "go", point [7, 0, -49], pace: "", within: 0.5 }
+          { $type: "rest", seconds: 3 }
+        ]
+      }
+    ]
+  }
+]

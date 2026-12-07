@@ -38,6 +38,12 @@ public sealed partial class SdfCompositionFrameSource {
 
             return owner?.Name(identity: local);
         }
+        public string? NameOf(object target) {
+            foreach (var map in Maps) {
+                if (map?.NameOf(target: target) is { } name) { return name; }
+            }
+            return null;
+        }
 
         // Identity and material attribution must reach the same captured emitter. SDF ordinals are already
         // program-relative; mesh draws are rebased into that emitter's local draw table.

@@ -184,6 +184,15 @@ public sealed class IdentityKeyBuilder : IByteSink {
     /// <returns>The key.</returns>
     public UInt128 Key() =>
         m_hash.GetCurrentHashAsUInt128();
+
+    /// <summary>Returns the current key and clears the builder for a new message.</summary>
+    /// <returns>The key of the completed message.</returns>
+    public UInt128 KeyAndReset() {
+        var key = Key();
+
+        m_hash.Reset();
+        return key;
+    }
     /// <summary>Gets the key of everything appended so far as <see cref="HexLength"/> lowercase hexadecimal digits.</summary>
     /// <returns>The hexadecimal key.</returns>
     public string Hex() =>

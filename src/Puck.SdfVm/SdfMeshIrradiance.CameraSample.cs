@@ -7,6 +7,7 @@ namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshIrradiance {
     private Task? m_gpuCameraSampleTask;
+    private Task? m_gpuCameraSampleAnswer;
     // The camera sample's lighting rows, which the next sample rewrites once this one's job has answered.
     private Vector4[]? m_gpuCameraSampleLightingRows;
     // The latest completed GPU reading. Exposure adapts over seconds, so a view reads its own latest row at whatever
@@ -14,51 +15,59 @@ public sealed partial class SdfMeshIrradiance {
     private GpuCameraSampleReading? m_gpuCameraSample;
     private uint[] m_gpuCameraSampleWritable = [];
     // What the last scheduled camera sample asked: its distinct positions, the volume key and scene, and each view's cut.
+    // The key names the light the sample reads, which is what the device shows: the publication and its shown generation
+    // (m_shown), never what the host has accepted and not yet published, so a sample begun before a publish step runs is
+    // asked again once it has.
     private Vector3[] m_gpuCameraSampleAsked = [];
     private int[] m_gpuCameraSampleAskedRows = [];
-    private ReferenceRevision[] m_gpuCameraSampleAskedCuts = [];
-    private (int Geometry, int Window, int Lighting, long Relit) m_gpuCameraSampleKey;
+    private (int View, ReferenceRevision Cut)[] m_gpuCameraSampleAskedViews = [];
+    private (int Geometry, int Window, int Lighting, int Publication, long Shown) m_gpuCameraSampleKey;
     private SdfMeshIrradianceScene? m_gpuCameraSampleScene;
     private SdfMeshProbeGpuWork? m_gpuCameraSampleAskedOf;
     private long m_gpuCameraSampleAt;
-    // The frame's views as the latest Stage saw them, so TrySampleCamera, which names a position, finds its view's row.
+    // The rendered demand as the latest Stage saw it. A row keeps its original view index across sparse captures.
     private Vector3[] m_gpuCameraSampleViewPositions = [];
-    private ReferenceRevision[] m_gpuCameraSampleViewCuts = [];
+    private (int View, ReferenceRevision Cut)[] m_gpuCameraSampleViews = [];
     // The frame thread's scratch for a schedule's distinct positions and each view's row among them.
     private Vector3[] m_gpuCameraSamplePositions = [];
     private int[] m_gpuCameraSampleRows = [];
 
     // One completed reading: SdfMeshProbeRelight.CameraSampleOutputWords words a distinct position, and for each view its row
-    // (or -1) and its cut revision.
-    private sealed record GpuCameraSampleReading(SdfMeshProbeGpuWork Client, uint[] Words, Vector3[] Positions, int[] Rows, ReferenceRevision[] Cuts);
+    // and its identity at the current cut.
+    // A camera sample the device answered, with the publication whose records it read: it answers only while that
+    // publication stands (TryGpuCameraSample), since nothing accepted under an ended one may reach a reader.
+    private sealed record GpuCameraSampleReading(SdfMeshProbeGpuWork Client, uint[] Words, Vector3[] Positions, int[] Rows,
+        (int View, ReferenceRevision Cut)[] Views, int Publication);
 
     // Enqueue after dropping the volume gate: service admission takes its own gate before reading this volume.
     // A converged frame also awaits its final camera sample, so its lighting never depends on asynchronous progress.
-    private void ScheduleGpuCameraSamples(SdfFrame frame) {
+    private void ScheduleGpuCameraSamples(SdfFrame frame, SdfDisplayDemand demand) {
         SdfMeshProbeGpuWork gpu;
         Snapshot snapshot;
         Vector3[] positions;
         int[] rows;
-        ReferenceRevision[] cuts;
+        (int View, ReferenceRevision Cut)[] views;
         Vector4[] origins;
+        long[] rays;
         Vector4[] lighting;
         int words;
         uint[] result;
         using (EnterStaging()) {
-            var count = frame.Views.Count;
+            var count = demand.RenderedCount;
             if (m_gpuCameraSampleViewPositions.Length != count) {
                 m_gpuCameraSampleViewPositions = new Vector3[count];
-                m_gpuCameraSampleViewCuts = new ReferenceRevision[count];
+                m_gpuCameraSampleViews = new (int, ReferenceRevision)[count];
             }
             for (var view = 0; view < count; view++) {
-                var reader = frame.Views[view];
-                m_gpuCameraSampleViewPositions[view] = reader.HasDisplayDemand ? reader.Camera.Position : new Vector3(float.NaN);
-                m_gpuCameraSampleViewCuts[view] = reader.HasDisplayDemand ? reader.Cut : default;
+                var reader = demand.Observers[view];
+                m_gpuCameraSampleViewPositions[view] = reader.Camera.Position;
+                m_gpuCameraSampleViews[view] = (reader.View, new(reader.Source, reader.CutRevision));
             }
+            if (count == 0) { return; }
             // A scene the probe service could not bind binds no camera sample either: the sample waits for the rebuild that
             // replaces it (m_sceneUnplaced) rather than queueing behind the cancelled head.
             // Nor does a capture a withdrawal refused: the sample waits for the withdrawal's own capture.
-            if (GpuTrace is not { } client || m_disposed || !m_windowValid || m_gpuVolume is null || m_sceneUnplaced || m_withdrawOwed) { return; }
+            if (GpuTrace is not { } client || m_disposed || !WindowsStand || !DeviceShows || m_sceneUnplaced || m_withdrawOwed) { return; }
             // A fault is Stage's to report, once, as the worker's is.
             if (m_gpuCameraSampleTask is { IsCompleted: false } or { IsFaulted: true }) { return; }
             if (frame.ConvergesLighting && (m_owed || m_worker is { IsCompleted: false })) { return; }
@@ -68,23 +77,21 @@ public sealed partial class SdfMeshIrradiance {
             var scratchPositions = ArrayCapacity.EnsureScratch(ref m_gpuCameraSamplePositions, (count + frame.Volumes.Count));
             var distinct = 0;
             for (var view = 0; view < count; view++) {
-                if (!frame.Views[view].HasDisplayDemand) { scratchRows[view] = -1; continue; }
                 var position = m_gpuCameraSampleViewPositions[view];
                 var row = Array.IndexOf(array: scratchPositions, value: position, startIndex: 0, count: distinct);
                 if (row < 0) { row = distinct++; scratchPositions[row] = position; }
                 scratchRows[view] = row;
             }
-            if (distinct == 0) { return; }
             // Each bounded medium's centre is sampled beside the cameras: the light it scatters is the light measured there
             // (SdfVolumeLight), read through TrySampleCamera by its position.
             for (var volume = 0; (volume < frame.Volumes.Count); volume++) {
                 if (frame.Volumes[volume].PosedBy(transforms: frame.DynamicTransforms) is not { } posed) { continue; }
                 if (Array.IndexOf(array: scratchPositions, value: posed.Center, startIndex: 0, count: distinct) < 0) { scratchPositions[distinct++] = posed.Center; }
             }
-            var key = (m_geometry, m_windowVersion, m_lightingVersion, m_relit);
+            var key = (m_geometry, m_windowVersion, m_lightingVersion, m_publication, m_shown);
             var sameClient = ReferenceEquals(m_gpuCameraSampleAskedOf, client);
             var sameScene = SdfMeshIrradianceScene.SameGpuContent(m_gpuCameraSampleScene, m_scene);
-            var cut = !m_gpuCameraSampleViewCuts.AsSpan().SequenceEqual(m_gpuCameraSampleAskedCuts) ||
+            var cut = !m_gpuCameraSampleViews.AsSpan().SequenceEqual(m_gpuCameraSampleAskedViews) ||
                 !scratchRows.AsSpan(0, count).SequenceEqual(m_gpuCameraSampleAskedRows);
             var moved = !scratchPositions.AsSpan(start: 0, length: distinct).SequenceEqual(m_gpuCameraSampleAsked);
             if (sameClient && sameScene && m_gpuCameraSampleKey == key && !moved && !cut) { return; }
@@ -96,45 +103,65 @@ public sealed partial class SdfMeshIrradiance {
             result = ArrayCapacity.EnsureScratch(ref m_gpuCameraSampleWritable, (distinct * SdfMeshProbeRelight.CameraSampleOutputWords) + 1);
             positions = scratchPositions.AsSpan(start: 0, length: distinct).ToArray();
             rows = scratchRows.AsSpan(start: 0, length: count).ToArray();
-            cuts = [.. m_gpuCameraSampleViewCuts];
+            views = [.. m_gpuCameraSampleViews];
             // Rewritten in place only here, with the one camera sample a volume runs at a time completed (above), so no job in
             // flight still reads the rows a new camera sample rewrites.
             lighting = (m_gpuCameraSampleLightingRows = LightingRows(snapshot.Lighting, in snapshot, snapshot.Lighting.Feedback && snapshot.Layout.Bounce, rows: m_gpuCameraSampleLightingRows));
             gpu = client;
             words = m_volume.Length;
             origins = new Vector4[positions.Length];
+            rays = new long[positions.Length];
             for (var i = 0; i < origins.Length; i++) {
                 var reuse = sameClient && sameScene && key.Item1 == m_gpuCameraSampleKey.Geometry && i < m_gpuCameraSampleAsked.Length && positions[i] == m_gpuCameraSampleAsked[i];
                 origins[i] = new(positions[i], reuse ? 0 : 1);
+                rays[i] = SdfMeshProbeGpuWork.CameraSampleRays(probes: AnsweredByProbes(position: positions[i], row: i, viewRows: rows), fresh: !reuse);
             }
             m_gpuCameraSampleAsked = positions;
             m_gpuCameraSampleAskedRows = rows;
-            m_gpuCameraSampleAskedCuts = cuts;
+            m_gpuCameraSampleAskedViews = views;
             m_gpuCameraSampleKey = key;
             m_gpuCameraSampleScene = m_scene;
             m_gpuCameraSampleAskedOf = client;
             m_gpuCameraSampleAt = Time.GetTimestamp();
         }
-        m_gpuCameraSampleTask = ReadCameraSample(gpu, snapshot, origins, lighting, words, positions, rows, cuts, result);
+        var answer = gpu.CameraSample(snapshot.Scene, origins, rays, lighting, words, snapshot.Publication, result);
+        lock (m_gate) {
+            m_gpuCameraSampleAnswer = answer;
+            m_gpuCameraSampleTask = ReadCameraSample(gpu, snapshot, answer, positions, rows, views, result);
+        }
+    }
+    // Whether the probes about a sampled position answered it the last time it was read, which prices its next sample
+    // (CameraSampleRays): the latest reading's row at the same position, or else the row of the view now asking for `row`.
+    // Under the gate.
+    private bool AnsweredByProbes(Vector3 position, int row, int[] viewRows) {
+        if (m_gpuCameraSample is not { } reading) { return false; }
+        var previous = Array.IndexOf(array: reading.Positions, value: position);
+        if (previous < 0) {
+            var view = Array.IndexOf(array: viewRows, value: row);
+            if ((view >= 0) && (view < reading.Rows.Length)) { previous = reading.Rows[view]; }
+        }
+        return ((previous >= 0) && ((reading.Words[((previous + 1) * SdfMeshProbeRelight.CameraSampleOutputWords) - 1] & 3) == 1));
     }
     // A method of its own rather than a local function of ScheduleGpuCameraSamples: a local function that captures the schedule's
     // locals makes the compiler allocate their closure on entry, on every frame, though most frames return before they
     // are set.
-    private async Task ReadCameraSample(SdfMeshProbeGpuWork gpu, Snapshot snapshot, Vector4[] origins, Vector4[] lighting, int words, Vector3[] positions, int[] rows, ReferenceRevision[] cuts, uint[] result) {
+    private async Task ReadCameraSample(SdfMeshProbeGpuWork gpu, Snapshot snapshot, Task answer, Vector3[] positions, int[] rows,
+        (int View, ReferenceRevision Cut)[] views, uint[] result) {
         try {
-            _ = await gpu.CameraSample(snapshot.Scene, origins, lighting, words, snapshot.Geometry, snapshot.WindowVersion, result).ConfigureAwait(false);
-            // Admission checked the scene and window, and the device read the volume they stood for, so the reading
-            // stands for its positions even when the window has moved on since.
+            await answer.ConfigureAwait(false);
+            // Admission checked the scene and the publication (KeepsGpuCommit), and the device read the volume they stood
+            // for, so the reading stands for its positions even when the window or the geometry has moved on since.
             lock (m_gate) {
                 if (m_disposed || !ReferenceEquals(GpuTrace, gpu)) { return; }
-                // A sample lit under a capture a withdrawal has since refused is discarded, and asked again.
-                if (snapshot.Withdrawals != m_withdrawals) {
+                // A sample lit under a capture a withdrawal has since refused, or read from a publication since ended
+                // (EndPublication), is discarded, and asked again.
+                if ((snapshot.Withdrawals != m_withdrawals) || !PublicationStands(publication: snapshot.Publication, era: snapshot.Era)) {
                     m_gpuCameraSampleAskedOf = null;
                     return;
                 }
                 // Every camera reader holds this gate. After the exchange, no reader can reach the former answer.
                 m_gpuCameraSampleWritable = m_gpuCameraSample?.Words ?? [];
-                m_gpuCameraSample = new GpuCameraSampleReading(gpu, result, positions, rows, cuts);
+                m_gpuCameraSample = new GpuCameraSampleReading(gpu, result, positions, rows, views, snapshot.Publication);
             }
         } catch (OperationCanceledException) {
             // Admission saw an obsolete window or a stopping device; the next Stage asks again.
@@ -155,12 +182,12 @@ public sealed partial class SdfMeshIrradiance {
         var client = GpuTrace;
         var scene = client?.SceneWait;
         lock (m_gate) {
-            if (!m_windowValid) { return "window"; }
+            if (!WindowsStand) { return "window"; }
             if (m_scene is null) { return "scene-build"; }
             if (client is null) { return "cpu"; }
             if (scene is not null) { return scene; }
             if (m_sceneUnplaced) { return "scene-rebuild"; }
-            if (m_gpuVolume is null) { return "unpublished"; }
+            if (!DeviceShows) { return "unpublished"; }
             if (m_gpuCameraSampleTask is { IsCompleted: false }) { return "camera-sample"; }
             return ((m_gpuCameraSample is null) ? "unasked" : "cut");
         }
@@ -170,9 +197,12 @@ public sealed partial class SdfMeshIrradiance {
     /// <param name="position">The sampled position, in world units, exactly as it was scheduled.</param>
     /// <param name="light">The six rows to fill with the light received along +X, -X, +Y, -Y, +Z and -Z, RGB in nits.</param>
     /// <param name="skyVisibility">The share of the sky the position sees open, or zero when nothing answers.</param>
+    /// <param name="reach">The camera samples' reach the reading was read under (<see cref="CameraSampleReach"/>), which a
+    /// reader that keeps what it derives from it stamps it with (<see cref="SdfCameraSampleHold{T}"/>).</param>
     /// <returns>Whether the latest reading answers for the position.</returns>
-    public bool TryReadSample(Vector3 position, Span<Vector3> light, out float skyVisibility) {
+    public bool TryReadSample(Vector3 position, Span<Vector3> light, out float skyVisibility, out long reach) {
         lock (m_gate) {
+            reach = m_cameraSampleReach;
             if (TryGpuCameraSample(light: light, position: position, skyVisibility: out skyVisibility, source: out _)) { return true; }
         }
         skyVisibility = 0f;
@@ -184,12 +214,19 @@ public sealed partial class SdfMeshIrradiance {
     private bool TryGpuCameraSample(Vector3 position, Span<Vector3> light, out float skyVisibility, out SdfCameraSampleSource source) {
         skyVisibility = 1;
         source = SdfCameraSampleSource.None;
-        if (m_gpuCameraSample is not { } reading || !ReferenceEquals(reading.Client, GpuTrace)) { return false; }
+        if (m_gpuCameraSample is not { } reading || !ReferenceEquals(reading.Client, GpuTrace) || (reading.Publication != m_publication)) { return false; }
         var row = -1;
-        var view = Array.IndexOf(m_gpuCameraSampleViewPositions, position);
-        if (view >= 0 && view < reading.Rows.Length && reading.Cuts[view] == m_gpuCameraSampleViewCuts[view]) { row = reading.Rows[view]; }
+        var viewed = false;
+        // The read names a position, not a view, so where several views share an eye each must have its own cut answered:
+        // a row asked before any one's latest cut answers none of them, and they hold what they showed until it does.
+        for (var view = 0; (view < m_gpuCameraSampleViewPositions.Length); view++) {
+            if (m_gpuCameraSampleViewPositions[view] != position) { continue; }
+            viewed = true;
+            if ((view >= reading.Rows.Length) || (reading.Views[view] != m_gpuCameraSampleViews[view])) { return false; }
+            row = reading.Rows[view];
+        }
         // A position read by no view of this frame answers only from its own row.
-        if (row < 0 && view < 0) { row = Array.IndexOf(reading.Positions, position); }
+        if (!viewed) { row = Array.IndexOf(reading.Positions, position); }
         if (row < 0) { return false; }
         var words = reading.Words.AsSpan(row * SdfMeshProbeRelight.CameraSampleOutputWords, SdfMeshProbeRelight.CameraSampleOutputWords);
         source = (words[^1] & 3) switch { 1 => SdfCameraSampleSource.Probes, 2 => SdfCameraSampleSource.CameraTrace, _ => SdfCameraSampleSource.None };

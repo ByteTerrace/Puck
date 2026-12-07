@@ -33,12 +33,29 @@ public sealed unsafe class DirectXGpuQueueSubmitter : IGpuQueueSubmitter {
     private DirectXQueueTimeline? m_timeline;
 
     /// <inheritdoc/>
-    public GpuQueueTimeline Timeline => (m_timeline ??= new DirectXQueueTimeline(m_deviceContext));
+    /// <remarks>Created on its first read, on whichever thread reads it first (a retirement poll beside the frame
+    /// included), under a hold on the device (<see cref="DirectXDeviceContext.HoldDevice"/>).</remarks>
+    public GpuQueueTimeline Timeline => (Volatile.Read(location: ref m_timeline) ?? CreateTimeline());
 
+    // Creates the timeline and publishes it while the device is held, so the release, which closes the creation gate
+    // before it releases the timeline (ReleaseTimeline), finds every timeline made on the device it frees. A racing first
+    // read keeps the one published first.
+    private DirectXQueueTimeline CreateTimeline() {
+        using var hold = m_deviceContext.HoldDevice();
+        var created = new DirectXQueueTimeline(context: m_deviceContext, device: hold.Device);
+        var raced = Interlocked.CompareExchange(comparand: null, location1: ref m_timeline, value: created);
+
+        if (raced is null) {
+            return created;
+        }
+
+        created.Dispose();
+
+        return raced;
+    }
     // A recreated context must never reuse its previous device's completion values.
     internal void ReleaseTimeline() {
-        m_timeline?.Dispose();
-        m_timeline = null;
+        Interlocked.Exchange(location1: ref m_timeline, value: null)?.Dispose();
     }
 
     /// <summary>Initializes a new instance of the <see cref="DirectXGpuQueueSubmitter"/> class, submitting to the
@@ -109,8 +126,12 @@ public sealed unsafe class DirectXGpuQueueSubmitter : IGpuQueueSubmitter {
     /// (<see cref="DirectXDeviceContext.CommandQueueHandle"/>) calls it.</summary>
     internal void Split() => m_batch.Split(cause: GpuQueueCause.QueueDoor);
     /// <inheritdoc/>
-    public IGpuSubmissionFence CreateSubmissionFence() =>
-        new DirectXGpuSubmissionFence(device: ((ID3D12Device*)m_deviceContext.Device.Handle));
+    public IGpuSubmissionFence CreateSubmissionFence() {
+        // The queue submitter is not behind the services' door, so its one creation holds the device itself.
+        using var hold = m_deviceContext.HoldDevice();
+
+        return new DirectXGpuSubmissionFence(device: hold.Device);
+    }
 
     // Counts the execute it makes; a batch's hand-off is counted by the batch and passes no cause.
     private void Execute(ReadOnlySpan<nint> commandBufferHandles, GpuQueueCause? cause) {
@@ -239,13 +260,12 @@ public sealed unsafe class DirectXGpuSubmissionFence : GpuBatchedSubmissionFence
     private void Signal(ID3D12CommandQueue* commandQueue) {
         // Also retries a renewal that failed after the preceding Wait drained the old native fence.
         if (m_nextValue == ulong.MaxValue) { Renew(); }
-        DirectXCommandCalls.Signal(
+        m_pendingValue = DirectXCommandCalls.SignalNext(
             calls: new DirectXDeviceCommandCalls(device: ((ID3D12Device*)m_device)),
             fence: ((ID3D12Fence*)m_fence),
-            queue: commandQueue,
-            value: m_nextValue
+            next: ref m_nextValue,
+            queue: commandQueue
         );
-        m_pendingValue = m_nextValue++;
     }
 
     /// <summary>Marks the submission abandoned once its execute failed before reaching the queue
@@ -310,7 +330,7 @@ public sealed unsafe class DirectXGpuSubmissionFence : GpuBatchedSubmissionFence
             sleep = slice;
         }
 
-        _ = PInvoke.WaitForSingleObject(dwMilliseconds: ((uint)Math.Max(val1: 1.0, val2: Math.Ceiling(a: sleep.TotalMilliseconds))), hHandle: m_watchEvent);
+        DirectXCommandCalls.Sleep(fenceEvent: m_watchEvent, slice: sleep);
 
         return NativeSignaled();
     }

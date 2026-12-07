@@ -55,128 +55,84 @@ template deductionState(seats, moles) {
     winner = 0
   }
 
-  row {
-    name: "deductionSecret"
-    kind: "Int"
-    capacity: 3
-    cells [{ key: "mole1", value: 0 }, { key: "mole2", value: 0 }, { key: "mask", value: 0 }]
-    visibility {
-      readers []
-    }
+  table deductionSecret: Int capacity(3) visibility(readers: []) {
+    mole1 = 0
+    mole2 = 0
+    mask = 0
   }
 
-  row {
-    name: "deductionPickA"
-    kind: "Int"
-    draw {
-      generator {
-        source: "UniformRange"
-        rangeMin: 1
-        rangeMax: seats
-      }
-      timing: "Event"
-    }
-    visibility {
-      readers []
-    }
-  }
+  slot deductionPickA: Int draw(
+    generator: {
+      source: UniformRange
+      rangeMin: 1
+      rangeMax: seats
+    },
+    timing: Event
+  ) visibility(readers: [])
 
-  row {
-    name: "deductionPickB"
-    kind: "Int"
-    draw {
-      generator {
-        source: "UniformRange"
-        rangeMin: 1
-        rangeMax: seats - 1
-      }
-      timing: "Event"
-    }
-    visibility {
-      readers []
-    }
-  }
+  slot deductionPickB: Int draw(
+    generator: {
+      source: UniformRange
+      rangeMin: 1
+      rangeMax: seats - 1
+    },
+    timing: Event
+  ) visibility(readers: [])
 
-  row {
-    name: "deductionReveal"
-    kind: "Text"
-    capacity: seats
-    cells: map(range(1, seats + 1), s => { key: $"{s}", value: "" })
+  table deductionReveal: Text capacity(seats) {
+    for s in range(1, seats + 1) {
+      $"{s}" = ""
+    }
   }
 
   // Each seat's own: its role, its fellow moles, and how many den and whispered lines it has been handed.
-  for table in ["deductionRole", "deductionPartners", "deductionLines", "deductionDenLines"] {
-    row {
-      name: table
-      kind: "Int"
-      capacity: seats
-      cells: map(range(1, seats + 1), s => {
-        key: $"{s}"
-        value: 0
-        visibility {
-          readers [$"seat{s}"]
-          readersFrom: "deductionReveal"
-        }
-      })
-      cellVisibility: true
+  for name in ["deductionRole", "deductionPartners", "deductionLines", "deductionDenLines"] {
+    table $"{name}": Int capacity(seats) cellVisibility {
+      for s in range(1, seats + 1) {
+        $"{s}" = 0 visibility(readers: [$"seat{s}"], readersFrom: deductionReveal)
+      }
     }
   }
 
   // A channel's slots are declared up front, the line empty and its speaker 0, since a rule's write never mints a key.
-  row {
-    name: "deductionTalk"
-    kind: "Text"
-    capacity: 8
-    cells: map(range(0, 8), i => { key: $"{i}", value: "" })
+  table deductionTalk: Text capacity(8) {
+    for i in range(0, 8) {
+      $"{i}" = ""
+    }
   }
 
-  row {
-    name: "deductionTalkFrom"
-    kind: "Int"
-    capacity: 8
-    cells: map(range(0, 8), i => { key: $"{i}", value: 0 })
+  table deductionTalkFrom: Int capacity(8) {
+    for i in range(0, 8) {
+      $"{i}" = 0
+    }
   }
 
   for t in range(1, seats + 1) {
     for channel in ["Heard", "Den"] {
-      row {
-        name: $"deduction{channel}{t}"
-        kind: "Text"
-        capacity: 4
-        cells: map(range(0, 4), i => { key: $"{i}", value: "" })
-        visibility {
-          readers [$"seat{t}"]
+      table $"deduction{channel}{t}": Text capacity(4) visibility(readers: [$"seat{t}"]) {
+        for i in range(0, 4) {
+          $"{i}" = ""
         }
       }
 
-      row {
-        name: $"deduction{channel}From{t}"
-        kind: "Int"
-        capacity: 4
-        cells: map(range(0, 4), i => { key: $"{i}", value: 0 })
-        visibility {
-          readers [$"seat{t}"]
+      table $"deduction{channel}From{t}": Int capacity(4) visibility(readers: [$"seat{t}"]) {
+        for i in range(0, 4) {
+          $"{i}" = 0
         }
       }
     }
   }
 
-  row {
-    name: "deductionVotes"
-    kind: "Int"
-    capacity: seats
-    cells: map(range(1, seats + 1), s => { key: $"{s}", value: 0 })
-    visibility {
-      readers []
-      readersFrom: "deductionReveal"
+  table deductionVotes: Int capacity(seats) visibility(readers: [], readersFrom: deductionReveal) {
+    for s in range(1, seats + 1) {
+      $"{s}" = 0
     }
   }
 
-  row {
-    name: "deductionTally"
-    kind: "Int"
-    capacity: seats
-    cells: map(range(1, seats + 1), t => { key: $"{t}", value: 0 })
+  table deductionTally: Int capacity(seats) {
+    for t in range(1, seats + 1) {
+      $"{t}" = 0
+    }
   }
 }
 

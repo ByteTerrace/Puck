@@ -84,7 +84,7 @@ public static class MotionCollector {
                 var rigAnswer = Read(line: "body.rig 0");
                 var gait = (((rigAnswer is not null) && MotionRig.TryParse(answer: rigAnswer, reading: out var parsed)) ? parsed : null);
 
-                stillResults.Add(item: new MotionStillResult(Contacts: (Read(line: "world.contacts 1") ?? string.Empty), Hash: stamp?.Hash, Offset: still.Offset, Pose: stamp?.Pose, Rig: gait, Slots: files, Tick: still.Tick, Where: (Read(line: "body.where 0") ?? string.Empty)));
+                stillResults.Add(item: new MotionStillResult(Camera: (Read(line: "world.view.camera") ?? string.Empty), Contacts: (Read(line: "world.contacts 1") ?? string.Empty), Hash: stamp?.Hash, Offset: still.Offset, Pose: stamp?.Pose, Rig: gait, Slots: files, Tick: still.Tick, Where: (Read(line: "body.where 0") ?? string.Empty)));
             }
 
             var clear = (clearance?.Check(cameras: scenarioCameras, scenario: planned, stills: stillResults) ?? []);
@@ -93,8 +93,9 @@ public static class MotionCollector {
 
             // A scenario with a blocked camera writes no sheet: the stills it names are in the folder as evidence, never as a result.
             var sheets = ((clear.Count == 0) ? MotionSheetWriter.Write(cameras: scenarioCameras, cellWidth: cellWidth, columns: columns, directory: directory, problems: problems, scenario: planned, stills: stillResults) : ((IReadOnlyDictionary<string, string>)new Dictionary<string, string>()));
+            var (track, figures) = JudgeTrack(clearance: clearance as MotionClearance, directory: directory, planned: planned, problems: problems, stills: stillResults);
 
-            results.Add(item: new MotionScenarioResult(Cameras: scenarioCameras, ObservedForm: observed, Planned: planned, Problems: problems, Sheets: sheets, Stills: stillResults));
+            results.Add(item: new MotionScenarioResult(Cameras: scenarioCameras, ObservedForm: observed, Planned: planned, Problems: problems, Sheets: sheets, Stills: stillResults, Track: track, TrackFigures: figures));
         }
 
         return new MotionRunResult(
@@ -108,5 +109,45 @@ public static class MotionCollector {
             StartTick: plan.StartTick,
             TooLateStart: null
         );
+    }
+
+    // Judges a shot's recorded camera track beside its sheets (track.png and track.txt), over the world's geometry and the
+    // shot's subjects, in the aspect of the stills it took.
+    private static (string? Track, string Figures) JudgeTrack(string directory, MotionPlannedScenario planned, IReadOnlyList<MotionStillResult> stills, MotionClearance? clearance, List<string> problems) {
+        if (planned.TrackPath is not { } path) {
+            return (null, string.Empty);
+        }
+        if (!File.Exists(path: path)) {
+            problems.Add(item: $"the shot's camera track was not written to {path}");
+
+            return (null, string.Empty);
+        }
+
+        try {
+            var aspect = (16f / 9f);
+
+            if (stills.SelectMany(selector: static still => still.Slots.Values).FirstOrDefault() is { } slot) {
+                var first = MotionSheets.Read(path: Path.Combine(path1: directory, path2: slot));
+
+                aspect = (first.Width / (float)first.Height);
+            }
+
+            var name = planned.Scenario.Name;
+            var image = Path.Combine(path1: directory, path2: name, path3: "track.png");
+            var figures = MotionCameraTrack.Write(
+                imagePath: image,
+                samples: MotionCameraTrack.Read(path: path),
+                setting: MotionShotSetting.Of(aspect: aspect, clearance: clearance, subjects: (planned.Scenario.Subjects ?? [])),
+                title: $"{name}: the seat's camera"
+            );
+
+            File.WriteAllText(path: Path.Combine(path1: directory, path2: name, path3: "track.txt"), contents: (figures + "\n"));
+
+            return ($"{name}/track.png", figures);
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or KeyNotFoundException)) {
+            problems.Add(item: $"the shot's camera track was not judged: {exception.Message.ReplaceLineEndings(replacementText: " ")}");
+
+            return (null, string.Empty);
+        }
     }
 }

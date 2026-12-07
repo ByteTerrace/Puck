@@ -449,8 +449,8 @@ internal static partial class Subjects {
                     (sample.Position.Y.Value == long.MinValue) ||
                     (sample.Position.Z.Value == long.MinValue) ||
                     (sample.Tangent.X.Value == long.MinValue) ||
+                    (sample.Tangent.Y.Value == long.MinValue) ||
                     (sample.Tangent.Z.Value == long.MinValue) ||
-                    (sample.Grade.Value == long.MinValue) ||
                     (sample.Curvature.Value == long.MinValue)
                 ) {
                     return $"{label} curve: Evaluate({probeRaw}) reported a MinValue component.";
@@ -539,21 +539,7 @@ internal static partial class Subjects {
     }
 
     private static bool SegmentsBitIdentical(CurvatureSplineSegment left, CurvatureSplineSegment right) =>
-        (
-            (left.P0X == right.P0X) && (left.P0Z == right.P0Z) &&
-            (left.P1X == right.P1X) && (left.P1Z == right.P1Z) &&
-            (left.P2X == right.P2X) && (left.P2Z == right.P2Z) &&
-            (left.P3X == right.P3X) && (left.P3Z == right.P3Z) &&
-            (left.D0X == right.D0X) && (left.D0Z == right.D0Z) &&
-            (left.D1X == right.D1X) && (left.D1Z == right.D1Z) &&
-            (left.D2X == right.D2X) && (left.D2Z == right.D2Z) &&
-            (left.E0X == right.E0X) && (left.E0Z == right.E0Z) &&
-            (left.E1X == right.E1X) && (left.E1Z == right.E1Z) &&
-            (left.Tangent0LengthRaw == right.Tangent0LengthRaw) && (left.Tangent1LengthRaw == right.Tangent1LengthRaw) &&
-            (left.StationRaw == right.StationRaw) && (left.LengthRaw == right.LengthRaw) &&
-            (left.Y0Raw == right.Y0Raw) && (left.Y1Raw == right.Y1Raw) && (left.GradeRaw == right.GradeRaw) &&
-            left.ArcTable.AsSpan().SequenceEqual(other: right.ArcTable)
-        );
+        ((left with { ArcTable = right.ArcTable }) == right) && left.ArcTable.AsSpan().SequenceEqual(other: right.ArcTable);
 
     /// <summary>A constructed segment whose tangent-length quartic has (certified by an independently written
     /// <see cref="double"/> root finder) at least two admissible roots: the subject picks the one minimizing
@@ -840,12 +826,7 @@ internal static partial class Subjects {
         return "one raw past MaxCoordinate: expected KnotOutOfRange but the curve compiled.";
     }
 
-    private static bool CurvatureSplineSamplesBitIdentical(CurvatureSplineSample left, CurvatureSplineSample right) =>
-        (
-            (left.Position.X.Value == right.Position.X.Value) && (left.Position.Y.Value == right.Position.Y.Value) && (left.Position.Z.Value == right.Position.Z.Value) &&
-            (left.Tangent.X.Value == right.Tangent.X.Value) && (left.Tangent.Z.Value == right.Tangent.Z.Value) &&
-            (left.Grade.Value == right.Grade.Value) && (left.Curvature.Value == right.Curvature.Value)
-        );
+    private static bool CurvatureSplineSamplesBitIdentical(CurvatureSplineSample left, CurvatureSplineSample right) => (left == right);
     // Narrows a Q32 raw to Q16 through the SAME shared exact rounding kernel CompiledCurvatureSpline itself narrows
     // through (FixedPointRounding.TryRoundRational, ties to even) — legitimate here because the claim under test is
     // about which SEGMENT/T region a raw station resolves into (the wrap/clamp seam), not the rounding kernel itself,

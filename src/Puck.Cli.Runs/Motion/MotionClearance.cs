@@ -7,13 +7,13 @@ using Puck.SdfVm;
 using Puck.SignedDistance.Queries;
 using Puck.World;
 using Puck.World.Client;
-using Puck.SdfVm.Views;
 using Puck.SignedDistance;
 
 namespace Puck.Cli.Motion;
 
 /// <summary>Judges whether the slot cameras of a layout see a body: the eyes stand clear of the world's geometry and the line from each
-/// eye to the camera's aim point crosses none.</summary>
+/// eye to the camera's aim point crosses none. A slot that shows a seat's own view is checked at the eye its still's camera read
+/// names, and fails only an eye inside geometry.</summary>
 public interface IMotionClearance {
     /// <summary>Checks one scenario's stills.</summary>
     /// <param name="scenario">The scenario as laid out on ticks.</param>
@@ -27,8 +27,8 @@ public interface IMotionClearance {
 /// The camera clearance check of <c>puck motion</c>, made on the CPU from the world's own documents. Each slot camera's rig is
 /// compiled as the World compiles it (<see cref="WorldCameraRigCompiler"/>) and resolved against body 0's pose at the still's tick,
 /// giving the eye and the aim point a frame would use. The geometry is the one the seat camera's clearance keeps its eye out of
-/// (<see cref="WorldCameraClearance"/>): every placement the field query can read, emitted as <see cref="WorldPlacementStamper.EmitStatic"/>
-/// emits it and read through <see cref="SdfFieldEvaluator"/>, which holds no body. An eye is blocked when a sphere of
+/// (<see cref="WorldCameraClearance"/>): the world's presentation query field (<see cref="WorldPresentationField"/>), its solid
+/// placements and screens, which holds no body. An eye is blocked when a sphere of
 /// the eye radius the seat framing's clearance op authors (<see cref="WorldCameraProgramOp.Clearance.EyeRadius"/>) about it overlaps geometry, and the sight line is blocked when a thin sphere swept from
 /// the eye to the aim point hits geometry before the point.
 /// </summary>
@@ -41,11 +41,11 @@ public sealed class MotionClearance : IMotionClearance {
     private static readonly FixedQ4816 FixedSightRadius = FixedQ4816.FromDouble(value: SightRadius);
 
     private readonly WorldDefinition m_definition;
-    private readonly SdfFieldEvaluator m_field;
+    private readonly WorldQueryField m_field;
     private readonly Dictionary<string, IWorldCameraProgramRig> m_rigs = new(comparer: StringComparer.Ordinal);
     private readonly IReadOnlyList<WorldPlacement> m_placements;
 
-    private MotionClearance(WorldDefinition definition, SdfFieldEvaluator field, IReadOnlyList<WorldPlacement> placements, WorldClient client) {
+    private MotionClearance(WorldDefinition definition, WorldQueryField field, IReadOnlyList<WorldPlacement> placements, WorldClient client) {
         m_definition = definition;
         m_field = field;
         m_placements = placements;
@@ -76,9 +76,11 @@ public sealed class MotionClearance : IMotionClearance {
 
         var usable = WorldPlacementStamper.Queryable(definition: definition, placements: definition.Placements);
 
-        var all = new SdfProgramBuilder();
+        if (WorldPresentationField.Of(definition: definition, wait: Puck.Abstractions.Waiting.WaitDeadline.In(budget: TimeSpan.FromMinutes(minutes: 10))) is not { } field) {
+            error = $"'{fullPath}': the world built no presentation query field";
 
-        WorldPlacementStamper.EmitStatic(builder: all, creations: definition.Creations, definition: definition, placements: usable);
+            return false;
+        }
 
         var inert = new RestScene.Inert();
         var client = new WorldClient(
@@ -88,7 +90,7 @@ public sealed class MotionClearance : IMotionClearance {
             seatRouter: new WorldSeatAuthorityRouter()
         );
 
-        clearance = new MotionClearance(client: client, definition: definition, field: new SdfFieldEvaluator(program: all.Build(), reading: SdfFieldReading.Contact, regional: true), placements: usable);
+        clearance = new MotionClearance(client: client, definition: definition, field: field, placements: usable);
         error = string.Empty;
 
         return true;
@@ -110,7 +112,7 @@ public sealed class MotionClearance : IMotionClearance {
 
         var anchor = new SdfAnchor(Orientation: Quaternion.CreateFromAxisAngle(angle: ((float)double.DegreesToRadians(degrees: yawDegrees)), axis: Vector3.UnitY), Position: position);
 
-        (eye, target, _) = rig.Resolve(anchor: in anchor, clock: new SdfCameraClock(AuthoritativeTick: 0UL, PresentationSeconds: 0f));
+        (eye, target, _) = rig.Resolve(anchor: in anchor);
 
         return true;
     }
@@ -125,7 +127,7 @@ public sealed class MotionClearance : IMotionClearance {
         var eyeRadius = (WorldCameraPrograms.SeatFraming(views: m_definition.Views)?.ClearanceOp?.EyeRadius.Literal ?? 0f);
 
         if (m_field.Overlap(center: fixedEye, radius: FixedQ4816.FromDouble(value: eyeRadius))) {
-            return $"the eye {new VectorText(decimals: 2, padded: true, value: eye)} is inside geometry or within {eyeRadius.ToString(provider: CultureInfo.InvariantCulture)} m of it, {Nearest(point: eye)}";
+            return $"the eye {new VectorText(decimals: 2, padded: true, value: eye)} is inside geometry or within {eyeRadius.ToString(provider: CultureInfo.InvariantCulture)} m of it, {NearestPlacement(point: eye)}";
         }
 
         var offset = (target - eye);
@@ -143,13 +145,21 @@ public sealed class MotionClearance : IMotionClearance {
 
         var point = (eye + ((offset / length) * ((float)((double)hit.Distance))));
 
-        return $"the line from the eye {new VectorText(decimals: 2, padded: true, value: eye)} to the aim point {new VectorText(decimals: 2, padded: true, value: target)} meets geometry {((double)hit.Distance).ToString(format: "0.00", provider: CultureInfo.InvariantCulture)} m out at {new VectorText(decimals: 2, padded: true, value: point)}, {Nearest(point: point)}";
+        return $"the line from the eye {new VectorText(decimals: 2, padded: true, value: eye)} to the aim point {new VectorText(decimals: 2, padded: true, value: target)} meets geometry {((double)hit.Distance).ToString(format: "0.00", provider: CultureInfo.InvariantCulture)} m out at {new VectorText(decimals: 2, padded: true, value: point)}, {NearestPlacement(point: point)}";
     }
+    /// <summary>Returns the signed distance from a point to the world's static geometry.</summary>
+    /// <param name="point">The point, in metres.</param>
+    /// <returns>The distance in metres, negative inside geometry, or <see langword="null"/> where the field reads nothing.</returns>
+    public float? Distance(Vector3 point) => (m_field.TryDistance(distance: out var distance, position: FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: point)))
+        ? ((float)((double)distance))
+        : null);
     /// <inheritdoc/>
     public IReadOnlyList<string> Check(MotionPlannedScenario scenario, IReadOnlyList<MotionStillResult> stills, IReadOnlyList<string> cameras) {
         var problems = new List<string>();
 
         foreach (var still in stills) {
+            var where = $"scenario '{scenario.Scenario.Name}' tick {still.Tick.ToString(provider: CultureInfo.InvariantCulture)} (t+{still.Offset.ToString(provider: CultureInfo.InvariantCulture)})";
+
             if (!MotionRig.TryPoseOf(answer: still.Where, position: out var position, yawDegrees: out var yaw)) {
                 problems.Add(item: $"scenario '{scenario.Scenario.Name}' tick {still.Tick.ToString(provider: CultureInfo.InvariantCulture)}: the body's pose was not read, so no camera could be checked");
 
@@ -157,22 +167,32 @@ public sealed class MotionClearance : IMotionClearance {
             }
 
             foreach (var camera in cameras) {
-                if (!TryResolve(camera: camera, eye: out var eye, position: position, target: out var target, yawDegrees: yaw)) {
-                    problems.Add(item: $"scenario '{scenario.Scenario.Name}' tick {still.Tick.ToString(provider: CultureInfo.InvariantCulture)}: camera '{camera}' has no camera program in the world, so it could not be checked");
+                if (TryResolve(camera: camera, eye: out var eye, position: position, target: out var target, yawDegrees: yaw)) {
+                    if (Blocked(eye: eye, target: target) is { } why) {
+                        problems.Add(item: $"{where}: camera '{camera}' is blocked: {why}");
+                    }
 
                     continue;
                 }
-                if (Blocked(eye: eye, target: target) is { } why) {
-                    problems.Add(item: $"scenario '{scenario.Scenario.Name}' tick {still.Tick.ToString(provider: CultureInfo.InvariantCulture)} (t+{still.Offset.ToString(provider: CultureInfo.InvariantCulture)}): camera '{camera}' is blocked: {why}");
+
+                // A slot with no camera program shows a seat's own view, whose eye only the World knows: it is checked
+                // where the still's camera read put it, failing only an eye inside geometry, since a seat view frames
+                // whatever its world points it at.
+                if (!MotionCameraRead.TryParse(answer: still.Camera, read: out var read)) {
+                    problems.Add(item: $"{where}: camera '{camera}' has no camera program in the world and its view's camera was not read, so it could not be checked");
+                } else if (Distance(point: read.Eye) is < 0f) {
+                    problems.Add(item: $"{where}: camera '{camera}' is blocked: the eye {new VectorText(decimals: 2, padded: true, value: read.Eye)} is inside geometry, {NearestPlacement(point: read.Eye)}");
                 }
             }
         }
 
         return problems;
     }
-
-    // Names the placement whose geometry lies nearest a point, built only when something is blocked.
-    private string Nearest(Vector3 point) {
+    /// <summary>Names the placement whose geometry lies nearest a point, with its distance: one field read a placement,
+    /// so a report reaches for it only where something is wrong.</summary>
+    /// <param name="point">The point, in metres.</param>
+    /// <returns>A phrase naming the nearest placement and its prototype, or saying none was named.</returns>
+    public string NearestPlacement(Vector3 point) {
         var best = default(WorldPlacement);
         var bestDistance = double.PositiveInfinity;
         var at = FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: point));

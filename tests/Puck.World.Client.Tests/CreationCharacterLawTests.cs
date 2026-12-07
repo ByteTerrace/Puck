@@ -149,8 +149,8 @@ public sealed class CreationCharacterLawTests {
     public void DriverCurvesScaleTheCadenceAndWeightAndADriverSignalSharesThePhase() {
         CreationDriverDocument[] Drivers(string runSignal = "driver.stride", string? runDynamics = null, string fadeCurve = "fade") => [
             new CreationDriverDocument(Name: "pace", Signal: CreationDriverDocument.SignalSpeed, Cadence: 1f, When: ["always"]),
-            new CreationDriverDocument(Name: "stride", Signal: CreationDriverDocument.SignalPlanarTravel, Cadence: 1f, When: ["always"], CadenceBy: new CreationDriverCurveDocument(Driver: "pace", Curve: "rate")),
-            new CreationDriverDocument(Name: "run", Signal: runSignal, Cadence: 2f, When: ["always"], BlendInSeconds: 0f, Dynamics: runDynamics, WeightBy: new CreationDriverCurveDocument(Driver: "pace", Curve: fadeCurve)),
+            new CreationDriverDocument(Name: "stride", Signal: CreationDriverDocument.SignalPlanarTravel, Cadence: 1f, When: ["always"], CadenceBy: [new CreationDriverCurveDocument(Driver: "pace", Curve: "rate")]),
+            new CreationDriverDocument(Name: "run", Signal: runSignal, Cadence: 2f, When: ["always"], BlendInSeconds: 0f, Dynamics: runDynamics, WeightBy: [new CreationDriverCurveDocument(Driver: "pace", Curve: fadeCurve)]),
         ];
         CreationDocument Creation(CreationDriverDocument[] drivers) => CreationFixtures.Rig(
             drivers: drivers,
@@ -168,14 +168,14 @@ public sealed class CreationCharacterLawTests {
 
         Assert.Equal(expected: string.Empty, actual: Refusal(definition: world));
         Assert.Contains(
-            expectedSubstring: "cadenceBy.curve 'rate' names no declared curves row",
+            expectedSubstring: "cadenceBy[0].curve 'rate' names no declared curves row",
             actualString: Refusal(definition: CreationFixtures.RigWorld(creation: Creation(drivers: Drivers())))
         );
         Assert.Contains(
-            expectedSubstring: "weightBy.curve 'fade' is not drawn left to right",
+            expectedSubstring: "weightBy[0].curve 'fade' is not drawn left to right",
             actualString: Refusal(definition: CreationFixtures.RigWorld(
                 creation: Creation(drivers: Drivers()),
-                curves: [rate, new WorldCurveRow(Name: "fade", Knots: [.. fade.Knots.Reverse()])]
+                curves: [rate, new WorldCurveRow(Name: "fade", Knots: [.. fade.Knots!.Reverse()])]
             ))
         );
         CreationFixtures.AssertRefusesNaming(

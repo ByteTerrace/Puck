@@ -313,7 +313,7 @@ public static partial class TestCommand {
                     return null;
                 }
 
-                var inheritedState = ((((found["basis"] is not null) || (found["imports"] is not null)) &&
+                var inheritedState = (((found["imports"] is not null) &&
                     WorldCompileSession.Shared.TryCompose(composed: out var composedFound, reason: out _, rootBytes: Encoding.UTF8.GetBytes(s: found.ToJsonString()), rootResolvedPath: resolved))
                         ? (composedFound?["state"] as JsonObject)
                         : null

@@ -37,8 +37,9 @@ public sealed record HostLogQuery {
     public ulong? ToTick { get; init; }
     /// <summary>Gets the prefix a line's category starts with, ignoring case.</summary>
     public string? Category { get; init; }
-    /// <summary>Gets text a line contains, ignoring case.</summary>
-    public string? Text { get; init; }
+    /// <summary>Gets the terms a line must contain one of, ignoring case, separated by <c>|</c>: the spelling
+    /// <c>puck_exec</c>'s <c>match</c> filter reads.</summary>
+    public string? Match { get; init; }
     /// <summary>Gets the stream a line was written to.</summary>
     public HostLogStream? Stream { get; init; }
 }
@@ -176,6 +177,7 @@ public sealed class HostLog(int capacity = HostLog.Capacity, int characterBudget
         ArgumentNullException.ThrowIfNull(argument: query);
 
         var matched = new List<(Entry Entry, string? Text)>();
+        var terms = (query.Match?.Split(separator: '|', options: StringSplitOptions.RemoveEmptyEntries) ?? []);
 
         lock (m_gate) {
             for (var index = 0; (index < m_count); index++) {
@@ -187,9 +189,9 @@ public sealed class HostLog(int capacity = HostLog.Capacity, int characterBudget
 
                 string? text = null;
 
-                if (!string.IsNullOrEmpty(value: query.Text)) {
+                if (terms.Length != 0) {
                     text = TextOf(entry: entry);
-                    if (!text.Contains(comparisonType: StringComparison.OrdinalIgnoreCase, value: query.Text)) {
+                    if (!Array.Exists(array: terms, match: term => text.Contains(comparisonType: StringComparison.OrdinalIgnoreCase, value: term))) {
                         continue;
                     }
                 }

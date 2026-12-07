@@ -47,7 +47,7 @@ public sealed class WorldObservationSession {
     internal WorldObservationSession(string owner, WorldObservationSite site, WorldScreenSource.Session source, bool unread) {
         Owner = owner;
         Site = site;
-        Source = source;
+        Source = RequestedSource = source;
         Mirror = new WorldSessionMirror(placeholder: WorldProjection.Undisclosed, unread: unread, shares: true);
     }
 
@@ -68,11 +68,18 @@ public sealed class WorldObservationSession {
     public string Owner { get; }
     /// <summary>Gets why the surface observes nothing, or <see langword="null"/> while it observes.</summary>
     public string? Refusal { get; internal set; }
+    /// <summary>Gets why the surface's own destination gave it nothing, when it observes its own world in that
+    /// destination's place (a routed face's mirror), or <see langword="null"/> when it observes what it declares.</summary>
+    public string? Declined { get; internal set; }
+    /// <summary>Gets why the surface does not show the destination it declares: <see cref="Refusal"/> while it observes
+    /// nothing, else <see cref="Declined"/>; <see langword="null"/> while it shows its destination.</summary>
+    public string? Why => (Observation is null) ? Refusal : Declined;
     /// <summary>Gets the physical screen or named infinity layer that owns this observation.</summary>
     public WorldObservationSite Site { get; }
     /// <summary>Gets the session source the surface declares, following an edit of its rendering members; an
     /// edit of its destination opens a new session instead.</summary>
     public WorldScreenSource.Session Source { get; internal set; }
+    internal WorldScreenSource.Session RequestedSource { get; set; }
 
     /// <summary>Gets how closely the declaring surface attends its destination, as the declaring world's last settle
     /// read it from its own population and the surface's authored reach (<see cref="WorldSessionAttention"/>). The
@@ -276,6 +283,32 @@ public sealed partial class WorldInstanceHost {
             (depth < NestingDepth)
         );
     }
+    // Why each surface last narrated it does not show its destination, by owning instance and site. A settle reopens a
+    // refused session whenever something its refusal rests on may have moved, so the line is said again only when the
+    // reason changes.
+    private readonly Dictionary<(string Owner, WorldObservationSite Site), string> m_narratedWhy = [];
+
+    // Records why a surface does not show its destination, answering whether that differs from what was last recorded.
+    private bool NoteWhy(string owner, WorldObservationSite site, string? why) {
+        if (why is null) {
+            return m_narratedWhy.Remove(key: (owner, site));
+        }
+        if (m_narratedWhy.TryGetValue(key: (owner, site), value: out var was) && string.Equals(a: was, b: why, comparisonType: StringComparison.Ordinal)) {
+            return false;
+        }
+        m_narratedWhy[(owner, site)] = why;
+        return true;
+    }
+    // Narrates, once per reason, why a newly opened session's surface does not show its destination: refused, so its glass
+    // shows its fallback colour, or declined, so it shows its own world's mirror. A standing read's wait narrates itself.
+    private void NarrateWhy(string owner, WorldObservationSession session) {
+        if (session.Waiting || !NoteWhy(owner: owner, site: session.Site, why: session.Why) || (session.Why is not { } why)) {
+            return;
+        }
+        NarrateScreenSession(text: (session.Observation is null)
+            ? $"[world.screen: {owner} session {session.Site} refused ({why})]"
+            : $"[world.screen: {owner} session {session.Site} shows its own world in place of its destination ({why})]");
+    }
     // One screen-session line on the host's narration channel.
     private void NarrateScreenSession(string text) {
         if (m_narration.HasNarrationSink) {
@@ -357,7 +390,10 @@ public sealed partial class WorldInstanceHost {
             }
             session.Refusal = reason;
             session.Waiting = waiting;
-            NarrateScreenSession(text: $"[world.screen: {owner.Name} session {site} {(waiting ? "waits" : "refused")} ({reason})]");
+            // A refusal is narrated once its settle knows what the surface shows instead (NarrateWhy).
+            if (waiting) {
+                NarrateScreenSession(text: $"[world.screen: {owner.Name} session {site} waits ({reason})]");
+            }
 
             return session;
         }
@@ -385,7 +421,6 @@ public sealed partial class WorldInstanceHost {
 
         session.RefusedDefinition = target.Server.Configuration;
         session.Refusal = $"destination '{source.Destination}' refuses a session: {refusal}";
-        NarrateScreenSession(text: $"[world.screen: {owner.Name} session {site} refused ({session.Refusal})]");
 
         if (
             resolved.IsNewGeneration &&
@@ -435,8 +470,9 @@ public sealed partial class WorldInstanceHost {
             return;
         }
 
-        foreach (var (_, session) in sessions.Rows) {
+        foreach (var (site, session) in sessions.Rows) {
             CloseScreenSession(session: session);
+            _ = NoteWhy(owner: owner, site: site, why: null);
         }
         if (m_instances.TryGetValue(key: owner, value: out var instance)) {
             instance.Server.ObservingSites = [];
@@ -645,27 +681,25 @@ public sealed partial class WorldInstanceHost {
             var declared = DeclaredSessions(closures: closures, definition: definition, selves: selves);
 
             foreach (var screen in owned.Rows.Keys.ToList()) {
-                if (
-                    !declared.TryGetValue(
-                    key: screen,
-                    value: out var source
-                ) ||
-                    !string.Equals(
-                    a: source.Destination,
-                    b: owned.Rows[screen].Source.Destination,
-                    comparisonType: StringComparison.Ordinal
-                )
-                ) {
-                    CloseScreenSession(session: owned.Rows[screen]);
+                var session = owned.Rows[screen];
+                var requested = session.RequestedSource;
+                var stillDeclared = declared.TryGetValue(screen, out var source) && source.Destination == requested.Destination;
+                var fallback = session.Declined is not null;
+                var retry = fallback
+                    ? admissions != owned.Admissions || (session.Waiting && running != owned.Running) || !selves.ContainsKey(screen)
+                    : session.Refusal is not null && (!ReferenceEquals(definition, owned.Reconciled) ||
+                        admissions != owned.Admissions || (session.Waiting && running != owned.Running) || source != requested);
+                if (!stillDeclared || retry) {
+                    CloseScreenSession(session: session);
                     _ = owned.Rows.Remove(key: screen);
                     changed = true;
-                } else if (owned.Rows[screen].Refusal is not null &&
-                    (!ReferenceEquals(definition, owned.Reconciled) || (admissions != owned.Admissions) || (owned.Rows[screen].Waiting && (running != owned.Running)) || source != owned.Rows[screen].Source)) {
-                    CloseScreenSession(session: owned.Rows[screen]);
-                    _ = owned.Rows.Remove(key: screen);
-                    changed = true;
-                } else if (source != owned.Rows[screen].Source) {
-                    owned.Rows[screen].Source = source;
+                } else {
+                    session.RequestedSource = source!;
+                    var shown = fallback ? selves[screen] : source!;
+                    if (session.Source != shown) {
+                        session.Source = shown;
+                        changed = true;
+                    }
                 }
             }
 
@@ -675,11 +709,20 @@ public sealed partial class WorldInstanceHost {
                 if (!owned.Rows.ContainsKey(key: screen)) {
                     if (OpenScreenSession(owner: instance, site: screen, source: source) is { } opened) {
                         // A routed face whose destination did not resolve or refused it shows its own world instead,
-                        // as its crossing falls back to it: a door is never a wall.
-                        if ((opened.Refusal is not null) && selves.TryGetValue(key: screen, value: out var self) && (OpenScreenSession(owner: instance, site: screen, source: self) is { } mirror)) {
+                        // as its crossing falls back to it: a door is never a wall. A mirror its own world refuses too
+                        // observes nothing (and its self route started nothing to stop), so the face keeps the
+                        // destination's refusal, which names what the author must change.
+                        if (
+                            (opened.Refusal is not null) && selves.TryGetValue(key: screen, value: out var self) &&
+                            (OpenScreenSession(owner: instance, site: screen, source: self) is { Observation: not null } mirror)
+                        ) {
+                            mirror.Declined = opened.Refusal;
+                            mirror.RequestedSource = source;
+                            mirror.Waiting = opened.Waiting;
                             CloseScreenSession(session: opened);
                             opened = mirror;
                         }
+                        NarrateWhy(owner: instance.Name, session: opened);
                         owned.Rows[screen] = opened;
                         changed = true;
                     } else {
@@ -723,10 +766,12 @@ public sealed partial class WorldInstanceHost {
                 session.Refusal = null;
                 changed = true;
                 session.Input = null;
+                _ = NoteWhy(owner: instance.Name, site: screen, why: session.Why);
                 NarrateScreenSession(text: $"[world.screen: {instance.Name} session {screen} -> destination '{session.Source.Destination}' ended its session — observing again as {observation.Session.Describe()}]");
             } else {
                 changed = true;
-                session.Refusal = refusal;
+                session.Refusal = $"destination '{session.Source.Destination}' refuses a session: {refusal}";
+                _ = NoteWhy(owner: instance.Name, site: screen, why: session.Why);
                 NarrateScreenSession(text: $"[world.screen: {instance.Name} session {screen} -> destination '{session.Source.Destination}' ended its session and refuses another ({refusal}) — its picture is withdrawn]");
             }
         }

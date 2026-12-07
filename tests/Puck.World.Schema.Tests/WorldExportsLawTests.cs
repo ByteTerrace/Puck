@@ -17,10 +17,10 @@ public sealed class WorldExportsLawTests {
         var own = Host(body: $$"""{"rules":[{"name":"host","poolForEach":{"pool":"units","binding":"unit"},"effects":[{{effect}}]}]}""");
         var exports = new WorldExports(Reads: ["units"]);
 
-        Assert.False(condition: WorldModuleExports.TryCheckLayers(hostPath: "host", ownBody: own, basis: [], imports: [("module", module, exports)], surfaces: out _, reason: out var reason));
+        Assert.False(condition: WorldModuleExports.TryCheckLayers(hostPath: "host", ownBody: own,imports: [("module", module, exports)], surfaces: out _, reason: out var reason));
         Assert.Contains(actualString: reason, comparisonType: StringComparison.Ordinal, expectedSubstring: "units");
         Assert.Contains(actualString: reason, comparisonType: StringComparison.OrdinalIgnoreCase, expectedSubstring: "action");
-        Assert.True(condition: WorldModuleExports.TryCheckLayers(hostPath: "host", ownBody: own, basis: [], imports: [("module", module, exports with { Actions = ["units"] })], surfaces: out _, reason: out reason), userMessage: reason);
+        Assert.True(condition: WorldModuleExports.TryCheckLayers(hostPath: "host", ownBody: own,imports: [("module", module, exports with { Actions = ["units"] })], surfaces: out _, reason: out reason), userMessage: reason);
     }
     [InlineData("{\"rules\":[{\"name\":\"host\",\"effects\":[{\"$type\":\"forEachPool\",\"pool\":\"units\",\"binding\":\"unit\",\"effects\":[{\"$type\":\"release\",\"binding\":\"unit\"}]}]}]}")]
     [InlineData("{\"interactions\":{\"interactions\":[{\"name\":\"host\",\"left\":\"units\",\"right\":\"units\",\"effects\":[{\"$type\":\"setState\",\"state\":\"left.hp\",\"value\":1}]}]}}")]
@@ -28,7 +28,7 @@ public sealed class WorldExportsLawTests {
     public void ReadExportDoesNotPermitNestedOrInteractionPoolMutation(string body) {
         var module = Host(body: """{"state":{"records":[{"name":"Unit","fields":[]}],"pools":[{"name":"units","record":"Unit","capacity":2}]}}""");
 
-        Assert.False(condition: WorldModuleExports.TryCheckLayers(hostPath: "host", ownBody: Host(body: body), basis: [], imports: [("module", module, new WorldExports(Reads: ["units"]))], surfaces: out _, reason: out var reason));
+        Assert.False(condition: WorldModuleExports.TryCheckLayers(hostPath: "host", ownBody: Host(body: body),imports: [("module", module, new WorldExports(Reads: ["units"]))], surfaces: out _, reason: out var reason));
         Assert.Contains(actualString: reason, comparisonType: StringComparison.OrdinalIgnoreCase, expectedSubstring: "action");
     }
 
@@ -70,7 +70,6 @@ public sealed class WorldExportsLawTests {
         return WorldModuleExports.TryCheckLayers(
             hostPath: treeName,
             ownBody: tree,
-            basis: [],
             imports: [("module", module, exports!)],
             surfaces: out _,
             reason: out reason
@@ -91,7 +90,6 @@ public sealed class WorldExportsLawTests {
         if (!WorldModuleExports.TryCheckLayers(
             hostPath: "host",
             ownBody: [],
-            basis: [],
             imports: [("module", module, exports)],
             surfaces: out var surfaces,
             reason: out reason
@@ -199,7 +197,6 @@ public sealed class WorldExportsLawTests {
             condition: WorldModuleExports.TryCheckLayers(
                 hostPath: "host",
                 ownBody: [],
-                basis: [],
                 imports: [("module", selfReferencing, selfExports!)],
                 surfaces: out _,
                 reason: out selfReason
@@ -294,17 +291,27 @@ public sealed class WorldExportsLawTests {
             Actions: ["request"]
         ).TryValidate(
             declared: declared,
+            facet: out _,
+            index: out _,
             reason: out _
         ));
         Assert.True(condition: new WorldExports().TryValidate(
             declared: declared,
+            facet: out _,
+            index: out _,
             reason: out _
         ));
 
         Assert.False(condition: new WorldExports(Reads: ["score", "score"]).TryValidate(
             declared: declared,
+            facet: out _,
+            index: out var twiceAt,
             reason: out var twice
         ));
+        Assert.Equal(
+            actual: twiceAt,
+            expected: 1
+        );
         Assert.Equal(
             actual: twice,
             expected: "exports.reads lists 'score' twice."
@@ -312,6 +319,8 @@ public sealed class WorldExportsLawTests {
 
         Assert.False(condition: new WorldExports(Bindings: ["winner"]).TryValidate(
             declared: declared,
+            facet: out _,
+            index: out _,
             reason: out var undeclared
         ));
         Assert.Equal(
@@ -321,6 +330,8 @@ public sealed class WorldExportsLawTests {
 
         Assert.False(condition: new WorldExports(Actions: [""]).TryValidate(
             declared: declared,
+            facet: out _,
+            index: out _,
             reason: out var empty
         ));
         Assert.Contains(

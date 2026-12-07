@@ -21,21 +21,7 @@
 template playerRow(name, kind, ease = null, visibility = null) {
   state {
     world {
-      row {
-        name: name
-        kind: kind
-        domain {
-          $type: "keys"
-        }
-        if ease != null {
-          dynamics {
-            row: ease
-          }
-        }
-        if visibility != null {
-          visibility: visibility
-        }
-      }
+      table name: kind dynamics(ease) visibility(visibility)
     }
   }
 }

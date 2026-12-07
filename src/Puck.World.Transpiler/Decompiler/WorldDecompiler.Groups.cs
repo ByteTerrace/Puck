@@ -225,7 +225,7 @@ public static partial class WorldDecompiler {
             if (staged) {
                 var stepBlock = new StringBuilder();
 
-                using (ExpressionSpelling.WithLocals(locals: RuleLocalNames(rule: rule))) {
+                {
                     stepBlock.AppendLine(
                         CultureInfo.InvariantCulture,
                         $"{new string(c: ' ', count: ((indentLevel + 1) * 4))}step {PuckPrinter.PrintName(name: local)}{((stepObj["onRefusal"]?.ToString() == "Skip") ? " skip" : "")} {{"

@@ -105,12 +105,13 @@ public sealed partial class WorldDocument {
             inputs = recording.End();
         }
     }
-    // Prepares the machine host against a candidate, recording what it read.
-    private bool TryPrepareMachines(WorldDefinition? current, WorldDefinition candidate, out IWorldMachinePreparedPlan? plan, out WorldDocumentInputs inputs, out string? reason, WorldDefinitionAdmission? admission, bool reload = false) {
+    // Prepares the machine host against a candidate, recording what it read. `validated` says the candidate was
+    // validated as the change it makes to `current` (IWorldMachineHost.TryPrepare).
+    private bool TryPrepareMachines(WorldDefinition? current, WorldDefinition candidate, out IWorldMachinePreparedPlan? plan, out WorldDocumentInputs inputs, out string? reason, WorldDefinitionAdmission? admission, bool reload = false, bool validated = false) {
         var recording = WorldDocumentReads.Begin();
 
         try {
-            return Host.Machines.TryPrepare(admission: admission, candidate: candidate, current: current, plan: out plan, reason: out reason, reload: reload);
+            return Host.Machines.TryPrepare(admission: admission, candidate: candidate, current: current, plan: out plan, reason: out reason, reload: reload, validated: validated);
         } finally {
             inputs = recording.End();
         }
@@ -130,16 +131,29 @@ public sealed partial class WorldDocument {
     /// <param name="inputs">What the boot preparation read.</param>
     internal void AdoptBootMachineInputs(WorldDocumentInputs inputs) => m_machineInputs = inputs;
 
-    // Narrates which products an install rebuilt and which parts of the document moved them.
-    private void NarrateProducts(WorldProductPlan plan, bool population) {
+    // Narrates which products an install rebuilt, which parts of the document moved them, and how long each took
+    // (microseconds; a narrow reload, which times nothing, passes none), and counts both into world.boot.
+    private void NarrateProducts(WorldProductPlan plan, bool population, InstallTimings? timings = null) {
         WorldBootWork.Count(kind: WorldBootWork.ProductPlans);
         if (!plan.Envelope.IsEmpty) { WorldBootWork.Count(kind: WorldBootWork.EnvelopeFits); }
         if (!plan.Solids.IsEmpty) { WorldBootWork.Count(kind: WorldBootWork.SolidBuilds); }
         if (!plan.Addons.IsEmpty) { WorldBootWork.Count(kind: WorldBootWork.AddonPrepares); }
         if (!plan.Machines.IsEmpty) { WorldBootWork.Count(kind: WorldBootWork.MachinePrepares); }
         if (population) { WorldBootWork.Count(kind: WorldBootWork.PopulationRebuilds); }
+
+        var took = string.Empty;
+
+        if (timings is { } spent) {
+            WorldBootWork.Count(amount: spent.Envelope, kind: WorldBootWork.EnvelopeMicroseconds);
+            WorldBootWork.Count(amount: spent.Solids, kind: WorldBootWork.SolidMicroseconds);
+            WorldBootWork.Count(amount: spent.Addons, kind: WorldBootWork.AddonMicroseconds);
+            WorldBootWork.Count(amount: spent.Machines, kind: WorldBootWork.MachineMicroseconds);
+            WorldBootWork.Count(amount: spent.Install, kind: WorldBootWork.InstallMicroseconds);
+            took = string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
+                handler: $"; took us envelope {spent.Envelope} solids {spent.Solids} addons {spent.Addons} machines {spent.Machines} install {spent.Install}");
+        }
         if (Host.Output.HasNarrationSink) {
-            Host.Output.Narrate(channel: "world.products", text: $"[world.products] changed {plan.Changed}; {plan.Describe(population: population)}");
+            Host.Output.Narrate(channel: "world.products", text: $"[world.products] changed {plan.Changed}; {plan.Describe(population: population)}{took}");
         }
     }
 }

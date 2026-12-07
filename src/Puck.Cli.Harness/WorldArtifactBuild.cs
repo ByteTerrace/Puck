@@ -42,15 +42,19 @@ public static class WorldArtifactBuild {
     /// publish on the portable build's outputs, so it compiles nothing an ordinary build did not (the recipe CI publishes
     /// with).</summary>
     /// <param name="spirv">Whether the build carries Vulkan SPIR-V (<c>-p:PuckShaderSpirvEnabled=true</c>).</param>
+    /// <param name="agility">Whether the build carries the Direct3D 12 Agility SDK in its <c>D3D12</c> folder
+    /// (<c>-p:PuckDirect3DAgility=true</c>), so its Direct3D 12 devices come from that runtime. The publish drops the
+    /// folder without the switch.</param>
     /// <returns>The switches, in the order the build passes them.</returns>
-    public static string[] BuildProperties(bool spirv) =>
-        [AppendRuntimeIdentifier, .. (spirv ? (string[])["-p:PuckShaderSpirvEnabled=true"] : [])];
+    public static string[] BuildProperties(bool spirv, bool agility = false) =>
+        [AppendRuntimeIdentifier, .. (spirv ? (string[])["-p:PuckShaderSpirvEnabled=true"] : []), .. (agility ? (string[])["-p:PuckDirect3DAgility=true"] : [])];
 
     /// <summary>The whole World build command before its publish directory, which the source-state key covers.</summary>
     /// <param name="spirv">Whether the build carries Vulkan SPIR-V.</param>
+    /// <param name="agility">Whether the build carries the Direct3D 12 Agility SDK.</param>
     /// <returns>The arguments.</returns>
-    public static string[] Command(bool spirv) =>
-        [.. CliProjectBuild.Arguments(nodes: Nodes, project: WorldArtifactClosure.WorldProject, publish: true), .. BuildProperties(spirv: spirv)];
+    public static string[] Command(bool spirv, bool agility = false) =>
+        [.. CliProjectBuild.Arguments(nodes: Nodes, project: WorldArtifactClosure.WorldProject, publish: true), .. BuildProperties(agility: agility, spirv: spirv)];
 
     // The nodes a World build runs projects on. The machine-wide build lease runs one World build at a time, and an edit
     // to a project low in the graph recompiles every project above it, so the build takes half the machine's
@@ -78,14 +82,20 @@ public static class WorldArtifactBuild {
     /// <param name="wait">How long the run may wait, in total, for other runs' builds of this source state and for the
     /// machine's build lease, or <see langword="null"/> for <see cref="CliLease.DefaultWait"/>.</param>
     /// <param name="cancellationToken">Cancels the build and its waits.</param>
+    /// <param name="agility">Whether the build carries the Direct3D 12 Agility SDK (<see cref="BuildProperties"/>); a
+    /// different source state, so the store keeps it apart from a build without.</param>
     /// <returns><see langword="true"/> when an artifact is available.</returns>
-    public static bool TryResolve(string verb, string repositoryRoot, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out WorldArtifact? artifact, out string error, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default) =>
+    public static bool TryResolve(string verb, string repositoryRoot, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out WorldArtifact? artifact, out string error, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default, bool agility = false) =>
+        // The build's identity is its closure's content (WorldArtifactKey), so a commit or an edit outside the closure
+        // reuses it; the binary keeps the stamp of the tree it was built from, which provenance reports beside the
+        // checkout's own position (ReadingProvenance.Checkout).
         TryResolve(
             cancellationToken: cancellationToken,
             artifact: out artifact,
             builder: null,
             error: out error,
             leaseRoot: () => CliLease.RootAsync(cancellationToken: cancellationToken, checkout: repositoryRoot).GetAwaiter().GetResult(),
+            agility: agility,
             logDirectory: logDirectory,
             repositoryRoot: repositoryRoot,
             spirv: spirv,
@@ -111,8 +121,10 @@ public static class WorldArtifactBuild {
     /// <param name="wait">How long the run may wait for other runs' builds and the machine's build lease, or
     /// <see langword="null"/> for <see cref="CliLease.DefaultWait"/>.</param>
     /// <param name="cancellationToken">Cancels the build and its waits.</param>
+    /// <param name="agility">Whether the checkout's build carries the Direct3D 12 Agility SDK; a named build is used as
+    /// given.</param>
     /// <returns><see langword="true"/> when an artifact is available.</returns>
-    public static bool TryResolveNamed(string? named, string verb, string repositoryRoot, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out string? path, out WorldArtifact? lease, out string error, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default) {
+    public static bool TryResolveNamed(string? named, string verb, string repositoryRoot, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out string? path, out WorldArtifact? lease, out string error, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default, bool agility = false) {
         cancellationToken.ThrowIfCancellationRequested();
         lease = null;
 
@@ -167,6 +179,7 @@ public static class WorldArtifactBuild {
             return true;
         }
         if (!TryResolve(
+            agility: agility,
             artifact: out lease,
             cancellationToken: cancellationToken,
             error: out error,
@@ -210,18 +223,20 @@ public static class WorldArtifactBuild {
     /// it, and the lease is held only for the build and its publication.</param>
     /// <param name="spirv">Whether the build carries Vulkan SPIR-V (<c>-p:PuckShaderSpirvEnabled=true</c>), which
     /// keys it apart from a Direct3D 12 build of the same sources.</param>
-    public static bool TryResolve(string verb, string repositoryRoot, WorldArtifactStore store, Func<IReadOnlyList<string>, TimeSpan, CliProcessResult>? builder, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out WorldArtifact? artifact, out string error, Action? waiting = null, Func<string>? leaseRoot = null, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default) {
+    /// <param name="agility">Whether the build carries the Direct3D 12 Agility SDK (<see cref="BuildProperties"/>), which
+    /// keys it apart from a build without.</param>
+    public static bool TryResolve(string verb, string repositoryRoot, WorldArtifactStore store, Func<IReadOnlyList<string>, TimeSpan, CliProcessResult>? builder, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out WorldArtifact? artifact, out string error, Action? waiting = null, Func<string>? leaseRoot = null, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default, bool agility = false) {
         cancellationToken.ThrowIfCancellationRequested();
         var queue = Stopwatch.StartNew();
         var limit = (wait ?? CliLease.DefaultWait);
-        IReadOnlyList<string> properties = BuildProperties(spirv: spirv);
+        IReadOnlyList<string> properties = BuildProperties(agility: agility, spirv: spirv);
 
         artifact = null;
 
         var (roots, _) = WorldArtifactClosure.Walk(repositoryRoot: repositoryRoot);
 
         var keyed = WorldArtifactKey.TryCompute(
-            buildArguments: Command(spirv: spirv),
+            buildArguments: Command(agility: agility, spirv: spirv),
             key: out var key,
             reason: out var unkeyed,
             repositoryRoot: repositoryRoot,
@@ -327,8 +342,10 @@ public static class WorldArtifactBuild {
                 if (!built) {
                     return false;
                 }
+                // Only an edit inside the World's closure makes the build another source state's; an edit elsewhere in
+                // the checkout leaves the binary the one these sources build.
                 if (SourcesChanged()) {
-                    error = "the checkout's sources changed while building Puck.World; the build was discarded.";
+                    error = "the World's sources changed while building Puck.World; the build was discarded.";
                     return false;
                 }
 
@@ -377,7 +394,7 @@ public static class WorldArtifactBuild {
             if (!keyed) { return false; }
             var (currentRoots, _) = WorldArtifactClosure.Walk(repositoryRoot: repositoryRoot);
             return (!WorldArtifactKey.TryCompute(
-                buildArguments: Command(spirv: spirv),
+                buildArguments: Command(agility: agility, spirv: spirv),
                 key: out var currentKey, reason: out _, repositoryRoot: repositoryRoot, roots: currentRoots
             ) || (currentKey != key));
         }

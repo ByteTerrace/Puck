@@ -67,6 +67,7 @@ public readonly record struct CacheRetentionResult(int Removed, long RemovedByte
 /// any process, removes a pinned set or trims its entries; it counts against the bound first, as the set in use does.
 /// </para>
 /// </summary>
+[CodeIdentityBoundary]
 public static class CacheRetention {
     /// <summary>The longest a writing process goes without listing a directory it writes, so that it counts other
     /// processes' writes; within it, it lists only when its own tally passes the bound.</summary>

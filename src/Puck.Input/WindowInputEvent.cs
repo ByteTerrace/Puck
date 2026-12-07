@@ -28,10 +28,15 @@ public enum WindowInputKind {
     /// Fractional values from free-spin and precision wheels remain unquantized.</summary>
     PointerWheel,
 
-    /// <summary>The window lost OS input focus (Alt-Tab away, click-away) — carries no other data. A platform
-    /// without an equivalent event (Wayland today) never emits this kind. Never reaches
+    /// <summary>The window lost OS keyboard focus (Alt-Tab away, click-away) — carries no other data. Win32 raises it
+    /// at <c>WM_KILLFOCUS</c>, X11 at a keyboard <c>FocusOut</c> and Wayland at <c>wl_keyboard.leave</c>. Never reaches
     /// <see cref="WindowInputMapper"/>: the pump intercepts it before mapping.</summary>
     FocusLost,
+
+    /// <summary>The window gained OS keyboard focus — carries no other data. Win32 raises it at <c>WM_SETFOCUS</c>,
+    /// X11 at a keyboard <c>FocusIn</c> and Wayland at <c>wl_keyboard.enter</c>. It reaches only the window input
+    /// observer, never <see cref="WindowInputMapper"/>.</summary>
+    FocusGained,
 
     /// <summary>The pointer left the window's client area, so the window reports no absolute position until the next
     /// <see cref="PointerPosition"/> — carries no other data. A platform without an equivalent event never emits this
@@ -129,6 +134,10 @@ public readonly record struct WindowInputEvent(
     /// <summary>A neutral OS-focus-lost notification.</summary>
     public static WindowInputEvent FocusLost() {
         return new WindowInputEvent(Kind: WindowInputKind.FocusLost);
+    }
+    /// <summary>A neutral OS-focus-gained notification.</summary>
+    public static WindowInputEvent FocusGained() {
+        return new WindowInputEvent(Kind: WindowInputKind.FocusGained);
     }
     /// <summary>A neutral pointer-left-the-client-area notification.</summary>
     public static WindowInputEvent PointerLeft() {

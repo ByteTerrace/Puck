@@ -1,7 +1,8 @@
 // Runnable input-model demonstrations; the sweep drives these ordinary rules and reads their results.
 schema: "puck.world.definition.v1"
-basis: "stage"
 documentId: "input-genre-controls"
+
+import "stage" defaults
 channels: concat(
   [
     { name: "moveX", shape: Bipolar, composition: true },
@@ -89,21 +90,9 @@ state {
       fps = 0
       menu = 0
     }
-    row {
-      name: "firePresses"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "confirmPresses"
-      kind: Int
-      value: 0
-    }
-    row {
-      name: "deltaTotal"
-      kind: Fixed
-      value: "0"
-    }
+    slot firePresses = 0
+    slot confirmPresses = 0
+    slot deltaTotal: Fixed = 0
   }
 }
 rule "fire-edges" {

@@ -16,7 +16,16 @@ public sealed partial class WorldDocument {
 
     internal string LastMutationFailureCode => m_lastMutationFailureCode;
 
-    internal bool ApplyDesignationCore(WorldDesignation designation, Principal principal, bool knownSubject, int connectionId, long correlationId) {
+    internal bool ApplyDesignationCore(WorldDesignation designation, Principal principal, bool knownSubject, int connectionId, long correlationId) =>
+        (ApplyDesignationResult(
+            connectionId: connectionId,
+            correlationId: correlationId,
+            designation: designation,
+            knownSubject: knownSubject,
+            principal: principal
+        ) is WorldSubmissionResult.Ack);
+
+    private WorldSubmissionResult ApplyDesignationResult(WorldDesignation designation, Principal principal, bool knownSubject, int connectionId, long correlationId) {
         var sourceIndex = designation.EntityIndex;
 
         if (
@@ -117,7 +126,7 @@ public sealed partial class WorldDocument {
                 ConnectionId: connectionId,
                 CorrelationId: correlationId
             ));
-            return true;
+            return WorldSubmissionResult.Ack.Instance;
         }
         if (designation.Subject.Kind != GrantSubjectKind.Body) {
             return Refuse($"subject '{designation.Subject.Describe()}' is not a body");
@@ -198,9 +207,9 @@ public sealed partial class WorldDocument {
             ConnectionId: connectionId,
             CorrelationId: correlationId
         ));
-        return true;
+        return WorldSubmissionResult.Ack.Instance;
 
-        bool Refuse(string reason, bool denied = false) {
+        WorldSubmissionResult Refuse(string reason, bool denied = false) {
             Host.Population.NoteDesignationRefusal(
                 bodyIndex: sourceIndex,
                 reason: reason
@@ -216,7 +225,10 @@ public sealed partial class WorldDocument {
                 ConnectionId: connectionId,
                 CorrelationId: correlationId
             ));
-            return false;
+            return new WorldSubmissionResult.Refusal(
+                Code: (denied ? "world.grant.denied" : "world.designation.refused"),
+                Detail: reason
+            );
         }
     }
     // Dispatches one envelope to the apply method its payload kind names, stamping the envelope's connection/
@@ -239,23 +251,19 @@ public sealed partial class WorldDocument {
 
                 return WorldSubmissionResult.Ack.Instance;
             case WorldSubmissionPayload.Grant grant:
-                Host.Grant(
+                return Host.GrantTable.ApplyGrant(
                     grant: grant.Value,
                     actor: envelope.Principal,
                     connectionId: envelope.ConnectionId,
                     correlationId: envelope.CorrelationId
                 );
-
-                return WorldSubmissionResult.Ack.Instance;
             case WorldSubmissionPayload.Revoke revoke:
-                Host.Revoke(
+                return Host.GrantTable.ApplyRevoke(
                     grant: revoke.Value,
                     actor: envelope.Principal,
                     connectionId: envelope.ConnectionId,
                     correlationId: envelope.CorrelationId
                 );
-
-                return WorldSubmissionResult.Ack.Instance;
             case WorldSubmissionPayload.Session session:
                 return new WorldSubmissionResult.Session(Reply: Host.ApplySession(request: session.Value));
             case WorldSubmissionPayload.Rebuild rebuild:
@@ -300,23 +308,19 @@ public sealed partial class WorldDocument {
 
                 return WorldSubmissionResult.Ack.Instance;
             case WorldSubmissionPayload.Composition composition:
-                ApplyComposition(
+                return ApplyComposition(
                     composition: composition.Value,
                     principal: envelope.Principal,
                     connectionId: envelope.ConnectionId,
                     correlationId: envelope.CorrelationId
                 );
-
-                return WorldSubmissionResult.Ack.Instance;
             case WorldSubmissionPayload.Lever lever:
-                Host.ApplySessionLever(
+                return Host.GrantTable.ApplySessionLever(
                     lever: lever.Value,
                     principal: envelope.Principal,
                     connectionId: envelope.ConnectionId,
                     correlationId: envelope.CorrelationId
                 );
-
-                return WorldSubmissionResult.Ack.Instance;
             case WorldSubmissionPayload.Query query:
                 return new WorldSubmissionResult.Query(Answer: Host.RuleHost.AnswerSubmittedQuery(
                     query: query.Value,
@@ -326,23 +330,20 @@ public sealed partial class WorldDocument {
                 // Synchronous, like Command/Grant/Revoke — never buffered to the tick boundary — so a following
                 // WorldCommand.ComposeControl submitted in the same batch (body.engage's auto-insert precheck) observes
                 // this op's effect immediately. See WorldScreenOp's own remarks for why.
-                TryApplyScreenOp(
+                return TryApplyScreenOp(
                     op: screenOp.Value,
                     principal: envelope.Principal,
                     connectionId: envelope.ConnectionId,
                     correlationId: envelope.CorrelationId
                 );
-
-                return WorldSubmissionResult.Ack.Instance;
             case WorldSubmissionPayload.Designation designation:
-                ApplyDesignation(
-                    designation: designation.Value,
-                    principal: envelope.Principal,
+                return ApplyDesignationResult(
                     connectionId: envelope.ConnectionId,
-                    correlationId: envelope.CorrelationId
+                    correlationId: envelope.CorrelationId,
+                    designation: designation.Value,
+                    knownSubject: false,
+                    principal: envelope.Principal
                 );
-
-                return WorldSubmissionResult.Ack.Instance;
             case WorldSubmissionPayload.Operation operation:
                 return new WorldSubmissionResult.MachineOperation(Result: Host.ApplyMachineOperation(
                     operation: operation.Value,
@@ -398,20 +399,6 @@ public sealed partial class WorldDocument {
             return false;
         }
         var priorDefinition = m_definition;
-        var preRebuildPeerRows = new Dictionary<int, IReadOnlyList<WorldGrant>>();
-
-        for (var peerIndex = Host.Population.LocalSeatCount; (peerIndex < Host.Population.Capacity); peerIndex++) {
-            if (
-                !Host.Population.IsAdmittedPeer(bodyIndex: peerIndex) ||
-                Host.Population.IsParked(index: peerIndex)
-            ) {
-                continue;
-            }
-
-            preRebuildPeerRows[peerIndex] = Host.GrantTable.Rows(principal: Host.Population.PeerPrincipal(index: peerIndex));
-        }
-
-
 
         if ((request.Delta is not null) && (preparationFailure is { } deltaFailure)) {
             RejectRebuild(connectionId: connectionId, correlationId: correlationId, reason: deltaFailure, verb: verb);
@@ -512,10 +499,7 @@ public sealed partial class WorldDocument {
         next ??= candidate;
 
         var keepAuthority = ((request.Kind == WorldRebuildKind.Reload) && priorDefinition.Grants.SequenceEqual(second: candidate.Grants) &&
-            (ReferenceEquals(objA: priorDefinition.Admission, objB: candidate.Admission) || (System.Text.Json.JsonSerializer.Serialize(priorDefinition.Admission,
-                WorldJsonContext.Default.Options.GetTypeInfo(type: typeof(IReadOnlyList<WorldAdmissionEntry>))) ==
-            System.Text.Json.JsonSerializer.Serialize(candidate.Admission,
-                WorldJsonContext.Default.Options.GetTypeInfo(type: typeof(IReadOnlyList<WorldAdmissionEntry>))))));
+            WorldJsonContext.Default.SameForm(left: priorDefinition.Admission, right: candidate.Admission));
 
         Host.RebuildTap?.Invoke(
             arg1: request,
@@ -630,9 +614,12 @@ public sealed partial class WorldDocument {
         var compilation = admitted?.Compilation;
         var validationReason = string.Empty;
 
+        // Validated against the machine catalog the machine host prepares against, so the host reads this verdict
+        // instead of validating the candidate again (InstallRequest.Validated).
         if ((compilation is null) && !WorldDefinitionValidator.TryValidateLocally(
             compilation: out compilation,
             definition: candidate,
+            machines: Host.Machines.ValidationCatalog,
             reason: out validationReason
         )) {
             RejectRebuild(
@@ -721,6 +708,9 @@ public sealed partial class WorldDocument {
                 Admission = admitted,
                 Arena = rebuildArena,
                 Compilation = compilation,
+                // Without an admission, TryValidateLocally passed `candidate` above; `installed` differs from it in the
+                // state rows its arena settled alone.
+                Validated = ((admitted is null) ? candidate : null),
                 Continuity = ((reloadEdit is null) ? WorldArenaContinuity.Load : WorldArenaContinuity.Edit),
                 Rebuild = request.Kind,
                 ResetAuthority = !keepAuthority,
@@ -739,27 +729,6 @@ public sealed partial class WorldDocument {
         if (request.Kind != WorldRebuildKind.Reload) {
             Host.ResetPlacementDeals();
             m_journal = [];
-        }
-
-        // Snapshot, for every CURRENTLY CONNECTED (admitted, not parked) peer, exactly
-        // which of its ORIGINAL admission-minted rows it still actually holds — BEFORE the reset below discards the
-        // whole table. A row present at connection time but absent here is a live world.revoke the operator issued
-        // against this exact peer since; RemintPeerAdmissionGrants must not resurrect it. A PARKED peer (disconnected,
-        // inside its reconnect grace — WorldPopulation.IsAdmittedPeer stays true through that window) is excluded
-        // outright: it has no live session to act through, so it is re-authorized (and, if still trusted, reminted)
-        // only on an actual reconnect, never on a rebuild that happens to land during its grace window.
-        if (!keepAuthority) {
-            // Admitted PEER CONNECTIONS are the one exception: "admitted peers survive"
-            // means their CONNECTION stays (WorldPopulation never dropped them — Install/Rebuild's own Install call
-            // above left every admitted peer body active), but the reset above just wiped their admission grant along
-            // with everything else, because a peer is not a boot-time seat and not a document row either. RE-AUTHORIZE
-            // (never blindly re-mint) each one against the CANDIDATE's own current admission policy.
-            Host.GrantTable.RemintPeerAdmissionGrants(
-                candidate: candidate,
-                preRebuildPeerRows: preRebuildPeerRows
-            );
-            // A live SESSION ends: the reset wiped its rows, and a screen observing through it re-admits under the candidate.
-            Host.GrantTable.EndSessionsForRebuild();
         }
 
         // Load moves the undo base. Reload moves the independent source revision and appends to the undo history.
@@ -997,7 +966,7 @@ public sealed partial class WorldDocument {
 
             entries[count++] = new EntitySnapshot(
                 Index: index,
-                Position: body.Position,
+                Position: body.PresentedPosition,
                 Orientation: body.Orientation,
                 BodyColor: population.BodyColor(index: index),
                 Active: true,
@@ -1510,7 +1479,7 @@ public sealed partial class WorldDocument {
     // the SAME grant subject ScreenCommandModule's pre-inversion client-side precheck used, now checked
     // AUTHORITATIVELY server-side — then the mechanical apply through Host.Machines. ScreenOpTap fires exactly once,
     // after the outcome (success or refusal) is known, so a refused op still reproduces on replay.
-    private bool TryApplyScreenOp(WorldScreenOp op, Principal principal, int connectionId, long correlationId) {
+    private WorldSubmissionResult TryApplyScreenOp(WorldScreenOp op, Principal principal, int connectionId, long correlationId) {
         var verb = op switch {
             WorldScreenOp.Select => "screen.select",
             WorldScreenOp.Link => "screen.link",
@@ -1545,7 +1514,10 @@ public sealed partial class WorldDocument {
                 arg2: principal
             );
 
-            return false;
+            return new WorldSubmissionResult.Refusal(
+                Code: "world.grant.denied",
+                Detail: denial
+            );
         }
 
         var (ok, message) = op switch {
@@ -1568,7 +1540,7 @@ public sealed partial class WorldDocument {
         Host.MachineTape.EndEpoch();
 
         if (Host.Output.HasNarrationSink) {
-            Host.Output.Narrate(channel: "{verb}", text: $"[{verb}: {message}]");
+            Host.Output.Narrate(channel: verb, text: $"[{verb}: {message}]");
         }
         Host.EchoTap?.Invoke(obj: new WorldEditEcho(
             Message: message,
@@ -1590,7 +1562,12 @@ public sealed partial class WorldDocument {
         // past the authority gate, over-blocking a recording is safe and under-blocking is a silent divergence.
         Host.NoteScreenOpApplied();
 
-        return ok;
+        return (ok
+            ? WorldSubmissionResult.Ack.Instance
+            : new WorldSubmissionResult.Refusal(
+                Code: "world.screen-op.refused",
+                Detail: message
+            ));
     }
 
     // Build the SDF contact field for a candidate — null when the requirements permit analytic contact (the set is
@@ -1912,18 +1889,30 @@ public sealed partial class WorldDocument {
                     Host.Output.Narrate(channel: "body.press denied", text: reason);
                     break;
                 }
+                // A live press whose actor is the body's own input owner is that owner's input, held and admitted by the
+                // owner itself (WorldInputRuntime.TryPress); every other press, a scoped replay's recorded one included,
+                // is the body's to hold for its actor.
+                var live = (connectionId != SubmissionEnvelope.ScopedReplayConnectionId);
+
                 if (press.HoldSeconds is { } holdSeconds) {
                     var holdCeiling = FixedQ4816.FromRawBits(value: Host.GrantTable.HoldCeiling(
                         grantee: press.Principal,
                         subject: GrantSubject.Body(index: press.EntityIndex)
                     ));
-                    var outcome = body.PressChannel(
-                        actor: press.Principal,
-                        ordinal: pressOrdinal,
-                        value: press.Value,
-                        holdSeconds: holdSeconds,
-                        authoredMaximum: holdCeiling
-                    );
+                    var outcome = WorldBody.PressHold(authoredMaximum: holdCeiling, holdSeconds: holdSeconds, holdTicks: out var holdTicks);
+
+                    if (!live || (outcome.CapKind == PressHoldCapKind.Ignored) || (holdTicks == 0) ||
+                        !Host.Input.TryPress(actor: press.Principal, body: press.EntityIndex, holdTicks: holdTicks, ordinal: pressOrdinal, value: press.Value)) {
+                        outcome = body.PressChannel(
+                            actor: press.Principal,
+                            ordinal: pressOrdinal,
+                            value: press.Value,
+                            holdSeconds: holdSeconds,
+                            authoredMaximum: holdCeiling
+                        );
+                    } else {
+                        body.WakeIfResting();
+                    }
 
                     // The submit drains synchronously, so body.press's handler can read this back immediately —
                     // the same MotionRefusal/StopOutcome read-back shape — and name a silent grant-budget truncation
@@ -1934,11 +1923,15 @@ public sealed partial class WorldDocument {
                         outcome: outcome
                     );
                 } else {
-                    body.PressChannel(
-                        actor: press.Principal,
-                        ordinal: pressOrdinal,
-                        value: press.Value
-                    );
+                    if (live && Host.Input.TryPress(actor: press.Principal, body: press.EntityIndex, holdTicks: 0, ordinal: pressOrdinal, value: press.Value)) {
+                        body.WakeIfResting();
+                    } else {
+                        body.PressChannel(
+                            actor: press.Principal,
+                            ordinal: pressOrdinal,
+                            value: press.Value
+                        );
+                    }
                     Host.Population.NotePressSuccess(bodyIndex: press.EntityIndex);
                 }
 
@@ -2042,9 +2035,13 @@ public sealed partial class WorldDocument {
                 // The submit drains synchronously (WorldServer.Submit), so body.stop's handler can read this back
                 // through WorldPopulation.LastStopOutcome the instant control returns to it — the same pattern
                 // body.motion's MotionRefusal read-back uses.
+                // The body's own held input, and, when the actor is the body's own input owner, that owner's presses: an
+                // owner's input is ended by the owner alone.
+                var stopped = body.Stop();
+
                 Host.Population.NoteStopOutcome(
                     bodyIndex: command.EntityIndex,
-                    outcome: body.Stop()
+                    outcome: (stopped with { ClearedTimedPresses = (stopped.ClearedTimedPresses + Host.Input.StopPresses(actor: command.Principal, body: command.EntityIndex)) })
                 );
 
                 break;
@@ -2086,7 +2083,7 @@ public sealed partial class WorldDocument {
     /// defaults to the local connection for a direct caller with no originating envelope.</param>
     /// <param name="correlationId">The submitting envelope's correlation id; defaults to none.</param>
     /// <exception cref="ArgumentNullException"><paramref name="composition"/> is <see langword="null"/>.</exception>
-    internal void ApplyComposition(WorldComposition composition, Principal principal, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) {
+    internal WorldSubmissionResult ApplyComposition(WorldComposition composition, Principal principal, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) {
         ArgumentNullException.ThrowIfNull(argument: composition);
 
         if (Host.GrantTable.Allows(
@@ -2113,10 +2110,15 @@ public sealed partial class WorldDocument {
                 CorrelationId: correlationId
             ));
 
-            return;
+            return new WorldSubmissionResult.Refusal(
+                Code: "world.grant.denied",
+                Detail: denial
+            );
         }
 
         Host.Output.DeliverComposition(composition: composition);
+
+        return WorldSubmissionResult.Ack.Instance;
     }
     /// <summary>Validates and applies one subject-bearing target-register write.</summary>
     internal bool ApplyDesignation(WorldDesignation designation, Principal principal, int connectionId = SubmissionEnvelope.LocalConnectionId, long correlationId = 0) {
@@ -2135,7 +2137,7 @@ public sealed partial class WorldDocument {
     /// <param name="op">The screen op.</param>
     /// <param name="principal">The acting identity the op is checked against.</param>
     internal void ApplyScreenOp(WorldScreenOp op, Principal principal) =>
-        TryApplyScreenOp(
+        _ = TryApplyScreenOp(
             connectionId: SubmissionEnvelope.LocalConnectionId,
             correlationId: 0,
             op: op,

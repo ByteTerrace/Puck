@@ -167,6 +167,121 @@ public sealed class SdfFieldEvaluatorScopedCullLawTests {
             }
         }
     }
+    /// <summary>Every blend, joining a sphere to a slab inside each of a row of scoped instances and joining loose spheres
+    /// onto a plane between them, leaves every distance, material, slope and box interval where the cull-off reference
+    /// puts it: each skip the blend's facets admit (its guard, its lower bound, its growth and halo) is exact.</summary>
+    /// <param name="blend">The blend.</param>
+    [MemberData(nameof(BlendCellLawTests.Blends), MemberType = typeof(BlendCellLawTests))]
+    [Theory]
+    public void EveryBlendSkipsAsTheCullOffReference(SdfBlendOp blend) {
+        var culledBuilder = new SdfProgramBuilder();
+        var referenceBuilder = new SdfProgramBuilder();
+        var subject = culledBuilder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+        var tool = culledBuilder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.UnitX));
+
+        _ = referenceBuilder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+        _ = referenceBuilder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.UnitX));
+
+        foreach (var builder in ((SdfProgramBuilder[])[culledBuilder, referenceBuilder,])) {
+            var culls = ReferenceEquals(objA: builder, objB: culledBuilder);
+
+            void Chain(Vector3 offset) {
+                _ = builder.ResetPoint();
+
+                if (!culls) {
+                    _ = builder.Elongate(extents: Vector3.Zero);
+                }
+
+                _ = builder.Translate(offset: offset);
+            }
+            // The blend joining a sphere of `radius` at `offset`: at a shape, or at the pop of a scope of its own for a
+            // blend that reads a pop's operand.
+            void Join(Vector3 offset, float radius) {
+                switch (SdfFieldBlends.OperandOf(value: blend)) {
+                    case SdfBlendOperand.Steps:
+                        _ = builder.PushFieldStairs(radius: 0.25f, steps: 3, role: SdfFieldBlends.RoleOf(value: blend));
+                        Chain(offset: offset);
+                        _ = builder.Sphere(material: tool, radius: radius).PopField();
+                        break;
+                    case SdfBlendOperand.Weight:
+                        _ = builder.PushFieldMorph(from: -1f, laneIndex: 0, to: 1f);
+                        Chain(offset: offset);
+                        _ = builder.Sphere(material: tool, radius: radius).PopField();
+                        break;
+                    default:
+                        Chain(offset: offset);
+                        _ = builder.Sphere(blend: blend, material: tool, radius: radius, smooth: 0.25f);
+                        break;
+                }
+            }
+
+            _ = builder.Plane(material: subject, normal: Vector3.UnitY, offset: 2f);
+
+            for (var index = 0; (index < 5); index++) {
+                var center = new Vector3(x: ((index * 8f) - 16f), y: 0f, z: 0f);
+
+                void EmitScoped() {
+                    _ = builder.PushField(compose: SdfBlendOp.Union);
+                    Chain(offset: center);
+                    _ = builder.Box(halfExtents: new Vector3(x: 1.4f, y: 0.4f, z: 1.4f), material: subject, round: 0f);
+                    Join(offset: (center + new Vector3(x: 0.7f, y: 0.45f, z: 0.3f)), radius: 0.6f);
+                    _ = builder.PopField();
+                }
+
+                if (culls) {
+                    _ = builder.Instance(boundCenter: center, boundRadius: 3.5f, emit: _ => EmitScoped());
+                } else {
+                    EmitScoped();
+                }
+
+                // A loose sphere joined onto the running field between the instances, half sunk in the plane.
+                Join(offset: (center + new Vector3(x: 4f, y: -2f, z: 0.5f)), radius: 0.7f);
+            }
+        }
+
+        var culled = new SdfFieldEvaluator(program: culledBuilder.Build());
+        var reference = new SdfFieldEvaluator(program: referenceBuilder.Build());
+        var samples = 0;
+        var (culledWalked, referenceWalked) = (0L, 0L);
+
+        for (var x = -20.0; (x <= 24.0); x += 0.45) {
+            foreach (var y in ((double[])[-2.4, -1.5, -0.6, 0.0, 0.42, 0.9, 1.6,])) {
+                foreach (var z in ((double[])[-2.1, -0.4, 0.0, 0.35, 1.3,])) {
+                    var position = Position(x: x, y: y, z: z);
+                    var at = $"{blend} at ({x}, {y}, {z})";
+
+                    Assert.True(condition: reference.TryDistance(distance: out var expected, material: out var expectedMaterial, position: position, instructionsWalked: out var referenceSteps), userMessage: at);
+                    Assert.True(condition: culled.TryDistance(distance: out var actual, material: out var actualMaterial, position: position, instructionsWalked: out var culledSteps), userMessage: at);
+                    (culledWalked, referenceWalked) = ((culledWalked + culledSteps), (referenceWalked + referenceSteps));
+                    Assert.True(
+                        condition: ((actual == expected) && (actualMaterial == expectedMaterial)),
+                        userMessage: $"{at}: the culled walk answered {actual} in material {actualMaterial}, the reference {expected} in material {expectedMaterial}"
+                    );
+
+                    if ((samples++ % 4) == 0) {
+                        Assert.Equal(expected: reference.TryGradient(gradient: out var referenceGradient, position: position), actual: culled.TryGradient(gradient: out var culledGradient, position: position));
+                        Assert.True(condition: (culledGradient == referenceGradient), userMessage: $"{at}: the culled slope {culledGradient}, the reference {referenceGradient}");
+
+                        foreach (var half in (ReadOnlySpan<double>)[0.2, 1.1]) {
+                            var lower = Position(x: (x - half), y: (y - half), z: (z - half));
+                            var upper = Position(x: (x + half), y: (y + half), z: (z + half));
+
+                            Assert.True(condition: reference.TryDistanceBounds(distance: out var expectedBounds, lower: lower, upper: upper));
+                            Assert.True(condition: culled.TryDistanceBounds(distance: out var actualBounds, lower: lower, upper: upper));
+                            Assert.True(condition: (actualBounds == expectedBounds), userMessage: $"{at}: the box of half-width {half} answered {actualBounds}, the cull-off walk {expectedBounds}");
+                        }
+                    }
+                }
+            }
+        }
+
+        // A blend with a lower bound at a shape leaves each scope certified, so the culled walk does skip work.
+        Assert.True(condition: (culledWalked <= referenceWalked), userMessage: $"{blend}: the culled walk visited {culledWalked} instructions, the reference {referenceWalked}");
+
+        if ((SdfFieldBlends.LoweringOf(value: blend).Kind != SdfBlendLoweringKind.None) && (SdfFieldBlends.OperandOf(value: blend) == SdfBlendOperand.None)) {
+            Assert.True(condition: (culledWalked < referenceWalked), userMessage: $"{blend}: the culled walk skipped nothing ({culledWalked} instructions)");
+        }
+    }
     // Sixty-four scopes joining through a hard-union pop, each a rotated sphere smoothly joined to a translated one far
     // along +X, after one near sphere: from near the origin both walks skip every scope whole, so they visit exactly the
     // instructions a program of the near sphere alone visits, and answer what it answers.

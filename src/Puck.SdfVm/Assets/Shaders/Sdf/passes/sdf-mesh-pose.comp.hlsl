@@ -4,9 +4,10 @@
 // ahead of its shadows and of every view that binds its ring slot (SdfWorldTables' posed vertices).
 //
 // The pushed index holds the staged draws below SDF_MESH_LEVEL_SHIFT, the pose table's word of the job count, and the
-// set above it. One group a job, rows of SDF_MESH_SELECTION_GROUPS_PER_ROW groups, one invocation a vertex of the job.
-// The set's row, after the jobs, holds its overlay and its first vertex, which every slot this invocation reads goes
-// through (SDF_POSE_OVERLAY) in place of a pass block's.
+// set above it. One group a job, rows of SDF_MESH_SELECTION_GROUPS_PER_ROW groups, one invocation a vertex of the job,
+// or a bent draw of a job of bent draws (SDF_MESH_POSE_BEND_JOB), whose lean it samples once at the draw's root under
+// the flow the table holds after the jobs. The set's row, after that flow, holds its overlay and its first vertex, which
+// every slot this invocation reads goes through (SDF_POSE_OVERLAY) in place of a pass block's.
 static uint4 sdfPoseSet;
 #define SDF_POSE_OVERLAY sdfPoseSet
 #include "../isa/sdf-mesh.interface.hlsli"
@@ -24,9 +25,21 @@ void CSMain(uint lane : SV_GroupIndex, uint3 group : SV_GroupID) {
 
     if (lane >= sdfMeshPoseTable[job + 2u]) { return; }
 
-    uint set = (((jobs + 1u) + (count * SDF_MESH_POSE_JOB_WORDS)) + (4u * (pushedIndex.index >> SDF_MESH_LEVEL_SHIFT)));
+    uint flow = ((jobs + 1u) + (count * SDF_MESH_POSE_JOB_WORDS));
+    uint set = ((flow + SDF_MESH_POSE_FLOW_WORDS) + (4u * (pushedIndex.index >> SDF_MESH_LEVEL_SHIFT)));
 
     sdfPoseSet = uint4(sdfMeshPoseTable[set], sdfMeshPoseTable[set + 1u], sdfMeshPoseTable[set + 2u], sdfMeshPoseTable[set + 3u]);
+
+    if (sdfMeshPoseTable[job + 1u] == SDF_MESH_POSE_BEND_JOB) {
+        uint record = sdfMeshRecord(sdfMeshPoseTable[job] + lane);
+        float4 lanes = asfloat(uint4(sdfMeshPoseTable[flow + 1u], sdfMeshPoseTable[flow + 2u], sdfMeshPoseTable[flow + 3u], sdfMeshPoseTable[flow + 4u]));
+        SdfMeshBendPose bend = sdfMeshBendOf(record, sdfMeshPoseOf(record), asfloat(sdfMeshPoseTable[flow]), lanes);
+        uint place = (2u * ((sdfPoseSet.w + sdfMeshPoseTable[job + 3u]) + lane));
+
+        sdfMeshPosedRW[place] = asuint(bend.reach);
+        sdfMeshPosedRW[place + 1u] = uint2(0u, 0u);
+        return;
+    }
 
     float3 position, normal;
     sdfMeshDeformedVertexOf(sdfMeshRecord(sdfMeshPoseTable[job]), (sdfMeshPoseTable[job + 1u] + lane), position, normal);

@@ -17,7 +17,17 @@ import "kits"
 
 let freeCameraBodies = 1
 
-template freeCamera(seats = 1, rest = [0, 40, 0], bead = "free-camera", kit = "free-camera", rig = "free-camera", flySpeed = 8, runMultiplier = 4, fieldOfView = 1.1, placementPrefix = "camera-seat") {
+template freeCamera(
+  seats = 1,
+  rest = [0, 40, 0],
+  bead = "free-camera",
+  kit = "free-camera",
+  rig = "free-camera",
+  flySpeed = 8,
+  runMultiplier = 4,
+  fieldOfView = 1.1,
+  placementPrefix = "camera-seat"
+) {
   seatModes [
     {
       name: "camera"
@@ -52,7 +62,6 @@ template freeCamera(seats = 1, rest = [0, 40, 0], bead = "free-camera", kit = "f
       name: kit
       motion {
         upTurn: floatTurn
-        facingSnap: false
         holds [
           {
             name: "free"

@@ -12,7 +12,7 @@ internal sealed class WorldDebugViewCommandModule(WorldDiagnostics diagnostics, 
     // The accepted mode forms, once: the verb's description and the unknown-mode refusal both print it.
     private static readonly string ModeForm = $"[{string.Join('|', DebugViewModes.Names)}|next|toggle <mode>]";
 
-    private const string ReportForm = "report [colliders|contacts|all] [--json]";
+    private const string ReportForm = "report [colliders|contacts|coincident [<tolerance-mm>]|all] [--json]";
 
     private static readonly string ViewForm = $"{ModeForm} [focus|pins-only]";
     // The proximity view's options (DebugViewOptions): the tolerance in millimetres, whether bodies take part and the ring
@@ -22,7 +22,7 @@ internal sealed class WorldDebugViewCommandModule(WorldDiagnostics diagnostics, 
 
     public IEnumerable<CommandDefinition> GetCommands() {
         yield return CommandDefinition.WithWireArgs(audience: CommandAudience.Anyone, name: "world.debug-view", bindability: CommandBindability.Bindable,
-            description: $"{WorldDebugViewForms.Spelling} — colliders and contacts preserve the scene; default is exterior marks and pins. A mode selects what the shared screen draws, so any seat or binding may select one; report and goto read the authority's diagnostics and are operator forms, and a seat's colliders or contacts selection answers the mode alone, without the report's summary. report [colliders|contacts|all] [--json] evaluates on demand, even off or headless; incomplete inputs are unknown. goto <finding-id> moves only the operator camera. world.view.pick <view-or-instance> finding <id> reads a retained causal record even while off; primary resolves to the first seat's rendered instance. Run report first to populate findings. Findings name snapshot, tick, revision, provenance, expected relation, measurements, budget, coverage and lifetime. proximity dims the scene and rings every visible surface with its distance to the nearest other object's field (another placement, body or creation), evaluated at every render pixel: a ring every band (default 5 cm) fading out past eight bands, a white line where they touch, so contacts, near misses and intersections read as rings wrapping across walls, piers and props; a surface another object's solid lies inside of (the ray marched on into the surface's own object) glows magenta to yellow by how deep, and an overlap under the tolerance (default 3 mm) stays a contact; bodies and the seat's own character take part only with bodies.", forms: WorldDebugViewForms,
+            description: $"{WorldDebugViewForms.Spelling} — colliders and contacts preserve the scene; default is exterior marks and pins. A mode selects what the shared screen draws, so any seat or binding may select one; report and goto read the authority's diagnostics and are operator forms, and a seat's colliders or contacts selection answers the mode alone, without the report's summary. report [colliders|contacts|all] [--json] evaluates on demand, even off or headless; incomplete inputs are unknown. report coincident [<tolerance-mm>] scans the drawn static meshes (a windowed or offscreen World, its bakes settled) for two placements' surfaces lying on one another facing the same way within the tolerance (default 2 mm), which fight wherever both are seen: one finding per pair of draws, naming both placements, the area they share and a witness point on it; all leaves it out. goto <finding-id> moves only the operator camera. world.view.pick <view-or-instance> finding <id> reads a retained causal record even while off; primary resolves to the first seat's rendered instance. Run report first to populate findings. Findings name snapshot, tick, revision, provenance, expected relation, measurements, budget, coverage and lifetime. proximity dims the scene and rings every visible surface with its distance to the nearest other object's field (another placement, body or creation), evaluated at every render pixel: a ring every band (default 5 cm) fading out past eight bands, a white line where they touch, so contacts, near misses and intersections read as rings wrapping across walls, piers and props; a surface another object's solid lies inside of (the ray marched on into the surface's own object) glows magenta to yellow by how deep, and an overlap under the tolerance (default 3 mm) stays a contact; bodies and the seat's own character take part only with bodies.", forms: WorldDebugViewForms,
             handler: (context, args) => Execute(args: args, context: context), routing: CommandRouting.Immediate);
     }
 
@@ -37,7 +37,16 @@ internal sealed class WorldDebugViewCommandModule(WorldDiagnostics diagnostics, 
             var json = false;
 
             for (var i = 1; (i < args.Count); i++) {
-                if (args.Is(index: i, value: "--json")) { json = true; } else if (args[i].ToString() is "colliders" or "contacts" or "all") { view = args[i].ToString(); } else { return WorldDebugViewForms.Refuse(args: in args, got: args[i].ToString()); }
+                if (args.Is(index: i, value: "--json")) {
+                    json = true;
+                } else if (args[i].ToString() is "colliders" or "contacts" or "all" or WorldDiagnostics.CoincidentView) {
+                    view = args[i].ToString();
+                } else if ((view == WorldDiagnostics.CoincidentView) && float.TryParse(s: args[i].ToString(), style: NumberStyles.Float, provider: CultureInfo.InvariantCulture, result: out var millimetres) &&
+                    float.IsFinite(f: millimetres) && (millimetres >= 0f)) {
+                    diagnostics.CoincidentTolerance = (millimetres / 1000f);
+                } else {
+                    return WorldDebugViewForms.Refuse(args: in args, got: args[i].ToString());
+                }
             }
             return Report(context: context, json: json, view: view);
         }
@@ -50,8 +59,12 @@ internal sealed class WorldDebugViewCommandModule(WorldDiagnostics diagnostics, 
             var pose = WorldOperatorCamera.FromLookAt(eye: ((finding.Witness + (normal * 3)) + Vector3.UnitY),
                 target: finding.Witness, fieldOfViewRadians: WorldOperatorCamera.DefaultFieldOfViewRadians);
 
-            link.SubmitComposition(composition: new WorldComposition.SetOperatorCamera(Pose: pose), principal: context.Principal);
-            return new CommandResult(Output: $"[world.debug-view: camera requested for finding={finding.Id}; body unchanged]");
+            return link.SubmitSynchronous(
+                onAccepted: () => new CommandResult(Output: $"[world.debug-view: camera requested for finding={finding.Id}; body unchanged]"),
+                payload: new WorldSubmissionPayload.Composition(Value: new WorldComposition.SetOperatorCamera(Pose: pose)),
+                principal: context.Principal,
+                verb: "world.debug-view"
+            );
         }
         if (args.Count == 0) { return new CommandResult(Output: $"[world.debug-view: {diagnostics.Mode} {diagnostics.Presentation}]"); }
         var name = args[0].ToString();
@@ -128,5 +141,5 @@ internal sealed class WorldDebugViewCommandModule(WorldDiagnostics diagnostics, 
     }
     private static string Text(WorldDiagnosticReport report) => (($"[{report.Summary()}]" + Environment.NewLine) +
         string.Join(separator: Environment.NewLine, values: report.Findings.Select(selector: f =>
-            $"#{f.Id} {f.Severity} {f.Check} subject={f.Identity.Subject} source={f.Source} separation={f.Observed}m budget={f.Budget.Total}m witness={f.Witness} activeTicks={f.ActiveTicks} resolved={f.Resolved}; {f.Expected}")));
+            $"#{f.Id} {f.Severity} {f.Check} subject={f.Identity.Subject} source={f.Source} separation={f.Observed}m budget={f.Budget.Total}m witness={f.Witness} activeTicks={f.ActiveTicks} resolved={f.Resolved}{((f.Details is { Count: > 0 } details) ? (" " + string.Join(separator: " ", values: details.Select(selector: static d => $"{d.Key}={d.Value}"))) : string.Empty)}; {f.Expected}")));
 }

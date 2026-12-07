@@ -8,9 +8,10 @@ namespace Puck.World.Server;
 /// the tallest it took, the ground snaps, the steps that left and met the ground, the current and longest airborne
 /// runs, the current and longest runs of driven steps that did not move it, the driven steps that ended against a face
 /// too steep to stand on, the push the latest solve and the deepest solve still applied in their last pass, and what
-/// the latest refused step-up met (its outcome, the edge clearance and normal of the face, and where the body stood). Every
-/// count only rises and every peak only grows, so a reader takes a window by reading at both ends; the current runs and
-/// the latest depth say what the latest step left.</summary>
+/// the latest refused step-up met (its outcome, the edge clearance and normal of the face, and where the body stood), and
+/// how fast the latest committed step moved it across and along its up. Every count only rises and every peak only grows,
+/// so a reader takes a window by reading at both ends; the current runs, the latest depth and the speeds say what the
+/// latest step left.</summary>
 /// <remarks>It is part of the body's motion section (<see cref="BodyMotionSection.Kinematics"/>), so a checkpoint
 /// carries it, a refused sweep restores it with the rest of the step, and a rule that reads it
 /// (<see cref="WorldRuleFacts.KinematicsPrefix"/>) reads the same value on every run of the same input.</remarks>
@@ -35,6 +36,12 @@ namespace Puck.World.Server;
 /// <param name="RefusalNormal">The unit normal of the face the latest refused step met
 /// (<see cref="ContactResolution.ObstructionNormal"/>).</param>
 /// <param name="RefusalPosition">Where the body stood, in its instance's frame, when its latest step-up was refused.</param>
+/// <param name="PlanarSpeed">How fast the latest committed step moved the body across its up, in metres a second.</param>
+/// <param name="RiseSpeed">How fast the latest committed step moved the body along its up, in metres a second, negative
+/// falling.</param>
+/// <param name="ShownRiseSpeed">How fast the latest committed step moved where the body is drawn
+/// (<see cref="WorldBody.PresentedFixedPosition"/>) along its up, in metres a second, negative falling: the body's own
+/// rise with the change in its ground line's offset.</param>
 [WireRecord]
 public readonly partial record struct BodyKinematicsWitness(
     [WireSent] long StepUps,
@@ -53,7 +60,10 @@ public readonly partial record struct BodyKinematicsWitness(
     [WireSent] long RefusalOutcome = 0L,
     [WireSent] FixedQ4816 RefusalHeight = default,
     [WireSent] FixedVector3 RefusalNormal = default,
-    [WireSent] FixedVector3 RefusalPosition = default
+    [WireSent] FixedVector3 RefusalPosition = default,
+    [WireSent] FixedQ4816 PlanarSpeed = default,
+    [WireSent] FixedQ4816 RiseSpeed = default,
+    [WireSent] FixedQ4816 ShownRiseSpeed = default
 ) {
     /// <summary>Reads one witness as a rule's cell holds it, in the kind <see cref="WorldKinematicsVocabulary.KindOf"/>
     /// gives it: a count as the integer itself, a time in seconds or a length in metres as the raw bits of its
@@ -82,13 +92,16 @@ public readonly partial record struct BodyKinematicsWitness(
         WorldKinematicsWitness.RefusalX => RefusalPosition.X.Value,
         WorldKinematicsWitness.RefusalY => RefusalPosition.Y.Value,
         WorldKinematicsWitness.RefusalZ => RefusalPosition.Z.Value,
+        WorldKinematicsWitness.PlanarSpeed => PlanarSpeed.Value,
+        WorldKinematicsWitness.RiseSpeed => RiseSpeed.Value,
+        WorldKinematicsWitness.ShownRiseSpeed => ShownRiseSpeed.Value,
         _ => 0L,
     });
     /// <summary>Describes the witness as <c>body.where</c> and <c>body.motion</c> read it back, each witness by its rule
     /// name.</summary>
     /// <returns>The <c>name=value</c> pairs, a time in seconds and a length in metres.</returns>
     public string Describe() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-        handler: $"stepUps={StepUps} stepRefusals={StepRefusals} stepRise={((double)StepRise):0.000} snaps={Snaps} leaves={Leaves} landings={Landings} airborneLongest={((double)Seconds(ticks: AirborneLongest)):0.000} stuckLongest={((double)Seconds(ticks: StuckLongest)):0.000} slopeRefusals={SlopeRefusals} penetration={((double)Penetration):0.0000} refusal={RefusalOutcome} refusalHeight={((double)RefusalHeight):0.0000} refusalNormal={VectorText.Compact(decimals: 3, padded: true, parenthesised: true, value: RefusalNormal)} refusalAt={VectorText.Compact(decimals: 3, padded: true, parenthesised: true, value: RefusalPosition)}");
+        handler: $"stepUps={StepUps} stepRefusals={StepRefusals} stepRise={((double)StepRise):0.000} snaps={Snaps} leaves={Leaves} landings={Landings} airborneLongest={((double)Seconds(ticks: AirborneLongest)):0.000} stuckLongest={((double)Seconds(ticks: StuckLongest)):0.000} slopeRefusals={SlopeRefusals} penetration={((double)Penetration):0.0000} refusal={RefusalOutcome} refusalHeight={((double)RefusalHeight):0.0000} refusalNormal={VectorText.Compact(decimals: 3, padded: true, parenthesised: true, value: RefusalNormal)} refusalAt={VectorText.Compact(decimals: 3, padded: true, parenthesised: true, value: RefusalPosition)} planarSpeed={((double)PlanarSpeed):0.000} riseSpeed={((double)RiseSpeed):0.000} shownRiseSpeed={((double)ShownRiseSpeed):0.000}");
 
     private static FixedQ4816 Seconds(ulong ticks) => FixedTickConversion.SecondsOf(ratePerSecond: FixedTickConversion.TicksPerSecond, ticks: ticks);
 }
@@ -113,6 +126,28 @@ public sealed partial class WorldBody {
         (FixedQ4816.Abs(value: Role(intent: in intent, role: ChannelRole.MoveStrafe)) > ObstructionLatchIdleThreshold)
     );
 
+    // Commits the step's pose and folds what it moved into the witness: the displacement across and along up, and where
+    // it is drawn along up (its rise with the change in its ground line's offset since the step began), over the step's
+    // own length in engine ticks, so the speeds need no simulation rate.
+    private void CommitPose(ref BodyMotionScratch scratch) {
+        ConstrainFlockLocomotion(scratch: ref scratch);
+
+        if (scratch.StepTicks > 0UL) {
+            var moved = (scratch.NextPosition - m_position);
+            var up = ((scratch.Up == FixedVector3.Zero) ? m_up : scratch.Up);
+            var rise = FixedVector3.Dot(left: moved, right: up);
+            var perSecond = (FixedQ4816.FromInteger(value: (long)FixedTickConversion.TicksPerSecond) / FixedQ4816.FromInteger(value: (long)scratch.StepTicks));
+
+            m_kinematics = m_kinematics with {
+                PlanarSpeed = ((moved - (up * rise)).Length * perSecond),
+                RiseSpeed = (rise * perSecond),
+                ShownRiseSpeed = ((rise + (m_groundLine.Offset - scratch.ShownOffsetBefore)) * perSecond),
+            };
+        }
+
+        m_position = scratch.NextPosition;
+        m_orientation = scratch.Orientation;
+    }
     // Folds one resolved contact step into the witness and the process's physics.bodies counts. Runs once per contact
     // phase that resolved (a refused sweep restores the witness with the rest of the step), after the grounded verdict.
     // `blocked` is the step's own sweep before any step-up replaced it: the face a refused step met.
@@ -124,8 +159,10 @@ public sealed partial class WorldBody {
         var stuck = (driven && (scratch.NextPosition - m_position).IsWithin(radius: StuckDisplacement));
         var obstruction = resolution.ObstructionNormal;
         var facing = FixedVector3.Dot(left: obstruction, right: scratch.Up);
-        var slope = (driven && (obstruction != FixedVector3.Zero) && (facing > SlopeFacing));
         var stepped = (attemptedStep && (stepOutcome == FixedStepUpOutcome.Taken));
+        // A step that climbed a riser was refused by no slope: the round of its collider meeting the next nosing, which
+        // faces up, is the stair it climbs.
+        var slope = (driven && !stepped && (obstruction != FixedVector3.Zero) && (facing > SlopeFacing));
         var refused = (attemptedStep && stepOutcome.IsRefusal());
         // A body a pull holds on a face (a climb) is supported by its hold, not airborne.
         var airborne = ((m_grounded || HoldOwnsVerticalChannel) ? 0UL : (witness.AirborneTicks + ticks));
