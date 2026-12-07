@@ -113,3 +113,27 @@ review-and-fix pass). Its models are [in the models reference](models.md#codex-m
   running.
 - The owner's own Codex Desktop thread holds a writer lock while it is open, so the lead never resumes
   it with `codex exec resume`; the lead and that thread talk through the owner or a file both read.
+
+## Continuous second-opinion sessions
+
+A second opinion (a review, a design read, a diagnosis read) comes from one continuous session of
+the lead's own per family, Codex and Antigravity alike, kept for the whole campaign so it holds the
+campaign's context and needs no fresh brief each turn (the owner's ruling). It reads and reviews
+only: it never edits, builds, tests or boots.
+
+- **Its worktree.** The lead creates `.claude/worktrees/<family>-second` once, from the integration
+  tip, and moves it to the commit under review (`git checkout --detach <commit>`) before each turn.
+  Each turn names that commit and the range to read.
+- **Codex.** Start the session once, from a reviewed script, with
+  `codex exec --cd <worktree> --sandbox read-only --json -m <model> -c model_reasoning_effort='"<effort>"' "$(cat <brief>)" < /dev/null`.
+  The first JSONL event, `thread.started`, carries its `thread_id`. Send each later turn from the
+  worktree with `codex exec resume <thread_id> "<message>" < /dev/null`; a resumed session keeps its
+  launch's read-only sandbox.
+- **Antigravity.** Start the session once from the worktree with
+  `agy -p "$(cat <brief>)" --model <slug> --effort <level> --output-format stream-json`, find its
+  id with `agy conversations list --sort age`, and send each later turn with
+  `agy --conversation <id> --print-timeout 60m -p "<message>"`. Antigravity has no read-only mode, so
+  the brief states the read-only rule.
+- **The ids.** The lead keeps each session's id in its scratch notes for the campaign. A session
+  that ends or loses its context is replaced by a fresh one briefed from the wave and the commits
+  since; the owner's own Codex Desktop thread and Antigravity conversation are never used.

@@ -52,9 +52,10 @@ win comes from lowering quality, and a look changes only where it still meets
 **Helpers on the lead machine (owner).** Claude subagents, Codex and
 Antigravity give second opinions only: they read and review, and never edit,
 build, test or boot. Codex and Antigravity each keep one continuous session
-for the whole campaign (`codex exec resume <session>`,
-`agy --conversation <id>`), so each holds the campaign's context without a
-fresh brief, reading a worktree the lead moves to the commit under review.
+of the lead's own for the whole campaign
+([continuous second-opinion sessions](../../.claude/skills/orchestration/references/partner-launch.md#continuous-second-opinion-sessions)),
+so each holds the campaign's context without a fresh brief, reading a
+worktree the lead moves to the commit under review.
 
 **Updates (owner).** The lead reports to the owner only when something needs
 the owner. When the owner asks a question, the lead answers, adjusts and
