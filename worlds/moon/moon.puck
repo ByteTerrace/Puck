@@ -27,6 +27,8 @@ import "../standard/place"
 import "../standard/portal"
 import "../standard/stars"
 import "../standard/visitors"
+import "../standard/benchmark"
+import "../standard/route-steps"
 import "frame"
 import "surface"
 import "formations"
@@ -446,3 +448,48 @@ render {
     center: 0.25
   }
 }
+
+// The moon's benchmark route, a traveller's walk round the pole: off the pad past the frame, out toward the arch, round
+// the spires and the columns, keeping clear of the formations (a walker that meets one climbs it) and of the raised pad,
+// and a still look back at the frame from outside it.
+// A point is `height` metres over the ball `distance` metres along the surface from the pole on the compass `bearing`;
+// craters and pocks lift and sink the ground under it, so a point is reached within a few metres.
+function moonPoint(distance, bearing, height = 0) = map(moonNearPole(distance, bearing), c => (c * (moonRadius + height)))
+function moonRun(distance, bearing) = goTo(moonPoint(distance, bearing), "run", 3, true)
+
+routes [
+  {
+    name: "moon-walk"
+    program: "walker"
+    chapters [
+      {
+        name: "off the pad and out toward the arch"
+        steps [
+          { $type: "pose", spawn: pad }
+          stand(2)
+          moonRun(6, 300)
+          moonRun(60, 28)
+          { $type: "rest", seconds: 2, lookAt: moonPoint(80, 28, 6) }
+        ]
+      }
+      {
+        name: "round the spires and the columns"
+        steps [
+          moonRun(60, -42)
+          { $type: "rest", seconds: 2, lookAt: moonPoint(105, -42, 8) }
+          moonRun(45, 250)
+          moonRun(45, 180)
+          moonRun(30, 108)
+          { $type: "rest", seconds: 2, lookAt: moonPoint(46, 108, 6) }
+        ]
+      }
+      {
+        name: "a still look back at the frame"
+        steps [
+          moonRun(16, 160)
+          { $type: "rest", seconds: 20, lookAt: [0, (moonRadius + padTop + 1.5), 0] }
+        ]
+      }
+    ]
+  }
+]

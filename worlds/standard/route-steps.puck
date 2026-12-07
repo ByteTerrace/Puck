@@ -1,0 +1,8 @@
+// A route's steps in short (`routes` rows; the seat program that plays them is benchmark.puck's `walker`): stand still,
+// stand turned onto a heading, travel to a point at a pace, and press an action.
+function stand(seconds) = { $type: "rest", seconds: seconds }
+function face(heading, seconds) = { $type: "rest", seconds: seconds, faceDegrees: heading }
+function goTo(point, pace, within = 0.5, direct = false) = {
+  $type: "go", point: point, pace: pace, within: within, direct: direct
+}
+function press(action, seconds) = { $type: "press", action: action, seconds: seconds }

@@ -1,12 +1,6 @@
 import "lifts"
 import "regions"
-
-function stand(seconds) = { $type: "rest", seconds: seconds }
-function face(heading, seconds) = { $type: "rest", seconds: seconds, faceDegrees: heading }
-function goTo(point, pace, within = 0.5, direct = false) = {
-  $type: "go", point: point, pace: pace, within: within, direct: direct
-}
-function press(action, seconds) = { $type: "press", action: action, seconds: seconds }
+import "../../standard/route-steps"
 
 function liftWalkPoint(car, across, level, along) = galleryAt(
   galleryFrame,
