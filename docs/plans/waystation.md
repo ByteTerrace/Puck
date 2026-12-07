@@ -299,16 +299,19 @@ before the next.
    - The masonry reads as cut blocks rather than rubble, and the cel band hides its relief; the hillside up close is
      one slab with a value breakup.
    - A lantern's pool on the cobbles is small beside its reflection.
-9. The frame bar. The lab's route (`waystation-walk`) runs about 21 to 27 ms a frame on the Steam Machine against a
+9. The frame bar. The lab's route (`waystation-walk`) runs about 25 to 30 ms a frame on the Steam Machine against a
    16.7 ms bar; see the first gap below.
 
 ## Engine gaps it meets
 
 - **The base frame is over the bar before any rain.** On the Steam Machine (RADV, Vulkan, 1920×1080, highest
-  quality, in-process authority, quiet lease) the route's chapters run at a median of 26.3, 26.1, 24.9 and 21.3 ms
+  quality, in-process authority, quiet lease) the route's chapters run at a median of 27.5, 29.8, 28.7 and 24.9 ms
   a frame, stamped PARTIAL with no verdict: the lighting worker is still owed traces at the window's close
-  (`moving-geometry-behind`), which the walk keeps true on this device. By pass, a frame in the first chapter is
-  `views` 10.9, `surface` 3.0, `views-filter` 2.5, `resolve` 2.1, `views-reflections` 2.1, `composite` 1.7. With
+  (`moving-geometry-behind`), which the walk keeps true on this device, and the far terrain's finer tiers are still
+  baking as the walk asks for them. By pass, a frame in the first chapter is `views` 11.8, `surface` 3.1,
+  `views-filter` 2.5, `resolve` 2.2, `composite` 1.9, `views-reflections` 1.8; the look's second round (the masonry
+  and slate programs, the lit deck, the fogged sky under the horizon, the terrain to the horizon) put about a
+  millisecond on `views` and a fifth of one on `composite` in that window, not attributed further. With
   every wet program removed `views` is still about 8.8 ms and the queue busy 23.4 ms at
   the hero's spawn, so the wetting costs about 1.7 ms and the particles about 0.5 ms; the rest is the per-pixel
   pipeline [the frame budget](frame-budget.md) works on, here with a night of six lights, a glass roof and a yard
