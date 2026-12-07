@@ -2156,6 +2156,27 @@ Next: fill the engine gaps first:
   - Step two, cheaper bakes: the target chooses a coarser starting contour,
     refined where needed. Step one shrinks the output but still pays for the
     dense contour first, and only step two serves the edit loop's bake time.
+- [medium] **Cell folds raised the moth lab's cold bake** from 71.1 s to
+  85.7 s for 12% more triangles. Both figures are single quiet D3D12 runs at
+  1920×1080 on the RTX 2060, from private cold caches: indicative, not a
+  measured verdict. Most of the added work is geometry the earlier bake
+  dropped: the moth lane's marks and the studio grid.
+  - Next: the studio grid first. It went from 40k to 631k level-0 triangles.
+    Then a paired `puck measure` reading on the lead machine.
+- [medium] **A cold Direct3D 12 bake of the debug world cannot be admitted on
+  a 16 GB machine** (the memory bar). Admission's learned expectation for
+  `WindowedWorld.directx.cold@debug` is 13.2 GB of commit on the RTX 2060
+  (the high percentile of observed starts), against 12.1 GB available. Commit
+  counts the driver's device-memory mirrors, so it is no resident peak: the
+  private-resident need is 7.0 GB. A player's build degrades rather than
+  fails, so the bake has to fit that machine.
+  - Next: find what holds commit beyond the resident need (the mirrors, the
+    bake's own buffers), and bound the cold bake's commit by what it bakes at
+    once.
+- [low] **The queens after cell folds:** 8 folds and 172 flips become 33 and
+  39, from the lane's polar-fold crown (campaign step 1). A queen look is
+  owed: the pieces spawn only once the station shows chess. So is the
+  gallery's fix-side audit.
 
 - [medium] A group's tier follows only its screen demand, never what its
   geometry needs: the moth lab's stairs boards (`moth-terrain-boards-stairs`,
