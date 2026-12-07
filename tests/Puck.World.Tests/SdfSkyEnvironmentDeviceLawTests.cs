@@ -267,6 +267,9 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
             BinaryPrimitives.WriteUInt32LittleEndian(destination: blockBytes.AsSpan(start: ((int)parameters.BlockOffsetOf(member: SdfKernelInterfaces.ScreenEmissionMask))), value: 3u);
         }
         using var mappings = services.BufferFactory.CreateHostVisible(data: mappingBytes, name: default, usage: GpuBufferUsage.Storage);
+        // The kernel's interface also declares the field program's tables (a shade program may read them); this law's
+        // sky reads none, so each binds a zeroed buffer, as an unbound sampled image binds the filler view.
+        using var fillerBuffer = services.BufferFactory.CreateHostVisible(data: new byte[256], name: default, usage: GpuBufferUsage.Storage);
         using var filler = services.SurfaceTransferFactory.CreateUpload();
         var fillerView = filler.Upload(pixels: (screenPixels.IsEmpty ? new byte[] { 0, 0, 0, 255 } : screenPixels),
             format: GpuPixelFormat.R8G8B8A8Unorm, width: ((uint)screenWidth), height: ((uint)screenHeight));
@@ -331,7 +334,7 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
                                     descriptorSetHandle: set, samplerHandle: sampler);
                             }
                         } else {
-                            var storage = buffers[binding.Binding];
+                            var storage = (buffers.TryGetValue(key: binding.Binding, value: out var listed) ? listed : fillerBuffer);
 
                             services.Bindings.WriteBuffer(binding: binding.Binding, bufferHandle: storage.BufferHandle, bufferSize: storage.SizeBytes, descriptorSetHandle: set, elementStride: binding.ElementStride, kind: binding.Kind);
                         }
