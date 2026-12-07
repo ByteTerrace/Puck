@@ -189,6 +189,7 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
     private readonly IVulkanPhysicalDeviceApi m_physicalDeviceApi;
     private readonly GpuPipelineCacheStore? m_pipelineCacheStore;
     private readonly GpuPipelineCacheWork m_pipelineCacheWork;
+    private readonly IVulkanFrameSynchronizationApi? m_synchronization;
 
     // Enable the GPU capability-floor features (fp16, 16-bit storage, subgroup-size-control) on any device that reports
     // them. Core-promoted (Vulkan 1.1/1.2/1.3), so no device extension is needed — just the chained feature struct.
@@ -729,7 +730,8 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
                 presentQueue: presentQueue,
                 sparseQueue: ((sparseFamily is { } sparse)
                     ? ((sparse == graphicsQueue.FamilyIndex) ? graphicsQueue : ((sparse == presentQueue.FamilyIndex) ? presentQueue : CreateQueue(device: device, queueFamilyIndex: sparse)))
-                    : null)
+                    : null),
+                synchronization: m_synchronization
             ) {
                 Capabilities = capabilities,
                 Identity = identity,
@@ -753,13 +755,16 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
     /// <param name="pipelineCacheWork">The backend's pipeline counts, which every device's pipeline cache adds to.</param>
     /// <param name="pipelineCacheStore">Where each device's pipeline cache lives on disk, or <see langword="null"/> to
     /// keep every cache in memory only.</param>
+    /// <param name="synchronization">The fence calls each device's drains use; the native calls when
+    /// <see langword="null"/>.</param>
     /// <exception cref="ArgumentNullException"><paramref name="logicalDeviceApi"/>, <paramref name="physicalDeviceApi"/>
     /// or <paramref name="pipelineCacheWork"/> is <see langword="null"/>.</exception>
     public VulkanLogicalDeviceFactory(
         IVulkanLogicalDeviceApi logicalDeviceApi,
         IVulkanPhysicalDeviceApi physicalDeviceApi,
         GpuPipelineCacheWork pipelineCacheWork,
-        GpuPipelineCacheStore? pipelineCacheStore
+        GpuPipelineCacheStore? pipelineCacheStore,
+        IVulkanFrameSynchronizationApi? synchronization = null
     ) {
         ArgumentNullException.ThrowIfNull(argument: logicalDeviceApi);
         ArgumentNullException.ThrowIfNull(argument: physicalDeviceApi);
@@ -769,5 +774,6 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         m_physicalDeviceApi = physicalDeviceApi;
         m_pipelineCacheStore = pipelineCacheStore;
         m_pipelineCacheWork = pipelineCacheWork;
+        m_synchronization = synchronization;
     }
 }

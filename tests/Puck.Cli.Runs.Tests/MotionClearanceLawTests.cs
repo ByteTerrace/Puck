@@ -58,14 +58,13 @@ public sealed class MotionClearanceLawTests {
         Assert.Contains(actualString: turn, expectedSubstring: "motion-studio-room");
     }
     [Fact]
-    public void APoleBetweenAnEyeAndTheBodyBlocksTheLine() {
+    public void APoleThatIsSeenButNeverTouchedDoesNotBlockTheLine() {
         // The profile eye stands 5.2 m to the body's left: a body at x -107.5 puts it 0.25 m from the pole at x -113, z 10.
+        // The grid and its poles are placed without a solid, so the seat camera's clearance passes through them and so
+        // does this check, which judges the same geometry (WorldCameraClearance).
         Assert.True(condition: Studio.Value.TryResolve(camera: "motion-profile", eye: out var eye, position: new Vector3(x: -107.5f, y: 0.01f, z: 10f), target: out var target, yawDegrees: 0d));
 
-        var why = Studio.Value.Blocked(eye: eye, target: target);
-
-        Assert.NotNull(@object: why);
-        Assert.Contains(actualString: why, expectedSubstring: "motion-studio-grid");
+        Assert.Null(@object: Studio.Value.Blocked(eye: eye, target: target));
     }
     [Fact]
     public void ACameraTheWorldDoesNotHaveAndAMissingPoseAreNamedNotSkipped() {

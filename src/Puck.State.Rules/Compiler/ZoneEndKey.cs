@@ -32,6 +32,12 @@ public sealed class ZoneEndKey : RuleKeyFact {
     public CompiledProgram? FeedProgram => m_rowFrom?.FeedProgram;
 
     /// <inheritdoc/>
+    /// <remarks>A live row is selected first (<see cref="LiveRow.SelectCost"/>), then the end member's key is read at its
+    /// position (one); as an integer that key's spelling is then decoded (<see cref="RuleKeyFact.IndexOf"/>, one).</remarks>
+    public override RuleWork ResolveCost(IRuleCostContext context, AddressUse use) =>
+        ((m_rowFrom?.SelectCost(context: context) ?? RuleWork.Zero) + ((use == AddressUse.Key) ? 1L : 2L));
+
+    /// <inheritdoc/>
     public override Resolved<CellKey> Resolve(IStateReader reader) {
         ArgumentNullException.ThrowIfNull(argument: reader);
 

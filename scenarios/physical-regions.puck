@@ -9,9 +9,12 @@ simulation {
 // The scenario seat may operate its authored controls.
 grants: concat(
   [{ grantee: "seat1", capability: Mutate, subject: "section:state", exclusive: false }],
-  map(["westEnabled", "westIntensity", "westReset", "eastEnabled", "eastIntensity", "eastReset"], row => {
-    grantee: "seat1", capability: Edit, subject: $"state:{row}", exclusive: false
-  })
+  map(
+    ["westEnabled", "westIntensity", "westReset", "eastEnabled", "eastIntensity", "eastReset"],
+    row => {
+      grantee: "seat1", capability: Edit, subject: $"state:{row}", exclusive: false
+    }
+  )
 )
 
 state {

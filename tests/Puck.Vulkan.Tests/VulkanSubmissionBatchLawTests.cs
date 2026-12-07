@@ -80,16 +80,17 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
         ]);
         Assert.Equal(actual: (unmapped, checkpointed, rebound), expected: (6UL, 6UL, 6UL));
 
-        // A binding whose issue throws is settled with no value, and the timeline certifies nothing after it.
+        // A binding whose issue throws has an unknown outcome: it is settled with no value, the device generation is
+        // recovered as lost (the driver's error kept as the cause), and the timeline certifies nothing after it.
         var heard = false;
         ulong? failed = 0;
 
         FailSparse = true;
         logical.QueueSparse(77, [new VkSparseMemoryBind { Size = 65536 }], settled: value => failed = value);
-        Assert.Throws<VulkanException>(testCode: () => logical.GraphicsQueue);
+        _ = Assert.IsType<VulkanException>(@object: Assert.Throws<Puck.Abstractions.Gpu.DeviceLostException>(testCode: () => logical.GraphicsQueue).InnerException);
         Assert.Null(failed);
-        Assert.Throws<InvalidOperationException>(testCode: () => queue.Timeline.Checkpoint());
-        Assert.Throws<InvalidOperationException>(testCode: () => queue.Timeline.Completed);
+        _ = Assert.Throws<Puck.Abstractions.Gpu.DeviceLostException>(testCode: () => queue.Timeline.Checkpoint());
+        _ = Assert.Throws<Puck.Abstractions.Gpu.DeviceLostException>(testCode: () => queue.Timeline.Completed);
         logical.QueueSparse(77, [new VkSparseMemoryBind { Size = 65536 }], settled: value => heard = (value is null));
         _ = logical.GraphicsQueue;
         Assert.True(condition: heard);

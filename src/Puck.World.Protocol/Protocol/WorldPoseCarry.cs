@@ -104,9 +104,10 @@ public readonly record struct WorldPoseCarry(Quaternion Rotation, Vector3 Transl
 /// generation, and a slot past it has never crossed.</remarks>
 /// <param name="capacity">The number of entity indices tracked before the table first grows.</param>
 public sealed class WorldPoseCarries(int capacity) {
-    // A consumer further behind than this many carries re-seeds instead, as it would after a teleport. A body riding a
-    // moving support carries once a tick, so the depth covers a consumer packed several ticks apart.
-    private const int Depth = 16;
+    /// <summary>The number of carries each entity's history holds: a consumer further behind than this many re-seeds
+    /// instead, as it would after a teleport. A body riding a moving support carries once a tick, so the depth covers a
+    /// consumer packed several ticks apart.</summary>
+    public const int Depth = 16;
 
     // Each entity's crossing count and its last Depth carries, by crossing count modulo Depth; a history is null until
     // its first crossing. Record writes the history before it publishes the count, so a reader that sees a count past

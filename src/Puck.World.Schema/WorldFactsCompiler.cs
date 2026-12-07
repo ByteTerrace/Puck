@@ -8,8 +8,11 @@ using CompiledRuleGroup = Puck.State.Rules.CompiledRuleGroup;
 using CompiledValueSource = Puck.State.Rules.CompiledValueSource;
 using IRuleEffect = Puck.State.Rules.IRuleEffect;
 using OperandSite = Puck.State.Rules.OperandSite;
+using RuleCompileContext = Puck.State.Rules.RuleCompileContext;
 using RuleCompiler = Puck.State.Rules.RuleCompiler;
 using RuleDataflow = Puck.State.Rules.RuleDataflow;
+using RuleExtension = Puck.State.Rules.RuleExtension;
+using RuleExtensionNeeds = Puck.State.Rules.RuleExtensionNeeds;
 
 namespace Puck.World;
 
@@ -93,53 +96,74 @@ public static partial class WorldFactsCompiler {
 
         return RuleCompiler.Compile(
             context: context,
-            extend: compiled => {
-                var decision = CompileDecision(
-                    context: context,
-                    rule: rule
-                );
-
-                if (decision is not null) {
-                    if (compiled.MaxFirings > 0) {
-                        throw new RuleException(detail: "'maxFirings' bounds a rule's sweep, and a decision chooses per binding on its own period", refusal: RuleRefusal.EffectKindInadmissible, ruleName: rule.Name);
-                    }
-                    if (compiled.ForEachFamily is not null) {
-                        throw new RuleException(detail: "a decision binds one key a choice, and a sweep over a row family binds a member and a key; sweep a keyed row instead", refusal: RuleRefusal.EffectKindInadmissible, ruleName: rule.Name);
-                    }
-
-                    var controls = new List<CellAccess>();
-
-                    RuleDataflow.CollectGate(gate: compiled.Gate, into: controls);
-                    foreach (var local in (compiled.Locals ?? [])) {
-                        RuleDataflow.CollectExpression(
-                            into: controls,
-                            tokens: local.Expression
-                        );
-                    }
-                    RuleDataflow.CollectGate(gate: (decision.Interrupt ?? []), into: controls);
-                    if (compiled.ForEachOrdinal >= 0) { controls.Add(item: new CellAccess(RowOrdinal: compiled.ForEachOrdinal, Key: default)); }
-                    if (compiled.PoolForEach is { } pool) { controls.Add(item: new CellAccess(RowOrdinal: pool.DomainRowOrdinal, Key: default)); }
-                    foreach (var option in decision.Options) {
-                        RuleDataflow.CollectGate(gate: option.Gate, into: controls);
-                        RuleDataflow.CollectExpression(tokens: option.Score, into: controls);
-                    }
-                    RuleCompiler.RequireTransformControlAudience(effects: compiled.Effects, controls: controls, context: context, ruleName: rule.Name);
-                    RuleCompiler.RequireTransformControlAudience(effects: decision.OnNoChoice, controls: controls, context: context, ruleName: rule.Name);
-                    foreach (var option in decision.Options) {
-                        RuleCompiler.RequireTransformControlAudience(effects: option.Effects, controls: controls, context: context, ruleName: rule.Name);
-                    }
-                }
-
-                return new CompiledWorldFactsRule(
-                    decision: decision,
-                    original: (compiled with {
-                        Needs = context.Needs.Build(),
-                    })
-                );
-            },
+            extension: new DecisionExtension(world: context, rule: rule),
             requireEffects: (rule.Decision is null),
             rule: rule
         );
+    }
+    // The choice policy only a world evaluates, compiled beside the library's rule: a decision's options and onNoChoice
+    // fire effects of their own and read the rule's locals on the decision's schedule, so they are declared before the
+    // rule's bound reads are placed.
+    private sealed class DecisionExtension(WorldRule rule, WorldFactsCompileContext world) : RuleExtension {
+        public override void Declare(CompiledRule asWritten, RuleCompileContext context, RuleExtensionNeeds needs) {
+            ArgumentNullException.ThrowIfNull(argument: needs);
+
+            if (CompileDecision(context: world, rule: rule) is not { } decision) {
+                return;
+            }
+
+            needs.AddEffects(effects: decision.OnNoChoice);
+            foreach (var option in decision.Options) {
+                needs.AddEffects(effects: option.Effects);
+            }
+        }
+        public override CompiledRule Extend(CompiledRule placed, RuleCompileContext context) {
+            ArgumentNullException.ThrowIfNull(argument: placed);
+
+            var compiled = placed;
+            var decision = CompileDecision(
+                context: world,
+                rule: rule
+            );
+
+            if (decision is not null) {
+                if (compiled.MaxFirings > 0) {
+                    throw new RuleException(detail: "'maxFirings' bounds a rule's sweep, and a decision chooses per binding on its own period", refusal: RuleRefusal.EffectKindInadmissible, ruleName: rule.Name);
+                }
+                if (compiled.ForEachFamily is not null) {
+                    throw new RuleException(detail: "a decision binds one key a choice, and a sweep over a row family binds a member and a key; sweep a keyed row instead", refusal: RuleRefusal.EffectKindInadmissible, ruleName: rule.Name);
+                }
+
+                var controls = new List<CellAccess>();
+
+                RuleDataflow.CollectGate(gate: compiled.Gate, into: controls);
+                foreach (var local in (compiled.Locals ?? [])) {
+                    RuleDataflow.CollectExpression(
+                        into: controls,
+                        tokens: local.Expression
+                    );
+                }
+                RuleDataflow.CollectGate(gate: (decision.Interrupt ?? []), into: controls);
+                if (compiled.ForEachOrdinal >= 0) { controls.Add(item: new CellAccess(RowOrdinal: compiled.ForEachOrdinal, Key: default)); }
+                if (compiled.PoolForEach is { } pool) { controls.Add(item: new CellAccess(RowOrdinal: pool.DomainRowOrdinal, Key: default)); }
+                foreach (var option in decision.Options) {
+                    RuleDataflow.CollectGate(gate: option.Gate, into: controls);
+                    RuleDataflow.CollectExpression(tokens: option.Score, into: controls);
+                }
+                RuleCompiler.RequireTransformControlAudience(effects: compiled.Effects, controls: controls, context: context, ruleName: rule.Name);
+                RuleCompiler.RequireTransformControlAudience(effects: decision.OnNoChoice, controls: controls, context: context, ruleName: rule.Name);
+                foreach (var option in decision.Options) {
+                    RuleCompiler.RequireTransformControlAudience(effects: option.Effects, controls: controls, context: context, ruleName: rule.Name);
+                }
+            }
+
+            return new CompiledWorldFactsRule(
+                decision: decision,
+                original: (compiled with {
+                    Needs = context.Needs.Build(),
+                })
+            );
+        }
     }
     /// <summary>Creates the compile context for a document.</summary>
     /// <param name="definition">The world.</param>

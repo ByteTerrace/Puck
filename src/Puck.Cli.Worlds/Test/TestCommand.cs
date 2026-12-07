@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Puck.Cli.Transpiler;
 using Puck.World;
 using Puck.World.Transpiler.Lowering;
 
@@ -36,7 +37,7 @@ public static partial class TestCommand {
         cacheDirectory: null, compare: null, filters: [.. filters], jobs: jobs, keep: null, path: path, record: null, reproduce: reproduce,
         runner: runner, worldArtifact: null, workers: null);
 
-    private static int Run(string path, string? worldArtifact, string? keep, int jobs, bool reproduce, string? cacheDirectory, string? workers, string? record, string? compare, string[] filters, bool json = false, TestWorkers? runner = null) {
+    private static int Run(string path, string? worldArtifact, string? keep, int jobs, bool reproduce, string? cacheDirectory, string? workers, string? record, string? compare, string[] filters, bool json = false, bool measure = false, TestWorkers? runner = null) {
         runner ??= TestWorkers.OneShot;
         using var records = CliJsonLines.Open(json: json);
 
@@ -71,6 +72,7 @@ public static partial class TestCommand {
                     compare: compare,
                     jobs: jobs,
                     legs: legs,
+                    measure: measure,
                     path: path,
                     record: record,
                     records: records,
@@ -93,6 +95,7 @@ public static partial class TestCommand {
             compare: compare,
             jobs: jobs,
             legs: legs,
+            measure: measure,
             path: path,
             record: record,
             records: records,
@@ -104,24 +107,25 @@ public static partial class TestCommand {
     }
     // One run of the verb inside runDirectory: the --keep directory, or a run directory the caller concludes with the
     // exit code this returns.
-    private static int RunIn(TestWorkers runner, string path, string? worldArtifact, int jobs, bool reproduce, string repositoryRoot, string runDirectory, string? cacheDirectory, IReadOnlyList<TestLeg> legs, string? record, string? compare, string[] filters, CliJsonLines? records) {
+    private static int RunIn(TestWorkers runner, string path, string? worldArtifact, int jobs, bool reproduce, string repositoryRoot, string runDirectory, string? cacheDirectory, IReadOnlyList<TestLeg> legs, string? record, string? compare, string[] filters, CliJsonLines? records, bool measure) {
         var preparation = new WorldBootWork();
         using var attribution = WorldBootWork.Attribute(work: preparation);
 
-        if (!TryCollectWorlds(
-            filters: filters.Select(static pattern => new CliGlob(pattern)).ToArray(),
-            filtered: out var filtered,
-            generatedDirectory: Path.Combine(
-            path1: runDirectory,
-            path2: "generated"
-        ),
-            path: path,
-            reason: out var collectReason,
-            worlds: out var worlds
-        )) {
-            Console.Error.WriteLine(value: $"ERROR: {collectReason}");
+        IReadOnlyList<TestWorld> worlds;
+        int filtered;
+        using (measure ? new CompilationMeasurement() : null) {
+            if (!TryCollectWorlds(
+                filters: filters.Select(static pattern => new CliGlob(pattern)).ToArray(),
+                filtered: out filtered,
+                generatedDirectory: Path.Combine(path1: runDirectory, path2: "generated"),
+                path: path,
+                reason: out var collectReason,
+                worlds: out worlds
+            )) {
+                Console.Error.WriteLine(value: $"ERROR: {collectReason}");
 
-            return 2;
+                return 2;
+            }
         }
 
         Console.WriteLine($"test: selected {worlds.Count} world(s); skipped {filtered} world(s) by --filter.");

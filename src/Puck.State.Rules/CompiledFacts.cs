@@ -136,6 +136,13 @@ public interface IRuleKey : ICompiledFact {
     /// <summary>Appends every state cell the resolution reads through.</summary>
     /// <param name="into">The read set being collected.</param>
     void CollectReads(List<CellAccess> into);
+    /// <summary>Returns the work one resolution makes along the path <see cref="Resolve(IStateReader)"/> or
+    /// <see cref="ResolveIndex(IStateReader)"/> takes, beyond the program the key reads through, which is priced where
+    /// it runs (<see cref="CompiledCellRef.FeedProgram"/>): what a read or a selection through the key is charged.</summary>
+    /// <param name="context">The context the key is priced against.</param>
+    /// <param name="use">Whether the key is resolved as a cell key or as an integer.</param>
+    /// <returns>The work units.</returns>
+    RuleWork ResolveCost(IRuleCostContext context, AddressUse use);
     /// <summary>Resolves the key for the evaluation in flight, and what it named.</summary>
     /// <param name="reader">The evaluation in flight.</param>
     /// <returns>The interned key. A fact naming a cell no key table interns is named with the invalid key: no row holds
@@ -184,6 +191,8 @@ public abstract class RuleKeyFact : IRuleKey {
 
     /// <inheritdoc/>
     public virtual void CollectReads(List<CellAccess> into) { }
+    /// <inheritdoc/>
+    public abstract RuleWork ResolveCost(IRuleCostContext context, AddressUse use);
     /// <inheritdoc/>
     public abstract Resolved<CellKey> Resolve(IStateReader reader);
     /// <summary>Resolves the key as an integer index. The default reads the key's interned name as an integer.</summary>
@@ -319,15 +328,24 @@ public abstract class RuleEffect : IRuleEffect {
     public virtual void CollectReads(List<CellAccess> into) { }
     /// <inheritdoc/>
     public virtual void CollectWrites(List<CellAccess> into) { }
+    /// <summary>Gets whether the effect addresses a row that evicts its oldest cell when a write mints a cell past its
+    /// capacity (<see cref="StateRowShape.Evicts"/>): such a write can drop any cell of the row, so what it can move is
+    /// the whole row, whatever key it names. <see cref="RuleCompiler.CompileEffects"/>, the one door every compiled
+    /// effect list passes, marks it from the catalog.</summary>
+    public bool WritesEvictingRow { get; internal set; }
 
-    /// <summary>Appends a write access record for an addressed effect.</summary>
+    /// <summary>Appends a write access record for an addressed effect: the cell it names, or the whole row when the
+    /// row evicts (<see cref="WritesEvictingRow"/>), since a mint there can drop any other cell.</summary>
     protected static void CollectWriteAccess(IStateAddressedEffect effect, List<CellAccess> into, bool isSet = true) {
+        ArgumentNullException.ThrowIfNull(argument: effect);
         ArgumentNullException.ThrowIfNull(argument: into);
+
+        var whole = (effect is RuleEffect { WritesEvictingRow: true });
 
         into.Add(item: new CellAccess(
             IsSet: isSet,
-            Reach: ((effect.KeyFrom is { IsEach: true }) ? CellReach.Each : ((effect.KeyFrom is { IsMember: true }) ? CellReach.MemberKey : CellReach.Key)),
-            Key: ((effect.KeyFrom is null)
+            Reach: (whole ? CellReach.Key : ((effect.KeyFrom is { IsEach: true }) ? CellReach.Each : ((effect.KeyFrom is { IsMember: true }) ? CellReach.MemberKey : CellReach.Key))),
+            Key: (((effect.KeyFrom is null) && !whole)
             ? effect.Key
             : default),
             RowOrdinal: effect.RowOrdinal
@@ -408,6 +426,45 @@ public readonly record struct CompiledCellRef(int RowOrdinal, CellKey Key, Bound
     public CellReach KeyReach => (IsEach ? CellReach.Each : (IsMember ? CellReach.MemberKey : (IsEachIndex ? CellReach.Indexed : CellReach.Key)));
     /// <summary>Gets the facet this indirection's own key fact declares, or <see langword="null"/>.</summary>
     public FacetRef? RequiredFacet => Custom?.RequiredFacet;
+
+    /// <summary>Returns the table lookups resolving this address makes, following the path
+    /// <see cref="RuleReads.ResolveReference(ref EvaluationFrame, in CompiledCellRef, in AddressFeed)"/> and
+    /// <see cref="RuleReads.ResolveIndex(ref EvaluationFrame, in CompiledCellRef, in AddressFeed)"/> take: a pointer
+    /// cell is read through the key table and its row's slot map (two), an integer resolved as a key is found by
+    /// <see cref="CellKeyTable.TryResolveIndex(long, out CellKey)"/> (one), and a bound key read as an integer is spelled back through
+    /// the key table (one). A bound cell key is a register and a program's value is what its own tokens computed, so
+    /// neither looks anything up; the program's tokens are priced where they run. A key fact prices its own path
+    /// (<see cref="IRuleKey.ResolveCost"/>, through <see cref="ResolveCost"/>), so it counts no lookup here.</summary>
+    /// <param name="use">Whether the address is resolved as a cell key or as an integer.</param>
+    /// <returns>The lookups.</returns>
+    public int Lookups(AddressUse use) {
+        var key = (use == AddressUse.Key);
+
+        if (Custom is not null) {
+            return 0;
+        }
+        if (Program is not null) {
+            return (key ? 1 : 0);
+        }
+        if (Binding is BoundKey.Each or BoundKey.Member or BoundKey.Token or BoundKey.Previous or BoundKey.Write) {
+            return (key ? 0 : 1);
+        }
+        if (Binding != BoundKey.None) {
+            return (key ? 1 : 2);
+        }
+        if (RowOrdinal < 0) {
+            return 0;
+        }
+
+        return ((Kind == CellKind.Text) ? (key ? 3 : 4) : (key ? 3 : 2));
+    }
+    /// <summary>Returns the work resolving this address makes beyond its feed program: one unit for each of its
+    /// <see cref="Lookups"/>, and its key fact's own path (<see cref="IRuleKey.ResolveCost"/>).</summary>
+    /// <param name="context">The context the address is priced against.</param>
+    /// <param name="use">Whether the address is resolved as a cell key or as an integer.</param>
+    /// <returns>The work units.</returns>
+    public RuleWork ResolveCost(IRuleCostContext context, AddressUse use) =>
+        (((long)Lookups(use: use)) + (Custom?.ResolveCost(context: context, use: use) ?? RuleWork.Zero));
 
     /// <summary>Appends the cells a key indirection reads through, if any.</summary>
     /// <param name="reference">The indirection.</param>

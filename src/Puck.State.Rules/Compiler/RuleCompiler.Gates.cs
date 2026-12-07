@@ -463,7 +463,8 @@ public static partial class RuleCompiler {
                     key: null,
                     keyFieldLabel: keyFieldLabel,
                     name: key!,
-                    ruleName: ruleName
+                    ruleName: ruleName,
+                    throughSlot: true
                 );
 
                 if (binding.ValueKind != CellKind.Int) {
@@ -632,7 +633,18 @@ public static partial class RuleCompiler {
                 ruleName: ruleName,
                 verb: where
             )) {
-                throw Malformed(detail: $"index '{inner}' is not live — a live row is chosen by a cell, a bound token, a binding, or an expression; a fixed row is named by its row");
+                // A zone argument is an expression program. Its canonical spelling omits parentheses around
+                // a slot read. In a cell-key position the same name would be a literal key.
+                if (!overZones || !ExpressionSpelling.TryParse(text: inner, program: out var program, error: out _) ||
+                    program.Instructions is not [{ Payload: InstructionPayload.State { Name.Name: not null, Key: null } }]) {
+                    throw Malformed(detail: $"index '{inner}' is not live — a live row is chosen by a cell, a bound token, a binding, or an expression; a fixed row is named by its row");
+                }
+                index = CompileKeyExpression(
+                    context: context,
+                    expression: program,
+                    ruleName: ruleName,
+                    where: where
+                );
             }
         } finally {
             context.LocalReads = outerReads;

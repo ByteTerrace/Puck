@@ -2463,7 +2463,7 @@ public static partial class DocumentLowering {
             if (invocation is null) { return null; }
 
             if ((context is not null) && (scope.Budget.Kept is { } kept)) {
-                var expanded = kept.Expand(call: call, calling: scope, context: context, entries: entries, evaluate: Evaluate, invocation: invocation, overlay: target, proving: proving, stamping: stamping);
+                var expanded = kept.Expand(call: call, calling: scope, context: context, entries: entries, evaluate: Evaluate, invocation: invocation, overlay: target, proving: proving, replay: replay, stamping: stamping);
 
                 target = expanded.Value;
                 return expanded.Stamp;

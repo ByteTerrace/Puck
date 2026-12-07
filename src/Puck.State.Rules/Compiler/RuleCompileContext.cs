@@ -196,6 +196,21 @@ public class RuleCompileContext : IRuleCostContext {
     /// adds to it, so the set is complete for whatever compiled while it was installed (<see cref="CompiledRule.Deferred"/>
     /// is derived from it).</summary>
     public HashSet<int>? LocalReads { get; set; }
+    // Where the compile places the rule's bound reads (RuleCompiler.Placement.cs): the locals written in place, the
+    // slots their reads and the lets' reads share, and each let's choice. Null compiles the rule as written.
+    internal RuleCompiler.RulePlacement? Placement { get; set; }
+    internal Dictionary<string, CompiledRuleLocal> Substituted { get; } = new(StringComparer.Ordinal);
+    // The cell reads standing for those locals, by identity: each answers absence as its local did, whatever reads it.
+    internal HashSet<IRuleOperand> SubstitutedReads { get; } = new(ReferenceEqualityComparer.Instance);
+    // The ordinals of the locals a reference reads through their slot rather than their value (a key binding), which
+    // keep it.
+    internal HashSet<int> SlotReads { get; } = [];
+    // The value instruction of every `let` whose initializer is one operand read, met while the rule compiled as
+    // written: the lets RuleCompiler.Placement may write in place or read from a slot.
+    internal HashSet<Instruction> BoundLets { get; } = [];
+    // Whether a document project's own compile is running in the rule's scope (RuleExtension): its reads keep their
+    // own schedule, so no let of it is placed and no local it did not declare may be read.
+    internal bool Extending { get; set; }
     /// <summary>Gets the per-compile scratch a family may cache into, cleared when the compile ends.</summary>
     public IDictionary<string, object> Scope => m_scope;
     /// <summary>Gets the authored simulation rate, in ticks per second.</summary>
@@ -295,6 +310,12 @@ public class RuleCompileContext : IRuleCostContext {
         RuleLocals = null;
         LocalOrdinals.Clear();
         LocalReads = null;
+        Placement = null;
+        Substituted.Clear();
+        SubstitutedReads.Clear();
+        SlotReads.Clear();
+        BoundLets.Clear();
+        Extending = false;
         Zones = null;
 
         KeyExpressions.Clear();
@@ -402,6 +423,7 @@ public class RuleCompileContext : IRuleCostContext {
         return new StateCellOperand(
             key: key,
             keyFrom: keyFrom,
+            planned: Catalog.PlansReads(rowOrdinal: rowOrdinal),
             positional: (!row.HostOwned && (row.EffectiveDomain is StateDomain.CellsOf or StateDomain.Ring)),
             rowOrdinal: rowOrdinal,
             valueKind: row.Kind

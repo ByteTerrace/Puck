@@ -81,13 +81,17 @@ public sealed partial class SdfWorldTables {
     private ulong m_meshPublicationUpload;
     private bool MeshPublicationComplete => m_meshPublicationUpload <= m_completedUploads ||
         m_frameFences[(int)((m_meshPublicationUpload - 1UL) % FrameRingSize)].IsSignaled;
+    // The rows' publication is owed while this table owes it, or while the shared store's region copies (a compaction's
+    // moves, a grown or replaced region's carry) are owed or not yet complete: the meshes stand at the words those copies
+    // write, so the fence of an upload before them proves nothing about those words.
+    private bool MeshPublicationOwed => (m_meshPublicationOwed || m_meshStore.CopiesOutstanding);
 
     /// <summary>Reads placement and publication for this table's geometry.</summary>
     public SdfProductReadiness MeshReadiness {
         get {
             if (m_disposed) { return new(SdfProductMilestone.Requested, SdfProductOutcome.Failed); }
             if (MeshesLanding || m_meshLandedSinceStaging) { return new(SdfProductMilestone.DevicePlacement, SdfProductOutcome.Pending); }
-            if (m_meshPublicationOwed || m_uploads == 0 || !MeshPublicationComplete) { return new(SdfProductMilestone.Uploaded, SdfProductOutcome.Pending); }
+            if (MeshPublicationOwed || m_uploads == 0 || !MeshPublicationComplete) { return new(SdfProductMilestone.Uploaded, SdfProductOutcome.Pending); }
             if (m_drawsShed > 0 || MeshRegionRefused > 0) { return new(SdfProductMilestone.CpuResult, SdfProductOutcome.Refused); }
             if (DrawsAwaitMeshes) { return new(SdfProductMilestone.Uploaded, SdfProductOutcome.Pending); }
             return new(SdfProductMilestone.RowsPublished, m_meshDrawCount == 0 ? SdfProductOutcome.Empty : SdfProductOutcome.Ready);

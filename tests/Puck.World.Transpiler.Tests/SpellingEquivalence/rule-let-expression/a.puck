@@ -1,4 +1,4 @@
-// `let name = value in body` names a value for one expression: a document value evaluates it once, and a rule holds
+// `let name = value in body` names a value for one expression: a document value evaluates it once, and a rule compiles
 // the body with the value in place, which a plain read may take more than once.
 schema: "puck.world.definition.v1"
 documentId: "pair"
@@ -9,7 +9,7 @@ let quarter = eased(0.75, 3)
 state {
   world {
     slot count = 0
-    slot total = 0
+    slot total = 0.0
   }
 }
 

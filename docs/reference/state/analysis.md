@@ -355,10 +355,21 @@ options weighed are in [costing](../../decisions/state-and-language.md#costing).
   A shared subprogram is priced once per numeric kind and reused at every call
   site.
 - A cell read costs one unit for the value and one for each table lookup it
-  makes first (`StateCellOperand.AddressLookups`): a literal key of a fixed row
-  reads a slot planned once and costs one, selecting a live row's member adds
-  one, and a key resolved as the rule runs adds two (the key table and the row's
-  slot map) unless it is a lattice or ring position. A repeated read that
+  makes first (`StateCellOperand.AddressLookups`), derived from its compiled
+  address path (`CompiledCellRef.Lookups`): a literal key of a fixed row reads a
+  slot planned once and costs one where the arena plans it
+  (`StateCatalog.PlansReads`: a stored, trait-free numeric slot, keyed or ordered
+  row); a clock or other traited row, a lattice and a ring resolve even a literal
+  key. Selecting a live row's member adds one, plus what resolving its index looks
+  up. Any other key adds two (the key table and the row's slot map), plus one when
+  the key is an integer it computes or a binding resolves to an interned key
+  (`CellKeyTable.TryResolveIndex`), plus two more when it is read from a pointer
+  cell, plus one in a lattice or ring, whose map does not hold its cells, so the
+  key's integer is decoded. A lattice or ring position is its own slot. A key
+  fact (a zone's end, a local's key, a world's body pair) prices its own
+  resolution (`IRuleKey.ResolveCost`). A key's program is priced by its own
+  tokens. A live row the rule selects before its gate (a zone selection) is
+  priced with the check, its index's program included. A repeated read that
   resolves its key that way is read once and its answer loaded at each later use
   in the same evaluation region (`ProgramReuse`), priced as a slot read. Each
   side of a short-circuit operation and each branch of a choice is a region of

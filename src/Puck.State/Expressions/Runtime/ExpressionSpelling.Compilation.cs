@@ -163,6 +163,12 @@ public static partial class ExpressionSpelling {
             if (int.TryParse(key.Name, NumberStyles.None, CultureInfo.InvariantCulture, out var slot)) {
                 return ReadState(StateChannelRef.OfStaticPoolField(row.Name, slot, access.Member));
             }
+            // A member of a row chosen live by a computed index, then its literal cell: `move[i + 1].from` reads
+            // `move[i + 1]["from"]`, whose selection keeps the brackets' expression; a row's brackets never hold an
+            // `$expr:` key.
+            if (key.Call is { Channel: "expr" }) {
+                return ResolveSyntaxIndex(new SourceIndex(Index: new SourceString(Value: access.Member), Target: index), binder);
+            }
             return ReadState(StateChannelRef.OfName($"{row.Name}[{key.Spelling}]"), StateChannelRef.OfName(access.Member));
         }
         if (access.Target is SourceName { Quoted: false } name) {

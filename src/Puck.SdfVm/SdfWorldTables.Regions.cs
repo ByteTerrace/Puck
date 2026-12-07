@@ -253,15 +253,20 @@ public sealed partial class SdfWorldTables {
             slotCount: FrameRingSize
         ));
     }
-    // Writes the program's words into the program region, which owes only the words that differ from the last program.
+    // Writes the program's words into the program region, which owes only the words that differ from the last program:
+    // the field words, then the shading words after them.
     private void WriteProgramWords(SdfProgram program) {
-        _ = m_programRegion.Write(
-            bytes: MemoryMarshal.AsBytes(span: program.FieldWords),
-            offset: 0
-        );
+        WriteFieldWords(program: program);
         _ = m_programRegion.Write(
             bytes: MemoryMarshal.AsBytes(span: program.ShadingWords),
             offset: checked((program.FieldWords.Length * sizeof(uint)))
         );
     }
+    // The words a mesh bake's sampling kernels read (SdfMeshBakeClosure's sample inputs root this method): the shading
+    // words after them are read only by the render's shading, so packing an appearance stays out of the bake's code.
+    private void WriteFieldWords(SdfProgram program) =>
+        _ = m_programRegion.Write(
+            bytes: MemoryMarshal.AsBytes(span: program.FieldWords),
+            offset: 0
+        );
 }

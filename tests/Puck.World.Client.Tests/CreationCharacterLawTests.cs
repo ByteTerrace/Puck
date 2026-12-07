@@ -168,11 +168,11 @@ public sealed class CreationCharacterLawTests {
 
         Assert.Equal(expected: string.Empty, actual: Refusal(definition: world));
         Assert.Contains(
-            expectedSubstring: "cadenceBy.curve 'rate' names no declared curves row",
+            expectedSubstring: "cadenceBy[0].curve 'rate' names no declared curves row",
             actualString: Refusal(definition: CreationFixtures.RigWorld(creation: Creation(drivers: Drivers())))
         );
         Assert.Contains(
-            expectedSubstring: "weightBy.curve 'fade' is not drawn left to right",
+            expectedSubstring: "weightBy[0].curve 'fade' is not drawn left to right",
             actualString: Refusal(definition: CreationFixtures.RigWorld(
                 creation: Creation(drivers: Drivers()),
                 curves: [rate, new WorldCurveRow(Name: "fade", Knots: [.. fade.Knots!.Reverse()])]

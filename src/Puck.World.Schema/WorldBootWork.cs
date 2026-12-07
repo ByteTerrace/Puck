@@ -80,9 +80,13 @@ public sealed class WorldBootWork : WorkLedger<WorkCounterSet> {
     /// <summary>Gets the kind counting the compilations the compile cache answered without compiling, because every
     /// file the held compile read still holds the bytes it read.</summary>
     public static WorkKind PuckCacheHits { get; } = Registry.Declare(name: "world.boot.puck-cache-hits", unit: "count", workClass: WorkClass.Pacing);
-    /// <summary>Gets the kind counting the evaluations (a document-level function's call, a document-level binding's
-    /// value) a compile was served from what its session kept, because nothing each one read had changed.</summary>
+    /// <summary>Gets the kind counting template expansions, function calls and binding values a compile was served
+    /// from records whose reads still held.</summary>
     public static WorkKind KeptServed { get; } = Registry.Declare(name: "world.boot.kept-served", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting evaluations recorded by a compile for later reuse.</summary>
+    public static WorkKind KeptRecorded { get; } = Registry.Declare(name: "world.boot.kept-recorded", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting kept lookups without a record that proved its reads.</summary>
+    public static WorkKind KeptMissed { get; } = Registry.Declare(name: "world.boot.kept-missed", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting the evaluation work units the served evaluations stood for: work a compile
     /// counted against its budget, as a compile from nothing counts it, without doing it.</summary>
     public static WorkKind KeptWork { get; } = Registry.Declare(name: "world.boot.kept-work", unit: "units", workClass: WorkClass.Pacing);

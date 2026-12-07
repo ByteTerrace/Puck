@@ -359,14 +359,14 @@ let t = at - from in
 loopItem(keys, from) * (1 - t) + loopItem(keys, from + 1) * t
 ```
 
-In a document value the value is evaluated once. In a rule the program holds
-the body with the value in place of the name. A value the compiler knows, such
-as a constant or a list, binds as a fold's element does. A value that reads
-state is written in place only where that evaluates it no more often than the
-author wrote it: where the body reads the name once, or where the value is a
-plain read such as a local, a row or `row[$each]`. A body that would evaluate
-anything more costly twice is refused, and its fix is a rule `local`, which is
-evaluated once.
+In a document value the value is evaluated once. A value the compiler knows,
+such as a constant or a list, binds as a fold's element does. In a rule, a value
+that reads state and that the body reads once outside any fold is written in
+place of the name. Any other keeps its binding, evaluated at its first read. One
+that is a plain read, such as a local, a row or `row[$each]`, is written in place
+unless a fold reads it, and one the rule's effects cannot move is placed by the
+rule compiler exactly as a rule `local` holding that read is: in place, or in one
+slot where that costs less, so the two spellings cost the same.
 
 ## Subprograms and calls
 

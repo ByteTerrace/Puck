@@ -452,39 +452,39 @@ To run a release:
 
 ### Failing tests to route
 
-Lane red-suites owns this list. Other red tests it confirms or fixes:
-- `Puck.State.Rules.Tests`: binding memo, transform disclosure and numeric
-  promotion;
-- `Puck.State.Tests`: constant-domain faults;
-- `Puck.World.Schema.Tests`: a `$expr:__puckLet0` key, and bard refused by the
-  facts compiler.
+Every test project passes its non-GPU laws in a whole-solution Release run.
+What remains:
 
-Tests stay suspended (the owner's ruling, because agents take them as gospel
-and stop refactoring), so these failures gate nothing. Each is still a
-defect fixed at its cause under general health. Triage each failure by cause: update a test to
-the behaviour it now meets, and delete it only when the behaviour it pins is
-gone. Then run full-solution Release verification across the remaining
-projects, and push `main` once a bulk window and the Azure release pass.
+- **GPU device laws in `Puck.World.Tests`: 24 of 73 fail, on both
+  backends.** By class:
+  - `SurfaceEncoderUploadDeviceLawTests` (6): a null reference in
+    `DirectXGpuRecorder.TransitionImageLayout` reached from
+    `SurfaceEncoder.ReadSdr`;
+  - `SdfSkyEnvironmentDeviceLawTests` (6): a binding key (134) the run's
+    table lacks;
+  - `SdfReactivityDeviceLawTests` (2): a history value of 4e17, which may be an
+    unwritten read;
+  - `SdfCompositeAtmosphereDeviceLawTests` (2): far coverage reads 65000
+    where 0.375 is expected;
+  - `SdfFieldDeviceLawTests` (2): `cell-displace Border` misses its reference
+    by 0.013 on Vulkan;
+  - `WorldSkyCostGpuLawTests` (2): a muted gradient keeps its evaluation;
+  - `WorldTimelineLeverGpuLawTests` (2);
+  - `SdfIrradianceEraDeviceLawTests` (1);
+  - `ImportedImageConversionDeviceLawTests` (1).
 
-- `tests/Puck.World.Transpiler.Tests`: the construct-table, generated-name,
-  clock-spelling, LSP basis, constant-fold and projection laws.
-- `tests/Puck.World.Tests` and the irradiance laws in `tests/Puck.SdfVm.Tests`.
-  The irradiance failures include reflection breaks
-  (`WindowLow`'s arity, `Layout.Of`, `RefreshLighting`), a stale budget law
-  (the 8,192-probe arrival batch against 1–500), and the `Trace` helper
-  waiting on `!Settling`, which no longer waits on the history fill.
-- Projects that failed in the last per-project Release run:
-  - `Puck.Abstractions.Tests` and `Puck.Azure.Tests`, with run errors;
-  - `Puck.Analyzers.Tests`: `DoorAnalyzerTests.TheCompilerRefusesAReference…`,
-    whose fixture stopped compiling against `Puck.Maths` (rebuild or delete
-    the fixture);
-  - `Puck.Cli.Bench.Tests`;
-  - `Puck.Cli.Core.Tests`: the GPU lease starts a missing `agents-slim`
-    executable;
-  - `Puck.Cli.Format.Tests`: MSBuild cannot evaluate a scratch file;
-  - `Puck.Cli.Gate.Tests`;
-  - `Puck.Cli.Laws.Tests`, where that run stalled and was stopped, so every
-    project after it is unrun.
+  Decide each from the code: a render defect, or a fixture that drifted from
+  its pass's interface.
+- **Load-dependent laws.** These pass alone and failed under a whole-solution
+  run's load:
+  - World.Server's
+    `ATickWaitTheRateCannotCompleteBeforeTheAnswerIsDueIsRefusedBeforeItArms`;
+  - SdfVm's `BounceAroundBafflesReachesTheFarRoomWhoseProbesWereRelitFirst`,
+    `AFailedBackgroundSubmissionIsContainedAndTheViewRendersAgain` and
+    `ADipInsideTheCeilingRendersEveryFrameWithoutABuildOrAnAllocation`.
+
+  A law whose verdict depends on load is made deterministic: bounded by
+  frames or a virtual clock, never by wall time or a worker's pace.
 
 ### Verification debts
 
@@ -3801,14 +3801,9 @@ rigid solver's interface in `Puck.Physics`, and D12 is the physics lane's.
 Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 `roles` module re-check.
 
-- [high] Persisted kept evaluations (`lane/lang-persist`) are held until two
-  conditions hold:
-  - the persisted record encodes the two fact kinds every external read now
-    records: `DocumentKeptEvaluations.InputFact` (a `CompileInput` question: path,
-    kind and declarer prefix) and an annotation read (`DocumentAnnotation.Asked`
-    gives its key, `DocumentAnnotation.Named` finds it again by name);
-  - the empty-store compile's wall time is measured against base, since one
-    unquiet run read 32 s against 18.8 s.
+- [high] Compare empty-store compile wall time against the build before kept
+  evaluations persisted. Run paired `compile --validate --measure` samples on
+  `worlds/debug/debug.puck` in the lead's quiet window and include process exit.
 
 - [low] Toggling an earlier rule with a pool binding from `if 0` to `if 1` makes
   a later, unchanged template's proof miss. `RefusePoolBindingRowCollision` reads
@@ -3824,15 +3819,22 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
   for any `e` but a whole-number literal) need a cost corpus over bake groups
   and the work sheet.
-- [low] A rule `local` bound to one cell's read (`local c = box.size`) costs a setup
-  read every evaluation plus a slot read per use, so `local c = box.size` and
-  `when c > 1` price above `when box.size > 1`. Lowering cannot judge when the read
-  may move: it lacks the compiled effects' write sets (transaction arms included),
-  the rows an arena rebuilds from a written one, family selectors, and each read's
-  absence and fault policy, and reprinted syntax is captured by an enclosing binder.
-  Substitute the local's compiled program for its reads in the rule compiler, after
-  composition and validation, only where no effect ahead of a read can write what
-  it depends on and the read cannot be absent or fault differently at its use.
+- [low] The rule compiler places a bound read (`RuleCompiler.CompilePlaced`) only
+  over a fixed row's literal or own-binding key, judged against every write of the
+  rule whatever its order. A local whose cell is written only after its last read,
+  or whose key is a pointer or program nothing writes and that cannot be absent,
+  keeps its slot. Judge writes in execution order (the gate, then each effect's arms
+  before the next effect) and prove a key never absent from its declarations, so
+  such a local is a bound read too.
+- [low] A local written in place leaves the firing trace
+  (`RuleEvaluator.ArmTraceAll`), which prints only slots; a slot a placed read
+  shares carries its first local's name. Trace a placed local by the read it
+  stands for, so an author sees `saved=2` however the compiler placed it.
+- [low] A world rule with a decision compiles its decision twice: once to
+  declare what it reads and writes (`RuleExtension.Declare`) against the rule as
+  written, once over the rule as placed. Declare the decision's reads and writes
+  from its authored effects, or keep the declaration's compile where the placement
+  leaves the locals it reads at their ordinals, so it compiles once.
 - [low] A repeated read that looks its key up is reused only within one evaluation
   region (`ProgramReuse.Plan`): a read on the left of `and`, `or` or `??` and again in
   its right side, or before a choice and again in a branch, is looked up twice, where a
