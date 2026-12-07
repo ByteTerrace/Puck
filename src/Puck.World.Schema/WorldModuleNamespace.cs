@@ -1162,6 +1162,11 @@ public static class WorldModuleNamespace {
                 start += BodyReference(start: start);
             }
         }
+        // A word, one body reference, then the channel's own facet words.
+        public void WordThenBodyReferenceThen() {
+            Word(index: 0);
+            Words(from: (1 + BodyReference(start: 1)));
+        }
         // One body reference, then the channel's own facet words, or, for nearest, the rows it filters by.
         public void BodyReferenceThen(WorldNameKind? rows) {
             var width = BodyReference(start: 0);
@@ -1301,6 +1306,9 @@ public static class WorldModuleNamespace {
         (ChannelName(spelling: WorldRuleFacts.ArgMinPrefix), static read => read.Aggregate(operation: false)),
         (ChannelName(spelling: RuleFacts.SymmetryPrefix), static read => read.Symmetry()),
         ("board", static read => read.Board()),
+        // An aim's id is the document's own, which no module renames; then a body and the read's own word.
+        ("aim", static read => read.WordThenBodyReferenceThen()),
+        ("aimName", static read => read.WordThenBodyReferenceThen()),
         (ChannelName(spelling: WorldRuleFacts.DistancePrefix), static read => read.BodyReferences(start: 0)),
         (ChannelName(spelling: WorldRuleFacts.LineOfSightPrefix), static read => read.BodyReferences(start: 0)),
         (ChannelName(spelling: WorldRuleFacts.PairKeyPrefix), static read => read.BodyReferences(start: 0)),

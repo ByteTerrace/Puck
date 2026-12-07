@@ -3319,7 +3319,8 @@ frames. Nothing of the plan is built.
 
 ### Transfers, federation and server
 
-Owner: specialist, transfers and server · high · Next: the
+Owner: specialist, transfers and server · high · Next: the arrival door (the
+first item below, an unsound trust boundary); then the
 [custody protocol](companion-redesign.md#9-build-plan)'s build plan from step
 6 (the separation sweep, stranding, shed and retire), step 7 with the
 lease-missed recall; then the uncertain crossing, opened by a two-silo
@@ -3332,6 +3333,173 @@ waits behind that plan.
 
 Federation and transfers:
 
+- [high] The arrival door, for direct links
+  ([decision](../decisions/worlds-and-federation.md#every-arrival-is-decided-by-custody-records-at-one-door)).
+  Today any admitted peer can land a traveller that is away, at an epoch that
+  then fences the real one out; a return can land while its departure is
+  unsettled; a rollback onto an occupied slot leaves the departure standing;
+  and a plain arrival is never checked against a body already here
+  (`WorldTransferEscrow.Departed`, `TravelerRefusal`). The revised design is
+  reviewed by another family before any of it is built. One open question
+  comes first, because it decides whether the rule can land as written:
+  - *Unverified: a remote client's seat.* A client's own server detaches its
+    seat (`WorldServer.DetachForTransfer`), so the seat appears to be minted
+    under the client's per-run identity. Joined to a hosted world, that seat
+    is a traveller the hosted world did not mint, and its first door to
+    another world of the host is a chain the rule refuses. Read the join path
+    (`WorldPeerHost`, `WorldGrants.Sessions.cs`) and settle it before step 4.
+    The likely answer: a seat that joins from a client is minted by the
+    authority it joins, since a client never takes it back (its body is
+    retired when its streams lapse, `ReclaimExpiredParks`), which makes every
+    later crossing direct.
+
+  One push, in this order; steps 3 and 4 land together:
+  1. The model first, a new `ArrivalDoorModel` beside
+     [the custody model](companion-redesign.md#8-the-model): two worlds and a
+     third that only attacks, the five standings, the verdict table and the
+     settlement table, explored over every interleaving of detach, departure,
+     settlement, rollback, reservation, commit, retirement, recall, crash and
+     restore. Its invariants: one authority never holds one incarnation in two
+     standings; a minted incarnation lands only from its row's custodian at
+     the row's epoch; an unminted one lands only from its minting authority;
+     ending a row never lets a refused arrival land.
+  2. The population's index from incarnation to body index
+     (`WorldPopulation`): written by every mobility write (`SetMobility`, a
+     landing, `RestoreDetachedPeer`, `RestoreDetachedSeat`, a checkpoint's
+     entries, slot reuse, the undo of a speculative landing), answering for a
+     body that never crossed (`WorldPopulation.ResolveIncarnation`), and
+     refusing a second holder. Delete the scan in
+     `WorldTransferEscrow.EmbodiesIncarnation`.
+  3. The rows and the settlement record. A new
+     `WorldTransferEscrow.Standings.cs` replaces
+     `WorldTransferEscrow.Departures.cs`: `RecordDeparture`,
+     `ForgetDeparture`, `Departed`, `CaptureDepartures`, `RestoreDepartures`
+     and the eviction at the bound all go.
+     `WorldTransferEscrowCheckpoint.Departures` becomes the row table, in the
+     state hash, and a leaving row carries its `WorldDetachedBody`.
+     `WorldCrossingRecord.Settlement` names each member landed, retired or
+     restored at an epoch. `WorldServer.FoldDurable` folds and tapes every
+     departure and settlement, not only those
+     `WorldCompanionCustody.Concerns` selects.
+     `WorldServer.RestoreDetachedForTransfer` takes a transfer and an
+     incarnation and restores only what a row holds.
+     `WorldInstanceHost.RecoverCrossings` folds a settlement before it
+     restores, as live play does. Delete `m_redrivenDepartures`
+     (`WorldServer.Departures.cs`), the body copies the host keeps in its
+     in-doubt transfers (`InDoubtTransfer`, `LandedMember`), and the doubled
+     `Advance()` the live path applies after `WorldTransferStatus.Ended`
+     (`WorldInstanceHost.TransferResolution.cs`), which the record now
+     states. `WorldCompanionCustody` keeps titles and is not renamed.
+  4. The door: `ArrivalRefusal` on `WorldTransferEscrow`, called by
+     `InstallLease` and `CommitLease` and asked first by `ReserveAdmitted`.
+     `Restore` installs leases through `InstallLease` and no longer fills
+     `m_leases` and `m_mobilityLeases` itself. Each deletion names the owner
+     of what it leaves behind:
+
+     | Deleted | What stays, and where |
+     |---|---|
+     | `TravelerRefusal`'s `ReturnsToOrigin && !Departed`, already-leased and stale-epoch clauses, and `TryKnownMobilityEpoch` | Its request checks stay in `TravelerRefusal`: unique member ids, `CarriesPrincipal`, a present credential, the epoch ceiling, a titled member with no leaf. A repeated incarnation moves to the door |
+     | `CompanionRefusal`'s return and duplicate clauses | Its role, ticket shape and slot checks stay; the hop grant and its confirmation stay with the custody protocol |
+     | `ReturnRefusal`'s duplicate clause | The custody latch (`CustodyLatched`), `WorldCompanionCustody.VerifyReturn`, which the door calls for a titled return, and the held slot |
+     | `RetireIncarnation`'s `ForgetDeparture` | It still ends leases, credentials and forwarding routes; a row ends only as step 5 says |
+
+  5. What ends a row. A departure that would pass the table's bound is
+     refused before the detach, counted and narrated. A retirement ends an
+     away row only when it comes from the row's custodian at the row's epoch
+     and is recorded first (`WorldCrossingRecord.Retire`); the recall margin
+     ends one by the same record. `WorldHistory.Unrewindable` refuses a seek
+     across `WorldReplayEntry.Departure` and `WorldReplayEntry.Custody`, which
+     it lets through today. `WorldReleaseRewindBoundary.RequireContained`
+     refuses a baseline with a leaving row, or an away row naming a world
+     outside the group.
+  6. The server README's transfer section, the puck-world skill's authority
+     map and a hazards row for the door.
+
+  Check (`ArrivalDoorLawTests`, each schedule run live, redone from the
+  crossing log and re-driven from its tapes alone to the same hashes, with the
+  model's law beside it). Each case is red today:
+  - *The four schedules.* A third party's arrival for a traveller that is
+    away is refused and changes nothing, with `ReturnsToOrigin` set and clear,
+    and the real return then lands. A return offered while the departure is
+    unsettled is refused for now, the destination then answers that it holds
+    nothing, and one body carries the incarnation after the restore. A
+    rollback onto an occupied slot leaves the incarnation leaving, refuses its
+    arrival, and the later restore leaves one body. An arrival of an
+    incarnation embodied here is refused at the reservation, and at the commit
+    when the body appeared between the two.
+  - *Every path passes the door.* A checkpoint whose lease names an
+    incarnation its population embodies, or its rows hold leaving, is refused
+    at restore. A lease whose record settles late, and an arrival whose record
+    settles late, are refused when the incarnation was embodied meanwhile. A
+    re-drive of an arrival record onto a population that embodies the
+    incarnation is a replay refusal.
+  - *One credential.* After the destination answers
+    `WorldTransferStatus.Ended`, the restored body's epoch and the state hash
+    are the same live, after a crash and redo, and after a replay. A
+    checkpoint taken between the detach and the settlement, restored and
+    resumed, finishes the crossing with one body.
+  - *Evidence first.* An untitled arrival is decided with every other
+    authority unreachable. No reply that arrives after a lease is held
+    changes what the lease lands.
+  - *Ending a row.* With the table at its bound a departure is refused and
+    every existing row still decides its return. A retirement from a world
+    the row does not name, or at another epoch, leaves the row, and the
+    custodian's return still lands. After the custodian's retirement or a
+    recall, the return is refused at the minting authority, and at a second
+    world too. A history seek and a rewind baseline refuse to cross a change
+    of standing.
+  - *Chains are refused.* `A -> B -> C` is refused at C on one host and
+    across two. The moon's frame, offered a traveller the world-link lab
+    minted after its lab stopped, leaves it on the moon with the refusal
+    named.
+  - *Direct links land.* The moon and the world-link lab, and the debug world
+    and the moon, cross out and back, on one host and across two.
+
+  The door is a trust boundary, so its build gets the cross-family review
+  [hazards](../development/hazards.md#silent-invariants) requires.
+- [high] Signed custody, for chains: design only, after the direct door is
+  built. A traveller that reaches a third world needs evidence that world can
+  check without trusting its sender. Requirements:
+  - the minting authority signs a title for the incarnation, and each
+    custodian countersigns the hand-off to the next, naming the next
+    custodian and the epoch it lands with;
+  - a host verifies the chain outside the step and records the verdict, as an
+    admission verdict is recorded, so no simulation step verifies a signature
+    and a replay reads the verdict;
+  - the minting authority's key is pinned through the receiving world's
+    admission rows, and a world lands a chain only when it can pin its root;
+  - worlds of one host need no network trust: the host signs for the
+    authorities it runs, so a chain inside one host verifies with no peer;
+  - *a custodian that signs twice.* A custodian can countersign one epoch to
+    two worlds. Say whether the minting authority must authorise each
+    hand-off, which leaves one winner, or whether a fork is accepted and what
+    each branch may do;
+  - *receipts.* A destination's proof that it landed a hand-off is read-only
+    and bound to the destination, the source, the transfer key, the
+    incarnation and the landing epoch. Asking for one never ends a transfer
+    key, which asking does today (the item below);
+  - *the way back with a hop gone.* A return verifies with no route to any
+    world but its sender, evidence may arrive in any order, and every outcome
+    is terminal or authored, including a custodian lost for good;
+  - a title's lifetime and revocation, since a federation claim is short and
+    wall-clock windowed and a title is neither;
+  - the chain's size as hand-offs accumulate, seams included, and how it is
+    compacted;
+  - notices of a hand-off, where the design needs them, are derived from the
+    matched departure and settlement records, not from the title outbox
+    (`WorldCompanionCustody.OwedHopNotices`), which walks companion mints.
+
+  The door gains one column: a third world's traveller with a verified chain.
+  Its presence half and its settlement table do not change. `carries` arrives
+  on `WorldAdmissionEntry` with this work, with `minted` as the default and
+  today's rule, and a second value that accepts a verified chain.
+- [high] A custody question can end another world's transfer key.
+  `WorldServer.QueryCustody` checks only that the asker minted the
+  incarnation it names. The key is the asker's to choose, and
+  `WorldTransferEscrow.CustodyAnswer` falls through to `AnswerMissing`, which
+  tombstones a key the answering world has not seen. So a title authority can
+  end any source's pending crossing into that world. Answer a question
+  without writing, and tombstone a key only on its own source's word.
 - [medium] A body crossing a seam waits on the source's clock: an adjacency
   arrival fences its next step behind the source's consumed engine tick
   (`WorldBody.ApplyContinuumTrajectory`, `TryBeginOrdinaryAdvance`), assuming
@@ -4840,8 +5008,7 @@ The standard's own surface:
 - Overlay text advances a padded atlas cell, not the font's advance: decide
   whether overlay mono text renders at its nominal size (a 12 px run's em is
   10.4 px).
-- In `worlds/minimal` at 1280×900 `editor.bar` runs past the window's edge
-  with no icons, and the resting page draws no bar.
+- In `worlds/minimal` at 1280×900 the resting page draws no bar.
 - A windowed boot of a world with no `host` section opens a 120×1 window
   (`WorldHostDefaults.Absent`): refuse it by name, or let the standard author
   the host default.

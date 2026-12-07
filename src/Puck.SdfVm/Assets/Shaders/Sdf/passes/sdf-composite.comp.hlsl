@@ -40,6 +40,8 @@
 //   the proximity view or a slicing plane, the field pass's colours (sdfFieldColors, display-encoded, one word a render
 //   pixel) cover the composited pixel by the share each word carries, the proximity view first dimming the scene beneath,
 //   after the image meter read the pixel, so a field view never moves the view's exposure.
+// - The editor grid and its cursor (shade/sdf-grid.hlsli) cover the composited pixel in the same view, after the image
+//   meter and before the field views, from the visibility record of the render pixel under it.
 #include "Shared/luma.hlsli"
 #include "Shared/transfer.hlsli"
 #include "Shared/low-discrepancy.hlsli"
@@ -49,6 +51,7 @@
 #include "../frame/sdf-glass-tiles.hlsli"
 #include "../frame/sdf-form-band.hlsli"
 #include "../frame/sdf-particle-light.hlsli"
+#include "../shade/sdf-grid.hlsli"
 
 // The most taps the particles behind frosted glass are read with.
 #define SDF_COMPOSITE_BEHIND_TAPS 8u
@@ -267,6 +270,9 @@ bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float cov
             covered = saturate(litColor.a);
         }
         color *= pow(max(passGroup.exposure, 1.0e-12), passGroup.exposeShare);
+        if (and(and(!geometryOnly, (passGroup.exposeShare >= 1.0)), sdfGridShown())) {
+            color = sdfGridOver(color, id.xy, sdfRenderPixelOf(id.xy));
+        }
         if (and(and(!geometryOnly, (passGroup.exposeShare >= 1.0)), sdfFieldShown())) {
             color = sdfFieldOver(color, id.xy);
         }

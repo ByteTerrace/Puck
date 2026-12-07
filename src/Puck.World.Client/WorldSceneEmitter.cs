@@ -191,6 +191,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         var fallbackViewer = (m_client.StateMirror.ViewPoint ?? ((definition.SpawnPoints is { Count: > 0 } spawns) ? spawns[0].Position.Value : Vector3.Zero));
 
         m_animator.Rigid.UpdateScatter(definition: definition, fallbackViewer: fallbackViewer, jobs: m_animator.Jobs, mirror: m_client.StateMirror);
+        m_animator.Rigid.PreparePreviews();
         m_animator.PrepareGuess(source: m_client);
         m_nets.Publish(definition: m_client.PresentationDefinition, read: m_netReader);
         m_nets.StepPartings(deltaSeconds: m_netDeltaSeconds, mirror: m_client.StateMirror);
@@ -198,6 +199,13 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     }
 
     internal void NoteScatterViewers(ReadOnlySpan<Vector3> viewers) => m_animator.Rigid.NoteScatterViewers(viewers: viewers);
+    // The previews the seats' views show from the next frame on, and the root slot a seat's preview was last seated at
+    // (WorldRigidAssets.SetPreviews, WorldRigidAssets.PreviewSlot).
+    internal void NotePreviews(ReadOnlySpan<WorldPreviewCopy> previews) => m_animator.Rigid.SetPreviews(previews: previews);
+    internal int PreviewSlot(int seat) => m_animator.Rigid.PreviewSlot(seat: seat);
+
+    // The preview assets the latest reconcile admitted (WorldRigidAssets.PreviewAssetsVersion).
+    private long m_preparedPreviews;
 
     private void PrepareRegistrations() {
         Span<int> revision = stackalloc int[WorldClient.RevisionComponentCount];
@@ -209,6 +217,12 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         if (formsMoved) { m_formsRevision++; }
         var frames = m_client.PresentationDefinition.PlacementFrames;
         var standing = (ReferenceEquals(objA: frames, objB: m_preparedFrames) && m_prepared && !formsMoved && revision.SequenceEqual(other: m_preparedRevision) && (m_preparedPresentation == m_continuum.PresentationRevision) && (m_preparedCode == Puck.Abstractions.CodeRevision.Current) && !m_census.TryTakeMove());
+
+        // A preview of a creation with no template yet reconciles the stamps, which admits it.
+        if (m_preparedPreviews != m_animator.Rigid.PreviewAssetsVersion) {
+            m_preparedPreviews = m_animator.Rigid.PreviewAssetsVersion;
+            standing = false;
+        }
         var holdingMoved = (m_preparedHolding != m_client.HoldingRevision);
 
         var overlaysMoved = (m_preparedOverlays != m_overlaysRevision);

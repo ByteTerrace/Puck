@@ -575,6 +575,11 @@ public static partial class WorldFactsVocabulary {
             var name = reference.Spelling;
 
             fact = null;
+            if (call is { Channel: "aim" or "aimName" }) {
+                RuleCompiler.RefuseKeyOnReservedChannel(cell, site.KeyFieldLabel, name, ruleName);
+                fact = WorldAimFacts.Compile(allowText: site.AllowText, names: (call.Channel == "aimName"), ruleName: ruleName, spelling: name, tokens: call.Texts(), world: world);
+                return true;
+            }
             if (call is { Channel: "contact" }) {
                 RuleCompiler.RefuseKeyOnReservedChannel(cell, site.KeyFieldLabel, name, ruleName);
 

@@ -444,7 +444,7 @@ Values: `terminalLimit`, `terminalPart`.
 
 ## controls.puck
 
-Values: `mono`, `shownWhilePlaying`.
+Values: `mono`, `notInPictures`, `shownWhilePlaying`.
 
 ## displays.puck
 
@@ -466,7 +466,11 @@ Values: `standardWalker`, `townAreaTypes`.
 
 ## editor.puck
 
-Values: `buildKeys`, `buildPads`, `toggleSources`.
+| Declaration | What it does |
+|---|---|
+| `radians(degrees)` |  |
+
+Values: `toggleSources`, `buildSeats`, `buildEditsPerTick`, `mono`.
 
 ## flashlight.puck
 

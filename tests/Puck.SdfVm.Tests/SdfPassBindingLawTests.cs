@@ -28,7 +28,8 @@ public sealed class SdfPassBindingLawTests {
     // does not hold. The resolve reads no sky: the composite applies the air.
     private static readonly SdfKernel[] ReflectionKernels = [SdfKernel.ViewsReflections, SdfKernel.GlassReflections];
     private static readonly (string Table, SdfKernel[] Readers)[] Readers = [
-        (SdfKernelInterfaces.Lights, [SdfKernel.ViewsProbes, SdfKernel.GlassProbes, SdfKernel.ViewsFilter, .. GlassKernels, .. ViewsKernels]),
+        // The particle pass lights each particle by the scene's lights (sdf-particles.comp.hlsl).
+        (SdfKernelInterfaces.Lights, [SdfKernel.ViewsProbes, SdfKernel.GlassProbes, SdfKernel.ViewsFilter, SdfKernel.Particles, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.Sky, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.SkyEnvironment, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.SkyLayers, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.SkyEnvironment, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.SkyCoefficients, [.. GlassKernels, .. ViewsKernels]),

@@ -45,6 +45,9 @@ namespace Puck.World;
 /// input: its input at a tick is the program's alone, the same on every device and at every frame rate.</para>
 /// </remarks>
 public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
+    private readonly Func<int, WorldEditorRay?>? m_aim;
+    // Which seats sent their aim last frame, because an aim held for their body.
+    private readonly bool[] m_aiming = new bool[PlayerRoster.MaxSlots];
     private readonly WorldContacts? m_contacts;
     private readonly List<WorldContactTransition> m_contactScratch = [];
     private readonly Func<WorldDefinition> m_definition;
@@ -76,8 +79,12 @@ public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
     /// <param name="seatBindings">The per-seat binding resolver the pointer context family
     /// (<see cref="WorldContextFamilies.Pointer"/>) publishes into, or <see langword="null"/> for a host that publishes
     /// none.</param>
+    /// <param name="aim">The ray a seat aims along in the world it edits (through its pointer over its view, else the
+    /// middle of its view), which a seat an aim holds for sends with its input (<see cref="WorldAim"/>), or
+    /// <see langword="null"/> for a host that sends none.</param>
     /// <exception cref="ArgumentNullException">A required argument is <see langword="null"/>.</exception>
-    public WorldPointerRayCapture(WorldPointer pointer, WorldSeatViewports viewports, PlayerRoster roster, Func<WorldDefinition> definition, InputRouter router, WorldContacts? contacts = null, WorldSeatBindings? seatBindings = null) {
+    public WorldPointerRayCapture(WorldPointer pointer, WorldSeatViewports viewports, PlayerRoster roster, Func<WorldDefinition> definition, InputRouter router, WorldContacts? contacts = null, WorldSeatBindings? seatBindings = null, Func<int, WorldEditorRay?>? aim = null) {
+        m_aim = aim;
         m_contacts = contacts;
         m_seatBindings = seatBindings;
         ArgumentNullException.ThrowIfNull(argument: pointer);
@@ -194,8 +201,57 @@ public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
         m_sustainedSlot = -1;
     }
 
+    // Whether an aim holds for the body a seat is routed to, read from that world's mirror.
+    private bool AimHolds(int slot) {
+        if (m_seatBindings is not { } bindings) {
+            return false;
+        }
+
+        bindings.GetRoutedState(definition: out var routed, slot: slot, state: out var mirror);
+        if ((mirror is null) || (routed.Aims.Count == 0)) {
+            return false;
+        }
+
+        var cells = new WorldAimEvaluation.Cells(Body: bindings.RoutedEntityIndex(slot: slot), Definition: routed, Reader: mirror);
+
+        var aims = routed.Aims;
+
+        for (var index = 0; (index < aims.Count); index++) {
+            if ((aims[index] is { } aim) && WorldAimEvaluation.Holds(cells: in cells, probe: aim)) { return true; }
+        }
+        return false;
+    }
+    // Sends the aim of every seat an aim holds for with its input, in place of any pointer ray the capture sent it this
+    // frame, so what the authority reads is the ray the seat's own view solves its aim along; and stops a seat's once none
+    // holds, leaving a ray the pointer capture still sends.
+    private void CaptureAims() {
+        for (var slot = 0; (slot < PlayerRoster.MaxSlots); slot++) {
+            var ray = ((m_aim is not null) && m_roster.IsJoined(slot: slot) && Casts(slot: slot) && AimHolds(slot: slot))
+                ? m_aim(arg: slot)
+                : null;
+
+            if (ray is { } aim) {
+                _ = m_router.Sustain(command: SourcePointerCommands.Origin, slot: slot, value: CommandValue.Axis(value: aim.Origin));
+                _ = m_router.Sustain(command: SourcePointerCommands.Direction, slot: slot, value: CommandValue.Axis(value: aim.Direction));
+                m_aiming[slot] = true;
+            } else if (m_aiming[slot]) {
+                if (slot != m_sustainedSlot) {
+                    _ = m_router.EndSustain(command: SourcePointerCommands.Origin, slot: slot);
+                    _ = m_router.EndSustain(command: SourcePointerCommands.Direction, slot: slot);
+                }
+                m_aiming[slot] = false;
+            }
+        }
+    }
     /// <inheritdoc/>
     public void CaptureFrame(ulong frameKey) {
+        try {
+            CapturePointer();
+        } finally {
+            CaptureAims();
+        }
+    }
+    private void CapturePointer() {
         var definition = m_definition();
         var declares = DeclaresPointerTarget(definition: definition);
 

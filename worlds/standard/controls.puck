@@ -29,7 +29,9 @@ let mono = "jetbrains-mono-regular"
 // The cursor and the bar stay up while the seat is playing and fade a second after six seconds without input. Both
 // step aside while the seat's view frames an engaged screen, so the framed screen shows its picture alone (the held view
 // of a carried screen shows the bar, whose Frame control switches to the picture), and the bar steps aside
-// while a wheel is open, whose hold page is no page of the bar's.
+// while a wheel is open, whose hold page is no page of the bar's. The bar is no part of a screenshot: it steps aside
+// while a capture of the frame is armed (the cursor stays, since a hidden cursor casts no pointer).
+let notInPictures = { $type: "not", predicate { $type: "now", fact: FrameCapture } }
 let shownWhilePlaying = {
   $type: "all"
   predicates [
@@ -41,6 +43,7 @@ let shownWhilePlaying = {
     }
     { $type: "not", predicate { $type: "now", fact: ScreenFramed } }
     { $type: "not", predicate { $type: "now", fact: WheelOpen } }
+    notInPictures
   ]
 }
 
@@ -71,8 +74,28 @@ icons {
     // Key caps.
     { name: "key.w", label: "W" }
     { name: "key.a", label: "A" }
+    { name: "key.b", label: "B" }
     { name: "key.s", label: "S" }
     { name: "key.d", label: "D" }
+    { name: "key.c", label: "C" }
+    { name: "key.e", label: "E" }
+    { name: "key.f", label: "F" }
+    { name: "key.g", label: "G" }
+    { name: "key.h", label: "H" }
+    { name: "key.n", label: "N" }
+    { name: "key.q", label: "Q" }
+    { name: "key.r", label: "R" }
+    { name: "key.t", label: "T" }
+    { name: "key.v", label: "V" }
+    { name: "key.x", label: "X" }
+    { name: "key.y", label: "Y" }
+    { name: "key.z", label: "Z" }
+    { name: "key.minus", label: "-" }
+    { name: "key.equals", label: "=" }
+    { name: "key.alt", label: "AL" }
+    { name: "key.enter", label: "EN" }
+    { name: "key.backspace", label: "BS" }
+    { name: "key.tab", label: "TB" }
     { name: "key.space", glyph { font: mono, glyph: "U+2423" } }
     { name: "mouse.left", label: "LM" }
     { name: "mouse.right", label: "RM" }
@@ -96,6 +119,8 @@ icons {
     { name: "pad.r3", label: "R3" }
     { name: "pad.back", label: "BK" }
     { name: "pad.minus", label: "-" }
+    { name: "pad.start", label: "ST" }
+    { name: "pad.plus", label: "+" }
     { name: "pad.lt", label: "LT" }
     { name: "pad.l2", label: "L2" }
     { name: "pad.zl", label: "ZL" }
@@ -131,12 +156,32 @@ icons {
     { name: "dbg.stop", label: "ST" }
   ]
 
-  // Which cap each physical control wears on the bar, its modifier row and the build bar.
+  // Which cap each physical control wears on the bar, its modifier row and its chord hints.
   badges [
     { source: "keyboard.w", icon: "key.w" }
     { source: "keyboard.a", icon: "key.a" }
+    { source: "keyboard.b", icon: "key.b" }
     { source: "keyboard.s", icon: "key.s" }
     { source: "keyboard.d", icon: "key.d" }
+    { source: "keyboard.c", icon: "key.c" }
+    { source: "keyboard.e", icon: "key.e" }
+    { source: "keyboard.f", icon: "key.f" }
+    { source: "keyboard.g", icon: "key.g" }
+    { source: "keyboard.h", icon: "key.h" }
+    { source: "keyboard.n", icon: "key.n" }
+    { source: "keyboard.q", icon: "key.q" }
+    { source: "keyboard.r", icon: "key.r" }
+    { source: "keyboard.t", icon: "key.t" }
+    { source: "keyboard.v", icon: "key.v" }
+    { source: "keyboard.x", icon: "key.x" }
+    { source: "keyboard.y", icon: "key.y" }
+    { source: "keyboard.z", icon: "key.z" }
+    { source: "keyboard.minus", icon: "key.minus" }
+    { source: "keyboard.equals", icon: "key.equals" }
+    { source: "keyboard.altLeft", icon: "key.alt" }
+    { source: "keyboard.enter", icon: "key.enter" }
+    { source: "keyboard.backspace", icon: "key.backspace" }
+    { source: "keyboard.tab", icon: "key.tab" }
     { source: "keyboard.space", icon: "key.space" }
     {
       source: "gamepad.leftTrigger"
@@ -186,6 +231,11 @@ icons {
       source: "gamepad.back"
       icon: "pad.back"
       overrides [{ family: "SwitchPro", icon: "pad.minus" }]
+    }
+    {
+      source: "gamepad.start"
+      icon: "pad.start"
+      overrides [{ family: "SwitchPro", icon: "pad.plus" }]
     }
     { source: "gamepad.dpadUp", icon: "arrow.up" }
     { source: "gamepad.dpadDown", icon: "arrow.down" }

@@ -297,6 +297,10 @@ public sealed class RecordingWorldFacts : IStateReader, IWorldFacts {
     public Fact Read(BodyFactOperand operand) => Unserved();
     /// <inheritdoc/>
     public Fact Read(BodyPositionOperand operand) => Unserved();
+
+    public Fact Read(WorldAimOperand operand) => Unserved();
+
+    public Resolved<string> ReadName(WorldAimNameOperand operand) => throw new NotSupportedException(message: "this host serves the influence read alone");
     /// <inheritdoc/>
     public Fact Read(BodyKinematicsOperand operand) => Unserved();
     public Fact Read(GroupMemberOperand operand) => Unserved();

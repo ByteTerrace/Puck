@@ -213,6 +213,53 @@ public static class WorldEffect {
     public sealed record RemoveHudPanel([property: DocumentText("a HUD panel id")] string Id) : ActionEffect;
     /// <summary>Upserts a placement document row; inside a transaction it must sit in the closing suffix.</summary>
     public sealed record UpsertPlacement(WorldPlacement Placement) : ActionEffect;
+    /// <summary>Puts down what an aim rests for a body (<see cref="WorldAim"/>): the creation where it rests, at its yaw
+    /// and scale, with its template's solidity, under the id <c>aimName(&lt;aim&gt;, &lt;body&gt;, mint)</c> names. The
+    /// edit is the body's own: it is admitted under the principal that drives the body, as that principal's own edits
+    /// are, and that principal's <c>world.undo</c> takes it back. The effect refuses when the aim rests nothing.</summary>
+    /// <param name="Aim">The aim's id.</param>
+    /// <param name="Key">The body — an index, a <c>$cell:</c> indirection, or a bound key.</param>
+    public sealed record AimPlace(
+        [property: DocumentText("an aim id")] string Aim,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef Key
+    ) : ActionEffect;
+    /// <summary>Removes a placement an aim names for a body, as the body's own edit (<see cref="AimPlace"/>); it refuses
+    /// when the aim names none.</summary>
+    /// <param name="Aim">The aim's id.</param>
+    /// <param name="Key">The body — an index, a <c>$cell:</c> indirection, or a bound key.</param>
+    /// <param name="Target">Which placement: the one the aim meets, or the aim's current one.</param>
+    public sealed record AimRemove(
+        [property: DocumentText("an aim id")] string Aim,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef Key,
+        WorldAimTarget Target = WorldAimTarget.Aimed
+    ) : ActionEffect;
+    /// <summary>Moves, turns or scales a placement an aim names for a body, as the body's own edit
+    /// (<see cref="AimPlace"/>): each member authored replaces the placement's own, evaluated when the effect fires, and
+    /// a position is in the world's space whatever frame the placement is authored in. It refuses when the aim names
+    /// none.</summary>
+    /// <param name="Aim">The aim's id.</param>
+    /// <param name="Key">The body — an index, a <c>$cell:</c> indirection, or a bound key.</param>
+    /// <param name="Target">Which placement: the aim's current one, or the one it meets.</param>
+    /// <param name="X">The new x, in metres.</param>
+    /// <param name="Y">The new y, in metres.</param>
+    /// <param name="Z">The new z, in metres.</param>
+    /// <param name="YawDegrees">The new yaw, in degrees.</param>
+    /// <param name="Scale">The new uniform scale; positive.</param>
+    public sealed record AimMove(
+        [property: DocumentText("an aim id")] string Aim,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef Key,
+        WorldAimTarget Target = WorldAimTarget.Current,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Expression)]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExpressionProgram? X = null,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Expression)]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExpressionProgram? Y = null,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Expression)]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExpressionProgram? Z = null,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Expression)]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExpressionProgram? YawDegrees = null,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Expression)]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExpressionProgram? Scale = null
+    ) : ActionEffect;
     /// <summary>Removes a placement document row by id; inside a transaction it must sit in the closing suffix.</summary>
     public sealed record RemovePlacement([property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names, WorldExportFacet.Action)] string Id) : ActionEffect;
     /// <summary>Saves the world through the host's save tap.</summary>

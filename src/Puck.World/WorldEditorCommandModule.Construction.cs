@@ -239,23 +239,14 @@ public sealed partial class WorldEditorCommandModule {
         }
 
         var id = module.Id.Value;
-        // A module stands as solid as the creation's first placement in the document does, the template world.place
-        // copies, else as the stock solid of margin 0.
+        // A module stands as solid as the creation's first placement in the document does, the template an aim's rest
+        // stands a creation like (WorldAimEvaluation.TemplateOf), else as the stock solid of margin 0.
         var template = definition.Placements.FirstOrDefault(predicate: placement => string.Equals(a: placement?.PrototypeId, b: id, comparisonType: StringComparison.Ordinal));
-        var row = new WorldPlacement(
-            Id: WorldDefinitionRows.FirstFreeId(prefix: id, taken: candidate => (WorldDefinitionRows.FindPlacement(id: candidate, placements: definition.Placements) is not null)),
-            PrototypeId: id,
-            Position: Vector3.Zero,
-            YawDegrees: 0f,
-            Scale: 1f,
-            Solid: (template?.Solid ?? new WorldSolid(Margin: 0f)),
-            Parent: target.Parent.Id,
-            Mount: new WorldPlacementMount(
-                Socket: target.Socket.Name,
-                Plug: target.Plug.Name,
-                Cell: ((target.Socket.Cells is null) ? null : [target.Cell.X, target.Cell.Y, target.Cell.Z]),
-                Turn: target.Turn
-            )
+        var row = WorldBuildTargets.RowOf(
+            id: WorldDefinitionRows.FirstFreeId(prefix: id, taken: candidate => (WorldDefinitionRows.FindPlacement(id: candidate, placements: definition.Placements) is not null)),
+            module: id,
+            solid: template?.Solid,
+            target: in target
         );
 
         return world.Link.Submit(

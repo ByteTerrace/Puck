@@ -101,7 +101,8 @@ public sealed partial class WorldRigidAssets {
         BeginPlay(arriving: false, body: body, creation: creation, effect: leave, remnant: remnant);
         SeatRemnants();
     }
-    // Lays remnants and streamed scatter copies at the copies' tail, after bodies and static copies, and moves CopiesRevision.
+    // Lays remnants, previews and streamed scatter copies at the copies' tail, after bodies and static copies, and moves
+    // CopiesRevision.
     private void SeatRemnants() => SeatTail();
     private void SeatTail() {
         var fixedCopies = (m_bodies.Count + m_staticCopies.Count);
@@ -109,8 +110,9 @@ public sealed partial class WorldRigidAssets {
 
         if (m_copies.Count > fixedCopies) { m_copies.RemoveRange(index: fixedCopies, count: (m_copies.Count - fixedCopies)); }
         m_copies.AddRange(collection: m_remnants);
+        foreach (var preview in m_previews) { m_copies.Add(item: preview.Copy); }
         for (var index = 0; (index < scatter.Count); index++) { m_copies.Add(item: scatter[index]); }
-        m_tailCount = (m_remnants.Count + scatter.Count);
+        m_tailCount = ((m_remnants.Count + m_previews.Count) + scatter.Count);
         CopiesChanged();
     }
     // Advances the copies' clock and ends the plays that have played, removing their remnants.

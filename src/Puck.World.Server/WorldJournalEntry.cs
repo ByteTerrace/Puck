@@ -38,6 +38,8 @@ public readonly record struct WorldJournalEntry {
     internal MutationDrawHistory? DrawHistory { get; init; }
     internal byte[]? ReloadPatch { get; init; }
     internal WorldDrawPositions? ReloadDrawPositions { get; init; }
+    /// <summary>Gets the mutation the entry carries, or <see langword="null"/> for a source edit.</summary>
+    internal WorldMutation? MutationOrNone => m_mutation;
     internal string Description => m_mutation is { } mutation ? WorldServer.Describe(mutation) : "world.reload";
     /// <summary>Gets who made the entry: the mutation's principal, or for a source edit the principal whose save
     /// submitted the reload.</summary>

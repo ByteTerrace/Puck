@@ -37,13 +37,12 @@ uint sdfShadeTileOf(uint2 pixel) {
 
 // Whether the view surveys its tiles this frame: a temporal view whose quality asks for a coarser rate
 // (viewsRate.x, SdfViewsRate.MaxRate) and whose fragment binds the rate tiles (viewsRate.zw, the output extent, zero
-// where the fragment binds none), with a preceding render to read and no debug view or editor grid. It reads only the
-// pass block and the view's mode, so it is uniform across a dispatch, and every pass of the view's frame agrees on it.
+// where the fragment binds none), with a preceding render to read and no debug view. It reads only the pass block and
+// the view's mode, so it is uniform across a dispatch, and every pass of the view's frame agrees on it.
 bool sdfViewsRateDecides(int viewMode) {
     return and(and(and((passGroup.viewsRate.x == 2u), all(passGroup.viewsRate.zw != 0u)),
             and((passGroup.temporal != 0u), (passGroup.historyFrames != 0u))),
-        and(and((passGroup.previousView[0].w != 0.0), (passGroup.debugMode == 0u)),
-            and((passGroup.gridFlags == 0u), worldFinalShadingMode(viewMode))));
+        and(and((passGroup.previousView[0].w != 0.0), (passGroup.debugMode == 0u)), worldFinalShadingMode(viewMode)));
 }
 
 // The word of a tile's survey in the rate tiles: one word a tile of the render extent, in the row order the shade bins

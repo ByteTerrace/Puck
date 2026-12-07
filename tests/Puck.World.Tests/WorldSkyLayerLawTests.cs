@@ -70,7 +70,7 @@ public sealed class WorldSkyLayerLawTests {
 
         _ = Resolve();
         Assert.Equal(resolutions, resolver.Resolutions);
-        var saved = WorldSessionLevers.Fold(definition, settings, pacing, audio, bar, new WorldEditorSeats());
+        var saved = WorldSessionLevers.Fold(definition, settings, pacing, audio, bar);
 
         Assert.Same(definition.Render.Sky, saved.Render.Sky);
         Assert.Equal(-1, new WorldRenderSettings(defaults: saved.Render).SkyLayers.Solo);

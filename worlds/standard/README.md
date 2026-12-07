@@ -336,10 +336,12 @@ and on it the `key` light's direction, colour and illuminance and a clear sky th
 `cloudVisibility: both`, which lets the deck light the place and colour the fog that reads the sky; the volume relights
 for the deck's light, never for its drift (`worlds/debug/labs/waystation-sky.puck` is the worked example).
 
-`editor.puck` authors build mode: the `editor` section (the grid, snapping, editor-camera feel, the build toggle every
-resting page carries, the read-only label and the build bar) and the `editor` binding overlay, whose context row
-selects its build page while a seat builds. A world without the section has no build controls, and the editor verbs
-refuse by name. The controls document
+`editor.puck` authors build mode whole, as rules over each seat's cells keyed by its body: the `build` channel and its
+toggle on every resting page, the tool's channels and rules (grid, snapping, holding, placing, picking, taking,
+removing, selecting, nudging, turning and scaling, each edit the seat's own through the `aimPlace`, `aimRemove` and
+`aimMove` effects), the `build` aim the rules and marks read, the marks a building seat sees, its over-the-shoulder
+`build-view` framing, and the build page the seat's `building` cell selects, its label reading what the seat holds.
+The controls document
 authors the cursor, icon and badge tables, binding bar, trigger pages and play
 wheel, and lists the default context sets. `pad-kit.puck` is a library of source
 lists, the bar's slot list (`barSlots`), shared ring definitions and the play

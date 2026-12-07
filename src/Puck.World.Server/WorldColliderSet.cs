@@ -1658,6 +1658,31 @@ public sealed partial class WorldColliderSet : IContactField {
         return m_static.TrySupportDistance(descent: out descent, dynamicColliders: dynamic, orientation: in orientation, position: in position,
             reach: reach, up: in up, volumes: volumes);
     }
+    /// <summary>Casts a ray to the first solid surface facing it among every static and moving collider, naming the
+    /// placement whose solid a static surface is.</summary>
+    /// <param name="origin">The ray's origin, in open space.</param>
+    /// <param name="direction">The ray's direction; need not be unit length.</param>
+    /// <param name="maxDistance">The ray's length, in metres.</param>
+    /// <param name="candidate">The surface the ray meets, or the default when it meets none.</param>
+    /// <param name="placement">The id of the placement or screen whose static solid the surface is, or
+    /// <see langword="null"/> for a moving solid's or none.</param>
+    /// <returns><see langword="true"/> when the ray meets a surface within <paramref name="maxDistance"/>.</returns>
+    public bool TrySurfaceAlong(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, out FixedSurfaceAttachCandidate candidate, out string? placement) {
+        var dirNorm = ((direction.LengthSquared > FixedQ4816.Zero) ? direction.Normalize() : FixedVector3.Zero);
+        var end = (origin + (dirNorm * FixedQ4816.Max(x: FixedQ4816.Zero, y: maxDistance)));
+        var rayBox = new FixedAabb(Maximum: FixedVector3.Max(left: origin, right: end), Minimum: FixedVector3.Min(left: origin, right: end)).Grow(margin: FixedQ4816.One);
+        var dynamic = ((m_scatter is null) ? QueryAttachedSet : QuerySetFor(bounds: rayBox));
+
+        if (!m_static.TryCast(candidate: out candidate, direction: in direction, dynamicColliders: dynamic, maxDistance: maxDistance, origin: in origin)) {
+            placement = null;
+            return false;
+        }
+
+        placement = (((candidate.Source == FixedSurfaceColliderSource.Static) && (((uint)candidate.ColliderIndex) < ((uint)DiagnosticColliders.Count)))
+            ? DiagnosticColliders[candidate.ColliderIndex].Stamp
+            : null);
+        return true;
+    }
     /// <inheritdoc/>
     // A ray cast over the static and sampled moving holdable subsets: the first holdable surface the ray meets,
     // whatever angle it meets it at, as the field provider's march answers. A net row whose mesh opens wider than the
