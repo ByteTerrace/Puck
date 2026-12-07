@@ -109,7 +109,8 @@ internal static class CompiledRuleText {
                     continue;
                 }
                 if ((value is LocalOperand && property.Name is nameof(LocalOperand.Source) or nameof(LocalOperand.Name)) ||
-                    (value is CompiledRuleLocal or CompiledSubprogram && property.Name == nameof(CompiledRuleLocal.Name))) {
+                    (value is CompiledRuleLocal or CompiledSubprogram && property.Name == nameof(CompiledRuleLocal.Name)) ||
+                    (value is CompiledWorldFactsDecision && property.Name == nameof(CompiledWorldFactsDecision.PolicyIdentity))) {
                     continue;
                 }
 

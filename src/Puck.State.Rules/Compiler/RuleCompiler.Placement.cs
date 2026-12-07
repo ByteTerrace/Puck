@@ -5,8 +5,9 @@ public static partial class RuleCompiler {
     internal readonly record struct BoundRead(int RowOrdinal, BoundKey Binding, CellKey Key, CellKind Kind);
     internal readonly record struct ReadOccurrence(StateCellOperand Operand, bool Repeats);
 
-    internal sealed record PlacedSlot(BoundRead Read, string Name, StateCellOperand Source, bool Repeats = false) {
-        internal string SlotName => $"${StateRowShape.ReservedNamePrefix}placed{Read.RowOrdinal}:{Read.Binding}:{Read.Key.Ordinal}:{Read.Kind}";
+    internal sealed record PlacedSlot(BoundRead Read, StateCellOperand Source, bool Repeats) {
+        internal string SlotName { get; } = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"${StateRowShape.ReservedNamePrefix}placed{Read.RowOrdinal}:{Read.Binding}:{Read.Key.Ordinal}:{Read.Kind}");
     }
 
     internal sealed record RulePlacement(IReadOnlySet<string> InPlace, List<CellAccess> Footprint, PlacedSlot[] Slots, int PinnedLocals) {
@@ -14,20 +15,20 @@ public static partial class RuleCompiler {
     }
 
     private static CompiledRule CompilePlaced(Rule rule, RuleCompileContext context, RuleExtension? extension, bool requireEffects) {
-        RuleExtensionNeeds? needs = null;
         RulePlacement? layout = null;
-        var authoredNames = new Dictionary<BoundRead, string>();
-        var written = CompileOnce(context, rule, requireEffects, placement: null, finish: compiled => {
-            needs = Declare(extension, compiled, context);
-            var footprint = Footprint(compiled, needs, context);
+        var pinned = 0;
+        var written = CompileOnce(context, rule, requireEffects, placement: null, extension,
+            declare: extension is null ? null : compiled => pinned = Declare(extension, compiled, context),
+            finish: compiled => {
+            var footprint = Footprint(compiled, context);
 
             if (footprint is null || (context.ReadOccurrences.Count == 0 && compiled.Locals is not { Length: > 0 })) {
-                return Extend(extension, AssignCheckPhase(compiled, needs), needs, context);
+                return;
             }
 
             var inPlace = new HashSet<string>(StringComparer.Ordinal);
             var locals = compiled.Locals ?? [];
-            for (var ordinal = needs.PinnedLocals; ordinal < locals.Length; ordinal++) {
+            for (var ordinal = pinned; ordinal < locals.Length; ordinal++) {
                 var local = locals[ordinal];
                 if (context.SlotReads.Contains(ordinal)) { continue; }
 
@@ -36,35 +37,35 @@ public static partial class RuleCompiler {
                         inPlace.Add(local.Name);
                         break;
                     case [{ Operation: ExpressionOp.Operand, Operand: StateCellOperand read }]
-                        when read.ValueKind == local.Kind && TryBound(context, read, footprint, out var bound):
+                        when read.ValueKind == local.Kind && TryBound(context, read, footprint, out _):
                         inPlace.Add(local.Name);
-                        authoredNames.TryAdd(bound, local.Name);
                         break;
                 }
             }
 
             if (inPlace.Count == 0 && !context.ReadOccurrences.Values.Any(occurrence =>
                 TryBound(context, occurrence.Operand, footprint, out _) && occurrence.Operand.Cost(context).Units > LocalOperand.LoadUnits)) {
-                return Extend(extension, AssignCheckPhase(compiled, needs), needs, context);
+                return;
             }
 
-            layout = new RulePlacement(inPlace, footprint, [], needs.PinnedLocals);
-            return AssignCheckPhase(compiled, needs);
+            layout = new RulePlacement(inPlace, footprint, [], pinned);
         });
 
         if (layout is null) { return written; }
 
         PlacedSlot[] priced = [];
-        var best = CompileOnce(context, rule, requireEffects, layout, compiled => {
+        var best = CompileOnce(context, rule, requireEffects, layout, extension, finish: _ => {
             priced = [.. context.ReadOccurrences
                 .Where(entry => entry.Value.Operand.Cost(context).Units > LocalOperand.LoadUnits)
                 .OrderBy(entry => entry.Key.RowOrdinal).ThenBy(entry => entry.Key.Binding)
                 .ThenBy(entry => entry.Key.Key.Ordinal).ThenBy(entry => entry.Key.Kind)
-                .Select(entry => new PlacedSlot(entry.Key, authoredNames.TryGetValue(entry.Key, out var name) ? name : Spell(context, entry.Key),
-                    entry.Value.Operand, entry.Value.Repeats))];
-            return AssignCheckPhase(compiled, needs!);
+                .Select(entry => new PlacedSlot(entry.Key, entry.Value.Operand, entry.Value.Repeats))];
         });
+        if (priced.Length == 0) { return best; }
+
         var price = best.CostBreakdown(context);
+        var bindings = RuleWorkBudget.ForEachCount(best, context);
+        var members = best.ForEachFamily?.Count ?? 1;
         for (var start = 0; start < priced.Length;) {
             var end = start + 1;
             if (priced[start].Repeats) {
@@ -74,32 +75,25 @@ public static partial class RuleCompiler {
             start = end;
         }
 
-        // Include the layout that holds authored slots. It can share a value the canonical trials cannot move,
-        // for instance through a pre-gate address or a local that an extension can index.
-        if (Cheaper(written.CostBreakdown(context), price)) {
-            layout = null;
-            best = written;
-        }
-
-        return extension is null ? best : CompileOnce(context, rule, requireEffects, layout,
-            compiled => Extend(extension, AssignCheckPhase(compiled, needs!), needs!, context));
+        return best;
 
         void TrySlots(ReadOnlySpan<PlacedSlot> slots) {
             if (slots.IsEmpty) { return; }
             var current = layout!;
             var trial = new RulePlacement(current.InPlace, current.Footprint, [.. current.Slots, .. slots], current.PinnedLocals);
-            var ordinary = CompileOnce(context, rule, requireEffects, trial, finish: null);
-            var compiled = AssignCheckPhase(ordinary, needs!);
+            var compiled = CompileOnce(context, rule, requireEffects, trial, extension);
             var cost = compiled.CostBreakdown(context);
             var ordinal = trial.PinnedLocals + trial.Slots.Length - 1;
 
             // When the gate already needs the cell, a load in the check can pay for itself by saving a
             // firing read. A slot needed only by a firing must still earn its place without growing the check.
-            if (Cheaper(cost, price) || (slots.Length == 1 && !ordinary.IsDeferred(ordinal) && cost.Total.IsKnown && price.Total.IsKnown &&
-                cost.Check.IsKnown && price.Check.IsKnown && cost.Total.Units < price.Total.Units)) {
+            if (KeepsClosedSweepPrice(compiled, cost) &&
+                (Cheaper(cost, price) || (slots.Length == 1 && !compiled.IsDeferred(ordinal) && cost.Total.IsKnown && price.Total.IsKnown &&
+                cost.Check.IsKnown && price.Check.IsKnown && cost.Total.Units < price.Total.Units))) {
                 layout = trial;
                 best = compiled;
                 price = cost;
+                if (slots.Length > 1) { PruneSlots(); }
                 return;
             }
 
@@ -111,10 +105,41 @@ public static partial class RuleCompiler {
                 TrySlots(slots[half..]);
             }
         }
-    }
 
-    private static CompiledRule AssignCheckPhase(CompiledRule rule, RuleExtensionNeeds needs) =>
-        needs.CheckAllLocals && rule.Deferred is not null ? rule with { Deferred = null } : rule;
+        void PruneSlots() {
+            // A profitable group can conceal an expensive member. Revisit earlier members after each removal.
+            for (var index = 0; index < layout!.Slots.Length;) {
+                var current = layout;
+                var trial = new RulePlacement(current.InPlace, current.Footprint,
+                    [.. current.Slots.AsSpan(0, index), .. current.Slots.AsSpan(index + 1)], current.PinnedLocals);
+                var compiled = CompileOnce(context, rule, requireEffects, trial, extension);
+                var cost = compiled.CostBreakdown(context);
+                if (KeepsClosedSweepPrice(compiled, cost) &&
+                    (Cheaper(cost, price) || (cost.Check.IsKnown && cost.Total.IsKnown && cost.Check == price.Check && cost.Total == price.Total))) {
+                    layout = trial;
+                    best = compiled;
+                    price = cost;
+                    index = 0;
+                } else {
+                    index++;
+                }
+            }
+        }
+
+        bool KeepsClosedSweepPrice(CompiledRule trial, RuleCost cost) {
+            if (bindings <= members || RuleSweepGuard.ForRule(best) is not { } guard) { return true; }
+            var baseline = ClosedSweep(price, guard);
+            var candidate = ClosedSweep(cost, RuleSweepGuard.ForRule(trial));
+            return candidate.IsKnown && baseline.IsKnown && candidate.Units <= baseline.Units;
+        }
+        RuleWork ClosedSweep(RuleCost cost, CompiledGate? guard) {
+            if (guard is null) { return cost.Check * bindings; }
+
+            // Each run of keys takes a first ordinary check and, if it has a second key, one guard check.
+            // Subsequent keys only pay for the visit. Fresh, unscheduled runs can skip those visits too.
+            return ((cost.Check * members) + (RuleWorkBudget.GateCost(guard, context) * Math.Min(members, bindings - members))) + (bindings - members);
+        }
+    }
 
     private static bool Cheaper(RuleCost candidate, RuleCost than) =>
         candidate.Check.IsKnown && candidate.Total.IsKnown && than.Check.IsKnown && than.Total.IsKnown &&
@@ -124,7 +149,7 @@ public static partial class RuleCompiler {
     // Called only after the consumer has assigned the read's absence policy. Lexical reads reach this
     // door through their actual initializer and consumer, with each binding's provenance still intact.
     private static IRuleOperand PlaceRead(IRuleOperand operand, RuleCompileContext context) {
-        if (context.Extending || operand is not StateCellOperand { UnheldAbsent: false } read) { return operand; }
+        if (operand is not StateCellOperand { UnheldAbsent: false } read) { return operand; }
         var placement = context.Placement;
         if (placement is null or { Slots.Length: 0 }) {
             if (!context.SkipReadDiscovery && TryBound(context, read, placement?.Footprint ?? [], out var candidate)) {
@@ -156,27 +181,16 @@ public static partial class RuleCompiler {
         bound = new BoundRead(Binding: (read.KeyFrom?.Binding ?? BoundKey.None), Key: read.Key, Kind: read.ValueKind, RowOrdinal: read.RowOrdinal);
         return true;
     }
-    // A bound read's spelling, for the name its slot shows when no authored local holds it.
-    private static string Spell(RuleCompileContext context, BoundRead read) {
-        var row = context.Catalog.Descriptors[read.RowOrdinal].Name;
-
-        return (read.Binding switch {
-            BoundKey.Each => $"{row}[$each]",
-            BoundKey.Member => $"{row}[$member]",
-            _ => (read.Key.IsValid ? $"{row}.{context.Catalog.Keys[read.Key].Value}" : row),
-        });
-    }
     // Every cell a firing of the rule can write, the extension's declared effects included, with every row the arena
     // recomputes from a written one; null when an effect restores state no write set names.
-    private static List<CellAccess>? Footprint(CompiledRule rule, RuleExtensionNeeds needs, RuleCompileContext context) {
-        if (needs.Restores || RuleEffects.ContainsRewind(effects: rule.EffectArms())) {
+    private static List<CellAccess>? Footprint(CompiledRule rule, RuleCompileContext context) {
+        if (RuleEffects.ContainsRewind(effects: rule.EffectArms())) {
             return null;
         }
 
         var writes = new List<CellAccess>();
 
-        rule.CollectWrites(into: writes);
-        writes.AddRange(collection: needs.Writes);
+        CollectExtensionWrites(rule.EffectArms(), context.Catalog, writes);
         for (var index = 0; (index < writes.Count); index++) {
             var row = writes[index].RowOrdinal;
 
@@ -197,180 +211,81 @@ public static partial class RuleCompiler {
         }
     }
 
-    private static RuleExtensionNeeds Declare(RuleExtension? extension, CompiledRule written, RuleCompileContext context) {
-        var needs = new RuleExtensionNeeds(context.Catalog, extension is null ? 0 : written.Locals?.Length ?? 0);
-        if (extension is null) { return needs; }
-
-        context.Extending = true;
+    private static int Declare(RuleExtension extension, CompiledRule written, RuleCompileContext context) {
+        var reads = new HashSet<int>();
+        context.LocalReads = reads;
+        context.SkipReadDiscovery = true;
         try {
-            extension.Declare(written, context, needs);
+            extension.Declare(written, context);
         } finally {
-            context.Extending = false;
+            context.SkipReadDiscovery = false;
+            context.LocalReads = null;
         }
-        return needs;
+        return reads.Count == 0 ? 0 : reads.Max() + 1;
     }
 
-    private static CompiledRule Extend(RuleExtension? extension, CompiledRule placed, RuleExtensionNeeds needs, RuleCompileContext context) {
-        if (extension is null) { return placed; }
-
-        var allowed = new List<CellAccess>();
-        placed.CollectWrites(allowed);
-        allowed.AddRange(needs.Writes);
-        var restores = RuleEffects.Rewinds(placed.EffectArms()).Select(rewind => rewind.Group).ToHashSet(StringComparer.Ordinal);
-        restores.UnionWith(needs.RewindGroups);
-
-        CompiledRule extended;
-        context.Extending = true;
-        try {
-            extended = extension.Extend(placed, context);
-        } finally {
-            context.Extending = false;
-        }
-
-        if (!(placed.Locals ?? []).SequenceEqual(extended.Locals ?? []) ||
-            !(placed.Deferred ?? []).SequenceEqual(extended.Deferred ?? [])) {
-            throw new InvalidOperationException($"Rule '{placed.Name}': its extension changed the priced local layout or phase.");
+    private static CompiledRule Extend(RuleExtension extension, CompiledRule placed, RuleExtensionNeeds needs, RuleCompileContext context) {
+        var extended = extension.Extend(placed, context, needs);
+        if (!(placed.Locals ?? []).SequenceEqual(extended.Locals ?? [])) {
+            throw new InvalidOperationException($"Rule '{placed.Name}': its extension changed the local layout.");
         }
 
         var effects = extended.EffectArms().ToArray();
-        foreach (var rewind in RuleEffects.Rewinds(effects)) {
-            if (!restores.Contains(rewind.Group)) {
-                throw new InvalidOperationException($"Rule '{placed.Name}': its extension restores state without declaring group '{rewind.Group}'.");
-            }
+        var ordinary = new HashSet<IRuleEffect>(placed.Effects, ReferenceEqualityComparer.Instance);
+        var additional = effects.Where(effect => !ordinary.Remove(effect));
+        if (!effects.Take(extended.Effects.Length).SequenceEqual(extended.Effects, ReferenceEqualityComparer.Instance) ||
+            !additional.SequenceEqual(needs.Effects, ReferenceEqualityComparer.Instance)) {
+            throw new InvalidOperationException($"Rule '{placed.Name}': its extension returned different effect arms than it declared.");
         }
 
-        var writes = new List<CellAccess>();
-        CollectExtensionWrites(effects, context.Catalog, writes);
-        foreach (var write in writes) {
-            if (!allowed.Exists(declared => declared.RowOrdinal == write.RowOrdinal &&
-                (!declared.Key.IsValid || (declared.Key == write.Key && declared.Reach == write.Reach)))) {
-                throw new InvalidOperationException($"Rule '{placed.Name}': its extension writes row {write.RowOrdinal}, which its declaration did not cover.");
+        if (context.Placement is { } placement) {
+            if (RuleEffects.ContainsRewind(needs.Effects)) {
+                throw new InvalidOperationException($"Rule '{placed.Name}': its extension introduced a restore after placement.");
+            }
+            var writes = new List<CellAccess>();
+            CollectExtensionWrites(needs.Effects, context.Catalog, writes);
+            foreach (var write in writes) {
+                if (!placement.Footprint.Exists(declared => declared.RowOrdinal == write.RowOrdinal &&
+                    (!declared.Key.IsValid || (declared.Key == write.Key && declared.Reach == write.Reach)))) {
+                    throw new InvalidOperationException($"Rule '{placed.Name}': its extension writes row {write.RowOrdinal} outside its declared reach.");
+                }
             }
         }
         return extended;
     }
 
-    // A lexical initializer that stays in its evaluation region can be substituted before type checking
-    // when no consumer asks for absence. Captures and absence-aware uses keep their compiled binding.
-    private static ExpressionProgram PlaceLets(ExpressionProgram expression) {
-        if (!expression.HasLexicalInstructions()) {
-            return expression;
-        }
+    // A lexical wrapper can disappear where its consumer takes a value. Its initializer's
+    // numeric conversion still runs at the read, even when the underlying cell earns a slot.
+    private static bool PlaceLexicalRead(CompiledExpressionToken token, bool answered, RuleException? refusal,
+        RuleCompileContext context, out CompiledExpressionToken replacement, out CompiledExpressionToken? conversion) {
+        replacement = default;
+        conversion = null;
+        if (refusal is not null || token.Operation is not (ExpressionOp.Let or ExpressionOp.LetRead)) { return false; }
 
-        if (AnswersAbsence(expression: expression)) {
-            return expression;
-        }
-
-        var subprograms = expression.Subprograms;
-        Dictionary<int, Instruction>? replaced = null;
-
-        foreach (var (let, value) in OneReadLets(expression: expression)) {
-            if (!ReadInsideOperand(expression: expression, index: let.Index) && !ReadOutsideOwnBodies(expression: expression, let: let)) {
-                (replaced ??= [])[let.Index] = value;
-            }
-        }
-        if (replaced is null) {
-            return expression;
-        }
-
-        return new ExpressionProgram(Instructions: Rewrite(instructions: expression.Instructions)) {
-            Subprograms = [.. subprograms.Select(selector: subprogram => (subprogram with { Instructions = Rewrite(instructions: subprogram.Instructions) }))],
-        };
-
-        IReadOnlyList<Instruction> Rewrite(IReadOnlyList<Instruction> instructions) {
-            List<Instruction>? output = null;
-
-            for (var index = 0; (index < instructions.Count); index++) {
-                var instruction = instructions[index];
-                var written = (instruction.Payload switch {
-                    InstructionPayload.Let let when replaced.ContainsKey(key: let.Index) => Rewrite(instructions: subprograms[let.Body].Instructions),
-                    InstructionPayload.LetRead read when replaced.TryGetValue(key: read.Index, value: out var replacement) => [replacement],
-                    _ => null,
-                });
-
-                if (written is null) {
-                    output?.Add(item: instruction);
-                    continue;
-                }
-
-                output ??= [.. instructions.Take(count: index)];
-                output.AddRange(collection: written);
-            }
-
-            return (output ?? instructions);
-        }
-    }
-    // Every let of a program whose initializer is one state or channel read, with that read's instruction.
-    private static IEnumerable<(InstructionPayload.Let Let, Instruction Value)> OneReadLets(ExpressionProgram expression) {
-        foreach (var instructions in expression.Subprograms.Select(selector: static subprogram => subprogram.Instructions).Prepend(element: expression.Instructions)) {
-            foreach (var instruction in instructions) {
-                if ((instruction.Payload is InstructionPayload.Let let) && (((uint)let.Value) < ((uint)expression.Subprograms.Count)) &&
-                    (expression.Subprograms[let.Value].Instructions is [{ Payload: InstructionPayload.State } value])) {
-                    yield return (let, value);
-                }
-            }
-        }
-    }
-    // Whether a let is read inside a program an operand carries (a key or a channel's expression argument), at any
-    // depth.
-    private static bool ReadInsideOperand(ExpressionProgram expression, int index) {
-        foreach (var instructions in expression.Subprograms.Select(selector: static subprogram => subprogram.Instructions).Prepend(element: expression.Instructions)) {
-            foreach (var instruction in instructions) {
-                if ((instruction.Payload is InstructionPayload.State state) && (Carries(reference: state.Name) || Carries(reference: state.Key))) {
-                    return true;
-                }
+        var input = token;
+        while (input is { Operation: ExpressionOp.Let or ExpressionOp.LetRead, Call.Body.Tokens: var body }) {
+            if (body is [var read]) {
+                input = read;
+            } else if (body is [var convertedRead, { Operation: ExpressionOp.ToFixed } promote] && conversion is null) {
+                input = convertedRead;
+                conversion = promote;
+            } else {
+                return false;
             }
         }
 
+        if (input.Operand is LocalOperand) {
+            replacement = input;
+            return true;
+        }
+        if (!answered && input.Operand is StateCellOperand cell) {
+            var value = cell.AnsweringAbsence(false);
+            if (TryBound(context, value, [], out _)) {
+                replacement = input with { Operand = value };
+                return true;
+            }
+        }
         return false;
-
-        bool Carries(StateChannelRef? reference) => (reference?.Call?.Arguments ?? []).Any(predicate: argument => argument switch {
-            ChannelArgument.Expression { Program: var program } => Reads(program: program),
-            ChannelArgument.Zone { Program: var program } => Reads(program: program),
-            _ => false,
-        });
-        bool Reads(ExpressionProgram program) => program.Subprograms.Select(selector: static subprogram => subprogram.Instructions).Prepend(element: program.Instructions)
-            .Any(predicate: instructions => instructions.Any(predicate: instruction => ((instruction.Payload is InstructionPayload.LetRead read) && (read.Index == index)) ||
-                ((instruction.Payload is InstructionPayload.State state) && (Carries(reference: state.Name) || Carries(reference: state.Key)))));
-    }
-    // Whether anything in a program answers absence (isAbsent, the left of `??`).
-    private static bool AnswersAbsence(ExpressionProgram expression) =>
-        expression.Subprograms.Select(selector: static subprogram => subprogram.Instructions).Prepend(element: expression.Instructions)
-            .Any(predicate: static instructions => instructions.Any(predicate: static instruction => (instruction.Operation is ExpressionOp.IsAbsent or ExpressionOp.Coalesce)));
-    // Whether a let is read outside the bodies it owns: its body and the lets' bodies and initializers inside it, which
-    // run in its own evaluation region; a fold's or a function's body runs apart.
-    private static bool ReadOutsideOwnBodies(ExpressionProgram expression, InstructionPayload.Let let) {
-        var total = 0;
-
-        foreach (var instructions in expression.Subprograms.Select(selector: static subprogram => subprogram.Instructions).Prepend(element: expression.Instructions)) {
-            total += instructions.Count(predicate: instruction => (instruction.Payload is InstructionPayload.LetRead read) && (read.Index == let.Index));
-        }
-
-        var own = 0;
-        var visited = new HashSet<int>();
-
-        Count(body: let.Body);
-
-        return (own < total);
-
-        void Count(int body) {
-            if ((((uint)body) >= ((uint)expression.Subprograms.Count)) || !visited.Add(item: body)) {
-                return;
-            }
-            foreach (var instruction in expression.Subprograms[body].Instructions) {
-                switch (instruction.Payload) {
-                    case InstructionPayload.LetRead read when (read.Index == let.Index):
-                        own++;
-
-                        break;
-                    case InstructionPayload.Let inner:
-                        Count(body: inner.Value);
-                        Count(body: inner.Body);
-
-                        break;
-                }
-            }
-        }
     }
 
     private static CompiledRuleLocal CompileSlot(PlacedSlot slot, RuleCompileContext context) {
@@ -378,6 +293,6 @@ public static partial class RuleCompiler {
         var expression = context.Programs.Intern([new CompiledExpressionToken(
             Operation: ExpressionOp.Operand, Operand: slot.Source, CarrierKind: kind)], kind, kind);
 
-        return new CompiledRuleLocal(CarrierKind: kind, Expression: expression, Kind: kind, Name: slot.Name);
+        return new CompiledRuleLocal(CarrierKind: kind, Expression: expression, Kind: kind, Name: slot.SlotName);
     }
 }

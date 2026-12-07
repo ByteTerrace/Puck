@@ -40,7 +40,8 @@ public static partial class RuleCompiler {
     }
     // One compile of a rule under one placement (null: as written), with `finish` run on the compiled rule while the
     // rule's scope is still open.
-    private static CompiledRule CompileOnce(RuleCompileContext context, Rule rule, bool requireEffects, RulePlacement? placement, Func<CompiledRule, CompiledRule>? finish) {
+    private static CompiledRule CompileOnce(RuleCompileContext context, Rule rule, bool requireEffects, RulePlacement? placement,
+        RuleExtension? extension, Action<CompiledRule>? declare = null, Action<CompiledRule>? finish = null) {
         BeginScope(
             context: context,
             rule: rule
@@ -161,7 +162,23 @@ public static partial class RuleCompiler {
                 Zones: context.Zones
             ) { Deferred = DeferredLocals(gateReads: gateReads, localReads: localReads, count: compiledLocals.Length), ForEachFamily = context.ForEachFamily, Iteration = context.Iteration, MaxFirings = (rule.MaxFirings ?? 0) };
 
-            return ((finish is null) ? compiled : finish(arg: compiled));
+            declare?.Invoke(compiled);
+            if (extension is not null) {
+                var needs = new RuleExtensionNeeds();
+                compiled = Extend(extension, compiled, needs, context);
+                gateReads.UnionWith(needs.CheckReads);
+                if (context.Zones is { } zones) { gateReads.UnionWith(zones.SelectionLocals); }
+                if (needs.CheckAuthoredLocals) {
+                    var firstSlot = placement?.PinnedLocals ?? 0;
+                    var afterSlots = firstSlot + (placement?.Slots.Length ?? 0);
+                    for (var ordinal = 0; ordinal < compiledLocals.Length; ordinal++) {
+                        if (ordinal < firstSlot || ordinal >= afterSlots) { gateReads.Add(ordinal); }
+                    }
+                }
+                compiled = compiled with { Deferred = DeferredLocals(gateReads, localReads, compiledLocals.Length) };
+            }
+            finish?.Invoke(compiled);
+            return compiled;
         } finally {
             context.ClearScope();
         }

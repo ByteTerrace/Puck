@@ -106,29 +106,23 @@ public static partial class WorldFactsCompiler {
     // fire effects of their own and read the rule's locals on the decision's schedule, so they are declared before the
     // rule's bound reads are placed.
     private sealed class DecisionExtension(WorldRule rule, WorldFactsCompileContext world) : RuleExtension {
-        public override void Declare(CompiledRule asWritten, RuleCompileContext context, RuleExtensionNeeds needs) {
-            ArgumentNullException.ThrowIfNull(argument: needs);
+        private string? m_policyIdentity;
 
-            if (CompileDecision(context: world, rule: rule) is not { } decision) {
-                return;
-            }
-
-            needs.CheckAllLocals = true;
-            needs.AddEffects(effects: decision.OnNoChoice);
-            foreach (var option in decision.Options) {
-                needs.AddEffects(effects: option.Effects);
-            }
-        }
-        public override CompiledRule Extend(CompiledRule placed, RuleCompileContext context) {
+        public override CompiledRule Extend(CompiledRule placed, RuleCompileContext context, RuleExtensionNeeds needs) {
             ArgumentNullException.ThrowIfNull(argument: placed);
 
             var compiled = placed;
             var decision = CompileDecision(
+                checkReads: needs.CheckReads,
                 context: world,
+                policyIdentity: ref m_policyIdentity,
                 rule: rule
             );
 
             if (decision is not null) {
+                needs.CheckAuthoredLocals = true;
+                needs.AddEffects(decision.OnNoChoice);
+                foreach (var option in decision.Options) { needs.AddEffects(option.Effects); }
                 if (compiled.MaxFirings > 0) {
                     throw new RuleException(detail: "'maxFirings' bounds a rule's sweep, and a decision chooses per binding on its own period", refusal: RuleRefusal.EffectKindInadmissible, ruleName: rule.Name);
                 }

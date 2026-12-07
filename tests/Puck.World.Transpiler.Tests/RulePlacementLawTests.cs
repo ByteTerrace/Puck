@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Puck.Maths;
 using Puck.State.Rules;
 using Puck.World.Transpiler.Decompiler;
 using Xunit;
@@ -36,7 +37,7 @@ public class RulePlacementLawTests {
         Assert.True(condition: arena.Catalog.TryResolve(handle: out var handle, lane: StateLane.Document, name: row), userMessage: row);
         Assert.True(condition: arena.Catalog.Keys.TryResolve(key: out var cell, name: CellName.Parse(candidate: (key ?? StateRow.SlotKey.Value))), userMessage: key);
 
-        return (arena.TryRead(key: cell, rowOrdinal: handle.Ordinal, value: out var value) ? value.AsInt : 0L);
+        return (arena.TryRead(key: cell, rowOrdinal: handle.Ordinal, value: out var value) ? value.Raw : 0L);
     }
     // Why the document is refused, by the language or by the rule compiler the validator runs.
     private static string Refusal(string source) {
@@ -71,6 +72,30 @@ public class RulePlacementLawTests {
         documentId: "locals"
 
         """;
+
+    [Theory]
+    [InlineData("ring", "symmetry(ring, nodes.a)")]
+    [InlineData("reflect", "symmetry(reflect, cell, mirrors.m, nodes)[\"a\"]")]
+    [InlineData("orthogonal", "symmetry(orthogonal, cell, mirrors.m, nodes)[\"a\"]")]
+    [InlineData("innerProduct", "symmetry(innerProduct, cell, mirrors.m, nodes)[\"a\"]")]
+    public void ASymmetryReadKeepsItsKeyedCellAddresses(string function, string expression) {
+        var (arena, _) = Fire(Header + $$"""
+            state { world {
+              table nodes { a = 5 }
+              table mirrors { m = 2 }
+              slot result = 99
+            } }
+            rule r { result = {{expression}} }
+            """);
+
+        var expected = function switch {
+            "ring" => SymmetryLattice.Ring(5),
+            "reflect" => SymmetryLattice.Reflect(mirror: 2, node: 5),
+            "orthogonal" => SymmetryLattice.AreOrthogonal(5, 2) ? 1 : 0,
+            _ => SymmetryLattice.InnerProduct(5, 2),
+        };
+        Assert.Equal((long)expected, Read(arena, "result"));
+    }
 
     [Fact]
     public void ATransactionFailureArmWritingTheCellKeepsTheLocal() {
@@ -598,24 +623,25 @@ public class RulePlacementLawTests {
 
     private sealed class LocalReadingExtension : RuleExtension {
         private int m_ordinal;
-        public int Calls { get; private set; }
 
-        public override void Declare(CompiledRule asWritten, RuleCompileContext context, RuleExtensionNeeds needs) {
-            m_ordinal = Array.FindIndex(asWritten.Locals!, local => local.Name == "kept");
+        public override void Declare(CompiledRule asWritten, RuleCompileContext context) {
+            m_ordinal = ReadSlot(asWritten, context).Ordinal;
         }
-        public override CompiledRule Extend(CompiledRule placed, RuleCompileContext context) {
-            Calls++;
-            var probe = RuleCompiler.CompileExpression(ExpressionProgram.Parse("$local:kept"), CellKind.Int, placed.Name, "extension", context);
-            var read = Assert.IsType<LocalOperand>(probe.Tokens[0].Operand);
+        public override CompiledRule Extend(CompiledRule placed, RuleCompileContext context, RuleExtensionNeeds needs) {
+            var read = ReadSlot(placed, context);
             var write = (WriteEffect)placed.Effects[0];
             var retained = CompiledProgram.Create([new CompiledExpressionToken(ExpressionOp.Operand,
                 Operand: new LocalOperand(m_ordinal, read.Name, read.ValueKind, read.Source))]);
+            var copy = new WriteEffect(write.RowOrdinal, write.Key, write.KeyFrom, StateWriteKind.Set,
+                CompiledValueSource.FromExpression(retained, CellKind.Int), null, "extension copy");
+            needs.AddEffects([copy]);
 
-            return placed with {
-                Effects = [new WriteEffect(write.RowOrdinal, write.Key, write.KeyFrom, StateWriteKind.Set,
-                    CompiledValueSource.FromExpression(retained, CellKind.Int), null, "extension copy")],
-            };
+            return placed with { Effects = [copy] };
         }
+
+        private static LocalOperand ReadSlot(CompiledRule rule, RuleCompileContext context) =>
+            Assert.IsType<LocalOperand>(RuleCompiler.CompileExpression(ExpressionProgram.Parse("$local:kept"),
+                CellKind.Int, rule.Name, "extension", context).Tokens[0].Operand);
     }
 
     [Fact]
@@ -627,7 +653,8 @@ public class RulePlacementLawTests {
             rule "r" {
               local first = src
               local kept = input + 1
-              result = first + kept
+              local later = src
+              result = first + kept + later
             }
             """);
         var context = WorldFactsCompiler.Context(definition: definition);
@@ -637,7 +664,7 @@ public class RulePlacementLawTests {
         var arena = WorldSlotLanes.Seeded(definition);
 
         _ = new RuleEvaluator(new ArenaEffectHost(arena)).Evaluate([compiled], new RuleLatch(), 1);
-        Assert.Equal(expected: 1, actual: extension.Calls);
+        Assert.Equal(2, compiled.Locals!.Length);
         Assert.Equal(8L, Read(arena, "result"));
     }
 
@@ -725,18 +752,10 @@ public class RulePlacementLawTests {
     }
 
     private sealed class PrependEffect(IRuleEffect effect, bool declared) : RuleExtension {
-        public override void Declare(CompiledRule asWritten, RuleCompileContext context, RuleExtensionNeeds needs) {
+        public override CompiledRule Extend(CompiledRule placed, RuleCompileContext context, RuleExtensionNeeds needs) {
             if (declared) { needs.AddEffects([effect]); }
+            return placed with { Effects = [effect, .. placed.Effects] };
         }
-
-        public override CompiledRule Extend(CompiledRule placed, RuleCompileContext context) =>
-            placed with { Effects = [effect, .. placed.Effects] };
-    }
-
-    private sealed class HeldLayout : RuleExtension {
-        public override void Declare(CompiledRule asWritten, RuleCompileContext context, RuleExtensionNeeds needs) =>
-            needs.AddEffects([new RewindGroupEffect("unreached")]);
-        public override CompiledRule Extend(CompiledRule placed, RuleCompileContext context) => placed;
     }
 
     [Fact]
@@ -779,13 +798,13 @@ public class RulePlacementLawTests {
                 new PrependEffect(new RewindGroupEffect("turn"), declared: false));
             _ = evaluator.Evaluate([compiled], new RuleLatch(), 1);
         });
-        Assert.Contains("restores state without declaring", error.Message, StringComparison.Ordinal);
+        Assert.Contains("returned different effect arms than it declared", error.Message, StringComparison.Ordinal);
         Assert.Equal(7L, Read(arena, "result"));
     }
 
     private const string FoldState = Header + """
         state { world {
-          table driver { "0" = 1 }
+          table driver capacity(1) { "0" = 1 }
           table src { "0" = 7 }
           table items capacity(8) { i = 1 }
           slot answer = 0
@@ -860,20 +879,22 @@ public class RulePlacementLawTests {
             """);
         var context = WorldFactsCompiler.Context(definition);
         var (compiled, _) = WorldFactsCompiler.CompileDocument(definition, context);
-        var held = RuleCompiler.Compile(definition.Rules![0], context, new HeldLayout());
         var arena = WorldSlotLanes.Seeded(definition);
         _ = new RuleEvaluator(new ArenaEffectHost(arena)).Evaluate(compiled, new RuleLatch(), 1);
 
-        Assert.Equal(held.CostBreakdown(context), compiled[0].CostBreakdown(context));
+        Assert.Single(compiled[0].Locals!);
         Assert.Equal(answer, Read(arena, "answer"));
     }
 
-    [Fact]
-    public void ADecisionPricesTheCheckBeforeGivingAFiringReadASlot() {
-        var definition = Compile(FoldState + """
+    [Theory]
+    [InlineData("local saved = src[$each]\n  answer = sum(items, item => saved * item)")]
+    [InlineData("answer = let saved = src[$each] in sum(items, item => saved * item)")]
+    [InlineData("answer = sum(items, item => src[$each] * item)")]
+    public void ADecisionPricesTheCheckBeforeGivingAFiringReadASlot(string body) {
+        string Document(string instructions) => FoldState + $$"""
             rule r {
               forEach: driver
-              answer = let saved = src[$each] in sum(items, item => saved * item)
+              {{instructions}}
               decision {
                 periodSeconds: 1s
                 option "first" { score: 1
@@ -882,21 +903,152 @@ public class RulePlacementLawTests {
                   tail = 2 }
               }
             }
-            """);
+            """;
+        var source = Document(body);
+        CompileAlike(Document("answer = sum(items, item => src[$each] * item)"), source);
+        var definition = Compile(source);
         var context = WorldFactsCompiler.Context(definition);
         var (rules, _) = WorldFactsCompiler.CompileDocument(definition, context);
         var rule = Assert.IsType<CompiledWorldFactsRule>(rules[0]);
         var arena = WorldSlotLanes.Seeded(definition);
         var host = new ArenaEffectHost(arena) { BoundEachKey = arena.Keys.Intern(CellName.Parse("0")) };
         var evaluator = new RuleEvaluator(host);
-        Assert.Equal(BindingsResult.Bound, evaluator.EvaluateBindings(rule));
+        Assert.Equal(BindingsResult.Bound, evaluator.EvaluateBindings(rule, deferred: false));
         Assert.Equal(Verdict.Open, evaluator.Decide(rule.Gate, rule.Name));
         var choice = rule.Decision!.Options.First(option => evaluator.Decide(option.Gate, rule.Name) == Verdict.Open);
+        Assert.Equal(BindingsResult.Bound, evaluator.EvaluateBindings(rule, deferred: true));
         _ = evaluator.FireEffects(rule.Effects, rule.Name, host.Tick, 1, out _, continuation: new Choose(choice.Effects));
 
         Assert.Equal(9L, rule.CostBreakdown(context).Check.Units);
         Assert.Equal(7L, Read(arena, "answer"));
         Assert.Equal(1L, Read(arena, "tail"));
+    }
+
+    [Theory]
+    [InlineData("local saved = src[$each]", "saved", "sum(items, item => saved * item)")]
+    [InlineData("", "let saved = src[$each] in saved", "let saved = src[$each] in sum(items, item => saved * item)")]
+    [InlineData("", "src[$each]", "sum(items, item => src[$each] * item)")]
+    public void DecisionGatesAndScoresShareTheBindingTheyPrice(string local, string gate, string score) {
+        string Document(string declaration, string condition, string points) => FoldState + $$"""
+            rule r {
+              forEach: driver
+              {{declaration}}
+              decision {
+                periodSeconds: 1s
+                option "well" {
+                  when ({{condition}}) > 0
+                  score: {{points}}
+                  answer = 1
+                }
+                option "fallback" { score: 6
+                  answer = 2 }
+              }
+            }
+            """;
+        var source = Document(local, gate, score);
+        CompileAlike(Document("", "src[$each]", "sum(items, item => src[$each] * item)"), source);
+        var definition = Compile(source);
+        var (rules, _) = WorldFactsCompiler.CompileDocument(definition);
+        var rule = Assert.IsType<CompiledWorldFactsRule>(rules[0]);
+        var arena = WorldSlotLanes.Seeded(definition);
+        var host = new ArenaEffectHost(arena) { BoundEachKey = arena.Keys.Intern(CellName.Parse("0")) };
+        var evaluator = new RuleEvaluator(host);
+        Assert.Equal(BindingsResult.Bound, evaluator.EvaluateBindings(rule, deferred: false));
+        var decision = rule.Decision!;
+        var option = decision.Options.Where(option => evaluator.Decide(option.Gate, rule.Name) == Verdict.Open)
+            .MaxBy(option => {
+                var frame = new EvaluationFrame(host);
+                var score = RuleExpressions.Evaluate(ref frame, option.Score, decision.ScoreKind);
+                Assert.True(score.TryFinite(out var raw));
+                return raw;
+            });
+        Assert.Equal(BindingsResult.Bound, evaluator.EvaluateBindings(rule, deferred: true));
+        _ = evaluator.FireEffects(option!.Effects, rule.Name, host.Tick, 1, out _);
+        Assert.Equal(1L, Read(arena, "answer"));
+    }
+
+    [Theory]
+    [InlineData("local saved = a[$each]\n  answer = sum(items, item => saved * item)")]
+    [InlineData("answer = let saved = a[$each] in sum(items, item => saved * item)")]
+    [InlineData("answer = sum(items, item => a[$each] * item)")]
+    public void AWinningFoldSlotCannotCarryALosingBranchSlot(string fold) {
+        string Document(string body) => Header + $$"""
+            state { world {
+              table a { near = 7 }
+              table b { k = 3 }
+              table driver capacity(1) { near = 0 }
+              table items capacity(8) { first = 1, second = 2 }
+              slot flag = 1
+              slot answer = 0
+              slot x = 0
+              slot y = 0
+            } }
+            rule r {
+              forEach: driver
+              {{body}}
+              if flag > 0 { x = b.k } else { y = b.k }
+            }
+            """;
+        var source = Document(fold);
+        CompileAlike(Document("answer = sum(items, item => a[$each] * item)"), source);
+        var (arena, rules) = Fire(source);
+        Assert.Single(rules[0].Locals!);
+        Assert.Equal(21L, Read(arena, "answer"));
+        Assert.Equal(3L, Read(arena, "x"));
+        Assert.Equal(0L, Read(arena, "y"));
+    }
+
+    [Theory]
+    [InlineData("local saved = src.a", "saved", "saved * 0.5 + (other.missing ?? 3)")]
+    [InlineData("", "(let saved = src.a in saved)", "let saved = src.a in saved * 0.5 + (other.missing ?? 3)")]
+    [InlineData("", "src.a", "src.a * 0.5 + (other.missing ?? 3)")]
+    public void AbsenceOnAnotherReadDoesNotKeepALexicalSlot(string local, string read, string fixedExpression) {
+        string Document(string declaration, string operand, string arithmetic) => Header + $$"""
+            state { world {
+              table src { a = 8 }
+              table other { present = 2 }
+              slot plain = 0
+              slot answer: Fixed = 0.0
+            } }
+            rule r {
+              {{declaration}}
+              plain = {{operand}} + (other.missing ?? 3)
+              answer = {{arithmetic}}
+            }
+            """;
+        var source = Document(local, read, fixedExpression);
+        CompileAlike(Document("", "src.a", "src.a * 0.5 + (other.missing ?? 3)"), source);
+        var (arena, _) = Fire(source);
+        Assert.Equal(11L, Read(arena, "plain"));
+        Assert.Equal(FixedQ4816.FromInteger(7).Value, Read(arena, "answer"));
+    }
+
+    [Theory]
+    [InlineData("local index = sel.k", "count($zones[index]) + count($zones[index])")]
+    [InlineData("", "let index = sel.k in count($zones[index]) + count($zones[index])")]
+    [InlineData("", "count($zones[let index = sel.k in index]) + count($zones[let index = sel.k in index])")]
+    [InlineData("", "count($zones[sel.k]) + count($zones[sel.k])")]
+    public void ZoneIndexSpellingsSelectTheSameRowAndShareItsCheck(string local, string expression) {
+        const string Direct = "count($zones[sel.k]) + count($zones[sel.k])";
+        string Document(string declaration, string result) => Header + $$"""
+            state { world {
+              table cards { a = 1, b = 1 }
+              pile low of cards capacity(2) { a }
+              pile high of cards capacity(2) { a b }
+              table sel { k = 1 }
+              slot answer = 0
+            } }
+            rule r {
+              zones [low high]
+              {{declaration}}
+              answer = {{result}}
+            }
+            """;
+        var source = Document(local, expression);
+        CompileAlike(Document("", Direct), source);
+        var (arena, rules) = Fire(source);
+        Assert.Equal(4L, Read(arena, "answer"));
+        Assert.Single(rules[0].Zones!.References);
     }
 
     private sealed class Choose(IRuleEffect[] effects) : IFiringContinuation {
@@ -985,6 +1137,8 @@ public class RulePlacementLawTests {
         public Fact Read(RegionOccupancyOperand operand) => throw new NotSupportedException();
         public Fact Read(PlacementInfluenceOperand operand) => throw new NotSupportedException();
         public Fact Read(MachineMemoryOperand operand) => throw new NotSupportedException();
+        public Fact Read(WorldAimOperand operand) => throw new NotSupportedException();
+        public Resolved<string> ReadName(WorldAimNameOperand operand) => throw new NotSupportedException();
         public Fact Read(ArgBodyOperand operand) => throw new NotSupportedException();
         public Fact Read(BodyDistanceOperand operand) => throw new NotSupportedException();
         public Fact Read(LineOfSightOperand operand) => throw new NotSupportedException();

@@ -243,7 +243,9 @@ public static partial class WorldFactsCompiler {
     /// <param name="context">The compile context, with the rule's scope open.</param>
     /// <returns>The compiled policy, or <see langword="null"/>.</returns>
     /// <exception cref="RuleException">The policy is malformed.</exception>
-    public static CompiledWorldFactsDecision? CompileDecision(WorldRule rule, WorldFactsCompileContext context) {
+    /// <param name="checkReads">The local reads made by eligibility and scoring.</param>
+    /// <param name="policyIdentity">The authored identity shared by the placement trials.</param>
+    private static CompiledWorldFactsDecision? CompileDecision(WorldRule rule, WorldFactsCompileContext context, HashSet<int> checkReads, ref string? policyIdentity) {
         ArgumentNullException.ThrowIfNull(argument: context);
         ArgumentNullException.ThrowIfNull(argument: rule);
 
@@ -314,6 +316,7 @@ public static partial class WorldFactsCompiler {
 
             try {
                 options[index] = CompileOption(
+                    checkReads: checkReads,
                     context: context,
                     decision: decision,
                     option: option,
@@ -333,6 +336,7 @@ public static partial class WorldFactsCompiler {
                 ruleName: rule.Name
             );
         } catch (RuleException error) { throw error.Within(segment: "decision.onNoChoice"); }
+        context.LocalReads = checkReads;
         try {
             interrupt = ((decision.Interrupt is null)
                 ? null
@@ -343,6 +347,7 @@ public static partial class WorldFactsCompiler {
                 )
             );
         } catch (RuleException error) { throw error.Within(segment: "decision.interrupt"); }
+        finally { context.LocalReads = null; }
 
         // The policy's own branches carry facts, so the rule's needs are read off them too.
         RuleDataflow.CollectGateFacts(
@@ -376,7 +381,7 @@ public static partial class WorldFactsCompiler {
             OnNoChoice: onNoChoice,
             Options: options,
             PeriodTicks: period,
-            PolicyIdentity: JsonSerializer.Serialize(
+            PolicyIdentity: policyIdentity ??= JsonSerializer.Serialize(
                 jsonTypeInfo: WorldJsonContext.Default.WorldRule,
                 value: rule
             ),
@@ -402,7 +407,7 @@ public static partial class WorldFactsCompiler {
             subject: "decision"
         );
     }
-    private static CompiledWorldFactsDecisionOption CompileOption(WorldDecisionOption option, WorldRule rule, WorldDecision decision, WorldFactsCompileContext context, Func<string, RuleException> refuse) {
+    private static CompiledWorldFactsDecisionOption CompileOption(WorldDecisionOption option, WorldRule rule, WorldDecision decision, WorldFactsCompileContext context, Func<string, RuleException> refuse, HashSet<int> checkReads) {
         CompiledWorldFactsDecisionNeighbors? neighbors = null;
 
         if (option.Neighbors is { } source) {
@@ -448,6 +453,7 @@ public static partial class WorldFactsCompiler {
                 ruleName: rule.Name
             );
 
+            context.LocalReads = checkReads;
             return new CompiledWorldFactsDecisionOption(
                 Effects: effects,
                 Gate: RuleCompiler.CompileGate(
@@ -466,6 +472,7 @@ public static partial class WorldFactsCompiler {
                 )
             );
         } finally {
+            context.LocalReads = null;
             context.BindingScope = scope;
         }
     }

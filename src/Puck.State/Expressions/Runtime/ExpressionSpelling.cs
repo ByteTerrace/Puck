@@ -902,6 +902,20 @@ public static partial class ExpressionSpelling {
                 length: length,
                 startIndex: index
             );
+            // Document indices can be printed through the channel grammar. A source index can
+            // also carry lexical declarations; in that case respell reserved names inside it.
+            if (StateChannelRef.IsLiveZoneSpelling(name)) {
+                if (TryParse(name[RuleFacts.LiveZonePrefix.Length..^1], out var zone, out _) &&
+                    TryPrintSource(new ExpressionProgram([Instruction.Operand(StateChannelRef.OfCall(
+                        new ChannelCall("zones", [new ChannelArgument.Zone(zone)])))]), out var selection)) {
+                    into.Append(selection);
+                    index += length;
+                } else {
+                    into.Append(RuleFacts.LiveZonePrefix);
+                    index += RuleFacts.LiveZonePrefix.Length;
+                }
+                continue;
+            }
             var before = (index - 1);
             var after = (index + length);
 

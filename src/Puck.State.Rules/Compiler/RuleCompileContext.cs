@@ -208,7 +208,6 @@ public class RuleCompileContext : IRuleCostContext {
     internal bool SkipReadDiscovery { get; set; }
     // Whether a document project's own compile is running in the rule's scope (RuleExtension): its reads keep their
     // own schedule, so no let of it is placed and no local it did not declare may be read.
-    internal bool Extending { get; set; }
     /// <summary>Gets the per-compile scratch a family may cache into, cleared when the compile ends.</summary>
     public IDictionary<string, object> Scope => m_scope;
     /// <summary>Gets the authored simulation rate, in ticks per second.</summary>
@@ -314,7 +313,6 @@ public class RuleCompileContext : IRuleCostContext {
         SlotReads.Clear();
         ReadOccurrences.Clear();
         SkipReadDiscovery = false;
-        Extending = false;
         Zones = null;
 
         KeyExpressions.Clear();

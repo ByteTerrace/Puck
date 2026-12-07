@@ -295,8 +295,9 @@ public static partial class RuleCompiler {
                 }
             }
             foreach (var member in members) {
-                ValidateUndoEffects(rules[member].Effects, context, name);
-                if (RuleEffects.ContainsRewind(effects: rules[member].EffectArms())) {
+                var arms = rules[member].EffectArms();
+                ValidateUndoEffects(arms, context, name);
+                if (RuleEffects.ContainsRewind(effects: arms)) {
                     throw Malformed(detail: $"contains rewindGroup in member '{rules[member].Name}' — rewind is fired by a standalone authorizing rule");
                 }
             }

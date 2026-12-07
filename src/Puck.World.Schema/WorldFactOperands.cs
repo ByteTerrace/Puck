@@ -519,7 +519,7 @@ public sealed class WorldIdentityFactOperand : WorldFactOperand {
 /// <summary>A <c>$pair:&lt;bodyRefA&gt;:&lt;bodyRefB&gt;</c> cell key, resolved from the two bodies' indices at
 /// evaluation. Reads resolve only an already-admitted key; a state-writing effect admits its pair key inside the
 /// firing's journal scope.</summary>
-public sealed class WorldPairKeyFact : KeyFact<IWorldFacts>, IRuleKey, IWorldDisclosedFact {
+public sealed class WorldPairKeyFact : KeyFact<IWorldFacts>, IRuleKey, IWorldDisclosedFact, IEquatable<WorldPairKeyFact> {
     private readonly PairKeyFact m_key;
 
     /// <summary>Initializes the key.</summary>
@@ -529,6 +529,14 @@ public sealed class WorldPairKeyFact : KeyFact<IWorldFacts>, IRuleKey, IWorldDis
 
         m_key = key;
     }
+
+    /// <inheritdoc/>
+    public bool Equals(WorldPairKeyFact? other) => other is not null &&
+        m_key.BodyA.Equals(other.m_key.BodyA) && m_key.BodyB.Equals(other.m_key.BodyB);
+    /// <inheritdoc/>
+    public override bool Equals(object? obj) => obj is WorldPairKeyFact other && Equals(other);
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(m_key.BodyA, m_key.BodyB);
 
     /// <summary>Appends the rows the two body references resolve through: a cell reference's row and an extremum's
     /// keyed row.</summary>

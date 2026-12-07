@@ -84,7 +84,7 @@ public static partial class RuleCompiler {
                 }
             }
 
-            var compiled = ResolveOperand(cell: cell, context: context, operand: StateChannelRef.OfCall(call: call with { Arguments = arguments }), site: in site);
+            var compiled = ResolveRead(cell: cell, context: context, operand: StateChannelRef.OfCall(call: call with { Arguments = arguments }), site: in site);
 
             if (((kind is { } agreed) && (agreed != compiled.Operand.ValueKind)) || ((addresses >= 0) && (addresses != compiled.Operand.Addresses.Length))) {
                 throw new RuleException(
@@ -659,10 +659,6 @@ public static partial class RuleCompiler {
             if (throughSlot) {
                 throw new InvalidOperationException(message: $"Local '{bound}' is written in place, but a reference reads it through its slot.");
             }
-            if (context.Extending) {
-                throw new InvalidOperationException(message: $"Rule '{ruleName}': its extension reads local '{bound}', which its declaration (RuleExtension.Declare) did not read, so the local is written in place.");
-            }
-
             var operand = substituted.Expression.Tokens[0].Operand!;
 
             // A local written in place over another local, or over a read that shares a slot, reads that slot.
@@ -1439,12 +1435,8 @@ public static partial class RuleCompiler {
             );
         }
 
-        var source = ResolveOperand(
-            context: context,
-            cell: key,
-            operand: StateChannelRef.Parse(spelling: rowName),
-            site: site with { AllowText = false }
-        );
+        var cellSite = site with { AllowText = false };
+        var source = ResolveCell(rowName, key, in cellSite);
 
         if (source.Operand is not StateCellOperand { RowFrom: null } sourceCell) {
             throw Malformed(
@@ -1476,21 +1468,7 @@ public static partial class RuleCompiler {
                 value: "cell:"
             )) {
                 var reference = argument["cell:".Length..];
-                var dot = reference.IndexOf(value: '.');
-                var otherKey = ((dot < 0)
-                    ? null
-                    : reference[(dot + 1)..]
-                );
-                var otherRow = ((dot < 0)
-                    ? reference
-                    : reference[..dot]
-                );
-                var resolved = ResolveOperand(
-                    context: context,
-                    cell: StateChannelRef.OfNullable(spelling: otherKey),
-                    operand: StateChannelRef.Parse(spelling: otherRow),
-                    site: site with { AllowText = false }
-                );
+                var resolved = ResolveCell(reference, null, in cellSite);
 
                 if (resolved.Operand is not StateCellOperand { KeyFrom: null } otherCell) {
                     throw Malformed(
@@ -1535,6 +1513,15 @@ public static partial class RuleCompiler {
                 : CellKind.Int)
             )
         );
+
+        ResolvedOperand ResolveCell(string reference, StateChannelRef? explicitKey, in OperandSite cellSite) {
+            if (explicitKey is null && context.FindRow(reference) is null &&
+                ExpressionSpelling.TryParse(reference, out var parsed, out _) &&
+                parsed.Instructions is [{ Payload: InstructionPayload.State address }]) {
+                return ResolveRead(address.Name, address.Key, in cellSite, context);
+            }
+            return ResolveRead(StateChannelRef.Parse(reference), explicitKey, in cellSite, context);
+        }
     }
     // $table:<name>:<key> for a single-value table, $table:<name>:<column>:<key> for a column table.
     private static ResolvedOperand ResolveTableOperand(string name, StateChannelRef? key, string ruleName, RuleCompileContext context, string keyFieldLabel) {

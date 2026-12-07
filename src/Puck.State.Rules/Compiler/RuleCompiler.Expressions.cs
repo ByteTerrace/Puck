@@ -323,8 +323,6 @@ public static partial class RuleCompiler {
             );
         }
 
-        expression = PlaceLets(expression);
-
         return CompileInstructions(
             argumentKinds: [],
             calling: [],
@@ -524,6 +522,7 @@ public static partial class RuleCompiler {
         var current = 0;
         var inferLiterals = infer ?? (resultKind is null || HasTruth(authored, expression.Subprograms));
         Dictionary<int, LetResult>? lexicalReads = null;
+        Dictionary<int, CompiledExpressionToken>? lexicalConversions = null;
 
         // Context flows backwards through numeric operations before folding. Kinds only widen, so each
         // instruction can request another pass at most once; discrete results remain conversion boundaries.
@@ -605,21 +604,9 @@ public static partial class RuleCompiler {
                 } else if (!answered && lexical.Refusal is { } refused) {
                     throw refused;
                 }
-                if (tokens[read] is { Operation: ExpressionOp.LetRead, Call.Body.Tokens: [{ Operation: ExpressionOp.Operand, Operand: var initializer }] }) {
-                    var replacement = initializer switch {
-                        LocalOperand => initializer,
-                        StateCellOperand cell when !answered && lexical.Refusal is null && !context.Extending &&
-                            (context.Placement is null || TryBound(context, cell.AnsweringAbsence(false), context.Placement.Footprint, out _))
-                            => cell.AnsweringAbsence(false),
-                        _ => null,
-                    };
-                    // The discovery compile keeps the lexical layout it is pricing. A trial can eliminate
-                    // this capture because a bound read has the same value at the declaration and the use.
-                    if (replacement is not null && context.Placement is not null) {
-                        tokens[read] = new CompiledExpressionToken(ExpressionOp.Operand, Operand: replacement, CarrierKind: tokens[read].CarrierKind);
-                    } else if (replacement is StateCellOperand discovery) {
-                        _ = PlaceRead(discovery, context);
-                    }
+                if (PlaceLexicalRead(tokens[read], answered, lexical.Refusal, context, out var replacement, out var conversion)) {
+                    tokens[read] = replacement;
+                    if (conversion is { } promoted) { (lexicalConversions ??= [])[read] = promoted; }
                 }
             } else if ((tokens[read].Operand is StateCellOperand cell) && !context.SubstitutedReads.Contains(item: cell)) {
                 // A read standing for a local written in place answers absence as the local did, whatever reads it.
@@ -648,7 +635,7 @@ public static partial class RuleCompiler {
             kind: kind,
             tokens: ShortCircuit(tokens: WithPromotions(), context: context, kind: kind)
         );
-        if (context.Placement is null || !lowered.Any(EmptyScope)) { return lowered; }
+        if (!lowered.Any(EmptyScope)) { return lowered; }
 
         var flattened = new List<CompiledExpressionToken>(lowered.Length);
         foreach (var token in lowered) {
@@ -663,11 +650,12 @@ public static partial class RuleCompiler {
             token is { Operation: ExpressionOp.Let, PreservesAbsence: true, Call: CompiledLet { Slots.Length: 0 } };
 
         CompiledExpressionToken[] WithPromotions() {
-            var count = promotions.Count(static promotion => promotion.HasValue);
+            var count = promotions.Count(static promotion => promotion.HasValue) + (lexicalConversions?.Count ?? 0);
             if (count == 0) { return tokens; }
             var lowered = new List<CompiledExpressionToken>(tokens.Length + count);
             for (var index = 0; index < tokens.Length; index++) {
                 lowered.Add(tokens[index]);
+                if (lexicalConversions?.TryGetValue(index, out var conversion) == true) { lowered.Add(conversion); }
                 if (promotions[index] is { } promotion) {
                     lowered.Add(ConversionToken(operation: promotion.Operation, input: promotion.Input));
                 }

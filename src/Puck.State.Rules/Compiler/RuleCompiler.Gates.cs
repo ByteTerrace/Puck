@@ -630,8 +630,8 @@ public static partial class RuleCompiler {
             // An entry of a family table is live at any index, a literal one included: `$zones[2]` is entry 2's member
             // at the binding's own key, which differs per binding, so a fixed index there still selects a row live; a
             // literal family index (`pile[2]`, read as `pile[2][card]`) selects its one member.
-            if (zoneProgram is not null) {
-                index = CompileZoneIndex(zoneProgram, context, ruleName, where);
+            if (overZones && (zoneProgram ?? ParseZoneIndex(inner)) is { } zoneIndex) {
+                index = CompileZoneIndex(zoneIndex, context, ruleName, where);
             } else if ((!overZones || (context.Zones is { PerBinding: true })) && long.TryParse(s: inner, style: System.Globalization.NumberStyles.None, provider: System.Globalization.CultureInfo.InvariantCulture, result: out var literal)) {
                 index = CompileKeyExpression(
                     context: context,
@@ -647,18 +647,7 @@ public static partial class RuleCompiler {
                 ruleName: ruleName,
                 verb: where
             )) {
-                // A zone argument is an expression program. Its canonical spelling omits parentheses around
-                // a slot read. In a cell-key position the same name would be a literal key.
-                if (!overZones || !ExpressionSpelling.TryParse(text: inner, program: out var program, error: out _) ||
-                    program.Instructions is not [{ Payload: InstructionPayload.State { Name.Name: not null, Key: null } }]) {
-                    throw Malformed(detail: $"index '{inner}' is not live — a live row is chosen by a cell, a bound token, a binding, or an expression; a fixed row is named by its row");
-                }
-                index = CompileKeyExpression(
-                    context: context,
-                    expression: program,
-                    ruleName: ruleName,
-                    where: where
-                );
+                throw Malformed(detail: $"index '{inner}' is not live — a live row is chosen by a cell, a bound token, a binding, or an expression; a fixed row is named by its row");
             }
         } finally {
             context.LocalReads = outerReads;
@@ -691,13 +680,18 @@ public static partial class RuleCompiler {
         return true;
     }
 
+    private static ExpressionProgram? ParseZoneIndex(string text) =>
+        ExpressionSpelling.TryParse(text: text, program: out var program, error: out _) ? program : null;
+
     private static CompiledCellRef CompileZoneIndex(ExpressionProgram program, RuleCompileContext context, string ruleName, string where) {
         if (program.Instructions is [{ Payload: InstructionPayload.State state }]) {
             if (state.Key is null && state.Name.Call is not null &&
+                !state.Name.Spelling.StartsWith(RuleFacts.LocalPrefix, StringComparison.Ordinal) &&
                 TryResolveDynamicKey(state.Name, ruleName, context, where, "index", out var binding)) {
                 return binding;
             }
             if (state.Name.Name is { } row && state.Key is { } key &&
+                context.FindRow(row) is { Kind: CellKind.Text } &&
                 (key.Name is not null || RuleBindingTokens.OfKeyToken(key.Spelling) != BoundKey.None)) {
                 return ResolveCellRef(row, key.Spelling, ruleName, context, where);
             }
