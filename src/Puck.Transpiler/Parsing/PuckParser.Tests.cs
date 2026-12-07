@@ -837,7 +837,8 @@ public static partial class PuckParser {
         moduleName = ReadDottedIdentifier(
             context: context,
             expectedAfterDotMessage: "Expected a module name after '.'",
-            initialName: moduleName
+            initialName: moduleName,
+            nameSpan: out var nameSpan
         );
         SkipWhiteSpace(context: context);
 
@@ -846,7 +847,8 @@ public static partial class PuckParser {
             context: context,
             functionName: moduleName,
             line: callLine,
-            startOffset: callStart
+            startOffset: callStart,
+            nameSpan: nameSpan
         );
     }
     private static void RefuseOutOfOrderTestBlock(DiagnosticBag? diagnostics, bool already, string keyword, string name, SourceSpan span) {

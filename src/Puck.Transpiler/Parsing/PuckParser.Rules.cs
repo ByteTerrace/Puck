@@ -1288,8 +1288,10 @@ public static partial class PuckParser {
         }
 
         if (TryReadName(admitted: NameForms.Identifier | NameForms.String, context: context, spelling: out var callSpelling, text: out var callId)) {
+            SourceSpan? calleeSpan = null;
             if (!callSpelling.Quoted && TryReadQualifiedCallee(callee: out var qualified, context: context, initialName: callId)) {
                 callId = qualified;
+                calleeSpan = NameTailSpan(context, callId);
             }
             SkipWhiteSpace(context: context);
             if (cursor.Current == '(') {
@@ -1298,7 +1300,8 @@ public static partial class PuckParser {
                     context: context,
                     functionName: callId,
                     line: line,
-                    startOffset: startOffset
+                    startOffset: startOffset,
+                    nameSpan: calleeSpan
                 );
                 var len = (cursor.Offset - startOffset);
 

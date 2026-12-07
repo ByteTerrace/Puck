@@ -52,20 +52,7 @@ public static class SourceLexemes {
             }
         }
 
-        public int SkipTrivia(int offset, bool sameLine = false) {
-            while (offset < Source.Length) {
-                if (char.IsWhiteSpace(Source[offset])) {
-                    if (sameLine && Source[offset] is '\r' or '\n') { break; }
-                    offset++;
-                } else if (At(offset) is { IsComment: true } comment) {
-                    if (sameLine && (comment.Kind == Kind.LineComment || HasLineBreak(offset, comment.End))) { break; }
-                    offset = comment.End;
-                } else {
-                    break;
-                }
-            }
-            return offset;
-        }
+        public int SkipTrivia(int offset, bool sameLine = false) => SourceLexemes.SkipTrivia(Source, offset, sameLine, this);
 
         public bool HasLineBreak(int start, int end) => Source.AsSpan(start, end - start).IndexOfAny('\r', '\n') >= 0;
 
@@ -85,10 +72,7 @@ public static class SourceLexemes {
             return -1;
         }
 
-        public SourceSpan Span(int start, int end) {
-            var (line, column) = PuckParser.GetLineAndColumn(Source, start);
-            return new SourceSpan(start, end - start, line, column);
-        }
+        public SourceSpan Span(int start, int end) => SourceLexemes.Span(Source, start, end);
 
         public PuckParseException Fault(int start, string message, string code = PuckDiagnosticCodes.Syntax, int length = 1) {
             var span = Span(start, start + length);
@@ -104,6 +88,37 @@ public static class SourceLexemes {
         }
 
         public void Pair(int open, int close) => m_closes[open] = close;
+    }
+
+    /// <summary>Returns the source span between two offsets.</summary>
+    /// <param name="source">The source text.</param>
+    /// <param name="start">The inclusive start offset.</param>
+    /// <param name="end">The exclusive end offset.</param>
+    /// <returns>The span with the parser's line and column coordinates.</returns>
+    public static SourceSpan Span(string source, int start, int end) {
+        var (line, column) = PuckParser.GetLineAndColumn(source, start);
+        return new SourceSpan(start, end - start, line, column);
+    }
+
+    /// <summary>Returns the offset after the whitespace and comments at an offset.</summary>
+    /// <param name="source">The source text.</param>
+    /// <param name="offset">The start offset.</param>
+    /// <returns>The next non-trivia offset, or the end of the source.</returns>
+    public static int SkipTrivia(string source, int offset) => SkipTrivia(source, offset, false, null);
+
+    private static int SkipTrivia(string source, int offset, bool sameLine, Index? tokens) {
+        while (offset < source.Length) {
+            if (char.IsWhiteSpace(source[offset])) {
+                if (sameLine && source[offset] is '\r' or '\n') { break; }
+                offset++;
+            } else if ((tokens?.At(offset) ?? ReadComment(source, offset)) is { IsComment: true } comment) {
+                if (sameLine && (comment.Kind == Kind.LineComment || source.AsSpan(offset, comment.End - offset).IndexOfAny('\r', '\n') >= 0)) { break; }
+                offset = comment.End;
+            } else {
+                break;
+            }
+        }
+        return offset;
     }
 
     /// <summary>Trims trailing whitespace and comments from a syntax span.</summary>

@@ -1,12 +1,16 @@
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Lowering;
+using Puck.Transpiler.Parsing;
 using Operand = Puck.State.ExpressionSpelling;
 
 namespace Puck.Transpiler.Modules;
 
 /// <summary>An authored declaration or use of a compile-time name.</summary>
-public readonly record struct DocumentSymbolSite(string Path, SourceSpan Span, string Kind);
+public readonly record struct DocumentSymbolSite(string Path, SourceSpan Span, string Kind) {
+    /// <summary>Gets the name's authored range when the site spans a larger construct.</summary>
+    public SourceSpan? NameSpan { get; init; }
+}
 /// <summary>Reads source locations from the compiler's declaration and lexical scope.</summary>
 public sealed class DocumentSymbols {
     private readonly DocumentNode m_document;
@@ -31,10 +35,10 @@ public sealed class DocumentSymbols {
     }
 
     private DocumentSymbolSite? Constant(string name) => (m_constants.TryGetValue(key: name, value: out var let)
-        ? new DocumentSymbolSite(Path: (let.DefinitionPath ?? m_path), Span: let.Span, Kind: ((let.Value is FunctionExpressionNode) ? "function" : "let"))
+        ? new DocumentSymbolSite(Path: (let.DefinitionPath ?? m_path), Span: let.Span, Kind: ((let.Value is FunctionExpressionNode) ? "function" : "let")) { NameSpan = let.NameSpan }
         : null);
     private DocumentSymbolSite? Template(string name) => (m_scope.Templates.TryGetValue(key: name, value: out var template)
-        ? new DocumentSymbolSite(Path: (template.DefinitionPath ?? m_path), Span: template.Span, Kind: "template")
+        ? new DocumentSymbolSite(Path: (template.DefinitionPath ?? m_path), Span: template.Span, Kind: "template") { NameSpan = template.NameSpan }
         : null);
 
     /// <summary>Visits authored uses with their resolved definition. An expanded library keeps its own source path.</summary>
@@ -55,30 +59,38 @@ public sealed class DocumentSymbols {
             var parent = ((path.Count > 0) ? path[^1] : null);
 
             path.Add(item: node);
-            // Interpolation holes are parsed from their own text, so their offsets are relative to the hole.
+            // Symbol listings group document-grammar uses inside an interpolation at the string.
             var span = (enclosing ?? node.Span);
+            var descend = true;
 
             switch (node) {
                 case IdentifierExpressionNode identifier:
-                    Read(name: identifier.Name, source: source, span: span);
+                    Read(name: identifier.Name, source: source, span: span, nameSpan: identifier.NameSpan ?? identifier.Span);
+                    break;
+                case MemberAccessExpressionNode access when QualifiedName.From(expression: access) is { } qualified:
+                    descend = !Read(name: qualified.ToString(), source: source, span: span, nameSpan: access.NameSpan);
                     break;
                 case CallExpressionNode call:
-                    Call(name: call.Name, source: source, span: span, statement: (parent is ExpressionStatementNode));
+                    Call(name: call.Name, source: source, span: span, nameSpan: call.NameSpan, statement: (parent is ExpressionStatementNode));
                     break;
-                case OperandExpressionNode { Syntax: { } syntax }:
-                    WalkOperand(hidden: [], node: syntax, source: source, span: span);
+                case OperandExpressionNode { Syntax: { } syntax } operand:
+                    WalkOperand(hidden: [], node: syntax, source: source, operand: operand);
                     break;
                 case ExportNode export:
-                    foreach (var name in export.Names) { Read(name: name, source: source, span: span); }
+                    for (var index = 0; index < export.Names.Count; index++) {
+                        Read(name: export.Names[index], source: source, span: span, nameSpan: index < export.NameSpans.Count ? export.NameSpans[index] : null);
+                    }
                     break;
             }
-            foreach (var child in node.Children()) {
-                Walk(enclosing: ((node is InterpolatedStringNode) ? span : enclosing), node: child, source: source);
+            if (descend) {
+                foreach (var child in node.Children()) {
+                    Walk(enclosing: ((node is InterpolatedStringNode) ? span : enclosing), node: child, source: source);
+                }
             }
             path.RemoveAt(index: (path.Count - 1));
         }
 
-        void WalkOperand(Operand.SyntaxNode node, string source, SourceSpan span, List<string> hidden) {
+        void WalkOperand(Operand.SyntaxNode node, string source, OperandExpressionNode operand, List<string> hidden) {
             switch (node) {
                 case Operand.SourceLambda lambda:
                     hidden.AddRange(collection: lambda.AdditionalParameters);
@@ -86,49 +98,43 @@ public sealed class DocumentSymbols {
                     hidden.RemoveRange((hidden.Count - lambda.AdditionalParameters.Count), lambda.AdditionalParameters.Count);
                     return;
                 case Operand.SourceLet let:
-                    WalkOperand(node: let.Value, source: source, span: span, hidden: hidden);
+                    WalkOperand(node: let.Value, source: source, operand: operand, hidden: hidden);
                     Within(name: let.Name, body: let.Body);
                     return;
-                case Operand.SourceAccess when ((QualifiedName.From(syntax: node) is { } access) && !hidden.Contains(item: access.Head)):
-                    Read(name: access.ToString(), source: source, span: span);
-                    return;
+                case Operand.SourceAccess access when QualifiedName.From(syntax: access) is { } qualified:
+                    if (hidden.Contains(qualified.Head) || Read(name: qualified.ToString(), source: source, span: PuckParser.OperandNameSpan(operand, access))) { return; }
+                    break;
                 case Operand.SourceName { Quoted: false } name when !hidden.Contains(item: name.Name):
-                    Read(name: name.Name, source: source, span: span);
+                    Read(name: name.Name, source: source, span: PuckParser.OperandNameSpan(operand, name));
                     break;
                 case Operand.SourceCall call when !hidden.Contains(item: call.Name):
-                    Call(name: call.Name, source: source, span: span, statement: false);
+                    Call(name: call.Name, source: source, span: PuckParser.OperandNameSpan(operand, call), nameSpan: null, statement: false);
                     break;
             }
             foreach (var child in Operand.SourceChildren(node: node)) {
-                WalkOperand(hidden: hidden, node: child, source: source, span: span);
+                WalkOperand(hidden: hidden, node: child, source: source, operand: operand);
             }
 
             void Within(string name, Operand.SyntaxNode body) {
                 hidden.Add(item: name);
-                WalkOperand(hidden: hidden, node: body, source: source, span: span);
+                WalkOperand(hidden: hidden, node: body, source: source, operand: operand);
                 hidden.RemoveAt(index: (hidden.Count - 1));
             }
         }
 
-        void Read(string name, string source, SourceSpan span) {
-            var head = QualifiedName.Parse(text: name).Head;
-
-            if (SyntaxScopes.Resolve(name: name, path: path) is not null) { return; }
-            Emit(definition: (Constant(name: name) ?? ((SyntaxScopes.Resolve(name: head, path: path) is null) ? Constant(name: head) : null)), source: source, span: span);
+        bool Read(string name, string source, SourceSpan span, SourceSpan? nameSpan = null) {
+            if (SyntaxScopes.Resolve(name: QualifiedName.Parse(text: name).Head, path: path) is not null) { return true; }
+            if (Constant(name: name) is not { } definition) { return false; }
+            visit(definition, new DocumentSymbolSite(Path: source, Span: span, Kind: definition.Kind) { NameSpan = nameSpan });
+            return true;
         }
 
-        void Call(string name, string source, SourceSpan span, bool statement) {
+        void Call(string name, string source, SourceSpan span, SourceSpan? nameSpan, bool statement) {
             // Statement calls can invoke templates. A call in a value position resolves a function first.
             if (statement && (Template(name: name) is { } template)) {
-                Emit(definition: template, source: source, span: span);
+                visit(template, new DocumentSymbolSite(Path: source, Span: span, Kind: template.Kind) { NameSpan = nameSpan });
             } else if ((SyntaxScopes.Resolve(name: name, path: path) is null) && (DocumentLowering.FunctionNamed(name: name, scope: m_scope) is not null)) {
-                Emit(definition: Constant(name: name), source: source, span: span);
-            }
-        }
-
-        void Emit(DocumentSymbolSite? definition, string source, SourceSpan span) {
-            if (definition is { } target) {
-                visit(target, new DocumentSymbolSite(Path: source, Span: span, Kind: target.Kind));
+                Read(name: name, source: source, span: span, nameSpan: nameSpan);
             }
         }
     }

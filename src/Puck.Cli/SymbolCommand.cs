@@ -82,7 +82,7 @@ internal static class SymbolCommand {
         foreach (var definition in Ordered(values: found.Definitions)) {
             records.Add(item: Record(site: definition, relation: "decl"));
             if (found.Uses.TryGetValue(key: definition, value: out var sites)) {
-                records.AddRange(collection: Ordered(values: sites.Select(selector: static site => (site with { Span = (site.Span with { Length = 0 }) })).Distinct()).Select(selector: site => Record(site: site, relation: "ref")));
+                records.AddRange(collection: Ordered(values: sites.Select(selector: static site => site with { Span = site.Span with { Length = 0 }, NameSpan = null }).Distinct()).Select(selector: site => Record(site: site, relation: "ref")));
             }
         }
         return AnalysisEmitter.Emit(records: records, json: json, quiet: quiet);
