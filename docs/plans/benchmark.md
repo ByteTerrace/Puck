@@ -9,7 +9,7 @@ Real-time route benchmark (`world.benchmark`, `puck benchmark`, `puck.bench.v1`)
 On the RTX 4070, under an exclusive quiet lease, at the start of a session, whenever a campaign says it is near its line, and after each merge batch:
 
 ```sh
-puck lease quiet --wait 600 -- puck benchmark
+puck lease quiet --holder lead --wait 600 -- <puck's absolute path> benchmark
 puck benchmark compare <earlier report directory> <this report directory>
 ```
 

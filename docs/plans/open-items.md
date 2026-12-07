@@ -589,7 +589,7 @@ instead. Items 10 and 11 run in `Puck.SdfVm.Tests`.
 2. **The readings that rank [Next](#next).** On a quiet machine, with no lane
    building:
    - The frame bar:
-     `puck lease quiet --wait 600 -- puck benchmark --route gallery --backend directx vulkan`
+     `puck lease quiet --holder lead --wait 600 -- <puck's absolute path> benchmark --route gallery --backend directx vulkan`
      (its window defaults to 2560 by 1440).
    - The frame thread, during that route:
      `dotnet-trace collect -p <pid> --profile dotnet-sampled-thread-time`, and
@@ -1216,7 +1216,7 @@ what `creation stats` does.
   ray path) under a rebuild and a device loss.
 
 **Measurement requests** for one quiet window. A tip-only reading runs
-`puck lease quiet --wait 600 -- puck bench frames …`
+`puck lease quiet --holder lead --wait 600 -- <puck's absolute path> bench frames …`
 ([reference](../reference/cli.md#puck-bench-frames)); a before-and-after pair
 is filed with `puck measure`. Run against the gallery or a lab, never the
 retired debug world.

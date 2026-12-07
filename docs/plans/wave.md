@@ -44,7 +44,8 @@ reading decides. The partner:
    MCP adapter when the request uses the `puck` tools), confirming that
    `puck --version` names the commit;
 4. runs the command as written: a one-commit reading under
-   `puck lease quiet --wait 600 -- puck benchmark …`, a before-and-after
+   `puck lease quiet --holder perf-<n> --wait 600 -- <puck's absolute path> benchmark …`
+   (shut the build servers down first), a before-and-after
    pair through `puck measure request --before-commit … --after-commit …`
    and `puck measure run`, which freeze and build both sides themselves. A
    long run goes to the background, never a foreground command with a
