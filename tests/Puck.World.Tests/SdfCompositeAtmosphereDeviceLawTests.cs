@@ -91,6 +91,8 @@ public sealed partial class SdfCompositeAtmosphereDeviceLawTests {
         Float(member: SdfWorldPackage.TanHalfFieldOfView, value: ((coverageProbe is null) ? 0.1f : 0.5f));
         Float(member: SdfWorldPackage.AspectRatio, value: (Width / ((float)Height)));
         Float(member: SdfWorldPackage.FarDistance, value: SdfFrame.DefaultFarDistance);
+        // The lit image holds its light at unit scale, so the composite reads it in nits as it stands.
+        Float(member: SdfWorldPackage.LightScale, value: 1f);
 
         var sky = default(SdfSkyBlock);
         var layers = new SdfSkyLayer[SdfSky.MaxLayers];

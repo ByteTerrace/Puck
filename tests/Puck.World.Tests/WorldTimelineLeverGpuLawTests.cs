@@ -57,7 +57,7 @@ public sealed class WorldTimelineLeverGpuLawTests {
             _ = view.Produce(context: in context);
             device.WaitIdle();
             Assert.True(condition: view.Runtime.Work(instance: 0).TryReadCompleted(sample: sample));
-            Assert.True(condition: (sample.Submission == 1L), userMessage: "A held sky must render nothing new after its first frame.");
+            Assert.True(condition: (sample.Submission == 1L), userMessage: $"A held sky must render nothing new after its first frame. DIAG submission={sample.Submission} index={index} forced={SdfCadenceWork.ProcessWork.Read(SdfCadenceWork.Forced)} resampled={SdfCadenceWork.ProcessWork.Read(SdfCadenceWork.Resampled)} signatures={SdfCadenceWork.ProcessWork.Read(SdfCadenceWork.Signatures)} met={SdfCadenceWork.ProcessWork.Read(SdfCadenceWork.ScopesMet)} unbounded={SdfCadenceWork.ProcessWork.Read(SdfCadenceWork.ScopeUnbounded)} culls={SdfCadenceWork.ProcessWork.Read(SdfCadenceWork.ScopeCulls)} env={view.Residency.Tables.SkyEnvironmentRenders}/{environmentRenders} reason={view.NotReadyReason}");
             Assert.Equal(environmentRenders, view.Residency.Tables.SkyEnvironmentRenders);
         }
     }
