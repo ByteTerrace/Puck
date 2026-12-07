@@ -810,6 +810,7 @@ public static partial class WorldPlacementStamper {
 
                     var box = CreationStampEmitter.ShapeStampBox(document: creation, shapeIndex: shapeIndex, transform: stampTransform);
                     var margin = new Vector3(value: PlacementBoundMargin);
+                    var detail = WorldShapeDetail.Of(scale: scale, shape: shape);
 
                     if (!alone && !union) {
                         _ = builder.BeginBakeUnion();
@@ -818,8 +819,10 @@ public static partial class WorldPlacementStamper {
                     _ = builder.BeginInstance(
                         boundCenter: boundCenter,
                         boundRadius: (boundRadius + PlacementBoundMargin),
-                        detail: WorldShapeDetail.Of(scale: scale, shape: shape),
+                        detail: detail,
                         box: ((box is { } tight) ? ((tight.Low - margin), (tight.High + margin)) : null),
+                        // A folded shape's copies are the union's members, each at its own size (StaticFoldParts).
+                        parts: (alone ? null : WorldShapeDetail.StaticFoldParts(detail: detail, shape: shape, transform: stampTransform)),
                         apart: alone
                     );
                     CreationStampEmitter.EmitShapeStamp(

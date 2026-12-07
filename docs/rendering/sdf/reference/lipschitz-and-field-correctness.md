@@ -219,7 +219,7 @@ a float resolves a cell. The builder, `SdfProgram` admission and the creation
 canonicalizer state each rule once, through `LimitRefusal` and `CellRefusal`.
 A fold whose limit is unbounded (`SdfWallpaperFold.IsUnbounded`) has copies at every
 distance, so its influence has no bound, and so has an infinite `Repeat` or a
-`RepeatLimited` whose limit reaches `SdfDomainOps.UnboundedRepeatLimit`: such a
+`RepeatLimited` with an open endpoint: such a
 shape's bound is `SdfBoundAlgebra.Unbounded`, and the stamper's reach for it is
 that state, where a million cells of a small pitch would be a radius a camera can
 leave behind. An influence with no bound still composes (see

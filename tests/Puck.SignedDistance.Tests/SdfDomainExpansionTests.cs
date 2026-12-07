@@ -205,7 +205,8 @@ public sealed class SdfDomainExpansionTests {
 
         Assert.True(condition: SdfDomainExpansion.TryExpand(
             domain: [new SdfDomainOp.Repeat(
-                    Limit: limit,
+                    Start: -limit,
+                    Stop: limit,
                     Spacing: spacing
                 )],
             frames: out var withoutOrigin,
@@ -213,7 +214,8 @@ public sealed class SdfDomainExpansionTests {
         ));
         Assert.True(condition: SdfDomainExpansion.TryExpand(
             domain: [new SdfDomainOp.Repeat(
-                    Limit: limit,
+                    Start: -limit,
+                    Stop: limit,
                     Origin: Vector3.Zero,
                     Spacing: spacing
                 )],
@@ -406,7 +408,12 @@ public sealed class SdfDomainExpansionTests {
         AssertExpansionRefinesTheFold(
             domain: [
                 new SdfDomainOp.Repeat(
-                    Limit: new Vector3(
+                    Start: -new Vector3(
+                        x: 1f,
+                        y: 0f,
+                        z: 1f
+                    ),
+                    Stop: new Vector3(
                         x: 1f,
                         y: 0f,
                         z: 1f
@@ -434,7 +441,12 @@ public sealed class SdfDomainExpansionTests {
         AssertExpansionRefinesTheFold(
             domain: [
                 new SdfDomainOp.Repeat(
-                    Limit: new Vector3(
+                    Start: -new Vector3(
+                        x: 0f,
+                        y: 1f,
+                        z: 0f
+                    ),
+                    Stop: new Vector3(
                         x: 0f,
                         y: 1f,
                         z: 0f
@@ -465,7 +477,12 @@ public sealed class SdfDomainExpansionTests {
         AssertExpansionRefinesTheFold(
             domain: [
                 new SdfDomainOp.Repeat(
-                    Limit: new Vector3(
+                    Start: -new Vector3(
+                        x: 0f,
+                        y: 1f,
+                        z: 0f
+                    ),
+                    Stop: new Vector3(
                         x: 0f,
                         y: 1f,
                         z: 0f
@@ -532,7 +549,8 @@ public sealed class SdfDomainExpansionTests {
         Assert.False(condition: SdfDomainExpansion.TryExpand(
             domain: [
                 new SdfDomainOp.Repeat(
-                    Limit: new Vector3(value: 1000000f),
+                    Start: -new Vector3(value: SdfRepeatRange.OpenEnd),
+                    Stop: new Vector3(value: SdfRepeatRange.OpenEnd),
                     Spacing: Vector3.One
                 ),
             ],

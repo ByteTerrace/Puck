@@ -20,8 +20,8 @@ public sealed class CreationBoundComposeLawTests {
     public void AnUnboundedRepeatReachesAsFarAsNothingContains() {
         ShapeDomainOp[] unbounded = [
             new ShapeDomainOp.Repeat(Spacing: Vector3.One),
-            new ShapeDomainOp.Repeat(Spacing: Vector3.One, Limit: new Vector3(x: SdfDomainOps.UnboundedRepeatLimit, y: 2f, z: 2f)),
-            new ShapeDomainOp.Repeat(Spacing: Vector3.One, Limit: new Vector3(x: 2f, y: 2f, z: SdfDomainOps.UnboundedRepeatLimit)),
+            new ShapeDomainOp.Repeat(Spacing: Vector3.One, Start: -new Vector3(x: SdfRepeatRange.OpenEnd, y: 2f, z: 2f), Stop: new Vector3(x: SdfRepeatRange.OpenEnd, y: 2f, z: 2f)),
+            new ShapeDomainOp.Repeat(Spacing: Vector3.One, Start: -new Vector3(x: 2f, y: 2f, z: SdfRepeatRange.OpenEnd), Stop: new Vector3(x: 2f, y: 2f, z: SdfRepeatRange.OpenEnd)),
         ];
 
         foreach (var op in unbounded) {
@@ -29,7 +29,7 @@ public sealed class CreationBoundComposeLawTests {
             Assert.True(condition: SdfBoundAlgebra.IsUnbounded(bound: ShapeDomainOps.Reach(domain: [op])));
         }
 
-        var finite = new ShapeDomainOp.Repeat(Spacing: new Vector3(x: 2f, y: 1f, z: 1f), Limit: new Vector3(x: 3f, y: 0f, z: 0f));
+        var finite = new ShapeDomainOp.Repeat(Spacing: new Vector3(x: 2f, y: 1f, z: 1f), Start: -new Vector3(x: 3f, y: 0f, z: 0f), Stop: new Vector3(x: 3f, y: 0f, z: 0f));
 
         Assert.False(condition: finite.IsUnbounded);
         Assert.Equal(expected: 6f, actual: ShapeDomainOps.Reach(domain: [finite]));

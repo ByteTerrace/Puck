@@ -63,7 +63,7 @@ public static class SdfEncodingProbe {
         }
         Call(name: "elongate", inputs: [0.21f, 0.23f, 0.29f], emit: static (b, m, v) => Shape(b: b.ResetPoint().Elongate(extents: new Vector3(x: v[0], y: v[1], z: v[2])), material: m));
         Call(name: "repeat", inputs: [4.25f, 4.5f, 4.75f], emit: static (b, m, v) => Shape(b: b.ResetPoint().Repeat(spacing: new Vector3(x: v[0], y: v[1], z: v[2])), material: m));
-        Call(name: "repeat-limited", inputs: [4.25f, 4.5f, 4.75f, 2f, 3f, 5f], emit: static (b, m, v) => Shape(b: b.ResetPoint().RepeatLimited(limit: new Vector3(x: v[3], y: v[4], z: v[5]), spacing: new Vector3(x: v[0], y: v[1], z: v[2])), material: m));
+        Call(name: "repeat-limited", inputs: [4.25f, 4.5f, 4.75f, 2f, 3f, 5f], emit: static (b, m, v) => Shape(b: b.ResetPoint().RepeatLimited(start: -new Vector3(x: v[3], y: v[4], z: v[5]), stop: new Vector3(x: v[3], y: v[4], z: v[5]), spacing: new Vector3(x: v[0], y: v[1], z: v[2])), material: m));
         // A group whose fold jumps is refused at program build, so only the continuous groups build here
         // (SdfWallpaperFoldLawTests holds the refusals). A hex lattice takes only the unbounded limit, so its calls carry
         // the limit as a constant and the square groups carry it as an input.

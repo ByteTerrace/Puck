@@ -1319,6 +1319,9 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
         SampledRegionFixed? SampledRegion = null,
         GlyphFixed? Glyph = null
     ) {
+        public Vector3 RepeatEndpoint(bool start) => SdfRepeatRange.DecodeEnd(Shape, Blend, (uint)Material,
+            (uint)((start ? Data0W : Data1W).Value >> FixedQ4816.FractionBitCount), start ? 0 : 16);
+
         // THE PARAMETER ENCLOSURES: every box rule reads an instruction's parameters through these, never through the raw
         // lanes above, so a bound encloses the field whose parameters are the packed floats the kernels read, not only
         // the nearest raws the point walk reads. Each float lies within a raw of its nearest raw, so a lane's enclosure is

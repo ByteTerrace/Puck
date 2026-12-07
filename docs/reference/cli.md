@@ -4295,6 +4295,9 @@ never writes the store, so it reads a store a running World owns. Every mode
 takes the machine's heavy lease and host admission itself once its groups are
 selected, before it bakes or audits
 ([the lease](#puck-leaseshared-machine-work)), and takes `--wait <seconds>`.
+While it holds the lease the process runs below normal priority, as `mesh
+preview` and `mesh scene` do, so a long offline bake takes only the cores other
+programs leave idle.
 
 A World bakes each group at the tier its demand asks, not its finest, so with
 no `--tier`, `--eye` or `--cpu` the audit reads each group at the finest tier

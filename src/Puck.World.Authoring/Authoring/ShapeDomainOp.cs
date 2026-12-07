@@ -34,22 +34,19 @@ public abstract record ShapeDomainOp {
     /// <param name="Offset">The plane's signed offset along <paramref name="Normal"/> (null = 0, through the
     /// creation origin).</param>
     public sealed record Symmetry(DocumentVector3 Normal, float? Offset = null) : ShapeDomainOp;
-    /// <summary>Bounded linear domain repeat — <see cref="SdfDomainOp.Repeat"/>. Expands for contact only when the
-    /// limit is a whole number within the copy budget; an absent limit is unbounded
-    /// (<see cref="SdfDomainOps.UnboundedRepeatLimit"/> per axis) and does not expand.</summary>
+    /// <summary>Linear domain repeat with inclusive cell indices. Finite ranges expand to rigid contact copies
+    /// within the copy budget.</summary>
     /// <param name="Spacing">The per-axis cell spacing, creation units (clamped to >= 0.001 per axis, matching the
     /// builder's own floor).</param>
-    /// <param name="Limit">The per-axis repeat-cell limit — the lattice spans cell indices -limit..+limit (null =
-    /// <see cref="SdfDomainOps.UnboundedRepeatLimit"/> per axis, a lattice with no edge).</param>
+    /// <param name="Start">The first cell index per axis. If omitted, the lattice is open on the lower side.</param>
+    /// <param name="Stop">The last cell index per axis. If omitted, the lattice is open on the upper side.</param>
     /// <param name="Origin">The point the lattice's cell walls are laid about, creation units (null = the creation
     /// origin): a wall at half a spacing either side of it and every spacing on. The fold centres on the cell of that
     /// lattice the shape's own position lies in (<see cref="SdfDomainOps.CentreOf"/>), so the copies sit at whole
     /// spacings from the shape wherever the origin lies, in render as in contact.</param>
-    public sealed record Repeat(DocumentVector3 Spacing, DocumentVector3? Limit = null, DocumentVector3? Origin = null) : ShapeDomainOp {
-        /// <summary>Whether the lattice has no edge: its limit, or an absent one, reaches
-        /// <see cref="SdfDomainOps.UnboundedRepeatLimit"/> on any axis. The program's own answer
-        /// (<see cref="SdfDomainOps.IsUnboundedRepeat"/>) decides it.</summary>
-        public bool IsUnbounded => SdfDomainOps.IsUnboundedRepeat(limit: (Limit?.Value ?? new Vector3(value: SdfDomainOps.UnboundedRepeatLimit)));
+    public sealed record Repeat(DocumentVector3 Spacing, DocumentVector3? Start = null, DocumentVector3? Stop = null, DocumentVector3? Origin = null) : ShapeDomainOp {
+        /// <summary>Whether the lattice is open on any side.</summary>
+        public bool IsUnbounded => SdfRepeatRange.IsOpen(start: (Start?.Value ?? SdfRepeatRange.OpenStart), stop: (Stop?.Value ?? SdfRepeatRange.OpenStop));
     }
     /// <summary>Angular domain repeat — <see cref="SdfDomainOp.Polar"/>. Its sectors expand to one rigid copy each,
     /// so contact carries the full ring.</summary>
@@ -121,7 +118,7 @@ public abstract record ShapeDomainOp {
     /// lattice unbounded.</param>
     public sealed record Jitter(DocumentVector3 Spacing, float Amount, uint? Seed = null, float? Tumble = null, int? MaterialVariants = null, SdfNoiseFlavor? Flavor = null, DocumentVector3? Origin = null, DocumentVector3? Limit = null) : ShapeDomainOp {
         /// <summary>Whether the jitter lattice has no finite cell limit.</summary>
-        public bool IsUnbounded => ((Limit is not { } limit) || SdfDomainOps.IsUnboundedRepeat(limit: limit.Value));
+        public bool IsUnbounded => (Limit is null);
     }
     /// <summary>Log-spherical shell fold — <see cref="SdfDomainOp.LogSphere"/>: space tiled into self-similar shells
     /// about the origin, each a scaled copy of the prototype shell, so one shape repeats outward and inward at every
@@ -152,9 +149,10 @@ public static class ShapeDomainOps {
             Offset: (symmetry.Offset ?? 0f)
         ),
             ShapeDomainOp.Repeat repeat => new SdfDomainOp.Repeat(
-            Limit: (repeat.Limit ?? new Vector3(value: SdfDomainOps.UnboundedRepeatLimit)),
             Origin: (repeat.Origin?.Value ?? Vector3.Zero),
             Spacing: repeat.Spacing,
+            Start: (repeat.Start?.Value ?? SdfRepeatRange.OpenStart),
+            Stop: (repeat.Stop?.Value ?? SdfRepeatRange.OpenStop),
             Subject: subject
         ),
             ShapeDomainOp.Polar polar => new SdfDomainOp.Polar(
@@ -245,7 +243,7 @@ public static class ShapeDomainOps {
                 ShapeDomainOp.Symmetry symmetry => (2f * MathF.Abs(x: (symmetry.Offset ?? 0f))),
                 ShapeDomainOp.Repeat repeat => (repeat.IsUnbounded
                     ? SdfBoundAlgebra.Unbounded
-                    : (repeat.Spacing.Value * repeat.Limit!.Value).Length()),
+                    : (SdfDerivedLanes.RepeatSpacing(spacing: repeat.Spacing.Value) * Vector3.Max(value1: Vector3.Abs(value: repeat.Start!.Value), value2: Vector3.Abs(value: repeat.Stop!.Value))).Length()),
                 ShapeDomainOp.Polar polar => (2f * (polar.Origin?.Length() ?? 0f)),
                 ShapeDomainOp.Wallpaper wallpaper => WallpaperReach(wallpaper: wallpaper),
                 ShapeDomainOp.Jitter jitter => (jitter.IsUnbounded
@@ -305,7 +303,25 @@ public static class ShapeDomainOps {
     /// <param name="refusal">Empty on success; otherwise a noun phrase naming what could not expand.</param>
     /// <returns><see langword="true"/> when the chain expanded.</returns>
     public static bool TryExpand(IReadOnlyList<ShapeDomainOp>? domain, Vector3 subject, out SdfRigidFrame[] frames, out string refusal) =>
+        TryExpand(
+            copyBudget: SdfDomainExpansion.DefaultCopyBudget,
+            domain: domain,
+            frames: out frames,
+            refusal: out refusal,
+            subject: subject
+        );
+    /// <summary>Returns whether a shape's authored ops expand to at most <paramref name="copyBudget"/> copies, and that
+    /// set.</summary>
+    /// <param name="domain">The shape's domain ops, or null/empty for the identity copy.</param>
+    /// <param name="subject">The shape's own position, as <see cref="TryExpand(IReadOnlyList{ShapeDomainOp}, Vector3, out SdfRigidFrame[], out string)"/> takes it.</param>
+    /// <param name="copyBudget">The largest copy count to produce.</param>
+    /// <param name="frames">The copies; a single identity frame when there are no ops, and empty on refusal.</param>
+    /// <param name="refusal">Empty on success; otherwise a noun phrase naming what could not expand.</param>
+    /// <returns><see langword="true"/> when the chain expanded.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="copyBudget"/> is not positive.</exception>
+    public static bool TryExpand(IReadOnlyList<ShapeDomainOp>? domain, Vector3 subject, int copyBudget, out SdfRigidFrame[] frames, out string refusal) =>
         SdfDomainExpansion.TryExpand(
+            copyBudget: copyBudget,
             domain: ToDomainOps(domain: domain, subject: subject),
             frames: out frames,
             refusal: out refusal

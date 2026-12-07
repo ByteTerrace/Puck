@@ -1366,6 +1366,38 @@ public static partial class CreationCanonicalizer {
             ));
         }
     }
+    // A repeat reads each copy only inside its own cell: the slice of the subject past an interior cell wall is missing
+    // from the render's field, while contact holds every copy whole (SdfDomainExpansion). A subject whose box crosses an
+    // interior wall would draw every copy cut there, so it is refused. An axis of one cell clamps every point to that
+    // cell and cuts nothing. Naming the subject's own position as the origin centres the cells on it.
+    private static void ValidateRepeatCell(ShapeDocument shape, List<DocumentValidationError> errors, string path) {
+        if ((shape.Domain is not [ShapeDomainOp.Repeat { IsUnbounded: false }]) ||
+            (CreationStampEmitter.ShapeSubjectStampBox(shape: shape, transform: CreationFrame) is not { } box) ||
+            (ShapeDomainOps.ToDomainOps(domain: shape.Domain, subject: shape.Position) is not [SdfDomainOp.Repeat folded])) {
+            return;
+        }
+
+        var centre = SdfDomainOps.CentreOf(repeat: folded);
+        var half = (0.5f * SdfDerivedLanes.RepeatSpacing(spacing: folded.Spacing));
+
+        for (var axis = 0; (axis < 3); axis++) {
+            if (folded.Start[axis] == folded.Stop[axis]) { continue; }
+
+            var (wallLow, wallHigh) = ((centre[axis] - half[axis]), (centre[axis] + half[axis]));
+            var slack = (RepeatWallSlack * half[axis]);
+
+            if ((box.Low[axis] < (wallLow - slack)) || (box.High[axis] > (wallHigh + slack))) {
+                errors.Add(item: new(
+                    Message: $"the shape reaches {box.Low[axis]:0.####} to {box.High[axis]:0.####} along {"XYZ"[axis]}, past its cell's walls at {wallLow:0.####} and {wallHigh:0.####}, so every copy is cut where an inner wall crosses it; name the shape's position as the origin, or widen the spacing.",
+                    Path: path
+                ));
+            }
+        }
+    }
+    // The creation's own frame, in which a shape's domain folds act.
+    private static readonly CreationStampTransform CreationFrame = new(Origin: Vector3.Zero, Rotation: Quaternion.Identity, Scale: 1f, ReflectionNormal: null);
+    // The share of half a cell a shape's box may pass its cell's wall by: the box and the wall are both rounded floats.
+    private const float RepeatWallSlack = 1.0e-4f;
     // A NaN/infinite param, or a wallpaper group SdfProgram would refuse, would reach the builder's own guards at
     // emission, past the point an author could see why, so it is refused here. Range clamps (spacing floors, limits,
     // the polar axis and wallpaper plane fallbacks) are Normalize's; only what Normalize cannot repair is refused.
@@ -1411,22 +1443,11 @@ public static partial class CreationCanonicalizer {
                                 Path: $"{opPath}.spacing"
                             ));
                         }
-                        if (repeat.Limit is { } limit) {
-                            if (!VectorFunctions.IsFinite(vector: limit)) {
-                                errors.Add(item: new(
-                                    Message: "limit is non-finite.",
-                                    Path: $"{opPath}.limit"
-                                ));
-                            } else if (
-                                (limit.X > SdfDomainOps.UnboundedRepeatLimit) ||
-                                (limit.Y > SdfDomainOps.UnboundedRepeatLimit) ||
-                                (limit.Z > SdfDomainOps.UnboundedRepeatLimit)
-                            ) {
-                                errors.Add(item: new(
-                                    Message: $"limit exceeds {SdfDomainOps.UnboundedRepeatLimit}, which an absent limit already means.",
-                                    Path: $"{opPath}.limit"
-                                ));
-                            }
+                        if (!SdfRepeatRange.IsValid(repeat.Start?.Value ?? SdfRepeatRange.OpenStart, repeat.Stop?.Value ?? SdfRepeatRange.OpenStop)) {
+                            errors.Add(item: new(
+                                Message: $"start and stop must be ordered whole cell indices in [{-SdfRepeatRange.OpenEnd}, {SdfRepeatRange.OpenEnd}].",
+                                Path: opPath
+                            ));
                         }
                         if (
                             (repeat.Origin is { } origin) &&
@@ -2112,9 +2133,10 @@ public static partial class CreationCanonicalizer {
                 : 0f)
             ),
             ShapeDomainOp.Repeat repeat => new ShapeDomainOp.Repeat(
-                Limit: NormalizeCellLimit(value: (repeat.Limit ?? new Vector3(value: SdfDomainOps.UnboundedRepeatLimit))),
                 Origin: NormalizeOptionalOrigin(value: repeat.Origin),
-                Spacing: NormalizeSpacing(value: repeat.Spacing)
+                Spacing: NormalizeSpacing(value: repeat.Spacing),
+                Start: repeat.Start,
+                Stop: repeat.Stop
             ),
             ShapeDomainOp.Polar polar => new ShapeDomainOp.Polar(
                 Axis: (Enum.IsDefined(value: (polar.Axis ?? SdfAxis.Y))
@@ -2164,20 +2186,6 @@ public static partial class CreationCanonicalizer {
             _ => op,
         };
     }
-    private static float ClampCellLimit(float value) =>
-        Math.Clamp(
-            value: (float.IsFinite(f: value)
-            ? value
-            : 0f),
-            min: 0f,
-            max: SdfDomainOps.UnboundedRepeatLimit
-        );
-    private static Vector3 NormalizeCellLimit(Vector3 value) =>
-        new(
-            x: ClampCellLimit(value: value.X),
-            y: ClampCellLimit(value: value.Y),
-            z: ClampCellLimit(value: value.Z)
-        );
     // A polar domain's positional material recolor adds sector·stride to the shape's base material id BEFORE the
     // material load, so the palette must already hold every id the recolor reaches — an uncovered reach reads past
     // the packed material table on the GPU (or into a neighbouring creation's palette).
@@ -2857,6 +2865,7 @@ public static partial class CreationCanonicalizer {
                 errors: errors,
                 path: $"shapes[{i}].domain"
             );
+            ValidateRepeatCell(errors: errors, path: $"shapes[{i}].domain[0]", shape: shape);
             ValidateShapeAnimation(
                 document: document,
                 errors: errors,

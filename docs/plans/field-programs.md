@@ -8,14 +8,10 @@ The owner wants the whole campaign, built to the highest performance and quality
 
 1. **One reflection-group fold.**
    - A point folds into one fundamental chamber by plane reflections alone: in 2D, `abs` and then at most ⌈log₂ n⌉ reflections; in 3D, the B3 and H3 groups. One edge or face query there gives the exact distance.
-   - It replaces the `atan2` sector form of `RegularPolygon`, `Star` and the polar fold, so they gain a CPU reader, contact, both duals and real interval bounds.
+   - It replaces the `atan2` sector form of `RegularPolygon`, `Star` and the polar fold, so they gain a CPU reader, contact, both duals and real interval bounds. The standard queen's crown, eight 3 mm points as one polar fold, folds 33 triangles in a CPU mesh audit where the eight separate spheres folded 8; the sector form's duals are the likely cause, unverified.
    - It adds exact convex polyhedra (the Platonic and truncated solids). Their normal sets, dice and gem cuts are data in `worlds/standard/`.
    - A short design comes first, with the exactness proof and a law over each group, reviewed by another family.
-2. **Cell folds with a key.**
-   - `RepeatLimited` takes integer `[start, stop]` per axis with a packed reciprocal, giving even and one-sided counts and three divides fewer per sample.
-   - Every fold returns its cell, sector or side index, and one consumer stage reads it for material, hashed variants and jitter, so `CellJitter` stops re-implementing the repeat fold.
-   - A fractional limit is refused.
-3. **The standard uses the folds.** The chess crown's eight unrolled spheres and the unrolled copies in `architecture.puck` become one shape and a fold. A canonicalizer pass that lowers evenly spaced copies under a union to a fold follows if it can be proved.
+2. **Folds from copies.** A canonicalizer pass lowers evenly spaced copies under a union to one shape and a fold, if it can be proved; the standard already writes its crown, rails and lattices as folds.
 
 ## Build order
 

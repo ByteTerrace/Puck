@@ -20,13 +20,11 @@ case SDF_OP_ELONGATE:
 }
 case SDF_OP_REPEAT:
 {
-    p = sdfRepeatPoint(p, data0.xyz, data1.xyz);
-    break;
+    uint3 cell; p = sdfFoldRepeat(p, data0.xyz, data1.xyz, cell); break;
 }
 case SDF_OP_REPEAT_LIMITED:
 {
-    p = sdfRepeatLimitedPoint(p, data0.xyz, data1.xyz);
-    break;
+    uint3 cell; p = sdfFoldRepeatLimited(p, instructionHeader, data0, data1, cell); break;
 }
 case SDF_OP_WALLPAPER_FOLD:
 {
@@ -35,13 +33,12 @@ case SDF_OP_WALLPAPER_FOLD:
 }
 case SDF_OP_REPEAT_POLAR:
 {
-    float sector;
+    int sector;
     float signedAngle;
     p = sdfRepeatPolarOp(p, instructionHeader, data0, trackMaterial, parityMaterialDelta, sector, signedAngle);
     break;
 }
 case SDF_OP_SYMMETRY_PLANE:
 {
-    p = sdfSymmetryPlanePoint(p, data0.xyz, data0.w);
-    break;
+    int side; p = sdfFoldSymmetry(p, data0, side); break;
 }

@@ -74,11 +74,15 @@ public sealed partial class SdfProgram {
                 audit.Derived(lanes: (SdfOperandLanes.Data1X | SdfOperandLanes.Data1Y | SdfOperandLanes.Data1Z), expected: SdfDerivedLanes.Reciprocal(extents: audit.Data0Xyz), derivation: "reciprocal spacing");
                 audit.Zero(lanes: (SdfOperandLanes.Header | SdfOperandLanes.Data0W | SdfOperandLanes.Data1W));
                 break;
-            case SdfAdmissionAction.RepeatLimited:
+            case SdfAdmissionAction.RepeatLimited: {
                 audit.AtLeast(lanes: (SdfOperandLanes.Data0X | SdfOperandLanes.Data0Y | SdfOperandLanes.Data0Z), minimum: SdfDerivedLanes.MinRepeatSpacing);
-                audit.AtLeast(lanes: (SdfOperandLanes.Data1X | SdfOperandLanes.Data1Y | SdfOperandLanes.Data1Z), minimum: 0f);
-                audit.Zero(lanes: (SdfOperandLanes.Header | SdfOperandLanes.Data0W | SdfOperandLanes.Data1W));
+                audit.Derived(lanes: (SdfOperandLanes.Data1X | SdfOperandLanes.Data1Y | SdfOperandLanes.Data1Z), expected: SdfDerivedLanes.Reciprocal(extents: audit.Data0Xyz), derivation: "reciprocal spacing");
+                audit.Require(condition: SdfRepeatRange.IsPackedWord(instruction.Data0.W), lane: SdfOperandLanes.Data0W, requirement: "it packs the high bytes of the first repeat indices");
+                audit.Require(condition: SdfRepeatRange.IsPackedWord(instruction.Data1.W), lane: SdfOperandLanes.Data1W, requirement: "it packs the high bytes of the last repeat indices");
+                var (start, stop) = SdfRepeatRange.Decode(instruction);
+                audit.Require(condition: SdfRepeatRange.IsValid(start, stop), lane: SdfOperandLanes.Data0W, requirement: "the packed repeat indices are ordered and within range");
                 break;
+            }
             case SdfAdmissionAction.Onion:
                 audit.AtLeast(lanes: SdfOperandLanes.Data0X, minimum: 0f);
                 audit.Zero(lanes: (SdfOperandLanes.Header | SdfOperandLanes.Data0Y | SdfOperandLanes.Data0Z | SdfOperandLanes.Data0W | SdfOperandLanes.Data1));

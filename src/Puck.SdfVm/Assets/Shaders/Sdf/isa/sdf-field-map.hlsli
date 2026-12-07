@@ -181,23 +181,13 @@ case SDF_OP_REPEAT:
 {
     SDF_VM_LOAD_DATA0;
     SDF_VM_LOAD_DATA1;
-#ifdef SDF_FIELD_DUAL
-    { SdfDual3 sdfDualMapped = sdfRepeatPoint(sdfdMake(localPosition, localJacobian), data0.xyz, data1.xyz); localPosition = sdfDualMapped.v; localJacobian = sdfDualMapped.d; }
-#else
-    localPosition = sdfRepeatPoint(localPosition, data0.xyz, data1.xyz);
-#endif
-    break;
+    uint3 cell; localPosition = sdfFoldRepeat(localPosition, data0.xyz, data1.xyz, cell); break;
 }
 case SDF_OP_REPEAT_LIMITED:
 {
     SDF_VM_LOAD_DATA0;
     SDF_VM_LOAD_DATA1;
-#ifdef SDF_FIELD_DUAL
-    { SdfDual3 sdfDualMapped = sdfRepeatLimitedPoint(sdfdMake(localPosition, localJacobian), data0.xyz, data1.xyz); localPosition = sdfDualMapped.v; localJacobian = sdfDualMapped.d; }
-#else
-    localPosition = sdfRepeatLimitedPoint(localPosition, data0.xyz, data1.xyz);
-#endif
-    break;
+    uint3 cell; localPosition = sdfFoldRepeatLimited(localPosition, instructionHeader, data0, data1, cell); break;
 }
 case SDF_OP_ONION:
 {
@@ -268,10 +258,10 @@ case SDF_OP_CELL_JITTER:
 {
     SDF_VM_LOAD_DATA0;
     SDF_VM_LOAD_DATA1;
-    float3 cell = round(localPosition * data1.xyz);   // data1.xyz = 1/spacing (host-baked)
-    // asuint(int3(cell)) is well-defined two's-complement for a negative rounded index on both backends.
+    uint3 cellKey;
+    localPosition = sdfFoldRepeat(localPosition, data0.xyz, data1.xyz, cellKey);
     uint3 seed = uint3(SDF_INSTRUCTION_SHAPE(instructionHeader), (SDF_INSTRUCTION_SHAPE(instructionHeader) * SDF_HASH_STREAM_A), (SDF_INSTRUCTION_SHAPE(instructionHeader) * SDF_HASH_STREAM_B));
-    uint3 key = (asuint(int3(cell)) ^ seed);
+    uint3 key = (cellKey ^ seed);
     uint3 h0 = sdfPcg3d(key);   // still used by the material-variant apply below (every flavor)
 
     // The POSITION offset r0, shaped by the Blend-lane noise flavor (KEEP IN SYNC with
@@ -288,7 +278,7 @@ case SDF_OP_CELL_JITTER:
         // decorrelate. "Blue-ish" low-discrepancy (de-clumped), NOT true isotropic blue noise. The seed folds
         // in ADDITIVELY (a lattice translation preserves low-discrepancy, unlike an xor), so the field varies
         // with seed AND a non-zero seed breaks the circulant's (1,1,1) main-diagonal degeneracy.
-        uint3 uc = (asuint(int3(cell)) + seed);
+        uint3 uc = (cellKey + seed);
         uint bx = ((uc.x * SDF_R3_ALPHA1) + (uc.y * SDF_R3_ALPHA2) + (uc.z * SDF_R3_ALPHA3));
         uint by = ((uc.x * SDF_R3_ALPHA2) + (uc.y * SDF_R3_ALPHA3) + (uc.z * SDF_R3_ALPHA1));
         uint bz = ((uc.x * SDF_R3_ALPHA3) + (uc.y * SDF_R3_ALPHA1) + (uc.z * SDF_R3_ALPHA2));
@@ -305,7 +295,6 @@ case SDF_OP_CELL_JITTER:
         r0 = ((float3)h0 * SDF_INV_2POW32);
     }
 
-    localPosition -= (data0.xyz * cell);               // the SDF_OP_REPEAT fold
     localPosition -= ((r0 - 0.5) * data0.w);           // per-cell position jitter (data0.w peak-to-peak)
 
     // Tumble (an isometry): guarded by amplitude so a zeroed op stays an EXACT identity (no rotate, no
@@ -330,7 +319,7 @@ case SDF_OP_CELL_JITTER:
     // Per-cell material variant (same channel WallpaperFold recolors through): a hashed palette row in
     // 0..variants-1, added to a later shape's material by the SDF_OP_SHAPE_BLEND parityMaterialDelta apply.
     if (trackMaterial && (SDF_INSTRUCTION_MATERIAL(instructionHeader) != 0u)) {
-        parityMaterialDelta = (int)(h0.z % SDF_INSTRUCTION_MATERIAL(instructionHeader));
+        sdfApplyCellMaterial((int)(h0.z % SDF_INSTRUCTION_MATERIAL(instructionHeader)), 1u, trackMaterial, parityMaterialDelta);
     }
 
     break;
@@ -338,7 +327,7 @@ case SDF_OP_CELL_JITTER:
 case SDF_OP_REPEAT_POLAR:
 {
     SDF_VM_LOAD_DATA0;
-    float sector;
+    int sector;
     float signedAngle;
     localPosition = sdfRepeatPolarOp(localPosition, instructionHeader, data0, trackMaterial, parityMaterialDelta, sector, signedAngle);
 #ifdef SDF_FIELD_DUAL
@@ -379,10 +368,13 @@ case SDF_OP_DOMAIN_WARP:
 case SDF_OP_SYMMETRY_PLANE:
 {
     SDF_VM_LOAD_DATA0;
+    int side;
+    localPosition = sdfFoldSymmetry(localPosition, data0, side);
 #ifdef SDF_FIELD_DUAL
-    { SdfDual3 sdfDualMapped = sdfSymmetryPlanePoint(sdfdMake(localPosition, localJacobian), data0.xyz, data0.w); localPosition = sdfDualMapped.v; localJacobian = sdfDualMapped.d; }
-#else
-    localPosition = sdfSymmetryPlanePoint(localPosition, data0.xyz, data0.w);
+    if (side != 0) {
+        float3 slope = mul(data0.xyz, localJacobian) * 2.0;
+        localJacobian -= float3x3(data0.x * slope, data0.y * slope, data0.z * slope);
+    }
 #endif
     break;
 }

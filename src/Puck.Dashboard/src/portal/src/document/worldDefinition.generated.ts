@@ -4717,7 +4717,7 @@ export type ShapeDomainOpPolar = {
 };
 
 /**
- * Bounded linear domain repeat — Repeat. Expands for contact only when the limit is a whole number within the copy budget; an absent limit is unbounded (UnboundedRepeatLimit per axis) and does not expand.
+ * Linear domain repeat with inclusive cell indices. Finite ranges expand to rigid contact copies within the copy budget.
  */
 export type ShapeDomainOpRepeat = {
   $type?: "repeat";
@@ -4726,15 +4726,19 @@ export type ShapeDomainOpRepeat = {
    */
   spacing: DocumentVector3;
   /**
-   * The per-axis repeat-cell limit — the lattice spans cell indices -limit..+limit (null = UnboundedRepeatLimit per axis, a lattice with no edge).
+   * The first cell index per axis. If omitted, the lattice is open on the lower side.
    */
-  limit?: DocumentVector3;
+  start?: DocumentVector3;
+  /**
+   * The last cell index per axis. If omitted, the lattice is open on the upper side.
+   */
+  stop?: DocumentVector3;
   /**
    * The point the lattice's cell walls are laid about, creation units (null = the creation origin): a wall at half a spacing either side of it and every spacing on. The fold centres on the cell of that lattice the shape's own position lies in (CentreOf), so the copies sit at whole spacings from the shape wherever the origin lies, in render as in contact.
    */
   origin?: DocumentVector3;
   /**
-   * Whether the lattice has no edge: its limit, or an absent one, reaches UnboundedRepeatLimit on any axis. The program's own answer (IsUnboundedRepeat) decides it.
+   * Whether the lattice is open on any side.
    */
   isUnbounded?: boolean;
 };

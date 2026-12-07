@@ -139,6 +139,7 @@ public sealed partial class SdfFieldEvaluator {
                         }
                     case SdfPointAction.Translate:
                     case SdfPointAction.Rotate:
+                    case SdfPointAction.Fold:
                     case SdfPointAction.Map: {
                             local = MapPoint(instruction: in instruction, p: local);
                             break;

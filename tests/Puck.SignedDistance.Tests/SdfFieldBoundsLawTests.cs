@@ -47,6 +47,39 @@ public sealed class SdfFieldBoundsLawTests {
 
         return data;
     }
+
+    [Theory]
+    [InlineData(-2, 1)]
+    [InlineData(0, 4)]
+    [InlineData(-4, 2)]
+    [InlineData(2, 5)]
+    public void RepeatRangeContainsFixedSamplesAcrossCellWallsAndEndCopies(int start, int stop) {
+        const float Spacing = 1.25f;
+        const float Radius = 0.18f;
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+        var evaluator = new SdfFieldEvaluator(builder.ResetPoint()
+            .RepeatLimited(new Vector3(Spacing), new Vector3(start, -1f, 0f), new Vector3(stop, 2f, 0f))
+            .Sphere(material: material, radius: Radius).Build(), reading: SdfFieldReading.Render);
+
+        for (var index = start - 2; index <= stop + 1; index++) {
+            var wall = FixedQ4816.FromDouble((index + 0.5) * Spacing);
+            var lower = At(wall - FixedQ4816.Epsilon);
+            var upper = At(wall + FixedQ4816.Epsilon);
+            Assert.True(evaluator.TryDistanceBounds(lower, upper, out var interval));
+            foreach (var point in new[] { lower, At(wall), upper }) {
+                Assert.True(evaluator.TryDistance(point, out var distance, out _));
+                Assert.True(interval.Contains(distance), $"cell {index}, range [{start}, {stop}]: {distance} outside {interval}");
+            }
+        }
+
+        for (var index = start - 1; index <= stop + 1; index++) {
+            Assert.True(evaluator.TryDistance(At(FixedQ4816.FromDouble(index * Spacing)), out var distance, out _));
+            Assert.Equal(index >= start && index <= stop, distance < FixedQ4816.Zero);
+        }
+
+        static FixedPosition At(FixedQ4816 x) => FixedPosition.FromLocal(new FixedVector3(x, FixedQ4816.Zero, FixedQ4816.Zero));
+    }
     [MemberData(memberName: nameof(Cases))]
     [Theory]
     public void EveryPointAnswerInsideABoxLiesInsideItsBounds(string name) {
@@ -517,7 +550,7 @@ public sealed class SdfFieldBoundsLawTests {
 
         Shape(name: "op Scale", emit: (b, m) => b.Scale(scale: new Vector3(x: 1.5f, y: 1.5f, z: 1.5f)).Box(halfExtents: new Vector3(x: 0.5f, y: 0.4f, z: 0.3f), material: m, round: 0f));
         Shape(name: "op Repeat", emit: (b, m) => b.Repeat(spacing: new Vector3(x: 2f, y: 0f, z: 1.5f)).Sphere(material: m, radius: 0.4f));
-        Shape(name: "op RepeatLimited", emit: (b, m) => b.RepeatLimited(limit: new Vector3(x: 2f, y: 1f, z: 0f), spacing: new Vector3(x: 1.25f, y: 1f, z: 1f)).Sphere(material: m, radius: 0.3f));
+        Shape(name: "op RepeatLimited", emit: (b, m) => b.RepeatLimited(start: -new Vector3(x: 2f, y: 1f, z: 0f), stop: new Vector3(x: 2f, y: 1f, z: 0f), spacing: new Vector3(x: 1.25f, y: 1f, z: 1f)).Sphere(material: m, radius: 0.3f));
         Shape(name: "op SymmetryPlane", emit: (b, m) => b.SymmetryPlane(normal: Vector3.Normalize(value: new Vector3(x: 1f, y: 0.5f, z: 0f)), offset: 0.2f).Translate(offset: Vector3.UnitX).Sphere(material: m, radius: 0.5f));
         Shape(name: "op Elongate", emit: (b, m) => b.Elongate(extents: new Vector3(x: 0.5f, y: 0f, z: 0.25f)).Sphere(material: m, radius: 0.5f));
         Shape(name: "op Onion", emit: (b, m) => b.Sphere(material: m, radius: 1f).Onion(thickness: 0.1f));

@@ -2647,6 +2647,19 @@ public sealed partial class SdfMeshPathBake {
                 high[axis] = MathF.Max(high[axis], supportHigh + request.Cell[axis]);
             }
         }
+        // A part thin in two axes (a fold's copy of a rope strand or a rail) can pass between the lattice's lines, where
+        // neither the distance test nor the sheet test sees it. A part the box does not reach is such a miss: its box
+        // joins, with one step of room beyond it. A part the box reaches was seen, and adds nothing.
+        if (!group.Clamped) {
+            var (seenLow, seenHigh) = (low, high);
+
+            foreach (var (partLow, partHigh) in group.PartBoxes) {
+                if ((partLow.X <= seenHigh.X) && (partHigh.X >= seenLow.X) && (partLow.Y <= seenHigh.Y) && (partHigh.Y >= seenLow.Y) && (partLow.Z <= seenHigh.Z) && (partHigh.Z >= seenLow.Z)) { continue; }
+
+                low = Vector3.Min(value1: low, value2: (partLow - request.Cell));
+                high = Vector3.Max(value1: high, value2: (partHigh + request.Cell));
+            }
+        }
         var empty = !(low.X <= high.X);
 
         // An empty result is a fact about the geometry, stored whether or not the group is still planned.

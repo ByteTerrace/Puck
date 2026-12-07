@@ -21,7 +21,8 @@ public abstract record SdfDomainOp {
     public sealed record Symmetry(Vector3 Normal, float Offset = 0f) : SdfDomainOp;
     /// <summary>Bounded linear domain repeat — <see cref="SdfProgramBuilder.RepeatLimited"/>.</summary>
     /// <param name="Spacing">The per-axis cell spacing.</param>
-    /// <param name="Limit">The per-axis repeat-cell limit; the lattice spans cell indices -limit..+limit.</param>
+    /// <param name="Start">The first per-axis cell index.</param>
+    /// <param name="Stop">The last per-axis cell index.</param>
     /// <param name="Origin">The point the lattice folds around, in the frame this op evaluates in (zero = the
     /// creation origin): it sets where the cell walls fall, at half a spacing either side of it and every spacing
     /// on. Given a subject, the fold centres its middle cell on the cell of that lattice the subject lies in
@@ -31,7 +32,7 @@ public abstract record SdfDomainOp {
     /// <paramref name="Origin"/>: the shape's own position, or <see langword="null"/> to centre the fold on the
     /// origin itself. A fold about a cell the subject does not lie in reads only the slices of its copies that cross
     /// that one cell, while contact holds them whole.</param>
-    public sealed record Repeat(Vector3 Spacing, Vector3 Limit, Vector3 Origin = default, Vector3? Subject = null) : SdfDomainOp;
+    public sealed record Repeat(Vector3 Spacing, Vector3 Start, Vector3 Stop, Vector3 Origin = default, Vector3? Subject = null) : SdfDomainOp;
     /// <summary>Angular domain repeat — <see cref="SdfProgramBuilder.RepeatPolar"/>.</summary>
     /// <param name="Count">The sector count around the axis.</param>
     /// <param name="Axis">The rotation axis; the fold acts in the plane perpendicular to it.</param>
@@ -92,18 +93,6 @@ public abstract record SdfDomainOp {
 /// <summary>Applies an ordered <see cref="SdfDomainOp"/> list to a builder chain — the one place the family's
 /// argument mapping onto <see cref="SdfProgramBuilder"/> is written.</summary>
 public static class SdfDomainOps {
-    /// <summary>The per-axis repeat-cell limit that leaves a lattice without an edge: far past any authored reach, so no
-    /// cell index is ever clamped.</summary>
-    public const float UnboundedRepeatLimit = 1000000f;
-
-    /// <summary>Whether <paramref name="limit"/> leaves a repeat lattice without an edge: any axis at
-    /// <see cref="UnboundedRepeatLimit"/>. Such a repeat has copies at every distance on that axis, so its influence has
-    /// no bound, and every reader of the limit takes this one answer for it rather than the sentinel as a number of
-    /// cells.</summary>
-    /// <param name="limit">The per-axis repeat-cell limit.</param>
-    /// <returns><see langword="true"/> when the repeat's influence is unbounded.</returns>
-    public static bool IsUnboundedRepeat(System.Numerics.Vector3 limit) => ((limit.X >= UnboundedRepeatLimit) || (limit.Y >= UnboundedRepeatLimit) || (limit.Z >= UnboundedRepeatLimit));
-
     // SDF_OP_REPEAT_POLAR keeps the sector whose bisector lies along the fold plane's first axis. A subject off the
     // axis turns that bisector onto the subject: the point turns back by the subject's angle before the fold and forward
     // after it. The angle is measured from the plane's first axis toward its second, as the shader's atan2 measures it;
@@ -144,8 +133,9 @@ public static class SdfDomainOps {
 
         return chain.Translate(offset: centre)
             .RepeatLimited(
-                limit: repeat.Limit,
-                spacing: repeat.Spacing
+                spacing: repeat.Spacing,
+                start: repeat.Start,
+                stop: repeat.Stop
             )
             .Translate(offset: -centre);
     }
@@ -153,10 +143,9 @@ public static class SdfDomainOps {
     /// <summary>Returns the point a repeat's fold centres its middle cell on: the centre of the cell, on the lattice of
     /// cells about <see cref="SdfDomainOp.Repeat.Origin"/>, that holds <see cref="SdfDomainOp.Repeat.Subject"/>. It
     /// moves the origin by whole spacings only, so the cell walls stay where the origin puts them, and a subject within
-    /// half a spacing of the origin leaves the origin as it is. Cell indices -limit..+limit then name the copies at
+    /// half a spacing of the origin leaves the origin as it is. Cell indices start through stop name the copies at
     /// whole spacings from the subject, the copies <see cref="SdfDomainExpansion"/> gives contact; a fold about a cell
-    /// the subject does not lie in reads only the slices of its copies that cross that cell. An axis of limit zero or an
-    /// unbounded one folds alike about any whole-spacing move, so moving it changes nothing there.</summary>
+    /// the subject does not lie in reads only the slices of its copies that cross that cell.</summary>
     /// <param name="repeat">The repeat op.</param>
     /// <returns>The fold's centre, in the frame the op evaluates in; the origin when the op names no subject.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="repeat"/> is <see langword="null"/>.</exception>
@@ -170,6 +159,8 @@ public static class SdfDomainOps {
         var spacing = SdfDerivedLanes.RepeatSpacing(spacing: repeat.Spacing);
         var cells = ((subject - repeat.Origin) / spacing);
 
+        // A subject on a wall selects the cell farther from the authored origin. Samples within the resulting
+        // lattice select the even cell at a tie. Subject placement and sample ownership each have their own rule.
         return (repeat.Origin + (spacing * Vector3.Round(mode: MidpointRounding.AwayFromZero, vector: cells)));
     }
 

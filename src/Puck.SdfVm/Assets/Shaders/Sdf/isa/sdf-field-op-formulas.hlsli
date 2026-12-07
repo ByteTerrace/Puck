@@ -27,12 +27,24 @@ precise float3 sdfElongatePoint(float3 p, float3 extents) {
     return (p - clamp(p, (-extents), extents));
 }
 
-precise float3 sdfRepeatPoint(float3 p, float3 spacing, float3 inverseSpacing) {
-    return (p - (spacing * round((p * inverseSpacing))));
+precise float3 sdfRepeatResidual(float3 p, float3 spacing, float3 cell) {
+    return (p - (spacing * cell));
 }
 
-precise float3 sdfRepeatLimitedPoint(float3 p, float3 spacing, float3 limit) {
-    return (p - (spacing * clamp(round((p / spacing)), (-limit), limit)));
+precise float3 sdfRepeatCell(float3 p, float3 inverseSpacing) {
+    return round((p * inverseSpacing));
+}
+
+precise float3 sdfRepeatPoint(float3 p, float3 spacing, float3 inverseSpacing) {
+    return sdfRepeatResidual(p, spacing, sdfRepeatCell(p, inverseSpacing));
+}
+
+precise float3 sdfRepeatLimitedCell(float3 p, float3 spacing, float3 start, float3 stop) {
+    return clamp(round((p / spacing)), start, stop);
+}
+
+precise float3 sdfRepeatLimitedPoint(float3 p, float3 spacing, float3 start, float3 stop) {
+    return sdfRepeatResidual(p, spacing, sdfRepeatLimitedCell(p, spacing, start, stop));
 }
 
 precise float sdfOnionField(float distance, float thickness) {
@@ -51,9 +63,16 @@ precise float3 sdfDomainWarpPoint(float3 p, float3 frequency, float amplitude) {
     return (p + (float3(sin((frequency.x * p.y)), sin((frequency.y * p.z)), sin((frequency.z * p.x))) * amplitude));
 }
 
-precise float3 sdfSymmetryPlanePoint(float3 p, float3 normal, float offset) {
-    precise float side = (dot(p, normal) + offset);
+precise float3 sdfSymmetryResidual(float3 p, float3 normal, float side) {
     return (p - (normal * (min(side, 0.0) * 2.0)));
+}
+
+precise float sdfSymmetryProjection(float3 p, float3 normal, float offset) {
+    return (dot(p, normal) + offset);
+}
+
+precise float3 sdfSymmetryPlanePoint(float3 p, float3 normal, float offset) {
+    return sdfSymmetryResidual(p, normal, sdfSymmetryProjection(p, normal, offset));
 }
 
 precise float sdfReliefField(float distance, float3 p, float weight, float frequencyX, float frequencyY, float frequencyZ, float amplitude, float gain, float lacunarity, float normalizer, uint seed, uint octaves) {

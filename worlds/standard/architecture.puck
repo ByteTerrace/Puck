@@ -555,17 +555,24 @@ let balustradeBay = 1.3
 let balustradeCap = 0.04
 function balustradeSpans(length) = maximum(1, round((length / balustradeBay)))
 template balustrade(base, length = 4, spans = 3, height = 1.1, ends = [1, 1], footDepth = 0.075) {
-  for i in range((1 - ends[0]), (spans + ends[1])) {
-    shape Box $"rail-post-{i}" {
+  let pitch = (length / spans)
+  let pivot = floor((spans / 2))
+  let at = ((pivot * pitch) - (length / 2))
+  let first = ((1 - ends[0]) - pivot)
+  let last = (((spans + ends[1]) - 1) - pivot)
+  if first <= last {
+    shape Box "rail-post" {
       material: (base + kitTeal)
-      position [(((i / spans) - 0.5) * length), ((height - 0.06) / 2), 0]
+      position [at, ((height - 0.06) / 2), 0]
       scale [0.03, ((height - 0.06) / 2), 0.045]
+      domain [repeat(spacing: [pitch, 1, 1], start: [first, 0, 0], stop: [last, 0, 0], origin: [at, 0, 0])]
     }
-    shape Box $"rail-foot-{i}" {
+    shape Box "rail-foot" {
       material: (base + kitTeal)
-      position [(((i / spans) - 0.5) * length), 0.05, 0]
+      position [at, 0.05, 0]
       scale [0.07, 0.05, footDepth]
       chamfer: 0.012
+      domain [repeat(spacing: [pitch, 1, 1], start: [first, 0, 0], stop: [last, 0, 0], origin: [at, 0, 0])]
     }
   }
   shape Box "rail-glass" {
@@ -1783,11 +1790,10 @@ function latticeNetPalette(frame, strand, crossStrand, knot) = [
 ]
 // A lattice net's mesh: `columns` by `rows` knots from post to post and from the net's foot (the sill's middle, or the
 // floor with no sill) to the head's middle. The strands across stand no further apart than `net.across`, so every opening
-// is at most that wide less a strand, and the strands up stand as near `net.up` apart as an odd count allows. Both counts
-// are odd, so the knots between the frame's members fold about the panel's middle.
+// is at most that wide less a strand. The strands up stand as near `net.up` apart as the panel allows.
 function latticeNetGrid(cells, pitch, height, net, frame = 0.09, sill = 1) = {
-  columns: ((2 * ceiling(((cells * pitch) / (2 * net.across)))) + 1)
-  rows: ((2 * round((((height - (frame / 2)) - ((sill == 1) ? (frame / 2) : 0)) / (2 * net.up)))) + 1)
+  columns: (maximum(1, ceiling(((cells * pitch) / net.across))) + 1)
+  rows: (maximum(1, round((((height - (frame / 2)) - ((sill == 1) ? (frame / 2) : 0)) / net.up))) + 1)
   foot: ((sill == 1) ? (frame / 2) : 0)
   top: (height - (frame / 2))
 }
@@ -1815,34 +1821,51 @@ template lattice(
     let middle = ((grid.foot + grid.top) / 2)
     let across = (length / (grid.columns - 1))
     let rise = ((grid.top - grid.foot) / (grid.rows - 1))
-    shape Box "lattice-net-upright" {
-      material: (base + latticeBar)
-      position [0, middle, 0]
-      scale [(net.strand / 2), ((grid.top - grid.foot) / 2), (net.strand / 2)]
-      rounding: (net.strand * 0.45)
-      domain [repeat(spacing: [across, 1, 1], limit: [((grid.columns - 3) / 2), 0, 0])]
-      detail: true
+    let column = floor(((grid.columns - 1) / 2))
+    let row = floor(((grid.rows - 1) / 2))
+    let x = ((column * across) - (length / 2))
+    let y = (grid.foot + (row * rise))
+    let fromColumn = (1 - column)
+    let toColumn = ((grid.columns - 2) - column)
+    let fromRow = (1 - row)
+    let toRow = ((grid.rows - 2) - row)
+    if grid.columns > 2 {
+      shape Box "lattice-net-upright" {
+        material: (base + latticeBar)
+        position [x, middle, 0]
+        scale [(net.strand / 2), ((grid.top - grid.foot) / 2), (net.strand / 2)]
+        rounding: (net.strand * 0.45)
+        domain [
+          repeat(spacing: [across, 1, 1], start: [fromColumn, 0, 0], stop: [toColumn, 0, 0], origin: [x, middle, 0])
+        ]
+        detail: true
+      }
     }
-    shape Box "lattice-net-course" {
-      material: (base + latticeRail)
-      position [0, middle, 0]
-      scale [(length / 2), (net.strand / 2), (net.strand / 2)]
-      rounding: (net.strand * 0.45)
-      domain [repeat(spacing: [1, rise, 1], limit: [0, ((grid.rows - 3) / 2), 0], origin: [0, middle, 0])]
-      detail: true
+    if grid.rows > 2 {
+      shape Box "lattice-net-course" {
+        material: (base + latticeRail)
+        position [0, y, 0]
+        scale [(length / 2), (net.strand / 2), (net.strand / 2)]
+        rounding: (net.strand * 0.45)
+        domain [repeat(spacing: [1, rise, 1], start: [0, fromRow, 0], stop: [0, toRow, 0], origin: [0, y, 0])]
+        detail: true
+      }
     }
-    shape Sphere "lattice-net-knot" {
-      material: (base + latticeKnot)
-      position [0, middle, 0]
-      scale [(net.strand * 0.85), (net.strand * 0.85), (net.strand * 0.85)]
-      domain [
-        repeat(
-          spacing: [across, rise, 1],
-          limit: [((grid.columns - 3) / 2), ((grid.rows - 3) / 2), 0],
-          origin: [0, middle, 0]
-        )
-      ]
-      detail: true
+    if (grid.columns > 2) and (grid.rows > 2) {
+      shape Sphere "lattice-net-knot" {
+        material: (base + latticeKnot)
+        position [x, y, 0]
+        scale [(net.strand * 0.85), (net.strand * 0.85), (net.strand * 0.85)]
+        domain [
+          repeat(
+            spacing: [across, rise, 1],
+            start: [fromColumn, fromRow, 0],
+            stop: [toColumn, toRow, 0],
+            origin: [x, y, 0]
+          )
+        ]
+        detail: true
+      }
     }
     if sill == 0 {
       shape Box "lattice-net-foot" {
@@ -1854,14 +1877,13 @@ template lattice(
       }
     }
   }
-  for side in [-1, 1] {
-    shape Box $"lattice-post-{side}" {
-      material: (base + latticeFrame)
-      position [(0 - ((side * length) / 2)), (height / 2), 0]
-      rotation: rotate([0, 1, 0], 180)
-      scale [(frame / 2), (height / 2), (frame / 2)]
-      rounding: (frame / 6)
-    }
+  shape Box "lattice-post" {
+    material: (base + latticeFrame)
+    position [(0 - (length / 2)), (height / 2), 0]
+    rotation: rotate([0, 1, 0], 180)
+    scale [(frame / 2), (height / 2), (frame / 2)]
+    rounding: (frame / 6)
+    domain [repeat(spacing: [length, 1, 1], start: [0, 0, 0], stop: [1, 0, 0], origin: [(0 - (length / 2)), 0, 0])]
   }
   shape Box "lattice-head" {
     material: (base + latticeFrame)
@@ -1878,23 +1900,42 @@ template lattice(
       rounding: (frame / 6)
     }
   }
-  if (net == null) and (upright == 1) {
+  if (net == null) and (upright == 1) and (cells > 1) {
+    let pivot = floor((cells / 2))
+    let at = ((pivot * pitch) - (length / 2))
     shape Box "lattice-upright" {
       material: (base + latticeBar)
-      position [0, (height / 2), 0]
+      position [at, (height / 2), 0]
       rotation: rotate([0, 1, 0], 180)
       scale [(bar / 2), (height / 2), (bar / 2)]
-      domain [repeat(spacing: [pitch, 1, 1], limit: [((cells / 2) - 1), 0, 0])]
+      domain [
+        repeat(
+          spacing: [pitch, 1, 1],
+          start: [(1 - pivot), 0, 0],
+          stop: [((cells - 1) - pivot), 0, 0],
+          origin: [at, 0, 0]
+        )
+      ]
     }
   }
-  if net == null {
+  if (net == null) and (rails > 1) {
+    let rise = (height / rails)
+    let pivot = floor((rails / 2))
+    let at = (pivot * rise)
     shape Box "lattice-rail" {
       material: (base + latticeRail)
-      position [0, (height / 2), 0]
+      position [0, at, 0]
       rotation: rotate([0, 1, 0], 180)
       scale [(length / 2), (rail / 2), (rail / 2)]
       rounding: (rail / 4)
-      domain [repeat(spacing: [1, (height / rails), 1], limit: [0, ((rails / 2) - 1), 0], origin: [0, (height / 2), 0])]
+      domain [
+        repeat(
+          spacing: [1, rise, 1],
+          start: [0, (1 - pivot), 0],
+          stop: [0, ((rails - 1) - pivot), 0],
+          origin: [0, at, 0]
+        )
+      ]
     }
   }
 }

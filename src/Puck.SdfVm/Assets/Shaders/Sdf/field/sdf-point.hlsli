@@ -1,6 +1,19 @@
 // The hit record, the point transforms, the per-invocation map channels and the wallpaper folds.
 #ifndef FIELD_SDF_POINT_HLSLI
 #define FIELD_SDF_POINT_HLSLI
+
+// round() selects the even index on a half-cell tie. The reciprocal and multiply together can move a quotient
+// by at most two ulps around that tie, where division recovers the same choice as rounding p / spacing.
+precise float sdfLimitedRepeatIndex(float p, float spacing, float inverseSpacing, float start, float stop) {
+    precise float quotient = p * inverseSpacing;
+    float guard = max(1.0, abs(quotient)) * 2.384185791015625e-7;
+    if (inverseSpacing < 1.175494351e-38 ||
+        ((quotient > start - 1.0) && (quotient < stop + 1.0) &&
+            (abs(frac(quotient) - 0.5) <= guard))) {
+        quotient = p / spacing;
+    }
+    return clamp(round(quotient), start, stop);
+}
 // The winning candidate's instance and dynamic frame travel with its material.
 // The gradient walk (SDF_FIELD_DUAL) carries the field's gradient at the sample beside its distance.
 struct SdfHit {
@@ -203,15 +216,27 @@ float2 sdfWallpaperFoldHexCell(float2 q, uint group, float pitch, float2 inverse
 // (cell center and cell corner) compose to the unit translation, unlike P4/P4M's period-2 rotated-block realization.
 // P1/PM/PMM, P4G, and the pure dihedral hex kaleidoscopes (P3M1/P31M/P6M) have period == cell. Verified by direct
 // translation-invariance test over all 17 groups.
-float2 sdfWallpaperFoldCell(float2 q, uint group, float2 cell, float2 inverseCell, float2 limit, out float2 cellIndex) {
+float2 sdfWallpaperFoldCell(float2 q, uint group, float2 cell, float2 inverseCell, float2 limit, out int cellKey) {
+    float2 cellIndex;
     if (group >= SDF_WPG_P3) {
-        return sdfWallpaperFoldHexCell(q, group, cell.x, inverseCell, cellIndex);
+        float2 folded = sdfWallpaperFoldHexCell(q, group, cell.x, inverseCell, cellIndex);
+        cellKey = (int)(sdfFloorMod(cellIndex.x - cellIndex.y, 3.0) + 0.5);
+        return folded;
     }
 
-    cellIndex = clamp(round(q * inverseCell), -limit, limit);
+    if (group == SDF_WPG_P1) {
+        float2 stop = select(limit == SDF_REPEAT_OPEN_END, 3.402823466e38, limit);
+        cellIndex = float2(
+            sdfLimitedRepeatIndex(q.x, cell.x, inverseCell.x, -stop.x, stop.x),
+            sdfLimitedRepeatIndex(q.y, cell.y, inverseCell.y, -stop.y, stop.y));
+    } else {
+        cellIndex = clamp(round(q * inverseCell), -limit, limit);
+    }
 
     float2 r = (q - (cell * cellIndex));
-    float2 parity = float2(sdfFloorMod(cellIndex.x, 2.0), sdfFloorMod(cellIndex.y, 2.0));
+    // At and above 2^24 the float carrier has only even integer indices.
+    int2 parity = int2(select(abs(cellIndex) < 16777216.0, cellIndex, 0.0)) & 1;
+    cellKey = parity.x ^ parity.y;
 
     if (group == SDF_WPG_P4G) {
         // p4g (orbifold 4*2). Its point group is 4mm like p4m, but the mirror lines run BETWEEN the 4-fold centers
@@ -249,14 +274,13 @@ float2 sdfWallpaperFoldCell(float2 q, uint group, float2 cell, float2 inverseCel
     if ((group == SDF_WPG_P4) || (group == SDF_WPG_P4M)) {
         // Quarter-turns about the cell corners (cells are square; the host validates). The per-cell turn count k
         // satisfies the corner-rotation cocycle, so the pattern is p4 with 4-fold centers on corners and cell centers.
-        float k = sdfFloorMod(((parity.y - parity.x) - (2.0 * (parity.x * parity.y))), 4.0);
+        int k = (parity.y - parity.x - (2 * parity.x * parity.y)) & 3;
 
-        if (k >= 2.0) {
+        if ((k & 2) != 0) {
             r = -r;
-            k -= 2.0;
         }
 
-        if (k >= 1.0) {
+        if ((k & 1) != 0) {
             r = float2(-r.y, r.x);
         }
 
@@ -280,21 +304,19 @@ float2 sdfWallpaperFoldCell(float2 q, uint group, float2 cell, float2 inverseCel
 
     // Sign-pair groups: each axis flips by (-1)^dot(coef, parity). Own-axis parity makes a boundary mirror, the
     // orthogonal parity a glide, the summed parities a half-turn; the pairs below are what distinguish the groups.
-    float2 coefU = float2(0.0, 0.0);
-    float2 coefV = float2(0.0, 0.0);
+    int2 flip = 0;
 
     switch (group) {
-        case SDF_WPG_P2:  { coefU = float2(1.0, 1.0); coefV = float2(1.0, 1.0); break; }
-        case SDF_WPG_PG:  { coefU = float2(0.0, 1.0); break; }
-        case SDF_WPG_CM:  { coefU = float2(1.0, 1.0); break; }
-        case SDF_WPG_PMG: { coefU = float2(1.0, 1.0); coefV = float2(0.0, 1.0); break; }
-        case SDF_WPG_PGG: { coefU = float2(0.0, 1.0); coefV = float2(1.0, 0.0); break; }
-        case SDF_WPG_CMM: { coefU = float2(1.0, 0.0); coefV = float2(0.0, 1.0); break; }
+        case SDF_WPG_P2:  { flip = cellKey; break; }
+        case SDF_WPG_PG:  { flip = int2(parity.y, 0); break; }
+        case SDF_WPG_CM:  { flip = int2(cellKey, 0); break; }
+        case SDF_WPG_PMG: { flip = int2(cellKey, parity.y); break; }
+        case SDF_WPG_PGG: { flip = parity.yx; break; }
+        case SDF_WPG_CMM: { flip = parity; break; }
         default: { break; }
     }
 
-    float2 foldSign = (1.0 - (2.0 * float2(sdfFloorMod(dot(coefU, parity), 2.0), sdfFloorMod(dot(coefV, parity), 2.0))));
-    float2 folded = (r * foldSign);
+    float2 folded = select(flip != 0, -r, r);
 
     if ((group == SDF_WPG_CMM) && (folded.y < 0.0)) {
         // The half-turn about the cell centre must come AFTER the sign pair, not before it. Its image is centrally
@@ -306,15 +328,6 @@ float2 sdfWallpaperFoldCell(float2 q, uint group, float2 cell, float2 inverseCel
     }
 
     return folded;
-}
-
-// The cell key the parity-material stride multiplies: the hex lattice's 3-coloring for the hex groups (matching the
-// P3/P6 turn-count cocycle, so colors and rotations stay in sync), the checkerboard parity for the square-lattice
-// groups.
-int sdfWallpaperCellKey(uint group, float2 cellIndex) {
-    return ((group >= SDF_WPG_P3)
-        ? (int)(sdfFloorMod((cellIndex.x - cellIndex.y), 3.0) + 0.5)
-        : (int)(sdfFloorMod((cellIndex.x + cellIndex.y), 2.0) + 0.5));
 }
 
 #endif

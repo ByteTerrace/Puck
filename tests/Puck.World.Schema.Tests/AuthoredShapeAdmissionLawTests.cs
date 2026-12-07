@@ -327,11 +327,12 @@ public sealed class AuthoredShapeAdmissionLawTests {
     [Fact]
     public void ARepeatCellLimitPastTheUnboundedSentinelIsRefused() {
         AssertCanonicalizerRefusesNaming(
-            needle: "limit exceeds",
+            needle: "start and stop must be ordered whole cell indices",
             shape: Shape(
                 domain: [
                     new ShapeDomainOp.Repeat(
-                        Limit: new Vector3(value: 1e30f),
+                        Start: -new Vector3(value: 1e30f),
+                        Stop: new Vector3(value: 1e30f),
                         Spacing: Vector3.One
                     ),
                 ],
@@ -348,7 +349,8 @@ public sealed class AuthoredShapeAdmissionLawTests {
             shape: Shape(
                 domain: [
                     new ShapeDomainOp.Repeat(
-                        Limit: new Vector3(value: 120f),
+                        Start: -new Vector3(value: 120f),
+                        Stop: new Vector3(value: 120f),
                         Spacing: Vector3.One
                     ),
                 ],
@@ -368,7 +370,8 @@ public sealed class AuthoredShapeAdmissionLawTests {
             shape: Shape(
                 domain: [
                     new ShapeDomainOp.Repeat(
-                        Limit: new Vector3(value: 120f),
+                        Start: -new Vector3(value: 120f),
+                        Stop: new Vector3(value: 120f),
                         Spacing: Vector3.One
                     ),
                 ],
@@ -382,7 +385,8 @@ public sealed class AuthoredShapeAdmissionLawTests {
         AssertWorldValidates(shape: Shape(
             domain: [
                 new ShapeDomainOp.Repeat(
-                    Limit: new Vector3(value: 1f),
+                    Start: -new Vector3(value: 1f),
+                    Stop: new Vector3(value: 1f),
                     Spacing: new Vector3(value: 4f)
                 ),
             ],
@@ -397,7 +401,8 @@ public sealed class AuthoredShapeAdmissionLawTests {
             shape: Shape(
                 domain: [
                     new ShapeDomainOp.Repeat(
-                        Limit: new Vector3(value: 1f),
+                        Start: -new Vector3(value: 1f),
+                        Stop: new Vector3(value: 1f),
                         Spacing: new Vector3(value: 4f)
                     ),
                 ],
@@ -1035,7 +1040,8 @@ public sealed class AuthoredShapeAdmissionLawTests {
         AssertCanonicalizerAccepts(shape: Shape(
             domain: [
                 new ShapeDomainOp.Repeat(
-                    Limit: new Vector3(value: SdfDomainOps.UnboundedRepeatLimit),
+                    Start: -new Vector3(value: SdfRepeatRange.OpenEnd),
+                    Stop: new Vector3(value: SdfRepeatRange.OpenEnd),
                     Spacing: Vector3.One
                 ),
             ],

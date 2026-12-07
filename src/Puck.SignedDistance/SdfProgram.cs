@@ -58,10 +58,6 @@ public sealed partial class SdfProgram : ISdfFieldSource {
     /// then only fires with real margin, keeping the skipped field bit-identical to full evaluation.</summary>
     private const float BoundRadiusPadding = 0.001f;
     private const float BoundRadiusScale = 1.0001f;
-    // The smallest in-cell margin CellJitterLipschitz will admit: a floor so a degenerate scene (jitter/2 + shape reach
-    // meeting or exceeding half the cell) yields a LARGE-but-finite factor (a very small, safe step) instead of a
-    // divide-by-zero or a negative — never a non-finite scale the shader's `> 0` guard would misread as "no clamp".
-    private const float CellJitterMinMargin = 1.0e-4f;
     /// <summary>The square root of one half: the scale on every chamfer arm's bevel plane, and so the divisor in that arm's
     /// Lipschitz recurrence. <c>SdfIsaHlsl</c> writes it into the kernels as <c>SDF_SQRT_HALF</c>, and the query
     /// evaluator derives its fixed-point copy from it.</summary>
@@ -753,71 +749,23 @@ public sealed partial class SdfProgram : ISdfFieldSource {
 
         return required;
     }
-    // The boundary-discontinuity step factor for one CellJitter fold — the CellJitter twin of LogSphereLipschitz's
-    // exp(w/2), and the fix for the world-cell-jitter-solidity gate. WHY a factor is needed: CellJitter folds space to
-    // cells like Repeat (round(localPosition / spacing)), then displaces each cell by an INDEPENDENT hashed offset in
-    // [-jitter/2, +jitter/2] per axis (and optionally tumbles it). At a point p just inside cell A near the A|B cell
-    // wall, the field returns dist(p, shapeA) — round() picked A — but the TRUE nearest surface may be shapeB in the
-    // adjacent cell, whose hashed offset pushed it toward the wall. So the folded field OVERESTIMATES true distance
-    // across every cell wall (the classic domain-repetition overstep, sharpened by jitter and tumble), and the
-    // OVER-RELAXED march (omega 1.2, march/sdf-primary.hlsli) tunnels through the content behind the wall unless the step clamps.
-    //
-    // The bound. R = shapeReach is the prototype's FULL bounding radius (chainShapeReach). Two halves:
-    //  * d_true >= m. With the in-cell margin m = min(spacing)/2 - jitter/2 - R, every cell's bounding sphere (radius R
-    //    about its jittered centre) sits at least m inside each wall, so the NEIGHBOUR's nearest surface point stands off
-    //    at least m from a point p on the shared wall — whatever the tumble (a rotation keeps the shape inside its
-    //    bounding sphere). Using min(spacing) picks the tightest (smallest-m, largest-factor) axis.
-    //  * d_field <= |p - cA|. The prototype CONTAINS its jittered centre cA (the intended compact scatter target — box,
-    //    sphere, capsule, the 2D-lift family all do; a hollow prototype centred on the cell is out of contract), so the
-    //    field's own candidate can be no farther than the centre. Its WORST value is with p on the tight-axis wall (a
-    //    distance min(spacing)/2 from cell A's centre), the neighbour aligned with p so d_true = m, and cA displaced to
-    //    the opposite jitter corner: along the tight axis |p - cA| reaches min(spacing)/2 + jitter/2, and along EACH of
-    //    the two tangential axes up to a full jitter (p at +jitter/2 while cA is at -jitter/2). Hence
-    //    |p - cA| <= sqrt((min(spacing)/2 + jitter/2)^2 + 2*jitter^2).
-    // So d_field / d_true <= sqrt((min(spacing)/2 + jitter/2)^2 + 2*jitter^2) / m = L_cj, and baking 1/L_cj into the step
-    // clamp restores a conservative <= underestimate — the over-relaxed march then stays hole-free across every cell
-    // boundary (world-cell-jitter-solidity). This SUP is reached by a degenerate point prototype (thin_extent -> 0); a
-    // fatter prototype only lowers the true ratio, so L_cj covers it — unlike the sphere-model 1 + sqrt(3)*jitter/m
-    // (= (m + sqrt(3)*jitter)/m), which assumes d_field = |p - cA| - R and so UNDER-clamps a thin TUMBLING plate, whose
-    // thinnest face turned toward p leaves d_field near |p - cA|. A standalone product factor folded at chain-close (it
-    // needs the chain's final R, so it can't accumulate inline like exp(w/2)), NOT a warp rate over the chain reach.
-    // jitter == 0 (an exact Repeat) or a margin so loose the ratio falls to 1 ⇒ factor 1.0f, preserving byte-identity.
+    // At a cell wall the selected copy can be farther than a neighbour. Let R bound the whole prototype about
+    // its jittered centre, and m be the minimum gap between any copy and its own cell wall. For a point in A,
+    // every other cell B has surface distance dB >= m. Its nominal centre is at least as far away as A's nominal
+    // centre. Moving both centres costs at most sqrt(3) * jitter, and going from the two centres to their
+    // surfaces costs at most 2R, even when the prototype is hollow or tumbled. Thus dA <= dB + sqrt(3) * jitter
+    // + 2R. Dividing by dB gives the seam factor below, independently of the within-copy Lipschitz factor.
     private static float CellJitterLipschitz(float minSpacing, float jitter, float shapeReach) {
-        var amplitude = MathF.Abs(x: jitter);
-
-        if (amplitude == 0.0f) {
-            return 1.0f;
-        }
-
-        var halfSpacing = (0.5f * minSpacing);
-        var halfJitter = (0.5f * amplitude);
-        var rawMargin = ((halfSpacing - halfJitter) - shapeReach);
-
-        // REFUSE the uncontainable prototype instead of clamping: with margin <= 0 the in-cell rule
-        // (jitter/2 + prototype reach <= min(spacing)/2) is violated, the folded field is already unsound at cell
-        // walls, and the clamped factor collapses stepScale toward ~1e-5 - every map() then returns ~0 and the whole
-        // composed world immediate-accepts as one solid blob. The builder's CellJitter() can validate only the jitter
-        // half (the prototype is emitted later); THIS is the first point that sees both, so this is the door.
-        if (rawMargin <= 0.0f) {
+        var amplitude = Math.Abs((double)jitter);
+        var margin = ((minSpacing - amplitude) * 0.5) - shapeReach;
+        if (margin <= 0.0) {
             throw new ArgumentException(
-                message: $"A CellJitter chain's jittered prototype cannot be contained: jitter/2 ({halfJitter}) + prototype reach ({shapeReach}) exceeds min(spacing)/2 ({halfSpacing}). Shrink the prototype, reduce the jitter, or widen the spacing - packing this program would collapse its step scale and render the whole field as an immediate-accept solid.",
+                message: $"A CellJitter chain's jittered prototype cannot be contained: jitter/2 ({amplitude * 0.5}) + prototype reach ({shapeReach}) must be less than min(spacing)/2 ({minSpacing * 0.5}).",
                 paramName: "instructions"
             );
         }
 
-        var margin = MathF.Max(
-            x: rawMargin,
-            y: CellJitterMinMargin
-        );
-        var fieldReach = (halfSpacing + halfJitter);
-        var fieldMax = MathF.Sqrt(x: ((fieldReach * fieldReach) + ((2.0f * amplitude) * amplitude)));
-
-        // >= 1: the overestimate ratio can never be below 1 (the field never UNDER-reports the current cell's shape); a
-        // loose margin that drives the raw ratio below 1 must not pull a same-chain twist/ellipsoid factor DOWN.
-        return MathF.Max(
-            x: (fieldMax / margin),
-            y: 1.0f
-        );
+        return float.BitIncrement((float)(1.0 + (((Math.Sqrt(3.0) * amplitude) + (2.0 * shapeReach)) / margin)));
     }
     // Classifies each declared instance's packed bound radius: the float-safety-padded live radius + any soft-blend
     // halo + any scoped-field reach, the UnmaskableBoundRadius sentinel, or the ParkedBoundRadius sentinel. Computed
@@ -921,7 +869,7 @@ public sealed partial class SdfProgram : ISdfFieldSource {
     // shape reach (mirrors chainLogSphereProduct's role, but reach-DEPENDENT on the shapes that follow the fold, so it
     // cannot be accumulated inline — the shape reach is only known once the whole chain has been walked). Compounds as a
     // PRODUCT (like nested log-spherical folds): two CellJitters in one chain each contribute their own overestimate.
-    // Empty (no CellJitter in the chain) ⇒ 1.0f exactly, so a jitter-free program stays byte-identical.
+    // Only folds with displacement or tumble contribute a factor.
     // The prototype reach each fold contains is the chain's max shape reach plus the translates that FOLLOW the fold
     // (the chain's final translate reach minus the reach recorded as of the op, which already holds the op's own
     // jitter term), read back into the fold's own frame through its min-axis scale.
@@ -1009,7 +957,7 @@ public sealed partial class SdfProgram : ISdfFieldSource {
     /// covering, union-margin bound is exactly as safe as masking a union member (see MaxSmoothBlendRadius's sizing
     /// note).</para>
     /// <para>The folds with no edge. A point fold whose lattice is unbounded (<see cref="SdfWallpaperFold.IsUnbounded"/>, an
-    /// infinite <see cref="SdfOp.Repeat"/>, a <see cref="SdfOp.RepeatLimited"/> at <see cref="SdfDomainOps.UnboundedRepeatLimit"/>)
+    /// infinite <see cref="SdfOp.Repeat"/>, a <see cref="SdfOp.RepeatLimited"/> with an open <see cref="SdfRepeatRange"/>)
     /// puts copies of every shape after it at every distance until the next <see cref="SdfOp.ResetPoint"/>, so such a shape is an
     /// unbounded operand. Inside a scope the operands compose through <see cref="SdfBoundAlgebra"/>: intersected with a
     /// finite shape it is bounded by that shape, subtracted from one it is bounded by it, and only a union with it, or

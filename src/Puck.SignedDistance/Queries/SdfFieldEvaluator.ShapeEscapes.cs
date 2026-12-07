@@ -74,7 +74,7 @@ public sealed partial class SdfFieldEvaluator {
         var sector = FixedQ4816.Max(x: instruction.Data0Y, y: FixedQ4816.Epsilon);
         var edge = new FixedVector2(X: instruction.Data0Z, Y: instruction.Data1Z);
         var (sectorSin, sectorCos) = FixedQ4816.SinCos(angle: sector);
-        var folded = (FloorMod(x: FixedQ4816.Atan2(x: profile.Y, y: profile.X), y: (sector + sector)) - sector);
+        var folded = (FixedQ4816.FromRawBits(value: FixedQ4816.Atan2(x: profile.Y, y: profile.X).Value.FloorModulo(modulus: (sector + sector).Value)) - sector);
         var (foldSin, foldCos) = FixedQ4816.SinCos(angle: folded);
         var q = ((new FixedVector2(X: foldCos, Y: FixedQ4816.Abs(value: foldSin)) * profile.Length) -
             (new FixedVector2(X: sectorCos, Y: sectorSin) * radius));
