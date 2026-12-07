@@ -116,14 +116,8 @@ public static class SyntaxScopes {
                 AddLoop(index: loop.Index, into: bound, item: loop.Item, loop: loop);
                 AddLets(before: child, into: bound, statements: loop.Bindings);
                 break;
-            case TestGivenForNode loop when !ReferenceEquals(objA: child, objB: loop.Sequence):
-                AddLoop(index: loop.Index, into: bound, item: loop.Item, loop: loop);
-                break;
-            case TestWhenLoopNode loop when !ReferenceEquals(objA: child, objB: loop.Sequence):
-                AddLoop(index: loop.Index, into: bound, item: loop.Item, loop: loop);
-                break;
-            case TestExpectForNode loop when !ReferenceEquals(objA: child, objB: loop.Sequence):
-                AddLoop(index: loop.Index, into: bound, item: loop.Item, loop: loop);
+            case ITestLoopNode loop when !ReferenceEquals(objA: child, objB: loop.Sequence):
+                AddLoop(index: loop.Index, into: bound, item: loop.Item, loop: node);
                 break;
             case RepeatStatementNode repeat when !ReferenceEquals(objA: child, objB: repeat.Count):
                 AddLoop(index: repeat.Index, into: bound, item: null, loop: repeat);

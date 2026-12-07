@@ -1,5 +1,42 @@
 namespace Puck.Transpiler.Ast;
 
+/// <summary>A <c>world { … }</c> block inside a test's <c>given</c>, <c>when</c> or <c>expect</c> block: lines
+/// addressed to one world of the composition the test stands at the root of.</summary>
+public interface ITestWorldNode {
+    /// <summary>Gets the world's own name, as its <c>world</c> declaration spells it.</summary>
+    string World { get; }
+    /// <summary>Gets the block's lines, in written order.</summary>
+    IReadOnlyList<SyntaxNode> Entries { get; }
+}
+/// <summary>A loop inside a test's <c>given</c>, <c>when</c> or <c>expect</c> block, <c>for item in sequence { … }</c>
+/// (or a <c>when</c> block's <c>repeat count { … }</c>), whose body holds the same entries as the block it stands
+/// in.</summary>
+public interface ITestLoopNode {
+    /// <summary>Gets the name bound to each element, or <see langword="null"/> for a <c>repeat</c>.</summary>
+    string? Item { get; }
+    /// <summary>Gets the name bound to each element's 0-based position, or <see langword="null"/>.</summary>
+    string? Index { get; }
+    /// <summary>Gets the array walked, or a <c>repeat</c>'s count.</summary>
+    ExpressionNode Sequence { get; }
+    /// <summary>Gets the body's entries, in written order.</summary>
+    IReadOnlyList<SyntaxNode> Entries { get; }
+}
+/// <summary>Reads the lines of a test's <c>given</c>, <c>when</c> or <c>expect</c> block.</summary>
+public static class TestLines {
+    /// <summary>Returns every line of a block's entries as written, each with the world it is addressed to, or
+    /// <see langword="null"/> for a line written outside every world block. A loop's body is read once, its bound
+    /// names unsubstituted.</summary>
+    /// <typeparam name="TLine">The block's line node.</typeparam>
+    /// <param name="entries">The block's entries.</param>
+    /// <returns>The lines, in written order.</returns>
+    public static IEnumerable<(string? World, TLine Line)> Of<TLine>(IReadOnlyList<SyntaxNode> entries) where TLine : SyntaxNode =>
+        entries.SelectMany(selector: static entry => (entry switch {
+            ITestWorldNode addressed => addressed.Entries.OfType<TLine>().Select(selector: line => (((string?)addressed.World), line)),
+            ITestLoopNode loop => Of<TLine>(entries: loop.Entries),
+            TLine line => [(((string?)null), line)],
+            _ => Enumerable.Empty<(string?, TLine)>(),
+        }));
+}
 /// <summary>One entry of a test's <c>given</c> block: a cell line, or a world of the composition holding cell
 /// lines of its own.</summary>
 /// <param name="Offset">The character offset within the source text.</param>
@@ -54,7 +91,9 @@ public sealed partial record TestGivenWorldNode(
     Length,
     Line,
     Column
-);
+), ITestWorldNode {
+    IReadOnlyList<SyntaxNode> ITestWorldNode.Entries => Cells;
+}
 /// <summary><c>for item in sequence { row[item] = literal … }</c> inside a test's <c>given</c> block: the body's
 /// lines once per element of an array known at compile time, the bound names read as constants in each line's key
 /// and value. Compile-time only: the generated test world carries the cells it produces, exactly as the same lines
@@ -81,7 +120,9 @@ public sealed partial record TestGivenForNode(
     Length,
     Line,
     Column
-);
+), ITestLoopNode {
+    IReadOnlyList<SyntaxNode> ITestLoopNode.Entries => Body;
+}
 /// <summary>One step of a test's <c>when</c> block: a position on the generated tick grid, or a command a seat
 /// submits at the position the preceding steps reached.</summary>
 /// <param name="Offset">The character offset within the source text.</param>
@@ -163,7 +204,9 @@ public sealed partial record TestWhenWorldNode(
     Length,
     Line,
     Column
-);
+), ITestWorldNode {
+    IReadOnlyList<SyntaxNode> ITestWorldNode.Entries => Steps;
+}
 /// <summary><c>for item in sequence { … }</c> or <c>repeat count { … }</c> inside a test's <c>when</c> block: the
 /// body's steps once per element of an array known at compile time, or <c>count</c> times. A <c>for</c>'s bound
 /// names substitute into each seat step's command line where it writes <c>{name}</c> (<c>{{</c> and <c>}}</c> are
@@ -191,9 +234,11 @@ public sealed partial record TestWhenLoopNode(
     Length,
     Line,
     Column
-) {
+), ITestLoopNode {
     /// <summary>Gets whether the loop is a <c>repeat</c>, whose <see cref="Sequence"/> is a count.</summary>
     public bool IsRepeat => (Item is null);
+
+    IReadOnlyList<SyntaxNode> ITestLoopNode.Entries => Body;
 }
 /// <summary>One entry of a test's <c>expect</c> block: a gate line, or a world of the composition holding gate
 /// lines of its own.</summary>
@@ -248,7 +293,9 @@ public sealed partial record TestExpectWorldNode(
     Length,
     Line,
     Column
-);
+), ITestWorldNode {
+    IReadOnlyList<SyntaxNode> ITestWorldNode.Entries => Expectations;
+}
 /// <summary><c>for item in sequence { gate … }</c> inside a test's <c>expect</c> block: the body's gate lines once per
 /// element of an array known at compile time, the bound names read as constants in each gate. Compile-time only: the
 /// generated test world carries the verdict rules it produces, exactly as the same lines written out would.</summary>
@@ -274,7 +321,9 @@ public sealed partial record TestExpectForNode(
     Length,
     Line,
     Column
-);
+), ITestLoopNode {
+    IReadOnlyList<SyntaxNode> ITestLoopNode.Entries => Body;
+}
 /// <summary>A test's <c>given</c> block — the cells the generated test world boots with.</summary>
 /// <param name="Cells">The assignments and world blocks, in written order.</param>
 /// <param name="Offset">The character offset within the source text.</param>
@@ -296,14 +345,7 @@ public sealed partial record TestGivenBlockNode(
     /// <summary>Gets every cell line the block carries as written, each with the world it is addressed to, or
     /// <see langword="null"/> for a line written outside every world block. A <c>for</c>'s body is read once, its
     /// bound names unsubstituted.</summary>
-    public IEnumerable<(string? World, TestGivenNode Cell)> Lines => Written(items: Cells);
-
-    private static IEnumerable<(string? World, TestGivenNode Cell)> Written(IReadOnlyList<TestGivenItemNode> items) => items.SelectMany(selector: static item => (item switch {
-        TestGivenNode cell => [(((string?)null), cell)],
-        TestGivenWorldNode addressed => addressed.Cells.Select(selector: cell => (((string?)addressed.World), cell)),
-        TestGivenForNode loop => Written(items: loop.Body),
-        _ => Enumerable.Empty<(string?, TestGivenNode)>(),
-    }));
+    public IEnumerable<(string? World, TestGivenNode Cell)> Lines => TestLines.Of<TestGivenNode>(entries: Cells);
 }
 /// <summary>A test's <c>when</c> block — the tick grid and the commands laid out along it.</summary>
 /// <param name="Steps">The steps, in written order.</param>
@@ -326,13 +368,7 @@ public sealed partial record TestWhenBlockNode(
     /// <summary>Gets every step the block carries as written, in written order, each with the world it is addressed
     /// to, or <see langword="null"/> for a step written outside every world block. A loop's body is read once, its
     /// bound names unsubstituted.</summary>
-    public IEnumerable<(string? World, TestStepNode Step)> Lines => Written(steps: Steps);
-
-    private static IEnumerable<(string? World, TestStepNode Step)> Written(IReadOnlyList<TestStepNode> steps) => steps.SelectMany(selector: static step => (step switch {
-        TestWhenWorldNode addressed => addressed.Steps.Select(selector: inner => (((string?)addressed.World), ((TestStepNode)inner))),
-        TestWhenLoopNode loop => Written(steps: loop.Body),
-        _ => [(((string?)null), step)],
-    }));
+    public IEnumerable<(string? World, TestStepNode Step)> Lines => TestLines.Of<TestStepNode>(entries: Steps);
 }
 /// <summary>A test's <c>expect</c> block — one expectation per line.</summary>
 /// <param name="Expectations">The expectations and world blocks, in written order.</param>
@@ -355,14 +391,7 @@ public sealed partial record TestExpectBlockNode(
     /// <summary>Gets every gate line the block carries as written, each with the world it is addressed to, or
     /// <see langword="null"/> for a line written outside every world block. A <c>for</c>'s body is read once, its
     /// bound names unsubstituted.</summary>
-    public IEnumerable<(string? World, TestExpectationNode Expectation)> Lines => Written(items: Expectations);
-
-    private static IEnumerable<(string? World, TestExpectationNode Expectation)> Written(IReadOnlyList<TestExpectItemNode> items) => items.SelectMany(selector: static item => (item switch {
-        TestExpectationNode expectation => [(((string?)null), expectation)],
-        TestExpectWorldNode addressed => addressed.Expectations.Select(selector: expectation => (((string?)addressed.World), expectation)),
-        TestExpectForNode loop => Written(items: loop.Body),
-        _ => Enumerable.Empty<(string?, TestExpectationNode)>(),
-    }));
+    public IEnumerable<(string? World, TestExpectationNode Expectation)> Lines => TestLines.Of<TestExpectationNode>(entries: Expectations);
 }
 /// <summary><c>test "name" [with module(arguments)] { given { } when { } expect { } }</c> — behaviour stated in the
 /// world's own language. The enclosing document carries no trace of it; each test lowers to a generated test world
