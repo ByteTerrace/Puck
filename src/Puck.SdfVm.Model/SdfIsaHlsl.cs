@@ -587,6 +587,8 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_PARTICLE_MAX_BURST", value: SdfFrameSampled.MaxBurst);
         declarations.Count(name: "SDF_FRAME_SAMPLED_GROUND_BASE_WORD", value: SdfFrameSampled.TableGroundBaseWord);
         declarations.Count(name: "SDF_FRAME_SAMPLED_FIELD_BASE_WORD", value: SdfFrameSampled.TableFieldBaseWord);
+        declarations.Count(name: "SDF_FRAME_SAMPLED_LANE_KEYS_WORD", value: SdfFrameSampled.TableLaneKeysWord);
+        declarations.Count(name: "SDF_FRAME_SAMPLED_LANE_KEY_WORDS", value: SdfFrameSampled.LaneKeyWords);
         declarations.Count(name: "SDF_SHADE_FIELD_MAX", value: SdfFrameSampled.MaxFields);
         declarations.Count(name: "SDF_SHADE_FIELD_HEADER_WORDS", value: SdfFrameSampled.FieldHeaderWords);
         declarations.Count(name: "SDF_SHADE_FIELD_KEY_WORD", value: SdfFrameSampled.FieldKeyWord);

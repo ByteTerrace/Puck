@@ -47,6 +47,7 @@ public sealed partial class SdfWorldTables {
     // The ground window the table was last packed from.
     private SdfGroundLattice? m_frameSampledGround;
     private IReadOnlyList<SdfShadeField>? m_frameSampledFields;
+    private IReadOnlyList<uint>? m_frameSampledLaneKeys;
 
     /// <summary>Gets the words of the frame's sampled table the latest frame's pack moved, which its upload owes each ring
     /// slot: the displacement values that moved, as this frame's and as the previous frame's. Zero for a frame whose
@@ -84,11 +85,12 @@ public sealed partial class SdfWorldTables {
         var particles = frame.Particles;
         var ground = frame.Ground;
         var fields = frame.ShadeFields;
+        var laneKeys = frame.LaneKeys;
 
         FrameSampledMovedWords = 0;
         if (!programMoved && ReferenceEquals(objA: set, objB: m_frameSampledSet) && !m_frameSampledMoving && ReferenceEquals(objA: bands, objB: m_frameSampledBands) &&
             ReferenceEquals(objA: particles, objB: m_frameSampledParticles) && ReferenceEquals(objA: ground, objB: m_frameSampledGround) &&
-            ReferenceEquals(objA: fields, objB: m_frameSampledFields)) { return; }
+            ReferenceEquals(objA: fields, objB: m_frameSampledFields) && ReferenceEquals(objA: laneKeys, objB: m_frameSampledLaneKeys)) { return; }
 
         var handles = program.SampledFields.Count;
         var words = (SdfFrameSampled.TableHeaderWords + handles);
@@ -156,6 +158,9 @@ public sealed partial class SdfWorldTables {
         span[SdfFrameSampled.TableGroundBaseWord] = ((ground is null) ? 0u : ((uint)groundBase));
         ground?.Write(words: span.Slice(start: groundBase, length: ground.Words));
         span[SdfFrameSampled.TableFieldBaseWord] = ((fieldCount == 0) ? 0u : ((uint)fieldBase));
+        for (var lane = 0; (lane < SdfFrameSampled.LaneKeyWords); lane++) {
+            span[(SdfFrameSampled.TableLaneKeysWord + lane)] = ((lane < laneKeys.Count) ? laneKeys[lane] : 0u);
+        }
         if (fieldCount > 0) {
             var valuesWord = (fieldBase + 1 + (fieldCount * SdfFrameSampled.FieldHeaderWords));
 
@@ -212,6 +217,7 @@ public sealed partial class SdfWorldTables {
         m_frameSampledParticles = particles;
         m_frameSampledGround = ground;
         m_frameSampledFields = fields;
+        m_frameSampledLaneKeys = laneKeys;
         m_formBandBase = bandBase;
         m_formBandCount = bandCount;
         m_formBandSlotCount = slotBands;

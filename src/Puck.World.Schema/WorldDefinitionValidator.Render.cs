@@ -22,6 +22,12 @@ public static partial class WorldDefinitionValidator {
                     fields.Add(item: field);
                 }
             }
+            // A lane read names one of the world's render lanes, which the frame names for it.
+            foreach (var lane in SdfShadeOps.LanesOf(definition: program)) {
+                if (!(definition.Render.Lanes ?? []).Any(predicate: declared => (declared.Name == lane))) {
+                    errors.Add(item: $"shades['{key}']: lane('{lane}') names no render lane; render.lanes declares {string.Join(separator: ", ", values: (definition.Render.Lanes ?? []).Select(selector: static declared => $"'{declared.Name}'").DefaultIfEmpty(defaultValue: "none"))}.");
+                }
+            }
         }
         if (fields.Count > SdfShadeOps.MaxFields) {
             errors.Add(item: $"The world's shade programs read {fields.Count} field rows; a frame carries at most {SdfShadeOps.MaxFields}.");

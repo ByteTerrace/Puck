@@ -33,7 +33,7 @@ public sealed class SdfShadeField {
         ArgumentOutOfRangeException.ThrowIfLessThan(value: rows, other: 1);
         if (values.Length != checked(columns * layers * rows)) { throw new ArgumentException(message: "A shade field holds one value a cell.", paramName: nameof(values)); }
         Name = name;
-        Key = SdfShadeOps.FieldKey(name: name);
+        Key = SdfShadeOps.NameKey(name: name);
         Origin = origin;
         Cell = cell;
         Columns = columns;
@@ -44,7 +44,7 @@ public sealed class SdfShadeField {
 
     /// <summary>Gets the name the reads write.</summary>
     public string Name { get; }
-    /// <summary>Gets the key the reads find the field by (<see cref="SdfShadeOps.FieldKey"/>).</summary>
+    /// <summary>Gets the key the reads find the field by (<see cref="SdfShadeOps.NameKey"/>).</summary>
     public uint Key { get; }
     /// <summary>Gets the lattice's minimum corner, in world metres.</summary>
     public Vector3 Origin { get; }

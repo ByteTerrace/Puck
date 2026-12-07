@@ -14,6 +14,22 @@ namespace Puck.World.Client;
 /// so the renderer repacks the table only when a value did.</para>
 /// </summary>
 public sealed class WorldShadeFields {
+    private static readonly WorldDocumentDerivedTable<uint[]> LaneKeys = new();
+
+    /// <summary>Returns the key of each of the world's render lanes' names (<see cref="SdfShadeOps.NameKey"/>), in lane
+    /// order, which a shade program's <c>lane</c> read finds its lane by (<see cref="SdfFrameContent.LaneKeys"/>); the
+    /// same array for every call on one definition.</summary>
+    /// <param name="definition">The world definition whose <c>render.lanes</c> name the lanes.</param>
+    /// <returns>The keys; empty for a world that declares no lane.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
+    public static IReadOnlyList<uint> LaneKeysOf(WorldDefinition definition) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+
+        return LaneKeys.GetValue(definition: definition, derive: static definition => [
+            .. (definition.Render.Lanes ?? []).Take(count: WorldRenderDefaults.MaxLanes).Select(selector: static lane => SdfShadeOps.NameKey(name: lane.Name)),
+        ]);
+    }
+
     private sealed class Entry(string name, WorldFieldLatticeDefinition lattice, StateBinding binding) {
         public readonly string Name = name;
         public readonly WorldFieldLatticeDefinition Lattice = lattice;

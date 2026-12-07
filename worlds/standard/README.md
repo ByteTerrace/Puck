@@ -560,7 +560,8 @@ pane and runs sliding down it, bending what shows through. `rainfall(mist: { cle
 to the rain, and `rainfallDrips(name, from, to)` drips one edge, an eave's lip or a sill, for as long as the surfaces
 stay wet. `rainfall(sound: { hiss, body, patter })` gives the rain its voice, a hiss and a low roar heard everywhere,
 and `rainfallPatter(name, center, radius)` the drumming under a cover; the patches are under `patches/`, and the world's
-own `audio` section sets the listener and the master level. The two shade programs read render lanes 4 and 5, so `rainfall`'s lanes must be the world's first two. A
+own `audio` section sets the listener and the master level. The shade programs read `rainfall`'s lanes by name (`lane("rainfallWet")`, `lane("rainfall")`), wherever the composed
+world places them. A
 world imports it and calls it once; the
 [waystation lab](../debug/labs/README.md#waystation) is the worked example.
 

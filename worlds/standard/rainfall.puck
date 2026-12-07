@@ -64,12 +64,21 @@ let window = max(1 - (d * d), 0) in
 function rainOpen(overhead, cover) = 1 - smoothstep(cover * 0.25, cover, overhead)
 
 // The wet film on a row: placed after the row's own program in its `shade` list, it darkens what that program wrote
-// and sets the gloss between the row's dry values and the film's, by how wet the world is (render lane `lane`, 4 the
-// first a world declares) and how open the surface is to the sky (`surface.overhead`, the render's ground window).
-shade template wetted(dryRoughness, drySpecular, wetRoughness, wetSpecular, darken, cover, sides, structural lane = 4) {
+// and sets the gloss between the row's dry values and the film's, by how wet the world is (the render lane named
+// `wetLane`) and how open the surface is to the sky (`surface.overhead`, the render's ground window).
+shade template wetted(
+  dryRoughness,
+  drySpecular,
+  wetRoughness,
+  wetSpecular,
+  darken,
+  cover,
+  sides,
+  structural wetLane = "rainfallWet"
+) {
   surface {
     let open = rainOpen(surface.overhead, cover)
-    let amount = saturate(shadeLane(lane)) * open * mix(sides, 1, saturate(surface.normal.y))
+    let amount = saturate(lane(wetLane)) * open * mix(sides, 1, saturate(surface.normal.y))
     albedo: material.albedo * mix(1, darken, amount)
     roughness: mix(dryRoughness, wetRoughness, amount)
     specular: mix(drySpecular, wetSpecular, amount)
@@ -77,7 +86,7 @@ shade template wetted(dryRoughness, drySpecular, wetRoughness, wetSpecular, dark
 }
 
 // The standing water on a wetted row, placed after `wetted`: level ground pools, and a pool lies flat, mirrors, and
-// carries the rings of the drops falling in it, as many as it is raining (render lane `rainLane`, the world's second).
+// carries the rings of the drops falling in it, as many as it is raining (the render lane named `rainLane`).
 // It costs a noise and a cell pattern a pixel, so only a row that can pool carries it (`rainWetted`).
 shade template pooled(
   wetSpecular,
@@ -91,12 +100,12 @@ shade template pooled(
   sides,
   seed,
   structural water,
-  structural lane = 4,
-  structural rainLane = 5
+  structural wetLane = "rainfallWet",
+  structural rainLane = "rainfall"
 ) {
   surface {
-    let wetness = saturate(shadeLane(lane))
-    let raining = saturate(shadeLane(rainLane))
+    let wetness = saturate(lane(wetLane))
+    let raining = saturate(lane(rainLane))
     let open = rainOpen(surface.overhead, cover)
     let up = saturate(surface.normal.y)
     let amount = wetness * open * mix(sides, 1, up)
@@ -123,10 +132,9 @@ shade template pooled(
 
 // A row the rain wets: `base` with the film after its own program, and the pools after that where the look names the
 // water they stand in (`wet.water`). The row itself carries the wet film's gloss, the values the reflection pass reads to decide
-// which surfaces mirror the screen, and the program restores the row's own where the surface is dry. `lane` and
-// `rainLane` are the render lanes holding the wetness and how hard it rains: `rainfall` declares `rainfallWet` and
-// `rainfall`, which are lanes 4 and 5 where they are the world's first two.
-function rainWetted(base, wet = rainWet, lane = 4, rainLane = 5) = base with {
+// which surfaces mirror the screen, and the program restores the row's own where the surface is dry. `wetLane` and
+// `rainLane` name the render lanes holding the wetness and how hard it rains, `rainfall`'s own.
+function rainWetted(base, wet = rainWet, wetLane = "rainfallWet", rainLane = "rainfall") = base with {
   roughness: wet.roughness
   specular: wet.specular
   shade [
@@ -139,7 +147,7 @@ function rainWetted(base, wet = rainWet, lane = 4, rainLane = 5) = base with {
       wet.darken,
       wet.cover,
       wet.sides,
-      lane: lane
+      wetLane: wetLane
     ),
     ((wet.water != null) ? pooled(
       wet.specular,
@@ -153,7 +161,7 @@ function rainWetted(base, wet = rainWet, lane = 4, rainLane = 5) = base with {
       wet.sides,
       wet.seed,
       water: wet.water,
-      lane: lane,
+      wetLane: wetLane,
       rainLane: rainLane
     ) : null)
   ]
@@ -202,11 +210,22 @@ step(unit(h.y), share) * max(head, 0.4 * tail)
 // drops standing on it and the runs sliding down it, so the pane bends what shows through it. A drop stands a quarter of
 // its radius tall and a run a quarter of its half-width, as water on glass does, so at a `depth` of one a drop's rim
 // leans about 27 degrees and its crown lies flat: the bead bends the sky behind it rather than mirroring what is under
-// the pane. It follows the world's wetness (render lane `lane`) and the pane's openness to the sky (`surface.overhead`),
+// the pane. It follows the world's wetness (the render lane named `wetLane`) and the pane's openness to the sky (`surface.overhead`),
 // and a drop under about two pixels wide fades to flat.
-shade template beaded(beadSize, beads, runWidth, runLength, runTurns, runs, depth, cover, seed, structural lane = 4) {
+shade template beaded(
+  beadSize,
+  beads,
+  runWidth,
+  runLength,
+  runTurns,
+  runs,
+  depth,
+  cover,
+  seed,
+  structural wetLane = "rainfallWet"
+) {
   surface {
-    let amount = saturate(shadeLane(lane)) * rainOpen(surface.overhead, cover)
+    let amount = saturate(lane(wetLane)) * rainOpen(surface.overhead, cover)
     let face = surface.geometricNormal
     let fall = [0, -1, 0] + (face * face.y)
     let steep = length(fall)
@@ -226,9 +245,9 @@ shade template beaded(beadSize, beads, runWidth, runLength, runTurns, runs, dept
   }
 }
 
-// A pane the rain beads: `base`, a glass row, with the beading after its own program. `lane` is the render lane
+// A pane the rain beads: `base`, a glass row, with the beading after its own program. `wetLane` names the render lane
 // holding the wetness, as `rainWetted`'s.
-function rainBeaded(base, look = rainBeads, lane = 4) = base with {
+function rainBeaded(base, look = rainBeads, wetLane = "rainfallWet") = base with {
   shade [base.shade ?? null, beaded(
       look.beadSize,
       look.beads,
@@ -239,7 +258,7 @@ function rainBeaded(base, look = rainBeads, lane = 4) = base with {
       look.depth,
       look.cover,
       look.seed,
-      lane: lane
+      wetLane: wetLane
     )
   ]
 }

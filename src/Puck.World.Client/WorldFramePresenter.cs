@@ -2519,6 +2519,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 Ground = m_ground.Follow(eye: ((m_frameViews.Count > 0) ? m_frameViews[0].Camera.Position : Vector3.Zero), field: m_client.StaticField, ground: m_client.Definition.Render.Ground),
                 // The lattice rows the shade programs read, at the presented state.
                 ShadeFields = m_shadeFields.Follow(definition: m_client.Definition, mirror: m_client.StateMirror),
+                // The world lanes' names, which the shade programs' lane reads find their lanes by.
+                LaneKeys = WorldShadeFields.LaneKeysOf(definition: m_client.Definition),
             },
             // Off the live definition: a world.row.set render lands on the next frame, like the lighting.
             settings: WorldRenderSettings.FrameSettingsOf(definition: m_client.Definition, environment: in lighting, indirectTier: m_settings.IndirectTier, levers: m_settings,

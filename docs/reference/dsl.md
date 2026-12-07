@@ -891,8 +891,11 @@ render {
 palette [{ color: "#E8F0F4", emissive: 40, emissiveLane: "fallsFlow" }]
 ```
 
-A shade program reads a world lane by its number (`lanes.world0` is render lane 4, the first the composed world
-declares), so a standard shade template takes the number as a structural parameter.
+A shade program reads a world lane by its name, `lane("rainfallWet")`, which finds whichever render lane the composed
+world gave that name: the frame's sampled table names each world lane by a key hashed from its name
+(`SdfFrameSampled.TableLaneKeysWord`, `SdfShadeOps.NameKey`), and validation refuses a name no `render.lanes` row
+declares. A standard shade template takes the name as a structural parameter. `lanes.world0` to `lanes.world3` still
+read a world lane by its number.
 
 `render.ground { reach, cell, top }` keeps the highest surface over each column within `reach` metres of the eye in
 the frame. A particle emitter that `lands` stops on it, and a shade program reads `surface.overhead`, the metres of
@@ -905,8 +908,8 @@ lane member is a creation member marked `DocumentRenderLane` (`emissiveLane`, a 
 weathering's `lane`, a volume's `intensityLane`, an erode's or morph's `lane`). It still takes a number, and lanes 0
 to 3, a body's own, are only numbers. `puck compile` reports a name a document declares twice, or a fifth lane, as
 PUCK139, and a name no lane declares as PUCK138 when the document composes nothing; a composed document is refused
-for the same reasons when it loads. A shade program reads a world lane by index (`lanes.world0`), so a lane it reads
-keeps its place in the composed order.
+for the same reasons when it loads. A shade program reads a lane by its name (`lane("name")`, above), so its read
+holds whatever place the lane takes in the composed order.
 
 A render-lane member written with a quote offers the composed document's lane names in the language server
 (`WorldRenderLaneLanguageServices`), and hovering a name shows its lane and index.
@@ -992,7 +995,7 @@ regions hold rows of one name: the row's value at the point in its own units, bi
 layer the point's height stands in, and zero outside the lattice, as a placement program's read gives it. The renderer
 carries every row the world's shade programs read in the frame's sampled table (`SdfFrameSampled.TableFieldBaseWord`),
 at most `SdfShadeOps.MaxFields` of them, copied from the delivered state whenever a value moves, and a read finds its
-row by a key hashed from the name it writes (`SdfShadeOps.FieldKey`). Validation refuses a name no field region holds.
+row by a key hashed from the name it writes (`SdfShadeOps.NameKey`). Validation refuses a name no field region holds.
 A read has no derivative, so it stays outside a `gradient`. The standard's `pooled` stands its pools where
 `rainfallRunoff`'s water is deep.
 

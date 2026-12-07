@@ -543,6 +543,14 @@ precise float sdfShadeShape(uint2 slice, uint relative, float3 position, float f
     }
     return evaluateShape(header.x, rotatePointByInverseQuaternion(position / scale.xyz, rotation), data0, data1) * scale.w;
 }
+// A lane read by name: the world render lane whose name's key the frame's sampled table holds where the read's key is
+// (SdfFrameSampled.TableLaneKeysWord), read as the stamp's world lane; zero where no lane carries the name.
+float sdfShadeLane(SdfShadeStamp stamp, uint key) {
+    [unroll] for (uint lane = 0u; lane < SDF_FRAME_SAMPLED_LANE_KEY_WORDS; lane++) {
+        if (sdfFrameSampled[SDF_FRAME_SAMPLED_LANE_KEYS_WORD + lane] == key) return asfloat(sdfShadeInput(stamp, SDF_SHADE_INPUT_LANES_WORLD0 + lane).x);
+    }
+    return 0.0;
+}
 // A field read: the frame's copy of the lattice row whose key the read carries (SdfFrameSampled's shade fields), sampled
 // as the lattice samples it (FieldLattice.TrySampleBilinear): in the layer the point's height stands in, bilinear between
 // cell centres and held at the edge cells inside the lattice; zero outside it, and for a row the frame does not carry.

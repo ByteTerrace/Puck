@@ -461,6 +461,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                 Ground = m_ground.Follow(eye: camera.Position, field: ((m_mirror.Definition.Render.Ground is null) ? null : QueryField()), ground: m_mirror.Definition.Render.Ground),
                 // The destination's lattice rows its shade programs read, at its presented state.
                 ShadeFields = m_shadeFields.Follow(definition: m_mirror.Definition, mirror: m_mirror.FollowState()),
+                LaneKeys = WorldShadeFields.LaneKeysOf(definition: m_mirror.Definition),
                 DynamicTransforms = transforms,
                 MovedTransforms = moved,
                 Lights = environment.Lights,

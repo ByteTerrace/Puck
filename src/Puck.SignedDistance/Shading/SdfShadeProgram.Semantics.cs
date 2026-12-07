@@ -18,6 +18,7 @@ public sealed partial class SdfShadeProgram {
             case SdfShadeOp.Xor when (a == SdfShadeType.UInt3 && b == a): return a;
             case SdfShadeOp.Unit when (a == SdfShadeType.UInt): return SdfShadeType.Float;
             case SdfShadeOp.Field when (a == SdfShadeType.Float3): return SdfShadeType.Float;
+            case SdfShadeOp.Lane when (a == SdfShadeType.UInt): return SdfShadeType.Float;
             case SdfShadeOp.Equal when (a == SdfShadeType.UInt && b == a): return SdfShadeType.Float;
             case SdfShadeOp.Quantize when (a is SdfShadeType.Float or SdfShadeType.Float3):
                 return ((a == SdfShadeType.Float) ? SdfShadeType.UInt : SdfShadeType.UInt3);

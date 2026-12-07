@@ -38,16 +38,22 @@ public static class SdfFrameSampled {
     /// (<see cref="SdfHeightField.ReferenceCells"/>).</summary>
     public const int ReferenceCells = SdfHeightField.ReferenceCells;
     /// <summary>The words the table opens with, before its handle words.</summary>
-    public const int TableHeaderWords = 9;
+    public const int TableHeaderWords = (TableLaneKeysWord + LaneKeyWords);
     /// <summary>The header word holding the word the frame's shade fields start at, or zero for a frame that carries
     /// none. The block opens with the field count, then <see cref="FieldHeaderWords"/> words a field, then each field's
     /// values, one float a cell in its lattice's cell order (X fastest, then the layers, then Z).</summary>
     public const int TableFieldBaseWord = 8;
+    /// <summary>The first of the header's <see cref="LaneKeyWords"/> words naming the world render lanes, one a lane in
+    /// lane order: the key of the lane's name (<c>SdfShadeOps.NameKey</c>), which a shade program's <c>lane</c> read
+    /// finds it by (<c>sdfShadeLane</c>), or zero for a lane the world does not declare.</summary>
+    public const int TableLaneKeysWord = 9;
+    /// <summary>The world render lanes the header names (<c>SdfLanes.WorldCount</c>).</summary>
+    public const int LaneKeyWords = SdfLanes.WorldCount;
     /// <summary>The most shade fields one frame carries: the rows its shade programs read with <c>field</c>.</summary>
     public const int MaxFields = SdfShadeOps.MaxFields;
     /// <summary>The words of a shade field's header.</summary>
     public const int FieldHeaderWords = 9;
-    /// <summary>A shade field's key (<c>SdfShadeOps.FieldKey</c> of the name its reads write).</summary>
+    /// <summary>A shade field's key (<c>SdfShadeOps.NameKey</c> of the name its reads write).</summary>
     public const int FieldKeyWord = 0;
     /// <summary>The word a shade field's values start at, from the table's start.</summary>
     public const int FieldValuesWord = 1;

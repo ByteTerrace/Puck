@@ -96,6 +96,11 @@ public readonly record struct SdfFrameContent(SdfProgram Program, bool ProgramCh
     /// producer publishes a new list whenever a value moves and never rewrites one it published. Empty carries none, and
     /// every read then finds zero.</summary>
     public IReadOnlyList<SdfShadeField> ShadeFields { get; init; } = [];
+    /// <summary>Gets the key of each world render lane's name (<c>SdfShadeOps.NameKey</c>), in lane order, at most
+    /// <see cref="SdfLanes.WorldCount"/>, which a shade program's <c>lane</c> read finds its lane by; a residency's tables
+    /// pack them into the frame's sampled table (<see cref="SdfFrameSampled.TableLaneKeysWord"/>). The producer publishes a
+    /// new list only when the world's lanes change. Empty names none, and every read then finds zero.</summary>
+    public IReadOnlyList<uint> LaneKeys { get; init; } = [];
     /// <summary>The lit path's lights table, its shadow slots and its curvature shading, or <see langword="null"/>, the
     /// default, for the pinned sun an unauthored world renders (<see cref="SdfFrame.Lights"/>).</summary>
     public SdfLights? Lights { get; init; }

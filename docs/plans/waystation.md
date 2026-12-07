@@ -324,11 +324,6 @@ before the next.
   length (its speed times the emitter's exposure), where a drop's fixed light should spread over the path it covers.
   The rain's brightness is therefore set by `scatter` alone; the moon, the sky and the lanterns light a streak as
   they light the ground, so the balance between them, not the streak, decides whether the rain whitens.
-- **A shade program reads a world lane by its number.** `shadeLane(4)` is the first lane the composed world declares,
-  so the standard's `wetted` and `beaded` read the right lanes only where `rainfall`'s two are the first two.
-  Failing case: a world that imports two modules which each declare a lane and each read `lanes.world0`. A program
-  needs to name its lane, as a creation's lane members do (`WorldRenderLaneNames`): a `lane` member on the shade
-  expression that the load resolves, and a `lane("name")` spelling that lowers to it.
 - **A speaker's gain cannot read the cover over the listener.** The hiss is as loud under the porch as in the yard;
   only an authored bed, such as the patter's, knows where a roof is. The ground window holds the answer on the render
   side and the audio director does not read it.

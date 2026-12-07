@@ -10,7 +10,8 @@ public sealed partial class SdfShadeProgram {
     private sealed partial class Compiler(SdfShadeDefinition source) {
         private readonly StructuralInterner<Node> m_nodes = new();
         private readonly Dictionary<UInt128, SdfShadeShape> m_shapeDefinitions = [];
-        // The name each field read's key was taken from (SdfShadeOps.FieldKey), which the canonical document writes back.
+        // The name each field or lane read's key was taken from (SdfShadeOps.NameKey), which the canonical document writes
+        // back.
         private readonly Dictionary<uint, string> m_fieldNames = [];
         private readonly Dictionary<SdfShadeExpression, Node>[] m_expressionCache = Enumerable.Range(count: PhaseCount, start: 0)
             .Select(selector: _ => new Dictionary<SdfShadeExpression, Node>(comparer: ReferenceEqualityComparer.Instance)).ToArray();
@@ -116,6 +117,8 @@ public sealed partial class SdfShadeProgram {
                         while ((m_constants.Count % 4) != 0) { m_constants.Add(item: 0); }
                     }
                     if (node.Op == SdfShadeOp.Input) { m_reads |= SdfShadeOps.Inputs[((int)immediate)].Reads; }
+                    // A lane read by name reads whichever world lane carries the name.
+                    if (node.Op == SdfShadeOp.Lane) { m_reads |= SdfShadeReads.WorldLanes; }
                     var op = new SdfShadeInstruction(node.Op, result, args, immediate);
 
                     instructions.Add(item: op); registers.Add(key: node.Key, value: result);
@@ -232,7 +235,7 @@ public sealed partial class SdfShadeProgram {
                     SdfShadeOp.Parameter => $"p{m_slots[((int)node.Immediate)]}",
                     SdfShadeOp.Input => SdfShadeOps.Inputs[((int)node.Immediate)].Name,
                     SdfShadeOp.Component or SdfShadeOp.CellsGradient => node.Immediate.ToString(provider: CultureInfo.InvariantCulture),
-                    SdfShadeOp.Field => m_fieldNames[node.Immediate],
+                    SdfShadeOp.Field or SdfShadeOp.Lane => m_fieldNames[node.Immediate],
                     _ => null,
                 }, ((node.Op == SdfShadeOp.Constant) ? node.Type : SdfShadeType.Float),
                 ((node.Op == SdfShadeOp.Constant) ? Array.AsReadOnly(array: node.Bits.ToArray()) : null),
@@ -465,10 +468,11 @@ public sealed partial class SdfShadeProgram {
                     }
                     type = (SdfShadeOps.IsUInt(type: args[0].Type) ? SdfShadeType.UInt : SdfShadeType.Float); break;
                 case SdfShadeOp.Field:
-                    if (string.IsNullOrWhiteSpace(value: expression.Name)) { Fail(code: "PUCK127", message: "A field read names its row."); }
-                    immediate = SdfShadeOps.FieldKey(name: expression.Name!);
+                case SdfShadeOp.Lane:
+                    if (string.IsNullOrWhiteSpace(value: expression.Name)) { Fail(code: "PUCK127", message: ((info.Op == SdfShadeOp.Field) ? "A field read names its row." : "A lane read names its lane.")); }
+                    immediate = SdfShadeOps.NameKey(name: expression.Name!);
                     if (m_fieldNames.TryGetValue(key: immediate, value: out var named) && (named != expression.Name)) {
-                        Fail(code: "PUCK127", message: $"The field reads '{named}' and '{expression.Name}' share a key; rename one of the rows.");
+                        Fail(code: "PUCK127", message: $"The reads by name '{named}' and '{expression.Name}' share a key; rename one.");
                     }
                     m_fieldNames[immediate] = expression.Name!;
                     type = TypeOf(info.Op, args.Select(selector: a => a.Type).ToArray()); break;

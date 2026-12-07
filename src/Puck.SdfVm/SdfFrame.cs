@@ -552,6 +552,11 @@ public sealed record SdfFrame(
         get => m_content.ShadeFields;
         init => m_content = (m_content with { ShadeFields = value });
     }
+    /// <inheritdoc cref="SdfFrameContent.LaneKeys"/>
+    public IReadOnlyList<uint> LaneKeys {
+        get => m_content.LaneKeys;
+        init => m_content = (m_content with { LaneKeys = value });
+    }
     /// <inheritdoc cref="SdfFrameContent.DynamicTransforms"/>
     public IReadOnlyList<DynamicTransform> DynamicTransforms {
         get => m_content.DynamicTransforms;

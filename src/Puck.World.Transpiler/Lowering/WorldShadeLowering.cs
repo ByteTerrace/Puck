@@ -904,6 +904,17 @@ internal sealed class WorldShadeLowering {
 
             return new("field", [Expression(call.Arguments[^1].Value, scope, SdfShadeType.Float3)], Name: string.Join(separator: '/', value: names));
         }
+        // `lane(name)`: the world render lane is named where the program compiles; its key is the operand, the name kept
+        // for the world's validation.
+        if (info.Op == SdfShadeOp.Lane) {
+            if ((call.Arguments.Count != 1) ||
+                (DocumentLowering.EvaluateValue(RequireStructural(expression: call.Arguments[0].Value, scope: scope), scope) is not JsonValue text) ||
+                !text.TryGetValue<string>(value: out var lane) || string.IsNullOrWhiteSpace(value: lane)) {
+                throw new SdfShadeException(code: "PUCK127", message: DiagnosticText.Compose(example: "'lane(\"rainfallWet\")'", fix: "Name the world's render lane with text known when the program compiles", problem: $"A 'lane' read{Where(expression: call)} takes one lane name"));
+            }
+
+            return new("lane", [new SdfShadeExpression("constant", Type: SdfShadeType.UInt, Bits: [SdfShadeOps.NameKey(name: lane)])], Name: lane);
+        }
         return new(name, call.Arguments.Select(selector: (a, i) => Expression(a.Value, scope,
             ((name == "hash") ? SdfShadeType.UInt3 :
             ((name == "xor") && (expected == SdfShadeType.UInt3)) ? SdfShadeType.UInt3 :
