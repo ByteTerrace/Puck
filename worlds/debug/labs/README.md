@@ -894,6 +894,9 @@ yard lies on a shelf cut into a hillside, with a stone hut, a glass-roofed porch
 - Every row of the place is `rainWetted`: dark and glossy in the open, pooled on the level with rings where drops
   fall, and dry under cover (`surface.overhead`). The surfaces soak in seconds and dry in minutes after
   `rainfall.set 0` (`rainfallWet`).
+- The porch's low edge and the hut's back eave drip (`rainfallDrips`): drops let fall from the lip, gathering speed,
+  and they go on after the rain stops until the surfaces dry. The porch's glass roof is `rainBeaded`, best seen from
+  `waystation-under-glass`; the window under it stays clear. The mist follows the rain (`rainfallFog`).
 - The sky is the standard's day cycle held in the first hour of the night under a full cloud deck
   (`waystation-sky.puck`); `lab.sky.active` lets it run.
 

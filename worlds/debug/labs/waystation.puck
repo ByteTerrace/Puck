@@ -19,7 +19,13 @@ import "../../standard/styles"
 import "../../standard/rainfall"
 import "lab-kit"
 
-rainfall()
+// The rain raises a mist: the far hillside goes into it in a downpour and stands clear when the rain stops.
+rainfall(mist: { clear: 0.003, downpour: 0.012 })
+
+// The roofs drip: the porch's glass along its low edge and the hut's slate along its back eave, each a ground column
+// clear of its lip.
+rainfallDrips("waystation-porch-drips", [-8.3, 2.2, 0.31], [-1.7, 2.2, 0.31], seed: 5101)
+rainfallDrips("waystation-eave-drips", [-8.8, 2.25, -7.62], [-1.2, 2.25, -7.62], seed: 5102)
 
 metadata {
   title: "Waystation lab"
@@ -155,7 +161,8 @@ let hutDoor = { centre [-1.5, 1.05], half [0.5, 1.05] }
 let porchDepth = 2.4
 let porchTurn = (8 * 1deg)
 let porchHigh = 2.55
-let hutGlass = { color: "#DCEBF2", roughness: 0.03, specular: 0.5, glass { depth: 0.012, ior: 1.5 } }
+// The panes bead where the rain reaches them: the porch's roof, seen from under it, and not the window it shelters.
+let hutGlass = rainBeaded({ color: "#DCEBF2", roughness: 0.03, specular: 0.5, glass { depth: 0.012, ior: 1.5 } })
 let hutPalette = [
   waystationMasonry
   waystationSlate
@@ -510,10 +517,5 @@ render {
     low: 0.1
     high: 0.9
     center: 0.25
-  }
-  atmosphere {
-    fog {
-      density: 0.012
-    }
   }
 }

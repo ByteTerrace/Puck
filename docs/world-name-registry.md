@@ -893,6 +893,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `render.particles[].luminance` | State | Binding | Binding | `WorldRenderParticles.Luminance` |
 | `render.particles[].luminance.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.particles[].luminance{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.particles[].at` | State | Binding | Binding | `WorldRenderParticles.At` |
 | `render.screenStandby.color` | State | Binding | Binding | `WorldScreenStandby.Color` |
 | `screens[].origin` | State | Binding | Binding | `WorldScreen.Origin` |
 | `screens[].right` | State | Binding | Binding | `WorldScreen.Right` |

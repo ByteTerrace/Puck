@@ -122,8 +122,11 @@ kernels already share. Three kinds of birth:
 - **A burst** is thrown where a landing particle met the surface: `count` pieces, each a ballistic arc for `life`
   seconds, placed by the time since the landing, which is the depth the particle's closed form has fallen below the
   surface divided by its fall speed. Nothing is stored and no event is raised.
-- **A source** is born inside an authored box at a steady rate and falls under its gravity until its life ends or it
-  lands (step 3).
+- **An anchored emitter** stands its cell at a world position (`at`) instead of about each view, and every view draws
+  that one cell. With `accelerates`, a particle starts each crossing of the cell at rest and gathers speed steadily,
+  as a thing let fall does, and its landing time is the closed form of that fall. The two make a drip line: a thin
+  box under an eave whose particles fall from the lip, land and splash. A particle from an anchored cell is hidden
+  only below the surface under it, since it does not come from the sky.
 
 Particles are drawn by a compute kernel (`passes/sdf-particles.comp.hlsl`), one invocation a particle, which the
 composite's recorder dispatches beside the form bands' motes. A particle is a streak along the path it covers in the
@@ -150,9 +153,11 @@ as [the weather decision](../decisions/engine-design.md#weather-is-a-regions-com
 
 **Authored surface.** `render.particles[]` (`WorldRenderParticles`) carries `name`, `extent`, `velocity`, `density`
 (bindable to state), `speedSpread`, `exposure`, `width`, `scatter`, `phase`, `emission` and `luminance`, `fade` and
-`seed`, `lands` (false) and `burst { count, life, speed, lift, gravity }` (none). The source birth adds `birth`,
-`rate`, `gravity` and `life`. A frame draws at most `SdfParticleEmitter.MaxParticles` particles a view; an emitter
-past its share keeps its density in a smaller cell. The quality tiers do not set that budget yet.
+`seed`, `lands` (false), `burst { count, life, speed, lift, gravity }` (none), `at` (absent: about each view) and
+`accelerates` (false). A frame draws at most `SdfParticleEmitter.MaxParticles` particles a view, shared out by need:
+an emitter that wants no more than an even share of what is left takes what it wants and the rest split the
+remainder. One held to less keeps its density in a smaller cell, or, anchored, keeps its cell at a lower density.
+The quality tiers do not set that budget yet.
 
 **Reuses.** The form bands' motes are the same idea for a surface dissolving: this kernel writes their light buffer
 and takes their place in the composite's recorder, and they become a birth kind of it (step 7). The frame's sampled
@@ -222,6 +227,15 @@ parameters. A program needs to know how wet the region is and whether its surfac
 **Pools from the drainage lattice.** The pools are a noise patch today. Step 3 replaces the patch with the standing
 water of the hydrology lattice, read through a field input the shade programs do not have yet.
 
+**Glass.** The glass stage runs a pane's surface phase and refracts and reflects by the normal it writes, so rain on
+glass is the same mechanism: the standard's `beaded` template tilts the pane's normal by drops standing on it (a
+cell pattern the pane cuts, so they come in every size) and by runs sliding down its slope on the shading clock.
+`rainBeaded(row)` wraps a glass row and `rainBeads` is the look's record. It follows the wetness lane and
+`surface.overhead`, so a sheltered pane stays clear.
+
+**The air.** `rainfall(mist: { clear, downpour })` declares `rainfallFog`, eased between the two densities as the
+rain gathers and clears, and binds the world's fog density to it. Absent, the template authors no fog.
+
 ### Sound
 
 **Problem.** A synthesiser patch has a noise oscillator and the mixer has a state-variable filter, but a patch
@@ -239,13 +253,11 @@ recipe (a hiss bed, a drumming layer near glass, a drip layer) is the standard's
 ## Steps
 
 The place stands. Streaks fall across the yard, take the lanterns' light, land and splash; nothing falls under the
-roofs; the open surfaces are dark, glossy and pooled, and dry under cover. Each step below is built through to
-working before the next.
+roofs; the open surfaces are dark, glossy and pooled, and dry under cover; the eaves drip; the porch's glass beads;
+the mist gathers with the rain. Each step below is built through to working before the next.
 
-3. The source birth, and the drainage lattice read by shade programs. Eaves drip, the gutter runs and the pools stand
-   where water gathers.
-4. The glass layer for beads and runs; particles through glass.
-5. The atmosphere bound to the rain's intensity.
+3. The drainage lattice read by shade programs: the gutter runs and the pools stand where water gathers.
+4. Particles composed by depth with glass: a streak behind a pane refracted with what else shows through it.
 6. Sound: the patch filter, the mix's render verb, the recipe.
 7. The motes become a birth kind of the particle kernel, and the mote pass is deleted.
 8. The place's look: the hillside's form, far ridges, the gutter and its drain, and splashes bright enough to read.
@@ -260,9 +272,13 @@ working before the next.
   night with five point lights, a glass roof and a wet yard that mirrors to its cases. The rain's own share is small:
   61,440 particles add about 0.5 ms to `composite`.
 - **A shade program reads a world lane by its number.** `shadeLane(4)` is the first lane the composed world declares,
-  so the standard's `wetted` reads the right lane only where `rainfall`'s is the first. Failing case: a world that
-  imports two modules which each declare a lane and each read `lanes.world0`. A program needs to name its lane, as a
-  creation's lane members do (`WorldRenderLaneNames`).
+  so the standard's `wetted` and `beaded` read the right lanes only where `rainfall`'s two are the first two.
+  Failing case: a world that imports two modules which each declare a lane and each read `lanes.world0`. A program
+  needs to name its lane, as a creation's lane members do (`WorldRenderLaneNames`): a `lane` member on the shade
+  expression that the load resolves, and a `lane("name")` spelling that lowers to it.
+- **A drip line is an axis-aligned box in an open ground column.** An anchored emitter's cell does not turn, so an
+  edge that runs across the axes takes a box as wide as its diagonal, and a drop born in a column the ground window
+  reads as covered has no ground to land on and is not drawn: a line closer to its lip than a column is hidden.
 - **The reflection pass decides which surfaces mirror the screen from the palette row**
   (`sdfReflectSurfaceAt` in `passes/sdf-world-views-reflections.comp.hlsl`), not from what the surface phase wrote.
   Failing case: a row of roughness 0.9 whose program writes 0.1 traces no mirror ray. `rainWetted` therefore puts the

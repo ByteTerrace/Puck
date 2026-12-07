@@ -166,8 +166,10 @@ public sealed partial class SdfShadeProgram {
                         var clamped = Primal(node: node);
 
                         return Each(width: width, row: i => Select(Make(SdfShadeOp.Equal, At(value: clamped, index: i), At(value: A(), index: i)), Row(rows: da, index: i), null));
-                    // Piecewise constant: flat on both sides of every step.
-                    case SdfShadeOp.Floor or SdfShadeOp.Ceil or SdfShadeOp.Round or SdfShadeOp.Step or SdfShadeOp.Equal or SdfShadeOp.Less or SdfShadeOp.LessEqual:
+                    // Piecewise constant: flat on both sides of every step. `unit` turns an integer into a float, and an
+                    // integer of the point (a cell's index, its hash) is as flat as the `floor` it is made of.
+                    case SdfShadeOp.Floor or SdfShadeOp.Ceil or SdfShadeOp.Round or SdfShadeOp.Step or SdfShadeOp.Equal or SdfShadeOp.Less or SdfShadeOp.LessEqual
+                        or SdfShadeOp.Unit:
                         return null;
                     case SdfShadeOp.Mix:
                         return Rows(node: compiler.Make(SdfShadeOp.Add, a!, compiler.Make(SdfShadeOp.Multiply, compiler.Make(SdfShadeOp.Subtract, b!, a!), node.Args[2])));

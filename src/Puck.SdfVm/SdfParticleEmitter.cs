@@ -85,6 +85,15 @@ public readonly record struct SdfParticleEmitter {
     /// <summary>Gets what a particle throws where it lands; <see langword="default"/> throws nothing. Read only while
     /// <see cref="Lands"/>.</summary>
     public SdfParticleBurst Burst { get; init; }
+    /// <summary>Gets the world position the emitter's cell stands at, metres: every view draws that one cell, and a
+    /// particle that leaves it by one face returns by the opposite one. <see langword="null"/> fills a cell about each
+    /// view. An anchored particle comes from its cell, not from the sky, so one that lands is hidden only below the
+    /// surface under it.</summary>
+    public Vector3? Anchor { get; init; }
+    /// <summary>Gets whether a particle starts each crossing of <see cref="FastestAxis"/> at rest and gathers speed
+    /// steadily, crossing in the time a steady one takes: its speed there runs from nothing to twice the emitter's, as
+    /// a thing let fall does.</summary>
+    public bool Accelerates { get; init; }
 
     /// <summary>Gets whether the emitter draws anything: it holds a particle, its cell has a volume, and its particles
     /// return or emit light.</summary>
@@ -147,7 +156,12 @@ public readonly record struct SdfParticleEmitter {
         Vector3.Max(value1: Scatter, value2: Vector3.Zero).CopyTo(destination: floats.Slice(start: SdfFrameSampled.EmitterScatterWord, length: 3));
         floats[(SdfFrameSampled.EmitterScatterWord + 3)] = Math.Clamp(value: Fade, min: 1e-3f, max: 1f);
         Vector3.Max(value1: Emission, value2: Vector3.Zero).CopyTo(destination: floats.Slice(start: SdfFrameSampled.EmitterEmissionWord, length: 3));
-        words[SdfFrameSampled.EmitterFlagsWord] = (Lands ? SdfFrameSampled.EmitterLandsFlag : 0u);
+        words[SdfFrameSampled.EmitterFlagsWord] = (
+            (Lands ? SdfFrameSampled.EmitterLandsFlag : 0u) |
+            ((Anchor is null) ? 0u : SdfFrameSampled.EmitterAnchoredFlag) |
+            (Accelerates ? SdfFrameSampled.EmitterAcceleratesFlag : 0u)
+        );
+        (Anchor ?? Vector3.Zero).CopyTo(destination: floats.Slice(start: SdfFrameSampled.EmitterAnchorWord, length: 3));
         if (Lands && Burst.IsLive) {
             words[SdfFrameSampled.EmitterBurstCountWord] = (uint)Math.Min(val1: Burst.Count, val2: SdfFrameSampled.MaxBurst);
             floats[SdfFrameSampled.EmitterBurstWord] = Burst.Life;

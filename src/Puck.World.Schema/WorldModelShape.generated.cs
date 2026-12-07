@@ -6611,6 +6611,8 @@ public static partial class WorldModelShape {
                 M("seed", typeof(global::System.UInt32), typeof(global::Puck.World.WorldRenderParticles), "Seed", Read | Write, static value => ((global::Puck.World.WorldRenderParticles)value).Seed),
                 M("lands", typeof(global::System.Boolean), typeof(global::Puck.World.WorldRenderParticles), "Lands", Read | Write, static value => ((global::Puck.World.WorldRenderParticles)value).Lands),
                 M("burst", typeof(global::Puck.World.WorldRenderParticleBurst), typeof(global::Puck.World.WorldRenderParticles), "Burst", Read | Write, static value => ((global::Puck.World.WorldRenderParticles)value).Burst),
+                M("at", typeof(global::Puck.Assets.Documents.DocumentVector3), typeof(global::Puck.World.WorldRenderParticles), "At", Read | Write, static value => ((global::Puck.World.WorldRenderParticles)value).At, kind: WorldNameKind.State, role: WorldNameRole.Binding, facet: WorldExportFacet.Binding, unit: "m"),
+                M("accelerates", typeof(global::System.Boolean), typeof(global::Puck.World.WorldRenderParticles), "Accelerates", Read | Write, static value => ((global::Puck.World.WorldRenderParticles)value).Accelerates),
             ],
             []),
         T(typeof(global::Puck.World.WorldRenderShadowCoverage), true, JsonTypeInfoKind.Object, null,

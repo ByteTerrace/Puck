@@ -645,7 +645,10 @@ but a disc.
   streak a texel at a time, drops the steps behind the composed surface, and
   adds the rest to the particle light: a fixed-point buffer at half the
   output's size, which the composite adds before the exposure. The form
-  bands' motes write the same buffer. An emitter that lands reads the frame's
+  bands' motes write the same buffer. An anchored emitter's cell stands at
+  its own world position instead of about the view, and one that accelerates
+  moves each particle across the cell from rest, as a thing let fall. An
+  emitter that lands reads the frame's
   ground window (`frame/sdf-ground-lattice.hlsli`, `SdfGroundLattice`): the
   highest surface over each column about the eye, which the host derives
   (`render.ground`, `WorldFrameGround`) and the frame's sampled table carries.

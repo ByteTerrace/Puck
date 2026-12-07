@@ -152,6 +152,12 @@ public static partial class WorldDefinitionValidator {
             if ((emitter.Velocity is { } velocity) && !float.IsFinite(f: velocity.Value.LengthSquared())) {
                 errors.Add(item: $"{path}.velocity must be finite.");
             }
+            if ((emitter.At is { } at) && !float.IsFinite(f: at.Value.LengthSquared())) {
+                errors.Add(item: $"{path}.at must be finite.");
+            }
+            if (emitter.Accelerates && !((emitter.Velocity?.Value.LengthSquared() ?? 0f) > 0f)) {
+                errors.Add(item: $"{path}.accelerates gathers speed along the velocity's fastest axis: give {path}.velocity, or remove it.");
+            }
             RequireRange(value: emitter.Width, min: 0f, max: 16f, name: $"{path}.width", errors: errors, minExclusive: true);
             RequireRange(value: emitter.SpeedSpread, min: 0f, max: 1f, name: $"{path}.speedSpread", errors: errors);
             RequireRange(value: emitter.Exposure, min: 0f, max: 1f, name: $"{path}.exposure", errors: errors);

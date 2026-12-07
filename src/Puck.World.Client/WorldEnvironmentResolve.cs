@@ -275,26 +275,56 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
         return new Vector4(x: values[0], y: values[1], z: values[2], w: values[3]);
     }
 
-    // The world's particle emitters (render.particles), each bindable resolved through the one binding path. An emitter
-    // whose cell would hold more than its share of the frame's particles keeps its density in a smaller cell. The list
-    // the last resolution published is kept while every emitter resolves as it did, so the frame's sampled table stands.
+    // The world's particle emitters (render.particles), each bindable resolved through the one binding path. The frame's
+    // particles are shared out by need: an emitter that wants no more than an even share of what is left takes what it
+    // wants, and the rest split what remains. One held to less keeps its density in a smaller cell about each view, or,
+    // anchored, keeps its cell at a lower density. The list the last resolution published is kept while every emitter
+    // resolves as it did, so the frame's sampled table stands.
     private IReadOnlyList<SdfParticleEmitter> Particles(WorldStateMirror mirror, IReadOnlyList<WorldRenderParticles>? emitters) {
         if (emitters is not { Count: > 0 }) { return []; }
 
         var resolved = new SdfParticleEmitter[Math.Min(val1: emitters.Count, val2: SdfParticleEmitter.MaxEmitters)];
-        var share = ((double)(SdfParticleEmitter.MaxParticles / resolved.Length));
+        Span<double> wants = stackalloc double[resolved.Length];
+        Span<double> grants = stackalloc double[resolved.Length];
+
+        for (var index = 0; (index < resolved.Length); index++) {
+            var half = emitters[index].Extent.Value;
+
+            wants[index] = (((double)Scalar(fallback: 0f, field: WorldValueFields.ParticleDensity, mirror: mirror, scalar: emitters[index].Density, site: new WorldValueSite(Index: index, Section: "render.particles"))) * 8d * half.X * half.Y * half.Z);
+            grants[index] = -1d;
+        }
+
+        var left = ((double)SdfParticleEmitter.MaxParticles);
+        var open = resolved.Length;
+
+        // Each round grants every emitter that fits an even share of what is left; a round that grants none leaves only
+        // emitters that want more than the share, which then take it.
+        for (var granted = true; (granted && (open > 0));) {
+            var share = (left / open);
+
+            granted = false;
+            for (var index = 0; (index < resolved.Length); index++) {
+                if ((grants[index] >= 0d) || (wants[index] > share)) { continue; }
+                grants[index] = Math.Max(val1: wants[index], val2: 0d);
+                left -= grants[index];
+                open--;
+                granted = true;
+            }
+        }
+        for (var index = 0; (index < resolved.Length); index++) {
+            if (grants[index] < 0d) { grants[index] = (left / open); }
+        }
 
         for (var index = 0; (index < resolved.Length); index++) {
             var emitter = emitters[index];
             var site = new WorldValueSite(Index: index, Section: "render.particles");
             var half = emitter.Extent.Value;
-            var wanted = (((double)Scalar(fallback: 0f, field: WorldValueFields.ParticleDensity, mirror: mirror, scalar: emitter.Density, site: site)) * 8d * half.X * half.Y * half.Z);
+            var wanted = grants[index];
 
-            if (wanted > share) {
-                half *= ((float)Math.Cbrt(d: (share / wanted)));
-                wanted = share;
-            }
+            if ((wanted < wants[index]) && (emitter.At is null)) { half *= ((float)Math.Cbrt(d: (wanted / wants[index]))); }
             resolved[index] = new SdfParticleEmitter {
+                Accelerates = emitter.Accelerates,
+                Anchor = emitter.At?.Value,
                 Count = ((int)Math.Round(a: wanted)),
                 Emission = (Rgb(color: emitter.Emission, fallback: Vector3.One, mirror: mirror) * Scalar(fallback: 0f, field: WorldValueFields.ParticleLuminance, mirror: mirror, scalar: emitter.Luminance, site: site)),
                 Exposure = emitter.Exposure,

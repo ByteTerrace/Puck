@@ -70,7 +70,7 @@ public static class SdfFrameSampled {
     /// <summary>The most particles one frame's emitters generate together in a view.</summary>
     public const int MaxParticles = (1 << 18);
     /// <summary>The words of one particle emitter.</summary>
-    public const int EmitterWords = 28;
+    public const int EmitterWords = 32;
     /// <summary>An emitter's particle count.</summary>
     public const int EmitterCountWord = 0;
     /// <summary>An emitter's first particle among the frame's.</summary>
@@ -83,7 +83,8 @@ public static class SdfFrameSampled {
     /// <summary>The steps of <see cref="EmitterSpeedSteps"/> an emitter's particles' speeds spread either side of
     /// one.</summary>
     public const int EmitterSpreadWord = 4;
-    /// <summary>An emitter's flags (<see cref="EmitterLandsFlag"/>).</summary>
+    /// <summary>An emitter's flags (<see cref="EmitterLandsFlag"/>, <see cref="EmitterAnchoredFlag"/>,
+    /// <see cref="EmitterAcceleratesFlag"/>).</summary>
     public const int EmitterFlagsWord = 5;
     /// <summary>The particles an emitter's particle throws where it lands, <see cref="MaxBurst"/> at most; zero throws
     /// none.</summary>
@@ -91,6 +92,14 @@ public static class SdfFrameSampled {
     /// <summary>The flag of an emitter whose particles land on the frame's ground window: one below the highest surface
     /// over it is not drawn.</summary>
     public const uint EmitterLandsFlag = 1u;
+    /// <summary>The flag of an emitter whose cell stands at <see cref="EmitterAnchorWord"/> in the world: every view
+    /// draws that one cell, and none of its copies.</summary>
+    public const uint EmitterAnchoredFlag = 2u;
+    /// <summary>The flag of an emitter whose particles start each crossing of the fastest axis at rest and gather speed
+    /// steadily, crossing in the time a steady one would.</summary>
+    public const uint EmitterAcceleratesFlag = 4u;
+    /// <summary>The centre of an anchored emitter's cell, three floats of world metres.</summary>
+    public const int EmitterAnchorWord = 28;
     /// <summary>The most particles one landing throws.</summary>
     public const int MaxBurst = SdfParticles.MaxBurst;
     /// <summary>What a landing throws, four floats: the seconds each thrown particle flies, the speed it leaves at in

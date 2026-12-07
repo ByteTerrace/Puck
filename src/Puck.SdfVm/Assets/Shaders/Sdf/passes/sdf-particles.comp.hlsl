@@ -98,6 +98,16 @@ bool sdfParticleShadowed(SdfGroundWindow ground, float3 from, float3 velocity) {
     }
     return shadowed;
 }
+// The seconds since a falling particle passed the level `rise` metres above it: `rise` over its steady `fall`, or,
+// for one `gathering` speed down the vertical, by the closed form of its fall from rest. Negative for a gathering
+// particle whose crossing began below that level, which never passed it.
+float sdfParticleSince(SdfParticle placed, bool gathering, float rise, float fall) {
+    if (!gathering) { return (rise / fall); }
+
+    float fallen = ((0.5 * placed.gathers) * (placed.since * placed.since));
+
+    return ((fallen < rise) ? -1.0 : (placed.since - sqrt((2.0 * (fallen - rise)) / placed.gathers)));
+}
 // Adds one streak's light: from `head` to `tail`, view-relative, `width` metres wide, returning `light` over its
 // whole length. The part in front of the near plane is walked a texel of the light's grid at a time.
 void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width, float3 light) {
@@ -179,8 +189,9 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
 
     float exposure = asfloat(sdfFrameSampled[word + SDF_PARTICLE_EMITTER_EXTENT_WORD + 3u]);
     float width = asfloat(sdfFrameSampled[word + SDF_PARTICLE_EMITTER_VELOCITY_WORD + 3u]);
-    float3 head = placed.offset;
+    float3 head = ((placed.about - view.position.xyz) + placed.offset);
     float3 tail = (head - (placed.velocity * exposure));
+    uint flags = sdfFrameSampled[word + SDF_PARTICLE_EMITTER_FLAGS_WORD];
 
     // Where an emitter's particles land: the seconds since this one met the surface (negative while it flies) and the
     // place it met it, view-relative. A particle below the surface over its own column fell into that column from where
@@ -191,7 +202,7 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     uint thrown = 0u;
     float4 burst = float4(0.0, 0.0, 0.0, 0.0);
 
-    if ((sdfFrameSampled[word + SDF_PARTICLE_EMITTER_FLAGS_WORD] & SDF_PARTICLE_EMITTER_LANDS_FLAG) != 0u) {
+    if ((flags & SDF_PARTICLE_EMITTER_LANDS_FLAG) != 0u) {
         SdfGroundWindow ground = sdfGroundWindowLoad();
 
         if (ground.heights != 0u) {
@@ -199,19 +210,22 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
             float fall = -placed.velocity.y;
             float over = sdfGroundHeight(ground, world.xz);
             float3 from = world;
+            // A particle gathering speed down the vertical passed each level by its own closed form.
+            bool gathering = ((placed.gathers > 0.0) && (min(sdfFrameSampled[word + SDF_PARTICLE_EMITTER_AXIS_WORD], 2u) == 1u));
 
             if (world.y < over) {
                 if (!(fall > 1.0e-4)) { return; }
 
-                float2 met = (world.xz - (placed.velocity.xz * ((over - world.y) / fall)));
+                float2 met = (world.xz - (placed.velocity.xz * sdfParticleSince(placed, gathering, (over - world.y), fall)));
                 float surface = sdfGroundHeight(ground, met);
 
-                landed = ((surface - world.y) / fall);
+                landed = sdfParticleSince(placed, gathering, (surface - world.y), fall);
                 if (!(landed > 0.0)) { return; }
                 from = float3((world.x - (placed.velocity.x * landed)), surface, (world.z - (placed.velocity.z * landed)));
                 landing = (from - view.position.xyz);
             }
-            if (sdfParticleShadowed(ground, from, placed.velocity)) { return; }
+            // An anchored emitter's particles come from its cell, so nothing between them and the sky hides them.
+            if (((flags & SDF_PARTICLE_EMITTER_ANCHORED_FLAG) == 0u) && sdfParticleShadowed(ground, from, placed.velocity)) { return; }
             if (landed >= 0.0) {
                 burst = sdfParticleEmitterFloats(word + SDF_PARTICLE_EMITTER_BURST_WORD);
                 thrown = (((burst.x > 0.0) && (landed < burst.x)) ? min(sdfFrameSampled[word + SDF_PARTICLE_EMITTER_BURST_COUNT_WORD], SDF_PARTICLE_MAX_BURST) : 0u);

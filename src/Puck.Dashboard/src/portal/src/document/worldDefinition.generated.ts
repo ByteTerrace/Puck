@@ -14730,6 +14730,14 @@ export type WorldRenderParticles = {
    * What a particle throws where it lands (WorldRenderParticleBurst). Absent throws nothing. Read only while Lands.
    */
   burst?: WorldRenderParticleBurst | null;
+  /**
+   * The world position the cell stands at: every view draws that one cell, whose density is cut, holding its size, where it would pass the frame's share of particles. A particle that leaves it by one face returns by the opposite one, and one that lands is hidden only below the surface under it, since it comes from its cell and not from the sky. Absent, the field fills a cell about each view.
+   */
+  at?: DocumentVector3;
+  /**
+   * Whether a particle starts each crossing of the cell's fastest axis at rest and gathers speed steadily, crossing in the time Velocity gives, as a thing let fall does: its speed there runs from nothing to twice the velocity's. Absent is false, a steady drift.
+   */
+  accelerates?: boolean;
 };
 
 /**

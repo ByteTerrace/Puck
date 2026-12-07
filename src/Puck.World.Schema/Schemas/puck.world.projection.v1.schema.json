@@ -1043,6 +1043,16 @@
                 "additionalProperties": false,
                 "default": null,
                 "title": "WorldRenderParticleBurst"
+              },
+              "at": {
+                "$ref": "#/$defs/DocumentVector3",
+                "description": "The world position the cell stands at: every view draws that one cell, whose density is cut, holding its size, where it would pass the frame\u0027s share of particles. A particle that leaves it by one face returns by the opposite one, and one that lands is hidden only below the surface under it, since it comes from its cell and not from the sky. Absent, the field fills a cell about each view.",
+                "default": null
+              },
+              "accelerates": {
+                "description": "Whether a particle starts each crossing of the cell\u0027s fastest axis at rest and gathers speed steadily, crossing in the time Velocity gives, as a thing let fall does: its speed there runs from nothing to twice the velocity\u0027s. Absent is false, a steady drift.",
+                "type": "boolean",
+                "default": false
               }
             },
             "required": [

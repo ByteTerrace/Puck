@@ -11,6 +11,10 @@
 // copy's index less the particle's whole crossings: one number all the way along one physical path, changing only where
 // the nearest copy changes, at the faces of the cell about the camera. The places on the other two axes are hashed with
 // the crossing along the emitter's fastest axis, so each crossing follows a path of its own.
+//
+// An anchored emitter's cell stands at its own anchor and every view draws that one copy. An emitter that accelerates
+// moves each particle along the fastest axis as a thing let fall: from rest at the face it enters by, across in the
+// time a steady one takes.
 // Requires sdfFrameSampled and passGroup.particleDrift from the including interface.
 #ifndef SDF_PARTICLE_EMITTER_HLSLI
 #define SDF_PARTICLE_EMITTER_HLSLI
@@ -74,8 +78,14 @@ float sdfParticleNearest(float along, uint crossings, float about, float halfExt
 }
 
 struct SdfParticle {
-    // Its offset from the point the view draws the field about, world axes.
+    // The point the field is drawn about: the one the caller named, or an anchored emitter's own centre.
+    float3 about;
+    // Its offset from that point, world axes.
     float3 offset;
+    // For a particle that gathers speed along the emitter's fastest axis: the seconds since its crossing began, and
+    // its acceleration along that axis's travel, metres a second squared. Both zero for a steady particle.
+    float since;
+    float gathers;
     // Its own velocity: the emitter's at its speed step.
     float3 velocity;
     // Its light's share at its place in the cell: one inside, falling to none at the cell's faces.
@@ -85,10 +95,14 @@ struct SdfParticle {
     uint crossing;
 };
 
-// Particle `particle` of the emitter at `word`, the table's emitter `emitter`, as the copy nearest `about`.
+// Particle `particle` of the emitter at `word`, the table's emitter `emitter`, as the copy nearest `about`, or, for an
+// anchored emitter, the copy in the cell about its anchor.
 SdfParticle sdfParticleAt(uint emitter, uint word, uint particle, float3 about) {
     SdfParticle result;
+    uint flags = sdfFrameSampled[word + SDF_PARTICLE_EMITTER_FLAGS_WORD];
     uint seed = sdfFrameSampled[word + SDF_PARTICLE_EMITTER_SEED_WORD];
+
+    if ((flags & SDF_PARTICLE_EMITTER_ANCHORED_FLAG) != 0u) { about = sdfParticleEmitterFloats(word + SDF_PARTICLE_EMITTER_ANCHOR_WORD).xyz; }
     uint axis = min(sdfFrameSampled[word + SDF_PARTICLE_EMITTER_AXIS_WORD], 2u);
     uint spread = min(sdfFrameSampled[word + SDF_PARTICLE_EMITTER_SPREAD_WORD], SDF_PARTICLE_SPEED_STEPS);
     float4 extent = sdfParticleEmitterFloats(word + SDF_PARTICLE_EMITTER_EXTENT_WORD);
@@ -125,10 +139,30 @@ SdfParticle sdfParticleAt(uint emitter, uint word, uint particle, float3 about) 
     float offsetZ = sdfParticleNearest(alongZ, crossingsZ, about.z, halfExtent.z, unused);
     float3 offset = float3((fast.x ? fastOffset : offsetX), (fast.y ? fastOffset : offsetY), (fast.z ? fastOffset : offsetZ));
 
+    float3 own = (velocity.xyz * (1.0 + (float(step) / float(SDF_PARTICLE_SPEED_STEPS))));
+
+    result.since = 0.0;
+    result.gathers = 0.0;
+    if ((flags & SDF_PARTICLE_EMITTER_ACCELERATES_FLAG) != 0u) {
+        // Where a steady particle has done a share of its crossing's time, one that starts at rest and crosses in the
+        // same time has covered the square of that share and moves at twice the share of the steady speed.
+        float cell = (2.0 * dot(halfExtent, pick));
+        float speed = dot(own, pick);
+        float way = ((speed < 0.0) ? -1.0 : 1.0);
+        float done = saturate(0.5 + ((way * dot(offset, pick)) / cell));
+        float seconds = (cell / max(abs(speed), 1.0e-6));
+
+        offset += (pick * ((way * cell) * ((done * done) - done)));
+        own += (pick * (speed * ((2.0 * done) - 1.0)));
+        result.since = (done * seconds);
+        result.gathers = ((2.0 * abs(speed)) / seconds);
+    }
+
     float3 inside = saturate((1.0 - (abs(offset) / halfExtent)) / fadeShare);
 
+    result.about = about;
     result.offset = offset;
-    result.velocity = (velocity.xyz * (1.0 + (float(step) / float(SDF_PARTICLE_SPEED_STEPS))));
+    result.velocity = own;
     result.fade = ((inside.x * inside.y) * inside.z);
     result.crossing = crossing;
     return result;

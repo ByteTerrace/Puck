@@ -547,7 +547,11 @@ density a rule derives from the row. The streaks land on the render's ground win
 template asks for, and throw a splash where they do. `rainfallWet` is how wet the open surfaces are, eased toward the
 rainfall and carried by the render lane of the same name; `rainWetted(row)` wraps a palette row with the `wetted`
 shade program, which darkens it, glosses it and pools it where it is wet and leaves it dry under cover, and `rainWet`
-is the record of that look a row overrides. A world imports it and calls it once; the
+is the record of that look a row overrides. `rainBeaded(row)` does the same for a glass row: beads standing on the
+pane and runs sliding down it, bending what shows through. `rainfall(mist: { clear, downpour })` binds the world's fog
+to the rain, and `rainfallDrips(name, from, to)` drips one edge, an eave's lip or a sill, for as long as the surfaces
+stay wet. The two shade programs read render lanes 4 and 5, so `rainfall`'s lanes must be the world's first two. A
+world imports it and calls it once; the
 [waystation lab](../debug/labs/README.md#waystation) is the worked example.
 
 `camera.puck` is a library. `cameraFeel()` authors the shared input feel (pointer, stick and gyro), the `camera-boom`

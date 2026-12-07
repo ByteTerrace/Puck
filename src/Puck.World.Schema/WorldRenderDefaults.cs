@@ -200,6 +200,13 @@ public sealed record WorldRenderLane(
 /// ground window nothing stands over any particle.</param>
 /// <param name="Burst">What a particle throws where it lands (<see cref="WorldRenderParticleBurst"/>). Absent throws
 /// nothing. Read only while <paramref name="Lands"/>.</param>
+/// <param name="At">The world position the cell stands at: every view draws that one cell, whose density is cut,
+/// holding its size, where it would pass the frame's share of particles. A particle that leaves it by one face returns
+/// by the opposite one, and one that lands is hidden only below the surface under it, since it comes from its cell
+/// and not from the sky. Absent, the field fills a cell about each view.</param>
+/// <param name="Accelerates">Whether a particle starts each crossing of the cell's fastest axis at rest and gathers
+/// speed steadily, crossing in the time <paramref name="Velocity"/> gives, as a thing let fall does: its speed there
+/// runs from nothing to twice the velocity's. Absent is false, a steady drift.</param>
 public sealed record WorldRenderParticles(
     [property: DocumentText("a particle emitter's name")] string Name,
     [property: DocumentUnit("m")] DocumentVector3 Extent,
@@ -215,7 +222,9 @@ public sealed record WorldRenderParticles(
     float Phase = 0f,
     uint Seed = 0u,
     bool Lands = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderParticleBurst? Burst = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderParticleBurst? Burst = null,
+    [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? At = null,
+    bool Accelerates = false
 ) {
     /// <summary>The most emitters the composed document holds (<see cref="SdfParticles.MaxEmitters"/>).</summary>
     public const int MaxEmitters = SdfParticles.MaxEmitters;

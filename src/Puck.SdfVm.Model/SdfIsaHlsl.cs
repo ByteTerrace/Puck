@@ -580,6 +580,9 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_PARTICLE_EMITTER_BURST_COUNT_WORD", value: SdfFrameSampled.EmitterBurstCountWord);
         declarations.Count(name: "SDF_PARTICLE_EMITTER_BURST_WORD", value: SdfFrameSampled.EmitterBurstWord);
         declarations.Bits(name: "SDF_PARTICLE_EMITTER_LANDS_FLAG", value: SdfFrameSampled.EmitterLandsFlag);
+        declarations.Bits(name: "SDF_PARTICLE_EMITTER_ANCHORED_FLAG", value: SdfFrameSampled.EmitterAnchoredFlag);
+        declarations.Bits(name: "SDF_PARTICLE_EMITTER_ACCELERATES_FLAG", value: SdfFrameSampled.EmitterAcceleratesFlag);
+        declarations.Count(name: "SDF_PARTICLE_EMITTER_ANCHOR_WORD", value: SdfFrameSampled.EmitterAnchorWord);
         declarations.Count(name: "SDF_PARTICLE_MAX_BURST", value: SdfFrameSampled.MaxBurst);
         declarations.Count(name: "SDF_FRAME_SAMPLED_GROUND_BASE_WORD", value: SdfFrameSampled.TableGroundBaseWord);
         declarations.Count(name: "SDF_GROUND_HEADER_WORDS", value: SdfFrameSampled.GroundHeaderWords);
