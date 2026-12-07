@@ -223,7 +223,7 @@ public sealed partial class DocumentScope {
         Dictionary<string, object?> annotations,
         DocumentBindings<JsonNode?> locals,
         DocumentEvaluationBudget budget,
-        Dictionary<(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination), JsonNode?> values,
+        Dictionary<(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination), DocumentBindingValue> values,
         DocumentBindings<(DocumentScope Scope, IReadOnlyList<string>? RequiredExports, DocumentByNeed? TemplateBinding)> arguments,
         Dictionary<string, DocumentScope> templateScopes,
         HashSet<string> evaluating
@@ -278,7 +278,7 @@ public sealed partial class DocumentScope {
 
     // Each binding's value by the expression bound, the field it lowered for and the destination unit contract,
     // memoized on the scope that owns it (MemoFor), shared with every scope derived without a fresh memo.
-    private readonly Dictionary<(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination), JsonNode?> m_values;
+    private readonly Dictionary<(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination), DocumentBindingValue> m_values;
     private readonly DocumentBindings<(DocumentScope Scope, IReadOnlyList<string>? RequiredExports, DocumentByNeed? TemplateBinding)> m_arguments;
     private readonly Dictionary<string, DocumentScope> m_templateScopes;
     private readonly HashSet<string> m_evaluating;
@@ -450,15 +450,16 @@ public sealed partial class DocumentScope {
         var destination = DocumentDimensions.DestinationOf(fieldKey: fieldKey, scope: this);
         (ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination) key = (expression, fieldKey, destination);
 
-        if (!memo.TryGetValue(key: key, value: out value)) {
+        if (!memo.TryGetValue(key: key, value: out var cached) || !Budget.ReadBindingHeight(height: cached.Height)) {
             var arithmetic = DocumentLowering.CarriesArithmetic(expression: expression);
             var outer = HoldsNoValue;
             // A by-need value's door would judge this read; the read is noted here instead (ReadByNeed).
             var announced = ((byNeed is not null) ? DocumentKeptEvaluations.Announce(binding: byNeed) : null);
+            var height = 0;
 
             HoldsNoValue = arithmetic;
             try {
-                value = EvaluateBinding(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name, templateBinding: argument.TemplateBinding);
+                value = EvaluateBinding(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name, templateBinding: argument.TemplateBinding, height: out height);
             } catch (DocumentEvaluationException fault) when (fault.NoValue && arithmetic) {
                 value = JsonValue.Create(value: 0L);
                 NoValues.AddOrUpdate(key: value, value: fault);
@@ -466,9 +467,10 @@ public sealed partial class DocumentScope {
                 HoldsNoValue = outer;
                 if (byNeed is not null) { DocumentKeptEvaluations.Restore(outer: announced); }
             }
-            if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofInsertion(table: memo, key: key); }
-            memo[key] = value;
+            if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofAssignment(table: memo, key: key); }
+            memo[key] = cached = new(Node: value, Height: height);
         }
+        value = cached.Node;
         if ((value is not null) && NoValues.TryGetValue(key: value, value: out noValue)) {
             // Nothing is read that a later compile could stand on, so whatever is being recorded is not kept.
             if (DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.Taint(); }
@@ -477,9 +479,9 @@ public sealed partial class DocumentScope {
         }
         if (DocumentKeptEvaluations.Recording) {
             if ((byNeed ?? argument.TemplateBinding) is { } deferred) {
-                DocumentKeptEvaluations.ReadByNeed(binding: deferred, field: fieldKey, name: name, position: null, value: value);
+                DocumentKeptEvaluations.ReadByNeed(binding: deferred, field: fieldKey, name: name, position: null, value: cached);
             } else {
-                DocumentKeptEvaluations.NoteValue(field: fieldKey, name: name, position: null, serial: serial, value: value);
+                DocumentKeptEvaluations.NoteValue(field: fieldKey, name: name, position: null, serial: serial, value: cached);
             }
         }
         return true;
@@ -498,7 +500,7 @@ public sealed partial class DocumentScope {
     // memo. A binding's value is data until something uses it, and it is kept across uses, so it is evaluated at no
     // position: what it holds is classified where it lands, never where it was first read, and it maps nothing under the
     // value of the reader that happened to read it first.
-    private JsonNode? EvaluateBinding(string name, ExpressionNode expression, string? fieldKey, DocumentScope lexical, DocumentByNeed? templateBinding) =>
+    private JsonNode? EvaluateBinding(string name, ExpressionNode expression, string? fieldKey, DocumentScope lexical, DocumentByNeed? templateBinding, out int height) =>
         Guarded(evaluate: _ => {
             using var cleared = DocumentLowering.ClearValueLocation(scope: lexical);
 
@@ -509,15 +511,15 @@ public sealed partial class DocumentScope {
                 lexical: lexical,
                 position: null
             );
-        }, expression: expression, lexical: lexical, name: name, templateBinding: templateBinding);
-    private JsonNode? LowerBindingAt(string name, ExpressionNode expression, string? fieldKey, object position, DocumentScope lexical, DocumentByNeed? templateBinding) =>
+        }, expression: expression, lexical: lexical, name: name, templateBinding: templateBinding, height: out height);
+    private JsonNode? LowerBindingAt(string name, ExpressionNode expression, string? fieldKey, object position, DocumentScope lexical, DocumentByNeed? templateBinding, out int height) =>
         Guarded(evaluate: _ => DocumentKeptEvaluations.Binding(
             evaluate: () => DocumentLowering.At(context: position, lower: () => DocumentLowering.LowerValue(expr: expression, fieldKey: fieldKey, scope: lexical), scope: lexical),
             expression: expression,
             fieldKey: fieldKey,
             lexical: lexical,
             position: position
-        ), expression: expression, lexical: lexical, name: name, templateBinding: templateBinding);
+        ), expression: expression, lexical: lexical, name: name, templateBinding: templateBinding, height: out height);
 
     /// <summary>Lowers a <c>let</c> holding a record at the position it lands in, as the record written there would
     /// lower: its closed words read as that position's words, never as a name some other declaration binds.</summary>
@@ -547,21 +549,24 @@ public sealed partial class DocumentScope {
         var destination = DocumentDimensions.DestinationOf(fieldKey: fieldKey, scope: this);
         (ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination) key = (expression, $"{fieldKey}\0{position}", destination);
 
-        if (!memo.TryGetValue(key: key, value: out value)) {
+        if (!memo.TryGetValue(key: key, value: out var cached) || !Budget.ReadBindingHeight(height: cached.Height)) {
             var announced = ((byNeed is not null) ? DocumentKeptEvaluations.Announce(binding: byNeed) : null);
 
             try {
-                value = memo[key] = LowerBindingAt(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name, position: position, templateBinding: argument.TemplateBinding);
-                if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofInsertion(table: memo, key: key); }
+                var node = LowerBindingAt(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name, position: position, templateBinding: argument.TemplateBinding, height: out var height);
+
+                if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofAssignment(table: memo, key: key); }
+                memo[key] = cached = new(Node: node, Height: height);
             } finally {
                 if (byNeed is not null) { DocumentKeptEvaluations.Restore(outer: announced); }
             }
         }
+        value = cached.Node;
         if (DocumentKeptEvaluations.Recording) {
             if ((byNeed ?? argument.TemplateBinding) is { } deferred) {
-                DocumentKeptEvaluations.ReadByNeed(binding: deferred, field: fieldKey, name: name, position: position, value: value);
+                DocumentKeptEvaluations.ReadByNeed(binding: deferred, field: fieldKey, name: name, position: position, value: cached);
             } else {
-                DocumentKeptEvaluations.NoteValue(field: fieldKey, name: name, position: position, serial: serial, value: value);
+                DocumentKeptEvaluations.NoteValue(field: fieldKey, name: name, position: position, serial: serial, value: cached);
             }
         }
         return true;
@@ -571,7 +576,7 @@ public sealed partial class DocumentScope {
     private DocumentScope LexicalScopeOf(string name) => (m_arguments.TryGetValue(key: name, value: out var binding) ? binding.Scope : ForConstant());
     // The one guarded evaluation of a binding: a binding that refers to itself is refused, and a refusal is attributed
     // to the source that wrote the binding, whose path `evaluate` is handed.
-    private T Guarded<T>(string name, ExpressionNode expression, DocumentScope lexical, Func<string?, T> evaluate, DocumentByNeed? templateBinding = null, bool readInPlace = false) {
+    private T Guarded<T>(string name, ExpressionNode expression, DocumentScope lexical, Func<string?, T> evaluate, out int height, DocumentByNeed? templateBinding = null, bool readInPlace = false) {
         var bindingSourcePath = (lexical.SourcePath ?? DefinitionPathOf(value: expression));
 
         if (!m_evaluating.Add(item: name)) {
@@ -582,12 +587,16 @@ public sealed partial class DocumentScope {
         }
         using var sourceScope = Diagnostics.PushSource(sourcePath: bindingSourcePath);
         try {
-            using var detached = Budget.Detach(span: expression.Span);
+            using var detached = Budget.Detach(name: name, span: expression.Span);
             // A binding's reader proves its value. For by-need values, the frames outside the call see the evaluation.
             using var binding = (readInPlace ? default : ((DocumentLowering.ByNeedOf(expression: expression) ?? templateBinding) is { } byNeed)
                 ? DocumentKeptEvaluations.ByNeed(binding: byNeed, budget: Budget)
                 : DocumentKeptEvaluations.Bind(budget: Budget));
-            return evaluate(arg: bindingSourcePath);
+            try {
+                return evaluate(arg: bindingSourcePath);
+            } finally {
+                height = detached.Height;
+            }
         } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
             throw error.WithSource(sourcePath: bindingSourcePath);
         } finally {
@@ -604,7 +613,7 @@ public sealed partial class DocumentScope {
     // A value bound by need holds its own memo, so a read costs the same whichever scope reads it, which a kept call's
     // proof relies on: it reads the parameter in the call's body scope, where the body may have read it from a scope
     // derived from that one.
-    private Dictionary<(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination), JsonNode?> MemoFor(DocumentScope lexical, DocumentByNeed? byNeed) => ((byNeed is not null)
+    private Dictionary<(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination), DocumentBindingValue> MemoFor(DocumentScope lexical, DocumentByNeed? byNeed) => ((byNeed is not null)
         ? byNeed.Values
         : (lexical.Locals.IsEmpty ? lexical.m_values : m_values)
     );
@@ -840,7 +849,7 @@ public sealed partial class DocumentScope {
             templateScopes: lexical.m_templateScopes,
             values: lexical.m_values,
             vocabulary: Vocabulary
-        )), expression: expression, lexical: lexical, name: name, readInPlace: true);
+        )), expression: expression, lexical: lexical, name: name, height: out _, readInPlace: true);
     /// <summary>Creates a scope identical to this one but carrying a different constant set, for a template
     /// invocation's bound parameters.</summary>
     /// <param name="invocationConstants">The constants the nested scope sees and binds into, usually derived from

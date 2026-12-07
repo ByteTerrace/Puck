@@ -2157,10 +2157,7 @@ public static partial class WorldDocumentEmitter {
             spaceName = ResolveNameArgument(expr: spaceMod.Arguments[0].Value, scope: scope);
         }
 
-        if (string.IsNullOrEmpty(value: spaceName)) {
-            spaceName = FindDefaultSpace(scope: scope);
-        }
-
+        var declaration = ResolveSpace(scope: scope, name: ref spaceName);
         EmbeddingIdentity? spaceInfo = null;
 
         if (string.IsNullOrEmpty(value: spaceName)) {
@@ -2171,8 +2168,9 @@ public static partial class WorldDocumentEmitter {
             );
         } else {
             rowObj["space"] = spaceName;
-            spaceInfo = FindSpaceIdentity(spaceName: spaceName, scope: scope);
-            if (!spaceInfo.HasValue) {
+            if (declaration is not null) {
+                spaceInfo = ReadSpaceIdentity(space: declaration);
+            } else {
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.EmbeddingSpaceUnknown,
                     message: $"Embedding space '{spaceName}' declared on {missingDeclContext} '{name}' was not found in 'spaces'.",

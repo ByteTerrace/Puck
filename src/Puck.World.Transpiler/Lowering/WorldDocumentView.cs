@@ -9,8 +9,8 @@ namespace Puck.World.Transpiler.Lowering;
 /// <remarks>A lowering holds one view (<see cref="Install"/>), and a module's expansion holds its own over the
 /// document it expands into. A template call's body expands into an overlay that one merge lands in the document
 /// (<see cref="StandIn"/>); while the overlay stands for the root, a statement written into it stands at the root, and a
-/// read of a root member reads the root with the overlay over it. Every read of a member goes through
-/// <see cref="Member"/>, so a lowering whose result is kept can learn what of the document it read.</remarks>
+/// read of a root member reads the root with the overlay over it. Row queries record the prefix at the start of the
+/// expansion so its proof can ask the same question.</remarks>
 /// <param name="root">The object the document's root statements write into.</param>
 internal sealed class WorldDocumentView(JsonObject root) {
     /// <summary>The annotation a lowering scope holds its view under.</summary>
@@ -18,7 +18,7 @@ internal sealed class WorldDocumentView(JsonObject root) {
 
     // The overlays being written, innermost last, each with the object its merge lands it in (the root, another overlay,
     // or a member's object): each holds what a template body wrote so far.
-    private readonly List<(JsonObject Overlay, JsonObject Target)> m_overlays = [];
+    private readonly List<(JsonObject Overlay, JsonObject Landing)> m_overlays = [];
 
     /// <summary>Gets the object the document's root statements write into.</summary>
     public JsonObject Root { get; } = root;
@@ -42,14 +42,18 @@ internal sealed class WorldDocumentView(JsonObject root) {
     // A read depends on the prefix that was present at entry and on the expansion's own writes. For a named row
     // only the first match in that prefix matters. For a default, the prefix's cardinality matters as well.
     internal static JsonNode? Row(DocumentScope scope, string section, string array, string? name, string? field = null) {
-        var question = new RowFact(Section: section, Array: array, Name: name, Field: field);
+        if (DocumentKeptEvaluations.ObservesOutput) {
+            DocumentKeptEvaluations.NoteFact(fact: new RowFact(Section: section, Array: array, Name: name, Field: field), scope: scope);
+        }
+        var row = Of(scope: scope)?.Find(section: section, array: array, name: name, stop: null, count: out _);
 
-        DocumentKeptEvaluations.NoteFact(fact: question, scope: scope);
-        return question.Read(scope: scope, stop: null, count: out _);
+        return (field is null ? row : row?[field]);
     }
 
     internal static IEnumerable<JsonObject> RowsNamed(DocumentScope scope, string section, string array, string name) {
-        DocumentKeptEvaluations.NoteFact(fact: new NamedRowsFact(Section: section, Array: array, Name: name), scope: scope);
+        if (DocumentKeptEvaluations.ObservesOutput) {
+            DocumentKeptEvaluations.NoteFact(fact: new NamedRowsFact(Section: section, Array: array, Name: name), scope: scope);
+        }
         return MatchingRows(scope: scope, stop: null, section: section, array: array, name: name);
     }
 
@@ -60,46 +64,68 @@ internal sealed class WorldDocumentView(JsonObject root) {
             MatchingRows(scope: scope, stop: overlay, section: Section, array: Array, name: Name).Select(selector: static row => row.ToJsonString()));
     }
 
-    private static IEnumerable<JsonObject> MatchingRows(DocumentScope scope, JsonObject? stop, string section, string array, string name) =>
-        Member(scope: scope, name: section, stop: stop).Rows(name: array).OfType<JsonObject>().Where(predicate: row =>
-            string.Equals(a: row["name"]?.ToString(), b: name, comparisonType: StringComparison.Ordinal));
+    private static IEnumerable<JsonObject> MatchingRows(DocumentScope scope, JsonObject? stop, string section, string array, string name) {
+        if (Of(scope: scope) is not { } view) { yield break; }
+        var layers = new RowLayers(view: view, section: section, array: array, stop: stop);
+
+        while (layers.Next() is { } rows) {
+            foreach (var node in rows) {
+                if ((node is JsonObject row) && Named(row: row, name: name)) { yield return row; }
+            }
+        }
+    }
 
     private sealed record RowFact(string Section, string Array, string? Name, string? Field) : IDocumentFact {
         public bool ReadsOutput => true;
         public UInt128 Ask(DocumentScope scope) => Ask(scope: scope, overlay: null);
         public UInt128 Ask(DocumentScope scope, JsonObject? overlay) {
-            var selected = Read(scope: scope, stop: overlay, count: out var count);
+            var count = 0;
+            var row = Of(scope: scope)?.Find(section: Section, array: Array, name: Name, stop: overlay, count: out count);
+            var selected = (Field is null ? row : row?[Field]);
 
             return DocumentCatalogDigests.Texts(texts: [count.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), selected?.ToJsonString()]);
         }
-        public JsonNode? Read(DocumentScope scope, JsonObject? stop, out int count) {
-            var layers = Member(scope: scope, name: Section, stop: stop);
-            JsonObject? selected;
+    }
 
-            if (Name is null) {
-                count = layers.CountRows(name: Array);
-                selected = ((count == 1) ? (layers.Rows(name: Array).First() as JsonObject) : null);
+    private JsonObject? Find(string section, string array, string? name, JsonObject? stop, out int count) {
+        JsonObject? selected = null;
+        var layers = new RowLayers(view: this, section: section, array: array, stop: stop);
+
+        count = 0;
+        while (layers.Next() is { } rows) {
+            if (name is null) {
+                count += rows.Count;
+                if ((count == 1) && (rows.Count == 1)) { selected = (rows[0] as JsonObject); }
             } else {
-                count = 0;
-                selected = MatchingRows(scope: scope, stop: stop, section: Section, array: Array, name: Name).FirstOrDefault();
+                foreach (var node in rows) {
+                    if ((node is JsonObject row) && Named(row: row, name: name)) { return row; }
+                }
             }
-            return (Field is null ? selected : selected?[Field]);
+        }
+        return ((count == 1) ? selected : null);
+    }
+
+    private struct RowLayers(WorldDocumentView view, string section, string array, JsonObject? stop) {
+        private int m_index = -2;
+
+        public JsonArray? Next() {
+            while (++m_index < view.m_overlays.Count) {
+                var layer = view.Root;
+
+                if (m_index >= 0) {
+                    var (overlay, landing) = view.m_overlays[m_index];
+
+                    if (ReferenceEquals(objA: overlay, objB: stop)) { break; }
+                    if (!ReferenceEquals(objA: landing, objB: view.Root)) { continue; }
+                    layer = overlay;
+                }
+                if ((layer[section] is JsonObject members) && (members[array] is JsonArray rows)) { return rows; }
+            }
+            return null;
         }
     }
 
-    private static WorldDocumentLayers Member(DocumentScope scope, string name, JsonObject? stop) {
-        if (Of(scope: scope) is not { } view) { return default; }
-        List<JsonNode>? layers = null;
-
-        if (view.Root[propertyName: name] is { } held) { (layers ??= []).Add(item: held); }
-        foreach (var (overlay, _) in view.m_overlays) {
-            if (ReferenceEquals(objA: overlay, objB: stop)) { break; }
-            if (ReferenceEquals(objA: view.LandingOf(target: overlay), objB: view.Root) && (overlay[propertyName: name] is { } written)) {
-                (layers ??= []).Add(item: written);
-            }
-        }
-        return new WorldDocumentLayers(layers: layers);
-    }
+    private static bool Named(JsonObject row, string name) => string.Equals(a: row["name"]?.ToString(), b: name, comparisonType: StringComparison.Ordinal);
     /// <summary>Stands <paramref name="overlay"/> for <paramref name="target"/> while a template body expands into it, so
     /// a statement written into the overlay stands where one written into the target would.</summary>
     /// <param name="scope">The lowering scope.</param>
@@ -108,13 +134,13 @@ internal sealed class WorldDocumentView(JsonObject root) {
     /// <returns>The scope that stands the overlay down; nothing outside a document's lowering.</returns>
     public static Standing StandIn(DocumentScope scope, JsonObject target, JsonObject overlay) {
         if (Of(scope: scope) is not { } view) { return default; }
-        view.m_overlays.Add(item: (overlay, target));
+        view.m_overlays.Add(item: (overlay, view.LandingOf(target: target)));
         return new Standing(view: view);
     }
     // The object what is written into `target` lands in once every overlay over it is merged.
     private JsonObject LandingOf(JsonObject target) {
         for (var index = (m_overlays.Count - 1); (index >= 0); index--) {
-            if (ReferenceEquals(objA: m_overlays[index].Overlay, objB: target)) { target = m_overlays[index].Target; }
+            if (ReferenceEquals(objA: m_overlays[index].Overlay, objB: target)) { return m_overlays[index].Landing; }
         }
         return target;
     }
@@ -125,32 +151,4 @@ internal sealed class WorldDocumentView(JsonObject root) {
     }
 
     private static WorldDocumentView? Of(DocumentScope scope) => (scope.Annotations.GetValueOrDefault(key: Key) as WorldDocumentView);
-}
-
-/// <summary>One root member of the document being built, as its layers hold it:
-/// the root's, then each standing overlay's, which merge into one in this order. Read through it, the member is what
-/// the merges will leave, and nothing is copied.</summary>
-/// <param name="layers">The layers in merge order, or <see langword="null"/> for none.</param>
-internal readonly struct WorldDocumentLayers(IReadOnlyList<JsonNode>? layers) {
-    /// <summary>Returns the rows of the member's array <paramref name="name"/>, as the merges append them.</summary>
-    /// <param name="name">The array's name within the member.</param>
-    /// <returns>The rows, borrowed.</returns>
-    public IEnumerable<JsonNode?> Rows(string name) {
-        foreach (var layer in (layers ?? [])) {
-            if ((layer is JsonObject members) && (members[propertyName: name] is JsonArray rows)) {
-                foreach (var row in rows) { yield return row; }
-            }
-        }
-    }
-    /// <summary>Returns how many rows the member's array <paramref name="name"/> holds once merged.</summary>
-    /// <param name="name">The array's name within the member.</param>
-    /// <returns>The count.</returns>
-    public int CountRows(string name) {
-        var count = 0;
-
-        foreach (var layer in (layers ?? [])) {
-            if ((layer is JsonObject members) && (members[propertyName: name] is JsonArray rows)) { count += rows.Count; }
-        }
-        return count;
-    }
 }

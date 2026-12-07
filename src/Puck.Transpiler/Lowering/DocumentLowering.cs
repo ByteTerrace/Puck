@@ -203,30 +203,28 @@ public static partial class DocumentLowering {
 
                     // A value bound by need starts at depth zero wherever it is first read (DocumentEvaluationBudget.Detach),
                     // so whether it compiles never depends on where that read sits.
-                    if (!argument.Value.Read) {
-                        using (scope.Budget.Detach(span: argument.Span))
+                    var previous = argument.Value;
+                    if ((previous.Height == 0) || !scope.Budget.ReadBindingHeight(height: previous.Height)) {
+                        using (var detached = scope.Budget.Detach(name: argument.Name, span: argument.Span))
                         using (DocumentKeptEvaluations.ByNeed(binding: argument.ByNeed, budget: scope.Budget)) {
-                            argument.Value.Node = ExpandAsBound(atBinding: argument.Expanding, expand: () => At(
+                            var node = ExpandAsBound(atBinding: argument.Expanding, expand: () => At(
                                 context: argument.Context,
                                 lower: static argument => EvaluateValue(expr: argument.Source, fieldKey: DocumentDimensions.ArgumentPosition, scope: argument.Scope),
                                 scope: argument.Scope,
                                 state: argument
                             ), scope: argument.Scope);
+                            if (DocumentKeptEvaluations.Proving) {
+                                DocumentKeptEvaluations.NoteProofMutation(undo: () => argument.Value = previous);
+                            }
+                            argument.Value = new(Node: node, Height: detached.Height);
                         }
-                        if (DocumentKeptEvaluations.Proving) {
-                            DocumentKeptEvaluations.NoteProofMutation(undo: () => {
-                                argument.Value.Read = false;
-                                argument.Value.Node = null;
-                            });
-                        }
-                        argument.Value.Read = true;
                     }
                     owned = false;
                     // An angle, held in radians, read by a field written in degrees is read as that field reads it.
                     JsonNode? read;
 
                     if (DocumentDimensions.ReadsInFieldUnit(fieldKey: fieldKey, lexical: argument.Scope, scope: scope, written: argument.Source)) {
-                        using (scope.Budget.Detach(span: argument.Span))
+                        using (scope.Budget.Detach(name: argument.Name, span: argument.Span))
                         using (DocumentKeptEvaluations.ByNeed(binding: argument.ByNeed, budget: scope.Budget)) {
                             read = ExpandAsBound(atBinding: argument.Expanding, expand: () => EvaluateValue(expr: argument.Source, fieldKey: fieldKey, scope: argument.Scope), scope: argument.Scope);
                         }
@@ -239,17 +237,19 @@ public static partial class DocumentLowering {
             case LazyLet let: {
                     var announced = DocumentKeptEvaluations.TakeAnnounced(binding: let.ByNeed);
 
-                    if (!let.Values.TryGetValue(key: fieldKey ?? "", value: out var value)) {
-                        using (scope.Budget.Detach(span: let.Span))
+                    if (!let.Values.TryGetValue(key: fieldKey ?? "", value: out var value) || !scope.Budget.ReadBindingHeight(height: value.Height)) {
+                        using (var detached = scope.Budget.Detach(name: let.Name, span: let.Span))
                         using (DocumentKeptEvaluations.ByNeed(binding: let.ByNeed, budget: scope.Budget)) {
-                            value = EvaluateValue(expr: let.Source, fieldKey: fieldKey, scope: let.Scope);
+                            var node = EvaluateValue(expr: let.Source, fieldKey: fieldKey, scope: let.Scope);
+
+                            value = new(Node: node, Height: detached.Height);
                         }
-                        if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofInsertion(table: let.Values, key: (fieldKey ?? "")); }
+                        if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofAssignment(table: let.Values, key: (fieldKey ?? "")); }
                         let.Values[fieldKey ?? ""] = value;
                     }
                     owned = false;
                     if (!announced && DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.ReadAtDoor(binding: let.ByNeed); }
-                    return value;
+                    return value.Node;
                 }
 
             case LiteralExpressionNode lit:
@@ -919,24 +919,15 @@ public static partial class DocumentLowering {
             arguments: KeyArguments(bound: bound, call: call, callee: callee, scope: scope),
             body: body,
             boundAt: boundAt,
+            bound: bound,
+            call: call,
             callee: callee,
             caller: scope,
             evaluate: () => ((callee.Expanding is { } atBinding)
                 ? ExpandAsBound(atBinding: atBinding, expand: () => InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), RefusedRead()), scope: scope)
                 : InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), RefusedRead())),
-            fieldKey: fieldKey,
-            written: WrittenArguments(bound: bound, call: call, callee: callee)
+            fieldKey: fieldKey
         );
-    }
-    // The expression each parameter of a call is bound to, as written at the call or as the parameter's default, and
-    // which: a default's names resolve in the call's own invocation, an argument's where the call stands.
-    private static (ExpressionNode Expression, bool IsDefault)[] WrittenArguments(CallExpressionNode call, DocumentCallable callee, int[] bound) {
-        var written = new (ExpressionNode Expression, bool IsDefault)[bound.Length];
-
-        for (var at = 0; (at < bound.Length); at++) {
-            written[at] = ((bound[at] < 0) ? (callee.Parameters[at].DefaultValue!, true) : (call.Arguments[bound[at]].Value, false));
-        }
-        return written;
     }
     // Whether `function` is being expanded where `scope` reads (ExpandFunction): a call of it there would recur.
     internal static bool IsExpanding(DocumentScope scope, SyntaxNode function) =>
@@ -2353,7 +2344,7 @@ public static partial class DocumentLowering {
         }
         var bound = scope.WithConstants(invocationConstants: scope.Constants.Derive()).WithLocals(lambdaLocals: scope.Locals);
 
-        bound.BindArgument(caller: scope, expression: new LazyLet(ByNeed: new DocumentByNeed(boundAt: DocumentBindingSerials.Next()), Scope: scope, Source: value), name: name);
+        bound.BindArgument(caller: scope, expression: new LazyLet(ByNeed: new DocumentByNeed(boundAt: DocumentBindingSerials.Next()), Name: name, Scope: scope, Source: value), name: name);
         return bound;
     }
 
@@ -2477,7 +2468,7 @@ public static partial class DocumentLowering {
     }
 
     /// <summary>A template invocation bound before any statement of its body expands: its arguments validated and
-    /// bound, its body's declarations indexed and its body renamed, under the expansion level, the defining source's
+    /// bound and its body's declarations indexed, under the expansion level, the defining source's
     /// origin and the diagnostics' source it holds until it is disposed. A kept expansion's record begins after the
     /// invocation is bound (<see cref="BoundAt"/>), so its parameters are bindings the expansion made, never reads of a
     /// scope older than it, as a kept call's are (<see cref="DocumentKeptEvaluations"/>).</summary>
@@ -2487,8 +2478,8 @@ public static partial class DocumentLowering {
         private IDisposable? m_templateSource;
         private bool m_disposed;
 
-        internal TemplateInvocation(TemplateNode template, string name, DocumentEvaluationBudget.DepthScope expansion, long boundAt) =>
-            (Template, Name, m_expansion, BoundAt) = (template, name, expansion, boundAt);
+        internal TemplateInvocation(TemplateNode template, string name, DocumentEvaluationBudget.DepthScope expansion, long boundAt, DocumentScope definition, DocumentScope scope) =>
+            (Template, Name, m_expansion, BoundAt, Definition, Scope) = (template, name, expansion, boundAt, definition, scope);
 
         /// <summary>Gets the template invoked.</summary>
         public TemplateNode Template { get; }
@@ -2498,9 +2489,25 @@ public static partial class DocumentLowering {
         /// (<see cref="DocumentBindingSerials"/>): every binding the invocation made is at or after it.</summary>
         public long BoundAt { get; }
         /// <summary>Gets the scope the body's statements lower in, its parameters bound as constants.</summary>
-        public DocumentScope Scope { get; internal set; } = null!;
+        public DocumentScope Scope { get; }
+        internal DocumentScope Definition { get; }
         /// <summary>Gets the body's statements, renamed as the invocation names them.</summary>
-        public List<StatementNode> Body { get; } = [];
+        public IReadOnlyList<StatementNode> Body => (field ??= RenameBody());
+
+        private StatementNode[] RenameBody() {
+            var statements = Template.Body.Statements;
+            var names = RenamingNames(template: Template);
+            var body = new StatementNode[statements.Count];
+
+            try {
+                for (var index = 0; (index < body.Length); index++) {
+                    body[index] = Rename(names: names, scope: Scope, statement: statements[index]);
+                }
+            } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
+                throw Scope.Diagnostics.Attribute(error: error);
+            }
+            return body;
+        }
 
         internal void Hold(IDisposable? definitionOrigin) => m_definitionOrigin = definitionOrigin;
         internal void HoldSource(IDisposable? templateSource) => m_templateSource = templateSource;
@@ -2829,19 +2836,10 @@ public static partial class DocumentLowering {
 
         templateSourceGuard = scope.Diagnostics.PushSource(related: useSite, sourcePath: template.DefinitionPath);
 
-        // The body renamed before the vocabulary indexes it, so a row a parameter names registers under the name it takes.
-        var invocation = new TemplateInvocation(boundAt: boundAt, expansion: expansion, name: templateName, template: template) { Scope = invocationScope };
-        var body = invocation.Body;
-
-        body.Capacity = template.Body.Statements.Count;
+        var invocation = new TemplateInvocation(boundAt: boundAt, definition: definitionScope, expansion: expansion, name: templateName, scope: invocationScope, template: template);
         try {
             invocationScope.IndexDeclarations(statements: template.Body.Statements, bound: null, templateBoundAt: boundAt);
-            var names = RenamingNames(template: template);
-
-            foreach (var stmt in template.Body.Statements) {
-                body.Add(item: Rename(names: names, scope: invocationScope, statement: stmt));
-            }
-            initializeInvocation?.Invoke(invocationScope, body);
+            initializeInvocation?.Invoke(invocationScope, invocation.Body);
         } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
             throw scope.Diagnostics.Attribute(error: error);
         }

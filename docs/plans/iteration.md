@@ -23,11 +23,14 @@ makes each slow today, and the order of the work that makes them fast
 ### Keeping a template expansion (step 10)
 
 Statement-position calls that reach `ExpandTemplateInvocation` use the same
-kept-evaluation store as functions and bindings. The compiler binds the call,
-proves the expansion's reads against that invocation, and lands a fresh copy
-through the ordinary overlay merge. The proof checks source spans, records
-reads of the specific world rows the body asks about, and applies catalog
-writes in order. A failed proof rewinds its writes before lowering begins.
+kept-evaluation store as functions and bindings. The compiler proves lexical
+reads in the declaration scope and argument reads in the invocation, including
+the reads that choose declaration names. It rebuilds the overlay from the kept
+bytes and lands it through the ordinary merge. The proof checks source spans,
+records reads of the specific world rows the body asks about, and applies
+catalog writes in order. A failed proof rewinds its catalog writes before
+lowering begins. Cached binding heights contribute to the same depth budget
+as evaluated reads.
 
 The root declaration prepass still expands calls to discover names for forward
 references. Preserve those bound invocations through root emission so their

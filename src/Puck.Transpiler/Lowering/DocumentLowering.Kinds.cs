@@ -116,6 +116,7 @@ public static partial class DocumentLowering {
             case IdentifierExpressionNode ident when (!scope.Locals.ContainsKey(key: ident.Name) && !scope.TryGetRefusedBinding(name: ident.Name, refusal: out _) &&
                 scope.TryGetExpression(expression: out var bound, lexical: out var lexical, name: ident.Name) && (bound is not null) && open.Add(item: bound)): {
                     // Anything but arithmetic is read through the binding, whose value the scope keeps.
+                    if (!ReferenceEquals(objA: lexical.Constants, objB: scope.Constants)) { DocumentKeptEvaluations.Taint(); }
                     var closed = (CarriesArithmetic(expression: bound) ? Close(expr: bound, open: open, scope: lexical) : Leaf(value: EvaluateValue(expr: ident, scope: scope)));
 
                     open.Remove(item: bound);
@@ -219,6 +220,7 @@ public static partial class DocumentLowering {
                 return (false, [.. ObjectMembers(record: record, scope: scope).Select(selector: property => new WrittenElement(Expression: property.Value, Key: property.Name, Scope: scope))]);
             case IdentifierExpressionNode ident when (!scope.Locals.ContainsKey(key: ident.Name) && !scope.TryGetRefusedBinding(name: ident.Name, refusal: out _) &&
                 scope.TryGetExpression(expression: out var bound, lexical: out var lexical, name: ident.Name) && (bound is not null) && open.Add(item: bound)): {
+                    if (!ReferenceEquals(objA: lexical.Constants, objB: scope.Constants)) { DocumentKeptEvaluations.Taint(); }
                     var elements = WrittenElements(expr: bound, open: open, scope: lexical);
 
                     open.Remove(item: bound);

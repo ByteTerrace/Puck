@@ -56,13 +56,13 @@ public static partial class DocumentLowering {
     // whatever field it fills, reads that value.
     // Its value is evaluated only through the by-need door (DocumentKeptEvaluations.ByNeed), which tells a kept evaluation
     // whether it saw the reads behind the value.
-    private sealed record LazyArgument(ExpressionNode Source, DocumentScope Scope, bool IsDefault, SyntaxNode[] Expanding, object? Context, DocumentByNeed ByNeed) : DocumentBoundExpression(Source, Scope) {
-        public ArgumentValue Value { get; } = new();
+    private sealed record LazyArgument(ExpressionNode Source, DocumentScope Scope, bool IsDefault, SyntaxNode[] Expanding, object? Context, DocumentByNeed ByNeed, string Name) : DocumentBoundExpression(Source, Scope) {
+        public DocumentBindingValue Value { get; set; }
     }
     // A block's `let` bound by need (BindLazily): evaluated where it was written, once for each field it is read for (a
     // unit converts into the field it fills, as a document-level let's does), and never if nothing reads it.
-    private sealed record LazyLet(ExpressionNode Source, DocumentScope Scope, DocumentByNeed ByNeed) : DocumentBoundExpression(Source, Scope) {
-        public Dictionary<string, JsonNode?> Values { get; } = new(comparer: StringComparer.Ordinal);
+    private sealed record LazyLet(ExpressionNode Source, DocumentScope Scope, DocumentByNeed ByNeed, string Name) : DocumentBoundExpression(Source, Scope) {
+        public Dictionary<string, DocumentBindingValue> Values { get; } = new(comparer: StringComparer.Ordinal);
     }
     /// <summary>Returns what a kept evaluation reads of a value bound by need (<see cref="IsCallArgument"/>).</summary>
     /// <param name="expression">The bound expression.</param>
@@ -78,11 +78,6 @@ public static partial class DocumentLowering {
     /// <param name="expression">The bound expression.</param>
     /// <returns><see langword="true"/> for a value bound by need.</returns>
     public static bool IsCallArgument(DocumentBoundExpression expression) => (expression is LazyArgument or LazyLet);
-    // The value a lazy argument read, once read.
-    private sealed class ArgumentValue {
-        public bool Read { get; set; }
-        public JsonNode? Node { get; set; }
-    }
     private sealed record CallbackBody(DocumentCallable Callable, CallExpressionNode Call) : ExpressionNode {
         public override IReadOnlyList<SyntaxNode> Children() => [];
         public override SyntaxNode MapChildren(ISyntaxMap map) => this;
@@ -257,7 +252,7 @@ public static partial class DocumentLowering {
             }
             invocation.BindArgument(
                 caller: written,
-                expression: (bind?.Invoke(formal, argument, written, isDefault) ?? new LazyArgument(ByNeed: new DocumentByNeed(boundAt: boundAt), Context: MemberContext(scope: scope), Expanding: ExpandingFunctions(scope: written), IsDefault: isDefault, Scope: written, Source: argument)),
+                expression: (bind?.Invoke(formal, argument, written, isDefault) ?? new LazyArgument(ByNeed: new DocumentByNeed(boundAt: boundAt), Context: MemberContext(scope: scope), Expanding: ExpandingFunctions(scope: written), IsDefault: isDefault, Name: formal.Name, Scope: written, Source: argument)),
                 name: formal.Name
             );
         }

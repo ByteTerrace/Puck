@@ -3790,6 +3790,21 @@ rigid solver's interface in `Puck.Physics`, and D12 is the physics lane's.
 Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 `roles` module re-check.
 
+- [low] Adding an earlier rule with a pool binding makes a later, unchanged
+  template's proof miss because `RefusePoolBindingRowCollision` reads the catalog
+  count for its write key (`src/Puck.World.Transpiler/Lowering/WorldDocumentEmitter.Rules.cs:1499`).
+  Key the binding by its authored path, span and alias, preserving the diagnostics
+  for distinct template invocations that expand the same rule.
+- [low] A trial binding read can mark a function expanded or add member origins
+  before a later fact rejects the proof. The enclosing recorder retains the marks
+  and can refuse to keep a valid fallback when a trial origin is outside that
+  fallback's overlay (`src/Puck.Transpiler/Lowering/DocumentKeptEvaluations.cs:185`,
+  `src/Puck.Transpiler/Lowering/DocumentLowering.cs:2034`). Journal those mutations
+  with the other proof changes.
+- [low] Inserting a comment above a template and call moves both spans and makes
+  the unchanged expansion miss (`src/Puck.Transpiler/Lowering/DocumentKeptEvaluations.cs:1251`).
+  Use relative spans in both digests and relocate the kept entries and member
+  origins on replay.
 - [medium] Cost pairs two documents cannot share (static placements against
   one creation, `wall - opening` against its box tiling, a mirrored pair
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`

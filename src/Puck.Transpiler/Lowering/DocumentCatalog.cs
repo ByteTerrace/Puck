@@ -214,7 +214,7 @@ public sealed class DocumentCatalog<TValue> : DocumentCatalog {
     public void Set(string key, TValue value) {
         Note(key: key, value: value, added: null);
         if (DocumentKeptEvaluations.Proving) {
-            NoteReplacement(key: key);
+            DocumentKeptEvaluations.NoteProofAssignment(table: m_entries, key: key);
         }
         m_entries[key] = value;
     }
@@ -231,14 +231,6 @@ public sealed class DocumentCatalog<TValue> : DocumentCatalog {
         Note(key: key, value: value, added: added);
         return added;
     }
-    private void NoteReplacement(string key) {
-        if (m_entries.TryGetValue(key: key, value: out var previous)) {
-            DocumentKeptEvaluations.NoteProofMutation(undo: () => m_entries[key] = previous);
-        } else {
-            DocumentKeptEvaluations.NoteProofInsertion(table: m_entries, key: key);
-        }
-    }
-
     private void Note(string key, TValue value, bool? added) {
         if (!DocumentKeptEvaluations.Recording) { return; }
         if (m_digest is null) {
@@ -324,11 +316,16 @@ public readonly struct DocumentCatalogView<TValue> {
 
 /// <summary>The value digests catalogs of common values ask facts with (<see cref="DocumentCatalog{TValue}.Of"/>).</summary>
 public static class DocumentCatalogDigests {
+    [ThreadStatic]
+    private static XxHash128? Hasher;
+
     /// <summary>Digests a text, apart from every other text and from <see langword="null"/>.</summary>
     /// <param name="text">The text, or <see langword="null"/>.</param>
     /// <returns>The digest.</returns>
     public static UInt128 Text(string? text) {
-        var hash = new XxHash128();
+        var hash = (Hasher ??= new XxHash128());
+
+        hash.Reset();
         AppendText(hash: hash, text: text);
         return hash.GetCurrentHashAsUInt128();
     }
@@ -337,12 +334,19 @@ public static class DocumentCatalogDigests {
     /// <returns>The digest.</returns>
     public static UInt128 Texts(IEnumerable<string?> texts) {
         ArgumentNullException.ThrowIfNull(argument: texts);
-        var hash = new XxHash128();
+        var hash = (Hasher ?? new XxHash128());
 
-        foreach (var text in texts) {
-            AppendText(hash: hash, text: text);
+        // The caller's enumeration can itself ask for a digest.
+        Hasher = null;
+        hash.Reset();
+        try {
+            foreach (var text in texts) {
+                AppendText(hash: hash, text: text);
+            }
+            return hash.GetCurrentHashAsUInt128();
+        } finally {
+            Hasher = hash;
         }
-        return hash.GetCurrentHashAsUInt128();
     }
 
     internal static void AppendText(XxHash128 hash, string? text) {
