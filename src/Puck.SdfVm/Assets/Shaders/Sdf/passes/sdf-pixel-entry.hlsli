@@ -25,9 +25,15 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     }
     bool laneShades = (entry < binTiles);
     uint tile = sdfShadeTiles[sdfShadeListWord(worldViewOf(id.z), (sdfShadeTiles[(binsBase + SdfShadeOffsetWord) + bin] + min(entry, (binTiles - 1u))))];
+#if defined(SDF_SHADE_TILE_MASK) || (!defined(SDF_SHADE_EMPTY) && (SDF_SHADE_ARMS == 0u))
+    // Uniform across the tile's lanes. Skip their visibility and lighting reads if none of these programs, or for the
+    // interpreter no pixel it owns (sdf-world-views-filter.comp.hlsl), lies in the tile.
 #ifdef SDF_SHADE_TILE_MASK
-    // Uniform across the tile's lanes. Skip their visibility and lighting reads if none of these programs can own a pixel.
-    laneShades = (laneShades && ((sdfShadeTiles[sdfShadeTileProgramsWord(worldViewOf(id.z), tile)] & SDF_SHADE_TILE_MASK) != 0u));
+    uint tileMask = SDF_SHADE_TILE_MASK;
+#else
+    uint tileMask = SDF_SHADE_TILE_INTERPRETED;
+#endif
+    laneShades = (laneShades && ((sdfShadeTiles[sdfShadeTileProgramsWord(worldViewOf(id.z), tile)] & tileMask) != 0u));
 #endif
     // A lane that shades nothing leaves only when its whole group does, which a full-rate group's one tile makes uniform.
     // A quarter group's lanes stay, shading nothing, since the counters' group reduction below (puckCountWork) holds a

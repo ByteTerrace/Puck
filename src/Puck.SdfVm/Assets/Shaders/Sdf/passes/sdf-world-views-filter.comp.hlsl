@@ -15,7 +15,9 @@
 #include "sdf-views-lights.hlsli"
 #include "sdf-views-rate.hlsli"
 
-// Each program contributes one bit from its immutable identity. Collisions only keep extra groups alive.
+// Each program contributes one bit from its immutable identity, below the top bit (SdfShadeHlsl.TileBit); collisions only
+// keep extra groups alive. The top bit, SDF_SHADE_TILE_INTERPRETED, marks a pixel the interpreter owns, which alone never
+// makes a tile a shaded bin's.
 groupshared uint sdfViewsTilePrograms;
 
 void sdfViewsFilterStage(SdfPixel p) {
@@ -84,12 +86,22 @@ void sdfViewsFilterStage(SdfPixel p) {
             sdfWorkTexels = 1u;
         }
     }
-    // The tile's programs are those of the pixels its bin shades, a quarter tile's sampled pixels alone.
+    // The tile's programs are those of the pixels its bin shades, a quarter tile's sampled pixels alone, and whether the
+    // interpreter owns one of them, as the views stage decides it (sdfShadeOwnsMaterial, a miss included).
     if (stores) {
         SdfShadeBinding binding = sdfShadeBinding(s.material);
         if (sdfShadeBound(binding)) {
             uint identity = sdfShadeRead(binding.range.xy, SDF_SHADE_IDENTITY_VECTOR).x;
-            InterlockedOr(sdfViewsTilePrograms, 1u << (identity & 31u));
+            InterlockedOr(sdfViewsTilePrograms, (1u << (identity % 31u)));
+        }
+    }
+    if (p.active && filters) {
+        // The views stage shades a hit its mesh hit door rejects as a miss, which the interpreter owns.
+        SdfMeshHit meshHit = (SdfMeshHit)0;
+        bool shadesHit = (s.hit && sdfMeshResolveHit(s.meshDraw, s.meshTriangle, meshHit));
+
+        if (sdfShadeOwnsMaterial((shadesHit ? s.material : -1), SDF_SHADE_READY_VIEWS_BINNED)) {
+            InterlockedOr(sdfViewsTilePrograms, SDF_SHADE_TILE_INTERPRETED);
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -101,7 +113,7 @@ void sdfViewsFilterStage(SdfPixel p) {
     sdfViewsTileLights(p, worldFinalShadingMode(p.viewMode), (s.hit && (s.material < SDF_SCREEN_MATERIAL) && filters), surfacePoint, s.t);
 
     if (first) {
-        uint tileBin = ((sdfViewsTilePrograms == 0u ? SdfShadeBinPlain : SdfShadeBinShaded) | (quarter ? SDF_SHADE_BIN_QUARTER : 0u));
+        uint tileBin = ((((sdfViewsTilePrograms & ~SDF_SHADE_TILE_INTERPRETED) == 0u) ? SdfShadeBinPlain : SdfShadeBinShaded) | (quarter ? SDF_SHADE_BIN_QUARTER : 0u));
         uint tile = sdfShadeTileOf(p.pixel);
 
         sdfShadeTilesRW[sdfShadeTileProgramsWord(p.viewIndex, tile)] = sdfViewsTilePrograms;

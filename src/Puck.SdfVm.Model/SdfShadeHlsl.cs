@@ -20,6 +20,16 @@ public static partial class SdfShadeHlsl {
     /// <summary>The readiness bit of the particle kernel: an emitter's binding carries it when its program's published
     /// unit holds that kernel's specialization, so the particle pass draws its particles with the unit's kernel.</summary>
     public const uint ReadyParticles = 8u;
+    /// <summary>The bit of a binned tile's program word that marks a tile holding a pixel the views interpreter owns (a
+    /// miss, a pending program, or a material with no program while the default's is pending), which the views filter
+    /// pass sets and the interpreter's binned dispatch tests, so the interpreter skips every tile its units shade whole.</summary>
+    public const uint TileInterpreted = (1u << 31);
+
+    /// <summary>Returns the bit of a binned tile's program word that a program sets from its identity's first word: one of
+    /// the 31 below <see cref="TileInterpreted"/>, so two programs may share one and only keep extra groups alive.</summary>
+    /// <param name="identity">The first word of the program's identity vector.</param>
+    /// <returns>The program's tile bit.</returns>
+    public static uint TileBit(uint identity) => (1u << (int)(identity % 31u));
 
     /// <summary>Generates declarations, the slice reader, shared typed op bodies and the interpreter. A kernel that
     /// defines <c>SDF_SHADE_EMPTY</c> before including it (the plain views and glass kernels) compiles with no
@@ -63,10 +73,14 @@ public static partial class SdfShadeHlsl {
         // copy drops the other side's state, except around the interpreter, which a second copy would double for no
         // registers it does not already spill.
         text.Append(value: "#if defined(SDF_SHADE_EMPTY) || (SDF_SHADE_ARMS != 0u)\n#define SDF_SHADE_LIGHT_SIDES [unroll]\n#else\n#define SDF_SHADE_LIGHT_SIDES [loop]\n#endif\n");
+        // A binned tile's program word (the views filter pass writes it): one bit a program from its identity, below the
+        // top bit, which marks a tile holding a pixel the interpreter owns, so the interpreter's dispatch skips every other
+        // tile of the shaded bins.
+        text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_TILE_INTERPRETED {TileInterpreted}u\n");
         if (programs is { Length: > 0 }) {
             uint mask = 0;
             foreach (var program in programs) {
-                mask |= 1u << (int)(program.Words[SdfShadeProgram.IdentityVector * 4] & 31u);
+                mask |= TileBit(identity: program.Words[SdfShadeProgram.IdentityVector * 4]);
             }
             text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_TILE_MASK {mask}u\n");
         }
