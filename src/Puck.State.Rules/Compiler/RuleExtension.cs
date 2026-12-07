@@ -43,7 +43,7 @@ public sealed class RuleExtensionNeeds {
 
         foreach (var effect in effects) {
             effect.CollectWrites(into: m_writes);
-            Restores |= RuleCompiler.RestoresState(effects: [effect]);
+            Restores |= RuleEffects.ContainsRewind(effects: [effect]);
         }
     }
     /// <summary>Declares a local the extension reads.</summary>

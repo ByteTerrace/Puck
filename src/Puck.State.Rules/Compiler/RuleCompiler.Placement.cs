@@ -233,7 +233,7 @@ public static partial class RuleCompiler {
     // Every cell a firing of the rule can write, the extension's declared effects included, with every row the arena
     // recomputes from a written one; null when an effect restores state no write set names.
     private static List<CellAccess>? Footprint(CompiledRule rule, RuleExtensionNeeds needs, RuleCompileContext context) {
-        if (needs.Restores || RestoresState(effects: rule.Effects)) {
+        if (needs.Restores || RuleEffects.ContainsRewind(effects: rule.Effects)) {
             return null;
         }
 
@@ -260,22 +260,6 @@ public static partial class RuleCompiler {
             }
         }
     }
-    // Whether an effect, in any arm, restores state wholesale (a rewind), which no write set names.
-    internal static bool RestoresState(IEnumerable<IRuleEffect> effects) {
-        foreach (var effect in effects) {
-            if (effect is RewindGroupEffect) {
-                return true;
-            }
-            foreach (var arm in effect.Arms) {
-                if (RestoresState(effects: arm)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
     // Runs the extension's declaration in the rule's scope, recording every local it reads as one it depends on.
     private static RuleExtensionNeeds Declare(RuleExtension? extension, CompiledRule written, RuleCompileContext context) {
         var needs = new RuleExtensionNeeds();
