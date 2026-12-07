@@ -7,8 +7,12 @@ using Syntax = Puck.State.ExpressionSpelling;
 namespace Puck.Transpiler.Parsing;
 
 public static partial class PuckParser {
-    private static OperandExpressionNode CreateOperand(ParseContext context, string text, SourceSpan span, DocumentValueForm form = DocumentValueForm.Expression) =>
-        ParseOperand(context, Tokens(context).SkipTrivia(span.Offset), text, form, span);
+    private static OperandExpressionNode CreateOperand(ParseContext context, string text, SourceSpan span, DocumentValueForm form = DocumentValueForm.Expression) {
+        var tokens = Tokens(context);
+        var start = text.Length == 0 ? span.Offset : tokens.SkipTrivia(span.Offset);
+        var origin = start == span.Offset ? span : tokens.Span(start, span.Offset + span.Length);
+        return ParseOperand(context, start, text, form, origin);
+    }
 
     /// <summary>Creates an operand from its text, with the interpolated strings the text holds parsed as its
     /// atoms.</summary>
@@ -62,7 +66,7 @@ public static partial class PuckParser {
 
         Syntax.TryParseSyntax(
             text: withoutComments is null ? text : new string(withoutComments),
-            atoms: [.. atoms.Select(selector: static atom => new Syntax.SourceAtomSpan(atom.Start, atom.Length))],
+            atoms: [.. atoms.Select(selector: static atom => new Syntax.SourceRange(atom.Start, atom.Length))],
             syntax: out var syntax,
             error: out var error
         );
@@ -76,6 +80,17 @@ public static partial class PuckParser {
             Offset: span.Offset,
             Text: text
         ) { Syntax = syntax, SyntaxError = error, SyntaxErrorReported = reports != diagnostics?.Reported };
+    }
+
+    /// <summary>Maps a parsed name's operand-relative range onto the document.</summary>
+    /// <param name="operand">The operand whose source supplied the name.</param>
+    /// <param name="name">The parsed name, call, or access.</param>
+    /// <returns>The range of the written name, or the operand's span for generated syntax.</returns>
+    public static SourceSpan OperandNameSpan(OperandExpressionNode operand, Syntax.NamedSourceNode name) {
+        if (name.NameLocation() is not { } location) { return operand.Span; }
+        var (line, column) = GetLineAndColumn(location.Text, location.Range.Start);
+        return new SourceSpan(operand.Offset + location.Range.Start, location.Range.Length,
+            operand.Line + line - 1, line == 1 ? operand.Column + column - 1 : column);
     }
     /// <summary>Returns operand text with every atom replaced by <paramref name="replace"/>'s result.</summary>
     /// <param name="operand">The operand.</param>

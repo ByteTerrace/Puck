@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Editing;
@@ -57,13 +58,17 @@ public sealed partial class PuckLanguageServer {
                 }
                 // The row names itself first after its keyword; a kind it writes follows the name and any `[family]`
                 // as `: Kind`.
-                if (Occurrences(length: Math.Max(val1: 0, val2: Math.Min(val1: row.Span.Length, val2: (text.Length - row.Span.Offset))), segment: name, start: row.Span.Offset, text: text).Take(count: 1).ToArray() is not [var at]) { continue; }
+                var keyword = row.Span.Offset;
+                if (keyword >= text.Length) { continue; }
+                var at = SourceLexemes.SkipTrivia(text, keyword + IdentifierSpelling.ScanName(text, keyword));
+                if (at >= row.Span.Offset + row.Span.Length || IdentifierSpelling.ScanName(text, at) != name.Length ||
+                    !text.AsSpan(at, name.Length).SequenceEqual(name)) { continue; }
                 var next = (at + name.Length);
 
                 if ((next < text.Length) && (text[next] == '[')) { next = (text.IndexOf(value: ']', startIndex: next) + 1); }
                 while ((next > 0) && (next < text.Length) && (text[next] is ' ' or '\t')) { next++; }
                 if ((next <= 0) || ((next < text.Length) && (text[next] == ':'))) { continue; }
-                var after = SpanAt(length: 0, offset: (at + name.Length), text: text);
+                var after = SourceLexemes.Span(text, at + name.Length, at + name.Length);
 
                 hints.Add(item: new JsonObject {
                     ["position"] = LspJson.Position(character: (after.Column - 1), line: (after.Line - 1)),
@@ -104,7 +109,7 @@ public sealed partial class PuckLanguageServer {
                 var end = Math.Min(val1: text.Length, val2: (let.Span.Offset + let.Span.Length));
 
                 while ((end > let.Span.Offset) && char.IsWhiteSpace(c: text[end - 1])) { end--; }
-                var at = SpanAt(length: 0, offset: end, text: text);
+                var at = SourceLexemes.Span(text, end, end);
 
                 hints.Add(item: new JsonObject {
                     ["position"] = LspJson.Position(character: (at.Column - 1), line: (at.Line - 1)),

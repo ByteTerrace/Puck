@@ -2,8 +2,8 @@ using System.Text.Json.Nodes;
 using Puck.Abstractions;
 using Puck.State;
 using Puck.Transpiler.Ast;
-using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Editing;
+using Puck.Transpiler.Parsing;
 using Puck.World.Transpiler.Validation;
 
 namespace Puck.World.Transpiler.Lsp;
@@ -41,13 +41,12 @@ public sealed partial class PuckLanguageServer {
             return;
         }
         SendResponse(id: id, result: new JsonObject {
-            ["range"] = LspJson.Range(source: found.Text, span: SpanAt(length: (found.End - found.Start), offset: found.Start, text: found.Text)),
+            ["range"] = LspJson.Range(source: found.Text, span: SourceLexemes.Span(source: found.Text, start: found.Start, end: found.End)),
             ["placeholder"] = found.Segment,
         });
     }
 
-    // `textDocument/rename`: one edit per declaration and use, replacing the name's last segment, applied only when every
-    // edit lands exactly on the name.
+    // `textDocument/rename`: one edit per declaration and use, replacing the name's last segment.
     private void HandleRename(JsonNode? id, JsonObject? @params) {
         var newName = (@params?["newName"]?.ToString() ?? "");
 
@@ -63,17 +62,9 @@ public sealed partial class PuckLanguageServer {
             SendError(code: -32803, id: id, message: "Rename edits templates, functions and lets; a state row or prototype is also named in strings no walk reads.");
             return;
         }
-        var sites = Sites(found: found, declarations: true).ToList();
-
-        if (sites.FindIndex(match: static site => !site.Exact) is >= 0 and var at) {
-            var inexact = sites[at];
-
-            SendError(code: -32803, id: id, message: $"Rename cannot place the use at {PuckPaths.Slashed(path: inexact.Path)}:{inexact.Line} exactly: it sits in an expression that spells '{found.Segment}' more often than it uses the declaration. Rename that use by hand, or list every use with puck symbol --uses.");
-            return;
-        }
         var changes = new JsonObject();
 
-        foreach (var file in sites.GroupBy(keySelector: static site => site.Path, comparer: PuckPaths.Comparer)) {
+        foreach (var file in Sites(found: found, declarations: true).GroupBy(keySelector: static site => site.Path, comparer: PuckPaths.Comparer)) {
             var edits = new JsonArray();
 
             foreach (var site in file.DistinctBy(keySelector: static site => site.Range.ToJsonString())) {
@@ -118,62 +109,17 @@ public sealed partial class PuckLanguageServer {
     // A source's text: its open buffer when the editor has it open, else its file.
     private string? SourceOf(string path) => (m_documents.TryGetValue(key: ToDocumentUri(path: path), value: out var open) ? open : ReadSourceText(path: path));
 
-    // Every declaration and use as a range on its name's last segment. A use's span covers the node that names it, which
-    // can be a whole expression or a call holding further uses; the name is found inside it as a whole word. Spans are
-    // placed narrowest first, each taking the occurrences no narrower span took, and the uses that share one span take
-    // its remaining occurrences in order. A span left spelling the name more often than it is used there cannot tell its
-    // uses apart: each such use is the whole span, marked inexact.
-    private IEnumerable<(string Path, int Line, JsonObject Range, bool Exact)> Sites((DocumentSymbolUses Uses, string Text, string Segment, int Start, int End) found, bool declarations) {
+    private IEnumerable<(string Path, JsonObject Range)> Sites((DocumentSymbolUses Uses, string Text, string Segment, int Start, int End) found, bool declarations) {
         var files = found.Uses.Uses.Values
             .SelectMany(selector: static sites => sites)
             .Concat(second: (declarations ? found.Uses.Definitions : []))
             .GroupBy(keySelector: static site => site.Path, comparer: PuckPaths.Comparer);
 
         foreach (var file in files) {
-            if (SourceOf(path: file.Key) is not { } text) { continue; }
-            var claimed = new HashSet<int>();
-
-            // A declaration (keyed at its start, length zero) names itself first after its keyword, so it is placed alone.
-            foreach (var group in file.GroupBy(keySelector: static site => (site.Span.Offset, site.Span.Length)).OrderBy(keySelector: static group => ((group.Key.Length == 0) ? -1 : group.Key.Length))) {
-                var isDeclaration = (group.Key.Length == 0);
-                var count = (isDeclaration ? 1 : group.Count());
-                var length = (isDeclaration ? (text.Length - group.Key.Offset) : group.Key.Length);
-                var free = Occurrences(length: length, segment: found.Segment, start: group.Key.Offset, text: text).Where(predicate: at => !claimed.Contains(item: at));
-                var open = (isDeclaration ? free.Take(count: 1).ToList() : free.ToList());
-                var exact = (open.Count == count);
-
-                for (var index = 0; (index < count); index++) {
-                    if (exact) { _ = claimed.Add(item: open[index]); }
-                    var span = (exact
-                        ? SpanAt(length: found.Segment.Length, offset: open[index], text: text)
-                        : SpanAt(length: Math.Max(val1: 1, val2: group.Key.Length), offset: group.Key.Offset, text: text));
-                    var range = LspJson.Range(source: text, span: span);
-
-                    yield return (file.Key, ((range["start"]?["line"]?.GetValue<int>() ?? 0) + 1), range, exact);
-                }
+            var text = SourceOf(path: file.Key);
+            foreach (var span in file.Select(static site => site.NameSpan ?? site.Span).Distinct()) {
+                yield return (file.Key, LspJson.Range(source: text, span: span));
             }
-        }
-    }
-
-    // The span of length characters at offset in text, with the 1-based line and column a range is read from.
-    internal static SourceSpan SpanAt(string text, int offset, int length) {
-        var lineStart = ((offset > 0) ? (text.LastIndexOf(value: '\n', startIndex: (offset - 1)) + 1) : 0);
-
-        return new SourceSpan(Column: ((offset - lineStart) + 1), Length: length, Line: (text.AsSpan(start: 0, length: offset).Count(value: '\n') + 1), Offset: offset);
-    }
-
-    // The offsets in text[start, start + length) where segment stands as a whole name: neither side continues a name,
-    // though a '.' may precede it (an aliased import's qualified spelling).
-    internal static IEnumerable<int> Occurrences(string text, int start, int length, string segment) {
-        var end = Math.Min(val1: text.Length, val2: (start + length));
-
-        for (var at = text.IndexOf(value: segment, startIndex: start, comparisonType: StringComparison.Ordinal);
-             ((at >= 0) && ((at + segment.Length) <= end));
-             at = text.IndexOf(value: segment, startIndex: (at + 1), comparisonType: StringComparison.Ordinal)) {
-            var before = ((at > 0) ? text[at - 1] : ' ');
-            var after = (((at + segment.Length) < text.Length) ? text[at + segment.Length] : ' ');
-
-            if (!IdentifierSpelling.IsNameCharacter(character: before) && !IdentifierSpelling.IsNameCharacter(character: after)) { yield return at; }
         }
     }
 }
