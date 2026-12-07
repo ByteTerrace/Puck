@@ -401,6 +401,34 @@ public readonly record struct CompiledCellRef(int RowOrdinal, CellKey Key, Bound
     /// <summary>Gets the facet this indirection's own key fact declares, or <see langword="null"/>.</summary>
     public FacetRef? RequiredFacet => Custom?.RequiredFacet;
 
+    /// <summary>Returns the table lookups resolving this address makes, following the path
+    /// <see cref="RuleReads.ResolveReference(ref EvaluationFrame, in CompiledCellRef, in AddressFeed)"/> and
+    /// <see cref="RuleReads.ResolveIndex(ref EvaluationFrame, in CompiledCellRef, in AddressFeed)"/> take: a pointer
+    /// cell is read through the key table and its row's slot map (two), an integer resolved as a key is found by
+    /// <see cref="CellKeyTable.TryResolveIndex(long, out CellKey)"/> (one), and a bound key read as an integer is spelled back through
+    /// the key table (one). A bound cell key is a register and a program's value is what its own tokens computed, so
+    /// neither looks anything up; the program's tokens are priced where they run.</summary>
+    /// <param name="use">Whether the address is resolved as a cell key or as an integer.</param>
+    /// <returns>The lookups.</returns>
+    public int Lookups(AddressUse use) {
+        var key = (use == AddressUse.Key);
+
+        if ((Program is not null) || (Custom is not null)) {
+            return (key ? 1 : 0);
+        }
+        if (Binding is BoundKey.Each or BoundKey.Member or BoundKey.Token or BoundKey.Previous or BoundKey.Write) {
+            return (key ? 0 : 1);
+        }
+        if (Binding != BoundKey.None) {
+            return (key ? 1 : 2);
+        }
+        if (RowOrdinal < 0) {
+            return 0;
+        }
+
+        return ((Kind == CellKind.Text) ? (key ? 3 : 4) : (key ? 3 : 2));
+    }
+
     /// <summary>Appends the cells a key indirection reads through, if any.</summary>
     /// <param name="reference">The indirection.</param>
     /// <param name="into">The read set being collected.</param>

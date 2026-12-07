@@ -31,10 +31,34 @@ public static partial class RuleCompiler {
         ArgumentNullException.ThrowIfNull(argument: context);
         ArgumentNullException.ThrowIfNull(argument: rule);
 
+        var kept = Compile(
+            context: context,
+            extend: extend,
+            requireEffects: requireEffects,
+            rule: rule,
+            substituting: null,
+            candidates: out var candidates
+        );
+
+        return ((candidates is null)
+            ? kept
+            : Substitute(
+                candidates: candidates,
+                context: context,
+                kept: kept,
+                compile: substituting => Compile(context: context, extend: extend, requireEffects: requireEffects, rule: rule, substituting: substituting, candidates: out _)
+            )
+        );
+    }
+    // One compile of a rule, writing the locals named by substituting in place. A compile that substitutes nothing
+    // also judges which locals may be (SubstitutableLocals), from the rule it compiled.
+    private static CompiledRule Compile(Rule rule, RuleCompileContext context, Func<CompiledRule, CompiledRule>? extend, bool requireEffects, IReadOnlySet<string>? substituting, out Candidate[]? candidates) {
+        candidates = null;
         BeginScope(
             context: context,
             rule: rule
         );
+        context.Substituting = substituting;
 
         try {
             var localReads = new List<HashSet<int>>();
@@ -150,10 +174,26 @@ public static partial class RuleCompiler {
                 Zones: context.Zones
             ) { Deferred = DeferredLocals(gateReads: gateReads, localReads: localReads, count: compiledLocals.Length), ForEachFamily = context.ForEachFamily, Iteration = context.Iteration, MaxFirings = (rule.MaxFirings ?? 0) };
 
-            return ((extend is null)
-                ? compiled
-                : extend(arg: compiled)
-            );
+            // What a document project compiles beside the rule may read its locals on its own schedule, so a local it
+            // reads keeps its slot.
+            var extendReads = new HashSet<int>();
+            CompiledRule extended;
+
+            context.LocalReads = extendReads;
+            try {
+                extended = ((extend is null) ? compiled : extend(arg: compiled));
+            } finally {
+                context.LocalReads = null;
+            }
+            if (substituting is null) {
+                candidates = SubstitutableLocals(
+                    context: context,
+                    keeps: extendReads,
+                    rule: extended
+                );
+            }
+
+            return extended;
         } finally {
             context.ClearScope();
         }
@@ -326,16 +366,25 @@ public static partial class RuleCompiler {
         context.RuleLocals = compiled;
         for (var index = 0; (index < authored.Count); index++) {
             var own = new HashSet<int>();
+            CompiledRuleLocal local;
 
             context.LocalReads = own;
             try {
-                CompileLocal(
-                    compiled: compiled,
+                local = CompileLocal(
                     context: context,
                     local: authored[index],
                     rule: rule
                 );
             } catch (RuleException error) { throw error.Within(segment: $"locals[{index}]"); } finally { context.LocalReads = null; }
+            // A local written in place is compiled and checked like any other, and holds no slot: each read of it is
+            // its own cell read (ResolveLocalOperand).
+            if (context.Substituting?.Contains(item: local.Name) == true) {
+                context.Substituted.Add(local.Name, local);
+                _ = context.SubstitutedReads.Add(item: local.Expression.Tokens[0].Operand!);
+                continue;
+            }
+            context.LocalOrdinals.Add(local.Name, compiled.Count);
+            compiled.Add(item: local);
             reads?.Add(item: own);
         }
 
@@ -430,7 +479,7 @@ public static partial class RuleCompiler {
         _ = decimal.GetBits(d: value, destination: bits);
         return ((bits[3] & 0x00FF0000) != 0);
     }
-    private static void CompileLocal(List<CompiledRuleLocal> compiled, RuleCompileContext context, RuleLocal? local, Rule rule) {
+    private static CompiledRuleLocal CompileLocal(RuleCompileContext context, RuleLocal? local, Rule rule) {
         var name = (local?.Name.Value ?? string.Empty);
 
         if (string.IsNullOrWhiteSpace(value: name)) {
@@ -458,7 +507,7 @@ public static partial class RuleCompiler {
                 ruleName: rule.Name
             );
         }
-        if (context.LocalOrdinals.ContainsKey(name)) {
+        if (context.LocalOrdinals.ContainsKey(name) || context.Substituted.ContainsKey(name)) {
             throw new RuleException(
                 detail: $"local '{name}' is declared twice",
                 refusal: RuleRefusal.EffectKindInadmissible,
@@ -509,13 +558,12 @@ public static partial class RuleCompiler {
             }
         }
 
-        context.LocalOrdinals.Add(name, compiled.Count);
-        compiled.Add(item: new CompiledRuleLocal(
+        return new CompiledRuleLocal(
             CarrierKind: kind,
             Expression: expression,
             Kind: result,
             Name: name
-        ));
+        );
     }
 
     /// <summary>Compiles a rule's <see cref="Rule.Zones"/> table: every non-empty entry a declared ordered zone, all

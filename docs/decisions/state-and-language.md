@@ -109,6 +109,24 @@ can reuse a completed expression across the two sides of one comparison.
 `RuleEvaluator.ReadSources` can reuse a completed source while gathering the
 inputs to one effect. A fresh set of source reads follows every effect, since
 proposals can change arena values before the firing commits.
+A rule `local` is a slot the evaluator fills before the gate, or when the
+firing opens, and lowering always emits it as written. The rule compiler alone
+writes one in place (`RuleCompiler.SubstitutableLocals`), because only it holds
+the facts that decide whether the read may move: every arm's write set
+(`IRuleEffect.CollectWrites`), the rows an arena recomputes from a written row
+(`StateCatalog.DerivedRows`), how a read selects its row and key, and its
+absence and fault policy. It substitutes a local whose program is one read of a
+fixed document row's cell, under a literal key or the binding's own `$each` or
+`$member` key, that no effect of the rule can write and that no key binding or
+decision reads. Such a read is never absent and never faults, and no write lands
+between the setup and any read, so it answers the same at every use. The
+substituted read is the local's own compiled operand, never reprinted syntax,
+so no enclosing binder captures it, and a consumer that answers absence (`??`,
+`isAbsent`) reads it as the local's own read does, an unheld cell as zero. The
+compiler prices the rule each way (`CompiledRule.CostBreakdown`, which runs a fold's
+body once per cell its row can hold) and writes in place only when neither the
+check nor the total rises. The choice runs after composition and after every
+authored local compiled, so a malformed local is refused first.
 `ExpressionOperators` supplies operator spelling, arity, kinds and cost to
 the parser, compiler, folder, printer and evaluator. The world decompiler
 prints programs as source through `ExpressionSpelling`. The cartridge format
@@ -566,7 +584,11 @@ first and orders its other members by ordinal name. Arrays retain their order.
 Confidence comes from three instruments:
 
 - a spelling-equivalence corpus, in which pairs that mean the same compile to
-  identical documents, identities and counted work;
+  identical documents, identities and counted work. A pair whose canonical form
+  is decided by the rule compiler compares compiled rules and their prices
+  instead (a `rule-` pair): a `local` stays in the document as written, and the
+  compiler decides whether its read is written in place, so a `local` and a
+  `let` over one cell's read differ as documents and agree as programs;
 - cost attributed in `world.budget` to what the author wrote;
 - a log of where authors (the games, the debug world, agents authoring from
   prompts) hit walls or reach for clumsy forms.

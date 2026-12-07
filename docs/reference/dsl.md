@@ -720,8 +720,12 @@ runs is read once and its answer reused at each later use in the same part of th
 `or` and `??`, and each branch of a choice, is a part of its own). A binding inside a row fold starts fresh for every
 member. Function parameters in rule operands follow the same rule.
 An authored rule `local` evaluates once, in the rule's binding order before its gate, and its gate and effects
-share that value. It keeps its own slot whatever it holds, since an effect may write a cell that a local read and a
-later effect still reads the local's value from before the write.
+share that value, even after an effect writes the cell it read. The rule compiler writes a local's read where the
+local is read when that answers the same and costs no more: the local reads one cell of a fixed row under a literal
+key or the binding's own `$each` or `$member` key, no effect of the rule writes that cell or a board derived from its
+row, and no key binding reads the local. `local c = box.size` and `when c > 1` then cost what `when box.size > 1`
+does. A local over a family member, a computed key or a zone, or one whose cell an effect writes, keeps its slot, so
+an absent member or a faulting key stops the rule before any effect, wherever the local is read.
 
 ### Rotations, points and element-wise arithmetic
 
