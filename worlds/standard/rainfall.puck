@@ -25,6 +25,8 @@ import "shading"
 //   darken               the share of its colour a soaked surface keeps.
 //   water                the lattice row of standing water the row's pools stand in, `rainfallRunoff`'s `runoffWater`,
 //                        or null for a row that sheds its water and pools nowhere.
+//   flux, flowStrength   the X and Z rows, and the ring cells travelled per unit of flux over one ring lifetime.
+//                        At zero strength the rings stay where the drops fell.
 //   standing             the depth of water, metres, at which level ground in the open reads as a pool; its edge
 //                        starts at a third of it. A pool is `poolRoughness` smooth and lies level.
 //   rings                how steep the rings a drop leaves in a pool are, each `ringSize` metres across at its widest
@@ -37,6 +39,8 @@ let rainWet = {
   specular: 0.06
   darken: 0.55
   water: null
+  flux ["runoffFluxX", "runoffFluxZ"]
+  flowStrength: 0
   standing: 0.002
   poolRoughness: 0.07
   rings: 0.5
@@ -59,6 +63,11 @@ let phase = fraction(turn + (c.z * 7.31)) in
 let d = (c.x - (phase * 0.45)) / 0.08 in
 let window = max(1 - (d * d), 0) in
 (1 - phase) * (1 - phase) * window * window * sin(d * 3.1)
+
+// Two offset passes take turns carrying a ring downstream. Each fades out before its travel wraps.
+function rainFlowRing(q, seed, turn, travel) = let phase = fraction(turn) in
+let weight = 1 - abs((2 * phase) - 1) in
+mix(rainRing(q - travel * fraction(turn + 0.5), seed, turn), rainRing(q - travel * phase, seed, turn), weight)
 
 // How open a surface is to the falling rain: 1 in the open, 0 under `cover` metres of anything overhead.
 function rainOpen(overhead, cover) = 1 - smoothstep(cover * 0.25, cover, overhead)
@@ -100,6 +109,8 @@ shade template pooled(
   sides,
   seed,
   structural water,
+  structural flux = ["runoffFluxX", "runoffFluxZ"],
+  structural flowStrength = 0,
   structural wetLane = "rainfallWet",
   structural rainLane = "rainfall"
 ) {
@@ -119,8 +130,16 @@ shade template pooled(
     let pool = reach * smoothstep(standing / 3, standing, depth)
     let falling = pool * raining
     let turn = clock * ringTurns
-    let slope = 0 < falling ? gradient(surface.position, q => rainRing([q.x, 0, q.z] / ringSize, seed + uint(1), turn)) :
-      [0, 0, 0]
+    let drift = (0 < flowStrength) ? (0 < falling ? [
+      field(flux[0], surface.position)
+      0
+      field(flux[1], surface.position)
+    ] * flowStrength : [0, 0, 0]) : [0, 0, 0]
+    let travel = drift / max(1, length(drift))
+    let slope = 0 < falling ? (0 < dot(travel, travel) ? gradient(
+      surface.position,
+      q => rainFlowRing([q.x, 0, q.z] / ringSize, seed + uint(1), turn, travel)
+    ) : gradient(surface.position, q => rainRing([q.x, 0, q.z] / ringSize, seed + uint(1), turn))) : [0, 0, 0]
     // The film darkened the row by `amount`; a pool darkens it as a soaked surface whatever the film reached.
     albedo: material.albedo * (mix(1, darken, max(amount, pool)) / mix(1, darken, amount))
     roughness: mix(material.roughness, poolRoughness, pool)
@@ -134,7 +153,11 @@ shade template pooled(
 // water they stand in (`wet.water`). The row itself carries the wet film's gloss, the values the reflection pass reads to decide
 // which surfaces mirror the screen, and the program restores the row's own where the surface is dry. `wetLane` and
 // `rainLane` name the render lanes holding the wetness and how hard it rains, `rainfall`'s own.
-function rainWetted(base, wet = rainWet, wetLane = "rainfallWet", rainLane = "rainfall") = base with {
+function rainWetted(base, wet = rainWet, wetLane = "rainfallWet", rainLane = "rainfall") = let motion = {
+  flux: wet.flux ?? rainWet.flux
+  strength: wet.flowStrength ?? 0
+} in
+base with {
   roughness: wet.roughness
   specular: wet.specular
   shade [
@@ -161,6 +184,8 @@ function rainWetted(base, wet = rainWet, wetLane = "rainfallWet", rainLane = "ra
       wet.sides,
       wet.seed,
       water: wet.water,
+      flux: motion.flux,
+      flowStrength: motion.strength,
       wetLane: wetLane,
       rainLane: rainLane
     ) : null)
@@ -546,8 +571,10 @@ function rainfallRunoffRect(area, value) = area with { $type: "rect", value: val
 //   runoffChannel             each of `channels`, { from: [x, z], to: [x, z], width, depth: [atFrom, atTo] }, cut
 //                             into the bed at its two endpoint depths, at most `channelDepth`. The floor falls
 //                             continuously toward the deeper end. The humps stop at a channel's edge.
-// Each `drains` rectangle ({ minX, minZ, maxX, maxZ }) takes away the water that reaches it, and no rain falls on a
-// `sheltered` one (a roof's footprint). A drain takes only what its channel brings it, a share a step from each cell
+// Each `drains` rectangle ({ minX, minZ, maxX, maxZ }) takes away the water that reaches it. When set, `coverTop`
+// is the world height up to which the authority looks for cover, starting at `origin[1]` above the ground. Rain on
+// a covered cell runs down the sampled heights and joins the ground water as it reaches an open cell.
+// A drain takes only what its channel brings it, a share a step from each cell
 // beside it, so a large catchment wants several. In a downpour the rain adds `inflow` metres of water a second to every
 // open cell (the default is a heavy shower's 36 mm an hour), a share of it as `rainfall` runs; a cell gives `flow` of
 // its water a step to its lower neighbours; and standing
@@ -565,7 +592,7 @@ template rainfallRunoff(
   channels = [],
   channelDepth = 0.15,
   drains = [],
-  sheltered = [],
+  coverTop = null,
   inflow = 0.00001,
   wetSoak = 300,
   drySoak = 40,
@@ -588,6 +615,7 @@ template rainfallRunoff(
   // The share of its water a cell soaks away in a step, while it rains and after.
   let wetShare = 1 - power(0.5, (stepSeconds / wetSoak))
   let dryShare = 1 - power(0.5, (stepSeconds / drySoak))
+  let waterMax = 0.1 * units
 
   state {
     lattices [
@@ -599,33 +627,49 @@ template rainfallRunoff(
         depth: depth,
         layers: 1,
         stepEveryTicks: stepTicks,
-        reactions: [
-          transform(
-            when: [
-              { field: runoffCover, comparison: Less, value: 0.5 }
-            ],
-            then: [
-              { field: runoffWater, op: Add, value { row: "runoffInflow" } }
-            ]
-          )
-          flow(field: runoffWater, rate: flow, over: [runoffFallX, runoffFallZ, runoffRelief, runoffChannel])
-          decay(field: runoffWater, rate: { row: "runoffSoak" })
-          transform(
-            when: [
-              { field: runoffDrain, comparison: Greater, value: 0.5 }
-            ],
-            then: [
-              { field: runoffWater, op: Set, value: 0 }
-            ]
-          )
-        ]
+        reactions: concat(
+          ((coverTop == null) ? [] : [
+            transform(
+              when: [{ field: runoffCover, comparison: Greater, value: 0 }],
+              then: [{ field: runoffCoverWater, op: Add, value { row: "runoffInflow" } }]
+            )
+            flow(field: runoffCoverWater, rate: flow, over: [runoffCover])
+            transform(
+              when: [{ field: runoffCover, comparison: Equal, value: 0 }],
+              then: [{ field: runoffWater, op: Add, value: waterMax, takeFrom: runoffCoverWater }]
+            )
+          ]),
+          [
+            transform(
+              when: [{ field: runoffCover, comparison: Equal, value: 0 }],
+              then: [
+                { field: runoffWater, op: Add, value { row: "runoffInflow" } }
+              ]
+            )
+            flow(
+              field: runoffWater,
+              rate: flow,
+              over: [runoffFallX, runoffFallZ, runoffRelief, runoffChannel, runoffCover],
+              flux: [runoffFluxX, runoffFluxZ]
+            )
+            decay(field: runoffWater, rate: { row: "runoffSoak" })
+            transform(
+              when: [
+                { field: runoffDrain, comparison: Greater, value: 0.5 }
+              ],
+              then: [
+                { field: runoffWater, op: Set, value: 0 }
+              ]
+            )
+          ]
+        )
       )
     ]
     world {
       table runoffWater: Fixed domain(cellsOf(topology: runoff)) field(
         initial: 0,
         min: 0,
-        max: 0.1 * units,
+        max: waterMax,
         heightScale: 1 / units,
         simulationOnly: true
       )
@@ -694,9 +738,31 @@ template rainfallRunoff(
       table runoffCover: Fixed domain(cellsOf(topology: runoff)) field(
         initial: 0,
         min: 0,
-        max: 1,
+        max: ((coverTop == null) ? 1 : (coverTop - origin[1])),
+        heightScale: 1,
         simulationOnly: true,
-        paint: map(sheltered, s => rainfallRunoffRect(s, 1))
+        paint: ((coverTop == null) ? [] : [{ $type: "cover", top: coverTop }])
+      )
+      if (coverTop != null) {
+        table runoffCoverWater: Fixed domain(cellsOf(topology: runoff)) field(
+          initial: 0,
+          min: 0,
+          max: waterMax,
+          heightScale: 1 / units,
+          simulationOnly: true
+        )
+      }
+      table runoffFluxX: Fixed domain(cellsOf(topology: runoff)) field(
+        initial: 0,
+        min: -waterMax,
+        max: waterMax,
+        simulationOnly: true
+      )
+      table runoffFluxZ: Fixed domain(cellsOf(topology: runoff)) field(
+        initial: 0,
+        min: -waterMax,
+        max: waterMax,
+        simulationOnly: true,
       )
       // The water a step adds to an open cell, and the share of its water a cell loses to soaking each step.
       slot runoffInflow = 0.0 bounds(0.0..1000.0)

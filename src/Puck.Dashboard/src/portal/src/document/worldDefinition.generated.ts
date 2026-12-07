@@ -11164,7 +11164,19 @@ export type WorldKitsSection = {
   assignment?: WorldRowAssignment | null;
 };
 
-export type WorldLatticeFill = WorldLatticeFillRect | WorldLatticeFillNoise | WorldLatticeFillScatter | WorldLatticeFillStroke | WorldLatticeFillDraw | null;
+export type WorldLatticeFill = WorldLatticeFillRect | WorldLatticeFillNoise | WorldLatticeFillScatter | WorldLatticeFillStroke | WorldLatticeFillDraw | WorldLatticeFillCover | null;
+
+export type WorldLatticeFillCover = {
+  $type?: "cover";
+  /**
+   * The world Y limit of the search, in metres.
+   */
+  top: number;
+  /**
+   * Gets the filled row's name -- compile-stamped, never authored inside a trait.
+   */
+  field?: string;
+};
 
 export type WorldLatticeFillDraw = {
   $type?: "draw";
@@ -13895,6 +13907,10 @@ export type WorldReactionFlow = {
    * The scalar fixed-kind state row an edge cell's outward share accumulates into each step (a clamped add), or null to treat every lattice edge as a wall.
    */
   spillRow?: string | null;
+  /**
+   * The optional pair of rows receiving the signed transfers through each cell, along X and Z.
+   */
+  flux?: (string | null)[] | null;
 };
 
 export type WorldReactionTransform = {

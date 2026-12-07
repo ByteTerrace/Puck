@@ -551,11 +551,15 @@ template asks for, and throw a splash where they do. `rainfallWet` is how wet th
 rainfall and carried by the render lane of the same name; `rainWetted(row)` wraps a palette row with the `wetted`
 shade program, which darkens and glosses it where it is wet and leaves it dry under cover, and with `pooled`, which
 stands water on level ground where the runoff is deep and rings it where drops fall. `rainWet` is the record of that
-look a row overrides; its `water` names the lattice row the pools read (`runoffWater`), and a row whose look names none
-carries the film alone and pays nothing for the pools. `rainfallRunoff(origin, size, ...)` is that water: a ground
+look a row overrides. Its `water` names the lattice row the pools read (`runoffWater`). A row without `water`
+uses the film alone. With a positive
+`flowStrength`, the rings travel along the X and Z rows named by `flux` (`runoffFluxX` and `runoffFluxZ` by
+default). At zero strength the rings spread where they fall. `rainfallRunoff(origin, size, ...)` is a ground
 lattice on which the rain gathers in a procedural bed's hollows, runs down its fall and its channels, and leaves by its
 drains, soaking away once the rain stops. Each channel is a stroke whose floor interpolates between the depths
-in its `depth: [atFrom, atTo]` pair. Shade programs read the standing water with `field`.
+in its `depth: [atFrom, atTo]` pair. Set `coverTop` to a world Y height and place `origin` just above the
+ground. The authority reads the contact geometry in that range, gathers rain on covered columns, and sends
+it downhill until it joins the ground water in an open column.
 `rainBeaded(row)` does the same for a glass row: beads standing on the
 pane and runs sliding down it, bending what shows through. `rainfall(mist: { clear, downpour })` binds the world's fog
 to the rain, and `rainfallDrips(name, from, to)` drips one edge, an eave's lip or a sill, for as long as the surfaces

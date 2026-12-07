@@ -82,6 +82,7 @@ public sealed class FieldLattice {
     private readonly List<int> m_deltas = [];
     private readonly int m_depth;
     private readonly Int128[] m_flowDelta;
+    private (Int128[] X, Int128[] Z)? m_flowFlux;
     private readonly int m_flowDirections;
     private readonly FixedQ4816[] m_flowHeights;
     private readonly FixedQ4816[] m_heightScale;
@@ -207,20 +208,28 @@ public sealed class FieldLattice {
 
     /// <summary>Restarts cells from the installed initial values and authored paints. The host reapplies draw fills
     /// afterwards. Live program edits and checkpoint restoration do not call this whole-world restart operation.</summary>
-    public void Reseed(ulong worldSeed) {
+    /// <param name="worldSeed">The deterministic paint seed.</param>
+    /// <param name="coverQuery">The authority's solid query, when available to geometry-dependent paints.</param>
+    public void Reseed(ulong worldSeed, IWorldQuery? coverQuery = null) {
         for (var field = 0; (field < m_values.Length); field++) {
             Array.Fill(array: m_values[field], value: m_input.Fields[field].Initial);
             m_valueRevisions[field]++;
         }
         foreach (var fill in m_input.Paint) {
-            if (fill is not FieldFillInput.DrawMarker) {
-                ApplyPaintFill(
-                    field: fill.Field,
-                    fill: fill,
-                    trackDeltas: false,
-                    worldSeed: worldSeed
-                );
+            // Draw overwrites earlier paints and reapplies later ones. Leave column searches on a drawn row to
+            // that pass so a reseed casts only once for each cover fill that can affect the result.
+            if ((fill is FieldFillInput.DrawMarker) ||
+                ((fill is FieldFillInput.Cover) && m_input.Paint.Any(predicate: other =>
+                    (other is FieldFillInput.DrawMarker) && (other.Field == fill.Field)))) {
+                continue;
             }
+            ApplyPaintFill(
+                field: fill.Field,
+                fill: fill,
+                trackDeltas: false,
+                worldSeed: worldSeed,
+                coverQuery: coverQuery
+            );
         }
         ClearDeltas();
         m_fullResync = true;
@@ -310,8 +319,9 @@ public sealed class FieldLattice {
         }
         return ((((long)m_width) * m_depth) * fill.Octaves);
     }
-    private void ApplyPaintFill(int field, FieldFillInput fill, bool trackDeltas, ulong worldSeed) {
+    private void ApplyPaintFill(int field, FieldFillInput fill, bool trackDeltas, ulong worldSeed, IWorldQuery? coverQuery) {
         var work = fill switch {
+            FieldFillInput.Cover cover when coverQuery is not null => ApplyCoverFill(field: field, fill: cover, trackDeltas: trackDeltas, query: coverQuery),
             FieldFillInput.Noise noise => ApplyNoiseFill(field: field, fill: noise, trackDeltas: trackDeltas, worldSeed: worldSeed),
             FieldFillInput.Scatter scatter => ApplyScatterFill(field: field, fill: scatter, trackDeltas: trackDeltas, worldSeed: worldSeed),
             FieldFillInput.Rect rect => ApplyRectFill(field: field, fill: rect, trackDeltas: trackDeltas),
@@ -320,6 +330,29 @@ public sealed class FieldLattice {
         };
 
         ProcessWork.Add(amount: work, kind: PaintWork);
+    }
+    private long ApplyCoverFill(int field, FieldFillInput.Cover fill, bool trackDeltas, IWorldQuery query) {
+        var reach = (fill.Top - m_origin.Y);
+        var half = (m_cellSize / FixedQ4816.FromInteger(value: 2));
+
+        for (var z = 0; z < m_depth; z++) {
+            var centreZ = (m_origin.Z + (m_cellSize * FixedQ4816.FromInteger(value: z)) + half);
+
+            for (var x = 0; x < m_width; x++) {
+                var centreX = (m_origin.X + (m_cellSize * FixedQ4816.FromInteger(value: x)) + half);
+                var start = FixedPosition.FromLocal(local: new FixedVector3(centreX, m_origin.Y, centreZ));
+                var height = (query.Raycast(origin: start, dir: FixedVector3.UnitY, maxDist: reach, hit: out var hit) &&
+                    (hit.Confidence == WorldQueryConfidence.Exact))
+                    ? FixedQ4816.Max(x: hit.Distance, y: FixedQ4816.Epsilon)
+                    : FixedQ4816.Zero;
+
+                for (var y = 0; y < m_layers; y++) {
+                    SetPaintValue(cell: CellIndex(x: x, y: y, z: z), field: field, trackDeltas: trackDeltas,
+                        value: Clamp(field: field, value: height));
+                }
+            }
+        }
+        return ((long)m_width * m_depth);
     }
     // Each cell centre's distance to the polyline is its least over the segments, exact in Q48.16: the projection's
     // parameter (FixedVector2.SegmentParameter) with one rounding, then the length of what is left. Only the cells in the
@@ -546,7 +579,7 @@ public sealed class FieldLattice {
         return new ReactionSets(
             true,
             CanonicalFields(fields: flow.Over.Append(element: flow.Field)),
-            [flow.Field],
+            (flow.Flux is { } flux ? CanonicalFields(fields: [flow.Field, flux.X, flux.Z]) : [flow.Field]),
             CanonicalStates(inputs: stateInputs),
             (flow.SpillRow.IsValid
             ? [flow.SpillRow]
@@ -746,6 +779,9 @@ public sealed class FieldLattice {
         numerator: rawSum
     )));
     private void RecomputePassCounts() {
+        if (m_input.Reactions.Any(predicate: static reaction => reaction is FieldReactionInput.Flow { Flux: not null })) {
+            m_flowFlux ??= (new Int128[CellCount], new Int128[CellCount]);
+        }
         m_cellNodeCount = m_reactionSets.Count(predicate: static sets => sets.IsCellWork);
         m_cellPassCount = 0;
 
@@ -911,8 +947,7 @@ public sealed class FieldLattice {
         }
     }
     // Mass-conserving directional transport. h_i (m_flowHeights) is snapshotted once per step: this field's own
-    // PREVIOUS-step value (Jacobi, like StepDiffuse) plus every 'over' field's LIVE value -- Flow never writes an
-    // over field, so live and snapshot agree there.
+    // previous value (Jacobi, like StepDiffuse) plus each 'over' field's value before this pass writes any rows.
     //
     // A donor's fair share toward one direction is rate * (its previous-step value / m_flowDirections) -- because
     // rate <= 1, the sum of every direction's share never exceeds a donor's own previous-step value, so a donor can
@@ -930,7 +965,7 @@ public sealed class FieldLattice {
     // Shares round down in raw units. Each pair is capped by the remaining donor budget and receiver capacity,
     // so the final writes cannot clamp away a transfer, even at the authored envelope edges.
     private void StepFlow(FieldReactionInput.Flow reaction, FixedQ4816 rate, IFieldLatticeHost host, ulong tick) {
-        if (m_flowDirections == 0) {
+        if ((m_flowDirections == 0) && (reaction.Flux is null)) {
             return;
         }
 
@@ -962,6 +997,12 @@ public sealed class FieldLattice {
         }
 
         Array.Clear(array: m_flowDelta);
+        var fluxes = reaction.Flux.HasValue ? m_flowFlux : null;
+
+        if (fluxes is { } buffers) {
+            Array.Clear(array: buffers.X);
+            Array.Clear(array: buffers.Z);
+        }
 
         var ownHeightScale = m_heightScale[field];
         var hasSpill = reaction.SpillRow.IsValid;
@@ -969,7 +1010,7 @@ public sealed class FieldLattice {
         FixedQ4816 FairShare(int donorCell) => FixedQ4816.FromRawBits(value: FixedSaturate.ToInt64(
             value: ((((Int128)m_scratch[donorCell].Value) - m_min[field].Value) / m_flowDirections)));
 
-        void Pair(int a, int b) {
+        void Pair(int a, int b, Int128[]? axisFlux = null) {
             if (m_flowHeights[a] == m_flowHeights[b]) {
                 return;
             }
@@ -1001,6 +1042,12 @@ public sealed class FieldLattice {
 
             m_flowDelta[donor] -= flux;
             m_flowDelta[receiver] += flux;
+            if (axisFlux is not null) {
+                // Both cells see the same oriented transfer across their shared face.
+                var signed = (aIsDonor ? flux : -flux);
+                axisFlux[a] += signed;
+                axisFlux[b] += signed;
+            }
         }
 
         void Spill(int cell) {
@@ -1034,7 +1081,8 @@ public sealed class FieldLattice {
                                     x: (x + 1),
                                     y: y,
                                     z: z
-                                )
+                                ),
+                                axisFlux: fluxes?.X
                             );
                         } else if (hasSpill) {
                             Spill(cell: cell);
@@ -1056,7 +1104,8 @@ public sealed class FieldLattice {
                                     x: x,
                                     y: y,
                                     z: (z + 1)
-                                )
+                                ),
+                                axisFlux: fluxes?.Z
                             );
                         } else if (hasSpill) {
                             Spill(cell: cell);
@@ -1096,17 +1145,16 @@ public sealed class FieldLattice {
         }
 
         for (var cell = 0; (cell < CellCount); cell++) {
-            if (m_flowDelta[cell] == Int128.Zero) {
-                continue;
+            if (m_flowDelta[cell] != Int128.Zero) {
+                Write(cell: cell, field: field,
+                    value: FixedQ4816.FromRawBits(value: FixedSaturate.ToInt64(value: (((Int128)m_scratch[cell].Value) + m_flowDelta[cell]))));
             }
 
-            Write(
-                cell: cell,
-                field: field,
-                value: FixedQ4816.FromRawBits(value: FixedSaturate.ToInt64(value: (((Int128)m_scratch[cell].Value) + m_flowDelta[cell])))
-            );
+            if ((reaction.Flux is { } output) && (fluxes is { } net)) {
+                Write(cell: cell, field: output.X, value: FixedQ4816.FromRawBits(value: FixedSaturate.ToInt64(value: net.X[cell])));
+                Write(cell: cell, field: output.Z, value: FixedQ4816.FromRawBits(value: FixedSaturate.ToInt64(value: net.Z[cell])));
+            }
         }
-
     }
     private void StepTransform(FieldReactionInput.Transform reaction, IFieldLatticeHost host, ulong tick) {
         ProcessWork.Add(CellVisits, CellCount);
@@ -1431,8 +1479,9 @@ public sealed class FieldLattice {
     /// <param name="field">The field index (see <see cref="TryFieldIndex"/>).</param>
     /// <param name="raw">The drawn raw values, exactly <see cref="CellCount"/> long.</param>
     /// <param name="worldSeed">The deterministic seed later noise/scatter fills use.</param>
+    /// <param name="coverQuery">The authority's solid query for any later cover fill.</param>
     /// <exception cref="ArgumentException"><paramref name="raw"/> is not one value per cell.</exception>
-    public void FillFromDraw(int field, ReadOnlySpan<long> raw, ulong worldSeed) {
+    public void FillFromDraw(int field, ReadOnlySpan<long> raw, ulong worldSeed, IWorldQuery? coverQuery = null) {
         if (raw.Length != CellCount) {
             throw new ArgumentException(
                 message: $"a draw fill supplies one value per cell ({CellCount}); received {raw.Length}",
@@ -1467,7 +1516,8 @@ public sealed class FieldLattice {
                     field: field,
                     fill: fill,
                     trackDeltas: true,
-                    worldSeed: worldSeed
+                    worldSeed: worldSeed,
+                    coverQuery: coverQuery
                 );
             }
         }
@@ -1481,10 +1531,11 @@ public sealed class FieldLattice {
     /// <param name="draw">Fills the span with one raw <see cref="FixedQ4816"/> value per cell in cell-index order and
     /// answers whether it did.</param>
     /// <param name="worldSeed">The deterministic seed later noise/scatter fills use.</param>
+    /// <param name="coverQuery">The authority's solid query for any later cover fill.</param>
     /// <returns><see langword="true"/> when the pass drew and was painted; <see langword="false"/> when
     /// <paramref name="draw"/> refused, leaving every cell as it was.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="draw"/> is null.</exception>
-    public bool TryFillFromDraw(int field, FieldDrawPass draw, ulong worldSeed) {
+    public bool TryFillFromDraw(int field, FieldDrawPass draw, ulong worldSeed, IWorldQuery? coverQuery = null) {
         ArgumentNullException.ThrowIfNull(argument: draw);
 
         var raw = MemoryMarshal.Cast<FixedQ4816, long>(span: m_scratch.AsSpan());
@@ -1498,7 +1549,8 @@ public sealed class FieldLattice {
         FillFromDraw(
             field: field,
             raw: raw,
-            worldSeed: worldSeed
+            worldSeed: worldSeed,
+            coverQuery: coverQuery
         );
 
         return true;

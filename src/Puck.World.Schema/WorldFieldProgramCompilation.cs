@@ -228,8 +228,10 @@ public abstract record WorldFieldNode(
     /// <param name="Over">The other fields forming the terrain basis, in authored order.</param>
     /// <param name="SpillRow">The scalar state row an edge cell's outward share accumulates into, or the invalid
     /// handle when edges are walls.</param>
+    /// <param name="Flux">The optional rows recording transfers along X and Z, respectively.</param>
     /// <param name="FieldReads">The canonical immutable read set: <paramref name="Field"/> plus every
     /// <paramref name="Over"/> field.</param>
+    /// <param name="FieldWrites">The canonical immutable write set: the transported row and any flux rows.</param>
     /// <param name="StateReads">The canonical immutable state-read set implied by <paramref name="Rate"/> and, when
     /// declared, <paramref name="SpillRow"/>'s current value.</param>
     /// <param name="StateWrites">The canonical immutable state-write set: <paramref name="SpillRow"/> when
@@ -240,14 +242,16 @@ public abstract record WorldFieldNode(
         WorldFieldScalarInput Rate,
         ImmutableArray<WorldFieldHandle> Over,
         StateHandle SpillRow,
+        (WorldFieldHandle X, WorldFieldHandle Z)? Flux,
         ImmutableArray<WorldFieldHandle> FieldReads,
+        ImmutableArray<WorldFieldHandle> FieldWrites,
         ImmutableArray<StateHandle> StateReads,
         ImmutableArray<StateHandle> StateWrites
     ) : WorldFieldNode(
         Handle,
         WorldFieldWorkKind.Cells,
         FieldReads,
-        [Field],
+        FieldWrites,
         StateReads,
         StateWrites
     );
@@ -466,13 +470,21 @@ public sealed class WorldFieldProgram {
             ));
         }
 
+        (WorldFieldHandle X, WorldFieldHandle Z)? flux = reaction.Flux switch {
+            null => null,
+            [var x, var z] => (field(x, index), field(z, index)),
+            _ => throw new InvalidOperationException(message: $"fields.reactions[{index}].flux must name two fields in X, Z order."),
+        };
+
         return new WorldFieldNode.Flow(
             handle,
             target,
             rate,
             over,
             spillRow,
+            flux,
             CanonicalFields(handles: over.Append(element: target)),
+            (flux is { } outputs ? CanonicalFields(handles: [target, outputs.X, outputs.Z]) : [target]),
             CanonicalStates(inputs: stateInputs),
             (spillRow.IsValid
             ? ImmutableArray.Create(item: spillRow)

@@ -246,9 +246,9 @@ parameters. A program needs to know how wet the region is and whether its surfac
 select whose sides cost little stays a ternary; the interpreter computes both sides and gives the same values.
 
 **Authored surface.** `rainWet`, the record of the wet look (`roughness`, `specular`, `darken`, `water`, `standing`,
-`poolRoughness`, `rings`, `ringSize`, `ringSeconds`, `cover`, `sides`, `seed`), overridden per row with `with`;
+`poolRoughness`, `rings`, `ringSize`, `ringSeconds`, `flux`, `flowStrength`, `cover`, `sides`, `seed`), overridden per row with `with`;
 `rainfall`'s `wetSeconds` and `drySeconds`; and `rainfallRunoff`'s bed (`fall`, `relief`, `hollow`, `hollows`,
-`channels`), `drains`, `sheltered` rectangles and rates (`inflow`, `flow`, `wetSoak`, `drySoak`).
+`channels`), `drains`, `coverTop` and rates (`inflow`, `flow`, `wetSoak`, `drySoak`).
 
 **Reuses.** The shade program compiler and its composition, the world lanes, `cells`, `gradient` and `tilt`; the field
 lattice's `flow`, `transform` and `decay` reactions and its paints; the `field` read the placement programs already
@@ -325,8 +325,6 @@ Each gap the lab met lives with the area that owns it, with its design:
 - [P24](rendering.md#p24-rain-shelter-along-the-way-the-rain-falls): the ground window holds one static height a
   column about the first view, walks a landing back eight columns and throws a burst as if the surface faced up, and
   no speaker can read the cover over its listener.
-- [Field lattices](field-lattices.md): the runoff is delivered and repacked whole, its paint is capped by a count
-  that bounds nothing, its water has no direction a program can read, and its cover is authored twice.
 
 ---
 
