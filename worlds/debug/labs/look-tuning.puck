@@ -51,7 +51,9 @@ prototypes {
     document {
       name: "look-slab"
       schema: "puck.creation.v2"
-      palette [rainWetted({ color: "#6A6F78", roughness: 0.82, specular: 0.04 }, wetLane: "puddles", rainLane: "puddles")]
+      palette [
+        rainWetted({ color: "#6A6F78", roughness: 0.82, specular: 0.04 }, wetLane: "puddles", rainLane: "puddles")
+      ]
       shape Box "slab" {
         material: 0
         position [0, 0.05, 0]
@@ -84,8 +86,11 @@ bodies {
 // one row it may write them in.
 admission [
   sessionAdmissionRow(domain: "*")
-  visitorAdmissionRow(domain: "*", grants: [
-    { budget: 64, capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell" }
-    { budget: 64, capability: Edit, subject: "state:puddles" }
-  ])
+  visitorAdmissionRow(
+    domain: "*",
+    grants: [
+      { budget: 64, capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell" }
+      { budget: 64, capability: Edit, subject: "state:puddles" }
+    ]
+  )
 ]

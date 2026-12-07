@@ -37,8 +37,11 @@ How the file stays usable:
 
 ## Hand-off
 
-The lead orchestrates on the integration branch `pair-integration`, and every lane
-lands there. The next lead rewrites this section when it hands off. A new lead
+Every machine develops on its own branch, the lead's included: `pair-desktop-4070`
+on the lead machine (the owner's ruling: development there uses it, never commits
+straight to integration), `pair-desktop-2060` and `pair-steam-machine` on the
+partners. The lead merges each into the integration branch `pair-integration`,
+where every lane lands, and keeps the pair branches caught up to it. The next lead rewrites this section when it hands off. A new lead
 can act from this section and [Next](#next) alone.
 
 ### Start here
@@ -106,9 +109,9 @@ lead checks it against this list. The newest report doesn't set the order.
 lead or partner, may be fresh and on a new account, with nothing carried
 over but this repository:
 
-1. Fetch, check that the main checkout holds no unpushed work, and detach
-   it at `origin/pair-integration`, so the session reads the current rules; work
-   from a worktree on `pair-integration` (a partner works on its own branch).
+1. Fetch, check that the main checkout holds no unpushed work, and bring your
+   machine's own branch up to `origin/pair-integration`, so the session reads the
+   current rules; work on that branch (`pair-desktop-4070` on the lead machine).
    Then read AGENTS.md, load the orchestration skill and read its
    [work as one team](../../.claude/skills/orchestration/SKILL.md#work-as-one-team),
    the process this team runs by. Find your machine in
@@ -271,8 +274,8 @@ the full text):
 - **Answer the owner's questions** before acting on them.
 - **The working branch:** each partner keeps the integration branch
   `pair-integration` merged into its own branch (`pair-desktop-2060` on the
-  RTX 2060) or builds on `p2060/*` or `steam/*` branches, which it pushes only
-  when the lead asks.
+  RTX 2060, `pair-steam-machine` on the Steam Machine) or builds on `p2060/*`
+  or `steam/*` branches, which it pushes only when the lead asks.
 - **No orchestration on the RTX 2060 for now (owner):** its session does the
   work itself, using subagents only for second opinions, reviews and
   research, and launches no Codex, Antigravity or Claude coding lanes.

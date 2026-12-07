@@ -7,6 +7,18 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
 - **Exports under `use … as`.** A document import binds only what a module exports, and a module that writes no `exports` keeps every name private. A `use kit as a()` instance enforces nothing: the host can read `a.secret`, which the kit never exported ([module ownership and contracts](open-items.md#module-ownership-and-contracts)).
   - **The question:** should `use` enforce exports as imports do, with a module that writes none becoming private? Or should a module that writes no `exports` stay transparent under `use`, with only one that declares a surface getting it checked?
   - **The lead recommends** enforcing exports alike for `use` and imports, so one rule answers what a caller may depend on. Today's instances that read unexported names then name what they read in the kit's `exports`, and the refusal says which. The transparent option keeps quick inline modules frictionless, at the cost of two meanings for one module.
+- **The construction tool's engine code, and the sculpt registry.** The in-game build tool is Puck
+  (`worlds/standard/editor.puck`, rules over aims, `aimPlace`/`aimMove`/`aimRemove` and marks). A second tool,
+  construction (sockets, modules, digging), still runs as C# `build.*` verbs: `WorldEditorCommandModule` and its two
+  partials, `WorldEditorEditQueue`, `WorldBuildTargets`, the construction state in `WorldEditorSeats` and part of
+  `WorldFramePresenter.Editor`, about 2,000 lines. It answers the build tool's question (where what a seat holds would
+  land, then place it as the seat's edit) by its own path: its choices live in presentation state no rule reads, and it
+  edits from the client through its own queue. Separately, `CreationSculptRegistry` (`ICreationSculpt`,
+  `CreationBuilder`, `SculptPatch`, `StateHoisting`, `WorldSculptCommandModule`) is a seam for writing creation
+  generators in C#; it ships empty and only a test registers a sculpt. The owner asked to leave both for now.
+  - **The questions:** rebuild construction on aims (a socket rest, mount and dig effects, its choices in Puck cells)
+    and delete the C# tool? Delete the sculpt registry, since generators belong in Puck modules, or wire it to a use?
+  - **The lead recommends** both: one build mechanism, its behaviour in Puck, and no C# content seam.
 
 ## Review
 

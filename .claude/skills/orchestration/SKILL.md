@@ -126,7 +126,7 @@ A merge is finished only when every **Found** and **Needs you** line is routed: 
 
 ### The main checkout
 
-The main checkout tracks the integration branch and the lead fast-forwards it after each push ([landing.md](references/landing.md#the-main-checkout)).
+The lead machine develops on its own pair branch, which the main checkout holds; the lead merges it into the integration branch at landing, never committing there directly (the owner's ruling, [landing.md](references/landing.md#the-main-checkout)).
 
 ### Coding lanes and the integration lane
 

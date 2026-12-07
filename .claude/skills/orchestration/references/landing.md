@@ -32,14 +32,14 @@ The visual bar and the probe rule are AGENTS.md's ("The bars", "Puck's purpose")
 
 ## The main checkout
 
-The main checkout tracks the integration branch (the owner's ruling). Claude Code loads
-`.claude/agents/`, hooks and unscoped skills from the project root, the main checkout, so a lane runs
-whatever agent definitions and skills the main checkout holds. After each push of the integration
-branch the lead fast-forwards the main checkout's branch to it: leave the worktree with
-`ExitWorktree` (`keep`), confirm the main checkout is clean, run
-`git merge --ff-only <integration branch>` there, and return with `EnterWorktree` (`path`). The main
-checkout keeps its own branch name, because the lead's worktree has the integration branch checked
-out; it never carries work of its own.
+The lead machine develops on its own branch, `pair-desktop-4070`, never by committing straight to the
+integration branch (the owner's ruling). The main checkout holds that branch; the lead's own commits
+land on it, and the lead merges it into the integration branch at landing, as it merges every lane,
+then pushes both and fast-forwards the partners' pair branches to the integration tip when they hold
+nothing it lacks. Claude Code loads `.claude/agents/`, hooks and unscoped skills from the project root,
+the main checkout, so a lane runs whatever agent definitions and skills the main checkout holds; after
+each push of the integration branch the main checkout's branch is brought up to it (a fast-forward,
+from a clean main checkout), so lanes read the current rules.
 
 Before each fan-out, and after each fast-forward, run
 `puck agents provenance --project-root <the session's project root>` from the lead's checkout

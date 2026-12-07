@@ -100,7 +100,13 @@ module lookTuning(tunables) {
               label: "Tune {state.tuneLabel.$body} {state.tuneValue.$body}"
               entries [
                 { channel: "tune", id: "tune", label: "Done", scale: 1, sources ["keyboard.o"] }
-                { channel: "tunePrevious", id: "tunePrevious", label: "Previous", scale: 1, sources ["keyboard.arrowLeft"] }
+                {
+                  channel: "tunePrevious"
+                  id: "tunePrevious"
+                  label: "Previous"
+                  scale: 1
+                  sources ["keyboard.arrowLeft"]
+                }
                 { channel: "tuneNext", id: "tuneNext", label: "Next", scale: 1, sources ["keyboard.arrowRight"] }
                 { channel: "tuneDown", id: "tuneDown", label: "Less", scale: 1, sources ["keyboard.arrowDown"] }
                 { channel: "tuneUp", id: "tuneUp", label: "More", scale: 1, sources ["keyboard.arrowUp"] }
