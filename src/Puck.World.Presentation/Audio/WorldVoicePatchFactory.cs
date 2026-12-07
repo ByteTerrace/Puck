@@ -47,9 +47,14 @@ public static class WorldVoicePatchFactory {
             VibratoDepthMillihertz: (document.VibratoDepthMillihertz ?? 0),
             VibratoRateMillihertz: (document.VibratoRateMillihertz ?? 0),
             DurationFrames: (document.DurationFrames ?? 0),
-            FilterMode: VoiceFilterMode.Bypass,
-            FilterCoefficientQ16: 0,
-            FilterDampingQ16: 65536
+            FilterMode: (document.Filter switch {
+                SynthFilter.LowPass => VoiceFilterMode.LowPass,
+                SynthFilter.BandPass => VoiceFilterMode.BandPass,
+                SynthFilter.HighPass => VoiceFilterMode.HighPass,
+                _ => VoiceFilterMode.Bypass,
+            }),
+            FilterCoefficientQ16: ((document.FilterCutoffMillihertz is { } cutoff) ? VoicePatch.FilterCoefficientOf(cutoffMillihertz: cutoff) : 0),
+            FilterDampingQ16: VoicePatch.FilterDampingOf(resonanceThousandths: (document.FilterResonanceThousandths ?? SynthPatchDocument.MinFilterResonanceThousandths))
         );
     }
 }

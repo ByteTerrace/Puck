@@ -6176,6 +6176,8 @@ export type StringList = (string | null)[];
 
 export type StringListNullable = (string | null)[];
 
+export type SynthFilter = "LowPass" | "BandPass" | "HighPass";
+
 export type SynthOscillator = "Pulse" | "Saw" | "Triangle" | "Sine" | "Noise";
 
 export type SynthPatchDocument = {
@@ -6194,6 +6196,9 @@ export type SynthPatchDocument = {
   vibratoRateMillihertz?: number | null;
   durationFrames?: number | null;
   pitchFromCueArgument?: boolean;
+  filter?: SynthFilter | null;
+  filterCutoffMillihertz?: number | null;
+  filterResonanceThousandths?: number | null;
 };
 
 export type TableRow = {

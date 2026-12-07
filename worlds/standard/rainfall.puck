@@ -10,6 +10,8 @@
 //                    `downpour` densities as the rain gathers and clears.
 //   rainfallDrips    the drops in each cubic metre under a dripping edge (`rainfallDrips(...)`): they follow the
 //                    wetness, so an eave drips on for a while after the rain stops.
+//   rainfallHiss, rainfallBody, rainfallPatter
+//                    the levels of the rain's three voices, for a world that passes `sound`.
 //
 // From the console: `rainfall.set <0..1>`.
 
@@ -229,7 +231,8 @@ template rainfall(
   wetSeconds = 8,
   drySeconds = 180,
   mist = null,
-  drips = 150
+  drips = 150,
+  sound = null
 ) {
   state {
     world {
@@ -265,7 +268,47 @@ template rainfall(
       }
       rainfallFog = mist.clear + (rainfallMist * (mist.downpour - mist.clear))
     }
+    if sound != null {
+      rainfallHiss = rainfall * (sound.hiss ?? 0.3)
+      rainfallBody = rainfall * (sound.body ?? 0.6)
+      rainfallPatter = rainfall * (sound.patter ?? 0.2)
+    }
     rainfallEased = rainfallSeconds
+  }
+
+  // `sound` is the rain's voice, three levels at a downpour (1 is a patch at full scale): `hiss`, the bright rush of
+  // the drops in the open air; `body`, the low roar under it; and `patter`, the drumming on a cover, which sounds
+  // where the world places a `rainfallPatter`. The hiss and the body are heard everywhere. The world's own `audio`
+  // section chooses the listener and the master level.
+  if sound != null {
+    state {
+      world {
+        slot rainfallHiss = (start * (sound.hiss ?? 0.3)) bounds(0.0..8.0)
+        slot rainfallBody = (start * (sound.body ?? 0.6)) bounds(0.0..8.0)
+        slot rainfallPatter = (start * (sound.patter ?? 0.2)) bounds(0.0..8.0)
+      }
+    }
+    patches [
+      for voice in ["hiss", "body", "patter-low", "patter-mid", "patter-high"] {
+        { name: $"rainfall-{voice}", source: $"patches/rainfall-{voice}.patch.json", hash: auto }
+      }
+    ]
+    speakers [
+      for voice in [{ name: "hiss", level: "state.rainfallHiss" }, { name: "body", level: "state.rainfallBody" }] {
+        {
+          $type: "bed"
+          name: $"rainfall-{voice.name}"
+          center [0, 0, 0]
+          radius: 1000000
+          innerRadius: 999999
+          feed {
+            source { $type: "synth", patchId: $"rainfall-{voice.name}" }
+            channel: "mix"
+            gain: voice.level
+          }
+        }
+      }
+    ]
   }
 
   // `mist` is the fog the rain raises: { clear, downpour } are the fog's density per metre with no rain and in a
@@ -328,6 +371,28 @@ template rainfall(
       lines [
         "world.state.cell.set rainfall $value {amount}"
       ]
+    }
+  ]
+}
+
+// The drumming of the rain on a cover, heard under it: three voices of drops striking at their own wandering rates,
+// full within `inner` metres of `center` and gone at `radius`. Its level is the world's `rainfallPatter` row, so the
+// world calls `rainfall` with a `sound`. A world calls it once a cover, each with its own `name`.
+template rainfallPatter(name, center, radius, inner = 0) {
+  speakers [
+    for voice in ["low", "mid", "high"] {
+      {
+        $type: "bed"
+        name: $"{name}-{voice}"
+        center: center
+        radius: radius
+        innerRadius: inner
+        feed {
+          source { $type: "synth", patchId: $"rainfall-patter-{voice}" }
+          channel: "mix"
+          gain: "state.rainfallPatter"
+        }
+      }
     }
   ]
 }

@@ -238,27 +238,32 @@ rain gathers and clears, and binds the world's fog density to it. Absent, the te
 
 ### Sound
 
-**Problem.** A synthesiser patch has a noise oscillator and the mixer has a state-variable filter, but a patch
-document cannot set the filter. No verb renders the world's mix to a file, and Linux has no audio endpoint, so nothing
-can be heard or checked on this machine.
+**Mechanisms.** A synthesiser patch sets its voice's filter (`filter`, `filterCutoffMillihertz`,
+`filterResonanceThousandths` on `SynthPatchDocument`), which the synth already had and no document could reach.
+`audio.mix.render <seconds> <output.wav>` renders the world's synthesized mix to a file through a mixer of its own,
+because Linux has no audio endpoint and a sound must be checkable without one. A mixer that joins after a looping
+voice's one trigger has gone by is given the loop (`WorldAudioDirector.AttachMixer`), which a device that opened
+late also needed.
 
-**Proposal.** A patch document sets its filter (mode, cutoff, resonance). `audio.render` renders the world's mix for
-a span of ticks to a WAV file. A speaker's gain binds to state and to the cover over the listener, read from the ground window. The
-recipe (a hiss bed, a drumming layer near glass, a drip layer) is the standard's.
+**Neutral default.** A patch with no filter sounds unfiltered. A world with no speakers is silent.
 
-**Neutral default.** A patch with no filter is bypassed, as today.
+**Authored surface.** The standard's `rainfall(sound: { hiss, body, patter })` declares three level rows and two
+beds heard everywhere: a bright hiss (noise through a band-pass) and a low body (noise through a low-pass), each
+following `rainfall`. `rainfallPatter(name, center, radius, inner)` is the drumming under a cover: three voices,
+each a train of short pulses rung through a band-pass, at rates that wander apart. The patches are documents under
+`worlds/standard/patches/`. The world's own `audio` section sets the listener and the master level.
 
-**Reuses.** `VoiceSynth`'s filter, `WorldAudioDirector`, bindable gains.
+**Reuses.** `VoiceSynth`'s filter, `WorldAudioDirector`, bed speakers and their state-bound gains, the patch rows.
 
 ## Steps
 
 The place stands. Streaks fall across the yard, take the lanterns' light, land and splash; nothing falls under the
 roofs; the open surfaces are dark, glossy and pooled, and dry under cover; the eaves drip; the porch's glass beads;
-the mist gathers with the rain. Each step below is built through to working before the next.
+the mist gathers with the rain; the rain hisses everywhere and drums under the porch. Each step below is built
+through to working before the next.
 
 3. The drainage lattice read by shade programs: the gutter runs and the pools stand where water gathers.
 4. Particles composed by depth with glass: a streak behind a pane refracted with what else shows through it.
-6. Sound: the patch filter, the mix's render verb, the recipe.
 7. The motes become a birth kind of the particle kernel, and the mote pass is deleted.
 8. The place's look: the hillside's form, far ridges, the gutter and its drain, and splashes bright enough to read.
 9. The lab's test world, its benchmark route, the frame bar read under the quiet lease, and the look critic.
@@ -276,6 +281,12 @@ the mist gathers with the rain. Each step below is built through to working befo
   Failing case: a world that imports two modules which each declare a lane and each read `lanes.world0`. A program
   needs to name its lane, as a creation's lane members do (`WorldRenderLaneNames`): a `lane` member on the shade
   expression that the load resolves, and a `lane("name")` spelling that lowers to it.
+- **A speaker's gain cannot read the cover over the listener.** The hiss is as loud under the porch as in the yard;
+  only an authored bed, such as the patter's, knows where a roof is. The ground window holds the answer on the render
+  side and the audio director does not read it.
+- **The synth has no source of scattered strikes.** The patter's drops are three pulse trains whose rates wander, so
+  a long listen finds their rhythm. A voice triggered at seeded random intervals would make drops, drips and
+  splashes properly.
 - **A drip line is an axis-aligned box in an open ground column.** An anchored emitter's cell does not turn, so an
   edge that runs across the axes takes a box as wide as its diagonal, and a drop born in a column the ground window
   reads as covered has no ground to land on and is not drawn: a line closer to its lip than a column is hidden.

@@ -20,7 +20,18 @@ import "../../standard/rainfall"
 import "lab-kit"
 
 // The rain raises a mist: the far hillside goes into it in a downpour and stands clear when the rain stops.
-rainfall(mist: { clear: 0.003, downpour: 0.012 })
+// It has a voice: a hiss and a low roar everywhere, and a drumming on the porch's glass heard under it.
+rainfall(mist: { clear: 0.003, downpour: 0.012 }, sound: { hiss: 0.3, body: 0.6, patter: 0.2 })
+rainfallPatter("waystation-porch-patter", [-5, 1.6, -1.1], 5, inner: 2.2)
+
+audio {
+  masterGain: 0.7
+  defaultSpeakerRadius: 8
+  defaultCurve: "linear"
+  defaultBedFadeSeconds: 0.25
+  listener: "focus"
+  cues []
+}
 
 // The roofs drip: the porch's glass along its low edge and the hut's slate along its back eave, each a ground column
 // clear of its lip.

@@ -1,0 +1,15 @@
+{
+  "schema": "puck.synthesizer-patch.v1",
+  "name": "rainfall-patter-high",
+  "oscillator": "Pulse",
+  "dutyThousandths": 1,
+  "attackFrames": 4800,
+  "sustainThousandths": 1000,
+  "releaseFrames": 4800,
+  "pitchMillihertz": 17900,
+  "vibratoDepthMillihertz": 6100,
+  "vibratoRateMillihertz": 710,
+  "filter": "BandPass",
+  "filterCutoffMillihertz": 3400000,
+  "filterResonanceThousandths": 6000
+}
