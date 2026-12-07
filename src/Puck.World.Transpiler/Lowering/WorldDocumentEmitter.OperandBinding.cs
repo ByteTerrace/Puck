@@ -107,21 +107,13 @@ public static partial class WorldDocumentEmitter {
         return ((argument.Syntax is null) ? null : (argument, lexical));
     }
 
-    private const string RuleLocalsAnnotation = "RuleLocalNames";
-    private static IReadOnlySet<string>? RuleLocalsOf(DocumentScope scope) =>
-        scope.Annotations.GetValueOrDefault(RuleLocalsAnnotation) as IReadOnlySet<string>;
+    // The names the rule lowering here binds as locals.
+    private static readonly DocumentAnnotation<IReadOnlySet<string>> RuleLocalsAnnotation = DocumentAnnotation<IReadOnlySet<string>>.Context(name: "RuleLocalNames",
+        digest: static names => DocumentCatalogDigests.Texts(texts: names.Order(comparer: StringComparer.Ordinal)));
+    private static IReadOnlySet<string>? RuleLocalsOf(DocumentScope scope) => RuleLocalsAnnotation.Read(scope: scope);
 
-    internal static IDisposable BindRuleLocals(DocumentScope scope, IReadOnlySet<string> names) {
-        var previous = RuleLocalsOf(scope);
-        scope.Annotations[RuleLocalsAnnotation] = names;
-        return new RestoreRuleLocals(scope, previous);
-    }
-    private sealed record RestoreRuleLocals(DocumentScope Scope, IReadOnlySet<string>? Previous) : IDisposable {
-        public void Dispose() {
-            if (Previous is null) { Scope.Annotations.Remove(RuleLocalsAnnotation); }
-            else { Scope.Annotations[RuleLocalsAnnotation] = Previous; }
-        }
-    }
+    internal static DocumentAnnotation<IReadOnlySet<string>>.Holding BindRuleLocals(DocumentScope scope, IReadOnlySet<string> names) =>
+        RuleLocalsAnnotation.Hold(scope: scope, value: names);
 
     private sealed partial class OperandBinder(DocumentScope scope) {
         private readonly List<InterpolatedStringNode> m_inlinedAtoms = [];

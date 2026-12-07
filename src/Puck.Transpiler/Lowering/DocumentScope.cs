@@ -175,7 +175,7 @@ public sealed partial class DocumentScope {
     /// <param name="diagnostics">The bag refusals are reported into; a fresh bag when null.</param>
     /// <param name="schema">The document's declared schema, or <see langword="null"/>.</param>
     /// <param name="currentPointer">The JSON pointer lowering is currently positioned at.</param>
-    /// <param name="annotations">The arbitrary annotations carried across child scopes, or <see langword="null"/>.</param>
+    /// <param name="annotations">The annotations carried across child scopes; fresh ones when <see langword="null"/>.</param>
     public DocumentScope(
         IDocumentVocabulary vocabulary,
         string? basePath = null,
@@ -185,9 +185,9 @@ public sealed partial class DocumentScope {
         DiagnosticBag? diagnostics = null,
         string? schema = null,
         string currentPointer = "",
-        Dictionary<string, object?>? annotations = null
+        DocumentAnnotations? annotations = null
     ) : this(
-        annotations: (annotations ?? new(comparer: StringComparer.Ordinal)),
+        annotations: (annotations ?? new()),
         arguments: new(),
         basePath: basePath,
         budget: new(),
@@ -219,7 +219,7 @@ public sealed partial class DocumentScope {
         DiagnosticBag diagnostics,
         string? schema,
         string currentPointer,
-        Dictionary<string, object?> annotations,
+        DocumentAnnotations annotations,
         DocumentBindings<JsonNode?> locals,
         DocumentEvaluationBudget budget,
         DocumentBindingMemo values,
@@ -267,8 +267,9 @@ public sealed partial class DocumentScope {
     /// <remarks>Separate from <see cref="Constants"/> because a bound value is a JSON node, not an expression that
     /// could be lowered again; a local shadows a constant of the same name.</remarks>
     public DocumentBindings<JsonNode?> Locals { get; }
-    /// <summary>Gets schema-agnostic user annotations attached to this compilation scope.</summary>
-    public Dictionary<string, object?> Annotations { get; init; }
+    /// <summary>Gets the lowering's annotations this scope shares: its state outside the document's bindings, read and
+    /// written only through a <see cref="DocumentAnnotation{T}"/> or a <see cref="DocumentCatalog"/>.</summary>
+    public DocumentAnnotations Annotations { get; }
 
     // The constants a vocabulary bound only to refuse every read of their value, each to its refusal. Keyed by the
     // bound node, so a refusal follows the binding into every scope that shares the constants.
@@ -860,7 +861,7 @@ public sealed partial class DocumentScope {
     /// <returns>The nested scope, whose template arguments start as this scope's and change apart from them.</returns>
     public DocumentScope WithConstants(
         DocumentBindings<ExpressionNode> invocationConstants,
-        Dictionary<string, object?>? annotations = null,
+        DocumentAnnotations? annotations = null,
         string? sourcePath = null,
         DiagnosticBag? diagnostics = null
     ) => new(

@@ -45,25 +45,32 @@ public static partial class WorldDocumentEmitter {
             HashCode.Combine(value1: System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o: obj.Block), value2: System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o: obj.Scope));
     }
 
-    private static Dictionary<(BlockNode Block, DocumentScope Scope), List<(StatementNode Statement, DocumentScope Scope)>> GetOrCreateExpandedBlocksCache(DocumentScope scope) {
-        if (!scope.Annotations.TryGetValue(key: ExpandedBlocksCacheKey, value: out var existing) ||
-            (existing is not Dictionary<(BlockNode Block, DocumentScope Scope), List<(StatementNode Statement, DocumentScope Scope)>> cache)) {
-            cache = new Dictionary<(BlockNode Block, DocumentScope Scope), List<(StatementNode Statement, DocumentScope Scope)>>(comparer: ReferencePairComparer.Instance);
-            scope.Annotations[ExpandedBlocksCacheKey] = cache;
+    private static Dictionary<(BlockNode Block, DocumentScope Scope), ExpandedBlock> GetOrCreateExpandedBlocksCache(DocumentScope scope) {
+        if (ExpandedBlocksCache.Read(scope: scope) is not { } cache) {
+            cache = new Dictionary<(BlockNode Block, DocumentScope Scope), ExpandedBlock>(comparer: ReferencePairComparer.Instance);
+            ExpandedBlocksCache.Set(scope: scope, value: cache);
         }
         return cache;
     }
+    // A block's statements as its expansion left them, with the serial they were derived at: a kept evaluation that
+    // began after did not see the reads the expansion made (DocumentKeptEvaluations.NoteMadeAt).
+    private sealed record ExpandedBlock(List<(StatementNode Statement, DocumentScope Scope)> Statements, long DerivedAt);
+    // Each block's expansion in a scope, by the block and the scope's identity.
+    private static readonly DocumentAnnotation<Dictionary<(BlockNode Block, DocumentScope Scope), ExpandedBlock>> ExpandedBlocksCache =
+        DocumentAnnotation<Dictionary<(BlockNode Block, DocumentScope Scope), ExpandedBlock>>.Ledger(name: ExpandedBlocksCacheKey);
 
     internal static List<(StatementNode Statement, DocumentScope Scope)> ExpandBlockCached(BlockNode block, DocumentScope scope, Func<IReadOnlyList<StatementNode>, DocumentScope, IEnumerable<(StatementNode Statement, DocumentScope Scope)>> expander) {
         var cache = GetOrCreateExpandedBlocksCache(scope: scope);
         var key = (block, scope);
 
         if (cache.TryGetValue(key: key, value: out var cached)) {
-            return cached;
+            DocumentKeptEvaluations.NoteMadeAt(serial: cached.DerivedAt);
+            return cached.Statements;
         }
+        var derivedAt = DocumentKeptEvaluations.MadeNow();
         var expanded = expander(block.Statements, scope).ToList();
 
-        cache[key] = expanded;
+        cache[key] = new ExpandedBlock(DerivedAt: derivedAt, Statements: expanded);
         return expanded;
     }
 
@@ -252,7 +259,7 @@ public static partial class WorldDocumentEmitter {
     }
 
     private static void IndexInheritedStateDeclarations(DocumentScope scope) {
-        if (!scope.Annotations.TryGetValue(key: InheritedStateAnnotation, value: out var inheritedObj) || (inheritedObj is not JsonObject inheritedState)) {
+        if (InheritedStateAnnotation.Read(scope: scope) is not { } inheritedState) {
             return;
         }
         PublishStateNames(state: inheritedState, scope: scope);

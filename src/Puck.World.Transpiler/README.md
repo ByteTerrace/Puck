@@ -120,7 +120,9 @@ its digest checked.
 Within a compile the session keeps finer products too (`WorldCompileSession.Kept`, a `DocumentKeptEvaluations`): every
 call of a document-level `function` with value arguments and every document-level `let`'s value, each with a record of
 what it read, so a later compile, an edit's included, is served each one whose reads still stand and evaluates again
-only what read what the edit changed. A served compile is the compile a session holding nothing makes, byte for byte
+only what read what the edit changed. A record's reads include every annotation it read through its key (the document's
+directory, whether tests are emitted, the embedding lock) and every file it read through `CompileInputs`, so a record
+kept for one root is served to another only where those answer alike. A served compile is the compile a session holding nothing makes, byte for byte
 and work unit for work unit (`IncrementalCompositionLawTests`); `world.boot.kept-served` and `world.boot.kept-work`
 count what was served.
 
