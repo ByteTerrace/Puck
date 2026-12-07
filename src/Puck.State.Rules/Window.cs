@@ -149,32 +149,10 @@ public sealed class WindowPushEffect : RuleEffect, IValueSourcedEffect {
 }
 
 /// <summary>Empties a <see cref="StateDomain.Window"/> row (<c>row = 0</c>) in constant time.</summary>
-public sealed class WindowResetEffect : RuleEffect {
+public sealed class WindowResetEffect : RowResetEffect {
     /// <summary>Initializes the effect.</summary>
-    public WindowResetEffect(int rowOrdinal, string describe, LiveRow? rowFrom = null) : base(describe: describe) {
-        RowFrom = rowFrom;
-        RowOrdinal = rowOrdinal;
-    }
-
-    /// <summary>Gets the family member a firing selects live, or <see langword="null"/> for the fixed row.</summary>
-    public LiveRow? RowFrom { get; }
-    /// <summary>Gets the window row's catalog ordinal, the first member's for a live row.</summary>
-    public int RowOrdinal { get; }
-
-    /// <inheritdoc/>
-    public override void CollectReads(List<CellAccess> into) {
-        ArgumentNullException.ThrowIfNull(argument: into);
-
-        LiveRow.CollectWholeRowReads(into: into, live: RowFrom, rowOrdinal: RowOrdinal);
-    }
-    /// <inheritdoc/>
-    public override void CollectWrites(List<CellAccess> into) {
-        ArgumentNullException.ThrowIfNull(argument: into);
-
-        LiveRow.CollectWholeRowWrites(into: into, live: RowFrom, rowOrdinal: RowOrdinal);
-    }
-    /// <inheritdoc/>
-    public override RuleWork Cost(IRuleCostContext context) => (2L + (2L * WindowWork.CellWrite));
-    /// <inheritdoc/>
-    public override long Doors(IRuleCostContext context) => 2L;
+    /// <param name="rowOrdinal">The window row's catalog ordinal.</param>
+    /// <param name="describe">The authored spelling, for the rules read-back.</param>
+    /// <param name="rowFrom">The family member a firing selects live, or <see langword="null"/> for the fixed row.</param>
+    public WindowResetEffect(int rowOrdinal, string describe, LiveRow? rowFrom = null) : base(rowOrdinal: rowOrdinal, describe: describe, rowFrom: rowFrom, cellWrite: WindowWork.CellWrite) { }
 }

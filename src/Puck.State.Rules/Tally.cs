@@ -140,21 +140,20 @@ public sealed class TallyAddEffect : RuleEffect, IStateAddressedEffect, IValueSo
     /// <inheritdoc/>
     public override long Doors(IRuleCostContext context) => 4L;
 }
-/// <summary>Empties a <see cref="StateDomain.Tally"/> row (<c>row = 0</c>): one epoch write frees every bucket, however
-/// many keys the row held.</summary>
-public sealed class TallyResetEffect : RuleEffect {
-    /// <summary>Initializes the effect.</summary>
-    /// <param name="rowOrdinal">The tally row's catalog ordinal.</param>
-    /// <param name="describe">The authored spelling, for the rules read-back.</param>
-    /// <param name="rowFrom">The family member a firing selects live, or <see langword="null"/> for the fixed row.</param>
-    public TallyResetEffect(int rowOrdinal, string describe, LiveRow? rowFrom = null) : base(describe: describe) {
+/// <summary>Empties a whole row (<c>row = 0</c>) with the one constant-time write its domain keeps for it, however many
+/// cells the row held: a tally's epoch, a window's head.</summary>
+public abstract class RowResetEffect : RuleEffect {
+    private readonly long m_cellWrite;
+
+    private protected RowResetEffect(int rowOrdinal, string describe, LiveRow? rowFrom, long cellWrite) : base(describe: describe) {
+        m_cellWrite = cellWrite;
         RowFrom = rowFrom;
         RowOrdinal = rowOrdinal;
     }
 
     /// <summary>Gets the family member a firing selects live, or <see langword="null"/> for the fixed row.</summary>
     public LiveRow? RowFrom { get; }
-    /// <summary>Gets the tally row's catalog ordinal, the first member's for a live row.</summary>
+    /// <summary>Gets the row's catalog ordinal, the first member's for a live row.</summary>
     public int RowOrdinal { get; }
 
     /// <inheritdoc/>
@@ -170,7 +169,16 @@ public sealed class TallyResetEffect : RuleEffect {
         LiveRow.CollectWholeRowWrites(into: into, live: RowFrom, rowOrdinal: RowOrdinal);
     }
     /// <inheritdoc/>
-    public override RuleWork Cost(IRuleCostContext context) => (2L + (2L * TallyWork.CellWrite));
+    public override RuleWork Cost(IRuleCostContext context) => (2L + (2L * m_cellWrite));
     /// <inheritdoc/>
     public override long Doors(IRuleCostContext context) => 2L;
+}
+/// <summary>Empties a <see cref="StateDomain.Tally"/> row (<c>row = 0</c>): one epoch write frees every bucket, however
+/// many keys the row held.</summary>
+public sealed class TallyResetEffect : RowResetEffect {
+    /// <summary>Initializes the effect.</summary>
+    /// <param name="rowOrdinal">The tally row's catalog ordinal.</param>
+    /// <param name="describe">The authored spelling, for the rules read-back.</param>
+    /// <param name="rowFrom">The family member a firing selects live, or <see langword="null"/> for the fixed row.</param>
+    public TallyResetEffect(int rowOrdinal, string describe, LiveRow? rowFrom = null) : base(rowOrdinal: rowOrdinal, describe: describe, rowFrom: rowFrom, cellWrite: TallyWork.CellWrite) { }
 }

@@ -83,51 +83,59 @@ public static partial class WorldDocumentEmitter {
             return JsonValue.Create(value: ((long)ul))!;
         }
 
+        return RefuseStateDefault(
+            context: $"{context} of an Int row",
+            example: "'initial: 3'",
+            expr: expr,
+            fallback: JsonValue.Create(value: 0L)!,
+            fix: "Write a whole number, or use toInt(value) to convert a Fixed value explicitly",
+            scope: scope,
+            takes: DocumentValueKind.WholeNumber.Words()
+        );
+    }
+    // Refuses a default its row's kind cannot hold, and returns the value the document carries in its place.
+    private static JsonNode RefuseStateDefault(ExpressionNode expr, string context, string takes, string example, string fix, JsonNode fallback, DocumentScope scope) {
         scope.Diagnostics.ReportError(
             code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
             message: DiagnosticText.Compose(
-                example: "'initial: 3'",
-                fix: "Write a whole number, or use toInt(value) to convert a Fixed value explicitly",
-                problem: $"{context} of an Int row takes {DocumentValueKind.WholeNumber.Words()}, and {ExpressionDescription.Of(expression: expr)} is written"
+                example: example,
+                fix: fix,
+                problem: $"{context} takes {takes}, and {ExpressionDescription.Of(expression: expr)} is written"
             ),
             span: expr.Span
         );
 
-        return JsonValue.Create(value: 0L)!;
+        return fallback;
     }
     private static JsonNode LowerStateBoolValue(ExpressionNode expr, string context, DocumentScope scope) {
         if (expr is LiteralExpressionNode { Unit: null, Value: bool b }) {
             return JsonValue.Create(value: b)!;
         }
 
-        scope.Diagnostics.ReportError(
-            code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
-            message: DiagnosticText.Compose(
-                example: "'initial: false'",
-                fix: "Write true or false, or a 'let' constant that holds one. A default is read when the document compiles, so it cannot depend on state that exists only at run time",
-                problem: $"{context} of a Bool row takes {DocumentValueKind.Boolean.Words()}, and {ExpressionDescription.Of(expression: expr)} is written"
-            ),
-            span: expr.Span
+        return RefuseStateDefault(
+            context: $"{context} of a Bool row",
+            example: "'initial: false'",
+            expr: expr,
+            fallback: JsonValue.Create(value: false)!,
+            fix: "Write true or false, or a 'let' constant that holds one. A default is read when the document compiles, so it cannot depend on state that exists only at run time",
+            scope: scope,
+            takes: DocumentValueKind.Boolean.Words()
         );
-
-        return JsonValue.Create(value: false)!;
     }
     private static JsonNode LowerStateTextValue(ExpressionNode expr, string context, DocumentScope scope) {
         if (expr is LiteralExpressionNode { Unit: null, Value: string s }) {
             return JsonValue.Create(value: s)!;
         }
 
-        scope.Diagnostics.ReportError(
-            code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
-            message: DiagnosticText.Compose(
-                example: "'initial: \"ready\"'",
-                fix: "Write a quoted string, or a 'let' constant that holds one",
-                problem: $"{context} of a Text row takes {DocumentValueKind.Text.Words()}, and {ExpressionDescription.Of(expression: expr)} is written"
-            ),
-            span: expr.Span
+        return RefuseStateDefault(
+            context: $"{context} of a Text row",
+            example: "'initial: \"ready\"'",
+            expr: expr,
+            fallback: JsonValue.Create(value: "")!,
+            fix: "Write a quoted string, or a 'let' constant that holds one",
+            scope: scope,
+            takes: DocumentValueKind.Text.Words()
         );
-
-        return JsonValue.Create(value: "")!;
     }
     private static JsonNode LowerStateFixedValue(ExpressionNode expr, string context, DocumentScope scope) {
         if (TryFormatFixedLiteral(
@@ -137,17 +145,15 @@ public static partial class WorldDocumentEmitter {
             return JsonValue.Create(value: text)!;
         }
 
-        scope.Diagnostics.ReportError(
-            code: PuckDiagnosticCodes.StateDeclarationInvalidDefault,
-            message: DiagnosticText.Compose(
-                example: "'initial: 0.5'",
-                fix: "Write a decimal literal, or a 'let' constant that holds one",
-                problem: $"{context} of a Fixed row takes a decimal number, and {ExpressionDescription.Of(expression: expr)} is written"
-            ),
-            span: expr.Span
+        return RefuseStateDefault(
+            context: $"{context} of a Fixed row",
+            example: "'initial: 0.5'",
+            expr: expr,
+            fallback: JsonValue.Create(value: "0")!,
+            fix: "Write a decimal literal, or a 'let' constant that holds one",
+            scope: scope,
+            takes: "a decimal number"
         );
-
-        return JsonValue.Create(value: "0")!;
     }
     private static bool TryFormatFixedLiteral(ExpressionNode expr, out string text) {
         text = "";

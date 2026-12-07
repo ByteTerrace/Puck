@@ -37,6 +37,35 @@ public static partial class WorldDocumentEmitter {
         return (kind, enumName);
     }
 
+    // A `record`, `pool` or `pairPool` declaration, written inside `state { }` or at the document root: appended to the
+    // state section's records, pools or pair pools under `statePointer`, its source mapped where it lands. False for
+    // any other statement.
+    private static bool TryLowerStateDeclaration(StatementNode statement, JsonObject state, string statePointer, DocumentScope scope) {
+        var member = statement switch {
+            RecordDeclarationNode => "records",
+            StatePoolDeclarationNode => "pools",
+            StatePairPoolDeclarationNode => "pairPools",
+            _ => null,
+        };
+
+        if (member is null) {
+            return false;
+        }
+
+        var list = ((state[member] as JsonArray) ?? new JsonArray());
+        var pointer = DocumentJsonPointer.Child(index: list.Count, pointer: DocumentJsonPointer.Child(name: member, pointer: statePointer));
+
+        state[member] = list;
+        scope.SourceMap?.Register(jsonPointer: pointer, span: statement.Span);
+        list.Add(item: statement switch {
+            RecordDeclarationNode record => LowerRecordDeclaration(declaration: record, pointer: pointer, scope: scope, state: state),
+            StatePoolDeclarationNode pool => LowerPoolDeclaration(declaration: pool, scope: scope),
+            StatePairPoolDeclarationNode pair => LowerPairPoolDeclaration(declaration: pair, scope: scope),
+            _ => throw new System.Diagnostics.UnreachableException(),
+        });
+
+        return true;
+    }
     private static bool LowerStateSectionBlock(BlockNode block, JsonObject parent, DocumentScope scope) {
         if (parent["state"] is not JsonObject stateObj) {
             stateObj = [];
@@ -89,28 +118,7 @@ public static partial class WorldDocumentEmitter {
                 continue;
             }
 
-            if (stmt is RecordDeclarationNode recordNode) {
-                var records = ((stateObj["records"] as JsonArray) ?? new JsonArray());
-
-                stateObj["records"] = records;
-                records.Add(item: LowerRecordDeclaration(declaration: recordNode, pointer: DocumentJsonPointer.Child(index: records.Count, pointer: DocumentJsonPointer.Child(name: "records", pointer: statePointer)), scope: stmtScope, state: stateObj));
-                continue;
-            }
-
-            if (stmt is StatePoolDeclarationNode poolNode) {
-                var pools = ((stateObj["pools"] as JsonArray) ?? new JsonArray());
-
-                stateObj["pools"] = pools;
-                stmtScope.SourceMap?.Register(jsonPointer: DocumentJsonPointer.Child(index: pools.Count, pointer: DocumentJsonPointer.Child(name: "pools", pointer: statePointer)), span: poolNode.Span);
-                pools.Add(item: LowerPoolDeclaration(declaration: poolNode, scope: stmtScope));
-                continue;
-            }
-            if (stmt is StatePairPoolDeclarationNode pairPoolNode) {
-                var pairPools = ((stateObj["pairPools"] as JsonArray) ?? new JsonArray());
-
-                stateObj["pairPools"] = pairPools;
-                stmtScope.SourceMap?.Register(jsonPointer: DocumentJsonPointer.Child(index: pairPools.Count, pointer: DocumentJsonPointer.Child(name: "pairPools", pointer: statePointer)), span: pairPoolNode.Span);
-                pairPools.Add(item: LowerPairPoolDeclaration(declaration: pairPoolNode, scope: stmtScope));
+            if (TryLowerStateDeclaration(scope: stmtScope, state: stateObj, statePointer: statePointer, statement: stmt)) {
                 continue;
             }
 
