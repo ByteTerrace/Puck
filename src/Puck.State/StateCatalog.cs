@@ -313,6 +313,16 @@ public sealed class StateCatalog {
     /// <param name="rowOrdinal">The source row's catalog ordinal.</param>
     /// <returns>The derived rows in declaration order, or an empty list.</returns>
     public ReadOnlySpan<int> DerivedRows(int rowOrdinal) => RowsOf(table: m_derivedRows, rowOrdinal: rowOrdinal);
+    /// <summary>Returns whether a read of one of the row's cells by a literal key goes through a slot the arena plans once
+    /// (<see cref="StateArena.TryReadPlannedNumber"/>): a stored, trait-free numeric document row whose cells the key-to-slot
+    /// map holds (a slot, keyed or ordered row). Any other row resolves the key on every read. Declarations alone decide;
+    /// the arena's own test reads the same facts from its layout.</summary>
+    /// <param name="rowOrdinal">The row's catalog ordinal.</param>
+    /// <returns><see langword="true"/> when a literal read of the row is planned.</returns>
+    public bool PlansReads(int rowOrdinal) => ((((uint)rowOrdinal) < ((uint)m_rows.Count)) &&
+        (m_descriptors[rowOrdinal].Lane == StateLane.Document) && !m_descriptors[rowOrdinal].HostOwned &&
+        (m_descriptors[rowOrdinal].Shape is RowShape.Slot or RowShape.Keyed or RowShape.Ordered) &&
+        (m_rows[rowOrdinal].Kind is not (CellKind.Text or CellKind.Vector)) && !ArenaLayout.HasTraits(row: m_rows[rowOrdinal]));
     // One row's entry in a per-row table of row ordinals, empty past the table.
     private static ReadOnlySpan<int> RowsOf(int[][] table, int rowOrdinal) => (((uint)rowOrdinal < (uint)table.Length) ? table[rowOrdinal] : []);
     /// <summary>Gets the compiled pools in declaration order.</summary>

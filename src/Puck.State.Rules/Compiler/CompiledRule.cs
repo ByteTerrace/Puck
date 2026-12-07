@@ -344,6 +344,12 @@ public record CompiledRule(string Name, ActionTriggerMode Mode, CompiledGate Gat
             context: context,
             tokens: Gate
         ));
+
+        // Every live row the rule spells is selected before the gate (RuleEvaluator.RowsSelected), its index's program
+        // included, whatever the gate then decides.
+        foreach (var reference in (Zones?.References ?? [])) {
+            check += reference.ResolveCost(context: context);
+        }
         var effects = RuleWorkBudget.EffectsCost(
             context: context,
             effects: Effects

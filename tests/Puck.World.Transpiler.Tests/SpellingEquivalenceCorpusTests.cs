@@ -43,9 +43,9 @@ public class SpellingEquivalenceCorpusTests {
     /// <summary>Gets every pair in the corpus.</summary>
     public static TheoryData<string> Pairs => [.. Directory.GetDirectories(path: CorpusDirectory()).Select(selector: static directory => Path.GetFileName(path: directory)).Order(comparer: StringComparer.Ordinal)];
 
-    // A pair named `rule-…` holds where its cost is decided: the rule compiler. A `local` stays in the document as the
-    // author wrote it, and the compiler chooses whether its read is written in place (RuleCompiler.SubstitutableLocals),
-    // so the two documents differ while every rule compiles to one program at one price.
+    // A pair named `rule-…` holds where its cost is decided: the rule compiler. A `local` and a `let` stay in the
+    // document as the author wrote them, and the compiler places each bound read, in place or in a slot
+    // (RuleCompiler.CompilePlaced), so the two documents differ while every rule compiles to one program at one price.
     private static (string[] Rules, RuleCost[] Prices) CompileRules(string path) {
         var compilation = WorldCompileSession.Shared.CompileFile(cancellationToken: TestContext.Current.CancellationToken, path: path);
 

@@ -237,8 +237,9 @@ public static partial class WorldDecompiler {
             );
         }
     }
-    // A source local statement omits kind. Only use it where this expression provides enough evidence that
-    // inference preserves the declared kind; otherwise retain the explicit `locals:` property.
+    // A source local statement omits kind. Only use it where the expression alone makes the compiler infer the declared
+    // kind (RuleCompiler.InfersFixed); a read's kind is the row's, which the printer cannot see, so a local reading state
+    // keeps the explicit `locals:` property.
     private static bool KindReadsBack(JsonObject local) => (local["kind"]?.ToString() switch {
         null => true,
         "Int" => IntExpressionReadsBack(local: local),
@@ -248,7 +249,9 @@ public static partial class WorldDecompiler {
                 program: out var program,
                 text: WorldExpressionJson.Text(node: local["expression"])
             ) &&
-            program.Instructions.Concat(second: program.Subprograms.SelectMany(selector: static subprogram => subprogram.Instructions)).Any(predicate: static instruction => (instruction.Payload is InstructionPayload.State))
+            Puck.State.Rules.RuleCompiler.InfersFixed(expression: program) &&
+            (program.Instructions is [.., { } last]) &&
+            (ExpressionOperators.Find(operation: last.Operation)?.Signature is ExpressionSignature.Numeric or ExpressionSignature.Fixed or ExpressionSignature.Payload)
         ),
         _ => false,
     });

@@ -713,19 +713,23 @@ A document value evaluates the value once, when the body first reads it, and nev
 in a block (a `for` body, an `if` branch, a template or a placement) is bound the same way, so an unused one costs
 nothing and one holding a lambda is a function the block calls. A rule operand evaluates a binding when its body
 first reads it in each numeric kind, and later reads in that kind share the value, absence, or fault. A binding
-the body reads once, and one whose value reads one cell (a row or a local, or a chain of members and keys from one,
-each key a name or a value the compiler knows, as `box.size`, `hand[$each]` or `hand[seat.name]`), is written in
-place, so `let c = count in c * c` compiles to what `count * count` does. A read whose key is looked up as the rule
-runs is read once and its answer reused at each later use in the same part of the expression (each side of `and`,
-`or` and `??`, and each branch of a choice, is a part of its own). A binding inside a row fold starts fresh for every
-member. Function parameters in rule operands follow the same rule.
+the body reads once outside any fold is written in place. One whose value reads one cell (a row or a local, or a chain
+of members and keys from one, as `box.size`, `hand[$each]` or `hand[seat.name]`) is placed by the rule compiler: a
+bound read (below) as it places a rule `local` holding that read, and any other read in place unless a fold reads it,
+so `let c = count in c * c` compiles to what `count * count` does. A
+read whose key is looked up as the rule runs is read once and its answer reused at each later use in the same part of
+the expression (each side of `and`, `or` and `??`, and each branch of a choice, is a part of its own). A binding inside
+a row fold starts fresh for every member. Function parameters in rule operands follow the same rule.
 An authored rule `local` evaluates once, in the rule's binding order before its gate, and its gate and effects
-share that value, even after an effect writes the cell it read. The rule compiler writes a local's read where the
-local is read when that answers the same and costs no more: the local reads one cell of a fixed row under a literal
-key or the binding's own `$each` or `$member` key, no effect of the rule writes that cell or a board derived from its
-row, and no key binding reads the local. `local c = box.size` and `when c > 1` then cost what `when box.size > 1`
-does. A local over a family member, a computed key or a zone, or one whose cell an effect writes, keeps its slot, so
-an absent member or a faulting key stops the rule before any effect, wherever the local is read.
+share that value, even after an effect writes the cell it read. The rule compiler places a *bound read*, one cell of a
+fixed row under a literal key or the binding's own `$each` or `$member` key that no effect of the rule writes (nor a
+board derived from its row, nor a mint into a row that evicts), the same way whether a `local` or a `let` holds it: the
+read is written where it is read, and given one slot read by every use where that costs less (a `$each` read in every
+member of a fold). A local or a `let` holding another local is that local. `local c = box.size` and `when c > 1` then
+cost what `when box.size > 1` does, and a `local` and a `let` holding one bound read compile to one program at one
+price. A key binding that reads a local keeps its slot. A local over a family member, a computed key or a zone, or
+one whose cell an effect writes, keeps its slot too, so an absent member or a faulting key stops the rule before any
+effect, wherever the local is read.
 
 ### Rotations, points and element-wise arithmetic
 

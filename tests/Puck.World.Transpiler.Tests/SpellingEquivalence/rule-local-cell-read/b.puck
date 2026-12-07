@@ -31,6 +31,5 @@ rule "each-once" {
 
 rule "each-folded" {
   forEach: stations
-  local m = box[$each]
-  stations[$each] = sum(items, item => m * item)
+  stations[$each] = let m = box[$each] in sum(items, item => m * item)
 }

@@ -319,6 +319,8 @@ public static partial class RuleCompiler {
             );
         }
 
+        expression = PlaceLets(context: context, expression: expression);
+
         return CompileInstructions(
             argumentKinds: [],
             calling: [],

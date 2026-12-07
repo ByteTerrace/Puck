@@ -78,7 +78,7 @@ public class ConstantFoldLawTests {
     [InlineData(1024)]
     public void LongListFoldsReadFixedCellsOnceInOrder(int count) {
         // The rule writes foldCells, so a one-element fold's local, a plain read of that row, keeps its slot to be
-        // bound and inspected (RuleCompiler.SubstitutableLocals).
+        // bound and inspected (RuleCompiler.CompilePlaced).
         var (definition, _) = Compile(rules: $$"""
             rule fold {
               local low = minimum(indices, i => foldCells[i])
