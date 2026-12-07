@@ -167,159 +167,159 @@ public static partial class WorldDocumentEmitter {
             }
 
             (JsonArray Effects, JsonArray? Locals) LowerStatements(JsonObject target, IReadOnlyDictionary<string, ExpressionSpelling.SyntaxNode>? inlined, DiagnosticBag? quiet) {
-            scope.Annotations["CurrentRule"] = target;
+                scope.Annotations["CurrentRule"] = target;
 
-            var effects = new JsonArray();
-            JsonArray? locals = null;
+                var effects = new JsonArray();
+                JsonArray? locals = null;
 
-            if (scopeContext?.Locals is { Count: > 0 } parentLocals) {
-                locals = [];
-                foreach (var l in parentLocals) {
-                    if (!Inlined(local: l)) {
-                        locals.AppendNode(item: l.DeepClone());
+                if (scopeContext?.Locals is { Count: > 0 } parentLocals) {
+                    locals = [];
+                    foreach (var l in parentLocals) {
+                        if (!Inlined(local: l)) {
+                            locals.AppendNode(item: l.DeepClone());
+                        }
                     }
                 }
-            }
 
-            foreach (var (stmt, writtenScope) in body) {
-                var stmtScope = ((quiet is null) ? writtenScope : writtenScope.WithDiagnostics(diagnostics: quiet));
-                using var origin = stmtScope.EnterOrigin();
+                foreach (var (stmt, writtenScope) in body) {
+                    var stmtScope = ((quiet is null) ? writtenScope : writtenScope.WithDiagnostics(diagnostics: quiet));
+                    using var origin = stmtScope.EnterOrigin();
 
-                switch (stmt) {
-                    case WhenStatementNode when1:
-                        var ruleGate = LowerPredicate(
-                            node: when1.Predicate,
-                            ruleObj: target,
-                            scope: stmtScope
-                        );
+                    switch (stmt) {
+                        case WhenStatementNode when1:
+                            var ruleGate = LowerPredicate(
+                                node: when1.Predicate,
+                                ruleObj: target,
+                                scope: stmtScope
+                            );
 
-                        // A `when` constants decide true adds no conjunct, so a rule with no other gate has none.
-                        if (IsAlways(gate: ruleGate)) {
+                            // A `when` constants decide true adds no conjunct, so a rule with no other gate has none.
+                            if (IsAlways(gate: ruleGate)) {
+                                break;
+                            }
+                            scope.SourceMap?.Register(
+                                jsonPointer: DocumentJsonPointer.Child(name: "gate", pointer: rulePointer),
+                                span: when1.Span
+                            );
+                            target["gate"] = CombineGates(existing: (target["gate"] as JsonObject), newGate: ruleGate);
                             break;
-                        }
-                        scope.SourceMap?.Register(
-                            jsonPointer: DocumentJsonPointer.Child(name: "gate", pointer: rulePointer),
-                            span: when1.Span
-                        );
-                        target["gate"] = CombineGates(existing: (target["gate"] as JsonObject), newGate: ruleGate);
-                        break;
-                    case LocalStatementNode local when ((inlined is not null) && inlined.ContainsKey(key: DocumentLowering.ResolveLocalName(local: local, scope: stmtScope))):
-                        break;
-                    case LocalStatementNode local:
-                        locals ??= [];
-                        var loweredLocal = LowerLocal(local: local, scope: stmtScope);
+                        case LocalStatementNode local when ((inlined is not null) && inlined.ContainsKey(key: DocumentLowering.ResolveLocalName(local: local, scope: stmtScope))):
+                            break;
+                        case LocalStatementNode local:
+                            locals ??= [];
+                            var loweredLocal = LowerLocal(local: local, scope: stmtScope);
 
-                        scope.SourceMap?.Register(
-                            jsonPointer: DocumentJsonPointer.Child(index: locals.Count, pointer: DocumentJsonPointer.Child(name: "locals", pointer: rulePointer)),
-                            span: local.Span
-                        );
-                        locals.AppendNode(item: loweredLocal);
-                        break;
-                    case DecisionBlockNode decision:
-                        scope.SourceMap?.Register(
-                            jsonPointer: DocumentJsonPointer.Child(name: "decision", pointer: rulePointer),
-                            span: decision.Span
-                        );
-                        target["decision"] = LowerDecisionBlock(
-                            decision: decision,
-                            scope: stmtScope
-                        );
-                        break;
-                    case PropertyNode { Name: "forEach", Value: CallExpressionNode sweep }:
-                        target["forEach"] = LowerSweepSource(scope: stmtScope, sweep: sweep);
-                        break;
-                    case PropertyNode { Name: "locals" } prop: {
-                            var loweredLocals = ((explicitLocalsByProp is not null) && explicitLocalsByProp.TryGetValue(key: prop, value: out var cached)
-                                ? cached
-                                : LowerModelMember(holder: typeof(WorldRule), property: prop, scope: stmtScope));
+                            scope.SourceMap?.Register(
+                                jsonPointer: DocumentJsonPointer.Child(index: locals.Count, pointer: DocumentJsonPointer.Child(name: "locals", pointer: rulePointer)),
+                                span: local.Span
+                            );
+                            locals.AppendNode(item: loweredLocal);
+                            break;
+                        case DecisionBlockNode decision:
+                            scope.SourceMap?.Register(
+                                jsonPointer: DocumentJsonPointer.Child(name: "decision", pointer: rulePointer),
+                                span: decision.Span
+                            );
+                            target["decision"] = LowerDecisionBlock(
+                                decision: decision,
+                                scope: stmtScope
+                            );
+                            break;
+                        case PropertyNode { Name: "forEach", Value: CallExpressionNode sweep }:
+                            target["forEach"] = LowerSweepSource(scope: stmtScope, sweep: sweep);
+                            break;
+                        case PropertyNode { Name: "locals" } prop: {
+                                var loweredLocals = ((explicitLocalsByProp is not null) && explicitLocalsByProp.TryGetValue(key: prop, value: out var cached)
+                                    ? cached
+                                    : LowerModelMember(holder: typeof(WorldRule), property: prop, scope: stmtScope));
 
-                            if (loweredLocals is JsonArray arr) {
-                                locals ??= [];
-                                // The pre-lowered declarations stay whole for a second lowering of the rule; each lands as a copy.
-                                foreach (var item in arr) {
-                                    if (Inlined(local: item)) {
-                                        continue;
+                                if (loweredLocals is JsonArray arr) {
+                                    locals ??= [];
+                                    // The pre-lowered declarations stay whole for a second lowering of the rule; each lands as a copy.
+                                    foreach (var item in arr) {
+                                        if (Inlined(local: item)) {
+                                            continue;
+                                        }
+                                        scope.SourceMap?.Register(
+                                            jsonPointer: DocumentJsonPointer.Child(index: locals.Count, pointer: DocumentJsonPointer.Child(name: "locals", pointer: rulePointer)),
+                                            span: prop.Span
+                                        );
+                                        locals.AppendNode(item: item?.DeepClone());
                                     }
-                                    scope.SourceMap?.Register(
-                                        jsonPointer: DocumentJsonPointer.Child(index: locals.Count, pointer: DocumentJsonPointer.Child(name: "locals", pointer: rulePointer)),
-                                        span: prop.Span
+                                } else {
+                                    DocumentLowering.AssignMember(
+                                        key: prop.Name,
+                                        scope: stmtScope,
+                                        span: prop.Span,
+                                        target: target,
+                                        value: loweredLocals
                                     );
-                                    locals.AppendNode(item: item?.DeepClone());
                                 }
-                            } else {
-                                DocumentLowering.AssignMember(
-                                    key: prop.Name,
-                                    scope: stmtScope,
-                                    span: prop.Span,
-                                    target: target,
-                                    value: loweredLocals
-                                );
+                                break;
                             }
-                            break;
-                        }
-                    case PropertyNode { Name: "effects" } prop: {
-                            var loweredEffects = LowerModelMember(holder: typeof(WorldRule), property: prop, scope: stmtScope);
+                        case PropertyNode { Name: "effects" } prop: {
+                                var loweredEffects = LowerModelMember(holder: typeof(WorldRule), property: prop, scope: stmtScope);
 
-                            if (loweredEffects is JsonArray arr) {
-                                var items = arr.ToList();
+                                if (loweredEffects is JsonArray arr) {
+                                    var items = arr.ToList();
 
-                                arr.Clear();
-                                foreach (var item in items) {
-                                    scope.SourceMap?.Register(
-                                        jsonPointer: DocumentJsonPointer.Child(index: effects.Count, pointer: DocumentJsonPointer.Child(name: "effects", pointer: rulePointer)),
-                                        span: prop.Span
+                                    arr.Clear();
+                                    foreach (var item in items) {
+                                        scope.SourceMap?.Register(
+                                            jsonPointer: DocumentJsonPointer.Child(index: effects.Count, pointer: DocumentJsonPointer.Child(name: "effects", pointer: rulePointer)),
+                                            span: prop.Span
+                                        );
+                                        effects.AppendNode(item: item);
+                                    }
+                                } else {
+                                    DocumentLowering.AssignMember(
+                                        key: prop.Name,
+                                        scope: stmtScope,
+                                        span: prop.Span,
+                                        target: target,
+                                        value: loweredEffects
                                     );
-                                    effects.AppendNode(item: item);
                                 }
-                            } else {
-                                DocumentLowering.AssignMember(
-                                    key: prop.Name,
-                                    scope: stmtScope,
-                                    span: prop.Span,
-                                    target: target,
-                                    value: loweredEffects
-                                );
+                                break;
                             }
+                        case PropertyNode prop:
+                            var loweredProp = LowerModelMember(holder: typeof(WorldRule), property: ZoneTableLiteral(property: prop, scope: stmtScope), scope: stmtScope);
+                            scope.SourceMap?.Register(
+                                jsonPointer: DocumentJsonPointer.Child(name: prop.Name, pointer: rulePointer),
+                                span: prop.Span
+                            );
+                            DocumentLowering.AssignMember(
+                                key: prop.Name,
+                                scope: stmtScope,
+                                span: prop.Span,
+                                target: target,
+                                value: loweredProp
+                            );
                             break;
-                        }
-                    case PropertyNode prop:
-                        var loweredProp = LowerModelMember(holder: typeof(WorldRule), property: ZoneTableLiteral(property: prop, scope: stmtScope), scope: stmtScope);
-                        scope.SourceMap?.Register(
-                            jsonPointer: DocumentJsonPointer.Child(name: prop.Name, pointer: rulePointer),
-                            span: prop.Span
-                        );
-                        DocumentLowering.AssignMember(
-                            key: prop.Name,
-                            scope: stmtScope,
-                            span: prop.Span,
-                            target: target,
-                            value: loweredProp
-                        );
-                        break;
-                    case EffectStatementNode or ExpressionStatementNode:
-                        AppendExpandedEffect(
-                            effects: effects,
-                            pointer: DocumentJsonPointer.Child(name: "effects", pointer: rulePointer),
-                            ruleObj: target,
-                            scope: stmtScope,
-                            statement: stmt
-                        );
-                        break;
-                    default:
-                        ReportUnrecognizedSectionStatement(
-                            admitted: "'local', 'when', 'decision', rule properties and effect statements",
-                            scope: stmtScope,
-                            section: "rule",
-                            stmt: stmt
-                        );
-                        break;
+                        case EffectStatementNode or ExpressionStatementNode:
+                            AppendExpandedEffect(
+                                effects: effects,
+                                pointer: DocumentJsonPointer.Child(name: "effects", pointer: rulePointer),
+                                ruleObj: target,
+                                scope: stmtScope,
+                                statement: stmt
+                            );
+                            break;
+                        default:
+                            ReportUnrecognizedSectionStatement(
+                                admitted: "'local', 'when', 'decision', rule properties and effect statements",
+                                scope: stmtScope,
+                                section: "rule",
+                                stmt: stmt
+                            );
+                            break;
+                    }
                 }
-            }
 
-            return (effects, locals);
+                return (effects, locals);
 
-            bool Inlined(JsonNode? local) => ((inlined is not null) && (local is JsonObject declaration) &&
-                (declaration["name"]?.ToString() is { } name) && inlined.ContainsKey(key: name));
+                bool Inlined(JsonNode? local) => ((inlined is not null) && (local is JsonObject declaration) &&
+                    (declaration["name"]?.ToString() is { } name) && inlined.ContainsKey(key: name));
             }
 
             if (scopeContext?.Gate is not null) {
@@ -534,14 +534,29 @@ public static partial class WorldDocumentEmitter {
         }
         return true;
     }
-    // How many times lowered rule JSON reads a local, by its `local` channel or its `$local:` spelling.
+    // How many times lowered rule JSON reads a local, by its `local` channel or its `$local:` spelling, whole or inside a
+    // spelled name (a live row's selection, `Pile[$local:k]`).
     private static int LocalReads(string name, JsonNode?[] nodes) {
         var reads = 0;
+        var spelling = $"{RuleFacts.LocalPrefix}{name}";
 
         foreach (var node in nodes) {
             Visit(node: node);
         }
         return reads;
+
+        int Spellings(string text) {
+            var found = 0;
+
+            for (var at = text.IndexOf(value: spelling, comparisonType: StringComparison.Ordinal); (at >= 0); at = text.IndexOf(value: spelling, startIndex: (at + 1), comparisonType: StringComparison.Ordinal)) {
+                var end = (at + spelling.Length);
+
+                if ((end == text.Length) || !(char.IsAsciiLetterOrDigit(c: text[end]) || (text[end] == '_'))) {
+                    found++;
+                }
+            }
+            return found;
+        }
 
         void Visit(JsonNode? node) {
             switch (node) {
@@ -558,8 +573,8 @@ public static partial class WorldDocumentEmitter {
                         Visit(node: child);
                     }
                     break;
-                case JsonValue text when (text.TryGetValue<string>(value: out var spelled) && (spelled == $"{RuleFacts.LocalPrefix}{name}")):
-                    reads++;
+                case JsonValue text when text.TryGetValue<string>(value: out var spelled):
+                    reads += Spellings(text: spelled);
                     break;
             }
         }
@@ -1002,7 +1017,7 @@ public static partial class WorldDocumentEmitter {
         }
 
         static bool HasCompileTimeGateRoot(ExpressionSpelling.SyntaxNode node, DocumentScope scope) {
-            for (var current = node; ; ) {
+            for (var current = node; ;) {
                 switch (current) {
                     case ExpressionSpelling.SourceAccess access:
                         current = access.Target;

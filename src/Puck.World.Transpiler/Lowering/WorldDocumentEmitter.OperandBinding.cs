@@ -458,13 +458,13 @@ public static partial class WorldDocumentEmitter {
         private Syntax.SyntaxNode Write(Syntax.SyntaxNode node, DocumentValueForm form, OperandExpressionNode operand) {
             if ((node is Syntax.SourceAccess) && !HasRuntimeRoot(node: node) && (QualifiedName.From(syntax: node)?.ToString() is { } qualified) &&
                 scope.TryLowerBinding(qualified, out var qualifiedValue)) {
-                return WriteValue(form: form, value: qualifiedValue, span: operand.Span);
+                return WriteValue(form: form, value: qualifiedValue, operand: operand);
             }
             if ((form != DocumentValueForm.Key) && (InstanceName(node: node) is { } instanceName)) {
                 return new Syntax.SourceName(instanceName, Quoted: true);
             }
             if ((node is Syntax.SourceAccess or Syntax.SourceIndex) && HasBoundRoot(node: node)) {
-                return WriteValue(DocumentLowering.LowerValue(ToCompileTime(node: node, operand: operand), scope), form, operand.Span);
+                return WriteValue(DocumentLowering.LowerValue(ToCompileTime(node: node, operand: operand), scope), form, operand);
             }
             switch (node) {
                 case Syntax.SourceName name:
@@ -474,7 +474,7 @@ public static partial class WorldDocumentEmitter {
                 case Syntax.SourceIndex index:
                     return WriteIndex(index, operand);
                 case Syntax.SourceAtom atom:
-                    return WriteValue(DocumentLowering.LowerValue(AtomAt(atom.Index, operand), scope), form, operand.Span);
+                    return WriteValue(DocumentLowering.LowerValue(AtomAt(atom.Index, operand), scope), form, operand);
                 case Syntax.SourceCall call:
                     return WriteCall(call, operand);
                 case Syntax.Binary binary:
@@ -553,7 +553,7 @@ public static partial class WorldDocumentEmitter {
             }))) {
                 return scope.TryRefuseRead(name: name.Name, span: operand.Span)
                     ? new Syntax.Literal(0m)
-                    : WriteValue(form: form, value: bound, span: operand.Span);
+                    : WriteValue(form: form, value: bound, operand: operand);
             }
             return form == DocumentValueForm.Expression ? LocalRead(name) : name;
         }
@@ -626,7 +626,7 @@ public static partial class WorldDocumentEmitter {
                     return argument is Syntax.SourceName { Quoted: false, Name: ['$', ..] } ? argument : new Syntax.SourceGroup(argument);
                 }
                 if (scope.TryReadBinding(name.Name, out var bound)) {
-                    return WriteValue(bound, DocumentValueForm.Key, operand.Span);
+                    return WriteValue(bound, DocumentValueForm.Key, operand);
                 }
             }
             if (key is Syntax.SourceAccess or Syntax.SourceIndex or Syntax.SourceCall) {
@@ -676,7 +676,8 @@ public static partial class WorldDocumentEmitter {
             }
             return call with { Arguments = arguments };
         }
-        private Syntax.SyntaxNode WriteValue(JsonNode? value, DocumentValueForm form, SourceSpan span) {
+        private Syntax.SyntaxNode WriteValue(JsonNode? value, DocumentValueForm form, OperandExpressionNode operand) {
+            var span = operand.Span;
             if (DocumentLowering.IsRefusedRead(value)) { return new Syntax.Literal(0m); }
             if (value is JsonValue scalar) {
                 if (scalar.TryGetValue<string>(out var text)) {
@@ -684,7 +685,9 @@ public static partial class WorldDocumentEmitter {
                         return new Syntax.Literal(number);
                     }
                     if (form == DocumentValueForm.Expression && RuleLocalsOf(scope)?.Contains(text) == true) {
-                        return new Syntax.SourceName($"{Puck.State.RuleFacts.LocalPrefix}{text}");
+                        return ((InlinedLocal(name: new Syntax.SourceName(text)) is { } inlined)
+                            ? Write(inlined, form, operand)
+                            : new Syntax.SourceName($"{Puck.State.RuleFacts.LocalPrefix}{text}"));
                     }
                     if (Syntax.IsSpelledName(text)) { return new Syntax.SourceName(text, Quoted: true); }
                     Refuse(message: DiagnosticText.Compose(fix: "Compute a name of one or more characters with no backquote", problem: "A computed operand name is empty or contains a backquote"), span: span);

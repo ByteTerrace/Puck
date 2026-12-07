@@ -3808,15 +3808,12 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
   for any `e` but a whole-number literal) need a cost corpus over bake groups
   and the work sheet.
-- [low] A rule `local` bound to one cell's read (`local c = box.size`) costs a setup
-  read every evaluation plus a slot read per use, where the read written in place
-  costs one read per use, so `local c = box.size` and `when c > 1` price above
-  `when box.size > 1`. A `let … in` over such a read is already written in place
-  (`WorldDocumentEmitter.OperandExpansion.cs`, `IsCellAddress`); a local is not, because
-  its value is taken before the gate and an effect may write the cell before a later
-  effect reads the local (`RuleEvaluator.Effects.cs`, `ReadSources`). Write such a local
-  in place where no effect ahead of a read can write the cell it reads, judged from the
-  effects' write sets, and keep the slot elsewhere.
+- [low] A repeated read that looks its key up is reused only within one evaluation
+  region (`ProgramReuse.Plan`): a read on the left of `and`, `or` or `??` and again in
+  its right side, or before a choice and again in a branch, is looked up twice, where a
+  `let` slot would read it once. The right side runs only after the left, so the left's
+  answer dominates it; let a body's region load an answer its enclosing region stored,
+  so writing such a read in place never costs more than a slot.
 - [low] The core rule compiler and the world's facts compiler each run the same
   name check and ordered traversal in their `CompileAll`
   (`RuleCompiler.CompileAll`, `WorldFactsCompiler.CompileAll`). Make them one,

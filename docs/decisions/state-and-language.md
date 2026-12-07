@@ -101,7 +101,9 @@ interns operations by kind, immediate, resolved operands and ordered children.
 `CompiledProgram` derives the postfix view for analysis from those nodes.
 `ProgramClosures` emits executable nodes from the graph. `ProgramReuse` assigns
 a frame slot when an earlier evaluation of a stable subexpression dominates a
-later use. The slot carries the raw result, halt and absence provenance.
+later use and the subexpression costs more than the store and load replacing it:
+three or more nodes, or one cell read that resolves its key through the key
+table. The slot carries the raw result, halt and absence provenance.
 Branch bodies, bound calls, and fold members open their own regions. The gate
 can reuse a completed expression across the two sides of one comparison.
 `RuleEvaluator.ReadSources` can reuse a completed source while gathering the
