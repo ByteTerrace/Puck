@@ -1,0 +1,51 @@
+// A rule `local` holding one cell's read is that read written in place when no effect of the rule can write the cell's
+// row and the read costs no more there: a literal key of a fixed row however often it is read, any other key when the
+// rule reads the local once. A local whose row an effect writes keeps its value from before the write.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  world {
+    table stationOf[2] as s capacity(1) {
+      at = s
+    }
+    table cursorOf[2] capacity(2) {
+      near = 11
+      far = 51
+    }
+    table stepOf[2] capacity(2) {
+      near = 0
+      far = 0
+    }
+    table box {
+      near = 3
+      far = 5
+    }
+    slot total = 0
+    slot other = 0
+  }
+}
+
+rule "planned" {
+  local c = box.near
+  when c > 1
+  total = c * c + c
+}
+
+rule "written" {
+  local c = box.near
+  box.far = c + 1
+  total = c
+}
+
+rule "member-once" {
+  local m = cursorOf[$member]["near"]
+  forEach: stationOf
+  stepOf[$member]["near"] = m + 1
+}
+
+rule "member-twice" {
+  local m = cursorOf[$member]["far"]
+  forEach: stationOf
+  stepOf[$member]["far"] = m * m
+}

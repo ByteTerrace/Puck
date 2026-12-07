@@ -77,6 +77,7 @@ public class ConstantFoldLawTests {
     [InlineData(257)]
     [InlineData(1024)]
     public void LongListFoldsReadFixedCellsOnceInOrder(int count) {
+        // The rule writes foldCells, so a one-element fold's local, a plain read, keeps its slot to be bound and read.
         var (definition, _) = Compile(rules: $$"""
             rule fold {
               local low = minimum(indices, i => foldCells[i])
@@ -84,6 +85,7 @@ public class ConstantFoldLawTests {
               local total = sum(indices, i => foldCells[i])
               local positive = count(indices, i => foldCells[i] > 0)
               speed = total
+              foldCells["0"] = low
             }
             """, state: State + $$"""
             let indices = range(0, {{count}})
