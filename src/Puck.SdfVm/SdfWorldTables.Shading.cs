@@ -231,6 +231,12 @@ public sealed partial class SdfWorldTables {
                 _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(span: flag), offset: checked(((((((int)first) + (2 * i)) + 1) * 16) + 8)));
             }
         }
+        // So does each particle program's binding, which the particle pass reads to tell a program its unit's kernel draws
+        // from one its interpreter draws.
+        foreach (var (program, at) in m_particleShadeBindings) {
+            flag[0] = ReadyOf(identity: program.Identity);
+            _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(span: flag), offset: checked(((((int)at) + 1) * 16) + 8));
+        }
     }
     // The same host bounds used to stage and cull meshes determine which programs the first compile wave serves.
     internal HashSet<string> VisibleShadePrograms(SdfFrame frame) {
@@ -276,26 +282,12 @@ public sealed partial class SdfWorldTables {
     // material's envelope under the program it wears. This door is the only writer of the tail and of the views' table
     // vectors (ShadeViewOf and ShadeGlossOf read them), and it repacks whenever the program, the default or any view's
     // bindings changed, so a stale table is never named.
-    // Whether the frame's live emitters shade with the programs the tail holds, each once in first-use order as
-    // SdfFrame.ParticlePrograms lists them, read every frame without allocating.
-    private bool ParticleProgramsStand(SdfFrame frame) {
-        var particles = frame.Particles;
-        var held = 0;
-
-        for (var index = 0; (index < particles.Count); index++) {
-            if (!particles[index].IsLive || (particles[index].Program is not { } program)) { continue; }
-            if (Array.IndexOf(array: m_shadeParticlePrograms, value: program, startIndex: 0, count: held) >= 0) { continue; }
-            if ((held >= m_shadeParticlePrograms.Length) || !ReferenceEquals(objA: m_shadeParticlePrograms[held], objB: program)) { return false; }
-            held++;
-        }
-        return (held == m_shadeParticlePrograms.Length);
-    }
     // The vector an emitter's program's binding stands at in the shading tail, or zero for an emitter that shades with
     // the engine's response.
     internal uint ParticleShadeBindingOf(SdfParticleEmitter emitter) =>
         (((emitter.Program is { } program) && m_particleShadeBindings.TryGetValue(key: program, value: out var at)) ? at : 0u);
     private void PackShadePrograms(SdfFrame frame) {
-        if (ReferenceEquals(objA: m_shadeDefault, objB: frame.ShadeDefault) && ReferenceEquals(objA: m_shadeDefaultProgram, objB: frame.Program) && frame.ShadeBindingsStand(held: m_shadeViewBindings) && ParticleProgramsStand(frame: frame)) { return; }
+        if (ReferenceEquals(objA: m_shadeDefault, objB: frame.ShadeDefault) && ReferenceEquals(objA: m_shadeDefaultProgram, objB: frame.Program) && frame.ShadeBindingsStand(held: m_shadeViewBindings) && frame.ParticleProgramsStand(held: m_shadeParticlePrograms)) { return; }
 
         var views = frame.Views.Count;
         var held = frame.ShadeBindings();

@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-sky' (sha256/a794be2c5eb5d1148d20c2cbced421aa2e35bb05d4af7d56fe31138a4445611d). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-sky' (sha256/3420a7da30129dbdb64f2eb8b9756439887c0dedecb73036031065c0f3d7d292). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_SKY
 #define PUCK_SHADER_INTERFACE_SDF_SKY
 
@@ -312,8 +312,8 @@ struct SdfSkyPass {
     [[vk::offset(4620)]] uint _pad4620;
     [[vk::offset(4624)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfSkyPass> passGroupIsaAD64E493 : register(b0, space3);
-#define passGroup passGroupIsaAD64E493
+[[vk::binding(0, 3)]] ConstantBuffer<SdfSkyPass> passGroupIsa3CB72550 : register(b0, space3);
+#define passGroup passGroupIsa3CB72550
 [[vk::binding(1, 3)]] Texture2D<float4> skyViewImages[8] : register(t1, space3);
 [[vk::binding(9, 3)]] Texture2D<float4> lit : register(t9, space3);
 [[vk::binding(10, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t10, space3);
@@ -334,6 +334,12 @@ struct SdfSkyPass {
 [[vk::binding(25, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> output : register(u25, space3);
 [[vk::binding(26, 3)]] Texture2D<float4> screenSources[128] : register(t26, space3);
 [[vk::binding(154, 3)]] RWStructuredBuffer<uint> workCounters : register(u154, space3);
+
+// The pushed index: Vulkan push constants at offset 0, Direct3D 12 root constants at register b0, space 4.
+struct SdfSkyPushedIndex {
+    [[vk::offset(0)]] uint index;
+};
+[[vk::push_constant]] ConstantBuffer<SdfSkyPushedIndex> pushedIndex : register(b0, space4);
 
 // The pass's own work, added to its row of the node's kernel counters (GpuKernelCounters, which reads the rows
 // back): each counted kind in GpuWork.KernelKinds order, march steps, texels written, sky evaluations, sky hashes,

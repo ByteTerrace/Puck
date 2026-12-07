@@ -89,8 +89,12 @@ public enum SdfKernel {
     Composite,
     /// <summary>The particle pass: every particle the frame's emitters generate in the view, then every mote its form
     /// bands raise off or settle onto a surface, one invocation each, each a closed form of its seed and time, drawn into
-    /// the light the composite adds. Run by the composite's recorder before the composite, only while one flies.</summary>
+    /// the light the composite adds. Run by the composite's recorder before the composite, only while one flies. This one
+    /// interprets an emitter's program's particle phase, and is the source a program's unit specializes.</summary>
     Particles,
+    /// <summary>The particle kernel with authored interpretation absent, for the emitters that shade with the engine's
+    /// response and for the motes.</summary>
+    ParticlesPlain,
     /// <summary>The glass shading pass: the lit image written again with each glass pixel shaded over the opaque image
     /// behind it, run between views and the sky only by a view of a program that holds glass.</summary>
     Glass,

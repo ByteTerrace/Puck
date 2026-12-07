@@ -804,6 +804,24 @@ public sealed record SdfFrame(
     /// <summary>The programs the frame's live particle emitters shade their particles with, in emitter order, each once.</summary>
     public IEnumerable<SdfShadeProgram> ParticlePrograms =>
         Particles.Where(predicate: static emitter => emitter.IsLive).Select(selector: static emitter => emitter.Program).OfType<SdfShadeProgram>().Distinct();
+    /// <summary>Returns whether the frame's live emitters shade with exactly the programs <paramref name="held"/> lists, in
+    /// the order and once each as <see cref="ParticlePrograms"/> lists them, reading them without allocating, for a
+    /// reader that keeps what it last derived from them.</summary>
+    /// <param name="held">The programs the reader last took.</param>
+    /// <returns><see langword="true"/> when they stand.</returns>
+    public bool ParticleProgramsStand(SdfShadeProgram[] held) {
+        ArgumentNullException.ThrowIfNull(argument: held);
+        var particles = Particles;
+        var seen = 0;
+
+        for (var index = 0; (index < particles.Count); index++) {
+            if (!particles[index].IsLive || (particles[index].Program is not { } program)) { continue; }
+            if (Array.IndexOf(array: held, value: program, startIndex: 0, count: seen) >= 0) { continue; }
+            if ((seen >= held.Length) || !ReferenceEquals(objA: held[seen], objB: program)) { return false; }
+            seen++;
+        }
+        return (seen == held.Length);
+    }
     /// <summary>Returns the program each material wears in a view that carries its own (<see cref="SdfViewSnapshot.Shade"/>),
     /// or <see langword="null"/> for a view whose materials wear their own, and for every view while the frame shades
     /// without programs (<see cref="ShadePrograms"/>).</summary>

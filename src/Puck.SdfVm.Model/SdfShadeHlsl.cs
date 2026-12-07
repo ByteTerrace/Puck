@@ -17,6 +17,9 @@ public static partial class SdfShadeHlsl {
     public const uint ReadyGlass = 2u;
     /// <summary>The readiness bit of the binned views kernel (<see cref="ReadyViews"/>).</summary>
     public const uint ReadyViewsBinned = 4u;
+    /// <summary>The readiness bit of the particle kernel: an emitter's binding carries it when its program's published
+    /// unit holds that kernel's specialization, so the particle pass draws its particles with the unit's kernel.</summary>
+    public const uint ReadyParticles = 8u;
 
     /// <summary>Generates declarations, the slice reader, shared typed op bodies and the interpreter. A kernel that
     /// defines <c>SDF_SHADE_EMPTY</c> before including it (the plain views and glass kernels) compiles with no
@@ -71,6 +74,7 @@ public static partial class SdfShadeHlsl {
         text.Append("#define SDF_SHADE_READY_VIEWS ").Append(ReadyViews).Append("u\n");
         text.Append("#define SDF_SHADE_READY_GLASS ").Append(ReadyGlass).Append("u\n");
         text.Append("#define SDF_SHADE_READY_VIEWS_BINNED ").Append(ReadyViewsBinned).Append("u\n");
+        text.Append("#define SDF_SHADE_READY_PARTICLES ").Append(ReadyParticles).Append("u\n");
         text.Append("#define SDF_SHADE_READ_PAINT ").Append((uint)SdfShadeReads.PaintCoverage).Append("u\n");
         text.Append("#define SDF_SHADE_READ_PROBE_SHARE ").Append((uint)SdfShadeReads.ProbeShare).Append("u\n");
         text.Append("#define SDF_SHADE_READ_EDGES ").Append((uint)SdfShadeReads.Edges).Append("u\n");

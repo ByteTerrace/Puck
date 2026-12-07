@@ -280,11 +280,13 @@ public sealed class SdfKernelInterfaces {
             members: [.. SdfWorldPackage.ResolveMembers, .. LightAndSkyTables],
             package: "sdf-resolve"
         ).Stamped(stamp: stamp);
-        // The sky and composite passes bind the residency's World set too, the sky's block and layers among its tables.
+        // The sky and composite passes bind the residency's World set too, the sky's block and layers among its tables. The
+        // particle pass, which binds the same sets, reads its run's first particle as the pushed index.
         SkyParameters = ShaderPipelineParameterLayout.ForPackage(
             config: null,
             members: [.. SdfWorldPackage.SkyMembers, .. LightAndSkyTables],
-            package: "sdf-sky"
+            package: "sdf-sky",
+            pushesIndex: true
         ).Stamped(stamp: stamp);
         // The environment has no World set. Its graph passes bind the current sky records and acquired panorama images
         // beside the map and coefficients; all buffer barriers follow the fragment's declared ports.

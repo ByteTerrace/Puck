@@ -45,6 +45,8 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     private readonly RenderGraphPackageRecorderContext m_context;
     private readonly RenderGraphFragmentPass m_fragmentPass;
     private readonly SdfWorldPasses m_owner;
+    // The units the particle pass records with, pinned until the recording's submission completes.
+    private readonly SdfShadeSlots m_shade;
     private readonly RenderGraphPackageSets m_sets;
     private readonly RenderGraphPackageWorkCounters m_work;
     private readonly SdfKernel m_kernel;
@@ -110,6 +112,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         m_fragmentPass = fragment.Passes.Single(predicate: pass => string.Equals(a: pass.Name, b: context.Part, comparisonType: StringComparison.Ordinal));
         m_portTables = new SdfWorldTables?[context.InFlightFrames];
         m_portLit = new nint[context.InFlightFrames];
+        m_shade = new SdfShadeSlots(slots: context.InFlightFrames, generation: context.Generation);
         m_portGlass = new bool[context.InFlightFrames];
         m_portGlassImage = new IGpuBuffer?[context.InFlightFrames];
         m_readsGlass = m_fragmentPass.Inputs.Any(predicate: static input => SdfGlassTilesRecorder.IsTilesVersion(name: input.Name));
@@ -141,9 +144,18 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
 
     public ulong ReadbackBytes => ((ulong)m_meters.Length * MeterBytes);
     public bool TryReadback(int slot, int index, out RenderGraphBufferReadback readback) { readback = default; return false; }
-    public void Submitted(int slot) => m_meterCopies?.Submitted(slot: slot);
-    public void Completed(int slot) => m_meterCopies?.Completed(slot: slot);
-    public void Abandoned(int slot) => m_meterCopies?.Abandoned(slot: slot);
+    public void Submitted(int slot) {
+        m_meterCopies?.Submitted(slot: slot);
+        m_shade.Submitted(slot: slot);
+    }
+    public void Completed(int slot) {
+        m_meterCopies?.Completed(slot: slot);
+        m_shade.Completed(slot: slot);
+    }
+    public void Abandoned(int slot) {
+        m_meterCopies?.Abandoned(slot: slot);
+        m_shade.Abandoned(slot: slot);
+    }
     private static void ReadMeter(MeterSlot slot) {
         Span<uint> words = stackalloc uint[SdfExposure.MeterWords];
 
@@ -161,6 +173,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
             meter.Readback.Dispose();
         }
         foreach (var light in m_particleLight) { light?.Dispose(); }
+        m_shade.Release(releases: m_owner.ShadeReleases);
         LeaveView();
     }
     // The sky's detail rows: its runs', then every layer label the composition's skies have packed, which only grow.
@@ -228,10 +241,8 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
             ToShader(buffer: particles, recorder: recording.Recorder, commandBuffer: recording.CommandBuffer, source: GpuAccess.TransferWrite);
 
             // The particle pass reads the same pass and World sets as the composite, so its particles see the frame the
-            // composite composes; its writes reach the composite through the barrier after it. One invocation an emitter's
-            // particle, then one a form band's mote, in the order the kernel numbers them.
-            BindCompute(pipeline: tables.Pipeline(kernel: SdfKernel.Particles), recording: in recording, tables: tables, sets: m_sets);
-            recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: ((uint)(tables.ParticleTotal + tables.FormMoteTotal)).CeilingDivide(divisor: 64u), groupCountY: 1, groupCountZ: 1);
+            // composite composes; its writes reach the composite through the barrier after it.
+            DispatchParticles(recording: in recording, residency: residency, tables: tables);
             recording.Recorder.TransitionBuffer(bufferHandle: particles.BufferHandle, commandBufferHandle: recording.CommandBuffer,
                 destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: GpuStage.ComputeShader,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader);
@@ -285,6 +296,38 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
             rows[(2 * index)] = new Vector4(value: share, w: 0f);
             rows[((2 * index) + 1)] = new Vector4(value: whole, w: 0f);
         }
+    }
+    // The particles in runs, a pipeline each, the run's first particle pushed (the kernel's pushedIndex.index): each
+    // emitter's run with the specialized particle kernel of the published unit that holds its program, the residency's
+    // particle interpreter while that unit is pending, or the plain kernel for an emitter with no program; then every
+    // form band's mote with the plain kernel. The units are pinned for the recording's submission by the shade slots'
+    // particle door (SdfShadeSlots.RecordParticles).
+    private void DispatchParticles(in RenderGraphPackageRecording recording, SdfWorldResidency residency, SdfWorldTables tables) {
+        var units = m_shade.RecordParticles(slot: recording.Slot, residency: residency, identities: tables.ParticleIdentities);
+
+        foreach (var run in tables.ParticleRuns) {
+            DispatchRun(recording: in recording, tables: tables, pipeline: ParticlePipelineOf(program: run.Program, residency: residency, units: units), first: run.First, count: run.Count);
+        }
+        if (tables.FormMoteTotal > 0) {
+            DispatchRun(recording: in recording, tables: tables, pipeline: residency.ShadePlain(kernel: SdfKernel.Particles), first: tables.ParticleTotal, count: tables.FormMoteTotal);
+        }
+    }
+    private void DispatchRun(in RenderGraphPackageRecording recording, SdfWorldTables tables, IGpuComputePipeline pipeline, int first, int count) {
+        BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets);
+        recording.Recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: recording.CommandBuffer, index: (uint)first,
+            pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
+        recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: ((uint)count).CeilingDivide(divisor: 64u), groupCountY: 1, groupCountZ: 1);
+    }
+    // The kernel a run of an emitter's particles draws with: the plain kernel for the engine's response, a pinned unit's
+    // specialization of its program, or the interpreter.
+    private static IGpuComputePipeline ParticlePipelineOf(Puck.SignedDistance.SdfShadeProgram? program, SdfWorldResidency residency, SdfShadePipelines[] units) {
+        if (program is null) { return residency.ShadePlain(kernel: SdfKernel.Particles); }
+        foreach (var unit in units) {
+            foreach (var held in unit.Request.Programs) {
+                if (string.Equals(a: held.Identity, b: program.Identity, comparisonType: StringComparison.Ordinal)) { return unit.Pipeline(kernel: SdfKernel.Particles); }
+            }
+        }
+        return residency.ShadeFallback(kernel: SdfKernel.Particles);
     }
     // The bytes of the particle light over an output extent, a texel `texel` pixels a side, rounded up: the grid the
     // particle pass and the composite agree on (sdfParticleLightGrid).

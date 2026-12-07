@@ -58,6 +58,15 @@ public sealed partial class SdfWorldTables {
     private readonly List<SdfParticleEmitter> m_particleEmitters = [];
 
     private int m_sampledEmitterBase;
+    // Each live emitter's particles as the sampled table numbers them, with the program they shade with, and the distinct
+    // identities of those programs, which the particle pass dispatches by and pins (SdfSkyRecorder.DispatchParticles).
+    private readonly List<SdfParticleRun> m_particleRuns = [];
+    private readonly List<string> m_particleIdentities = [];
+    /// <summary>Gets each live emitter's particles as the frame's sampled table numbers them, in emitter order, with the
+    /// program they shade with.</summary>
+    internal IReadOnlyList<SdfParticleRun> ParticleRuns => m_particleRuns;
+    /// <summary>Gets the distinct identities of the programs the emitters' particles shade with.</summary>
+    internal IReadOnlyList<string> ParticleIdentities => m_particleIdentities;
     // The shading tail's particle bindings the emitter section was written with (m_particleShadeRevision).
     private int m_sampledParticleShadeRevision = -1;
     // The ground window the table was last packed from.
@@ -156,12 +165,16 @@ public sealed partial class SdfWorldTables {
             var scratch = SampledScratch(words: emitterWords);
 
             ParticleTotal = 0;
+            m_particleRuns.Clear();
+            m_particleIdentities.Clear();
             for (var index = 0; (index < m_particleEmitters.Count); index++) {
                 var emitter = m_particleEmitters[index];
                 var count = Math.Clamp(value: emitter.Count, min: 0, max: (SdfParticleEmitter.MaxParticles - ParticleTotal));
 
                 emitter.Write(words: scratch.Slice(length: SdfFrameSampled.EmitterWords, start: (index * SdfFrameSampled.EmitterWords)),
                     count: count, first: ParticleTotal, shade: ParticleShadeBindingOf(emitter: emitter));
+                if (count > 0) { m_particleRuns.Add(item: new SdfParticleRun(First: ParticleTotal, Count: count, Program: emitter.Program)); }
+                if ((emitter.Program is { } shade) && !m_particleIdentities.Contains(item: shade.Identity)) { m_particleIdentities.Add(item: shade.Identity); }
                 ParticleTotal += count;
             }
             moved += WriteSampled(word: emitterBase, words: scratch);
@@ -476,3 +489,9 @@ public sealed partial class SdfWorldTables {
         }
     }
 }
+/// <summary>One emitter's particles as the frame's sampled table numbers them: the first, how many, and the program they
+/// shade with (<see langword="null"/> for the engine's response), which the particle pass dispatches as one run.</summary>
+/// <param name="First">The run's first particle among the frame's.</param>
+/// <param name="Count">The run's particles.</param>
+/// <param name="Program">The program whose particle phase gives their light, or <see langword="null"/>.</param>
+internal readonly record struct SdfParticleRun(int First, int Count, Puck.SignedDistance.SdfShadeProgram? Program);

@@ -85,6 +85,8 @@ public sealed partial class SdfWorldResidency {
     private string? m_shadeInterpreter;
     private (SdfProgram Scene, SdfShadeProgram? Default, bool Enabled, IReadOnlyList<SdfShadeProgram> Declared, SdfKernelSet Kernels, long HostGlass)? m_shadeKey;
     private SdfViewShade.Bindings?[] m_shadeViews = [];
+    // The particle programs the active set was last derived with (SdfFrame.ParticleProgramsStand).
+    private SdfShadeProgram[] m_shadeParticles = [];
     private SdfShadeProgram[] m_shadeActive = [];
     private HashSet<string> m_shadeActiveIdentities = new(StringComparer.Ordinal);
     // Whether every active program's published unit holds the unsplit views kernel, and the binned one.
@@ -156,7 +158,8 @@ public sealed partial class SdfWorldResidency {
         var changed = false;
         var hostGlass = m_tables!.HostGlassRevision(frame: frame);
         var key = (frame.Program, frame.ShadeDefault, frame.ShadePrograms, frame.ShadeDeclared, m_kernels, hostGlass);
-        if ((m_shadeKey != key) | !ShadeViewsStand(frame: frame)) {
+        if ((m_shadeKey != key) | !ShadeViewsStand(frame: frame) | !frame.ParticleProgramsStand(held: m_shadeParticles)) {
+            m_shadeParticles = [.. frame.ParticlePrograms];
             m_shadeKey = key;
             changed = true;
             m_shadeActive = frame.ShadePrograms ? SdfShadeHlsl.Canonical(frame.ShadingPrograms) : [];
@@ -331,12 +334,22 @@ public sealed partial class SdfWorldResidency {
         return changed;
     }
     // The kernels each program's uses record it with, as readiness bits: the views kernel of the binning the residency
-    // shades with, and the glass kernel for a program glass runs (palette glass materials and host glass draws' own).
+    // shades with, the glass kernel for a program glass runs (palette glass materials and host glass draws' own), and the
+    // particle kernel for a program an emitter's particles shade with.
     private Func<string, uint> ShadeNeeds(SdfFrame frame, bool bins) {
         var views = SdfShadeKernels.ReadyOf(kernel: (bins ? SdfKernel.ViewsShade : SdfKernel.Views));
         var glass = m_tables!.GlassShadeIdentities(frame: frame, views: frame.ShadeBindings());
+        // The particle programs as StartShade last took them (m_shadeParticles), a handful at most.
+        var particles = m_shadeParticles;
 
-        return identity => (glass.Contains(identity) ? (views | SdfShadeKernels.ReadyOf(kernel: SdfKernel.Glass)) : views);
+        return identity => {
+            var need = (glass.Contains(identity) ? (views | SdfShadeKernels.ReadyOf(kernel: SdfKernel.Glass)) : views);
+
+            for (var index = 0; (index < particles.Length); index++) {
+                if (string.Equals(a: particles[index].Identity, b: identity, comparisonType: StringComparison.Ordinal)) { return (need | SdfShadeKernels.ReadyOf(kernel: SdfKernel.Particles)); }
+            }
+            return need;
+        };
     }
     // The stems of the kernels a set of readiness bits names, for a status line.
     private static string KernelsOf(uint ready) =>
@@ -457,6 +470,7 @@ public sealed partial class SdfWorldResidency {
     internal IGpuComputePipeline ShadePlain(SdfKernel kernel) => m_tables!.Pipeline(PlainOf(kernel));
     private static SdfKernel PlainOf(SdfKernel kernel) => kernel switch {
         SdfKernel.Views => SdfKernel.ViewsPlain,
+        SdfKernel.Particles => SdfKernel.ParticlesPlain,
         SdfKernel.Glass => SdfKernel.GlassPlain,
         SdfKernel.ViewsShade => SdfKernel.ViewsShadePlain,
         _ => throw new ArgumentOutOfRangeException(nameof(kernel), kernel, "Not a shading kernel."),
@@ -473,6 +487,7 @@ public sealed partial class SdfWorldResidency {
         m_shadeKey = null;
         m_shadeInterpreter = null;
         m_shadeViews = [];
+        m_shadeParticles = [];
         m_shadeActive = [];
         m_shadeActiveIdentities.Clear();
         m_shadeComplete = default;
