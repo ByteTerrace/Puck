@@ -1238,7 +1238,7 @@ public static partial class PuckParser {
             if (!TryConsume(c: ')', context: context)) {
                 throw CreateException(context: context, message: "Expected ')' closing parenthesized expression");
             }
-            return inner with { Parenthesized = true };
+            return inner with { Parenthesized = true, Group = (startOffset, cursor.Offset - 1) };
         }
 
         // Array: [ ... ]
