@@ -9,7 +9,8 @@ namespace Puck.Abstractions.Memory;
 /// <param name="capacity">The bytes the first storage holds at least.</param>
 /// <param name="owner">The workspace owner charged for the storage, or null for an unmetered stream.</param>
 /// <param name="allocator">The native allocator the storage comes from, or null to rent it.</param>
-public sealed class RentedMemoryStream(int capacity = 0, IAllocationObserver? owner = null, IAllocator? allocator = null) : Stream {
+/// <param name="maximumLength">The most bytes a write may leave in the stream.</param>
+public sealed class RentedMemoryStream(int capacity = 0, IAllocationObserver? owner = null, IAllocator? allocator = null, int maximumLength = int.MaxValue) : Stream {
     private readonly OwnedBuffer<byte> m_bytes = new(allocator: allocator, capacity: capacity, observer: owner);
 
     /// <inheritdoc/>
@@ -40,11 +41,21 @@ public sealed class RentedMemoryStream(int capacity = 0, IAllocationObserver? ow
     /// <inheritdoc/>
     public override void SetLength(long value) => throw new NotSupportedException();
     /// <inheritdoc/>
-    public override void Write(byte[] buffer, int offset, int count) => m_bytes.AddRange(items: buffer.AsSpan(start: offset, length: count));
+    public override void Write(byte[] buffer, int offset, int count) => Write(buffer: buffer.AsSpan(start: offset, length: count));
     /// <inheritdoc/>
-    public override void Write(ReadOnlySpan<byte> buffer) => m_bytes.AddRange(items: buffer);
+    public override void Write(ReadOnlySpan<byte> buffer) {
+        Admit(count: buffer.Length);
+        m_bytes.AddRange(items: buffer);
+    }
     /// <inheritdoc/>
-    public override void WriteByte(byte value) => m_bytes.Add(item: value);
+    public override void WriteByte(byte value) {
+        Admit(count: 1);
+        m_bytes.Add(item: value);
+    }
+
+    private void Admit(int count) {
+        if (count > (maximumLength - m_bytes.Length)) { throw new InvalidDataException(message: "Encoded cache entry exceeds its size bound."); }
+    }
     /// <inheritdoc/>
     protected override void Dispose(bool disposing) {
         if (disposing) { m_bytes.Dispose(); }

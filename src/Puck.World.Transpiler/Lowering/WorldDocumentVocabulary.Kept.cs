@@ -88,17 +88,14 @@ public sealed partial class WorldDocumentVocabulary {
 
     bool IDocumentKeptVocabulary.WriteFact(BinaryWriter writer, IDocumentFact fact) {
         switch (fact) {
-            case DocumentDirectoryFact:
-                writer.Write(value: (byte)0);
-                return true;
             case WorldDocumentView.NamedRowsFact named:
-                writer.Write(value: (byte)1);
+                writer.Write(value: (byte)0);
                 writer.Write(value: named.Section);
                 writer.Write(value: named.Array);
                 writer.Write(value: named.Name);
                 return true;
             case WorldDocumentView.RowFact row:
-                writer.Write(value: (byte)2);
+                writer.Write(value: (byte)1);
                 writer.Write(value: row.Section);
                 writer.Write(value: row.Array);
                 WriteOptionalText(writer: writer, text: row.Name);
@@ -110,9 +107,8 @@ public sealed partial class WorldDocumentVocabulary {
     }
 
     IDocumentFact IDocumentKeptVocabulary.ReadFact(BinaryReader reader) => reader.ReadByte() switch {
-        0 => DocumentDirectoryFact.Instance,
-        1 => new WorldDocumentView.NamedRowsFact(reader.ReadString(), reader.ReadString(), reader.ReadString()),
-        2 => new WorldDocumentView.RowFact(reader.ReadString(), reader.ReadString(), ReadOptionalText(reader: reader), ReadOptionalText(reader: reader)),
+        0 => new WorldDocumentView.NamedRowsFact(reader.ReadString(), reader.ReadString(), reader.ReadString()),
+        1 => new WorldDocumentView.RowFact(reader.ReadString(), reader.ReadString(), ReadOptionalText(reader: reader), ReadOptionalText(reader: reader)),
         _ => throw new InvalidDataException(message: "Unknown kept world fact."),
     };
 

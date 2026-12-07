@@ -2,6 +2,25 @@ namespace Puck.Assets;
 
 /// <summary>Bounds sizes read from a binary cache entry by the bytes remaining in its payload.</summary>
 public static class BinaryCacheEntry {
+    /// <summary>Writes a file fact or question with its path, kind and hash or declarer name.</summary>
+    /// <param name="writer">The destination.</param>
+    /// <param name="input">The fact or question.</param>
+    public static void WriteInput(BinaryWriter writer, CompileInput input) {
+        writer.Write(value: input.Path);
+        writer.Write(value: (byte)input.Kind);
+        writer.Write(value: input.ContentHash);
+    }
+
+    /// <summary>Reads a file fact or question written by <see cref="WriteInput"/>.</summary>
+    /// <param name="reader">The source.</param>
+    /// <returns>The fact or question.</returns>
+    public static CompileInput ReadInput(BinaryReader reader) {
+        var path = reader.ReadString();
+        var kind = (CompileInputKind)reader.ReadByte();
+        if (kind > CompileInputKind.Claims) { throw new InvalidDataException(message: "Unknown compile input kind."); }
+        return new CompileInput(Path: path, Kind: kind, ContentHash: reader.ReadString());
+    }
+
     /// <summary>Reads a little-endian count for items that each occupy at least one byte.</summary>
     /// <param name="reader">The reader positioned at the count within a bounded payload.</param>
     /// <returns>The non-negative count.</returns>

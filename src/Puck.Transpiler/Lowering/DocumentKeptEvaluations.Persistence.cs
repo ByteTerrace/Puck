@@ -11,8 +11,9 @@ namespace Puck.Transpiler.Lowering;
 public interface IDocumentKeptPersistence : IDisposable {
     /// <summary>Gets whether the store has published records to look up.</summary>
     bool HasCandidates { get; }
-    /// <summary>Reads candidates for a door key, passing each verified envelope through the supplied decoder.</summary>
-    IEnumerable<T>? Read<T, TState>(UInt128 key, TState state, Func<Stream, TState, T> decode) where T : class;
+    /// <summary>Reads candidates through the supplied decoder and returns a callback to mark each candidate used
+    /// after it proves its reads.</summary>
+    IEnumerable<(T Record, Action Used)>? Read<T, TState>(UInt128 key, TState state, Func<Stream, TState, T> decode) where T : class;
     /// <summary>Offers a record for publication. An encoder that returns false leaves no entry.</summary>
     void Write(UInt128 key, long weight, Func<Stream, bool> encode);
     /// <summary>Offers the finished compilation's records for atomic publication.</summary>
@@ -71,12 +72,19 @@ public sealed partial class DocumentKeptEvaluations {
         using var records = disk.Store.Read(key: disk.Digest, state: (disk.Vocabulary, Declaration: declaration, Replay: replay), decode: static (stream, state) =>
             ReadRecord(stream: stream, vocabulary: state.Vocabulary, declaration: state.Declaration, replay: state.Replay))?.GetEnumerator();
         if ((records is null) || !records.MoveNext()) { return null; }
-        var first = records.Current;
+        var first = FromDisk(candidate: records.Current);
         if (!records.MoveNext()) { return [first]; }
-        var variants = new List<Kept>(capacity: MostVariants) { first, records.Current };
-        while ((variants.Count < MostVariants) && records.MoveNext()) { variants.Add(item: records.Current); }
+        var variants = new List<Kept>(capacity: MostVariants) { first, FromDisk(candidate: records.Current) };
+        while ((variants.Count < MostVariants) && records.MoveNext()) { variants.Add(item: FromDisk(candidate: records.Current)); }
         return [.. variants];
+
+        static Kept FromDisk((Kept Record, Action Used) candidate) {
+            candidate.Record.DiskUse = candidate.Used;
+            return candidate.Record;
+        }
     }
+
+    private enum FactKind : byte { Catalog, AbsentCatalog, Input, Annotation, Vocabulary }
 
     private static void Publish(DiskKey disk, SyntaxNode declaration, Kept record) =>
         disk.Store.Write(key: disk.Digest, weight: record.Weight, encode: stream =>
@@ -229,15 +237,23 @@ public sealed partial class DocumentKeptEvaluations {
                 var fact = (IDocumentFact)read.Position!;
                 switch (fact) {
                     case DocumentCatalog.CatalogFact catalog:
-                        writer.Write(value: (byte)0);
+                        writer.Write(value: (byte)FactKind.Catalog);
                         catalog.Write(writer: writer);
                         break;
                     case DocumentCatalog.AbsentAnnotation annotation:
-                        writer.Write(value: (byte)1);
+                        writer.Write(value: (byte)FactKind.AbsentCatalog);
                         writer.Write(value: annotation.Name);
                         break;
+                    case InputFact input:
+                        writer.Write(value: (byte)FactKind.Input);
+                        WriteInput(writer: writer, input: input.Question);
+                        break;
+                    case var _ when DocumentAnnotation.Asked(fact: fact) is { } key:
+                        writer.Write(value: (byte)FactKind.Annotation);
+                        writer.Write(value: key.Name);
+                        break;
                     default:
-                        writer.Write(value: (byte)2);
+                        writer.Write(value: (byte)FactKind.Vocabulary);
                         return vocabulary.WriteFact(writer: writer, fact: fact);
                 }
                 break;
@@ -284,10 +300,13 @@ public sealed partial class DocumentKeptEvaluations {
                 position = new InferredDimension((DimensionKnowledge)reader.ReadByte(), ReadDimension(reader: reader));
                 break;
             case ReadKind.Fact:
-                position = reader.ReadByte() switch {
-                    0 => DocumentCatalog.CatalogFact.Read(reader: reader),
-                    1 => new DocumentCatalog.AbsentAnnotation(Name: reader.ReadString()),
-                    2 => vocabulary.ReadFact(reader: reader),
+                position = (FactKind)reader.ReadByte() switch {
+                    FactKind.Catalog => DocumentCatalog.CatalogFact.Read(reader: reader),
+                    FactKind.AbsentCatalog => new DocumentCatalog.AbsentAnnotation(Name: reader.ReadString()),
+                    FactKind.Input => new InputFact(Question: ReadInput(reader: reader)),
+                    FactKind.Annotation => (DocumentAnnotation.Named(name: reader.ReadString())?.Fact ??
+                        throw new InvalidDataException(message: "Unknown kept annotation.")),
+                    FactKind.Vocabulary => vocabulary.ReadFact(reader: reader),
                     _ => throw new InvalidDataException(message: "Unknown kept fact owner."),
                 };
                 break;

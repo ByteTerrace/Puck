@@ -2,6 +2,7 @@ using Puck.Abstractions.Counting;
 using Puck.Assets;
 using Puck.Transpiler.Lowering;
 using Puck.World;
+using Puck.World.Transpiler;
 using System.Diagnostics;
 using System.Globalization;
 
@@ -42,11 +43,16 @@ public static partial class CompileCommand {
         private readonly long m_contentReads = CompileInputs.Process.ContentReads;
         private readonly long m_stampReads = CompileInputs.Process.StampReads;
         private readonly long m_recordedFacts = CompileInputs.RecordedFacts;
+        private readonly TimeSpan m_keptEncoding = WorldCompileSession.KeptEncodingTime;
         private readonly long[] m_sessionWork = [.. SessionWork.Select(selector: static kind => WorldBootWork.Process.Read(kind: kind))];
         private readonly List<(string Path, long Work, long Done)> m_work = [];
         // Every distinct fact the invocation's compiles read, so the measure says what they rest on by kind.
         private readonly CompileInputLog m_facts = new();
         private readonly Puck.Abstractions.AmbientScope<Puck.Abstractions.AmbientStack<CompileInputLog>.Frame?> m_recording;
+
+        static CompilationMeasurement() => WorldCompileSession.ExitWritesMeasured += static (drain, encoding, bytes) =>
+            Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"compile measure: exit-drain-ms={drain.TotalMilliseconds:0.000} kept-encode-ms={encoding.TotalMilliseconds:0.000} kept-published-bytes={bytes}"));
 
         public CompilationMeasurement() {
             lock (Gate) { Active = this; }
@@ -66,7 +72,7 @@ public static partial class CompileCommand {
             }
             using var process = Process.GetCurrentProcess();
             Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"compile measure: elapsed-ms={Stopwatch.GetElapsedTime(m_start).TotalMilliseconds:0.0} peak-working-set-bytes={process.PeakWorkingSet64} managed-allocated-bytes={GC.GetTotalAllocatedBytes(precise: true) - m_allocated} managed-live-bytes={GC.GetTotalMemory(forceFullCollection: false)}"));
+                $"compile measure: elapsed-ms={Stopwatch.GetElapsedTime(m_start).TotalMilliseconds:0.0} peak-working-set-bytes={process.PeakWorkingSet64} managed-allocated-bytes={GC.GetTotalAllocatedBytes(precise: true) - m_allocated} managed-live-bytes={GC.GetTotalMemory(forceFullCollection: false)} kept-encode-during-compile-ms={(WorldCompileSession.KeptEncodingTime - m_keptEncoding).TotalMilliseconds:0.000}"));
             // The file reads the compile's door made: contents read and directories listed, the stats that vouched for
             // an answer without one, and the distinct files and directories those answers cover.
             Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture,

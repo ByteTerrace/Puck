@@ -50,6 +50,37 @@ public sealed class KeptExpansionLawTests {
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task ANewProcessProvesExternalFactsAgain(bool changeAnnotation) {
+        using var files = new TemporaryDirectory();
+        var fact = (changeAnnotation ? "annotation" : "input");
+        var guest = files.WriteText(name: "guest.wat", text: "(module)");
+        var first = await CompileInChild(directory: files.RootPath, fact: fact);
+        var pack = Assert.Single(collection: Directory.EnumerateFiles(path: files.RootPath, searchPattern: "*.kept", searchOption: SearchOption.AllDirectories));
+        var old = DateTime.UnixEpoch.AddDays(value: 1);
+        File.SetLastWriteTimeUtc(path: pack, lastWriteTimeUtc: old);
+        var warm = await CompileInChild(directory: files.RootPath, fact: fact);
+
+        Assert.Equal(expected: first.Output, actual: warm.Output);
+        Assert.Equal(expected: 1, actual: warm.Served);
+        Assert.Equal(expected: 0, actual: warm.Recorded);
+        Assert.True(condition: (File.GetLastWriteTimeUtc(path: pack) > old));
+
+        if (!changeAnnotation) { File.WriteAllText(path: guest, contents: "(module (func))"); }
+        File.SetLastWriteTimeUtc(path: pack, lastWriteTimeUtc: old);
+        var changed = await CompileInChild(directory: files.RootPath, fact: fact, annotation: "changed");
+
+        Assert.Equal(expected: 0, actual: changed.Served);
+        Assert.Equal(expected: 1, actual: changed.Missed);
+        Assert.NotEqual(expected: first.Output, actual: changed.Output);
+        Assert.Equal(expected: old, actual: File.GetLastWriteTimeUtc(path: pack));
+        var kept = await CompileInChild(directory: files.RootPath, fact: fact, annotation: "changed");
+        Assert.Equal(expected: changed.Output, actual: kept.Output);
+        Assert.Equal(expected: 1, actual: kept.Served);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task ANewProcessRebuildsDamagedKeptRecords(bool damageIndex) {
         using var files = new TemporaryDirectory();
         _ = files.WriteText(name: "root.puck", text: DiskSource);
@@ -73,7 +104,8 @@ public sealed class KeptExpansionLawTests {
         Assert.True(condition: recovered.Recorded > warm.Recorded);
     }
 
-    private static async Task<(long Served, long Recorded, long Missed, string Output)> CompileInChild(string directory) {
+    private static async Task<(long Served, long Recorded, long Missed, string Output)> CompileInChild(
+        string directory, string? fact = null, string annotation = "original") {
         var info = new ProcessStartInfo(fileName: "dotnet") {
             CreateNoWindow = true,
             RedirectStandardError = true,
@@ -90,6 +122,10 @@ public sealed class KeptExpansionLawTests {
         var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken: cancellation);
         var stderr = process.StandardError.ReadToEndAsync(cancellationToken: cancellation);
         await process.StandardInput.WriteLineAsync(buffer: directory.AsMemory(), cancellationToken: cancellation);
+        if (fact is not null) {
+            await process.StandardInput.WriteLineAsync(buffer: fact.AsMemory(), cancellationToken: cancellation);
+            await process.StandardInput.WriteLineAsync(buffer: annotation.AsMemory(), cancellationToken: cancellation);
+        }
         process.StandardInput.Close();
         await process.WaitForExitAsync(cancellationToken: cancellation);
         var printed = $"{await stdout}{await stderr}";
@@ -102,19 +138,36 @@ public sealed class KeptExpansionLawTests {
 
     [Fact(Explicit = true)]
     public async Task CompileChild() {
-        // The parent waits for process exit, including the compile cache's ordinary exit drain.
         var cancellation = TestContext.Current.CancellationToken;
         var directory = (await Console.In.ReadLineAsync(cancellationToken: cancellation))!;
+        var fact = await Console.In.ReadLineAsync(cancellationToken: cancellation);
         Puck.Assets.DerivedBytes.DefaultDirectory = Path.Combine(directory, "derived");
-        var compilation = new WorldCompileSession(directory: Path.Combine(directory, "compilations")).CompileFile(
-            path: Path.Combine(directory, "root.puck"), cancellationToken: cancellation);
-        Assert.True(condition: compilation.Success, userMessage: compilation.Diagnostics.FormatReport(filePath: "root.puck"));
-
+        var session = new WorldCompileSession(directory: Path.Combine(directory, "compilations"));
         using var writer = new BinaryWriter(output: File.Create(path: Path.Combine(directory, "result")));
-        writer.Write(value: compilation.KeptServed);
-        writer.Write(value: WorldBootWork.Process.Read(kind: WorldBootWork.KeptRecorded));
-        writer.Write(value: WorldBootWork.Process.Read(kind: WorldBootWork.KeptMissed));
-        writer.Write(value: Snapshot(compilation: compilation));
+
+        if (fact is not null) {
+            var annotation = await Console.In.ReadLineAsync(cancellationToken: cancellation);
+            using var batch = session.OpenKept(vocabulary: WorldDocumentVocabulary.Instance)!;
+            var scope = Scope(store: session.Kept, persistence: batch);
+            LawInput.Set(scope: scope, value: annotation);
+            var result = Expand(scope: scope, sink: (_, target, local) => target["answer"] = (fact == "annotation")
+                ? LawInput.Read(scope: local)
+                : Encoding.UTF8.GetString(bytes: Puck.Assets.CompileInputs.ReadAllBytes(path: Path.Combine(directory, "guest.wat"))));
+            batch.Complete();
+            writer.Write(value: (long)scope.Budget.KeptServed);
+            writer.Write(value: (long)scope.Budget.KeptRecorded);
+            writer.Write(value: (long)scope.Budget.KeptMissed);
+            writer.Write(value: result.ToJsonString());
+        } else {
+            var compilation = session.CompileFile(path: Path.Combine(directory, "root.puck"), cancellationToken: cancellation);
+            Assert.True(condition: compilation.Success, userMessage: compilation.Diagnostics.FormatReport(filePath: "root.puck"));
+            writer.Write(value: compilation.KeptServed);
+            writer.Write(value: WorldBootWork.Process.Read(kind: WorldBootWork.KeptRecorded));
+            writer.Write(value: WorldBootWork.Process.Read(kind: WorldBootWork.KeptMissed));
+            writer.Write(value: Snapshot(compilation: compilation));
+        }
+        // Give this law a completed publication even when the ordinary exit budget would drop some writes.
+        Assert.True(condition: WorldCompileSession.PublishKeptEvaluations(timeout: TimeSpan.FromSeconds(seconds: 30)));
     }
 
     private static string Snapshot(WorldCompilation compilation) => JsonSerializer.Serialize(value: new {
@@ -281,8 +334,10 @@ public sealed class KeptExpansionLawTests {
             binder: null, args: [document.RootElement.Clone(), JsonSerializerOptions.Default.GetTypeInfo(type: typeof(JsonElement)), null], culture: null)!;
     }
 
-    private static DocumentScope Scope(DocumentKeptEvaluations store) {
-        var scope = new DocumentScope(vocabulary: WorldDocumentVocabulary.Instance) { Budget = new DocumentEvaluationBudget { Kept = store } };
+    private static DocumentScope Scope(DocumentKeptEvaluations store, IDocumentKeptPersistence? persistence = null) {
+        var scope = new DocumentScope(vocabulary: WorldDocumentVocabulary.Instance) {
+            Budget = new DocumentEvaluationBudget { Kept = store, KeptPersistence = persistence },
+        };
 
         scope.IndexDeclarations(statements: PuckParser.ParseDocument(source: "template sample() { metadata {} }", vocabulary: scope.Vocabulary).Statements);
         return scope;

@@ -3816,14 +3816,9 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   No shipped world hits them. Lane lang-inplace-3 takes the inlining out of
   lowering first, then rebuilds substitution in the rule compiler from compiled
   write sets, arena dependencies and absence policy.
-- [high] Persisted kept evaluations (`lane/lang-persist`) are held until two
-  conditions hold:
-  - the persisted record encodes the two fact kinds every external read now
-    records: `DocumentKeptEvaluations.InputFact` (a `CompileInput` question: path,
-    kind and declarer prefix) and an annotation read (`DocumentAnnotation.Asked`
-    gives its key, `DocumentAnnotation.Named` finds it again by name);
-  - the empty-store compile's wall time is measured against base, since one
-    unquiet run read 32 s against 18.8 s.
+- [high] Compare empty-store compile wall time against the build before kept
+  evaluations persisted. Run paired `compile --validate --measure` samples on
+  `worlds/debug/debug.puck` in the lead's quiet window and include process exit.
 
 - [low] Toggling an earlier rule with a pool binding from `if 0` to `if 1` makes
   a later, unchanged template's proof miss. `RefusePoolBindingRowCollision` reads

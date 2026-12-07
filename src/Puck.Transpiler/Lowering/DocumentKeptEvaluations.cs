@@ -300,6 +300,7 @@ public sealed partial class DocumentKeptEvaluations {
     }
     // A record of one evaluation.
     private sealed class Kept(Read[] reads, UInt128[] expanded, int work, DocumentDepth height, KeptValue value, KeyValuePair<string, SourceOrigin>[] entries, long weight, long argumentTrial) {
+        public Action? DiskUse;
         public Read[] Reads { get; } = reads;
         public UInt128[] Expanded { get; } = expanded;
         public int Work { get; } = work;
@@ -998,6 +999,7 @@ public sealed partial class DocumentKeptEvaluations {
                 // would evaluate the arguments speculatively and often discard that work again.
                 if ((variant.ArgumentTrial != 0) && (variant.ArgumentTrial == budget.Serial)) { continue; }
                 if (Stands(body: body, budget: budget, calling: calling, kept: variant, scope: scope, definition: definition, overlay: overlay, height: out var height)) {
+                    Interlocked.Exchange(location1: ref variant.DiskUse, value: null)?.Invoke();
                     if (m_missed.ContainsKey(key: key.Digest)) { _ = m_missed.TryRemove(key: key.Digest, value: out _); }
                     return (Serve(scope: scope, declaration: ((declaration is ExpressionNode && body is not null) ? declaration : null), kept: variant, height: height, materialize: materialize), variant, key.Digest, height);
                 }

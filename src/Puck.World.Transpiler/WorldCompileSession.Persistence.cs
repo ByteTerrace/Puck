@@ -19,13 +19,12 @@ public sealed partial class WorldCompileSession {
             : null);
     }
 
-    private static T? ReadPersistedEntry<T>(string path, string identity, string key, Func<BinaryReader, T> read, Func<BinaryReader, bool>? stands = null,
-        long maxBytes = MaxPersistedBytes) where T : class {
+    private static T? ReadPersistedEntry<T>(string path, string identity, string key, Func<BinaryReader, T> read, Func<BinaryReader, bool>? stands = null) where T : class {
         try {
             byte[] bytes;
 
             using (var file = new FileStream(path: path, mode: FileMode.Open, access: FileAccess.Read, share: (FileShare.Read | FileShare.Delete), bufferSize: 4096)) {
-                if ((file.Length > maxBytes) || (file.Length > Array.MaxLength)) { return null; }
+                if ((file.Length > MaxPersistedBytes) || (file.Length > Array.MaxLength)) { return null; }
                 if (stands is not null) {
                     using var prefix = new BinaryReader(file, Encoding.UTF8, leaveOpen: true);
                     Span<byte> magic = stackalloc byte[Magic.Length];
@@ -95,19 +94,28 @@ public sealed partial class WorldCompileSession {
     // A deferring session's compiles, composed images and layers (DeferWrites) are written here, off the thread that made
     // them, one at a time in the order they came: a reload's compile and recomposition hold what they made in memory at
     // once (Held, WorldDefinitionFileSource) and never wait for the disk. A read of a compile or a composition waits for
-    // the writes queued before it, and the process waits for them as it ends.
-    private static readonly TimeSpan WritesExitDrain = TimeSpan.FromSeconds(seconds: 10);
+    // the writes queued before it. At exit these writes and optional kept packs share one small budget.
+    private static readonly TimeSpan WriteReadWait = TimeSpan.FromSeconds(seconds: 10);
+    private static readonly TimeSpan ExitWriteBudget = TimeSpan.FromMilliseconds(milliseconds: 50);
     private static readonly BoundedWorkQueue<Action> Writes = new(concurrency: 1, run: static write => write());
 
-    static WorldCompileSession() => AppDomain.CurrentDomain.ProcessExit += static (_, _) => {
-        var started = Stopwatch.GetTimestamp();
-        _ = Writes.WaitIdle(timeout: WritesExitDrain);
-        var remaining = (WritesExitDrain - Stopwatch.GetElapsedTime(startingTimestamp: started));
-        if (remaining > TimeSpan.Zero) { _ = KeptWrites.WaitIdle(timeout: remaining); }
-    };
+    /// <summary>Reports the process exit drain duration, the process's kept record encoding time and its published
+    /// kept bytes, in that order.</summary>
+    public static event Action<TimeSpan, TimeSpan, long>? ExitWritesMeasured;
+
+    static WorldCompileSession() => AppDomain.CurrentDomain.ProcessExit += static (_, _) => DrainExitWrites();
+
+    private static void DrainExitWrites() {
+        var clock = Stopwatch.StartNew();
+        _ = Writes.WaitIdle(timeout: (ExitWriteBudget - clock.Elapsed));
+        // Leave the second half of the budget for the manifest and atomic rename.
+        _ = PublishKeptEvaluations(clock: clock, until: ExitWriteBudget, encodeUntil: (ExitWriteBudget / 2));
+        clock.Stop();
+        ExitWritesMeasured?.Invoke(clock.Elapsed, KeptEncodingTime, Interlocked.Read(location: ref KeptBytesPublished));
+    }
 
     private static void WaitForWrites() {
-        if (Writes.Unfinished > 0) { _ = Writes.WaitIdle(timeout: WritesExitDrain); }
+        if (Writes.Unfinished > 0) { _ = Writes.WaitIdle(timeout: WriteReadWait); }
     }
     /// <inheritdoc />
     public WorldComposedDocument? ReadComposition(string key) {
@@ -124,11 +132,7 @@ public sealed partial class WorldCompileSession {
     void IWorldCompositionStore.WriteLayer(string key, Action<BinaryWriter> write) =>
         ScheduleWrite(identity: CompositionLayerIdentity, key: key, write: write);
     private static WorldComposedDocument ReadImage(BinaryReader reader) {
-        var inputs = new CompileInput[BinaryCacheEntry.ReadCount(reader: reader)];
-
-        for (var index = 0; (index < inputs.Length); index++) {
-            inputs[index] = new CompileInput(reader.ReadString(), ((CompileInputKind)reader.ReadByte()), reader.ReadString());
-        }
+        var inputs = ReadInputs(reader: reader);
         var reach = reader.ReadInt32();
         var json = ReadBytes(reader: reader);
         var links = new WorldComposedLink[BinaryCacheEntry.ReadCount(reader: reader)];
@@ -165,12 +169,7 @@ public sealed partial class WorldCompileSession {
         }
     }
     private static void WriteImage(WorldComposedDocument image, IReadOnlyList<CompileInput> inputs, BinaryWriter writer) {
-        writer.Write(value: inputs.Count);
-        foreach (var input in inputs) {
-            writer.Write(value: input.Path);
-            writer.Write(value: ((byte)input.Kind));
-            writer.Write(value: input.ContentHash);
-        }
+        WriteInputs(writer: writer, inputs: inputs);
         writer.Write(value: image.Reach);
         writer.Write(value: image.ComposedJson.Length);
         writer.Write(buffer: image.ComposedJson);
