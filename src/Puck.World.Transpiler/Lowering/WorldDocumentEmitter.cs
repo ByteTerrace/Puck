@@ -1103,7 +1103,13 @@ public static partial class WorldDocumentEmitter {
     // of its own, standing for the root when the call does (WorldDocumentView.StandIn), and one merge lands it in the
     // target (MergeOverlay). The overlay is the one thing the body writes into, so what the expansion wrote is the
     // overlay and its entries.
-    private static void ExpandTemplateInvocation(CallExpressionNode call, JsonObject target, DocumentScope scope) {
+    private static DocumentKeptEvaluations.ExpansionStamp? ReplayTemplateInvocation(CallExpressionNode call, JsonObject landing, DocumentScope scope, JsonObject? prefix) {
+        if (prefix is null) { return ExpandTemplateInvocation(call: call, target: landing, scope: scope, proving: true); }
+        using var standing = WorldDocumentView.StandIn(overlay: prefix, scope: scope, target: landing);
+        return ExpandTemplateInvocation(call: call, target: prefix, scope: scope, proving: true);
+    }
+
+    private static DocumentKeptEvaluations.ExpansionStamp? ExpandTemplateInvocation(CallExpressionNode call, JsonObject target, DocumentScope scope, bool proving = false) {
         var overlay = new JsonObject();
         var pointer = scope.CurrentPointer;
 
@@ -1118,17 +1124,20 @@ public static partial class WorldDocumentEmitter {
                     scope.RuleBinders.Count != 0)
                     ? null : $"{WorldDocumentView.IsRoot(scope: scope, target: target)}:{scope.Annotations.GetValueOrDefault(key: "IncludeTests") is not false}:{TemplatePoolBindings(scope: scope)}";
 
-                DocumentLowering.ExpandTemplateOverlay(
+                return DocumentLowering.ExpandTemplateOverlay(
                     call: call,
                     context: context,
                     entries: isolated,
+                    landing: target,
                     overlay: ref overlay,
+                    proving: proving,
+                    replay: ReplayTemplateInvocation,
                     scope: scope,
                     sink: ProcessStatement
                 );
             } finally {
                 isolated?.Dispose();
-                MergeOverlay(entries: isolated?.Entries, overlay: overlay, pointer: pointer, scope: scope, target: target);
+                if (!proving) { MergeOverlay(entries: isolated?.Entries, overlay: overlay, pointer: pointer, scope: scope, target: target); }
             }
         }
     }

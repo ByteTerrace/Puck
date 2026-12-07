@@ -6,7 +6,7 @@ using Puck.Transpiler.Units;
 namespace Puck.Transpiler.Lowering;
 
 internal readonly record struct DocumentBindingKey(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination, object? Position = null);
-internal readonly record struct DocumentBindingValue(JsonNode? Node, int Height);
+internal readonly record struct DocumentBindingValue(JsonNode? Node, DocumentDepth Height);
 
 // A by-need parameter typically has one reader. Hold that read inline and index only additional destinations.
 internal sealed class DocumentBindingMemo {
@@ -15,7 +15,7 @@ internal sealed class DocumentBindingMemo {
     private Dictionary<DocumentBindingKey, DocumentBindingValue>? m_more;
 
     public bool TryGetValue(DocumentBindingKey key, out DocumentBindingValue value) {
-        if ((m_value.Height != 0) && (m_key == key)) {
+        if ((m_value.Height.Bindings != 0) && (m_key == key)) {
             value = m_value;
             return true;
         }
@@ -24,14 +24,14 @@ internal sealed class DocumentBindingMemo {
     }
 
     public void Set(DocumentBindingKey key, DocumentBindingValue value) {
-        if ((m_value.Height == 0) || (m_key == key)) {
+        if ((m_value.Height.Bindings == 0) || (m_key == key)) {
             if (DocumentKeptEvaluations.Proving) {
-                DocumentKeptEvaluations.NoteProofMutation(owner: this, previous: m_value.Node, serial: m_value.Height,
-                    restore: static (owner, _, previous, height) => {
+                DocumentKeptEvaluations.NoteProofMutation(owner: this, previous: m_value,
+                    restore: static (owner, _, previous, _) => {
                         var memo = (DocumentBindingMemo)owner;
 
-                        if (height == 0) { memo.m_key = default; }
-                        memo.m_value = new(Node: (JsonNode?)previous, Height: (int)height);
+                        memo.m_value = (DocumentBindingValue)previous!;
+                        if (memo.m_value.Height.Bindings == 0) { memo.m_key = default; }
                     });
             }
             (m_key, m_value) = (key, value);

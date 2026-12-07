@@ -724,7 +724,10 @@ public static class CartridgeDocumentEmitter {
         );
     }
     // Lowers under `budget`, which the compile's import walk may already have charged.
-    private static CompilationResult<JsonObject> Lower(DocumentNode document, DiagnosticBag diagnostics, SourceMap? sourceMap, DocumentEvaluationBudget budget) {
+    private static CompilationResult<JsonObject> Lower(DocumentNode document, DiagnosticBag diagnostics, SourceMap? sourceMap, DocumentEvaluationBudget budget) =>
+        DocumentEvaluationBudget.RunLowering(lower: () => LowerOnStack(document: document, diagnostics: diagnostics, sourceMap: sourceMap, budget: budget));
+
+    private static CompilationResult<JsonObject> LowerOnStack(DocumentNode document, DiagnosticBag diagnostics, SourceMap? sourceMap, DocumentEvaluationBudget budget) {
         var root = new JsonObject();
         var scope = new DocumentScope(
             vocabulary: CartridgeVocabulary.Instance,

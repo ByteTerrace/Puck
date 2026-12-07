@@ -28,6 +28,8 @@
              WasmEnableSIMD/WasmEnableExceptionHandling stay at their SDK defaults; single-threaded per the plan's own
              API contract (JSON-string marshalling, no cross-thread state). -->
         <WasmEnableThreads>false</WasmEnableThreads>
+        <!-- The browser lowers on its only thread. Cover DocumentEvaluationBudget's stack reservation in the link. -->
+        <EmccStackSize>8MB</EmccStackSize>
         <!-- Mono's runtime is the flavour that serves the editing loop, and only ahead of time. Measured over the
              island under Node (the project README's "Performance" table): Mono AOT composes the island in about a
              sixth of the time Mono's interpreter takes and in a small fraction of CoreCLR's interpreter, and
