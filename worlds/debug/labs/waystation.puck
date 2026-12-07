@@ -22,7 +22,7 @@ import "lab-kit"
 
 // The rain raises a mist: the far hillside goes into it in a downpour and stands clear when the rain stops.
 // It has a voice: a hiss and a low roar everywhere, and a drumming on the porch's glass heard under it.
-rainfall(scatter: "#6E7888", mist: { clear: 0.002, downpour: 0.008 }, sound: { hiss: 0.3, body: 0.6, patter: 0.2 })
+rainfall(scatter: "#6E7888", mist: { clear: 0.002, downpour: 0.008 }, sound: { hiss: 0.3, body: 0.6, patter: 1 })
 rainfallPatter("waystation-porch-patter", [-5, 1.6, -1.1], 5, inner: 2.2)
 
 audio {

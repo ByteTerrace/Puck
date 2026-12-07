@@ -1,8 +1,7 @@
 {
   "schema": "puck.synthesizer-patch.v1",
   "name": "rainfall-patter-high",
-  "oscillator": "Pulse",
-  "dutyThousandths": 1,
+  "oscillator": "Dust",
   "attackFrames": 4800,
   "sustainThousandths": 1000,
   "releaseFrames": 4800,

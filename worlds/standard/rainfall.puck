@@ -331,7 +331,7 @@ template rainfall(
     if sound != null {
       rainfallHiss = rainfall * (sound.hiss ?? 0.3)
       rainfallBody = rainfall * (sound.body ?? 0.6)
-      rainfallPatter = rainfall * (sound.patter ?? 0.2)
+      rainfallPatter = rainfall * (sound.patter ?? 1)
     }
     rainfallEased = rainfallSeconds
   }
@@ -345,7 +345,7 @@ template rainfall(
       world {
         slot rainfallHiss = (start * (sound.hiss ?? 0.3)) bounds(0.0..8.0)
         slot rainfallBody = (start * (sound.body ?? 0.6)) bounds(0.0..8.0)
-        slot rainfallPatter = (start * (sound.patter ?? 0.2)) bounds(0.0..8.0)
+        slot rainfallPatter = (start * (sound.patter ?? 1)) bounds(0.0..8.0)
       }
     }
     patches [

@@ -327,9 +327,6 @@ before the next.
 - **A speaker's gain cannot read the cover over the listener.** The hiss is as loud under the porch as in the yard;
   only an authored bed, such as the patter's, knows where a roof is. The ground window holds the answer on the render
   side and the audio director does not read it.
-- **The synth has no source of scattered strikes.** The patter's drops are three pulse trains whose rates wander, so
-  a long listen finds their rhythm. A voice triggered at seeded random intervals would make drops, drips and
-  splashes properly.
 - **A drip line is an axis-aligned box in an open ground column.** An anchored emitter's cell does not turn, so an
   edge that runs across the axes takes a box as wide as its diagonal, and a drop born in a column the ground window
   reads as covered has no ground to land on and is not drawn: a line closer to its lip than a column is hidden.

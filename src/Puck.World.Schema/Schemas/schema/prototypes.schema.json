@@ -1190,6 +1190,7 @@
                             "Triangle",
                             "Sine",
                             "Noise",
+                            "Dust",
                             null
                           ],
                           "title": "SynthOscillator"

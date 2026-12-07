@@ -6178,7 +6178,7 @@ export type StringListNullable = (string | null)[];
 
 export type SynthFilter = "LowPass" | "BandPass" | "HighPass";
 
-export type SynthOscillator = "Pulse" | "Saw" | "Triangle" | "Sine" | "Noise";
+export type SynthOscillator = "Pulse" | "Saw" | "Triangle" | "Sine" | "Noise" | "Dust";
 
 export type SynthPatchDocument = {
   schema?: string | null;

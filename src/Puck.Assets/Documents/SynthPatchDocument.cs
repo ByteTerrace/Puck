@@ -4,7 +4,7 @@ namespace Puck.Assets.Documents;
 
 /// <summary>Specifies the oscillator a synth voice renders — the deterministic fixed-point repertoire of the world
 /// voice synth (sine as a complex rotor, phase-accumulator pulse/saw/triangle, a seeded pseudo-random noise
-/// stream).</summary>
+/// stream, seeded scattered strikes).</summary>
 public enum SynthOscillator {
     /// <summary>A rectangular pulse wave; <see cref="SynthPatchDocument.DutyThousandths"/> sets its duty cycle.</summary>
     Pulse,
@@ -17,6 +17,9 @@ public enum SynthOscillator {
     /// <summary>A seeded pseudo-random noise stream; <see cref="SynthPatchDocument.Polynomial"/> selects its
     /// character.</summary>
     Noise,
+    /// <summary>Scattered strikes: single-frame impulses at seeded random moments, <see cref="SynthPatchDocument.PitchMillihertz"/>
+    /// of them a second on average (its vibrato makes the rate wander), each rung by the patch's filter.</summary>
+    Dust,
 }
 /// <summary>Specifies which part of a voice's spectrum its filter passes.</summary>
 public enum SynthFilter {
