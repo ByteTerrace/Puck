@@ -9,7 +9,7 @@ let quarter = eased(0.75, 3)
 state {
   world {
     slot count = 0
-    slot total = 0
+    slot total = 0.0
   }
 }
 
