@@ -1848,10 +1848,10 @@ interface fixes, and a bound row fills an array member in that pass's own World
 group block; each is written only when its value moves. Arrays live in shared
 regions keyed by row and element format, so two passes reading one row the same
 way read one copy; a row bound once is indexed per instance, so a board of
-sixty-four pieces is one binding; and the field lattice is a row the mirror
-reads like any other, so a field has one truth on the GPU. The mirror reads
-[the presentation view's](runtime-and-delivery.md#the-presentation-view) state
-interface, not a document.
+sixty-four pieces is one binding. Shade fields read named lattice cells directly
+from the presentation view. The view applies delivered cell writes in place, and
+each residency follows their change journal to update its sampled table. The
+mirror reads through [the presentation view's state interface](runtime-and-delivery.md#the-presentation-view).
 
 **A binding reads eased by default and the stored truth with `.$target`, for
 every consumer.** A HUD gauge, a camera operand, and a pipeline parameter answer

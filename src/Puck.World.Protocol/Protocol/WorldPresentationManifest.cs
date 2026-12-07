@@ -221,19 +221,6 @@ public sealed class WorldPresentationManifest {
         WorldBootWork.Count(amount: builder.PartsWalked, kind: WorldBootWork.ManifestPartsWalked);
         WorldBootWork.Count(amount: builder.PartsReplayed, kind: WorldBootWork.ManifestPartsReplayed);
         foreach (var region in definition.FieldRegions) { builder.AddFields(fields: region); }
-        // A scatter program's field rows, which the presentation restores into its own lattices to generate cells.
-        foreach (var placement in definition.Placements) {
-            if (placement?.Scatter?.Program is not { } scatterProgram) { continue; }
-            foreach (var field in Puck.SignedDistance.SdfSpatialProgram.Of(definition: scatterProgram).Fields) {
-                builder.Add(binding: new StateBinding(Key: null, Row: Puck.SignedDistance.SdfSpatialProgram.SplitField(field: field).Row, Target: false), conversion: WorldStateConversion.Row);
-            }
-        }
-        // A shade program's field rows, which the renderer carries for its field reads (WorldShadeFields).
-        foreach (var shade in (definition.ShadesRaw?.Values ?? [])) {
-            foreach (var field in Puck.SignedDistance.SdfShadeOps.FieldsOf(definition: shade)) {
-                builder.Add(binding: new StateBinding(Key: null, Row: Puck.SignedDistance.SdfSpatialProgram.SplitField(field: field).Row, Target: false), conversion: WorldStateConversion.Row);
-            }
-        }
 
         var clocks = (definition.Timeline.Clocks ?? []).Where(predicate: static clock => (clock is not null)).ToArray();
 
@@ -493,22 +480,13 @@ public sealed class WorldPresentationManifest {
             binding: StateBinding.Parse(token: token),
             conversion: WorldStateConversion.Color
         );
-        // What the field lattice's presentation reads: each height field's row whole, which its brick is baked from,
-        // and its color. The field rows live in the state section, whose rows the walk never reads.
+        // The bound colours of height fields. Their cells come directly from the delivered field view.
         public void AddFields(WorldFieldsSection? fields) {
             foreach (var row in (fields?.Fields ?? [])) {
                 if (!row.DrawsSurface) {
                     continue;
                 }
 
-                Add(
-                    binding: new StateBinding(
-                        Key: null,
-                        Row: row.Name,
-                        Target: false
-                    ),
-                    conversion: WorldStateConversion.Row
-                );
                 AddColor(token: row.Color);
             }
         }

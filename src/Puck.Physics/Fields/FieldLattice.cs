@@ -70,10 +70,11 @@ public sealed class FieldLattice {
     private static readonly WorkKind Steps = new("physics.fields.steps", "count", WorkClass.Deterministic);
     private static readonly WorkKind CellVisits = new("physics.fields.cell-visits", "count", WorkClass.Deterministic);
     private static readonly WorkKind BodyVisits = new("physics.fields.body-visits", "count", WorkClass.Deterministic);
+    private static readonly WorkKind PaintWork = new("physics.fields.paint-work", "count", WorkClass.Deterministic);
 
-    /// <summary>Executed lattice steps and kernel visits, outside simulation state and checkpoints. Readers take
+    /// <summary>Executed lattice steps, kernel visits and paint work, outside simulation state and checkpoints. Readers take
     /// differences of these process totals for a work window; skipped cadence ticks spend no lattice step.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(kinds: [Steps, CellVisits, BodyVisits], name: "physics.fields");
+    public static WorkCounterSet ProcessWork { get; } = new(kinds: [Steps, CellVisits, BodyVisits, PaintWork], name: "physics.fields");
 
     private readonly FixedQ4816 m_bodyCouplingCeiling;
     private readonly FixedQ4816 m_cellSize;
@@ -262,7 +263,7 @@ public sealed class FieldLattice {
 
         return FixedQ4816.FromRawBits(value: ((long)raw));
     }
-    private void ApplyNoiseFill(int field, FieldFillInput.Noise fill, bool trackDeltas, ulong worldSeed) {
+    private long ApplyNoiseFill(int field, FieldFillInput.Noise fill, bool trackDeltas, ulong worldSeed) {
         var value = Clamp(
             field: field,
             value: fill.Value
@@ -307,52 +308,32 @@ public sealed class FieldLattice {
                 }
             }
         }
+        return ((((long)m_width) * m_depth) * fill.Octaves);
     }
     private void ApplyPaintFill(int field, FieldFillInput fill, bool trackDeltas, ulong worldSeed) {
-        switch (fill) {
-            case FieldFillInput.Noise noise:
-                ApplyNoiseFill(
-                    field: field,
-                    fill: noise,
-                    trackDeltas: trackDeltas,
-                    worldSeed: worldSeed
-                );
-                break;
-            case FieldFillInput.Scatter scatter:
-                ApplyScatterFill(
-                    field: field,
-                    fill: scatter,
-                    trackDeltas: trackDeltas,
-                    worldSeed: worldSeed
-                );
-                break;
-            case FieldFillInput.Rect rect:
-                ApplyRectFill(
-                    field: field,
-                    fill: rect,
-                    trackDeltas: trackDeltas
-                );
-                break;
-            case FieldFillInput.Stroke stroke:
-                ApplyStrokeFill(
-                    field: field,
-                    fill: stroke,
-                    trackDeltas: trackDeltas
-                );
-                break;
-        }
+        var work = fill switch {
+            FieldFillInput.Noise noise => ApplyNoiseFill(field: field, fill: noise, trackDeltas: trackDeltas, worldSeed: worldSeed),
+            FieldFillInput.Scatter scatter => ApplyScatterFill(field: field, fill: scatter, trackDeltas: trackDeltas, worldSeed: worldSeed),
+            FieldFillInput.Rect rect => ApplyRectFill(field: field, fill: rect, trackDeltas: trackDeltas),
+            FieldFillInput.Stroke stroke => ApplyStrokeFill(field: field, fill: stroke, trackDeltas: trackDeltas),
+            _ => 0L,
+        };
+
+        ProcessWork.Add(amount: work, kind: PaintWork);
     }
     // Each cell centre's distance to the polyline is its least over the segments, exact in Q48.16: the projection's
     // parameter (FixedVector2.SegmentParameter) with one rounding, then the length of what is left. Only the cells in the
     // stroke's box, widened by its reach, are visited.
-    private void ApplyStrokeFill(int field, FieldFillInput.Stroke fill, bool trackDeltas) {
-        var value = Clamp(
+    private long ApplyStrokeFill(int field, FieldFillInput.Stroke fill, bool trackDeltas) {
+        var constant = Clamp(
             field: field,
             value: fill.Value
         );
         var reach = (fill.HalfWidth + fill.Falloff);
         var half = (m_cellSize / FixedQ4816.FromInteger(value: 2));
+
         var (minX, minZ, maxX, maxZ) = (fill.Points[0].X, fill.Points[0].Y, fill.Points[0].X, fill.Points[0].Y);
+        var columns = 0;
 
         foreach (var point in fill.Points) {
             minX = FixedQ4816.Min(x: minX, y: point.X);
@@ -374,13 +355,23 @@ public sealed class FieldLattice {
                 }
                 var centre = new FixedVector2(X: centreX, Y: centreZ);
                 var distance = FixedQ4816.MaxValue;
+                var closestSegment = 1;
+                var closestAmount = FixedQ4816.Zero;
+
+                columns++;
 
                 for (var segment = 1; (segment < fill.Points.Length); segment++) {
                     var start = fill.Points[(segment - 1)];
                     var along = (fill.Points[segment] - start);
-                    var nearest = FixedVector2.Lerp(amount: FixedVector2.SegmentParameter(point: (centre - start), segment: along), from: start, to: fill.Points[segment]);
+                    var amount = FixedVector2.SegmentParameter(point: (centre - start), segment: along);
+                    var nearest = FixedVector2.Lerp(amount: amount, from: start, to: fill.Points[segment]);
+                    var candidate = (centre - nearest).Length;
 
-                    distance = FixedQ4816.Min(x: distance, y: (centre - nearest).Length);
+                    if (candidate < distance) {
+                        distance = candidate;
+                        closestSegment = segment;
+                        closestAmount = amount;
+                    }
                 }
                 if (distance > reach) {
                     continue;
@@ -389,6 +380,9 @@ public sealed class FieldLattice {
                 var share = ((distance <= fill.HalfWidth)
                     ? FixedQ4816.One
                     : (FixedQ4816.One - ((distance - fill.HalfWidth) / fill.Falloff)));
+                var value = ((fill.Values is { } values)
+                    ? Clamp(field: field, value: FixedQ4816.Lerp(amount: closestAmount, from: values[(closestSegment - 1)], to: values[closestSegment]))
+                    : constant);
 
                 for (var y = 0; (y < m_layers); y++) {
                     var cell = CellIndex(
@@ -406,13 +400,15 @@ public sealed class FieldLattice {
                 }
             }
         }
+        return (((long)columns) * (fill.Points.Length - 1));
     }
-    private void ApplyRectFill(int field, FieldFillInput.Rect fill, bool trackDeltas) {
+    private long ApplyRectFill(int field, FieldFillInput.Rect fill, bool trackDeltas) {
         var value = Clamp(
             field: field,
             value: fill.Value
         );
         var half = (m_cellSize / FixedQ4816.FromInteger(value: 2));
+        var columns = 0;
 
         for (var z = 0; (z < m_depth); z++) {
             var centreZ = ((m_origin.Z + (m_cellSize * FixedQ4816.FromInteger(value: z))) + half);
@@ -434,6 +430,7 @@ public sealed class FieldLattice {
                     continue;
                 }
 
+                columns++;
                 for (var y = 0; (y < m_layers); y++) {
                     SetPaintValue(
                         cell: CellIndex(
@@ -448,8 +445,9 @@ public sealed class FieldLattice {
                 }
             }
         }
+        return columns;
     }
-    private void ApplyScatterFill(int field, FieldFillInput.Scatter fill, bool trackDeltas, ulong worldSeed) {
+    private long ApplyScatterFill(int field, FieldFillInput.Scatter fill, bool trackDeltas, ulong worldSeed) {
         var value = Clamp(
             field: field,
             value: fill.Value
@@ -464,6 +462,7 @@ public sealed class FieldLattice {
             val2: fill.Radius
         );
         var radiusSquared = (radius * radius);
+        var queries = 0L;
 
         for (var z = 0; (z < m_depth); z++) {
             for (var x = 0; (x < m_width); x++) {
@@ -475,6 +474,7 @@ public sealed class FieldLattice {
 
                 for (var dz = -1; (!hit && (dz <= 1)); dz++) {
                     for (var dx = -1; (!hit && (dx <= 1)); dx++) {
+                        queries++;
                         var (px, pz) = Pcg3dLatticeNoise.ScatterPoint(
                             blockX: (blockX + dx),
                             blockZ: (blockZ + dz),
@@ -507,6 +507,7 @@ public sealed class FieldLattice {
                 }
             }
         }
+        return queries;
     }
     private static int[] CanonicalFields(IEnumerable<int> fields) => [.. fields.Distinct().OrderBy(keySelector: static field => field)];
     private static StateHandle[] CanonicalStates(IEnumerable<FieldScalarInput> inputs) => [.. inputs
@@ -1446,6 +1447,7 @@ public sealed class FieldLattice {
                 value: FixedQ4816.FromRawBits(value: raw[cell])
             );
         }
+        ProcessWork.Add(amount: raw.Length, kind: PaintWork);
 
         var afterDraw = false;
 

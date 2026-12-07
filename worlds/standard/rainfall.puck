@@ -525,33 +525,13 @@ function rainfallRunoffFall(ends, span, cell) = {
   width: cell / 10
   falloff: span
 }
-// A channel cut into the bed as strokes `step` metres long at most, each deeper toward the channel's `to` end than the
-// last, from `base` metres of bed.
-function rainfallRunoffChannel(channel, step, base, units) = let run = squareRoot(
-  ((channel.to[0] - channel.from[0]) * (channel.to[0] - channel.from[0])) +
-    ((channel.to[1] - channel.from[1]) * (channel.to[1] - channel.from[1]))
-) in
-let count = maximum(1, ceiling(run / step)) in
-map(
-  range(0, count),
-  i => {
-    $type: "stroke"
-    value: units * (base - (channel.depth[0] + ((channel.depth[1] - channel.depth[0]) * ((i + 0.5) / count))))
-    points [
-      [
-        (channel.from[0] + ((channel.to[0] - channel.from[0]) * (i / count)))
-        0
-        (channel.from[1] + ((channel.to[1] - channel.from[1]) * (i / count)))
-      ]
-      [
-        (channel.from[0] + ((channel.to[0] - channel.from[0]) * ((i + 1) / count)))
-        0
-        (channel.from[1] + ((channel.to[1] - channel.from[1]) * ((i + 1) / count)))
-      ]
-    ]
-    width: channel.width
-  }
-)
+// One stroke cuts the channel into the bed and interpolates its floor between the two endpoint depths.
+function rainfallRunoffChannel(channel, base, units) = {
+  $type: "stroke"
+  points [[channel.from[0], 0, channel.from[1]], [channel.to[0], 0, channel.to[1]]]
+  values: map(channel.depth, depth => units * (base - depth))
+  width: channel.width
+}
 // A rectangle of the lattice ({ minX, minZ, maxX, maxZ }) holding `value`.
 function rainfallRunoffRect(area, value) = area with { $type: "rect", value: value }
 
@@ -564,9 +544,8 @@ function rainfallRunoffRect(area, value) = area with { $type: "rect", value: val
 //                             is a basin with a rim, so water stands in it as a pool, as deep as its rim stands over its
 //                             low side, while the ground between them sheds its water down the fall.
 //   runoffChannel             each of `channels`, { from: [x, z], to: [x, z], width, depth: [atFrom, atTo] }, cut
-//                             into the bed `depth` metres deep, at most `channelDepth`, in steps `channelStep` metres
-//                             long, so a gutter that deepens toward its drain carries the water there. The humps stop
-//                             at a channel's edge.
+//                             into the bed at its two endpoint depths, at most `channelDepth`. The floor falls
+//                             continuously toward the deeper end. The humps stop at a channel's edge.
 // Each `drains` rectangle ({ minX, minZ, maxX, maxZ }) takes away the water that reaches it, and no rain falls on a
 // `sheltered` one (a roof's footprint). A drain takes only what its channel brings it, a share a step from each cell
 // beside it, so a large catchment wants several. In a downpour the rain adds `inflow` metres of water a second to every
@@ -585,7 +564,6 @@ template rainfallRunoff(
   hollows = 0.6,
   channels = [],
   channelDepth = 0.15,
-  channelStep = 1.5,
   drains = [],
   sheltered = [],
   inflow = 0.00001,
@@ -704,7 +682,7 @@ template rainfallRunoff(
         max: channelDepth * units,
         heightScale: 1 / units,
         simulationOnly: true,
-        paint: flatMap(channels, c => rainfallRunoffChannel(c, channelStep, channelDepth, units))
+        paint: map(channels, c => rainfallRunoffChannel(c, channelDepth, units))
       )
       table runoffDrain: Fixed domain(cellsOf(topology: runoff)) field(
         initial: 0,

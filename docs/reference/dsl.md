@@ -994,10 +994,16 @@ A shade program reads a field lattice's row with `field("row", point)`, or `fiel
 regions hold rows of one name: the row's value at the point in its own units, bilinear between cell centres in the
 layer the point's height stands in, and zero outside the lattice, as a placement program's read gives it. The renderer
 carries every row the world's shade programs read in the frame's sampled table (`SdfFrameSampled.TableFieldBaseWord`),
-at most `SdfShadeOps.MaxFields` of them, copied from the delivered state whenever a value moves, and a read finds its
+at most `SdfShadeOps.MaxFields` of them. Delivered cell changes update those rows in place, and a read finds its
 row by a key hashed from the name it writes (`SdfShadeOps.NameKey`). Validation refuses a name no field region holds.
 A read has no derivative, so it stays outside a `gradient`. The standard's `pooled` stands its pools where
 `rainfallRunoff`'s water is deep.
+
+A lattice row's `field(paint: ...)` accepts a `stroke` with XZ `points`, a `width`, and an optional `falloff`.
+Give it a constant `value` or a `values` list with one value per point. The lattice projects each cell centre
+onto the nearest segment and interpolates its endpoint values in Q48.16. At a tie it uses the first segment.
+Read `world.counters physics.fields` to see the process total for paint work. For example, a stroke charges
+one unit per segment tested and noise charges one per octave sampled in each column visited.
 
 ## One function, a value and a shade program
 

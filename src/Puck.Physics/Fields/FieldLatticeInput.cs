@@ -85,7 +85,7 @@ public abstract record FieldFillInput(int Field) {
     public sealed record Scatter(int Field, FixedQ4816 Value, int Spacing, int Radius, uint Seed) : FieldFillInput(Field);
     /// <summary>A stroke along a polyline: a cell within <paramref name="HalfWidth"/> of it takes the value, one within
     /// <paramref name="Falloff"/> beyond moves toward it by the share of the falloff it lies inside.</summary>
-    public sealed record Stroke(int Field, FixedQ4816 Value, FixedVector2[] Points, FixedQ4816 HalfWidth, FixedQ4816 Falloff) : FieldFillInput(Field);
+    public sealed record Stroke(int Field, FixedQ4816 Value, FixedVector2[] Points, FixedQ4816 HalfWidth, FixedQ4816 Falloff, FixedQ4816[]? Values = null) : FieldFillInput(Field);
     /// <summary>The document position of a per-cell draw fill — the host applies the drawn values itself
     /// (<see cref="FieldLattice.FillFromDraw"/>); this marker only preserves the paint order the fills before and
     /// after it apply in.</summary>

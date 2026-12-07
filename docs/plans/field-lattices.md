@@ -5,65 +5,6 @@ values reach the renderer. The standard's runoff (`rainfallRunoff` in `worlds/st
 case: a lattice of standing water that rain fills, `flow` runs downhill, and the waystation lab's pools and gutter
 show. The [physics skill](../../.claude/skills/physics/SKILL.md) maps the code.
 
-## A changed cell costs a cell
-
-**The gap.** The wire carries only the cells that changed (`FieldLattice.TakeDeltas`, turned into `FieldCellDelta`s
-by `WorldDocument.FinishSnapshot`), and the client widens them back to the whole row three times:
-`WorldDocumentStateView.ApplyFieldCells` reports the whole row as moved, the state mirror converts every element of it
-(`WorldDocumentStateView.ReadRow`), and `WorldShadeFields.Follow` copies the row into a new array, which the
-`SdfShadeField` constructor copies again. Then the frame's sampled table (`SdfWorldTables.PackFrameSampled`) packs
-every section again, every field's whole values among them, whenever any input changed, and compares every word
-against the region; only the GPU upload is narrowed, by `GpuRegion.Write`'s runs. In the lab that is 8,128 cells
-converted, copied twice and repacked on every lattice step.
-
-**The question.** Which cells of a lattice changed since a reader last looked?
-
-**What answers it today.** The authority's per-cell delta set (`m_deltas`, `TakeDeltas`) and the whole field's
-`ValueRevision`; nothing on the client keeps either.
-
-**The design.** The deltas carry through to the GPU. The client view holds each field's cells once, as the floats the
-renderer reads, applies a delivered delta in place and widens the field's dirty range (its first and last changed
-cell since the range was last taken). A shade program's field binding reads that view directly rather than through a
-mirror slot, so the mirror converts nothing for it. `WorldShadeFields` hands the renderer the view and the range,
-allocating nothing. The sampled table is packed by sections, each with its source's revision: an unchanged section is
-not packed again, and a field's section writes only its dirty range, which the region's runs then upload.
-
-**Neutral default and authored surface.** None: delivery is not authored.
-
-**Budget.** CPU work a step proportional to the cells that moved. Decay writes every wet cell each step, so in a
-downpour the work follows the wet cells, not the lattice.
-
-**Done when.** A host trace over the lab's downpour shows no `WorldShadeFields` allocation and no whole-table repack on
-a lattice step (`host.frames` and an allocation window), the GPU upload's words a step follow the moved cells
-(`world.counters`), and the pools still follow the water (a capture after `rainfall.set 0` and a minute of drying).
-
-## Paint is priced by its work
-
-**The gap.** A lattice's paint may hold at most 256 rows (`WorldFieldCapacity.MaxPaint`, checked by the topology
-validator with no diagnostic code). Paint runs only at a reseed and after a draw pass (`FieldLattice.Reseed`,
-`FillFromDraw`), never per step, and a fill's cost is the columns it touches times its own per-column work (a stroke's
-segments, a noise's octaves), so the count bounds neither the work nor the document. The standard's runoff met it: a
-fall painted as bands a cell wide passed it, so `rainfallRunoff` paints a fall as one stroke whose soft edge ramps
-across the lattice, and a channel as strokes a metre and a half long, so its floor falls in steps.
-
-**The question.** What does a lattice's paint cost, and what lets a channel's floor fall smoothly?
-
-**What answers it today.** The row count, which answers neither.
-
-**The design.** The count is deleted. Each fill reports its price at a reseed (the columns it touched times its
-per-column work), and the lattice's paint price is a `world.counters` row, so an author sees what a paint costs a boot
-without a refusal: paint is authoring work, which may use the machine's headroom. A stroke takes a value at each of
-its points (`values`) and interpolates along its length, so a falling channel is one stroke, and `rainfallRunoff`
-paints its channels so.
-
-**Neutral default and authored surface.** A stroke with one `value` paints as today. `values` is the new authored
-field.
-
-**Budget.** No per-step cost. A channel as one stroke costs fewer columns than its steps did.
-
-**Done when.** The lab's channel paints as one stroke a channel, its floor falls smoothly to the drains (the runoff's
-water runs the whole gutter in a capture after a minute of rain), and the paint price row reads the lab's paint.
-
 ## A lattice's water has a direction
 
 **The gap.** A running gutter shades as standing water. `StepFlow` works out each neighbour pair's flux and keeps only
@@ -85,8 +26,7 @@ running gutter streams.
 **Neutral default and authored surface.** `flow` with no `flux` writes nothing more. `rainfallRunoff` names its flux
 rows and `rainWet` takes how strongly flow streams the rings.
 
-**Budget.** Two more rows that move where the water moves; [the delivery above](#a-changed-cell-costs-a-cell) makes
-their cost the moved cells'.
+**Budget.** Two more rows that move where the water moves. The sampled table follows their delivered cell changes.
 
 **Done when.** A presented burst of the gutter shows its ripples moving toward the drains, and
 `test worlds/debug/labs/waystation-tests.puck --reproduce` holds its replay with the flux rows recorded.
