@@ -215,7 +215,7 @@ public sealed class InPlaceCarryPresentationLawTests {
         Assert.Equal(expected: FallSpeed, actual: Fall(continuity: EntityContinuity.Continuous), tolerance: Tolerance);
 
         // More crossings between two frames than the history holds: cut like a teleport, never read as a jump.
-        for (var crossing = 0; (crossing < 5); crossing++) {
+        for (var crossing = 0; (crossing <= WorldPoseCarries.Depth); crossing++) {
             position = (Up.Point(point: position) - new Vector3(x: 0f, y: Step, z: 0f));
             Deliver(client: client, continuity: EntityContinuity.Carry(carried: Up), position: position, tick: ++tick);
         }

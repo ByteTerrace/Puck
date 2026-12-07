@@ -120,7 +120,11 @@ public sealed class BodySweepRefusalLawTests {
         }
 
         using var fixture = Fixtures.FreshServer(definition: world);
-        var body = PoseRefusedWalker(at: new FixedVector3(X: FixedQ4816.One, Y: (FixedQ4816.MaxValue - Quarter), Z: FixedQ4816.One), body: fixture.JoinSeat());
+        var walking = JoinWalking(fixture: fixture);
+
+        fixture.Step();
+
+        var body = PoseRefusedWalker(at: new FixedVector3(X: FixedQ4816.One, Y: (FixedQ4816.MaxValue - Quarter), Z: FixedQ4816.One), body: walking);
         var before = WholeState(body: body);
 
         fixture.Step();
@@ -136,8 +140,13 @@ public sealed class BodySweepRefusalLawTests {
         // tapes' arrays differ in length, so a scratch reusing an array of the wrong length shows; the second tick is
         // the one where the scratch already holds the other body's arrays.
         using var fixture = Fixtures.FreshServer(definition: TiltedLatticeWorld());
-        var first = PoseRefusedWalker(at: new FixedVector3(X: FixedQ4816.One, Y: (FixedQ4816.MaxValue - Quarter), Z: FixedQ4816.One), body: fixture.JoinSeat(slot: 0), segments: 1);
-        var second = PoseRefusedWalker(at: new FixedVector3(X: FixedQ4816.FromInteger(value: 2L), Y: (FixedQ4816.MaxValue - FixedQ4816.FromDouble(value: 0.125)), Z: FixedQ4816.FromInteger(value: 3L)), body: fixture.JoinSeat(slot: 1), segments: 3);
+        var firstWalking = JoinWalking(fixture: fixture, segments: 1, slot: 0);
+        var secondWalking = JoinWalking(fixture: fixture, segments: 3, slot: 1);
+
+        fixture.Step();
+
+        var first = PoseRefusedWalker(at: new FixedVector3(X: FixedQ4816.One, Y: (FixedQ4816.MaxValue - Quarter), Z: FixedQ4816.One), body: firstWalking);
+        var second = PoseRefusedWalker(at: new FixedVector3(X: FixedQ4816.FromInteger(value: 2L), Y: (FixedQ4816.MaxValue - FixedQ4816.FromDouble(value: 0.125)), Z: FixedQ4816.FromInteger(value: 3L)), body: secondWalking);
         var firstBefore = WholeState(body: first);
         var secondBefore = WholeState(body: second);
 
@@ -175,14 +184,22 @@ public sealed class BodySweepRefusalLawTests {
             Uniform: new DocumentVector3(x: -3f, y: -4f, z: 0f)
         ),
     };
-    // Poses a walking body under the carrier's top, its core past it, with forward runs queued as that many tape segments,
-    // each a second long and each speaking a different strafe, so the segments' channels differ.
-    private static WorldBody PoseRefusedWalker(WorldBody body, FixedVector3 at, int segments = 1) {
-        body.Pose(pitchRadians: FixedQ4816.Zero, position: at, rollRadians: FixedQ4816.Zero, yawRadians: FixedQ4816.Zero);
+    // Joins a seat whose body walks forward runs queued as that many tape segments, each a second long and each speaking a
+    // different strafe, so the segments' channels differ. The run's first tick admits its scripts in the tick's input
+    // phase (TryAdmitScripts), which advances the owner's input epoch and rebinds the body's mapping before any step; the
+    // caller steps once to let that happen, so the comparison is about the step alone.
+    private static WorldBody JoinWalking(WorldFixture fixture, int slot = 0, int segments = 1) {
+        var body = fixture.JoinSeat(slot: slot);
 
         for (var segment = 0; (segment < segments); segment++) {
             body.EnqueueRun(intent: default(PlayerIntent).WithChannel(ordinal: ForwardOrdinal, value: FixedQ4816.One).WithChannel(ordinal: 1, value: (FixedQ4816.FromInteger(value: segment) / FixedQ4816.FromInteger(value: 4L))), seconds: 1f);
         }
+
+        return body;
+    }
+    // Poses a walking body under the carrier's top, its core past it.
+    private static WorldBody PoseRefusedWalker(WorldBody body, FixedVector3 at) {
+        body.Pose(pitchRadians: FixedQ4816.Zero, position: at, rollRadians: FixedQ4816.Zero, yawRadians: FixedQ4816.Zero);
 
         // The population admits each body to its tick (TryBeginOrdinaryAdvance) before the step begins. That latch is
         // the tick's, not the step's, and a refused body keeps it, so it is seeded here as the admission leaves it,
