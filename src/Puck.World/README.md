@@ -701,7 +701,13 @@ ahead of the camera when it meets none. With snapping on, the position snaps to
 the grid, or to the captured reference's lattice and faces, through
 `GridSnap`; with surface snapping on and an upward-facing surface under the
 aim, the snapped column drops back onto the surface, so a placement rests on a
-platform or a ramp instead of a lattice height. A bare `world.place` places the
+platform or a ramp instead of a lattice height. When the aim meets a wall or the
+side of another placement, the landing steps out along that surface's normal
+until the creation's material stands clear of it (by whole grid steps while
+snapping is on, exactly touching while it is off), then rests on the surface
+beneath it when surface snapping is on. Aiming at the side of the last
+placement therefore puts the next one beside it. The material is the boxes the
+validator judges overlap by (`WorldSocketMount.AddMaterial`). A bare `world.place` places the
 creation the seat holds, else another of the seat's current placement's
 creation, copying that creation's scale, yaw and solidity.
 
