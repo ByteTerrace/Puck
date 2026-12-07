@@ -826,7 +826,10 @@ are data there: the program's values (`threshold`, `softness`, `shadowTint`,
 `specularSize`, `combined`, `restore`, `bleed`, `form`) and an `ink` record
 (`standardInk`, `worlds/standard/ink.puck`). `celMaterial` composes
 the programs after the row's own (`shade [base.shade, cel(...)]`, then the ink), so a terrain or
-weathered row keeps its surface under the band. A world that wants every material styled names
+weathered row keeps its surface under the band. An element of a `shade` list may be
+`condition ? program : null`, decided when the document compiles, so a row carries a program only
+where it has work for it (`rainWetted` in `worlds/standard/rainfall.puck` composes its pools only
+on a row whose look has any). A world that wants every material styled names
 the program as its `render.shade` and turns its `render.styled` on; a row with
 `styled: continuousStyle` (`enabled: false`) stays unstyled under it. The engine
 holds no look of its own.

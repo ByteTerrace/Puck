@@ -899,7 +899,7 @@ puck shaders interface <source> [--write] [--echo]
 puck shaders loop-weight <file>... [--toolchain <directory>]
 puck shaders package <source> --output <directory> [--root <directory>] [--toolchain <directory>] [--cache <directory>] [--json]
 puck shaders pipeline <source> [--inspect] [--toolchain <directory>] [--cache <directory>]
-puck shaders specialize <world> [--tree <directory>] [--target dxil|spirv] [--cache <directory>] [--includes] [--compile] [--serial] [--profile <directory>] [--edit-probe]
+puck shaders specialize <world> [--tree <directory>] [--target dxil|spirv] [--cache <directory>] [--includes] [--compile] [--serial] [--profile <directory>] [--edit-probe] [--output <directory>] [--set]
 ```
 
 `compile` writes SPIR-V and DXIL for one HLSL source stage; `--entry` names its
@@ -935,6 +935,12 @@ bytecode bytes. `--profile` saves DXC pass timing reports on cache misses.
 `--edit-probe` adds a final round that changes one program's admitted output,
 reports changed and reused keys, and compiles its misses. That round refuses
 if the edit changes anything other than that program's three outputs.
+With `--compile`, `--output` writes one directory a program: the deployed
+kernels with that program's specialized kernels in their place, which
+`puck kernel-statistics --directory` reads, and the program's generated
+`sdf-shade.hlsli`, the HLSL those kernels were compiled from. `--set` plans one
+unit a kernel holding every program as an arm, as a cold boot does; it is
+refused with `--edit-probe` and `--output`.
 
 `compare` holds every compiled SPIR-V module (`.spv`) in one tree to the same
 file in another, byte for byte. Both trees are walked for SPIR-V, omitting
@@ -2450,8 +2456,8 @@ puck map worlds/debug/labs/highland.puck --output .claude/scratch/highland.png -
 - **The rectangle** defaults to the spawn points and fixed cameras, padded 40 m; `--bounds minX,minZ,maxX,maxZ` names
   one. `--pixels` sets the longer side (16 to 4096, default 512). North (-Z) is up.
 
-The ground's heights are one derived product (`WorldGroundHeights`) that `puck map`, `world.map` and the `worldMap`
-producer share.
+The ground's heights are one derived product (`WorldGroundHeights`) that `puck map`, `world.map`, the `worldMap`
+producer and the renderer's ground window (`render.ground`) share.
 
 - **Tiles:** the ground is the world's own lattice, anchored at its origin, so maps of one cell share their tiles. Each
   tile of 32 columns is derived from the part of the solid field that can hold a surface over it

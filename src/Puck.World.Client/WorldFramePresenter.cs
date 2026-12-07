@@ -201,6 +201,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
     // The analytic occluders the world's creations cast, appended to the authored ones each frame.
     private readonly WorldCreationOccluders m_creationOccluders = new();
+    // The ground window the boot world's frames carry (render.ground).
+    private readonly WorldFrameGround m_ground = new();
+    private readonly WorldShadeFields m_shadeFields = new();
     // Per-frame scratch for the listener policy: each joined seat's resolved view-camera pose, slot-indexed.
     private readonly WorldSeatCameraPose[] m_seatCameraPoses = new WorldSeatCameraPose[PlayerRoster.MaxSlots];
     private readonly Vector3[] m_lastSeatAnchorPosition = new Vector3[PlayerRoster.MaxSlots];
@@ -2504,6 +2507,11 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 Clock = m_client.StateMirror.Presented,
                 // render.lanes at the presented tick, resolved with the sky through the state mirror.
                 WorldLanes = lighting.Lanes,
+                Particles = lighting.Particles,
+                // render.ground round the first view's eye, as far as its derivation has landed.
+                Ground = m_ground.Follow(eye: ((m_frameViews.Count > 0) ? m_frameViews[0].Camera.Position : Vector3.Zero), field: m_client.StaticField, ground: m_client.Definition.Render.Ground),
+                // The lattice rows the shade programs read, at the presented state.
+                ShadeFields = m_shadeFields.Follow(definition: m_client.Definition, mirror: m_client.StateMirror),
             },
             // Off the live definition: a world.row.set render lands on the next frame, like the lighting.
             settings: WorldRenderSettings.FrameSettingsOf(definition: m_client.Definition, environment: in lighting, indirectTier: m_settings.IndirectTier, levers: m_settings,

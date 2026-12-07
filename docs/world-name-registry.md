@@ -881,6 +881,19 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `render.lanes[].value` | State | Binding | Binding | `WorldRenderLane.Value` |
 | `render.lanes[].value.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.lanes[].value{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.particles[].extent` | State | Binding | Binding | `WorldRenderParticles.Extent` |
+| `render.particles[].velocity` | State | Binding | Binding | `WorldRenderParticles.Velocity` |
+| `render.particles[].density` | State | Binding | Binding | `WorldRenderParticles.Density` |
+| `render.particles[].density.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.particles[].density{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.particles[].scatter` | State | Binding | Binding | `WorldRenderParticles.Scatter` |
+| `render.particles[].scatter.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.particles[].emission` | State | Binding | Binding | `WorldRenderParticles.Emission` |
+| `render.particles[].emission.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.particles[].luminance` | State | Binding | Binding | `WorldRenderParticles.Luminance` |
+| `render.particles[].luminance.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.particles[].luminance{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.particles[].at` | State | Binding | Binding | `WorldRenderParticles.At` |
 | `render.screenStandby.color` | State | Binding | Binding | `WorldScreenStandby.Color` |
 | `screens[].origin` | State | Binding | Binding | `WorldScreen.Origin` |
 | `screens[].right` | State | Binding | Binding | `WorldScreen.Right` |
@@ -6770,6 +6783,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `render.sky.keys[].layers{*}[view].destination` | `WorldRenderSkyLayer.View.Destination` | a destination name |
 | `render.sky.keys[].layers{*}[far].name` | `WorldRenderSkyLayer.Far.Name` | a sky layer name a section key addresses |
 | `render.lanes[].name` | `WorldRenderLane.Name` | a render lane's name, which a creation's lane members write |
+| `render.particles[].name` | `WorldRenderParticles.Name` | a particle emitter's name |
 | `render.devices[].name` | `WorldDeviceProfile.Name` | a device profile's name, which a host selects the profile by (WorldDeviceProfiles.Find) |
 | `render.devices[].match` | `WorldDeviceProfile.Match` | a device match pattern |
 | `render.devices[].rules.build` | `RuleCostCalibration.Build` | what measured a rule cost calibration |

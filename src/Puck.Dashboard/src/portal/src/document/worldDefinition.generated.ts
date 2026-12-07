@@ -6176,6 +6176,8 @@ export type StringList = (string | null)[];
 
 export type StringListNullable = (string | null)[];
 
+export type SynthFilter = "LowPass" | "BandPass" | "HighPass";
+
 export type SynthOscillator = "Pulse" | "Saw" | "Triangle" | "Sine" | "Noise";
 
 export type SynthPatchDocument = {
@@ -6194,6 +6196,9 @@ export type SynthPatchDocument = {
   vibratoRateMillihertz?: number | null;
   durationFrames?: number | null;
   pitchFromCueArgument?: boolean;
+  filter?: SynthFilter | null;
+  filterCutoffMillihertz?: number | null;
+  filterResonanceThousandths?: number | null;
 };
 
 export type TableRow = {
@@ -13942,6 +13947,14 @@ export type WorldRenderDefaults = {
    */
   lanes?: (WorldRenderLane | null)[] | null;
   /**
+   * The world's particle emitters (WorldRenderParticles), at most MaxEmitters, each a field of generated particles drawn about every view. Rows merge across imports by name. Absent draws none.
+   */
+  particles?: (WorldRenderParticles | null)[] | null;
+  /**
+   * The window of the world's ground lattice the renderer follows (WorldRenderGround), which tells a landing particle and a shading program what stands over a point. Absent derives none, and every reader finds nothing over any point.
+   */
+  ground?: WorldRenderGround | null;
+  /**
    * The default shading program inherited by materials without their own.
    */
   shade?: ShadeReference;
@@ -14090,6 +14103,21 @@ export type WorldRenderFog = {
    * The Henyey-Greenstein anisotropy of the light of the bodies that cast light (every directional light) which the fog scatters toward the eye, in [0, 0.9]: the fog glows about them, brightest toward a low sun, the more sharply the higher it is. Absent or zero scatters none, so the fog is its colour alone.
    */
   anisotropy?: BindableScalar;
+};
+
+export type WorldRenderGround = {
+  /**
+   * How far the window reaches each way from the eye, positive. The window is derived a few metres wider, and one round the eye takes its place as the eye moves.
+   */
+  reach: number;
+  /**
+   * The edge of one column, in [0.05, 4]: finer follows smaller covers and costs more to derive and carry. Absent is a quarter of a metre.
+   */
+  cell?: number;
+  /**
+   * The height a column's search starts from: a column holds the highest surface below it. Absent is 300.
+   */
+  top?: number;
 };
 
 export type WorldRenderHaze = {
@@ -14621,6 +14649,100 @@ export type WorldRenderMedium = {
    * The linear RGB in-scatter in nits. Supply this or the colour and luminance.
    */
   radiance?: DocumentVector3;
+};
+
+export type WorldRenderParticleBurst = {
+  /**
+   * The particles one landing throws, 1 to MaxCount.
+   */
+  count: number;
+  /**
+   * The seconds each thrown particle flies, in (0, 4].
+   */
+  life: number;
+  /**
+   * The speed the fastest leaves at; each leaves at between half of it and all of it.
+   */
+  speed: number;
+  /**
+   * The share of a thrown particle's speed that is upward, in [0, 1]; the rest is outward. Absent is a half.
+   */
+  lift?: number;
+  /**
+   * The acceleration that pulls each down. Absent is standard gravity.
+   */
+  gravity?: number;
+};
+
+export type WorldRenderParticles = {
+  /**
+   * The emitter's name, unique among the composed document's emitters. Rows merge across imports by name.
+   */
+  name: string;
+  /**
+   * The half extents of the cell the field fills about each view, positive on every axis. The cell shrinks, holding the density, where the particles it would hold pass the frame's share of SdfParticleEmitter.MaxParticles.
+   */
+  extent: DocumentVector3;
+  /**
+   * A particle's width, positive.
+   */
+  width: number;
+  /**
+   * The velocity the field drifts at, in world space. Absent is still.
+   */
+  velocity?: DocumentVector3;
+  /**
+   * The particles in each cubic metre of the cell. Bindable, so a world keys it on a clock or binds it to a state row. Absent is zero, which draws none.
+   */
+  density?: BindableScalar;
+  /**
+   * The share of the emitter's speed a particle's own may exceed it by, in [0, 1], so the field shears as it drifts instead of moving as one. Absent is zero.
+   */
+  speedSpread?: number;
+  /**
+   * The seconds of travel a particle's streak covers, in [0, 1]. Absent is zero, a point.
+   */
+  exposure?: number;
+  /**
+   * BindableColor's grammar: the share of the light reaching a particle that it returns toward the eye: the sky's about it, each directional light's and each point light's that reaches it, none of them shadowed. Absent returns none.
+   */
+  scatter?: BindableColor;
+  /**
+   * BindableColor's grammar: the colour a particle emits, at Luminance. Absent is white at the supplied luminance.
+   */
+  emission?: BindableColor;
+  /**
+   * The luminance, in nits, a particle emits an Emission of one at. Absent is zero, which emits none.
+   */
+  luminance?: BindableScalar;
+  /**
+   * The share of the cell's half extent a particle's light fades to nothing over at the cell's faces, in (0, 1], so none appears at full strength where the field repeats. Absent is a quarter.
+   */
+  fade?: number;
+  /**
+   * The anisotropy a particle returns a light's by, strictly between −1 and 1 (the Henyey-Greenstein parameter): zero returns it alike every way, a positive value mostly onward, so a particle between the eye and a light is the brightest. Absent is zero.
+   */
+  phase?: number;
+  /**
+   * The seed every particle's place is hashed with. Absent is zero.
+   */
+  seed?: number;
+  /**
+   * Whether a particle lands on the world's ground window (WorldRenderGround): one below the highest surface over it, along the way it came, is not drawn, so none falls under a roof or through the ground. Absent is false: a particle is hidden only by the surfaces a view draws in front of it. In a world with no ground window nothing stands over any particle.
+   */
+  lands?: boolean;
+  /**
+   * What a particle throws where it lands (WorldRenderParticleBurst). Absent throws nothing. Read only while Lands.
+   */
+  burst?: WorldRenderParticleBurst | null;
+  /**
+   * The world position the cell stands at: every view draws that one cell, whose density is cut, holding its size, where it would pass the frame's share of particles. A particle that leaves it by one face returns by the opposite one, and one that lands is hidden only below the surface under it, since it comes from its cell and not from the sky. Absent, the field fills a cell about each view.
+   */
+  at?: DocumentVector3;
+  /**
+   * Whether a particle starts each crossing of the cell's fastest axis at rest and gathers speed steadily, crossing in the time Velocity gives, as a thing let fall does: its speed there runs from nothing to twice the velocity's. Absent is false, a steady drift.
+   */
+  accelerates?: boolean;
 };
 
 /**

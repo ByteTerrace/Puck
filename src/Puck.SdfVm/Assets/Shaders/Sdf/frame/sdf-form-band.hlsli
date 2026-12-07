@@ -1,6 +1,7 @@
 // The frame's form bands (SdfFormBand), read from the frame's sampled table (SdfFrameSampled's band layout): a front that
 // sweeps over one run of dynamic-transform slots, cutting the run's draws on the side it has not built or has already
-// dissolved, an emissive edge on the side that stays, and the motes the mote pass flies off or onto the surface it crosses.
+// dissolved, an emissive edge on the side that stays, and the motes the particle pass flies off or onto the surface it
+// crosses (passes/sdf-particles.comp.hlsl).
 // The front's place at a surface point is one formula (sdfFormBandAhead), which the raster's cut, the views pass's edge and
 // every mote's birth read alike, so the three agree. Requires sdfFrameSampled from the including interface.
 #ifndef SDF_FORM_BAND_HLSLI

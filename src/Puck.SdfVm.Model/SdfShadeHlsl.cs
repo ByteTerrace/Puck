@@ -74,6 +74,7 @@ public static partial class SdfShadeHlsl {
         text.Append("#define SDF_SHADE_READ_PAINT ").Append((uint)SdfShadeReads.PaintCoverage).Append("u\n");
         text.Append("#define SDF_SHADE_READ_PROBE_SHARE ").Append((uint)SdfShadeReads.ProbeShare).Append("u\n");
         text.Append("#define SDF_SHADE_READ_EDGES ").Append((uint)SdfShadeReads.Edges).Append("u\n");
+        text.Append("#define SDF_SHADE_READ_OVERHEAD ").Append((uint)SdfShadeReads.Overhead).Append("u\n");
         text.Append("#define SDF_SHADE_PHASES ").Append(SdfShadeProgram.PhaseCount).Append("u\n");
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_EDGE_FAR {SdfShadeOps.EdgeFar:0.0}\n");
 
@@ -370,10 +371,34 @@ SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) {
         var text = new StringBuilder(value: carryOnly ? "" : "SdfShadeOutputs outputs = (SdfShadeOutputs)0;\n");
         var operations = 0;
 
-        for (var i = 0; (i < values.Count); i++) {
+        if (plan is null) {
+            var owners = LazySides(roots: program.Straight.Outputs.Where(predicate: o => (o.Phase == phase)).Select(selector: static o => o.Value.Index), values: values);
+
+            EmitOwned(owner: (-1, 0));
+
+            // The values one owner holds, in dependency order: the phase's own (owner -1), or one side of a select.
+            void EmitOwned((int Select, int Side) owner) {
+                for (var i = 0; (i < values.Count); i++) {
+                    if (owners[i] != owner) { continue; }
+                    var value = values[i];
+
+                    operations++;
+                    if ((value.Op != SdfShadeOp.Select) || !Array.Exists(array: owners, match: o => (o.Select == i))) {
+                        AppendValue(program: program, text: text, value: value);
+                        continue;
+                    }
+                    text.Append(System.Globalization.CultureInfo.InvariantCulture, $"precise {Type(value.Result.Type)} v{i};\n[branch] if (v{value.Operands[0].Index}.x != 0.0) {{\n");
+                    EmitOwned(owner: (i, 1));
+                    text.Append(System.Globalization.CultureInfo.InvariantCulture, $"v{i} = v{value.Operands[1].Index};\n}} else {{\n");
+                    EmitOwned(owner: (i, 2));
+                    text.Append(System.Globalization.CultureInfo.InvariantCulture, $"v{i} = v{value.Operands[2].Index};\n}}\n");
+                }
+            }
+        }
+        for (var i = 0; ((plan is not null) && (i < values.Count)); i++) {
             var value = values[i];
 
-            if ((plan is null) || (carryOnly ? plan.Invariant[i] : (!plan.Invariant[i] || plan.Rematerialized[i]))) {
+            if (carryOnly ? plan.Invariant[i] : (!plan.Invariant[i] || plan.Rematerialized[i])) {
                 AppendValue(program: program, text: text, value: value);
                 operations++;
             } else if (!carryOnly && (Array.IndexOf(array: plan.Carried, value: i) is var slot and >= 0)) {
@@ -397,6 +422,45 @@ SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) {
         // One update per phase keeps instrumentation out of the straight-line body's mutable dependency chain.
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $"sdfWorkShadeOperations += {operations}u;\n");
         return text.ToString();
+    }
+    // A select's side is computed under a branch when the values only that side reads cost at least this much work, in
+    // the op table's units less the interpreter's dispatch; a cheaper side stays in line, where a ternary costs less.
+    private const uint LazySideWork = 64u;
+
+    // For each value of a phase, the select and its side (operand 1 or 2) that alone read it, directly or through
+    // values they alone read, or (-1, 0) for a value the phase computes everywhere. A specialized arm computes an owned
+    // value only where its select takes that side, so a pixel pays for a costly term only where the term shows. The
+    // interpreter computes every value and the results agree, since an op has no effect but its value. Selects are
+    // visited in dependency order, so a value two nested selects could own goes to the inner one.
+    private static (int Select, int Side)[] LazySides(IReadOnlyList<SdfShadeInstruction> values, IEnumerable<int> roots) {
+        var owners = new (int Select, int Side)[values.Count];
+        var uses = new List<(int Reader, int Position)>[values.Count];
+        var rooted = new bool[values.Count];
+        var member = new bool[values.Count];
+
+        Array.Fill(array: owners, value: (-1, 0));
+        foreach (var root in roots) { rooted[root] = true; }
+        for (var i = 0; (i < values.Count); i++) {
+            uses[i] = [];
+            for (var position = 0; (position < values[i].Operands.Count); position++) { uses[values[i].Operands[position].Index].Add(item: (i, position)); }
+        }
+        for (var select = 0; (select < values.Count); select++) {
+            if (values[select].Op != SdfShadeOp.Select) { continue; }
+            for (var side = 1; (side <= 2); side++) {
+                var work = 0u;
+
+                Array.Clear(array: member);
+                for (var i = (select - 1); (i >= 0); i--) {
+                    member[i] = (!rooted[i] && (uses[i].Count != 0) && uses[i].TrueForAll(match: use => (((use.Reader == select) && (use.Position == side)) || member[use.Reader])));
+                    if (member[i]) { work += (SdfShadeOps.Get(op: values[i].Op).Work - SdfShadeOps.DispatchWork); }
+                }
+                if (work < LazySideWork) { continue; }
+                for (var i = 0; (i < select); i++) {
+                    if (member[i] && (owners[i].Select < 0)) { owners[i] = (select, side); }
+                }
+            }
+        }
+        return owners;
     }
     private static void AppendValue(StringBuilder text, SdfShadeInstruction value, SdfShadeProgram program) {
         var result = value.Result;
@@ -478,6 +542,41 @@ precise float sdfShadeShape(uint2 slice, uint relative, float3 position, float f
         data0.x = asfloat(((slice.x + table) << SDF_CONVEX_COUNT_BITS) | (reference & ((1u << SDF_CONVEX_COUNT_BITS) - 1u)));
     }
     return evaluateShape(header.x, rotatePointByInverseQuaternion(position / scale.xyz, rotation), data0, data1) * scale.w;
+}
+// A field read: the frame's copy of the lattice row whose key the read carries (SdfFrameSampled's shade fields), sampled
+// as the lattice samples it (FieldLattice.TrySampleBilinear): in the layer the point's height stands in, bilinear between
+// cell centres and held at the edge cells inside the lattice; zero outside it, and for a row the frame does not carry.
+precise float sdfShadeField(uint key, float3 position) {
+    uint words;
+    uint stride;
+    sdfFrameSampled.GetDimensions(words, stride);
+    uint base = sdfFrameSampled[SDF_FRAME_SAMPLED_FIELD_BASE_WORD];
+    if (base == 0u || base >= words) return 0.0;
+    uint count = min(min(sdfFrameSampled[base], SDF_SHADE_FIELD_MAX), (words - base - 1u) / SDF_SHADE_FIELD_HEADER_WORDS);
+    [loop] for (uint field = 0u; field < count; field++) {
+        uint header = base + 1u + field * SDF_SHADE_FIELD_HEADER_WORDS;
+        if (sdfFrameSampled[header + SDF_SHADE_FIELD_KEY_WORD] != key) continue;
+        uint columns = sdfFrameSampled[header + SDF_SHADE_FIELD_COLUMNS_WORD];
+        uint rows = sdfFrameSampled[header + SDF_SHADE_FIELD_ROWS_WORD];
+        uint layers = sdfFrameSampled[header + SDF_SHADE_FIELD_LAYERS_WORD];
+        uint values = sdfFrameSampled[header + SDF_SHADE_FIELD_VALUES_WORD];
+        precise float3 origin = asfloat(uint3(sdfFrameSampled[header + SDF_SHADE_FIELD_ORIGIN_WORD], sdfFrameSampled[header + SDF_SHADE_FIELD_ORIGIN_WORD + 1u], sdfFrameSampled[header + SDF_SHADE_FIELD_ORIGIN_WORD + 2u]));
+        precise float cell = asfloat(sdfFrameSampled[header + SDF_SHADE_FIELD_CELL_WORD]);
+        if (columns == 0u || rows == 0u || layers == 0u || !(cell > 0.0) || values >= words || (words - values) / columns / layers < rows) return 0.0;
+        precise float3 local = (position - origin) / cell;
+        if (local.x < 0.0 || local.z < 0.0 || local.x > float(columns) || local.z > float(rows)) return 0.0;
+        uint layer = (local.y > 0.0) ? min(uint(local.y), layers - 1u) : 0u;
+        precise float2 at = clamp(local.xz - 0.5, 0.0, float2(columns - 1u, rows - 1u));
+        uint2 low = uint2(at);
+        uint2 high = min(low + 1u, uint2(columns - 1u, rows - 1u));
+        precise float2 f = at - float2(low);
+        uint lowRow = values + ((low.y * layers) + layer) * columns;
+        uint highRow = values + ((high.y * layers) + layer) * columns;
+        precise float near = lerp(asfloat(sdfFrameSampled[lowRow + low.x]), asfloat(sdfFrameSampled[lowRow + high.x]), f.x);
+        precise float far = lerp(asfloat(sdfFrameSampled[highRow + low.x]), asfloat(sdfFrameSampled[highRow + high.x]), f.x);
+        return lerp(near, far, f.y);
+    }
+    return 0.0;
 }
 // Called by the stage for every assigned output, using its base/default value and declared domain.
 precise float4 sdfShadeSanitize(float4 value, float4 fallback, float4 low, float4 high) {

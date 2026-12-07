@@ -10,6 +10,8 @@ public sealed partial class SdfShadeProgram {
     private sealed partial class Compiler(SdfShadeDefinition source) {
         private readonly StructuralInterner<Node> m_nodes = new();
         private readonly Dictionary<UInt128, SdfShadeShape> m_shapeDefinitions = [];
+        // The name each field read's key was taken from (SdfShadeOps.FieldKey), which the canonical document writes back.
+        private readonly Dictionary<uint, string> m_fieldNames = [];
         private readonly Dictionary<SdfShadeExpression, Node>[] m_expressionCache = Enumerable.Range(count: PhaseCount, start: 0)
             .Select(selector: _ => new Dictionary<SdfShadeExpression, Node>(comparer: ReferenceEqualityComparer.Instance)).ToArray();
         private readonly Dictionary<(SdfShadePhase Phase, string Name), Node> m_values = [];
@@ -230,6 +232,7 @@ public sealed partial class SdfShadeProgram {
                     SdfShadeOp.Parameter => $"p{m_slots[((int)node.Immediate)]}",
                     SdfShadeOp.Input => SdfShadeOps.Inputs[((int)node.Immediate)].Name,
                     SdfShadeOp.Component or SdfShadeOp.CellsGradient => node.Immediate.ToString(provider: CultureInfo.InvariantCulture),
+                    SdfShadeOp.Field => m_fieldNames[node.Immediate],
                     _ => null,
                 }, ((node.Op == SdfShadeOp.Constant) ? node.Type : SdfShadeType.Float),
                 ((node.Op == SdfShadeOp.Constant) ? Array.AsReadOnly(array: node.Bits.ToArray()) : null),
@@ -461,6 +464,14 @@ public sealed partial class SdfShadeProgram {
                         Fail(code: "PUCK127", message: "Component is outside its typed vector.");
                     }
                     type = (SdfShadeOps.IsUInt(type: args[0].Type) ? SdfShadeType.UInt : SdfShadeType.Float); break;
+                case SdfShadeOp.Field:
+                    if (string.IsNullOrWhiteSpace(value: expression.Name)) { Fail(code: "PUCK127", message: "A field read names its row."); }
+                    immediate = SdfShadeOps.FieldKey(name: expression.Name!);
+                    if (m_fieldNames.TryGetValue(key: immediate, value: out var named) && (named != expression.Name)) {
+                        Fail(code: "PUCK127", message: $"The field reads '{named}' and '{expression.Name}' share a key; rename one of the rows.");
+                    }
+                    m_fieldNames[immediate] = expression.Name!;
+                    type = TypeOf(info.Op, args.Select(selector: a => a.Type).ToArray()); break;
                 case SdfShadeOp.CellsGradient:
                     if (!uint.TryParse(expression.Name, NumberStyles.None, CultureInfo.InvariantCulture, out immediate) || (immediate > 1u)) {
                         Fail(code: "PUCK127", message: "cellsGradient names its channel: 0 for F1, 1 for F2 - F1.");

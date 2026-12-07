@@ -228,6 +228,12 @@ public sealed class WorldPresentationManifest {
                 builder.Add(binding: new StateBinding(Key: null, Row: Puck.SignedDistance.SdfSpatialProgram.SplitField(field: field).Row, Target: false), conversion: WorldStateConversion.Row);
             }
         }
+        // A shade program's field rows, which the renderer carries for its field reads (WorldShadeFields).
+        foreach (var shade in (definition.ShadesRaw?.Values ?? [])) {
+            foreach (var field in Puck.SignedDistance.SdfShadeOps.FieldsOf(definition: shade)) {
+                builder.Add(binding: new StateBinding(Key: null, Row: Puck.SignedDistance.SdfSpatialProgram.SplitField(field: field).Row, Target: false), conversion: WorldStateConversion.Row);
+            }
+        }
 
         var clocks = (definition.Timeline.Clocks ?? []).Where(predicate: static clock => (clock is not null)).ToArray();
 

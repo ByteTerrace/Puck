@@ -1264,6 +1264,30 @@
                         "pitchFromCueArgument": {
                           "type": "boolean",
                           "default": false
+                        },
+                        "filter": {
+                          "enum": [
+                            "LowPass",
+                            "BandPass",
+                            "HighPass",
+                            null
+                          ],
+                          "default": null,
+                          "title": "SynthFilter"
+                        },
+                        "filterCutoffMillihertz": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "default": null
+                        },
+                        "filterResonanceThousandths": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "default": null
                         }
                       },
                       "required": [
