@@ -47,9 +47,15 @@ public sealed record WorldScatterPrototypeVariant(
 /// <param name="Seed">Scatter seed folded with the world seed and placement id.</param>
 /// <param name="Program">Optional authored spatial program computing density, scale, yaw, tilt, variant, material offset, and local offset.</param>
 /// <param name="Variants">Optional prototype variants chosen deterministically per point; defaults to the placement's primary prototype.</param>
-/// <param name="StreamRadius">Distance, in metres, from any active view within which cells stream in on a presentation.</param>
+/// <param name="StreamRadius">Distance, in metres, from any active view within which cells stream in on a presentation,
+/// for a placement with no thinning band; <see langword="null"/> takes <see cref="DefaultStreamRadius"/>. A placement
+/// with a band streams to <paramref name="ThinTo"/> instead and authors none (<see cref="StreamReach"/>).</param>
 /// <param name="ThinFrom">Optional distance in metres where progressive-rank distance thinning begins.</param>
-/// <param name="ThinTo">Optional distance in metres where density reaches zero (requires <paramref name="ThinFrom"/>).</param>
+/// <param name="ThinTo">Optional distance in metres where density reaches zero (requires <paramref name="ThinFrom"/>),
+/// which is also how far the placement streams. A solid placement has no band: what collides is drawn.</param>
+/// <param name="ThinShrink">The share of each copy's thinning margin, in <c>[0, 1]</c>, over which a view shrinks it to
+/// nothing before its rank drops it (<c>SdfMeshThin</c>); <see langword="null"/> keeps each copy at its size until it is
+/// dropped. Requires a band.</param>
 /// <param name="AlignToSurface">Blend factor in <c>[0, 1]</c> aligning copy up axis with surface normal.</param>
 /// <param name="RandomYaw">The seeded yaw range, in degrees <c>[0, 360]</c>, an instance turns through when the program
 /// writes no <c>yaw</c>; zero turns none.</param>
@@ -68,9 +74,10 @@ public sealed record WorldPlacementScatter(
     uint Seed = 0u,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSpatialDefinition? Program = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldScatterPrototypeVariant>? Variants = null,
-    [property: DocumentUnit("m")] float StreamRadius = 96f,
+    [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? StreamRadius = null,
     [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? ThinFrom = null,
     [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? ThinTo = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? ThinShrink = null,
     float AlignToSurface = 0f,
     float RandomYaw = 0f,
     float MaxTiltDegrees = 0f,
@@ -78,4 +85,12 @@ public sealed record WorldPlacementScatter(
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StateTable = null,
     int MaxPerCell = 256
-);
+) {
+    /// <summary>The stream radius, in metres, of a placement that authors neither one nor a band.</summary>
+    public const float DefaultStreamRadius = 96f;
+
+    /// <summary>Returns how far, in metres, from any active view a presentation streams the placement's cells: its band's
+    /// far edge, beyond which no view draws a copy, or else its stream radius.</summary>
+    /// <returns><see cref="ThinTo"/>, else <see cref="StreamRadius"/>, else <see cref="DefaultStreamRadius"/>.</returns>
+    public float StreamReach() => (ThinTo ?? StreamRadius ?? DefaultStreamRadius);
+}

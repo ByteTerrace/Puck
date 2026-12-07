@@ -3810,6 +3810,12 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
   for any `e` but a whole-number literal) need a cost corpus over bake groups
   and the work sheet.
+- [medium] The printer drops a comment written inside an expression, between one
+  `let … in` and the next, so it refuses to format such a source (PUCK145), and
+  `PrinterTriviaTests` and `ProjectionLawTests` cannot read it. An author documenting
+  one step of a long `let` chain has to move the comment above the declaration.
+  Keep comment trivia wherever a `let … in` chain or another multi-line expression can
+  break, and print it there.
 - [low] A cell addressed by names and literal keys (`row[near]`, `box.size`) lowers
   to one operand read, so a `let … in` or a rule `local` bound to one could be written
   in place wherever it is read, saving the slot. Today both spellings keep the slot
@@ -4234,6 +4240,18 @@ and the GPU lease, then one built CLI; then `puck integrate` and the launch
 and process lifecycles, each as one change giving its lifecycle an explicit
 state.
 
+- [high] Warm test workers stay off: `puck_test` runs fresh workers per run
+  (`TestWorkers.OneShot`, McpCommand). A worker kept between runs
+  (`TestWorkers.Held`, `--test-serve`) reran five test worlds in 3.6 s against
+  10.8 s cold, but a review found it unsound:
+  - other processes' admission cannot see a kept worker's batch;
+  - its build can be released while it runs;
+  - a batch's stderr can race its completion line;
+  - its identity ignores the cache directory;
+  - cancellation does not reach a running batch.
+
+  Make it sound (the ownership, admission and stream design), then switch
+  `puck_test` back to `Held` and delete this item.
 - [high] Check the shared GPU lease (`HostStartProfile`, slots shared by
   measured headroom, an exclusive hold for timing): two warm windowed Worlds
   run side by side and a third waits its turn rather than being refused. The

@@ -60,32 +60,42 @@ The terrain, the ground cover in the wind, the outpost and the ruins, the determ
 (`puck map`, `world.map`, and the `worldMap` producer on the outpost's survey screen) stand; the scatter lab is
 retired.
 
-1. The look, which two critic rounds failed (the second found the guy wires, the orange blocks, the overhanging
-   boulders, the ground's arc line and the HUD box fixed, and the excavation, the flowers, the rim, the ledges and the
-   value masses better). What the second named, most important first:
-   - The meadow beyond the cover is a flat lime lawn and the cover ends at a line: the ground needs its own clumped
-     gold-and-green paint and flower colour masses, the cover fading by density into a matching ground tint, and the
-     turf pulled from lime toward golden-green.
-   - The cliff reads as stacked boxes: long continuous flows of varied thickness, columnar jointing within each face
-     instead of block cells, partings that follow each flow and stay off the pinnacles, teal in the slate, tapered
-     jagged pinnacles, and a talus apron at every foot. Black slots show between some blocks.
-   - The treatment does not show: the cel band and its teal shadow are barely visible on the meadow, the cliff, the
-     boulders and the ruins. One boulder silhouette at one scale repeats, with moss on its side faces.
-   - The far rim's sectors read as giant boulders: two or three layered ridgelines with broken silhouettes, foothills
-     out of the meadow and stronger haze a layer; the clouds are smudges.
-   - The stream bed reads as a gutter with no water; the ruins as plain sculpture with no plating, seams or broken
-     structure; the drill as a surveyor's tripod; the terrace's mound as poured concrete; the terrace's flowers still
-     sit on pale pads.
-   - Unexplained: a pool that reads black or white by view (recheck once the lighting settles), a small black dash on
-     the meadow, and the track's stair-stepped edges.
+1. The look, which three critic rounds failed. The third rated the meadow, the cel band, the far rim, the pinnacles,
+   the boulders' variety, the stream, the ruins, the drill and the value masses better than the second, and the cliff,
+   the terrace's mound, the clouds and the boulders' moss not fixed. `puck look` measures each view: the second
+   round's sat 60 to 99% in the middle value band with lime and yellow at 0.48 saturation; the third's cliff, hollow,
+   terrace and ruins views hold 39 to 52% there, while the overview and the rim view still hold 72 to 81%, and no view
+   has a true dark or a light accent. What the third named, most important first:
+   - The cliff is still offset box cells with a crenellated crown and rounded lips. It wants flows that run unbroken
+     across the basin with chipped lips, its joints as lines in the paint alone, and ledges with eroded edges. Its
+     talus read as flat terracotta ramps; since then the aprons are grey-brown scree with a rubble cover on them,
+     which no round has judged. The dark blotches on its faces are the cel band crossing the faces' relief (the shadow
+     view shows the faces unshadowed): under a sun that rakes along the cliff a face's relief turns its normal either
+     side of the band, so flatter faces or a less grazing sun remove them.
+   - No three-value structure: deep teal shade under the lips and on the faces turned away, a mid meadow, a light
+     horizon and sky, and one light accent a view. The sky's share of the light sets how dark a shade can go; whether
+     an author can lower it is unchecked.
+   - The far rim is layered and hazed now, but its peaks are clean planes. It wants eroded ridgelines with broken
+     silhouettes. Its flat-cut tops were the prisms' own taper and are points now, unjudged. The clouds still read as
+     smudges at the cloud layer's softness of 0.07; whether the layer can draw a hard painted edge is unchecked.
+   - The meadow's paint read as a few huge blobs and its dominant hue as mustard; since then the gold is greener, at
+     half the strength, in patches some fifteen metres across, unjudged. Past the cover's reach the ground is paint
+     alone, flower drifts show only as dots, and the ledges' scrub stands in rows.
+   - The water has no depth colour, shallows or foam. The third round saw black pits at the hollow's and the pool's
+     lowest points in three views; the pool's close view shows none now, and no pick has named what they were.
+   - The ruins have a seam, a band, a liner and fallen plates but still read as smooth sculpture: panel lines, deep
+     teal frames, ribs and rounded openings. The boulders are one chamfered brick in three proportions, with moss
+     still on side faces.
+   - Since the third round, unjudged: the track and the stream each follow a smooth course (`course`), the track's
+     gravel a creation of its own with round joints on a graded embankment, the stream one channel under calmer
+     water; the terrace's pad rolls off at its shoulders; the drill's string runs into its pit; the flowers keep off
+     the terrace and stand on ground of their rosettes' green. The lab's close cameras (`highland-track`,
+     `highland-ramp`, `highland-pool`, `highland-stream`, `highland-rig`) hold these details for `puck look`.
 2. The player's minimap as a HUD panel, which waits on HUD frames showing uploaded producers (the open items).
 3. The frame bar on the Steam Machine with every cover in the wind, read under the quiet lease on a benchmark route
    of the lab's own.
 
 ## Engine gaps it meets
 
-- Scattered copies are rigid (`WorldRigidAssets`): wind is the lane's work above.
-- A lattice fill has no stroke along a path (`WorldLatticeFill` holds rectangles, noise, discs and draws), so a
-  track is painted as rectangles along its curve; a path stroke fill is the generic form.
-- The terrain pass's own gaps (aerial perspective tied to draw distance, steep-face contact) show at the far rim
-  and the cliff ([the terrain pass](terrain-pass.md)).
+- Aerial perspective is tied to the draw distance ([the terrain pass](terrain-pass.md)'s step 6), which shows at the
+  far rim.

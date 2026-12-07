@@ -1191,6 +1191,27 @@ public static partial class WorldDefinitionValidator {
                     }
 
                     break;
+                case WorldLatticeFill.Stroke stroke:
+                    if (!TopologyCompilation.FitsFixed(value: stroke.Value)) {
+                        errors.Add(item: $"{path} must carry a finite value.");
+                    }
+                    if (stroke.Points.Count < 2) {
+                        errors.Add(item: $"{path}.points needs at least two points (was {stroke.Points.Count}).");
+                    }
+                    foreach (var point in stroke.Points) {
+                        if (!TopologyCompilation.FitsFixed(value: point.X) || !TopologyCompilation.FitsFixed(value: point.Z)) {
+                            errors.Add(item: $"{path}.points must be finite (was {point}).");
+                            break;
+                        }
+                    }
+                    if (!TopologyCompilation.FitsFixed(value: stroke.Width) || (stroke.Width <= 0f)) {
+                        errors.Add(item: $"{path}.width must be finite and positive (was {stroke.Width}).");
+                    }
+                    if (!TopologyCompilation.FitsFixed(value: stroke.Falloff) || (stroke.Falloff < 0f)) {
+                        errors.Add(item: $"{path}.falloff must be finite and at least zero (was {stroke.Falloff}).");
+                    }
+
+                    break;
             }
         }
     }

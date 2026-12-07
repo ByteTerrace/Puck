@@ -2787,8 +2787,8 @@ public static partial class WorldDefinitionValidator {
         if (!float.IsFinite(f: scatter.CellSize) || (scatter.CellSize <= 0f)) {
             errors.Add(item: $"{path}.cellSize must be finite and positive (was {scatter.CellSize}).");
         }
-        if (!float.IsFinite(f: scatter.StreamRadius) || (scatter.StreamRadius <= 0f)) {
-            errors.Add(item: $"{path}.streamRadius must be finite and positive (was {scatter.StreamRadius}).");
+        if ((scatter.StreamRadius is { } streamRadius) && (!float.IsFinite(f: streamRadius) || (streamRadius <= 0f))) {
+            errors.Add(item: $"{path}.streamRadius must be finite and positive (was {streamRadius}).");
         }
         if ((scatter.CurvatureStep is { } curvatureStep) && (!float.IsFinite(f: curvatureStep) || (curvatureStep <= 0f))) {
             errors.Add(item: $"{path}.curvatureStep must be finite and positive (was {curvatureStep}).");
@@ -2811,6 +2811,22 @@ public static partial class WorldDefinitionValidator {
         } else if ((scatter.ThinFrom is { } thinFrom) && (scatter.ThinTo is { } thinTo)) {
             if (!float.IsFinite(f: thinFrom) || !float.IsFinite(f: thinTo) || (thinFrom < 0f) || (thinTo <= thinFrom)) {
                 errors.Add(item: $"{path}: thinFrom ({thinFrom}) and thinTo ({thinTo}) must be finite with 0 <= thinFrom < thinTo.");
+            }
+            // One reach answers where the placement ends: a band streams to its far edge, so a second radius would
+            // either cut the band short or stream cells no view draws a copy from.
+            if (scatter.StreamRadius is not null) {
+                errors.Add(item: $"{path}: a placement with a thinning band streams to thinTo; remove streamRadius.");
+            }
+            // What collides is drawn: a view thins only what it draws, and contact takes every copy.
+            if (placement.Solid is not null) {
+                errors.Add(item: $"{path}: a solid placement's copies collide, so every view draws them; remove thinFrom and thinTo.");
+            }
+        }
+        if (scatter.ThinShrink is { } thinShrink) {
+            if (scatter.ThinTo is null) {
+                errors.Add(item: $"{path}.thinShrink needs a thinning band (thinFrom and thinTo).");
+            } else if (!float.IsFinite(f: thinShrink) || (thinShrink < 0f) || (thinShrink > 1f)) {
+                errors.Add(item: $"{path}.thinShrink must be finite and in [0, 1] (was {thinShrink}).");
             }
         }
 

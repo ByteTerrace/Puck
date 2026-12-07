@@ -7661,6 +7661,50 @@
                   "title": "WorldLatticeFillScatter"
                 },
                 {
+                  "description": "A stroke along a path: every cell whose XZ centre lies within half of Width of the polyline through Points takes Value, and a cell within Falloff beyond that edge moves toward it by the share of the falloff it lies inside, so a way, a stream or a hedge paints as one continuous band with a soft edge. Distances are exact in Q48.16, so the fill is bit-identical everywhere.",
+                  "properties": {
+                    "$type": {
+                      "const": "stroke"
+                    },
+                    "value": {
+                      "description": "The value written along the stroke\u0027s core.",
+                      "type": "number"
+                    },
+                    "width": {
+                      "description": "The core\u0027s whole width, in world units; positive.",
+                      "type": "number"
+                    },
+                    "falloff": {
+                      "description": "The soft edge\u0027s width beyond each side of the core, in world units; zero for a hard edge.",
+                      "type": "number",
+                      "default": 0
+                    },
+                    "points": {
+                      "description": "Gets the path\u0027s points in world units, only X and Z read.",
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 3,
+                        "maxItems": 3
+                      }
+                    },
+                    "field": {
+                      "description": "Gets the filled row\u0027s name -- compile-stamped, never authored inside a trait.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "width",
+                    "points"
+                  ],
+                  "additionalProperties": false,
+                  "title": "WorldLatticeFillStroke"
+                },
+                {
                   "description": "Every cell drawn from a numeric authored-randomness source \u2014 the per-cell lattice draw. The fill is one pass of the row\u0027s own draw stream (seeded through the same ladder as a state-row site, under the row\u0027s state.\u003Crow\u003E descriptor): the cells, in cell-index order, each take the next sample the row\u0027s stream draws from drawCursor, so a weighted source under an exhausting mode draws its units across the field and restarts as it goes. The pass advances the cursor by the raw words it consumed, a bounded range\u0027s rejected words included. The row\u0027s DrawCursor/DrawnMasks name the pass currently painted; generate \u003Crow\u003E advances them one whole pass and repaints. Draw occupies its authored paint position (overwriting earlier fills and preceding later fills); boot, rebuild, load/reset, and a draw-rewinding undo repaint the pass the document names.",
                   "properties": {
                     "$type": {
@@ -20247,9 +20291,12 @@
           "default": null
         },
         "streamRadius": {
-          "description": "Distance, in metres, from any active view within which cells stream in on a presentation.",
-          "type": "number",
-          "default": 96
+          "description": "Distance, in metres, from any active view within which cells stream in on a presentation, for a placement with no thinning band; null takes DefaultStreamRadius. A placement with a band streams to ThinTo instead and authors none (StreamReach).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
         },
         "thinFrom": {
           "description": "Optional distance in metres where progressive-rank distance thinning begins.",
@@ -20260,7 +20307,15 @@
           "default": null
         },
         "thinTo": {
-          "description": "Optional distance in metres where density reaches zero (requires ThinFrom).",
+          "description": "Optional distance in metres where density reaches zero (requires ThinFrom), which is also how far the placement streams. A solid placement has no band: what collides is drawn.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "thinShrink": {
+          "description": "The share of each copy\u0027s thinning margin, in [0, 1], over which a view shrinks it to nothing before its rank drops it (SdfMeshThin); null keeps each copy at its size until it is dropped. Requires a band.",
           "type": [
             "number",
             "null"

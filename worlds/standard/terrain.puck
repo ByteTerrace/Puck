@@ -43,6 +43,20 @@ template terrainMass(label, foot, peak, radial, across, offset = 0, sink = 0.3, 
   }
 }
 
+// A straight-flanked mass in the sector frame, where terrainMass is a dome: a prism `across` to each side along the
+// ring and `radial` deep, its near edge `foot` from the centre, standing `peak` over the floor. `taper` is its summit's
+// width over its foot's along the ring: near 0 its flanks meet in a ridge, a peak seen from the centre, and 1 is a
+// table with sheer ends. A ring of them reads as peaks and saddles. `offset` moves it along the ring. It stands a few
+// metres into the floor, so relief never opens its foot.
+template terrainPeak(label, foot, peak, radial, across, offset = 0, taper = 0.2, material = 0) {
+  shape Prism $"{label}" {
+    material: material
+    position: sectorPoint([offset, ((peak / 2) - 3), (foot + radial)])
+    scale [across, ((peak / 2) + 3), radial]
+    taper: taper
+  }
+}
+
 // A bowl cut into the masses composed before it (a lake's basin): an ellipsoid of half-extents `radii` centred `lateral` along
 // the ring and `radial` out from its centre at height `y`. A relieved creation collides as the surface it draws, carves
 // included, so a body walks the bowl's rim and its floor.
@@ -507,6 +521,33 @@ shade template terrain(
     albedo: a4 * max(1 + variation * breakup, 0)
     roughness: count > 3 ? mix(r3, roughness.w, m3) : r3
     specular: count > 3 ? mix(s3, specular.w, m3) : s3
+  }
+}
+
+// Columnar jointing, as cooled lava cracks: the surface's plan position picks a polygonal cell `width` metres across,
+// the same up the whole height of a face, so a steep face reads as standing columns and a level top as their ends. Each
+// column takes its own share of the colour under it (`variation`, as a fraction either way) and the joints between
+// columns darken by `joint` along lines `line` metres wide. It paints what stands steeper than `steep` degrees, full ten
+// degrees past it; zero paints tops as well. Chain it after a row's own program, which it paints over:
+// `row with { shade [row.shade, terrainJoints(2.2, 4127)] }`.
+shade template terrainJoints(width, seed, joint = 0.3, variation = 0.1, line = 0.14, steep = 40) {
+  surface {
+    let q = [surface.position.x, 0.5, surface.position.z] / width
+    let face = smoothstep(steep, steep + 10, acos(clamp(surface.normal.y, -1, 1)) * 57.29578)
+    let tone = (shadeCellId(q, seed) - 0.5) * 2 * variation
+    let crack = shadeCellBorder(q, seed, line / width, pixel: surface.footprint / width)
+    albedo: material.albedo * max(1 + face * (tone - joint * crack), 0)
+  }
+}
+// A patch of ground paint: `color` laid at `amount` where a lattice of `frequency` cells a metre (seeded `seed`) rises
+// from `lo` to `hi`, on what lies flatter than `flat` degrees (soft over `flatWidth`). The lattice is the one a scatter
+// program reads at `surface.position`, so a patch painted with a cover's own clump expression lies under that cover and
+// carries its pattern on past where the cover streams. Chain it after a row's own program, which it paints over.
+shade template terrainPatch(color, frequency, seed, lo, hi, amount = 1, flat = 24, flatWidth = 6) {
+  surface {
+    let level = 1 - smoothstep(flat, flat + flatWidth, acos(clamp(surface.normal.y, -1, 1)) * 57.29578)
+    let patch = smoothstep(lo, hi, lattice(surface.position * frequency, seed))
+    albedo: mix(material.albedo, color, amount * level * patch)
   }
 }
 

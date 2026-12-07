@@ -199,7 +199,8 @@ bounds or advances. A Fixed cell written inside a loop keeps the kind when the l
 Every authored `StateRow` and `StateCell` member has a declaration modifier in `WorldConstructs` — flags (`evicts`,
 `ruleOwned`, `gatesDrive`, `cellVisibility`, written bare or with a boolean expression), references (`space`,
 `embeds`, `phaseOf`, `valuesFrom`, `witness`), ranges (`bounds`), rates (`advance(perSecond: …)` or exact
-`advance(perSecondNumerator: …, perSecondDenominator: …)`), and structured traits (`domain`, `dynamics`, `cycle`,
+`advance(perSecondNumerator: …, perSecondDenominator: …)`; every spelling of a rate, an `advance { … }` block
+included, compiles to the fraction in lowest terms), and structured traits (`domain`, `dynamics`, `cycle`,
 `draw`, `field`, `visibility`, `knowledge`, `phase`, `inverse`, `verdict`, `follows`; and `dynamics`, `cycle`,
 `visibility`, `observation`, `behavior` on cells) — so authored sources write declarations rather than `row { }`,
 and `WorldDecompiler` prints every representable row back as sugar.
@@ -1049,7 +1050,10 @@ parameter checks the module's expanded exports, including an
 `exports { reads [ score ] }` block and declarations expanded by `if`,
 `for` or a nested `use`. A module that requires arguments is checked when
 the parameter is used to instantiate it.
-The `use` consumes the module's exports as part of checking its contract. To
+The `use` consumes the module's exports as part of checking its contract, and
+refuses, at the `export` line, an export that names nothing the module declares
+(under an alias the module's rows read `alias.name`, so a re-export through two
+nested uses is `export outer.inner.score`). To
 expose a binding of a used module from the surrounding document or module,
 declare an export there. Give instances distinct aliases when they declare
 rows with the same name.

@@ -11965,9 +11965,12 @@
           "default": null
         },
         "streamRadius": {
-          "description": "Distance, in metres, from any active view within which cells stream in on a presentation.",
-          "type": "number",
-          "default": 96
+          "description": "Distance, in metres, from any active view within which cells stream in on a presentation, for a placement with no thinning band; null takes DefaultStreamRadius. A placement with a band streams to ThinTo instead and authors none (StreamReach).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
         },
         "thinFrom": {
           "description": "Optional distance in metres where progressive-rank distance thinning begins.",
@@ -11978,7 +11981,15 @@
           "default": null
         },
         "thinTo": {
-          "description": "Optional distance in metres where density reaches zero (requires ThinFrom).",
+          "description": "Optional distance in metres where density reaches zero (requires ThinFrom), which is also how far the placement streams. A solid placement has no band: what collides is drawn.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "thinShrink": {
+          "description": "The share of each copy\u0027s thinning margin, in [0, 1], over which a view shrinks it to nothing before its rank drops it (SdfMeshThin); null keeps each copy at its size until it is dropped. Requires a band.",
           "type": [
             "number",
             "null"
