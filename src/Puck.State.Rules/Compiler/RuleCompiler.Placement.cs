@@ -347,6 +347,12 @@ public static partial class RuleCompiler {
         foreach (var (let, value) in OneReadLets(expression: expression)) {
             Instruction? replacement;
 
+            // A read inside an operand's own program (a computed key) resolves through the lexical scope, which no
+            // rewrite of the instruction lists reaches, so such a let keeps its binding.
+            if (ReadInsideOperand(expression: expression, index: let.Index)) {
+                continue;
+            }
+
             if (!context.Extending && (context.Placement is { } placement) && placement.Lets.TryGetValue(key: value, value: out var slot)) {
                 replacement = ((slot is null) ? value : LocalRead(key: slot.Key));
             } else {
@@ -400,6 +406,28 @@ public static partial class RuleCompiler {
                 }
             }
         }
+    }
+    // Whether a let is read inside a program an operand carries (a key or a channel's expression argument), at any
+    // depth.
+    private static bool ReadInsideOperand(ExpressionProgram expression, int index) {
+        foreach (var instructions in expression.Subprograms.Select(selector: static subprogram => subprogram.Instructions).Prepend(element: expression.Instructions)) {
+            foreach (var instruction in instructions) {
+                if ((instruction.Payload is InstructionPayload.State state) && (Carries(reference: state.Name) || Carries(reference: state.Key))) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+
+        bool Carries(StateChannelRef? reference) => (reference?.Call?.Arguments ?? []).Any(predicate: argument => argument switch {
+            ChannelArgument.Expression { Program: var program } => Reads(program: program),
+            ChannelArgument.Zone { Program: var program } => Reads(program: program),
+            _ => false,
+        });
+        bool Reads(ExpressionProgram program) => program.Subprograms.Select(selector: static subprogram => subprogram.Instructions).Prepend(element: program.Instructions)
+            .Any(predicate: instructions => instructions.Any(predicate: instruction => ((instruction.Payload is InstructionPayload.LetRead read) && (read.Index == index)) ||
+                ((instruction.Payload is InstructionPayload.State state) && (Carries(reference: state.Name) || Carries(reference: state.Key)))));
     }
     // Whether anything in a program answers absence (isAbsent, the left of `??`).
     private static bool AnswersAbsence(ExpressionProgram expression) =>

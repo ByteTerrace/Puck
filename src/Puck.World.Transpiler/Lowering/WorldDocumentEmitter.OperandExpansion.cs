@@ -200,11 +200,12 @@ public static partial class WorldDocumentEmitter {
             var crossesFold = false;
             Count(body, inFold: false);
             // A value read once outside any fold is written in place: one read costs no more than a slot filled by it. A
-            // binding of a literal or of another binding is the value it names. Every other binding keeps its `let`, and
-            // where its value is one read the rule compiler places it, in place or in a slot, by the same price as a rule
-            // local holding that read (RuleCompiler.Placement.cs), so the two spellings compile alike. A read that
-            // crosses a fold is never written in place here, since a binder inside may hide its name.
-            if ((!crossesFold && (reads <= 1)) ||
+            // binding of a literal or of another binding is the value it names, and so is a binding of a rule local
+            // outside any fold. Every other binding keeps its `let`, and where its value is one read the rule compiler
+            // places it, in place or in a slot, by the same price as a rule local holding that read
+            // (RuleCompiler.Placement.cs), so the two spellings compile alike. A read that crosses a fold is never
+            // written in place here, since a binder inside may hide its name.
+            if ((!crossesFold && ((reads <= 1) || ((Syntax.Ungrouped(node: value) is Syntax.SourceName { Quoted: false } local) && IsRuleLocal(name: local.Name, scope: scope)))) ||
                 value is Syntax.Literal or Syntax.BoundLetRead) {
                 return Replace(body);
             }

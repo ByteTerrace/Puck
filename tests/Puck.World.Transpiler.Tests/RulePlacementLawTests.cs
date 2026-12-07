@@ -546,6 +546,26 @@ public class RulePlacementLawTests {
         Assert.Equal(expected: 30L, actual: Read(arena: arena, row: "stations", key: "far"));
     }
 
+    // A key's own program resolves a let through its lexical scope, so a let read there keeps its binding and still
+    // answers its read.
+    [Fact]
+    public void ALetReadInsideAComputedKeyKeepsItsBinding() {
+        var (arena, _) = Fire(source: Header + """
+            state {
+              world {
+                slot selector = 1
+                table cells { "0" = 7, "1" = 8 }
+                slot result = 0
+              }
+            }
+            rule "r" {
+              result = let k = selector in cells[k] + k
+            }
+            """);
+
+        Assert.Equal(expected: 9L, actual: Read(arena: arena, row: "result"));
+    }
+
     [Theory]
     [InlineData("result = src > 0 ? 1 : 2", "result = src > 1 ? 1 : 2")]
     [InlineData("if src > 0 {\n    result = 1\n  }", "if src > 1 {\n    result = 1\n  }")]
