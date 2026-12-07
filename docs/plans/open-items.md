@@ -3801,21 +3801,6 @@ rigid solver's interface in `Puck.Physics`, and D12 is the physics lane's.
 Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 `roles` module re-check.
 
-- [high] Rule locals written in place at lowering (`InlinableLocals`,
-  `CollectWrittenRows` and `OperandBinder.InlinedLocal` in
-  `WorldDocumentEmitter.Rules.cs`) compile wrongly in seven cases a
-  cross-family review proved with probe documents:
-  - a transaction's `onFailure` writes are missed;
-  - writes through family selectors and derived boards are missed;
-  - absence and faults move from local setup to the use site;
-  - an enclosing binder captures the reprinted syntax;
-  - an inherited gate keeps a deleted local;
-  - locals are dropped before validation;
-  - a `let` over a quoted row lowers differently from its print.
-
-  No shipped world hits them. Lane lang-inplace-3 takes the inlining out of
-  lowering first, then rebuilds substitution in the rule compiler from compiled
-  write sets, arena dependencies and absence policy.
 - [high] Compare empty-store compile wall time against the build before kept
   evaluations persisted. Run paired `compile --validate --measure` samples on
   `worlds/debug/debug.puck` in the lead's quiet window and include process exit.
@@ -3834,6 +3819,15 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
   for any `e` but a whole-number literal) need a cost corpus over bake groups
   and the work sheet.
+- [low] A rule `local` bound to one cell's read (`local c = box.size`) costs a setup
+  read every evaluation plus a slot read per use, so `local c = box.size` and
+  `when c > 1` price above `when box.size > 1`. Lowering cannot judge when the read
+  may move: it lacks the compiled effects' write sets (transaction arms included),
+  the rows an arena rebuilds from a written one, family selectors, and each read's
+  absence and fault policy, and reprinted syntax is captured by an enclosing binder.
+  Substitute the local's compiled program for its reads in the rule compiler, after
+  composition and validation, only where no effect ahead of a read can write what
+  it depends on and the read cannot be absent or fault differently at its use.
 - [low] A repeated read that looks its key up is reused only within one evaluation
   region (`ProgramReuse.Plan`): a read on the left of `and`, `or` or `??` and again in
   its right side, or before a choice and again in a branch, is looked up twice, where a
