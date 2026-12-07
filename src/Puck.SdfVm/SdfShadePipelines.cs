@@ -50,7 +50,8 @@ internal sealed class SdfShadePipelines : IDisposable {
     // once a program. The cache's unit for exactly these programs is taken when it holds one; otherwise a hinted unit
     // (SdfShadeSetHints) that holds all but a few of them is reused, the returned unit then holding only the programs it
     // shares with the request, so the residency builds the rest a program a unit; otherwise the unit compiles and its hint
-    // is recorded. The unit's occupancy is its heaviest arm's.
+    // is recorded. Its arms share one light walk, so the compiler keeps every arm's values live across it and the unit runs
+    // at a lower occupancy than any arm alone: the residency replaces it with a unit a program once those are built.
     internal static async Task<SdfShadePipelines> BuildBootAsync(SdfShadeKernels request, ShaderCompiler compiler,
         ShaderTarget target, GpuPassPipelineCache cache, IGpuDeviceContext device, CancellationToken cancellationToken) {
         var started = Stopwatch.GetTimestamp();
