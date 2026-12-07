@@ -153,15 +153,12 @@ public static partial class WorldDocumentEmitter {
 
         var textsMap = DiscoveredEmbeddings(scope: scope);
 
-        if (embeddings is not null) {
-            scope.Annotations["EmbeddingLock"] = embeddings;
-        }
-
+        EmbeddingLockAnnotation.Set(scope: scope, value: embeddings);
         WorldDocumentView.Install(annotations: scope.Annotations, root: root);
-        scope.Annotations["IncludeTests"] = includeTests;
-        if (inheritedState is not null) { scope.Annotations[InheritedStateAnnotation] = inheritedState; }
-        if (assets is not null) { scope.Annotations["AssetContext"] = assets; }
-        if (basePath is not null) { scope.Annotations[WorldDocumentVocabulary.DocumentDirectoryAnnotation] = WorldDocumentPaths.FullDirectory(directory: basePath); }
+        IncludeTestsAnnotation.Set(scope: scope, value: includeTests);
+        InheritedStateAnnotation.Set(scope: scope, value: inheritedState);
+        AssetContextAnnotation.Set(scope: scope, value: assets);
+        if (basePath is not null) { WorldDocumentVocabulary.DocumentDirectoryAnnotation.Set(scope: scope, value: WorldDocumentPaths.FullDirectory(directory: basePath)); }
         var composition = DocumentCatalog.Opaque(create: () => new Composition(statements: document.Statements), name: CompositionAnnotation, scope: scope);
 
         _ = GetOrCreateGeneratedNames(scope: scope);
@@ -268,6 +265,15 @@ public static partial class WorldDocumentEmitter {
         DocumentCatalog.Opaque(create: static () => new Dictionary<JsonObject, HashSet<string>>(comparer: ReferenceEqualityComparer.Instance), name: ModuleAliasesAnnotation, scope: scope);
     private const string ModuleAliasesAnnotation = "ModuleAliases";
 
+    // Whether the lowering emits the document's tests; absent means it does.
+    private static readonly DocumentAnnotation<bool?> IncludeTestsAnnotation = DocumentAnnotation<bool?>.Input(name: "IncludeTests",
+        digest: static include => ((include == false) ? UInt128.One : (UInt128)2));
+    // The embedding lock beside the root source, which an embedding literal reads its vector from.
+    private static readonly DocumentAnnotation<EmbeddingLock> EmbeddingLockAnnotation = DocumentAnnotation<EmbeddingLock>.Input(name: "EmbeddingLock",
+        digest: static embeddings => embeddings.Digest);
+    // The asset lock an asset reference resolves through, which a resolution may update: no fact asks it again.
+    internal static readonly DocumentAnnotation<Assets.AssetCompilationContext> AssetContextAnnotation = DocumentAnnotation<Assets.AssetCompilationContext>.Input(name: "AssetContext");
+
     private static void ProcessStatement(StatementNode statement, JsonObject target, DocumentScope scope) {
         scope.Budget.Step(span: statement.Span);
 
@@ -292,7 +298,7 @@ public static partial class WorldDocumentEmitter {
                 break;
 
             case FlagStatementNode { Name: "solid" } flag:
-                if (scope.Annotations.GetValueOrDefault(key: PlacementRowKey) is PlacementRowState placementRow) {
+                if (PlacementRowAnnotation.Read(scope: scope) is { } placementRow) {
                     placementRow.SawBareSolid = true;
                     placementRow.BareSolidSpan = flag.Span;
                 } else {
@@ -488,7 +494,7 @@ public static partial class WorldDocumentEmitter {
                     var refined = scope.Vocabulary.RefineContext(context: holderContext, memberName: propNode.Name, scope: scope, value: lowered);
 
                     if (!ReferenceEquals(objA: refined, objB: holderContext)) {
-                        scope.Annotations[DocumentLowering.MemberContextKey] = refined;
+                        DocumentLowering.MemberContextAnnotation.Set(scope: scope, value: refined);
                     }
 
                     // An array written element by element maps each element to the text that wrote it, at the index it
@@ -618,7 +624,7 @@ public static partial class WorldDocumentEmitter {
                 break;
 
             case TestDeclarationNode test: {
-                    if (scope.Annotations.GetValueOrDefault(key: "IncludeTests") is false) { break; }
+                    if (IncludeTestsAnnotation.Read(scope: scope) is false) { break; }
                     // A test reaches no member of the document it is written in. It is collected against the
                     // scope and lowered once the document is finished, since a generated test world is that
                     // finished document plus what the test asked for.
@@ -681,7 +687,7 @@ public static partial class WorldDocumentEmitter {
             LowerRowGroup(block: block, member: "presentationFrame", parent: parent, paths: PresentationRows, scope: scope);
             return;
         }
-        if ((id == "group") && (block.Target is null) && (scope.Annotations.GetValueOrDefault(key: PrototypeRowKey) is true)) {
+        if ((id == "group") && (block.Target is null) && (PrototypeRowAnnotation.Read(scope: scope) is true)) {
             LowerRowGroup(block: block, member: "group", parent: parent, paths: ShapeRows, scope: scope);
             return;
         }
@@ -1117,12 +1123,12 @@ public static partial class WorldDocumentEmitter {
             var isolated = scope.SourceMap?.PushIsolatedEntries();
 
             try {
-                var context = (scope.Annotations.GetValueOrDefault(key: PlacementRowKey) is not null ||
-                    scope.Annotations.GetValueOrDefault(key: PrototypeRowKey) is true ||
-                    scope.Annotations.GetValueOrDefault(key: "CurrentRule") is not null ||
-                    scope.Annotations.GetValueOrDefault(key: RuleLocalsAnnotation) is not null ||
+                var context = (PlacementRowAnnotation.Read(scope: scope) is not null ||
+                    PrototypeRowAnnotation.Read(scope: scope) is true ||
+                    InRuleAnnotation.Read(scope: scope) is true ||
+                    RuleLocalsOf(scope: scope) is not null ||
                     scope.RuleBinders.Count != 0)
-                    ? null : $"{WorldDocumentView.IsRoot(scope: scope, target: target)}:{scope.Annotations.GetValueOrDefault(key: "IncludeTests") is not false}:{TemplatePoolBindings(scope: scope)}";
+                    ? null : $"{WorldDocumentView.IsRoot(scope: scope, target: target)}:{IncludeTestsAnnotation.Read(scope: scope) is not false}:{TemplatePoolBindings(scope: scope)}";
 
                 return DocumentLowering.ExpandTemplateOverlay(
                     call: call,
@@ -1224,12 +1230,12 @@ public static partial class WorldDocumentEmitter {
         var call = new CallExpressionNode(name, [], span.Offset, span.Length, span.Line, span.Column);
         var annotations = CreateModuleAnnotations(expanded: expanded, scope: scope);
         // A probe's own aliases, generated names and discovered texts start empty and are dropped with it.
-        annotations.Remove(key: ModuleAliasesAnnotation);
-        annotations.Remove(key: GeneratedNamesAnnotation);
-        annotations.Remove(key: DiscoveredEmbeddingsAnnotation);
-        annotations["IncludeTests"] = false;
-        if (annotations.GetValueOrDefault(key: "AssetContext") is Assets.AssetCompilationContext assets) {
-            annotations["AssetContext"] = new Assets.AssetCompilationContext(rootSourcePath: assets.RootSourcePath, updateLock: assets.UpdateLock);
+        annotations.ForgetCatalog(name: ModuleAliasesAnnotation);
+        annotations.ForgetCatalog(name: GeneratedNamesAnnotation);
+        annotations.ForgetCatalog(name: DiscoveredEmbeddingsAnnotation);
+        IncludeTestsAnnotation.Set(annotations: annotations, value: false);
+        if (AssetContextAnnotation.Read(scope: scope) is { } assets) {
+            AssetContextAnnotation.Set(annotations: annotations, value: new Assets.AssetCompilationContext(rootSourcePath: assets.RootSourcePath, updateLock: assets.UpdateLock));
         }
         var probe = scope.WithConstants(invocationConstants: scope.Constants, annotations: annotations, diagnostics: new DiagnosticBag());
         using var entries = scope.SourceMap?.PushIsolatedEntries();
@@ -1401,8 +1407,8 @@ public static partial class WorldDocumentEmitter {
             }
         }
     }
-    private static Dictionary<string, object?> CreateModuleAnnotations(DocumentScope scope, JsonObject expanded) {
-        var annotations = new Dictionary<string, object?>(comparer: StringComparer.Ordinal);
+    private static DocumentAnnotations CreateModuleAnnotations(DocumentScope scope, JsonObject expanded) {
+        var annotations = new DocumentAnnotations();
 
         WorldDocumentView.Install(annotations: annotations, root: expanded);
 
@@ -1410,8 +1416,11 @@ public static partial class WorldDocumentEmitter {
         scope.DeclaredRows.Catalog.CopyInto(annotations: annotations);
         scope.DeclaredPools.Catalog.CopyInto(annotations: annotations);
         scope.DeclaredGates.Catalog.CopyInto(annotations: annotations);
-        foreach (var sharedName in new[] { "IncludeTests", "EmbeddingLock", DiscoveredEmbeddingsAnnotation, "AssetContext", WorldDocumentVocabulary.DocumentDirectoryAnnotation, GeneratedNamesAnnotation, ModuleAliasesAnnotation, DocumentLowering.MemberContextKey }) {
-            if (scope.Annotations.TryGetValue(key: sharedName, value: out var value)) { annotations[sharedName] = value; }
+        foreach (var shared in (ReadOnlySpan<DocumentAnnotation>)[IncludeTestsAnnotation, EmbeddingLockAnnotation, AssetContextAnnotation, WorldDocumentVocabulary.DocumentDirectoryAnnotation, DocumentLowering.MemberContextAnnotation]) {
+            annotations.Share(key: shared, source: scope.Annotations);
+        }
+        foreach (var catalog in (ReadOnlySpan<string>)[DiscoveredEmbeddingsAnnotation, GeneratedNamesAnnotation, ModuleAliasesAnnotation]) {
+            annotations.ShareCatalog(name: catalog, source: scope.Annotations);
         }
         return annotations;
     }
@@ -1419,7 +1428,7 @@ public static partial class WorldDocumentEmitter {
         TemplateParameterNode parameter,
         ExpressionNode value,
         DocumentScope scope,
-        Dictionary<string, object?> invocationAnnotations,
+        DocumentAnnotations invocationAnnotations,
         Dictionary<string, string> replacements
     ) {
         if ((parameter.Kind is not ("Row" or "Pool" or "Gate")) ||
@@ -1653,7 +1662,7 @@ public static partial class WorldDocumentEmitter {
         byte[]? wasmBytes = null;
         // An addon's module path is already re-expressed for the document being lowered (LowerRowCollectionBlock), so
         // it resolves beside that document, not beside a template's source that wrote it.
-        var beside = ((isAddon && (scope.Annotations.GetValueOrDefault(key: WorldDocumentVocabulary.DocumentDirectoryAnnotation) is string document))
+        var beside = ((isAddon && (WorldDocumentVocabulary.DocumentDirectoryAnnotation.Read(scope: scope) is { } document))
             ? document
             : scope.BasePath);
 

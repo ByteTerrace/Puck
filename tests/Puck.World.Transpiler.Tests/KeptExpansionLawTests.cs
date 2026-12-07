@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Puck.Testing;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Lowering;
@@ -76,6 +77,72 @@ public sealed class KeptExpansionLawTests {
 
             Assert.True(condition: scope.TryReadBinding(name: "older", value: out var value));
             Assert.Equal(expected: 42L, actual: value!.GetValue<long>());
+        }
+    }
+
+    private const string BoardModule = """
+        template boardView() {
+          views {
+            graph "board" {
+              source: "board.graph.json"
+            }
+          }
+        }
+
+        module board() {
+          boardView()
+        }
+        """;
+
+    private static JsonObject CompileRoot(WorldCompileSession session, string path) {
+        var source = File.ReadAllText(path: path);
+        var compilation = session.Compile(source: source, sourcePath: path, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(condition: compilation.Diagnostics.HasErrors, userMessage: compilation.Diagnostics.FormatReport(sourceText: source));
+        return compilation.RequireJson();
+    }
+
+    // What a session kept while compiling a root beside a module reads no answer about that root: served to a root in
+    // another directory, the module's expansion re-expresses its file path for that root, as a compile from nothing does.
+    [Fact]
+    public void AnExpansionKeptBesideOneRootRelocatesItsPathsForARootElsewhere() {
+        using var directory = new TemporaryDirectory();
+        _ = directory.WriteText(name: "modules/board.puck", text: BoardModule);
+        var beside = directory.WriteText(name: "modules/world.puck", text: WorldSources.Header + "import \"board\"\nuse board()\n");
+        var far = directory.WriteText(name: "far/world.puck", text: WorldSources.Header + "import \"../modules/board\"\nuse board()\n");
+        var session = new WorldCompileSession();
+
+        Assert.Equal(expected: "board.graph.json", actual: CompileRoot(path: beside, session: session)["views"]!["graphs"]![0]!["source"]!.GetValue<string>());
+        var served = CompileRoot(path: far, session: session);
+
+        Assert.Equal(expected: CompileRoot(path: far, session: new WorldCompileSession()).ToJsonString(), actual: served.ToJsonString());
+        Assert.Equal(expected: "../modules/board.graph.json", actual: served["views"]!["graphs"]![0]!["source"]!.GetValue<string>());
+    }
+
+    // A kept expansion that pinned an addon's module read that module's bytes: after an edit to them, the session's next
+    // compile pins the bytes the module holds now.
+    [Fact]
+    public void AnAddonPinnedInsideAKeptExpansionFollowsItsModulesBytes() {
+        using var directory = new TemporaryDirectory();
+        const string Source = """
+            schema: "puck.world.definition.v1"
+            template guest() {
+              addon "guest" {
+                modulePath: "guest.wat"
+                hash: auto
+              }
+            }
+            guest()
+            """;
+        var root = directory.WriteText(name: "world.puck", text: Source);
+        var session = new WorldCompileSession();
+
+        foreach (var text in (ReadOnlySpan<string>)["(module)", "(module (func))", "(module)"]) {
+            var bytes = Encoding.UTF8.GetBytes(s: text);
+
+            _ = directory.WriteBytes(bytes: bytes, name: "guest.wat");
+            Assert.Equal(expected: Puck.Assets.ContentPin.Compute(content: bytes).ToString(),
+                actual: CompileRoot(path: root, session: session)["addons"]![0]!["hash"]!.GetValue<string>());
         }
     }
 

@@ -71,7 +71,7 @@ public static partial class WorldDocumentEmitter {
         var bindingPools = bindings.Pools;
         string? previousPool = null;
         var assignedPool = false;
-        var previousRule = scope.Annotations.GetValueOrDefault(key: "CurrentRule");
+        var inRule = default(DocumentAnnotation<bool?>.Holding);
 
         var obj = new JsonObject { ["name"] = ruleName };
 
@@ -137,7 +137,7 @@ public static partial class WorldDocumentEmitter {
                 }
             }
 
-            scope.Annotations["CurrentRule"] = obj;
+            inRule = InRuleAnnotation.Hold(scope: scope, value: true);
 
             var effects = new JsonArray();
             JsonArray? locals = null;
@@ -314,7 +314,7 @@ public static partial class WorldDocumentEmitter {
             }
 
         } finally {
-            scope.Annotations["CurrentRule"] = previousRule;
+            inRule.Dispose();
             if (addedPoolBinding) { _ = poolBindings.Remove(item: rule.PoolBinding!); }
             if (assignedPool) { RestoreBoundPool(alias: rule.PoolBinding!, pools: bindingPools, previous: previousPool); }
             scope.CurrentPointer = oldPointer;
@@ -1470,15 +1470,19 @@ public static partial class WorldDocumentEmitter {
         public HashSet<string> Names { get; } = new(comparer: StringComparer.Ordinal);
         public Dictionary<string, string> Pools { get; } = new(comparer: StringComparer.Ordinal);
     }
-    private const string PoolBindingScopeKey = "WorldPoolBindingScope";
+    // A read of it notes overlay state (PoolBindings) unless it keys a template expansion, which holds what it read.
+    private static readonly DocumentAnnotation<PoolBindingScope> PoolBindingScopeAnnotation = DocumentAnnotation<PoolBindingScope>.Ledger(name: "WorldPoolBindingScope");
     private static PoolBindingScope PoolBindings(DocumentScope scope, bool keying = false) {
         if (!keying) { DocumentKeptEvaluations.NoteOverlayState(); }
-        if (scope.Annotations.GetValueOrDefault(key: PoolBindingScopeKey) is PoolBindingScope held) { return held; }
+        if (PoolBindingScopeAnnotation.Read(scope: scope) is { } held) { return held; }
         var bindings = new PoolBindingScope();
 
-        scope.Annotations[PoolBindingScopeKey] = bindings;
+        PoolBindingScopeAnnotation.Set(scope: scope, value: bindings);
         return bindings;
     }
+    // Set while a rule lowers, so a template called inside it is expanded as it stands.
+    private static readonly DocumentAnnotation<bool?> InRuleAnnotation = DocumentAnnotation<bool?>.Context(name: "WorldInRule",
+        digest: static inRule => ((inRule == true) ? UInt128.One : (UInt128)2));
     private static string TemplatePoolBindings(DocumentScope scope) {
         var bindings = PoolBindings(scope: scope, keying: true);
         if (bindings.Names.Count == 0) { return ""; }
