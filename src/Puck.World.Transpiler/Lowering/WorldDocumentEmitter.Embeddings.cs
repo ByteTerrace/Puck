@@ -6,7 +6,6 @@ using Puck.State;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Lowering;
-using Puck.World.Transpiler.Embeddings;
 
 namespace Puck.World.Transpiler.Lowering;
 
@@ -108,7 +107,7 @@ public static partial class WorldDocumentEmitter {
             RecordDiscoveredEmbeddingText(scope: scope, spaceName: resolvedSpace, text: text);
         }
 
-        if (!scope.Annotations.TryGetValue(key: "EmbeddingLock", value: out var lockObj) || (lockObj is not EmbeddingLock lockFile)) {
+        if (EmbeddingLockAnnotation.Read(scope: scope) is not { } lockFile) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.EmbeddingLockMissing,
                 message: DiagnosticText.Compose(fix: "Run 'puck embed lock <path>' on the source to resolve its embed(...) texts into the committed lock file", problem: $"The embedding lock has no entry for \"{text}\""),
