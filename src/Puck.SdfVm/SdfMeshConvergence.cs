@@ -15,6 +15,9 @@ public enum SdfMeshConvergenceStage : byte {
     Yield = 3,
     /// <summary>The drain traces and relights the frame's windows to the end.</summary>
     Drain = 4,
+    /// <summary>The map of the sky's latest projection is still on its way back from the device, so the drain waits for
+    /// the sky it relights under.</summary>
+    SkyReading = 5,
 }
 /// <summary>Where a lighting-converged frame's own work stands, which its held frame names as its waiting reason.</summary>
 /// <param name="Stage">The part still waited for.</param>
@@ -30,6 +33,7 @@ public readonly record struct SdfMeshConvergence(SdfMeshConvergenceStage Stage, 
         SdfMeshConvergenceStage.Scene => "its trace scene building",
         SdfMeshConvergenceStage.Refill => "its windows refilling",
         SdfMeshConvergenceStage.Yield => "the background trace yielding",
+        SdfMeshConvergenceStage.SkyReading => "its sky reading in flight",
         SdfMeshConvergenceStage.Drain => string.Create(provider: CultureInfo.InvariantCulture, handler: $"drain pass {(Pass + 1)}, {Done} of {Total} probes"),
         _ => string.Empty,
     };

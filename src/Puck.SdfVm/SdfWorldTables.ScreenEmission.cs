@@ -128,17 +128,18 @@ public sealed partial class SdfWorldTables {
                 }
             }
             Owes = ((Publication.Submitted is null) || (m_watch.ChangedScreens() != UInt128.Zero) || Forced);
-            return unchecked((ulong)(Publication.Renders + (Owes ? 1 : 0)));
+            return Publication.Signature(owes: Owes);
         }
         // Publishes the reduction and judges the screens whose emission it changed against the scopes that shade
         // (NoteEmission): every screen when no earlier reduction stands or the sources are read again whole.
         public long Publish() {
             var screens = (((Publication.Submitted is null) || Forced) ? UInt128.MaxValue : m_watch.ChangedScreens());
+            var owed = Owes;
 
             m_watch.Commit();
             Owes = false;
             Forced = false;
-            var sequence = Publication.Publish(label: m_watch.Label, tainted: m_watch.Tainted);
+            var sequence = Publication.Publish(label: m_watch.Label, owed: owed, tainted: m_watch.Tainted);
 
             m_tables.NoteEmission(screens: screens);
             return sequence;

@@ -27,4 +27,7 @@ public enum SdfMeshSettling {
     /// <summary>The lighting changed and waits for its capture, which a frame that does not converge its lighting takes at
     /// most once a capture interval.</summary>
     Capture = (1 << 9),
+    /// <summary>The sky lights the volume and the map of its latest projection is still owed from the device
+    /// (<see cref="SdfWorldTables.SkyReading"/>), so the sky the probes are relit under may not yet be the sky shown.</summary>
+    SkyReading = (1 << 10),
 }

@@ -746,6 +746,25 @@ The source identity is the producer's owner and completed sequence acquired
 with its image lease and fence. A changed publication or sampling map refreshes
 a lit panorama even when its packed sky parameters are unchanged. The CPU
 reference refuses panoramas; it supplies no invented image projection.
+Each pass's signature is the revision of what its buffer holds, which moves
+only with a submission the source owed, so a recording the frame's binding
+asks for again leaves the pass standing on the next frame.
+
+The irradiance volume lights its probes' open rays from the same map, never
+from a second render. The coefficient reduction, which reads the map the
+projection just wrote, copies its first plane back to the host
+(`SdfSkyEnvironmentRecorder`), and the tables make each completed copy a
+reading (`SdfSkyReading`): the map's mean radiance over each probe ray's
+solid angle and its brightest texel, carrying the projection's sequence and
+the label of the panorama images it read. `SdfWorldTables.SkyReading` is the
+one door the volume reads it through. It hands out only a copy of a
+projection the tables have not forgotten, whose label the frame's settled
+latch allows, and reports a newer reading owed while the copy held is not
+the latest submitted projection's or a projection is owed. While one is owed
+the volume reads `sky-reading-owed` among its settling terms, and a
+converging frame waits for it before draining. A capture records the
+reading's label in the volume's light, so a viewer losing a panorama's source
+withdraws the probes lit by it, as it does for an opening.
 
 For procedural layers, the host projects a changed lighting-visible candidate using the same packed
 layers, half-float map and solid-angle weights as the kernels. It compares the

@@ -455,12 +455,18 @@ To run a release:
 Every other test project the lead's batch runs passes its non-GPU laws in a
 Release run. What remains:
 
-- **The live-panorama GPU laws** (`SdfSkyEnvironmentDeviceLawTests`'
-  `RefreshesALivePanoramaFromItsActualPublication`, both backends). Probe
-  lighting renders the sky with the CPU reference, which throws on a panorama
-  layer. `lane/sky-panorama` builds the fix by reading the device's environment
-  map. It waits on a review by another model family of its publication
-  invariant, and on a settled gallery check on both backends.
+- **The sky reading's publication invariant is unreviewed.** Probe lighting
+  reads the sky from a device readback of the environment map
+  (`SdfWorldTables.SkyReading`, `ReadSkyEnvironment`, `SkyEnvironmentPass.Forget`,
+  the settle, and `SdfMeshIrradiance.RefreshLighting`). Its invariant: a reading
+  older than the newest projection's copy never lights the probes, and a
+  withdrawn one is never used. That is a silent-invariant hazard class, so a
+  review by another model family is owed.
+  - Also owed: a settled gallery check on D3D12 and Vulkan, of the nave's
+    skylights, the window bays and the day cycle held still. `world.residency`
+    should show `sky-reading-owed=no` at rest.
+  - Also owed: a lab try of a lit panorama fed by a screen, which no committed
+    world authors.
 - **A possibly load-dependent law:** SdfVm's
   `ADipInsideTheCeilingRendersEveryFrameWithoutABuildOrAnAllocation` failed
   once under a whole-solution run's load. A law whose verdict depends on load
@@ -2115,6 +2121,42 @@ Next: fill the engine gaps first:
    [rendering](rendering.md#a-true-distance-under-a-non-uniform-scale)). Then
    the three kinds of triangle the lattice's facing does not judge (below).
 
+- [medium] **An author's triangle target for a prototype's baked mesh.** No
+  prototype or creation field sets how dense a bake is.
+  - What exists today:
+    - `world.detail` changes what draws, not the bake;
+    - a prototype's `mesh` adds opaque triangles beside its field;
+    - `SdfMeshCollapse.Levels` already collapses edges into coarser levels,
+      but picks them from fixed thresholds (`CellShares`, `NormalDegrees`),
+      never from an author's count.
+  - The feature is the connection, not a new simplifier. Its neutral default
+    is today's bake. Its authored surface is an optional triangle target on
+    the prototype, so an author can dial a background prop down, look at it
+    up close, and judge it.
+  - Step one, the knob:
+    - feed the target to the existing collapse;
+    - publish the result as the prototype's base mesh, not only a distant
+      level;
+    - show the target beside the actual count in `puck mesh preview`;
+    - put the target in the bake's identity, so changing it rebakes that
+      prototype alone;
+    - leave the field and collision alone;
+    - prove it on opaque props first, and test thin and glass meshes on their
+      own rather than assuming the same rules hold.
+  - The base mesh is also what light and shadow read: probe lighting traces a
+    hierarchy built over the baked triangles (`SdfMeshIrradianceScene`), and
+    the shadow pass (`sdf-mesh-occlusion`) works on meshes. Draw, lighting and
+    shadow therefore share the reduced mesh, so what an author sees is what is
+    lit. Keeping a dense mesh for lighting would double the memory and let a
+    drawn silhouette disagree with its own shadow.
+  - What it buys is measured, not assumed: fewer triangles cut residency
+    memory, streaming, rasterization and tracing. The gallery's frame cost on
+    the RTX 4070 is mostly per-pixel, so frame time is judged scene by scene.
+    The clearest payoff is memory and dense scenes.
+  - Step two, cheaper bakes: the target chooses a coarser starting contour,
+    refined where needed. Step one shrinks the output but still pays for the
+    dense contour first, and only step two serves the edit loop's bake time.
+
 - [medium] A group's tier follows only its screen demand, never what its
   geometry needs: the moth lab's stairs boards (`moth-terrain-boards-stairs`,
   boxes and posts across a 17 m box) bake at about a centimetre a cell, a
@@ -2498,9 +2540,6 @@ The volume's cost and convergence:
 - [medium] A camera sample is traced and relit on the frame thread under the
   volume's gate (`SdfMeshIrradiance.CameraRadiance`), outside the budget: move
   it into the worker's batches (`camera-relights`).
-- [medium · duplicate] Each lighting capture renders a 64×64 sky map on the
-  frame thread with `SdfSkyEnvironment.Render`, the CPU twin of a GPU kernel:
-  read the kernel's map, leaving one implementation.
 - [medium] GPU probe work duplicates memory and copies: a CPU copy of the
   feedback region as large as the volume (`trace-feedback-shadow-bytes`);
   `Record` reads back `SdfMeshProbeRelight.ResultWords` though the host reads
