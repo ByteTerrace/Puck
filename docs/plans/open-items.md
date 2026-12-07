@@ -455,12 +455,18 @@ To run a release:
 Every other test project the lead's batch runs passes its non-GPU laws in a
 Release run. What remains:
 
-- **The live-panorama GPU laws** (`SdfSkyEnvironmentDeviceLawTests`'
-  `RefreshesALivePanoramaFromItsActualPublication`, both backends). Probe
-  lighting renders the sky with the CPU reference, which throws on a panorama
-  layer. `lane/sky-panorama` builds the fix by reading the device's environment
-  map. It waits on a review by another model family of its publication
-  invariant, and on a settled gallery check on both backends.
+- **The sky reading's publication invariant is unreviewed.** Probe lighting
+  reads the sky from a device readback of the environment map
+  (`SdfWorldTables.SkyReading`, `ReadSkyEnvironment`, `SkyEnvironmentPass.Forget`,
+  the settle, and `SdfMeshIrradiance.RefreshLighting`). Its invariant: a reading
+  older than the newest projection's copy never lights the probes, and a
+  withdrawn one is never used. That is a silent-invariant hazard class, so a
+  review by another model family is owed.
+  - Also owed: a settled gallery check on D3D12 and Vulkan, of the nave's
+    skylights, the window bays and the day cycle held still. `world.residency`
+    should show `sky-reading-owed=no` at rest.
+  - Also owed: a lab try of a lit panorama fed by a screen, which no committed
+    world authors.
 - **A possibly load-dependent law:** SdfVm's
   `ADipInsideTheCeilingRendersEveryFrameWithoutABuildOrAnAllocation` failed
   once under a whole-solution run's load. A law whose verdict depends on load
