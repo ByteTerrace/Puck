@@ -8,8 +8,8 @@ namespace Puck.SdfVm;
 public sealed partial class SdfWorldTables {
     /// <summary>Re-uploads the scene program (the host's <c>ProgramChanged</c> path — e.g. a rebuilt overworld scene).
     /// The program region and instance capacity grow on demand without waiting for the device. Persistent images,
-    /// screen bindings and pipelines remain in place. Palette-value edits keep geometry signatures; wrap and shadow
-    /// density separately invalidate their consuming passes.
+    /// screen bindings and pipelines remain in place. Palette-value edits keep geometry signatures; the surface pass's
+    /// material reads (wrap and glossiest point) and shadow density separately invalidate their consuming passes.
     /// Material reassignment or any other field/layout change invalidates them.</summary>
     /// <param name="program">The scene program to upload.</param>
     /// <param name="delta">The words <paramref name="program"/> differs in from the program it was built after, or
@@ -51,7 +51,7 @@ public sealed partial class SdfWorldTables {
         // Each resident slot's row takes the new program's declaration of its screen, keeping the range its last frame
         // sized (PackScreenReaches); a SetScreenSurface made before the next produced frame patches the row again.
         WriteResidentSurfaces();
-        m_wrapSignature = WrapSignatureOf(program: program);
+        m_surfaceMaterialSignature = SurfaceMaterialSignatureOf(program: program);
         m_shadowDensitySignature = ShadowDensitySignatureOf(program: program);
         m_requiredDynamicTransformCapacity = program.RequiredDynamicTransformCapacity;
         if (programChanged) { m_programRevision++; }
@@ -63,15 +63,18 @@ public sealed partial class SdfWorldTables {
         ReconfigureWork();
     }
 
-    // The hash of every material's wrap in table order: the surface pass reads it to decide which
-    // pixels past a light's terminator query its cascades (sdfMaterialShadowDemand in passes/sdf-surface-stage.hlsli).
-    private static ulong WrapSignatureOf(SdfProgram program) {
+    // The hash of what the surface pass reads of each material's row, in table order: its wrap, which decides which pixels
+    // past a light's terminator query the cascades (sdfMaterialShadowDemand in passes/sdf-surface-stage.hlsli), and its
+    // glossiest point (row 23, SdfAppearance.Gloss), which decides whether the rate survey keeps a tile at full rate
+    // (sdfViewsRateSurveyBegin in passes/sdf-views-rate.hlsli).
+    private static ulong SurfaceMaterialSignatureOf(SdfProgram program) {
         var hash = ProbeHash.Create();
 
         foreach (var material in program.Appearance.Materials) {
             hash.AddBits(value: material.Wrap);
             hash.AddBits(value: (material.Shade?.Demand.Cosine(material.Wrap) ?? -material.Wrap));
         }
+        hash.Add(value: program.Appearance.Gloss.Signature);
 
         return hash.Value;
     }

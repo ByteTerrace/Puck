@@ -21,7 +21,7 @@
 import "shading"
 
 // The wet look: what a wetted row turns into where the rain reaches it.
-//   roughness, specular  the wet film's, which the row itself carries (see `rainWetted`).
+//   roughness, specular  the wet film's, which the row takes where it is soaked; the row keeps its own dry values.
 //   darken               the share of its colour a soaked surface keeps.
 //   water                the lattice row of standing water the row's pools stand in, `rainfallRunoff`'s `runoffWater`,
 //                        or null for a row that sheds its water and pools nowhere.
@@ -64,11 +64,9 @@ let window = max(1 - (d * d), 0) in
 function rainOpen(overhead, cover) = 1 - smoothstep(cover * 0.25, cover, overhead)
 
 // The wet film on a row: placed after the row's own program in its `shade` list, it darkens what that program wrote
-// and sets the gloss between the row's dry values and the film's, by how wet the world is (the render lane named
-// `wetLane`) and how open the surface is to the sky (`surface.overhead`, the render's ground window).
+// and moves its gloss toward the film's, by how wet the world is (the render lane named `wetLane`) and how open the
+// surface is to the sky (`surface.overhead`, the render's ground window).
 shade template wetted(
-  dryRoughness,
-  drySpecular,
   wetRoughness,
   wetSpecular,
   darken,
@@ -80,8 +78,8 @@ shade template wetted(
     let open = rainOpen(surface.overhead, cover)
     let amount = saturate(lane(wetLane)) * open * mix(sides, 1, saturate(surface.normal.y))
     albedo: material.albedo * mix(1, darken, amount)
-    roughness: mix(dryRoughness, wetRoughness, amount)
-    specular: mix(drySpecular, wetSpecular, amount)
+    roughness: mix(material.roughness, wetRoughness, amount)
+    specular: mix(material.specular, wetSpecular, amount)
   }
 }
 
@@ -131,17 +129,13 @@ shade template pooled(
 }
 
 // A row the rain wets: `base` with the film after its own program, and the pools after that where the look names the
-// water they stand in (`wet.water`). The row itself carries the wet film's gloss, the values the reflection pass reads to decide
-// which surfaces mirror the screen, and the program restores the row's own where the surface is dry. `wetLane` and
-// `rainLane` name the render lanes holding the wetness and how hard it rains, `rainfall`'s own.
+// water they stand in (`wet.water`). The row keeps its own dry gloss; the passes that decide before shading which
+// surfaces mirror the screen read the glossiest the program can write. `wetLane` and `rainLane` name the render lanes
+// holding the wetness and how hard it rains, `rainfall`'s own.
 function rainWetted(base, wet = rainWet, wetLane = "rainfallWet", rainLane = "rainfall") = base with {
-  roughness: wet.roughness
-  specular: wet.specular
   shade [
     base.shade ?? null,
     wetted(
-      base.roughness ?? 0.5,
-      base.specular ?? 0.04,
       wet.roughness,
       wet.specular,
       wet.darken,

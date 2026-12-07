@@ -88,12 +88,4 @@ public sealed partial class SdfShadeProgram {
         }
         return true;
     }
-    private static float Upper(Node node) {
-        if (node.Op == SdfShadeOp.Constant) { return node.Bits.Select(selector: BitConverter.UInt32BitsToSingle).Max(); }
-        if ((node.Op == SdfShadeOp.Saturate) || (node.Op is SdfShadeOp.Step or SdfShadeOp.Smoothstep)) { return 1f; }
-        if (node.Op == SdfShadeOp.Min) { return MathF.Min(x: Upper(node: node.Args[0]), y: Upper(node: node.Args[1])); }
-        if (node.Op == SdfShadeOp.Max) { return MathF.Max(x: Upper(node: node.Args[0]), y: Upper(node: node.Args[1])); }
-        if (node.Op == SdfShadeOp.Select) { return MathF.Max(x: Upper(node: node.Args[1]), y: Upper(node: node.Args[2])); }
-        return float.PositiveInfinity;
-    }
 }

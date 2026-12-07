@@ -14,6 +14,8 @@ public sealed partial class SdfWorldTables {
     private int m_shadeTailWords;
     private SdfViewShade.Bindings?[] m_shadeViewBindings = [];
     private uint[] m_shadeViewFirsts = [];
+    // Each view's gloss table vector (zero for a view that reads its materials' row 23).
+    private uint[] m_shadeGlossFirsts = [];
     private (SdfViewShade.Bindings Bindings, uint First)[] m_shadeViewTables = [];
     private long m_shadeViewRevision;
     private (SdfProgram Program, SdfShadePipelines[] Selection)? m_shadePublished;
@@ -236,12 +238,16 @@ public sealed partial class SdfWorldTables {
     // The shading tail, after the program's last word in the ring-uploaded program region: the default's code and
     // parameters, then each program a view binds that the palette does not pack, then each distinct binding table of the
     // frame's views, two vectors a material (SdfAppearance.WriteShadeBinding), which a view's pass block names
-    // (SdfWorldPackage.ShadeView). Neither code nor tables enter the field's words or its bake identity.
+    // (SdfWorldPackage.ShadeView), then the gloss tables, one vector a material (SdfShadeGlossTable): the default's where
+    // a world default shades a material without a program, then each binding table's, which a view's pass block names
+    // (SdfWorldPackage.ShadeGloss). Neither code nor tables enter the field's words or its bake identity.
     //
-    // Invariant: a view's pass block names a table exactly when the frame binds the view's materials a program of its own,
-    // and that table holds the bindings the view's frame derives (SdfFrame.ShadeBindingsOf). This door is the only writer of
-    // the tail and of the views' table vectors (ShadeViewOf reads them), and it repacks whenever the program, the default
-    // or any view's bindings changed, so a stale table is never named.
+    // Invariant: a view's pass block names a binding table exactly when the frame binds the view's materials a program of
+    // its own, and that table holds the bindings the view's frame derives (SdfFrame.ShadeBindingsOf); it names a gloss
+    // table exactly when the program each material wears in the view differs from its own, and that table holds each
+    // material's envelope under the program it wears. This door is the only writer of the tail and of the views' table
+    // vectors (ShadeViewOf and ShadeGlossOf read them), and it repacks whenever the program, the default or any view's
+    // bindings changed, so a stale table is never named.
     private void PackShadePrograms(SdfFrame frame) {
         if (ReferenceEquals(m_shadeDefault, frame.ShadeDefault) && ReferenceEquals(m_shadeDefaultProgram, frame.Program) && frame.ShadeBindingsStand(held: m_shadeViewBindings)) { return; }
 
@@ -270,6 +276,28 @@ public sealed partial class SdfWorldTables {
             }
             firsts[view] = tables[index].First;
         }
+        // The gloss tables: a vector a material, each its glossiest point under the program the view binds it, so the
+        // passes that decide before views how glossy a pixel is read the view's own (SdfWorldPackage.ShadeGloss). A view
+        // without bindings of its own reads its materials' rows (row 23), unless a world default shades a material
+        // without a program, whose envelope its row cannot carry: those views read the default's table.
+        var glosses = new uint[views];
+        var glossTables = new List<(SdfShadeGlossTable Table, uint First)>();
+        var appearance = frame.Program.Appearance;
+        var worldGloss = appearance.GlossUnder(fallback: frame.ShadeDefault);
+        var worldGlossFirst = 0u;
+
+        if (!ReferenceEquals(objA: worldGloss, objB: appearance.Gloss)) {
+            worldGlossFirst = cursor;
+            glossTables.Add(item: (worldGloss, cursor));
+            cursor = checked(cursor + (uint)worldGloss.Materials.Count);
+        }
+        foreach (var (bindings, _) in tables) {
+            glossTables.Add(item: (bindings.Gloss, cursor));
+            cursor = checked(cursor + (uint)bindings.Gloss.Materials.Count);
+        }
+        for (var view = 0; (view < views); view++) {
+            glosses[view] = ((held[view] is { } bindings) ? glossTables.Find(match: t => ReferenceEquals(objA: t.Table, objB: bindings.Gloss)).First : worldGlossFirst);
+        }
 
         var tailWords = checked((int)((cursor - first) * 4));
 
@@ -288,12 +316,19 @@ public sealed partial class SdfWorldTables {
             }
             _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(words.AsSpan()), offset: checked((int)at * 16));
         }
+        foreach (var (table, at) in glossTables) {
+            var words = new uint[table.Materials.Count * 4];
+
+            table.Write(destination: words);
+            _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(words.AsSpan()), offset: checked((int)at * 16));
+        }
         m_shadeDefault = frame.ShadeDefault;
         m_shadeDefaultProgram = frame.Program;
         m_shadeDefaultFirst = first;
         m_shadeTailWords = tailWords;
         m_shadeViewBindings = held;
         m_shadeViewFirsts = firsts;
+        m_shadeGlossFirsts = glosses;
         m_shadeViewTables = [.. tables];
         m_shadeViewRevision++;
         m_glassViewPrograms.Clear();

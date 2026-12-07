@@ -1066,8 +1066,10 @@ that shades in bins decides each 8×8 tile before its views filter's phases
 (`passes/sdf-views-rate.hlsli`). The surface pass surveys every tile it writes
 into one word (`SdfWorldPackage.ViewsRateTiles`): whether the tile shows one
 surface with its first pixel (identity, material, facing and tangent plane),
-and whether that pixel's draw has not moved, its material is no screen and has
-no narrow specular lobe, and every pixel reprojects onto the receiver the
+and whether that pixel's draw has not moved, its material is no screen and can
+show no narrow specular lobe (by its glossiest point, the least roughness its
+row and shade program can write, `SdfShadeGloss`), and every pixel reprojects
+onto the receiver the
 preceding resolve marked smooth along both axes. The filter's first lane
 qualifies a tile whose own survey holds both and whose eight neighbours each
 show one surface continuing it, which keeps every edge out of the edge search's

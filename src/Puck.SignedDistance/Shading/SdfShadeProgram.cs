@@ -50,13 +50,13 @@ public sealed partial class SdfShadeProgram {
     private readonly byte[] m_identityBytes;
 
     private SdfShadeProgram(SdfShadeDefinition definition, uint[] words, uint[] parameters, SdfShadeType[] layout,
-        SdfShadeInstruction[][] phases, SdfShadeBinding[] outputs, uint[] costs, SdfShadeStraight straight, SdfShadeReads reads, SdfShadeDemand demand) {
+        SdfShadeInstruction[][] phases, SdfShadeBinding[] outputs, uint[] costs, SdfShadeStraight straight, SdfShadeReads reads) {
         _ = RegisterBoundProof;
         Name = definition.Name; Definition = definition; m_words = words; m_parameters = parameters;
         ParameterLayout = Array.AsReadOnly(array: layout);
         Phases = Array.AsReadOnly(array: phases.Select(selector: p => Array.AsReadOnly(array: p)).ToArray());
         Outputs = Array.AsReadOnly(array: outputs); Costs = Array.AsReadOnly(array: costs); Straight = straight;
-        Reads = reads; Demand = demand;
+        Reads = reads; Demand = DemandOf();
         // Words include the parameter types, never their data. The table's identity covers templates and helpers.
         var identity = new IdentityKeyBuilder();
 
@@ -98,7 +98,8 @@ public sealed partial class SdfShadeProgram {
     public SdfShadeStraight Straight { get; }
     /// <summary>Gets reads derived from surviving input ops.</summary>
     public SdfShadeReads Reads { get; }
-    /// <summary>Gets the conservative shadow-demand envelope.</summary>
+    /// <summary>Gets the conservative shadow-demand envelope, bounded over the straight form (<see cref="Bound"/>) for
+    /// every row and parameter value.</summary>
     public SdfShadeDemand Demand { get; }
     /// <summary>Gets the complete owned vector slice, including header, ops, constants and parameter layout.</summary>
     public ReadOnlySpan<uint> Words => m_words;

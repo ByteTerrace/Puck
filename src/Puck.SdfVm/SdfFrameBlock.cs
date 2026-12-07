@@ -27,11 +27,18 @@ namespace Puck.SdfVm;
 /// <param name="ShadeViews">The first vector of the binding table each view of the frame wears, by view, zero for a view
 /// that wears its materials' own (<see cref="SdfViewShade"/>), or <see langword="null"/> for none; a new list whenever the
 /// tables repack it.</param>
-public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null, uint ShadeDefaultReady = 0u, uint? FrameLightCount = null, uint PosedVertices = 0, IReadOnlyList<uint>? ShadeViews = null) {
+/// <param name="ShadeGlosses">The first vector of the gloss table each view of the frame reads (<see cref="SdfShadeGlossTable"/>),
+/// by view, zero for a view that reads its materials' rows, or <see langword="null"/> for none; a new list whenever the
+/// tables repack it.</param>
+public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null, uint ShadeDefaultReady = 0u, uint? FrameLightCount = null, uint PosedVertices = 0, IReadOnlyList<uint>? ShadeViews = null, IReadOnlyList<uint>? ShadeGlosses = null) {
     /// <summary>Returns the first vector of the binding table a view wears (<c>SdfWorldPackage.ShadeView</c>).</summary>
     /// <param name="view">The view's index in the frame.</param>
     /// <returns>The vector, or zero for a view that wears its materials' own.</returns>
     public uint ShadeViewOf(int view) => (((ShadeViews is { } views) && ((uint)view < (uint)views.Count)) ? views[view] : 0u);
+    /// <summary>Returns the first vector of the gloss table a view reads (<c>SdfWorldPackage.ShadeGloss</c>).</summary>
+    /// <param name="view">The view's index in the frame.</param>
+    /// <returns>The vector, or zero for a view that reads its materials' rows.</returns>
+    public uint ShadeGlossOf(int view) => (((ShadeGlosses is { } glosses) && ((uint)view < (uint)glosses.Count)) ? glosses[view] : 0u);
 }
 /// <summary>
 /// Writes what one view's passes read of a frame into an <c>sdf.world</c> pass block: the world values, the view's camera,
@@ -117,6 +124,7 @@ public static partial class SdfFrameBlock {
     private static readonly int NearDistance = Offset(member: SdfWorldPackage.NearDistance);
     private static readonly int ViewClip = Offset(member: SdfWorldPackage.ViewClip);
     private static readonly int ShadeView = Offset(member: SdfWorldPackage.ShadeView);
+    private static readonly int ShadeGloss = Offset(member: SdfWorldPackage.ShadeGloss);
     private static readonly int HistoryTrail = Offset(member: SdfWorldPackage.HistoryTrail);
     private static readonly int ScreenCount = Offset(member: SdfWorldPackage.ScreenCount);
     private static readonly int StampFade = Offset(member: SdfWorldPackage.StampFade);
@@ -350,6 +358,7 @@ public static partial class SdfFrameBlock {
         // The bits as a float, exact at their few small values; the kernels read them back with uint().
         WriteSingle(block, Offset(SdfWorldPackage.ShadeDemand) + 12, tables.ShadeDefaultReady);
         WriteUInt32(block: block, offset: ShadeView, value: (frame.ShadePrograms ? tables.ShadeViewOf(view: view) : 0u));
+        WriteUInt32(block: block, offset: ShadeGloss, value: (frame.ShadePrograms ? tables.ShadeGlossOf(view: view) : 0u));
         WriteSingle(block: block, offset: StyleMode, value: frame.Styled.Mode);
         // One unit for a line's width, the display pixel: a view shown at its own output spans one over its render
         // grid, and a view rendered into an image apart from the output (a window fitted to its glass, a camera filmed

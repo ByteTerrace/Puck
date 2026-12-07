@@ -313,8 +313,8 @@ before the next.
 
 Each gap the lab met lives with the area that owns it, with its design:
 
-- [Rendering's P21](rendering.md#p21-a-programs-gloss-reaches-the-passes-before-views): the reflection pass and the
-  rate survey judge a surface's gloss from its palette row, not its program.
+- [Rendering's open packages](rendering.md#open-packages): the reflection pass traces a wetted row's dry pixels, since
+  a material's glossiest point is its program's, not the pixel's.
 - [P22](rendering.md#p22-light-arriving-at-a-point-in-the-air): particles are not shadowed, and a bounded medium
   takes one light sample at its centre.
 - [P23](rendering.md#p23-generated-particles): a streak is lit as a rod of water; the particle light's grid is half

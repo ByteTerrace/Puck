@@ -24,7 +24,7 @@ Measure the prewarmed player build on the RTX 2060 at 1920×1080 (`table=rtx2060
   - *Infinity views:* verify `sky-portal` rotation-only projection and angular-rect rendering, enforce the infinity-view admission cap with named refusal and `world.budget` visibility, and verify live external sources against capture fill.
 - **P19 — Wallpaper-fold neighbour bounds:** extend `SdfWallpaperFold` beyond the 4 continuous groups (`PMM`, `P4M`, `P3M1`, `P6M`) to all 17 groups by storing tight neighbour-content tile boxes in a side table and certifying CPU queries and bake lattices across cell walls and sector seams. Done when all seventeen groups accept off-centre prototypes, CPU distance and region-query results agree with explicit neighbouring copies, and bake samples and contours stay correct across cell walls and sector seams, on both backends in the debug gallery.
 - **P20 — Visibility observations:** isolate the 1-code lit difference between frustum and occlusion culling; observe VRR at 60+ Hz (`world.target vrr`, `world.rates`); make `WorldViewGraphHost.Rates` rate camera views filmed onto in-world screens by their glass size as session views already do.
-- **P21 — A program's gloss before views:** the reflection pass and the rate survey read a material's glossiest envelope, bounded over its program, instead of its row ([the design](#p21-a-programs-gloss-reaches-the-passes-before-views)).
+- **A pixel's own gloss before views:** a material's glossiest point is its program's (`SdfShadeGloss`), so the reflection pass traces every pixel of a row that can be wet, the dry ground under the waystation's porch included, and views scales those rays' share to nothing. Tracing only the pixels whose written lobe is glossy needs the surface phase's roughness before the reflection pass runs. Check: in the waystation, `world.counters gpu pass sdf.world$views-reflections` counts no rays under the porch while the pools keep theirs.
 - **P22 — Light in the air:** one function lights a point in the air through its lights' shadows, for particles and every sample of a bounded medium ([the design](#p22-light-arriving-at-a-point-in-the-air)).
 - **P23 — Generated particles:** a streak spreads a drop's light over its path; the tiers set the particle budget and the particle light's scale; a drip line turns and lands under its cover ([the design](#p23-generated-particles)).
 - **P24 — Rain shelter:** a depth entry along the rain's way replaces the ground window for landing, a surface's shelter, drips and the listener ([the design](#p24-rain-shelter-along-the-way-the-rain-falls)).
@@ -555,44 +555,6 @@ lowering, which reads the same shape.
 - The round cone's rule for choosing a cap, which is argued from convexity
   and checked at one point.
 - The far foot's candidate lower bound when its search stalls.
-
-## P21: a program's gloss reaches the passes before views
-
-**The gap.** Two passes decide from a material's palette row how glossy its pixels are, before views runs the row's
-shade program: the reflection pass picks the pixels that trace a mirror ray (`sdfReflectSurfaceAt` in
-`passes/sdf-world-views-reflections.comp.hlsl`), and the rate survey keeps a narrow lobe at full rate
-(`sdfViewsRateSurveyBegin` in `passes/sdf-views-rate.hlsli`). A row of roughness 0.9 whose program writes 0.1 traces no
-mirror ray and may shade at quarter rate, so its glint is lost twice. The standard's `rainWetted` works round it by
-putting the wet film's gloss on the row and restoring the dry values in its program, so the rate survey takes the
-pools (roughness 0.07) for a 0.3 film and the reflection pass traces dry stone as if it were wet.
-
-**The question.** How glossy can a pixel of a material be, before its program runs?
-
-**What answers it today.** The palette row (`sdfMaterialLoad`), read by both passes. `SdfShadeDemand` is a program's
-conservative envelope for the surface pass's shadow query (its wrap and normal tilt, folded into the row's wrap by
-`SdfShadeDemand.Cosine`), so the pattern exists for another output. `SdfSpatialProgram.BoundStep` already bounds every
-shade op over `FixedInterval`, for the placement tier.
-
-**The design.** Each material row carries its envelope's glossiest point: the least roughness and the greatest
-specular, metal and coat its row and program can produce, in the row's free vector 23. The host bounds the program's
-surface phase once a material, over intervals: an input the program reads is its whole range, a parameter or a
-`material.*` input the row's own value, and each op takes its interval rule from the one table the spatial tier uses,
-which moves to a shared home both call. The reflection pass and the rate survey read the envelope instead of the row.
-The reflection pass traces at the envelope's roughness; views, which knows the roughness its program wrote, takes the
-screen's share in the ratio of the two glossinesses (`sdfReflectGlossy` of each), which is at most one since the
-envelope is the glossier. `rainWetted` carries the row's dry values.
-
-**Neutral default and authored surface.** A row without a program has its own values as its envelope, so nothing
-changes for it. Nothing new is authored: the program's own expressions are bounded.
-
-**Budget.** No GPU work: the passes read a row they already read. The bound costs the host one walk of the program's
-values a material upload.
-
-**Done when.** In the waystation, `world.counters gpu pass sdf.world$views-reflections` counts rays on the yard's pools
-and none on the dry ground under the porch, `world.view.pick` on a pool reads the program's roughness, the cobbles
-view still shows the lanterns' long reflections, and a lab row of roughness 0.9 whose program writes 0.1 mirrors what
-stands over it. The envelope's limit is stated where it is built: a row whose program can write a mirror anywhere
-traces at the mirror's lobe everywhere, so a wet film beside a pool reflects a little sharper than its own roughness.
 
 ## P22: light arriving at a point in the air
 

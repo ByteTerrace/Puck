@@ -30,7 +30,7 @@ struct SdfReflectSurface {
 };
 
 // Whether the pixel `p` reflects the screen, and how (`surface`): a covered pixel of a material with a specular response
-// whose glossiness and directional albedo return at least SdfReflectLeast of what it reflects, along a mirror ray that
+// whose glossiest point (sdfMaterialEnvelope) returns at least SdfReflectLeast of what it reflects, along a mirror ray that
 // leaves its surface. Every step that traces or answers a pixel asks it, so a pixel views reads an answer for is one a
 // representative would trace from.
 bool sdfReflectSurfaceAt(SdfPixel p, out SdfReflectSurface surface) {
@@ -44,6 +44,9 @@ bool sdfReflectSurfaceAt(SdfPixel p, out SdfReflectSurface surface) {
 
     SdfMaterialData material = sdfMaterialLoad(surface.visibility.material);
 
+    // Views runs the material's program later: the ray is traced at the glossiest lobe the program can write, and views
+    // takes the share its written roughness keeps (sdfViewsScreenAt).
+    sdfMaterialEnvelope(surface.visibility.material, material);
     if ((material.specular <= 0.0) && (material.metal <= 0.0)) {
         return false;
     }

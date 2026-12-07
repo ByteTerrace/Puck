@@ -550,8 +550,9 @@ density a rule derives from the row. The streaks land on the render's ground win
 template asks for, and throw a splash where they do. `rainfallWet` is how wet the open surfaces are, eased toward the
 rainfall and carried by the render lane of the same name; `rainWetted(row)` wraps a palette row with the `wetted`
 shade program, which darkens and glosses it where it is wet and leaves it dry under cover, and with `pooled`, which
-stands water on level ground where the runoff is deep and rings it where drops fall. `rainWet` is the record of that
-look a row overrides; its `water` names the lattice row the pools read (`runoffWater`), and a row whose look names none
+stands water on level ground where the runoff is deep and rings it where drops fall. The row keeps its own dry gloss:
+the passes that decide before shading which surfaces mirror the screen read the glossiest its program can write.
+`rainWet` is the record of that look a row overrides; its `water` names the lattice row the pools read (`runoffWater`), and a row whose look names none
 carries the film alone and pays nothing for the pools. `rainfallRunoff(origin, size, ...)` is that water: a ground
 lattice on which the rain gathers in a procedural bed's hollows, runs down its fall and its channels, and leaves by its
 drains, soaking away once the rain stops; the pools stand where it stands, read with the shade language's `field`.

@@ -69,8 +69,8 @@ public sealed partial class SdfWorldTables {
     private ulong m_lightingSignature;
     private ulong m_lightsRevision;
     private ulong m_shadowSignature;
-    // The live program's material wraps (SdfMaterial.Wrap), which the surface pass reads (WrapSignatureOf).
-    private ulong m_wrapSignature;
+    // What the surface pass reads of the live program's material rows (SurfaceMaterialSignatureOf).
+    private ulong m_surfaceMaterialSignature;
     private ulong m_shadowDensitySignature;
     private ulong m_visualSignature;
 
@@ -78,7 +78,7 @@ public sealed partial class SdfWorldTables {
         SdfWorldPackage.GeometryOnly, SdfWorldPackage.FieldPlane, SdfWorldPackage.FieldStyle, SdfWorldPackage.FieldScope, SdfWorldPackage.DebugOptions,
     ]);
     private static readonly (int Offset, int Length)[] LightingValues = Members(members: [
-        SdfWorldPackage.ShadePrograms, SdfWorldPackage.ShadeDefault, SdfWorldPackage.ShadeView, SdfWorldPackage.ShadeIdentity, SdfWorldPackage.ShadeDemand,
+        SdfWorldPackage.ShadePrograms, SdfWorldPackage.ShadeDefault, SdfWorldPackage.ShadeView, SdfWorldPackage.ShadeGloss, SdfWorldPackage.ShadeIdentity, SdfWorldPackage.ShadeDemand,
         SdfWorldPackage.StyleMode, SdfWorldPackage.DisplayPixels, SdfWorldPackage.InkEdges,
         SdfWorldPackage.ScreenStandby, SdfWorldPackage.AmbientObscurance,
         SdfWorldPackage.LightCount, SdfWorldPackage.FrameLightCount, SdfWorldPackage.OccluderCount, SdfWorldPackage.OccluderMask, SdfWorldPackage.Exposure, SdfWorldPackage.ExposeShare, SdfWorldPackage.AirLight, SdfWorldPackage.MeterLuminance, SdfWorldPackage.MeterLight, SdfWorldPackage.LocalAdaptation, SdfWorldPackage.LocalReflectance, SdfWorldPackage.LocalAdaptationRange, SdfWorldPackage.SkyPeakLuminance, SdfWorldPackage.FlowClock, SdfWorldPackage.WorldLanes, SdfWorldPackage.IndirectSources,
@@ -412,8 +412,9 @@ public sealed partial class SdfWorldTables {
             case SdfWorldPackage.Parts.Surface:
                 hash.Add(value: shadow);
                 // The surface pass queries the cascades wherever a material's wrap carries its light, so a palette's wraps
-                // decide which pixels it measures.
-                hash.Add(value: m_wrapSignature);
+                // decide which pixels it measures, and its rate survey keeps a tile at full rate by its anchor material's
+                // glossiest point.
+                hash.Add(value: m_surfaceMaterialSignature);
                 var obscurance = frame.Settings.AmbientObscurance;
 
                 hash.AddBits(value: obscurance.Radius);
@@ -424,9 +425,11 @@ public sealed partial class SdfWorldTables {
                     hash.AddBits(value: shade.Demand.MaxWrap);
                     hash.AddBits(value: shade.Demand.MaxTiltRadians);
                     hash.Add(value: shade.Demand.EverySide ? 1u : 0u);
+                    hash.Add(value: frame.Program.Appearance.GlossUnder(fallback: shade).Signature);
                 }
-                // A view that binds its materials a program of its own queries the cascades by that program's demand.
-                hash.Add(value: (frame.ShadeBindingsOf(view: view)?.DemandSignature ?? 0UL));
+                // A view that binds its materials a program of its own queries the cascades by that program's demand and
+                // surveys by its envelopes.
+                hash.Add(value: (frame.ShadeBindingsOf(view: view)?.SurfaceSignature ?? 0UL));
                 break;
             // The glass shading pass lights the glass and reads the lit image; the clear and the glass raster are
             // geometry alone, one signature, so a standing raster never accumulates onto a clear it did not see. The glass

@@ -18,6 +18,16 @@ static const uint SdfReflectTravelOpen = ((1u << SdfReflectTravelBits) - 1u);
 static const uint SdfReflectMovedBit = (1u << 31u);
 // The travel of a ray that reached the open sky.
 static const float SdfReflectTravelSky = -1.0;
+// The roughness up to which the screen answers a surface's whole reflection, and from which the volume answers it alone.
+static const float SdfReflectSharp = 0.3;
+static const float SdfReflectRough = 0.55;
+
+// The share of a surface's reflection the screen may answer at a roughness: whole to SdfReflectSharp, none from
+// SdfReflectRough. The tracer folds it into an answer's shares at the roughness it traced, and the reader takes the
+// share its own roughness keeps (sdfViewsScreenAt).
+float sdfReflectGlossy(float roughness) {
+    return (1.0 - smoothstep(SdfReflectSharp, SdfReflectRough, roughness));
+}
 
 // The colour a ray reached, at the light scale its tracer read it at, and the shares of the reflection that colour (`hit`)
 // and the open sky (`open`) answer. `travel` is how far the ray ran from its origin to the surface it reached, which a

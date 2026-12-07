@@ -58,9 +58,6 @@ public sealed partial class SdfShadeProgram {
             var phases = new SdfShadeInstruction[PhaseCount][];
             var bindings = new List<SdfShadeBinding>();
             var costs = new uint[PhaseCount];
-            var wrap = 0f;
-            var tilt = 0f;
-            var everySide = false;
 
             for (var phase = 0; (phase < PhaseCount); phase++) {
                 var instructions = new List<SdfShadeInstruction>();
@@ -68,17 +65,6 @@ public sealed partial class SdfShadeProgram {
 
                 foreach (var output in outputs.Where(predicate: o => (((int)o.Phase) == phase))) {
                     bindings.Add(item: new(output.Phase, output.Name, Emit(node: output.Value)));
-                    if ((output.Phase == SdfShadePhase.Surface) && (output.Name == "wrap")) {
-                        wrap = Math.Clamp(Upper(node: output.Value), 0f, 1f);
-                    }
-                    if ((output.Phase == SdfShadePhase.Surface) && (output.Name == "normal")) {
-                        if ((output.Value.Op == SdfShadeOp.Input) && (SdfShadeOps.Inputs[((int)output.Value.Immediate)].Name == "surface.normal")) { } else if ((output.Value.Op == SdfShadeOp.Tilt) && (output.Value.Args[0].Op == SdfShadeOp.Input) &&
-                                                                                                                                                     (SdfShadeOps.Inputs[((int)output.Value.Args[0].Immediate)].Name == "surface.normal")) {
-                            tilt = Math.Clamp(Upper(node: output.Value.Args[2]), 0f, MathF.PI);
-                        } else { everySide = true; }
-                    }
-                    // An arbitrary authored diffuse response is not proved to vanish behind the base terminator.
-                    if ((output.Phase == SdfShadePhase.Light) && (output.Name is "diffuse" or "rim" or "specular") && (Upper(node: output.Value) > 0f)) { everySide = true; }
                 }
                 phases[phase] = instructions.ToArray();
 
@@ -227,7 +213,7 @@ public sealed partial class SdfShadeProgram {
                 Array.AsReadOnly(array: m_canonicalValues.ToArray()));
 
             return new SdfShadeProgram(canonical, words.ToArray(), parameterWords.ToArray(), m_parameters.Select(selector: p => p.Type).ToArray(),
-                phases, bindings.ToArray(), costs, new(straight, straightBindings, straightCosts), m_reads, new(EverySide: everySide, MaxTiltRadians: tilt, MaxWrap: wrap));
+                phases, bindings.ToArray(), costs, new(straight, straightBindings, straightCosts), m_reads);
 
             SdfShadeExpression Canonical(Node node, SdfShadeOperand[] args) => new(SdfShadeOps.Get(op: node.Op).Name,
                 ((args.Length == 0) ? null : Array.AsReadOnly(array: args.Select(selector: a => new SdfShadeExpression("value", Name: $"r{a.Index}")).ToArray())),

@@ -56,6 +56,32 @@ public sealed class SdfAppearance {
     private readonly SdfShadeReads m_shadeReadsAll;
 
     private (SdfShadeReads Layers, SdfShadeReads Authored, SdfShadeReads Unshaded, SdfShadeReads Emission, bool Inherits)? m_shadeReads;
+    // The envelopes under the materials' own programs (Gloss), and under the last default asked for (GlossUnder), each
+    // derived once.
+    private SdfShadeGlossTable? m_gloss;
+    private GlossUnderDefault? m_glossUnder;
+
+    private sealed record GlossUnderDefault(SdfShadeProgram Fallback, SdfShadeGlossTable Table);
+
+    /// <summary>Gets each material's glossiest point under its own program (<see cref="SdfShadeGloss"/>), its row's own
+    /// values for one without, which <see cref="Pack"/> writes into its row 23.</summary>
+    public SdfShadeGlossTable Gloss =>
+        LazyInitializer.EnsureInitialized(target: ref m_gloss, valueFactory: () => new SdfShadeGlossTable(materials: m_materials, programOf: index => m_materials[index].Shade));
+    /// <summary>Returns each material's glossiest point under the program it wears where a world default shades every
+    /// material without a program of its own: its own program's, or the default's.</summary>
+    /// <param name="fallback">The world's default, or <see langword="null"/> for none.</param>
+    /// <returns>The envelopes; <see cref="Gloss"/> when <paramref name="fallback"/> is <see langword="null"/> or every
+    /// material wears a program of its own.</returns>
+    public SdfShadeGlossTable GlossUnder(SdfShadeProgram? fallback) {
+        if ((fallback is null) || (m_shadingPrograms.Length == m_materials.Length)) { return Gloss; }
+        var held = Volatile.Read(location: ref m_glossUnder);
+
+        if ((held is not null) && ReferenceEquals(objA: held.Fallback, objB: fallback)) { return held.Table; }
+        var table = new SdfShadeGlossTable(materials: m_materials, programOf: index => (m_materials[index].Shade ?? fallback));
+
+        Volatile.Write(location: ref m_glossUnder, value: new GlossUnderDefault(Fallback: fallback, Table: table));
+        return table;
+    }
 
     /// <summary>The reads of the selected shading path. A default replaces the old layers only on unprogrammed materials.</summary>
     public SdfShadeReads ResolveShadeReads(bool programs, SdfShadeProgram? fallback) {
@@ -394,8 +420,10 @@ public sealed class SdfAppearance {
     // with sdfGlassContact and the medium in passes/sdf-glass.comp.hlsl); 22.x the material's own style mode (KEEP IN SYNC with
     // sdfStyleEnabled in shade/sdf-style.hlsli and sdfShadeBinding's suppression), zero to inherit the world's default,
     // 1 for a styled material and -1 for one kept unstyled; 22.y the emissive adaptation (KEEP IN SYNC with
-    // sdfMaterialEmissiveAdaptation in shade/sdf-material.hlsli); 23 and 24 are free. Row 25.w carries glass shadow
-    // extinction per world unit.
+    // sdfMaterialEmissiveAdaptation in shade/sdf-material.hlsli); 23 the glossiest point the material's surface can take
+    // under its own program (SdfShadeGloss: least roughness, greatest specular, metal, coat; the row's own values without
+    // a program; KEEP IN SYNC with sdfMaterialEnvelope in shade/sdf-material.hlsli); 24 is free. Row 25.w carries glass
+    // shadow extinction per world unit.
     // Bleed occupies 2.w/7.zw, and indirect receive is 3.w. Weathering pattern XYZ uses
     // 15.w/17.w/19.z; noise coverage is 19.w; reveal softness is 17.z. The second octave's frequency ratio is 15.z and
     // its gain 18.w (zero reads one octave); the turn is row 26 as a unit quaternion (x, y, z, w). A reveal stage is
@@ -433,6 +461,7 @@ public sealed class SdfAppearance {
             Row(words: section, row: 1, value: new(m.Specular, m.Roughness, m.Sheen, m.Metal));
             Row(words: section, row: 2, value: new(m.Coat, m.Wrap, m.Soften, bleed.X));
             Row(words: section, row: 3, value: new(value: m.Fill, w: m.Receive));
+            SdfShadeGlossTable.WriteVector(destination: section.Slice(start: (materialBase + (23 * WordsPerVector)), length: WordsPerVector), gloss: Gloss.Materials[index]);
             if (m.Shade is { } shade) {
                 var length = (shade.Words.Length / WordsPerVector);
 
