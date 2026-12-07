@@ -226,21 +226,13 @@ public sealed class TransactionEffect : RuleEffect {
 
     /// <inheritdoc/>
     public override void CollectReads(List<CellAccess> into) {
-        foreach (var effect in Effects) {
-            effect.CollectReads(into: into);
-        }
-        foreach (var effect in OnFailure) {
-            effect.CollectReads(into: into);
-        }
+        RuleEffects.CollectReads(effects: Effects, into: into);
+        RuleEffects.CollectReads(effects: OnFailure, into: into);
     }
     /// <inheritdoc/>
     public override void CollectWrites(List<CellAccess> into) {
-        foreach (var effect in Effects) {
-            effect.CollectWrites(into: into);
-        }
-        foreach (var effect in OnFailure) {
-            effect.CollectWrites(into: into);
-        }
+        RuleEffects.CollectWrites(effects: Effects, into: into);
+        RuleEffects.CollectWrites(effects: OnFailure, into: into);
     }
     /// <inheritdoc/>
     public override RuleWork Cost(IRuleCostContext context) {
@@ -330,21 +322,13 @@ public sealed class IfEffect : RuleEffect {
             gate: Condition,
             into: into
         );
-        foreach (var effect in Then) {
-            effect.CollectReads(into: into);
-        }
-        foreach (var effect in Else) {
-            effect.CollectReads(into: into);
-        }
+        RuleEffects.CollectReads(effects: Then, into: into);
+        RuleEffects.CollectReads(effects: Else, into: into);
     }
     /// <inheritdoc/>
     public override void CollectWrites(List<CellAccess> into) {
-        foreach (var effect in Then) {
-            effect.CollectWrites(into: into);
-        }
-        foreach (var effect in Else) {
-            effect.CollectWrites(into: into);
-        }
+        RuleEffects.CollectWrites(effects: Then, into: into);
+        RuleEffects.CollectWrites(effects: Else, into: into);
     }
     /// <inheritdoc/>
     public override RuleWork Cost(IRuleCostContext context) => ((1L + RuleWorkBudget.GateCost(

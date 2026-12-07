@@ -140,22 +140,19 @@ public static class WorldCompositionLinks {
             return;
         }
 
-        Rows(name: "adjacencies", world: left).AppendNode(item: new JsonObject {
-            ["name"] = link.LeftEndpoint,
-            ["destination"] = leftDestination,
-            ["counterpart"] = link.RightEndpoint,
-            ["boundary"] = leftBoundary,
-            ["unavailable"] = "Closed",
-            ["hysteresis"] = (Copy(link.Options["hysteresis"], link, budget) ?? JsonValue.Create(0)),
-        });
-        Rows(name: "adjacencies", world: right).AppendNode(item: new JsonObject {
-            ["name"] = link.RightEndpoint,
-            ["destination"] = rightDestination,
-            ["counterpart"] = link.LeftEndpoint,
-            ["boundary"] = rightBoundary,
-            ["unavailable"] = "Closed",
-            ["hysteresis"] = (Copy(link.Options["hysteresis"], link, budget) ?? JsonValue.Create(0)),
-        });
+        Adjacency(world: left, name: link.LeftEndpoint, destination: leftDestination, counterpart: link.RightEndpoint, boundary: leftBoundary);
+        Adjacency(world: right, name: link.RightEndpoint, destination: rightDestination, counterpart: link.LeftEndpoint, boundary: rightBoundary);
+
+        // Each side's adjacency row, its hysteresis a copy of the link's own, since a JSON node has one parent.
+        void Adjacency(JsonObject world, string name, string destination, string counterpart, JsonObject boundary) =>
+            Rows(name: "adjacencies", world: world).AppendNode(item: new JsonObject {
+                ["name"] = name,
+                ["destination"] = destination,
+                ["counterpart"] = counterpart,
+                ["boundary"] = boundary,
+                ["unavailable"] = "Closed",
+                ["hysteresis"] = (Copy(link.Options["hysteresis"], link, budget) ?? JsonValue.Create(0)),
+            });
     }
     private static void ApplyDoor(JsonObject left, JsonObject right, WorldCompositionLink link, DiagnosticBag diagnostics, DocumentEvaluationBudget? budget) {
         if (link.Options.Count != 0) {

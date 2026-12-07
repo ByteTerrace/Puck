@@ -85,17 +85,13 @@ public sealed class ClaimEffect : RuleEffect {
     /// <inheritdoc/>
     public override void CollectReads(List<CellAccess> into) {
         PoolEffectAccess.CollectIdentityReads(pool: Pool, into: into);
-        foreach (var effect in Effects) {
-            effect.CollectReads(into: into);
-        }
+        RuleEffects.CollectReads(effects: Effects, into: into);
     }
     /// <inheritdoc/>
     public override void CollectWrites(List<CellAccess> into) {
         PoolEffectAccess.CollectWrites(pool: Pool, into: into, generation: true);
 
-        foreach (var effect in Effects) {
-            effect.CollectWrites(into: into);
-        }
+        RuleEffects.CollectWrites(effects: Effects, into: into);
     }
     /// <inheritdoc/>
     public override RuleWork Cost(IRuleCostContext context) => (RuleWork.Known(units: BinaryIntegerFunctions.AddSaturating(
@@ -225,16 +221,12 @@ public sealed class ClaimPairEffect : RuleEffect {
         PoolEffectAccess.CollectIdentityReads(pool: Pool, into: into);
         PoolEffectAccess.CollectIdentityReads(pool: LeftPool, into: into);
         PoolEffectAccess.CollectIdentityReads(pool: RightPool, into: into);
-        foreach (var effect in Effects) {
-            effect.CollectReads(into: into);
-        }
+        RuleEffects.CollectReads(effects: Effects, into: into);
     }
     /// <inheritdoc/>
     public override void CollectWrites(List<CellAccess> into) {
         PoolEffectAccess.CollectWrites(pool: Pool, into: into, generation: false);
-        foreach (var effect in Effects) {
-            effect.CollectWrites(into: into);
-        }
+        RuleEffects.CollectWrites(effects: Effects, into: into);
     }
     /// <inheritdoc/>
     public override RuleWork Cost(IRuleCostContext context) {
@@ -274,15 +266,11 @@ public sealed class ForEachPoolEffect : RuleEffect {
     /// <inheritdoc/>
     public override void CollectReads(List<CellAccess> into) {
         PoolEffectAccess.CollectIdentityReads(pool: Pool, into: into);
-        foreach (var effect in Effects) {
-            effect.CollectReads(into: into);
-        }
+        RuleEffects.CollectReads(effects: Effects, into: into);
     }
     /// <inheritdoc/>
     public override void CollectWrites(List<CellAccess> into) {
-        foreach (var effect in Effects) {
-            effect.CollectWrites(into: into);
-        }
+        RuleEffects.CollectWrites(effects: Effects, into: into);
     }
     /// <inheritdoc/>
     public override RuleWork Cost(IRuleCostContext context) {

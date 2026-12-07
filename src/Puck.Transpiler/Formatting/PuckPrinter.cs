@@ -318,80 +318,34 @@ public static partial class PuckPrinter {
             );
             Trailing(trivia: cell.Trivia);
         }
-        private void TestGivenItems(IReadOnlyList<TestGivenItemNode> items, int level) {
+        // The entries of a `given`, `when` or `expect` block, or of a world block or loop inside one: a world block or loop
+        // writes its own entries one level in, and every other entry is a line `line` writes.
+        private void TestItems<TLine>(IReadOnlyList<SyntaxNode> items, int level, Action<TLine, int> line) where TLine : SyntaxNode {
             foreach (var item in items) {
                 switch (item) {
-                    case TestGivenNode cell:
-                        TestGivenCell(
-                            cell: cell,
-                            level: level
-                        );
-
-                        break;
-                    case TestGivenWorldNode addressed:
+                    case ITestWorldNode addressed:
                         TestWorldBlock(
                             level: level,
-                            trivia: addressed.Trivia,
+                            trivia: item.Trivia,
                             world: addressed.World,
-                            write: () => {
-                                foreach (var cell in addressed.Cells) {
-                                    TestGivenCell(
-                                        cell: cell,
-                                        level: (level + 1)
-                                    );
-                                }
-                            }
+                            write: () => TestItems(items: addressed.Entries, level: (level + 1), line: line)
                         );
 
                         break;
-                    case TestGivenForNode loop:
+                    case ITestLoopNode loop:
                         TestBlock(
                             keyword: TestLoopHead(item: loop.Item, index: loop.Index, level: level, sequence: loop.Sequence),
                             level: level,
-                            trivia: loop.Trivia,
-                            write: () => TestGivenItems(items: loop.Body, level: (level + 1))
+                            trivia: item.Trivia,
+                            write: () => TestItems(items: loop.Entries, level: (level + 1), line: line)
                         );
+
+                        break;
+                    case TLine written:
+                        line(arg1: written, arg2: level);
 
                         break;
                     default:
-                        break;
-                }
-            }
-        }
-        private void TestWhenItems(IReadOnlyList<TestStepNode> steps, int level) {
-            foreach (var step in steps) {
-                switch (step) {
-                    case TestWhenWorldNode addressed:
-                        TestWorldBlock(
-                            level: level,
-                            trivia: addressed.Trivia,
-                            world: addressed.World,
-                            write: () => {
-                                foreach (var seat in addressed.Steps) {
-                                    TestWhenStep(
-                                        level: (level + 1),
-                                        step: seat
-                                    );
-                                }
-                            }
-                        );
-
-                        break;
-                    case TestWhenLoopNode loop:
-                        TestBlock(
-                            keyword: TestLoopHead(item: loop.Item, index: loop.Index, level: level, sequence: loop.Sequence),
-                            level: level,
-                            trivia: loop.Trivia,
-                            write: () => TestWhenItems(steps: loop.Body, level: (level + 1))
-                        );
-
-                        break;
-                    default:
-                        TestWhenStep(
-                            level: level,
-                            step: step
-                        );
-
                         break;
                 }
             }
@@ -437,46 +391,6 @@ public static partial class PuckPrinter {
                     break;
             }
             Trailing(trivia: step.Trivia);
-        }
-        private void TestExpectItems(IReadOnlyList<TestExpectItemNode> items, int level) {
-            foreach (var item in items) {
-                switch (item) {
-                    case TestExpectationNode expectation:
-                        TestExpectation(
-                            expectation: expectation,
-                            level: level
-                        );
-
-                        break;
-                    case TestExpectWorldNode addressed:
-                        TestWorldBlock(
-                            level: level,
-                            trivia: addressed.Trivia,
-                            world: addressed.World,
-                            write: () => {
-                                foreach (var expectation in addressed.Expectations) {
-                                    TestExpectation(
-                                        expectation: expectation,
-                                        level: (level + 1)
-                                    );
-                                }
-                            }
-                        );
-
-                        break;
-                    case TestExpectForNode loop:
-                        TestBlock(
-                            keyword: TestLoopHead(item: loop.Item, index: loop.Index, level: level, sequence: loop.Sequence),
-                            level: level,
-                            trivia: loop.Trivia,
-                            write: () => TestExpectItems(items: loop.Body, level: (level + 1))
-                        );
-
-                        break;
-                    default:
-                        break;
-                }
-            }
         }
         private void TestExpectation(TestExpectationNode expectation, int level) {
             Leading(
@@ -1211,7 +1125,7 @@ public static partial class PuckPrinter {
                                 keyword: "given",
                                 level: (level + 1),
                                 trivia: given.Trivia,
-                                write: () => TestGivenItems(items: given.Cells, level: (level + 2))
+                                write: () => TestItems<TestGivenNode>(items: given.Cells, level: (level + 2), line: (cell, at) => TestGivenCell(cell: cell, level: at))
                             );
                         }
                         if (declaration.When is { } when) {
@@ -1219,7 +1133,7 @@ public static partial class PuckPrinter {
                                 keyword: "when",
                                 level: (level + 1),
                                 trivia: when.Trivia,
-                                write: () => TestWhenItems(steps: when.Steps, level: (level + 2))
+                                write: () => TestItems<TestStepNode>(items: when.Steps, level: (level + 2), line: (step, at) => TestWhenStep(level: at, step: step))
                             );
                         }
                         if (declaration.Expect is { } expect) {
@@ -1227,7 +1141,7 @@ public static partial class PuckPrinter {
                                 keyword: "expect",
                                 level: (level + 1),
                                 trivia: expect.Trivia,
-                                write: () => TestExpectItems(items: expect.Expectations, level: (level + 2))
+                                write: () => TestItems<TestExpectationNode>(items: expect.Expectations, level: (level + 2), line: (expectation, at) => TestExpectation(expectation: expectation, level: at))
                             );
                         }
                         Inner(

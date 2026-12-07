@@ -455,14 +455,6 @@ To run a release:
 Every other test project the lead's batch runs passes its non-GPU laws in a
 Release run. What remains:
 
-- **The rule placement refuses a symmetry rule over a pool binding.**
-  `CompilePlaced` recompiles the rule's effects in a placement trial, where the
-  pool binding is not in scope. The rule then refuses with "pool binding '…'
-  is not live at this use". This is a correctness defect of the in-place cell
-  reads: a world that authors such a rule fails to load. Failing cases:
-  - `WorldSymmetryChannelLawTests.ACellArgument_AndAKeyedSource_ResolveThroughTheOrdinaryWalk`
-    (Schema);
-  - `SearchLawTests.SearchRechecksTheSymmetryOtherCellsLiveAudience` (Server).
 - **The live-panorama GPU laws** (`SdfSkyEnvironmentDeviceLawTests`'
   `RefreshesALivePanoramaFromItsActualPublication`, both backends). Probe
   lighting renders the sky with the CPU reference, which throws on a panorama
