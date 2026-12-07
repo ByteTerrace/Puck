@@ -45,12 +45,13 @@ public sealed class MeshCommandTests {
 
         return stage;
     }
-    // The world's rest scene and its planned groups, as the verb plans them.
-    private static (RestScene Scene, List<SdfMeshBakeGroup> Groups) Plan(string world) {
+    // The world's rest scene and its planned groups, as the verb plans them: composed from the named prototypes alone when
+    // the verb is given --prototype, so slots and bodies are numbered in the same scene.
+    private static (RestScene Scene, List<SdfMeshBakeGroup> Groups) Plan(string world, IReadOnlyCollection<string>? prototypes = null) {
         Assert.True(condition: WorldDefinitionLoader.TryLoadFileForAdmission(admission: out var admission, contentHash: out _, documents: WorldCompileSession.Shared, path: world, proveNeighbours: false, reason: out var reason), userMessage: reason);
 
         var definition = admission!.Definition;
-        var scene = RestScene.Compose(definition: definition, sourcePath: world);
+        var scene = RestScene.Compose(definition: definition, prototypes: prototypes, sourcePath: world);
 
         return (scene, scene.Plan(farDistance: WorldRenderFarDistance.Resolve(defaults: definition.Render)));
     }
@@ -117,7 +118,7 @@ public sealed class MeshCommandTests {
         using var directory = new TemporaryDirectory(prefix: "puck-mesh-audit-");
         var world = TempWorldCopy(directory: directory);
 
-        var (scene, groups) = Plan(world: world);
+        var (scene, groups) = Plan(prototypes: ["moth"], world: world);
         var hinge = Group(groups: groups, prototype: "moth", scene: scene, shape: "kneeGuard-left");
         var field = new SdfFieldEvaluator(projection: SdfMeshAudit.Field(group: hinge, program: scene.Program), reading: SdfFieldReading.Render);
         var mesh = SdfMeshContour.Bake(field: field, high: hinge.High, low: hinge.Low, samples: 33);

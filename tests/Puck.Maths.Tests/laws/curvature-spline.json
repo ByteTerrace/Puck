@@ -166,7 +166,6 @@
       { "Type": "Puck.Maths.CurvatureSplineSegment", "Name": "P3Z" },
       { "Type": "Puck.Maths.CurvatureSplineSample", "Name": "Position" },
       { "Type": "Puck.Maths.CurvatureSplineSample", "Name": "Tangent" },
-      { "Type": "Puck.Maths.CurvatureSplineSample", "Name": "Grade" },
       { "Type": "Puck.Maths.CurvatureSplineSample", "Name": "Curvature" }
     ],
     "Legs": [

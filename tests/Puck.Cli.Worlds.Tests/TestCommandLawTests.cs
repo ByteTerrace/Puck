@@ -339,6 +339,7 @@ public sealed class TestCommandLawTests {
               }
             }
             """);
+        // A module the sibling composes: it names another world, so the sibling reads only what it exports.
         directory.WriteText(name: "worlds/away-base.puck", text: """
             schema: "puck.world.definition.v1"
             documentId: "away-base"
@@ -347,6 +348,10 @@ public sealed class TestCommandLawTests {
               world {
                 table probe { "0" = 1 }
               }
+            }
+
+            exports {
+              reads [probe]
             }
             """);
         directory.WriteText(name: "worlds/away.puck", text: """
