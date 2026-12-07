@@ -800,7 +800,7 @@ Values: `brickVideo`, `advancedBrickVideo`, `deckVideo`, `deckDeviceName`, `devi
 
 | Declaration | What it does |
 |---|---|
-| `minimapPanel(id, span = 90, size = 0.3, body = 0)` | A HUD panel, for a 'hud' section's 'panels', showing the world from above round body 'body' (an entity index, 0 the first) in the window's top-right corner: 'span' metres across, north up, every other live body a dot and 'body' an arrow pointing the way it faces. |
+| `minimapPanel(id, span = 90, size = 0.3, body = 0, marks = [], top = 300)` | A HUD panel, for a 'hud' section's 'panels', showing the world from above round body 'body' (an entity index, 0 the first) in the window's top-right corner: 'span' metres across, north up, every other live body a dot and 'body' an arrow pointing the way it faces. |
 
 ## market.puck
 

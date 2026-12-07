@@ -104,7 +104,6 @@ public sealed partial class SdfFieldEvaluator {
 
         return true;
     }
-
     // The tape of the smallest recorded region a point of the frame lies in, or none when no walk has read the point's
     // root region before. A region is recorded on the second point walk that reaches it and only marked on the first,
     // which reads the region around it (the whole stream, for a root): a point no later walk comes near costs one walk,
@@ -249,6 +248,7 @@ public sealed partial class SdfFieldEvaluator {
 
         return result;
     }
+
     /// <summary>Returns the one material every point of a box reads, where the walk a region's tape is recorded by keeps,
     /// over the box, only shapes of that material and no render warp that adds a cell's stride to the materials after
     /// it: a point walk reads only what that walk keeps and answers the material the whole stream's walk does
@@ -296,6 +296,176 @@ public sealed partial class SdfFieldEvaluator {
         if (!found) { material = 0; }
 
         return found;
+    }
+    /// <summary>Returns the part of the field that can hold a surface in a box, as an evaluator of that part alone, and
+    /// its key. The part is the instructions outside every instance and each instance whose solid can reach the box, so a
+    /// product read off the box's surface (a map tile's ground) is derived from what its key names and nothing else.
+    /// Where every compose outside a scope is a hard union, the field's solid is the union of its instances' solids, so an
+    /// instance whose solid cannot reach the box adds no surface there and the part's surface in the box is the field's:
+    /// its certificate proves its field positive throughout the box, or its packed bound sphere
+    /// (<see cref="SdfProgram.InstanceBoundRadius"/>), which holds its solid, misses the box. Where a compose outside a
+    /// scope is not a hard union, the part is the whole field. The key names the part's instructions' keys and its
+    /// instances' contents (<see cref="SdfProgram.PartKeys"/>) in stream order, with the evaluator's step scale and
+    /// reading, so an edit to an instance that cannot reach the box, or one that only moves where an instance stands in
+    /// the stream, leaves it. Parts of one key share one evaluator, which indexes its own regions.</summary>
+    /// <param name="lower">The box's least corner.</param>
+    /// <param name="upper">The box's greatest corner, at or above <paramref name="lower"/> on every axis.</param>
+    /// <param name="part">The part's evaluator on success, or <see langword="null"/> when no part of the field can reach
+    /// the box or on failure.</param>
+    /// <param name="key">The key on success; zero on failure.</param>
+    /// <returns><see langword="false"/> when the evaluator keeps no parts (it was not built to) or reads its program for
+    /// render, the part holds an instruction that reads a sampled field, whose values its key names by place, or a corner
+    /// leaves the evaluator's frame.</returns>
+    /// <exception cref="ArgumentException"><paramref name="lower"/> exceeds <paramref name="upper"/> on an
+    /// axis.</exception>
+    public bool TryRestrictOver(FixedPosition lower, FixedPosition upper, out SdfFieldEvaluator? part, out UInt128 key) {
+        part = null;
+        key = default;
+
+        if ((m_parts is not { } tables) || (m_reading != SdfFieldReading.Contact) ||
+            !lower.TryDelta(delta: out var lowerPoint, origin: FixedPosition.Zero) ||
+            !upper.TryDelta(delta: out var upperPoint, origin: FixedPosition.Zero)) {
+            return false;
+        }
+        if ((lowerPoint.X > upperPoint.X) || (lowerPoint.Y > upperPoint.Y) || (lowerPoint.Z > upperPoint.Z)) {
+            throw new ArgumentException(message: $"The box's lower corner {lowerPoint} exceeds its upper corner {upperPoint}.", paramName: nameof(lower));
+        }
+        if (!IsInFrame(point: lowerPoint) || !IsInFrame(point: upperPoint) || tables.RootSampled) { return false; }
+
+        var query = new BoxQuery(box: new IntervalVector3(
+            X: new FixedInterval(lower: lowerPoint.X, upper: upperPoint.X),
+            Y: new FixedInterval(lower: lowerPoint.Y, upper: upperPoint.Y),
+            Z: new FixedInterval(lower: lowerPoint.Z, upper: upperPoint.Z)
+        ));
+        Span<uint> words = [unchecked((uint)m_stepScale.Value), unchecked((uint)(m_stepScale.Value >> 32)), (m_primeable ? 1u : 0u)];
+        using var operands = Puck.Abstractions.Memory.ScratchContext.OfThread.List<UInt128>(capacity: 64);
+        var included = new bool[tables.Ranges.Length];
+        var any = (tables.RootRows > 0);
+
+        operands.Add(item: m_readingKey);
+        operands.Add(item: tables.RootKey);
+        for (var instance = 0; (instance < tables.Ranges.Length); instance++) {
+            if (Clears(instance: instance, query: in query, tables: tables)) { continue; }
+            if (tables.Sampled[instance]) { return false; }
+            included[instance] = true;
+            any = true;
+            operands.Add(item: tables.Keys[(m_instructions.Length + instance)]);
+        }
+
+        key = Puck.Abstractions.Compilation.StructuralKey.Of(immediate: 0u, kind: BoxKeyKind, operands: operands.Span, type: 0u, words: words);
+        if (any) {
+            part = tables.Restricted.GetValue(derive: static (_, state) => Restricted(included: state.Included, tables: state.Tables), key: key, state: (Tables: tables, Included: included));
+        }
+
+        return true;
+    }
+
+    // An evaluator of the instructions outside every instance and the included instances, which keep their ranges so it
+    // culls them by certificate as this evaluator does, regional as the presentation field is.
+    private static SdfFieldEvaluator Restricted(PartTables tables, bool[] included) {
+        var instances = new List<int>(capacity: included.Length);
+
+        for (var instance = 0; (instance < included.Length); instance++) {
+            if (included[instance]) { instances.Add(item: instance); }
+        }
+
+        return new SdfFieldEvaluator(projection: tables.Whole.ProjectInstances(instances: instances), reading: SdfFieldReading.Contact, regional: true);
+    }
+    // Whether an instance's solid provably cannot reach a box: only where every compose outside a scope is a hard union,
+    // by its certificate (its field at least a raw throughout the box) or by its packed bound sphere missing the box.
+    private bool Clears(PartTables tables, int instance, in BoxQuery query) => (m_primeable &&
+        ((((tables.BoundOf[instance] is var bound) && (bound >= 0)) && m_cullBounds[bound].Reach.RegionClears(query: in query, threshold: Int128.One)) ||
+            SphereMisses(box: in query, instance: tables.Ranges[instance], radius: tables.Radii[instance])));
+    // Whether a static, live instance's packed bound sphere, which holds its solid (its geometry, soft-blend halo and
+    // scoped fields' outward reach, float-safety padded: the bake masks instances by it), lies wholly outside a box. An
+    // unmaskable instance (a plane, an unbounded fold) and a parked one, which the CPU walk still reads, prove nothing,
+    // nor does a dynamic one, whose centre is an offset from its slot. Widened against the centre's and radius's float
+    // rounding at their magnitude.
+    private static bool SphereMisses(in BoxQuery box, SdfInstanceRange instance, float radius) {
+        if (instance.IsDynamic || !(radius >= 0f) || (radius >= SdfProgram.UnmaskableBoundRadius)) { return false; }
+
+        static double Gap(FixedInterval side, float centre) => Math.Max(val1: 0.0, val2: Math.Max(val1: (((double)side.Lower) - centre), val2: (centre - ((double)side.Upper))));
+
+        var (x, y, z) = (Gap(centre: instance.Center.X, side: box.Box.X), Gap(centre: instance.Center.Y, side: box.Box.Y), Gap(centre: instance.Center.Z, side: box.Box.Z));
+        var magnitude = (Math.Max(val1: Math.Abs(value: instance.Center.X), val2: Math.Max(val1: Math.Abs(value: instance.Center.Y), val2: Math.Abs(value: instance.Center.Z))) + radius);
+        var reach = ((radius + 0.001) + (magnitude * 1e-6));
+
+        return ((((x * x) + (y * y)) + (z * z)) > (reach * reach));
+    }
+
+    // What TryRestrictOver reads, kept only by an evaluator built to keep its parts: the program's part keys, the instance
+    // each instruction belongs to or -1, each instance's range (its sphere's centre, whether it is dynamic) and packed
+    // bound radius, its cull bound (the one whose range is the instance's own) or -1, whether each instance holds an
+    // instruction that reads a sampled field, how many instructions stand outside every instance, whether one of them
+    // reads a sampled field, the key of those instructions in stream order, the whole program's projection the parts are
+    // projected from, and the part evaluators by key.
+    private sealed record PartTables(IReadOnlyList<UInt128> Keys, int[] InstanceOfRow, SdfInstanceRange[] Ranges, float[] Radii, int[] BoundOf, bool[] Sampled, int RootRows, bool RootSampled, UInt128 RootKey, SdfFieldProjection Whole) {
+        // At most this many at once, built once a key and dropped whole past it, as the region index is.
+        public Puck.Abstractions.CodeDerivedMemo<UInt128, SdfFieldEvaluator> Restricted { get; } = new(bound: 256);
+    }
+
+    // The part tables of a program built from a field graph, once its instructions are compiled and its cull bounds built;
+    // null for a program with no part keys.
+    private PartTables? PartTablesOf(SdfProgram program) {
+        var parts = program.PartKeys;
+        var ranges = program.Instances;
+
+        if (parts.Count != (m_instructions.Length + ranges.Count)) {
+            return null;
+        }
+
+        var instanceOfRow = new int[m_instructions.Length];
+        var radii = new float[ranges.Count];
+
+        Array.Fill(array: instanceOfRow, value: -1);
+        for (var index = 0; (index < ranges.Count); index++) {
+            for (var row = ranges[index].First; (row < ranges[index].End); row++) { instanceOfRow[row] = index; }
+            radii[index] = program.InstanceBoundRadius(index: index);
+        }
+
+        var instances = ranges.Count;
+        var boundOf = new int[instances];
+        var sampled = new bool[instances];
+        var rootSampled = false;
+        var first = new int[instances];
+        var end = new int[instances];
+        var roots = new List<UInt128>();
+
+        Array.Fill(array: boundOf, value: -1);
+        Array.Fill(array: first, value: int.MaxValue);
+        for (var row = 0; (row < instanceOfRow.Length); row++) {
+            var instance = instanceOfRow[row];
+            var reads = (m_instructions[row].SampledRegion is not null);
+
+            if (instance < 0) {
+                roots.Add(item: parts[row]);
+                rootSampled |= reads;
+            } else {
+                sampled[instance] |= reads;
+                first[instance] = Math.Min(val1: first[instance], val2: row);
+                end[instance] = Math.Max(val1: end[instance], val2: (row + 1));
+            }
+        }
+        for (var bound = 0; (bound < m_cullBounds.Length); bound++) {
+            var held = m_cullBounds[bound];
+
+            if ((held.First < instanceOfRow.Length) && (instanceOfRow[held.First] is var instance and >= 0) && (held.First == first[instance]) && (held.End == end[instance])) {
+                boundOf[instance] = bound;
+            }
+        }
+
+        return new PartTables(
+            BoundOf: boundOf,
+            InstanceOfRow: instanceOfRow,
+            Keys: parts,
+            Radii: radii,
+            Ranges: [.. ranges],
+            RootKey: Puck.Abstractions.Compilation.StructuralKey.Of(immediate: 0u, kind: BoxKeyKind, operands: [.. roots], type: 0u, words: []),
+            RootRows: roots.Count,
+            RootSampled: rootSampled,
+            Sampled: sampled,
+            Whole: program.Project()
+        );
     }
     // A side's width in raws: its ends lie inside the frame, so their difference fits unsigned.
     private static ulong Side(FixedInterval side) => unchecked((ulong)(side.Upper.Value - side.Lower.Value));
@@ -471,6 +641,7 @@ public sealed partial class SdfFieldEvaluator {
         public readonly int[] Bounds = bounds;
         public readonly int Instructions = instructions;
         public readonly int[] Tape = tape;
+
         public RegionNode?[]? Children;
     }
     // A root region's cell on each axis: the raw coordinate shifted down by RegionRootShift.

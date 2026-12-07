@@ -312,6 +312,17 @@ public static class WorldImageProducerVocabulary {
             if (settings.Body < 0) {
                 errors.Add(item: $"{path}.body {settings.Body} must be a body index of zero or more.");
             }
+            if (!float.IsFinite(f: settings.Cell) || (settings.Cell < 0f) || (settings.Cell > settings.Span)) {
+                errors.Add(item: $"{path}.cell {settings.Cell} must be a column edge in metres within [0, span], zero to take one from the span.");
+            }
+            if (!float.IsFinite(f: settings.Top)) {
+                errors.Add(item: $"{path}.top {settings.Top} must be a finite height in metres.");
+            }
+            foreach (var mark in (settings.Marks ?? [])) {
+                if (!WorldMapSettings.MarkNames.Contains(value: mark, comparer: StringComparer.Ordinal)) {
+                    errors.Add(item: $"{path}.marks names '{mark}', which is none of {string.Join(separator: ", ", values: WorldMapSettings.MarkNames)}.");
+                }
+            }
         }
     }
     private sealed class TestPatternShape : WorldImageProducerShape<WorldTestPatternSettings> {

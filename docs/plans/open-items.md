@@ -1132,16 +1132,27 @@ measured.**
 Unranked work beside the queue; the windowed checks owed are
 [the verification debts](#verification-debts).
 
-**The ground heights' probes still converge slowly on steep ground.** Each
-column of `WorldGroundHeights` starts its probe within a column's edge of its
-block's highest ground. On the highland it still takes about fifteen field
-samples to converge, since a vertical probe beside a slope steps by its
-distance to the slope rather than to the ground. That is about three quarters
-of the derivation. A probe that brackets the surface and closes the bracket by
-secant steps, with a box bound proving the air above the root empty, would cut
-it to a few. So would starting from a neighbouring column's height, proved the
-same way. Failing case: `puck map worlds/debug/labs/highland.puck --pixels 400
---no-scatter` reports 14.9 samples a probe.
+**The ground heights' probes still take eight samples a column.** Each column
+of `WorldGroundHeights` starts its probe within a column's edge of its block's
+highest ground and closes the gap by over-relaxed sphere steps. On the highland
+that still takes about eight field samples, three quarters of the derivation:
+beside a slope a step closes only a share of the gap. A secant through the
+last two samples lands on a planar surface at once, but proving the air above
+its root empty failed on the highland. A box bound of the field is too loose
+there, since the floor's relief is noise, and `ChartSlopeBounds` was costly
+and seldom certain. A cheaper proof of a single crossing (a Lipschitz bound of
+the field's slope down the column) would make the secant pay. Failing case:
+`puck map worlds/debug/labs/highland.puck --pixels 400 --no-scatter` reports
+8.4 samples a probe.
+
+**A shape's step clamp can hang on another instance.** `ShapeStepScaleAt`
+comes from a walk of the whole stream (`SdfProgram.FindMagnitudeReaders`). A
+detail soft blend in one instance can lift a clamp on another instance's shapes
+and change their values. A ground tile's key names the step scale of the whole
+field and the contents of the instances that reach it
+(`SdfFieldEvaluator.TryRestrictOver`), so it usually changes too, but not
+always. The tile would then keep heights derived under the old clamp. Making
+each shape's clamp a function of its own instance closes it.
 
 **An authored smooth radius past half a metre is clamped without a word.**
 `ShapeDocument.SmoothRadius` clamps to `ShapeDocument.MaxSmooth` (0.5 m),

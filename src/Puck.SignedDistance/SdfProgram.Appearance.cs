@@ -77,6 +77,7 @@ public sealed partial class SdfProgram {
 
         program.m_appearance = appearance;
         program.FieldKey = field.Root;
+        program.PartKeys = field.PartKeys;
         program.Admission = field.Counts;
         program.MeasureAppearance();
 
