@@ -130,13 +130,7 @@ public sealed class SourceMap {
         }
         m_pathToOrigin[pointer] = origin;
     }
-    private void TrackWrite(string pointer) {
-        var entries = m_pathToOrigin;
-
-        DocumentKeptEvaluations.NoteProofMutation(undo: entries.TryGetValue(key: pointer, value: out var previous)
-            ? () => entries[pointer] = previous
-            : () => entries.Remove(key: pointer));
-    }
+    private void TrackWrite(string pointer) => DocumentKeptEvaluations.NoteProofAssignment(table: m_pathToOrigin, key: pointer);
     /// <summary>Attempts to resolve a JSON pointer path to its originating source text span.</summary>
     public bool TryGetSpan(string jsonPointer, out SourceSpan span) {
         if (TryGetOrigin(jsonPointer: jsonPointer, origin: out var origin)) {

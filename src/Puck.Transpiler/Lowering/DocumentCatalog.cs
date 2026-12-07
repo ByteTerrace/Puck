@@ -30,7 +30,7 @@ public abstract class DocumentCatalog {
     // A replay step holds immutable catalog data, never the catalog or its compilation.
     internal interface IWrite {
         long Weight { get; }
-        bool TryApply(DocumentScope scope, out Action? undo);
+        bool TryApply(DocumentScope scope);
     }
 
     // What a fact asks of a catalog.
@@ -113,25 +113,23 @@ public sealed class DocumentCatalog<TValue> : DocumentCatalog {
     private sealed record Write(string Name, string Key, TValue Value, Func<TValue, UInt128> Digest, bool? Added, bool Shared) : IWrite {
         public long Weight => (64L + (2L * (Key.Length + (Value is string text ? text.Length : 0))));
 
-        public bool TryApply(DocumentScope scope, out Action? undo) {
-            undo = null;
+        public bool TryApply(DocumentScope scope) {
             var store = Store(scope: scope, shared: Shared);
             var held = store.GetValueOrDefault(key: Name);
             var catalog = (held as DocumentCatalog<TValue>);
             if ((held is not null) && ((catalog is null) || (catalog.m_digest != Digest))) { return false; }
-            TValue previous = default!;
-            var existed = (catalog is not null) && catalog.m_entries.TryGetValue(key: Key, value: out previous!);
+            var existed = (catalog is not null) && catalog.m_entries.ContainsKey(key: Key);
 
             if (Added is { } added && (added == existed)) { return false; }
             catalog ??= Of(scope: scope, name: Name, digest: Digest, shared: Shared).Catalog;
             DocumentKeptEvaluations.NoteWrite(catalog: catalog, write: this);
             if (Added is false) { return true; }
+            if (held is null) {
+                DocumentKeptEvaluations.NoteProofInsertion(table: store, key: Name);
+            } else {
+                DocumentKeptEvaluations.NoteProofAssignment(table: catalog.m_entries, key: Key);
+            }
             catalog.m_entries[Key] = Value;
-            undo = held is null
-                ? () => store.Remove(key: Name)
-                : existed
-                    ? () => catalog.m_entries[Key] = previous
-                    : () => catalog.m_entries.Remove(key: Key);
             return true;
         }
     }

@@ -55,6 +55,7 @@ public sealed class DocumentEvaluationBudget {
     /// <summary>Gets the evaluations the compilation's session keeps for its later compiles, or <see langword="null"/>
     /// for a compilation that keeps none and is served none.</summary>
     public DocumentKeptEvaluations? Kept { get; init; }
+    internal long Serial => (field != 0 ? field : field = DocumentBindingSerials.Next());
     /// <summary>Gets how many kept evaluations this compilation was served.</summary>
     public int KeptServed => m_keptServed;
     /// <summary>Gets how many of its evaluations this compilation kept for later compiles.</summary>
@@ -540,7 +541,6 @@ public sealed class DocumentEvaluationBudget {
     }
 }
 
-internal readonly record struct DocumentBindingValue(System.Text.Json.Nodes.JsonNode? Node, int Height);
 /// <summary>What placing one value in a compilation's output charges its budget
 /// (<see cref="DocumentEvaluationBudget.Measure"/>).</summary>
 /// <param name="Work">The work units: one a node, and one a character of every member name and string.</param>

@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using Puck.Abstractions.Collections;
 using Puck.Assets;
 using System.Text.Json.Nodes;
 using Puck.Assets.Documents;
@@ -202,7 +201,7 @@ public sealed partial class DocumentScope {
         sourcePath: null,
         templates: (templates ?? []),
         templateScopes: new(comparer: StringComparer.Ordinal),
-        values: [],
+        values: new(),
         vocabulary: vocabulary
     ) {
     }
@@ -223,7 +222,7 @@ public sealed partial class DocumentScope {
         Dictionary<string, object?> annotations,
         DocumentBindings<JsonNode?> locals,
         DocumentEvaluationBudget budget,
-        Dictionary<(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination), DocumentBindingValue> values,
+        DocumentBindingMemo values,
         DocumentBindings<(DocumentScope Scope, IReadOnlyList<string>? RequiredExports, DocumentByNeed? TemplateBinding)> arguments,
         Dictionary<string, DocumentScope> templateScopes,
         HashSet<string> evaluating
@@ -278,7 +277,7 @@ public sealed partial class DocumentScope {
 
     // Each binding's value by the expression bound, the field it lowered for and the destination unit contract,
     // memoized on the scope that owns it (MemoFor), shared with every scope derived without a fresh memo.
-    private readonly Dictionary<(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination), DocumentBindingValue> m_values;
+    private readonly DocumentBindingMemo m_values;
     private readonly DocumentBindings<(DocumentScope Scope, IReadOnlyList<string>? RequiredExports, DocumentByNeed? TemplateBinding)> m_arguments;
     private readonly Dictionary<string, DocumentScope> m_templateScopes;
     private readonly HashSet<string> m_evaluating;
@@ -448,7 +447,7 @@ public sealed partial class DocumentScope {
         var byNeed = DocumentLowering.ByNeedOf(expression: expression);
         var memo = MemoFor(byNeed: byNeed, lexical: lexical);
         var destination = DocumentDimensions.DestinationOf(fieldKey: fieldKey, scope: this);
-        (ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination) key = (expression, fieldKey, destination);
+        var key = new DocumentBindingKey(Expression: expression, Field: fieldKey, Destination: destination);
 
         if (!memo.TryGetValue(key: key, value: out var cached) || !Budget.ReadBindingHeight(height: cached.Height)) {
             var arithmetic = DocumentLowering.CarriesArithmetic(expression: expression);
@@ -467,8 +466,8 @@ public sealed partial class DocumentScope {
                 HoldsNoValue = outer;
                 if (byNeed is not null) { DocumentKeptEvaluations.Restore(outer: announced); }
             }
-            if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofAssignment(table: memo, key: key); }
-            memo[key] = cached = new(Node: value, Height: height);
+            cached = new(Node: value, Height: height);
+            memo.Set(key: key, value: cached);
         }
         value = cached.Node;
         if ((value is not null) && NoValues.TryGetValue(key: value, value: out noValue)) {
@@ -547,7 +546,7 @@ public sealed partial class DocumentScope {
         var byNeed = DocumentLowering.ByNeedOf(expression: expression);
         var memo = MemoFor(byNeed: byNeed, lexical: lexical);
         var destination = DocumentDimensions.DestinationOf(fieldKey: fieldKey, scope: this);
-        (ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination) key = (expression, $"{fieldKey}\0{position}", destination);
+        var key = new DocumentBindingKey(Expression: expression, Field: fieldKey, Destination: destination, Position: position);
 
         if (!memo.TryGetValue(key: key, value: out var cached) || !Budget.ReadBindingHeight(height: cached.Height)) {
             var announced = ((byNeed is not null) ? DocumentKeptEvaluations.Announce(binding: byNeed) : null);
@@ -555,8 +554,8 @@ public sealed partial class DocumentScope {
             try {
                 var node = LowerBindingAt(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name, position: position, templateBinding: argument.TemplateBinding, height: out var height);
 
-                if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofAssignment(table: memo, key: key); }
-                memo[key] = cached = new(Node: node, Height: height);
+                cached = new(Node: node, Height: height);
+                memo.Set(key: key, value: cached);
             } finally {
                 if (byNeed is not null) { DocumentKeptEvaluations.Restore(outer: announced); }
             }
@@ -613,7 +612,7 @@ public sealed partial class DocumentScope {
     // A value bound by need holds its own memo, so a read costs the same whichever scope reads it, which a kept call's
     // proof relies on: it reads the parameter in the call's body scope, where the body may have read it from a scope
     // derived from that one.
-    private Dictionary<(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination), DocumentBindingValue> MemoFor(DocumentScope lexical, DocumentByNeed? byNeed) => ((byNeed is not null)
+    private DocumentBindingMemo MemoFor(DocumentScope lexical, DocumentByNeed? byNeed) => ((byNeed is not null)
         ? byNeed.Values
         : (lexical.Locals.IsEmpty ? lexical.m_values : m_values)
     );
@@ -878,7 +877,7 @@ public sealed partial class DocumentScope {
         sourcePath: (sourcePath ?? SourcePath),
         templates: (diagnostics is not null && !ReferenceEquals(objA: diagnostics, objB: Diagnostics) ? new(Templates, StringComparer.Ordinal) : Templates),
         templateScopes: (diagnostics is not null && !ReferenceEquals(objA: diagnostics, objB: Diagnostics) ? new(m_templateScopes, StringComparer.Ordinal) : m_templateScopes),
-        values: [],
+        values: new(),
         vocabulary: Vocabulary
     ) { ActiveTemplateParameters = ActiveTemplateParameters, Level = Level, OriginRelated = OriginRelated, RuleBinders = RuleBinders };
     /// <summary>Creates a scope whose relative paths resolve from a defining source directory.</summary>
@@ -899,7 +898,7 @@ public sealed partial class DocumentScope {
         sourcePath: SourcePath,
         templates: Templates,
         templateScopes: m_templateScopes,
-        values: [],
+        values: new(),
         vocabulary: Vocabulary
     ) { ActiveTemplateParameters = ActiveTemplateParameters, Level = Level, OriginRelated = OriginRelated, RuleBinders = RuleBinders };
     /// <summary>Creates a scope identical to this one but carrying a different local set: the only locals a function's

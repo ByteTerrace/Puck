@@ -214,7 +214,8 @@ public static partial class DocumentLowering {
                                 state: argument
                             ), scope: argument.Scope);
                             if (DocumentKeptEvaluations.Proving) {
-                                DocumentKeptEvaluations.NoteProofMutation(undo: () => argument.Value = previous);
+                                DocumentKeptEvaluations.NoteProofMutation(owner: argument, serial: previous.Height, previous: previous.Node,
+                                    restore: static (owner, _, prior, height) => ((LazyArgument)owner).Value = new(Node: (JsonNode?)prior, Height: (int)height));
                             }
                             argument.Value = new(Node: node, Height: detached.Height);
                         }
@@ -2004,6 +2005,7 @@ public static partial class DocumentLowering {
             return origins;
         }
         origins = new(comparer: ReferenceEqualityComparer.Instance);
+        if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofAssignment(table: scope.Annotations, key: MemberOriginsKey); }
         scope.Annotations[MemberOriginsKey] = origins;
         return origins;
     }
@@ -2020,8 +2022,10 @@ public static partial class DocumentLowering {
             target[key] = value;
             if (!origins.TryGetValue(key: target, value: out var members)) {
                 members = new Dictionary<string, (string? SourcePath, SourceSpan Span)>(comparer: StringComparer.Ordinal);
+                if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofInsertion(table: origins, key: target); }
                 origins[target] = members;
             }
+            if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofAssignment(table: members, key: key); }
             members[key] = (sourcePath, span);
 
             return;
