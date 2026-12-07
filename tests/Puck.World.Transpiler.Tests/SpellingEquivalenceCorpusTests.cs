@@ -2,6 +2,7 @@ using Xunit;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Puck.SignedDistance;
+using Puck.State.Rules;
 using Puck.World.Authoring;
 
 namespace Puck.World.Transpiler.Tests;
@@ -42,10 +43,36 @@ public class SpellingEquivalenceCorpusTests {
     /// <summary>Gets every pair in the corpus.</summary>
     public static TheoryData<string> Pairs => [.. Directory.GetDirectories(path: CorpusDirectory()).Select(selector: static directory => Path.GetFileName(path: directory)).Order(comparer: StringComparer.Ordinal)];
 
+    // A pair named `rule-…` holds where its cost is decided: the rule compiler. A `local` stays in the document as the
+    // author wrote it, and the compiler chooses whether its read is written in place (RuleCompiler.SubstitutableLocals),
+    // so the two documents differ while every rule compiles to one program at one price.
+    private static (string[] Rules, RuleCost[] Prices) CompileRules(string path) {
+        var compilation = WorldCompileSession.Shared.CompileFile(cancellationToken: TestContext.Current.CancellationToken, path: path);
+
+        Assert.False(condition: compilation.Diagnostics.HasErrors, userMessage: compilation.Diagnostics.FormatReport());
+
+        var definition = JsonSerializer.Deserialize<WorldDefinition>(json: compilation.Json!.ToJsonString(), options: WorldJsonContext.Default.Options)!;
+        var context = WorldFactsCompiler.Context(definition: definition);
+        var (rules, _) = WorldFactsCompiler.CompileDocument(context: context, definition: definition);
+
+        return ([.. rules.Select(selector: CompiledRuleText.Of)], [.. rules.Select(selector: rule => rule.CostBreakdown(context: context))]);
+    }
+
     [MemberData(memberName: nameof(Pairs))]
     [Theory]
     public void BothSpellingsCompileToOneDocument(string pair) {
         var directory = Path.Combine(path1: CorpusDirectory(), path2: pair);
+
+        if (pair.StartsWith(comparisonType: StringComparison.Ordinal, value: "rule-")) {
+            var left = CompileRules(path: Path.Combine(path1: directory, path2: "a.puck"));
+            var right = CompileRules(path: Path.Combine(path1: directory, path2: "b.puck"));
+
+            Assert.Equal(expected: left.Rules, actual: right.Rules);
+            Assert.Equal(expected: left.Prices, actual: right.Prices);
+
+            return;
+        }
+
         var a = Compile(path: Path.Combine(path1: directory, path2: "a.puck"));
         var b = Compile(path: Path.Combine(path1: directory, path2: "b.puck"));
         var holds = (string.Equals(a: a.Document, b: b.Document, comparisonType: StringComparison.Ordinal) && a.Tests.SequenceEqual(second: b.Tests, comparer: StringComparer.Ordinal));

@@ -452,39 +452,48 @@ To run a release:
 
 ### Failing tests to route
 
-Lane red-suites owns this list. Other red tests it confirms or fixes:
-- `Puck.State.Rules.Tests`: binding memo, transform disclosure and numeric
-  promotion;
-- `Puck.State.Tests`: constant-domain faults;
-- `Puck.World.Schema.Tests`: a `$expr:__puckLet0` key, and bard refused by the
-  facts compiler.
-
-Tests stay suspended (the owner's ruling, because agents take them as gospel
-and stop refactoring), so these failures gate nothing. Each is still a
-defect fixed at its cause under general health. Triage each failure by cause: update a test to
-the behaviour it now meets, and delete it only when the behaviour it pins is
-gone. Then run full-solution Release verification across the remaining
-projects, and push `main` once a bulk window and the Azure release pass.
-
-- `tests/Puck.World.Transpiler.Tests`: the construct-table, generated-name,
-  clock-spelling, LSP basis, constant-fold and projection laws.
-- `tests/Puck.World.Tests` and the irradiance laws in `tests/Puck.SdfVm.Tests`.
-  The irradiance failures include reflection breaks
-  (`WindowLow`'s arity, `Layout.Of`, `RefreshLighting`), a stale budget law
-  (the 8,192-probe arrival batch against 1–500), and the `Trace` helper
-  waiting on `!Settling`, which no longer waits on the history fill.
-- Projects that failed in the last per-project Release run:
-  - `Puck.Abstractions.Tests` and `Puck.Azure.Tests`, with run errors;
-  - `Puck.Analyzers.Tests`: `DoorAnalyzerTests.TheCompilerRefusesAReference…`,
-    whose fixture stopped compiling against `Puck.Maths` (rebuild or delete
-    the fixture);
-  - `Puck.Cli.Bench.Tests`;
-  - `Puck.Cli.Core.Tests`: the GPU lease starts a missing `agents-slim`
-    executable;
-  - `Puck.Cli.Format.Tests`: MSBuild cannot evaluate a scratch file;
-  - `Puck.Cli.Gate.Tests`;
-  - `Puck.Cli.Laws.Tests`, where that run stalled and was stopped, so every
-    project after it is unrun.
+- `Puck.World.Client.Tests` has four fixture mismatches. The tabletop camera
+  reconstructs its target from a direction and rounds at float precision.
+  Cadence validation now names the list index in `cadenceBy[0].curve`. The
+  in-place carry fixture exceeds its old four-entry budget but fits the current
+  sixteen-entry history. The presentation probe compares elapsed time from two
+  separately armed clocks.
+- `Puck.Maths.Tests` still lists the removed Grade member of
+  `CurvatureSplineSample` in `laws/curvature-spline.json`.
+- `Puck.SdfVm.Tests` has five steady-state allocation failures across frame
+  dressing, pass cadence, residency counting, scratch reuse and table upload.
+  The upload sample includes observer arrays from `SdfFrame.DisplayDemand`'s
+  uncached fallback. The other allocation sources still need tracing. The
+  field-bake closure reaches `SdfAppearance`, and the path to it is unverified.
+  The relocation law reads the old geometry fence after compaction can recycle
+  it. The frame-block write law omits `previousFlowLanes` from its fixture.
+- `Puck.GamingBricks.Transpiler.Tests` has a recursive string operand that
+  escapes through `DocumentEvaluationBudget.Step` as
+  `InsufficientExecutionStackException`. The missing-import law expects a null
+  partial tree. `CartridgeSource.Lower` already refuses error diagnostics from
+  that tree.
+- `Puck.Vulkan.Tests` has four device-chain laws whose recording driver omits
+  the fence required by queue drain. Two sparse submission laws expect the old
+  `VulkanException` where unknown submission now yields `DeviceLostException`.
+- `Puck.Cli.Runs.Tests` expects a presentation-only pole in the motion studio
+  to block the static collision query. Its motion plan law also expects a
+  screenshot before the camera command now scheduled for that tick.
+- `Puck.Cli.Tests` finds `library` missing from the verb reference,
+  `library reference --check` missing a check classification and `look` and
+  `map` using obsolete option names and unvalidated numeric options.
+- `Puck.Cli.Worlds.Tests` has two sample files that differ from the current
+  formatter and a mesh law pinned to a moth part's slot and triangle count.
+  The change that shifted those mesh readings is unverified.
+- `Puck.World.Server.Tests` assumes every replacing write has a matching
+  `Upsert` by name, which fails for path strokes. Three body-sweep refusals
+  compare a saved mapping epoch of zero with one after the first tick. Trace
+  the first command's epoch update against the state captured for rewind.
+- `Puck.World.Tests` has five cull lever cases whose recorder collects the
+  request and omits the accepted receipt that now writes the echo.
+- Recheck the irradiance laws in the GPU pass. Previous failures included
+  reflection mismatches (`WindowLow`'s arity, `Layout.Of`, `RefreshLighting`),
+  the 8,192-probe arrival batch against the fixture's 1–500 bound, and
+  `Trace` waiting for `!Settling` after it stopped tracking history fill.
 
 ### Verification debts
 
@@ -3819,15 +3828,15 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
   for any `e` but a whole-number literal) need a cost corpus over bake groups
   and the work sheet.
-- [low] A rule `local` bound to one cell's read (`local c = box.size`) costs a setup
-  read every evaluation plus a slot read per use, so `local c = box.size` and
-  `when c > 1` price above `when box.size > 1`. Lowering cannot judge when the read
-  may move: it lacks the compiled effects' write sets (transaction arms included),
-  the rows an arena rebuilds from a written one, family selectors, and each read's
-  absence and fault policy, and reprinted syntax is captured by an enclosing binder.
-  Substitute the local's compiled program for its reads in the rule compiler, after
-  composition and validation, only where no effect ahead of a read can write what
-  it depends on and the read cannot be absent or fault differently at its use.
+- [low] The rule compiler writes a local in place (`RuleCompiler.SubstitutableLocals`)
+  only over a fixed row's literal or own-binding key, judged against every write of
+  the rule whatever its order, and chooses between all candidates and the planned
+  ones alone. A local whose cell is written only after its last read, or whose key
+  is a pointer or program nothing writes and that cannot be absent, keeps its slot,
+  and a rule with one costly and one cheap keyed candidate keeps both. Judge writes
+  in execution order (the gate, then each effect's arms before the next effect),
+  prove a key never absent from its declarations, and price each candidate apart
+  (its uses' runs against its setup) so the choice is per local.
 - [low] A repeated read that looks its key up is reused only within one evaluation
   region (`ProgramReuse.Plan`): a read on the left of `and`, `or` or `??` and again in
   its right side, or before a choice and again in a branch, is looked up twice, where a

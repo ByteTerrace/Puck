@@ -196,6 +196,15 @@ public class RuleCompileContext : IRuleCostContext {
     /// adds to it, so the set is complete for whatever compiled while it was installed (<see cref="CompiledRule.Deferred"/>
     /// is derived from it).</summary>
     public HashSet<int>? LocalReads { get; set; }
+    // The locals the compile writes in place, by name: each is compiled where it is declared and holds no slot, and a
+    // read of it is its program's one cell read (RuleCompiler.SubstitutableLocals chooses them). Null when none is.
+    internal IReadOnlySet<string>? Substituting { get; set; }
+    internal Dictionary<string, CompiledRuleLocal> Substituted { get; } = new(StringComparer.Ordinal);
+    // The cell reads standing for those locals, by identity: each answers absence as its local did, whatever reads it.
+    internal HashSet<IRuleOperand> SubstitutedReads { get; } = new(ReferenceEqualityComparer.Instance);
+    // The ordinals of the locals a reference reads through their slot rather than their value (a key binding), which
+    // keep it.
+    internal HashSet<int> SlotReads { get; } = [];
     /// <summary>Gets the per-compile scratch a family may cache into, cleared when the compile ends.</summary>
     public IDictionary<string, object> Scope => m_scope;
     /// <summary>Gets the authored simulation rate, in ticks per second.</summary>
@@ -295,6 +304,10 @@ public class RuleCompileContext : IRuleCostContext {
         RuleLocals = null;
         LocalOrdinals.Clear();
         LocalReads = null;
+        Substituting = null;
+        Substituted.Clear();
+        SubstitutedReads.Clear();
+        SlotReads.Clear();
         Zones = null;
 
         KeyExpressions.Clear();

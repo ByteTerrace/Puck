@@ -1,9 +1,16 @@
-// The debug world's seat plays the standard's instrument against its score: the channels, binding page, raise and lower
-// rules and the judge for one local seat. The input family that offers the vents is listed in input-modes.puck.
-//
-// The breath and the four vents have no bind: the standard's instrument page is blank, and they are pressed through the
-// console (`body.press breath`, `body.press vent1`).
+// One seat plays the standard's instrument against the debug score on the labs' stage.
+// Use `body.press breath` to raise the instrument and `body.press vent1` to play its first vent.
+schema: "puck.world.definition.v1"
+documentId: "bard"
+
+import "labs/stage" defaults
+import "../standard/standard"
 import "../standard/instrument"
 import "score"
+
+inputModes {
+  global []
+  families [instrumentFamily()]
+}
 
 instrumentPlay(music: score)

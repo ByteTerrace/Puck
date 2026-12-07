@@ -373,8 +373,28 @@ public class LinterSugarTests {
             filter: d => ((d.Code == "PUCK_LINT_005") && d.Message.Contains(value: "hpp"))
         );
     }
-    [Fact]
-    public void UnresolvedStateTokenInsideACompareValueOperandIsFlagged() {
+    [InlineData(false)]
+    [InlineData(true)]
+    [Theory]
+    public void UnresolvedStateTokenInsideACompareValueOperandIsFlagged(bool computedKey) {
+        var right = Operand(text: "mana");
+
+        if (computedKey) {
+            var keyProgram = new ExpressionProgram([
+                new Instruction(ExpressionOp.LetRead, new InstructionPayload.LetRead(Index: 0)),
+                Instruction.Operand(name: "mana"),
+                Instruction.Of(operation: ExpressionOp.Add),
+            ]);
+            var key = StateChannelRef.OfCall(call: new ChannelCall("expr", [new ChannelArgument.Expression(keyProgram)]));
+            var program = new ExpressionProgram([new Instruction(ExpressionOp.Let, new InstructionPayload.Let(Index: 0, Value: 0, Body: 1))]) {
+                Subprograms = [
+                    new Subprogram(Name: "", Arity: 0, Instructions: [Instruction.Constant(value: 1)]),
+                    new Subprogram(Name: "", Arity: 0, Instructions: [Instruction.Operand(name: StateChannelRef.OfName(name: "hp"), key: key)]),
+                ],
+            };
+            right = ExpressionProgramJsonConverter.ToNode(program: program);
+        }
+
         var document = new JsonObject {
             ["state"] = new JsonObject { ["world"] = new JsonArray(new JsonObject { ["name"] = "hp" }) },
             ["rules"] = new JsonArray(new JsonObject {
@@ -384,15 +404,13 @@ public class LinterSugarTests {
                     ["comparison"] = "NotEqual",
                     ["kind"] = "Int",
                     ["left"] = Operand(text: "hp + 1"),
-                    ["right"] = Operand(text: "mana"),
+                    ["right"] = right,
                 },
                 ["effects"] = new JsonArray(),
             }),
         };
 
-        Assert.Contains(
-            collection: LintReferencesAsRoot(document: document),
-            filter: d => ((d.Code == "PUCK_LINT_005") && d.Message.Contains(value: "mana"))
-        );
+        var finding = Assert.Single(collection: LintReferencesAsRoot(document: document), predicate: static d => d.Code == PuckDiagnosticCodes.LintUnresolvedState);
+        Assert.Contains(expectedSubstring: "'mana'", actualString: finding.Message);
     }
 }
