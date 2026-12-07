@@ -3812,6 +3812,30 @@ images (H7), battery saves (H8) and minimal identities:
   export), and when it succeeds it writes the world's source, so it is never
   run as a read against a working tree.
 
+Guests seen in the look-tuning lab with a joined guest World:
+
+- [high] A visitor whose home world declares another channel set arrives and
+  takes no input. A seat of `worlds/minimal` joined the look-tuning lab: the
+  authority minted its visitor grants and held its body, then logged
+  `input source 4 has an invalid channel, kind or duplicate handle (Parameter
+  'sources')`, and the guest's World answered `body.where` with `seat 1's body:4
+  is at '', which has not delivered it yet`. A guest that composes the lab
+  itself (the same channels, its own namespace) plays. Find where the arriving
+  input source is built against the destination's channels and decide the
+  crossing's channel contract.
+- [medium] The validator admits an admission grant the grant door refuses on
+  every arrival: a `budget` on a Mutate over `state:<row>` passes
+  `puck compile --validate` and is refused at admission
+  (`WorldGrants.cs:392`, "budget is refused on mutate state:…"). The payload
+  shape rules live only in `WorldGrants`; one predicate in Schema, read by the
+  grant door and by `WorldDefinitionValidator.Admission` (`:370`), refuses the
+  row where it is authored.
+- [low] A guest's refused edit shows only on the authority
+  (`world.rule.failures`, `MutationRejected … cannot edit state:puddles`); the
+  guest's bar shows the value unchanged with no reason. An edge rule whose
+  firing is refused also fires again each tick its gate holds (six refusals for
+  one press held five ticks).
+
 State and server:
 
 - [medium · unchecked] `world.decisions` reports 0 policies in the debug

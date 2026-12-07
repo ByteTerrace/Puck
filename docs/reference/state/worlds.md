@@ -198,8 +198,15 @@ Puck.World extends the rule compiler the way any host does (see
   impulses (`setVerticalVelocity`, `scaleVerticalVelocity`, `planarImpulse`,
   `applyRigidImpulse`), `startTimer`, `designate`, `emitCue`,
   `pose` and `poseCell`, `paintField`, placement and HUD panel upserts and
-  removals, `setIdentityFact`, `setBodyState`, `holdProducer` and
-  `releaseProducer`, and `save`. `holdProducer(key: $each)` stands the named
+  removals, `editState`, `setIdentityFact`, `setBodyState`, `holdProducer` and
+  `releaseProducer`, and `save`. `editState(key: $each, state: lampWarmth, value:
+  0.4)` writes a numeric row's cell (its slot, or `cell:`) as an edit by the
+  principal that drives the named body, not as the world's own write: the
+  authority's grants judge it as that principal's (a guest needs a Mutate over
+  `section:State` narrowed to `UpsertStateCell` and an Edit over the row),
+  `world.undo` by that principal takes it back, and a refused edit leaves the
+  cell as it stood. The standard look tool (`lookTuning`) nudges a world's look
+  values with it. `holdProducer(key: $each)` stands the named
   body's producer down until `releaseProducer(key: $each)`, and
   `producer(each, held|possessed|down)` reads why it stands down
   ([the schema reference](../../../src/Puck.World.Schema/README.md#a-producer-stands-down-holds-and-possession)). `setBodyState(key:

@@ -1,0 +1,86 @@
+// The look-tuning lab's proof (look-tuning.puck): `puck test worlds/debug/labs/look-tuning-tests.puck --reproduce
+// --jobs 1` boots the lab and drives its one seat through the standard look tool's keys as a player presses them: O
+// opens the tool, Up and Down nudge the shown value by its step, and the value stops at its range. Each nudge is the
+// seat's own edit (`editState`); a local seat is the host's own player and holds every edit, so a guest's refusal is
+// shown live, with a second World joining this one, not here.
+
+schema: "puck.world.definition.v1"
+documentId: "lab-look-tuning"
+
+import "look-tuning" defaults
+
+// The tool's rows mint a body's cell when it first tunes; the seat's own (body 0) is declared here so the claims read it.
+state {
+  world {
+    table tuning: Int capacity(128) = [0]
+    table tuneLabel: Text capacity(128) = [""]
+    table tuneValue: Fixed capacity(128) = [0]
+  }
+}
+
+// O opens the tool on the wetness, Up nudges it by its step and Down twice takes it back below where it began; the page
+// reads the tunable's name and its live value.
+test "a seat opens the look tool and nudges the wetness up and down by its step" {
+  when {
+    ticks 10
+    seat1: player.signal keyboard.o press
+    ticks 2
+    seat1: player.signal keyboard.o release
+    ticks 2
+    seat1: player.signal keyboard.arrowUp press
+    ticks 2
+    seat1: player.signal keyboard.arrowUp release
+    ticks 2
+    seat1: player.signal keyboard.arrowDown press
+    ticks 2
+    seat1: player.signal keyboard.arrowDown release
+    ticks 2
+    seat1: player.signal keyboard.arrowDown press
+    ticks 2
+    seat1: player.signal keyboard.arrowDown release
+    ticks 4
+  }
+  expect {
+    tuning[0] == 1
+    puddles > 0.19
+    puddles < 0.21
+    tuneLabel[0] == "Wetness"
+    tuneValue[0] > 0.19
+    tuneValue[0] < 0.21
+  }
+}
+
+// A nudge past the tunable's maximum stops at it.
+test "a nudge stops at the tunable's range" {
+  given {
+    puddles = 0.95
+  }
+  when {
+    ticks 10
+    seat1: player.signal keyboard.o press
+    ticks 2
+    seat1: player.signal keyboard.o release
+    ticks 2
+    seat1: player.signal keyboard.arrowUp press
+    ticks 2
+    seat1: player.signal keyboard.arrowUp release
+    ticks 4
+  }
+  expect {
+    puddles == 1
+  }
+}
+
+// Up without the tool open moves the value not at all: the tool's page, and its nudges, are the tuning seat's alone.
+test "a seat that has not opened the tool nudges nothing" {
+  when {
+    ticks 10
+    seat1: player.signal keyboard.arrowUp press
+    ticks 2
+    seat1: player.signal keyboard.arrowUp release
+    ticks 4
+  }
+  expect {
+    puddles == 0.3
+  }
+}

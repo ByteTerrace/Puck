@@ -1,0 +1,116 @@
+// The standard look tool: a seat presses Tune (O, on every resting page) and steps through the values a world offers
+// for tuning, nudging each live with the arrow keys, until it presses Tune again. A world offers values by using the
+// module with the rows it lets a seat change:
+//
+//   import "../standard/look-tuning"
+//   use lookTuning(tunables: [{ row: "lampWarmth", label: "Warmth", min: 0, max: 1, step: 0.05 }])
+//
+// Each tunable names a numeric slot row the world declares and binds into its look, a render lane's value most often
+// (`render.lanes[].value: "state.lampWarmth"`), so a change shows on the next frame with nothing recompiled. Every nudge
+// is the seat's own edit (`editState`): the world's grants decide who may change which value (a Mutate over
+// `section:State` narrowed by `kindMask: "UpsertStateCell"` to writing cells, and an Edit over `state:<row>` for each
+// row a guest may write them in), `world.undo`
+// and `world.redo` (Z and Y) take nudges back and forth, and a `save` keeps them in the world's source. A seat without
+// the grant is refused by name and the value stays.
+//
+// The page: Left and Right step through the tunables, Up and Down nudge the one shown by its step within its range, and
+// the page's label reads the tunable's name and value.
+module lookTuning(tunables) {
+  // How many seats' tools a world holds at once: one cell per row for each body that has tuned.
+  let tuneSeats = 128
+
+  channels: map(
+    ["tune", "tuneNext", "tunePrevious", "tuneUp", "tuneDown"],
+    name => { composition: true, name: name, shape: Binary }
+  )
+
+  state {
+    world {
+      // Each body's tool, keyed by its index: whether it tunes, the tunable it shows, and that tunable's name and value
+      // as the page's label reads them.
+      table tuning: Int capacity(tuneSeats)
+      table tuneSelected: Int capacity(tuneSeats)
+      table tuneLabel: Text capacity(tuneSeats)
+      table tuneValue: Fixed capacity(tuneSeats)
+    }
+  }
+
+  rule "tune-toggle" {
+    when channel(each, tune) >= 1
+    mode: Edge
+    forEach: $players
+    tuning[$each] = 1 - (tuning[$each] ?? 0)
+    tuneSelected[$each] = tuneSelected[$each] ?? 0
+  }
+  // Step through the tunables round the list.
+  rule "tune-step" {
+    when tuning[$each] >= 1 and (channel(each, tuneNext) + channel(each, tunePrevious)) >= 1
+    mode: Edge
+    forEach: $players
+    if channel(each, tuneNext) >= 1 {
+      tuneSelected[$each] = (tuneSelected[$each] + 1) % length(tunables)
+    } else {
+      tuneSelected[$each] = (tuneSelected[$each] + length(tunables) - 1) % length(tunables)
+    }
+  }
+
+  for (t, i) in tunables {
+    // The page reads the shown tunable's name and its live value, whoever last changed it.
+    rule $"tune-show-{t.row}" {
+      when tuning[$each] >= 1 and tuneSelected[$each] == i
+      mode: Level
+      forEach: $players
+      tuneLabel[$each] = t.label
+      tuneValue[$each] = ($"{t.row}")
+    }
+    // A nudge by the tunable's step, within its range, as the seat's own edit.
+    rule $"tune-nudge-{t.row}" {
+      local nudged = clamp($"{t.row}" + t.step * (channel(each, tuneUp) - channel(each, tuneDown)), t.min, t.max)
+      when tuning[$each] >= 1 and tuneSelected[$each] == i and (channel(each, tuneUp) + channel(each, tuneDown)) >= 1
+      mode: Edge
+      forEach: $players
+      editState(key: $each, state: t.row, value: nudged)
+    }
+  }
+
+  // The toggle every resting page carries, and the tuning page, which the seat's `tuning` cell selects while it tunes.
+  bindingOverlays [
+    {
+      id: "look-tuning"
+      document {
+        version: "puck.input.bindings.v1"
+        modifiers []
+        contexts [
+          { family: "state:tuning", state: "1", group: "tune" }
+        ]
+        chords [
+          {
+            chord []
+            group: "*"
+            page {
+              id: "tune-toggle"
+              entries [{ channel: "tune", id: "tune", label: "Tune", scale: 1, sources ["keyboard.o"] }]
+            }
+          }
+          {
+            chord []
+            group: "tune"
+            page {
+              id: "tune"
+              label: "Tune {state.tuneLabel.$body} {state.tuneValue.$body}"
+              entries [
+                { channel: "tune", id: "tune", label: "Done", scale: 1, sources ["keyboard.o"] }
+                { channel: "tunePrevious", id: "tunePrevious", label: "Previous", scale: 1, sources ["keyboard.arrowLeft"] }
+                { channel: "tuneNext", id: "tuneNext", label: "Next", scale: 1, sources ["keyboard.arrowRight"] }
+                { channel: "tuneDown", id: "tuneDown", label: "Less", scale: 1, sources ["keyboard.arrowDown"] }
+                { channel: "tuneUp", id: "tuneUp", label: "More", scale: 1, sources ["keyboard.arrowUp"] }
+                { command: "world.undo", id: "tuneUndo", label: "Undo", sources ["keyboard.z"] }
+                { command: "world.redo", id: "tuneRedo", label: "Redo", sources ["keyboard.y"] }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

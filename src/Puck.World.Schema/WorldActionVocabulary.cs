@@ -260,6 +260,23 @@ public static class WorldEffect {
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Expression)]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExpressionProgram? Scale = null
     ) : ActionEffect;
+    /// <summary>Writes one cell of a state row as a body's own edit, as <see cref="AimPlace"/> puts a placement down: it
+    /// is admitted under the principal that drives the body, by that principal's grant over the row (an Edit grant a
+    /// <c>verbs:UpsertStateCell</c> mask narrows to the row's cells), and that principal's <c>world.undo</c> takes it
+    /// back. A rule's own write (<c>setState</c>) is the world's; this is the write a tool makes for the seat using it,
+    /// so the world's grants decide which values a visitor may change. The effect refuses when no principal drives the
+    /// body.</summary>
+    /// <param name="Key">The body — an index, a <c>$cell:</c> indirection, or a bound key.</param>
+    /// <param name="State">The numeric row written.</param>
+    /// <param name="Value">The value written, in the row's kind, evaluated when the effect fires.</param>
+    /// <param name="Cell">The cell's key; <see langword="null"/> for a slot row's one cell.</param>
+    public sealed record EditState(
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef Key,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] string State,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Expression)] ExpressionProgram Value,
+        [property: DocumentText("a cell key of the row")]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Cell = null
+    ) : ActionEffect;
     /// <summary>Removes a placement document row by id; inside a transaction it must sit in the closing suffix.</summary>
     public sealed record RemovePlacement([property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names, WorldExportFacet.Action)] string Id) : ActionEffect;
     /// <summary>Saves the world through the host's save tap.</summary>

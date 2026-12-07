@@ -844,6 +844,11 @@ public static partial class WorldFactsVocabulary {
                 effectType: typeof(WorldEffect.AimMove)
             ),
             new WorldFactsEffectArm(
+                compile: static (effect, ruleName, context) => WorldFactsCompiler.ResolveEditState(context: context, effect: ((WorldEffect.EditState)effect), ruleName: ruleName),
+                discriminator: "editState",
+                effectType: typeof(WorldEffect.EditState)
+            ),
+            new WorldFactsEffectArm(
                 compile: static (effect, ruleName, context) => WorldFactsCompiler.ResolveRemovePlacement(
                     context: context,
                     effect: ((WorldEffect.RemovePlacement)effect),

@@ -417,6 +417,25 @@ and the arrows mark and call a companion or turn the pages.
 headless on this lab (`puck test worlds/debug/menu-tests.puck --jobs 1
 --reproduce`). Place: `menu`, a few steps from the stage's centre, facing it.
 
+### Look tuning
+
+[look-tuning.puck](look-tuning.puck): one stone slab under a still noon whose
+wetness follows the slot row `puddles` through the render lane of the same name,
+offered to the standard look tool
+([look-tuning.puck](../../standard/look-tuning.puck)). O opens the tool, Left and
+Right step through what the world offers, Up and Down nudge the shown value by
+its step within its range, and Z and Y undo and redo a nudge; the stone darkens
+and glosses on the next frame with nothing recompiled. Every nudge is the
+seat's own edit, so a guest joining from another World tunes it only through
+the lab's visitor grant (a Mutate over the state section narrowed to cell writes,
+and an Edit over `puddles`), and is refused by name when the operator narrows
+that row with `world.admission add`.
+[look-tuning-tests.puck](look-tuning-tests.puck) drives a local seat through the
+keys headless (`puck test worlds/debug/labs/look-tuning-tests.puck --jobs 1
+--reproduce`); a guest's tuning is seen with two Worlds, the lab and a guest
+world joined to it (`puck world federate`). The slab stands 6 m north of the
+spawn.
+
 ### Rules
 
 [rules.puck](rules.puck): the rule engine's features composed on the stage's

@@ -341,7 +341,7 @@ public static partial class WorldDefinitionValidator {
             // performs WORLD-scope engine I/O — a per-body action has none of either, so all five are refused BY NAME
             // here (this is the check that actually surfaces: it runs before CompiledBodyMotionProgram.Compile's own
             // mirroring refusal in WorldDefinition.cs, which a passing ValidateEffect never lets a candidate reach).
-            case WorldEffect.UpsertHudPanel or WorldEffect.RemoveHudPanel or WorldEffect.UpsertPlacement or WorldEffect.RemovePlacement or WorldEffect.AimPlace or WorldEffect.AimRemove or WorldEffect.AimMove:
+            case WorldEffect.UpsertHudPanel or WorldEffect.RemoveHudPanel or WorldEffect.UpsertPlacement or WorldEffect.RemovePlacement or WorldEffect.AimPlace or WorldEffect.AimRemove or WorldEffect.AimMove or WorldEffect.EditState:
                 errors.Add(item: $"{path} authors a WORLD document row, which has no body-scope meaning — admissible only inside a world rule's own effects.");
                 break;
             case WorldEffect.Save:

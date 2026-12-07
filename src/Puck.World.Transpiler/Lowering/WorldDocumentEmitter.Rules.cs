@@ -1666,9 +1666,15 @@ public static partial class WorldDocumentEmitter {
             );
         }
 
+        // A row declared numeric holds no text, so a compile-time string written to it is a computed name, the row it names
+        // read (an atom, as inside any bare expression); text and a row this document does not declare keep the string.
+        var numericTarget = (WorldDocumentView.Row(array: "world", field: "kind", name: resolved.Row, scope: scope, section: "state")?.ToString() is { } kind &&
+            (kind is "Int" or "Fixed" or "Bool"));
+
         ApplyRhs(
             allowText: allowText,
             isVectorRow: isVectorRow,
+            numericTarget: numericTarget,
             obj: obj,
             rhs: rhs,
             ruleObj: ruleObj,
@@ -1693,7 +1699,7 @@ public static partial class WorldDocumentEmitter {
     // `allowText` gates whether an RhsTextNode's Text lands on the object — AddState carries no Text field at all;
     // a string RHS reaching it is already PUCK009 from the parser, and best-effort lowering here emits nothing for
     // the field the destination cannot carry rather than shaping JSON that violates the target's own record.
-    private static void ApplyRhs(JsonObject obj, RhsNode rhs, bool allowText, bool isVectorRow, string? targetRowSpace, DocumentScope scope, JsonObject? ruleObj = null) {
+    private static void ApplyRhs(JsonObject obj, RhsNode rhs, bool allowText, bool isVectorRow, string? targetRowSpace, DocumentScope scope, JsonObject? ruleObj = null, bool numericTarget = false) {
         switch (rhs) {
             case RhsTextNode text:
                 if (isVectorRow) {
@@ -1719,8 +1725,8 @@ public static partial class WorldDocumentEmitter {
                 }
                 break;
             // A string known at compile time (an interpolated string, or a let or loop variable holding one) is text, as
-            // the same string written literally is; only a name read at run time copies a row.
-            case RhsOperandNode operand when (allowText && !isVectorRow && (CompileTimeText(operand: operand.Expression, scope: scope) is { } computed)):
+            // the same string written literally is, unless the row is declared numeric: there it names the row read.
+            case RhsOperandNode operand when (allowText && !isVectorRow && !numericTarget && (CompileTimeText(operand: operand.Expression, scope: scope) is { } computed)):
                 obj["text"] = computed;
                 break;
             case RhsOperandNode operand:

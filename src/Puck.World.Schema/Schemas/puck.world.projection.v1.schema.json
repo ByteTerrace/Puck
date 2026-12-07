@@ -23681,6 +23681,41 @@
       "additionalProperties": false,
       "title": "WorldEffectAimMove"
     },
+    "WorldEffectEditState": {
+      "description": "Writes one cell of a state row as a body\u0027s own edit, as AimPlace puts a placement down: it is admitted under the principal that drives the body, by that principal\u0027s grant over the row (an Edit grant a verbs:UpsertStateCell mask narrows to the row\u0027s cells), and that principal\u0027s world.undo takes it back. A rule\u0027s own write (setState) is the world\u0027s; this is the write a tool makes for the seat using it, so the world\u0027s grants decide which values a visitor may change. The effect refuses when no principal drives the body.",
+      "properties": {
+        "$type": {
+          "const": "editState"
+        },
+        "key": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The body \u2014 an index, a $cell: indirection, or a bound key."
+        },
+        "state": {
+          "description": "The numeric row written.",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/ExpressionProgramNonNullable2",
+          "description": "The value written, in the row\u0027s kind, evaluated when the effect fires."
+        },
+        "cell": {
+          "description": "The cell\u0027s key; null for a slot row\u0027s one cell.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "key",
+        "state",
+        "value"
+      ],
+      "additionalProperties": false,
+      "title": "WorldEffectEditState"
+    },
     "WorldEffectRemovePlacement": {
       "description": "Removes a placement document row by id; inside a transaction it must sit in the closing suffix.",
       "properties": {
@@ -24197,6 +24232,9 @@
         },
         {
           "$ref": "#/$defs/WorldEffectAimMove"
+        },
+        {
+          "$ref": "#/$defs/WorldEffectEditState"
         },
         {
           "$ref": "#/$defs/WorldEffectRemovePlacement"

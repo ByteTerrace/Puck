@@ -319,6 +319,7 @@ namespace Puck.World;
 [JsonSerializable(typeof(WorldEffect.AimPlace))]
 [JsonSerializable(typeof(WorldEffect.AimRemove))]
 [JsonSerializable(typeof(WorldEffect.AimMove))]
+[JsonSerializable(typeof(WorldEffect.EditState))]
 [JsonSerializable(typeof(WorldEffect.Save))]
 [JsonSerializable(typeof(WorldEffect.Pose))]
 [JsonSerializable(typeof(WorldEffect.PoseCell))]

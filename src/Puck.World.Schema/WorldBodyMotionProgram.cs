@@ -212,7 +212,7 @@ public static partial class BodyActionSpecFactory {
             // upsertHudPanel/removeHudPanel/upsertPlacement/removePlacement author WORLD document rows — a per-body
             // action has none of its own, so these are refused BY NAME here rather than parsed and discarded
             // (legitimate only inside a WorldRule; see WorldFactsCompiler.CompileEffect).
-            WorldEffect.UpsertHudPanel or WorldEffect.RemoveHudPanel or WorldEffect.UpsertPlacement or WorldEffect.RemovePlacement or WorldEffect.AimPlace or WorldEffect.AimRemove or WorldEffect.AimMove =>
+            WorldEffect.UpsertHudPanel or WorldEffect.RemoveHudPanel or WorldEffect.UpsertPlacement or WorldEffect.RemovePlacement or WorldEffect.AimPlace or WorldEffect.AimRemove or WorldEffect.AimMove or WorldEffect.EditState =>
                 throw new InvalidOperationException(message: $"Action '{actionName}' uses effect '{effect.GetType().Name}', which has no body-scope meaning — it authors a WORLD document row and is admissible only inside a world rule's own effects."),
             // A per-body action compiles to a flat CompiledBodyInstruction stream with no branch of its own.
             ActionEffect.If =>

@@ -968,6 +968,29 @@ public static partial class WorldFactsCompiler {
 
         return new WorldAimEditEffect(aim: index, body: (address.Key, address.KeyFrom), describe: $"{verb} {aim} body:{key}", edit: edit, members: compiled, target: target);
     }
+    // A state cell written as a body's own edit: a declared numeric cell the document carries, never one a host facet
+    // serves, its value compiled in the row's kind.
+    internal static IRuleEffect ResolveEditState(WorldEffect.EditState effect, string ruleName, WorldFactsCompileContext context) {
+        const string Verb = "editState";
+
+        if (context.FindRow(name: effect.State) is not { } row) {
+            throw new RuleException(detail: $"'{Verb}' names '{effect.State}', which no state row declares", refusal: RuleRefusal.StateRowUnknown, ruleName: ruleName);
+        }
+        if (row.HostOwned || (row.Kind is not (CellKind.Int or CellKind.Fixed or CellKind.Bool))) {
+            throw new RuleException(detail: $"'{Verb}' writes '{effect.State}', which is {(row.HostOwned ? "served by a host facet" : StateSpelling.Kind(kind: row.Kind))}; it writes a numeric row the document carries", refusal: RuleRefusal.StateCellUnaddressable, ruleName: ruleName);
+        }
+
+        var cell = (effect.Cell ?? StateRow.SlotKey.Value);
+
+        if (!RuleCompiler.DeclaresCell(context: context, key: cell, row: row)) {
+            throw new RuleException(detail: $"'{Verb}' writes cell '{cell}' of '{effect.State}', which the row does not declare", refusal: RuleRefusal.StateCellUndeclared, ruleName: ruleName);
+        }
+
+        var address = context.ResolveBodyAddress(reference: effect.Key, ruleName: ruleName, verb: Verb);
+        var value = RuleCompiler.CompileExpression(context: context, expression: effect.Value, kind: ((row.Kind == CellKind.Bool) ? CellKind.Int : row.Kind), ruleName: ruleName, verb: Verb);
+
+        return new WorldStateEditEffect(body: (address.Key, address.KeyFrom), cell: cell, describe: $"{Verb} {effect.State}.{cell} body:{effect.Key}", kind: row.Kind, row: effect.State, value: value);
+    }
     internal static IRuleEffect ResolveUpsertPlacement(WorldEffect.UpsertPlacement effect, string ruleName, WorldFactsCompileContext context) {
         if (
             (effect.Placement is null) ||

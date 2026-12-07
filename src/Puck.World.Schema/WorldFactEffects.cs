@@ -226,6 +226,51 @@ public sealed class WorldAimEditEffect : WorldFactEffect {
     // The document write every mutation pays, a held creation's solid at a few shapes' scale, and the aim's solve.
     public override RuleWork Cost(IRuleCostContext context) => ((WorldPlacementEffectCost.DocumentCost + 512L) + WorldAimFacts.SolveCost);
 }
+/// <summary>Writes one cell of a state row as a body's own edit (<see cref="WorldEffect.EditState"/>): the server submits
+/// the write as a mutation under the principal that drives the body, with the firing's other document rows, so the
+/// principal's grant over the row admits it and its <c>world.undo</c> takes it back.</summary>
+public sealed class WorldStateEditEffect : WorldFactEffect {
+    private readonly EffectSource[] m_sources;
+
+    /// <summary>The position of the body's index among the sources.</summary>
+    public const int BodySource = 0;
+    /// <summary>The position of the written value among the sources.</summary>
+    public const int ValueSource = 1;
+
+    /// <summary>Initializes the effect.</summary>
+    /// <param name="row">The written row's name.</param>
+    /// <param name="cell">The written cell's key.</param>
+    /// <param name="kind">The row's kind, which the value is encoded in.</param>
+    /// <param name="body">The body's literal key, or the live indirection that computes it.</param>
+    /// <param name="value">The compiled value.</param>
+    /// <param name="describe">The authored spelling, for the rules read-back.</param>
+    public WorldStateEditEffect(string row, string cell, CellKind kind, (CellKey Key, CompiledCellRef? KeyFrom) body, CompiledProgram value, string describe)
+        : base(describe: describe, reach: WorldDisclosureReach.Bodies) {
+        ArgumentNullException.ThrowIfNull(argument: value);
+
+        Cell = cell;
+        Kind = kind;
+        Row = row;
+        m_sources = [EffectSource.Key(keyFrom: body.KeyFrom, literal: body.Key), EffectSource.Expression(kind: ((kind == CellKind.Bool) ? CellKind.Int : kind), program: value)];
+    }
+
+    /// <summary>Gets the written cell's key.</summary>
+    public string Cell { get; }
+    /// <summary>Gets the row's kind, which the value is encoded in.</summary>
+    public CellKind Kind { get; }
+    /// <summary>Gets the written row's name.</summary>
+    public string Row { get; }
+    /// <inheritdoc/>
+    public override EffectSource[] Sources => m_sources;
+    /// <summary>Gets what firing needs: the write is committed with the firing, as one unit with its other rows.</summary>
+    public override EffectNeeds Needs => (EffectNeeds.Irreversible | EffectNeeds.Transactional);
+    /// <inheritdoc/>
+    public override bool SubmitsMutation => true;
+
+    /// <inheritdoc/>
+    // The document write every mutation pays and the one cell it carries.
+    public override RuleWork Cost(IRuleCostContext context) => (WorldPlacementEffectCost.DocumentCost + 1L);
+}
 /// <summary>Emits a gameplay cue.</summary>
 public sealed class WorldCueEffect : WorldFactEffect {
     /// <summary>Initializes the effect.</summary>

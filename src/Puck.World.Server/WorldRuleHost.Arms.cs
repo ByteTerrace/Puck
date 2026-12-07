@@ -266,6 +266,8 @@ public sealed partial class WorldRuleHost {
                 );
             case WorldAimEditEffect aimEdit:
                 return FireAimEdit(effect: aimEdit, firing: in firing, refusal: out refusal);
+            case WorldStateEditEffect stateEdit:
+                return FireStateEdit(effect: stateEdit, firing: in firing, refusal: out refusal);
             case WorldDocumentEffect document:
                 return FireDocument(
                     effect: document,

@@ -29,7 +29,7 @@ namespace Puck.World;
 /// one — and that identity is not a formality: <see cref="WorldServer"/>'s per-section <see cref="WorldCapability.Mutate"/>
 /// grant check applies to EVERY submitted mutation regardless of which module produced it, so revoking a
 /// principal's grant over a section refuses that principal's writes here exactly like any other's.</para></remarks>
-internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink link, WorldDeferredVerbEchoes echoes, WorldDefinitionSource definitionSource, WorldRenderSettings renderSettings, Client.WorldAudioDirector audioDirector, PresentPacingControl pacing, Client.WorldBindingBarVisibility bindingBarVisibility, Client.WorldTextCatalog textCatalog, WorldMachineCatalog machineCatalog, WorldScheduleRoot scheduleRoot, WorldReload reload) : ICommandModule {
+internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink link, WorldDeferredVerbEchoes echoes, WorldDefinitionSource definitionSource, WorldRenderSettings renderSettings, Client.WorldAudioDirector audioDirector, PresentPacingControl pacing, Client.WorldBindingBarVisibility bindingBarVisibility, Client.WorldTextCatalog textCatalog, WorldMachineCatalog machineCatalog, WorldScheduleRoot scheduleRoot, WorldReload reload, Client.WorldSeatAuthorityRouter seatRouter) : ICommandModule {
     private static readonly CommandForms WorldKitDefaultForms = CommandForms.Of(verb: "world.kit.default", "<name>");
     private static readonly CommandForms WorldGrantSetForms = CommandForms.Of(verb: "world.grant.set", WorldGrantCommandModule.GrantForm);
     private static readonly CommandForms WorldGrantRemoveForms = CommandForms.Of(verb: "world.grant.remove", WorldGrantCommandModule.RevokeForm);
@@ -64,7 +64,9 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
 
     // world.undo and world.redo: one optional positive count, submitted as the acting principal's own journal step. Any
     // principal may submit one and a binding may name it, since the step reaches only the principal's own edits and the
-    // authority admits it as it would admit those edits (WorldPersistence.ApplyUndo).
+    // authority admits it as it would admit those edits (WorldPersistence.ApplyUndo). A seat playing in another world's
+    // authority steps there, through its route's submission door, where its edits were journaled under the principal that
+    // connection stamps; that verdict arrives through observation, so the request is echoed rather than awaited.
     private CommandDefinition JournalStep(CommandForms forms, bool redo, string description) {
         var verb = (redo ? "world.redo" : "world.undo");
 
@@ -93,6 +95,15 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
                 ) || (count < 1))
                 ) {
                     return CommandResult.Error(output: $"[{verb}: bad count '{args[0].ToString()}' — a positive integer]");
+                }
+                if (
+                    (context.Principal.Kind == PrincipalKind.Seat) &&
+                    (seatRouter.TryRoute(slot: context.Principal.Index) is { } route) &&
+                    !WorldDefinitionLoader.IsBootInstance(name: route.Endpoint.Identity)
+                ) {
+                    route.Endpoint.Submissions.SubmitUndo(count: count, principal: context.Principal, redo: redo);
+
+                    return new CommandResult(Output: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[{verb}: {count} submitted instance:{route.Endpoint.Identity}]"));
                 }
 
                 return link.SubmitUndo(

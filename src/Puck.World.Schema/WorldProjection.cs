@@ -717,14 +717,15 @@ public static class WorldProjection {
             throw new WorldDisclosureException(message: $"{path} binds state row '{binding.Row}' this recipient may not read; a hidden source sends no derived value.");
         }
     }
-    // The rows a presented bindable or a creation's pose reads (WorldSceneInputs.CreationRows), which cross as
-    // observations so the recipient reads the value the authority presents rather than its fallback; a row a policy
-    // restricts still crosses only to a recipient the policy admits (WorldStateDisclosure.ComposeRow), and a field row
-    // crosses as the field it is, never also as an observation.
+    // The rows a presented bindable, a creation's pose (WorldSceneInputs.CreationRows) or a binding layer
+    // (BindingLayerRows) reads, which cross as observations so the recipient reads the value the authority presents
+    // rather than its fallback; a row a policy restricts still crosses only to a recipient the policy admits
+    // (WorldStateDisclosure.ComposeRow), and a field row crosses as the field it is, never also as an observation.
     internal static HashSet<string>? PresentedRows(WorldDefinition definition, IReadOnlyList<WorldBoundValue> bound) {
         var read = new HashSet<string>(collection: WorldSceneInputs.CreationRows(definition: definition), comparer: StringComparer.Ordinal);
 
         foreach (var (_, binding, _, _) in bound) { _ = read.Add(item: binding.Row); }
+        BindingLayerRows(definition: definition, read: read);
         if (read.Count == 0) {
             return null;
         }
@@ -745,6 +746,52 @@ public static class WorldProjection {
         }
 
         return rows;
+    }
+    // The rows the world's binding layers read on a seat's behalf, which a visitor's client composes its seat over: a
+    // layer's condition, each state-backed context family (WorldStateBindingContext), each wheel's label and icon rows,
+    // the layer bar's icon row, and every placeholder of a page's or an entry's label (WorldSeatLabels). Without them a
+    // visitor's pages never follow the state that selects and labels them.
+    private static void BindingLayerRows(WorldDefinition definition, HashSet<string> read) {
+        foreach (var overlay in definition.BindingOverlays) {
+            if (overlay is null) {
+                continue;
+            }
+            if (overlay.When is { } when) {
+                _ = read.Add(item: when.State);
+                if (when.ComparandState is { Length: > 0 } comparand) { _ = read.Add(item: comparand); }
+            }
+            AddReference(reference: overlay.BindingBar?.IconRow, read: read);
+
+            var document = overlay.Document;
+
+            foreach (var context in (document.Contexts ?? [])) {
+                if ((context is not null) && WorldStateBindingContext.TryParseFamily(family: context.Family, rowName: out var row)) {
+                    _ = read.Add(item: row.Value);
+                }
+            }
+            foreach (var wheel in (document.Wheels ?? [])) {
+                if (wheel is null) {
+                    continue;
+                }
+                AddReference(reference: wheel.LabelRow, read: read);
+                AddReference(reference: wheel.IconRow, read: read);
+                foreach (var ring in wheel.Rings) { AddLabels(page: ring, read: read); }
+            }
+            foreach (var chord in document.Chords) { AddLabels(page: chord?.Page, read: read); }
+        }
+
+        static void AddReference(string? reference, HashSet<string> read) {
+            if (WorldStateBindingContext.TryParseRowReference(reference: reference, rowName: out var row)) { _ = read.Add(item: row); }
+        }
+        static void AddLabels(BindingPageDefinition? page, HashSet<string> read) {
+            if (page is null) {
+                return;
+            }
+            foreach (var (_, binding) in WorldScreenText.Placeholders(line: page.Label)) { _ = read.Add(item: binding.Row); }
+            foreach (var entry in page.Entries) {
+                foreach (var (_, binding) in WorldScreenText.Placeholders(line: entry?.Label)) { _ = read.Add(item: binding.Row); }
+            }
+        }
     }
     // The timeline a projection carries: each tick clock as authored, each state clock a value keys on as the anchored
     // clock the recipient's ledger carries for it, or, for a one-off composition no recipient holds anchors from, the

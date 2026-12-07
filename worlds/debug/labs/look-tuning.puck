@@ -1,0 +1,91 @@
+// The look-tuning lab (README.md): one stone slab the standard's rain look wets by a value a seat tunes live. The slab's
+// palette is `rainWetted` with its wetness read from the render lane `puddles`, which follows the slot row `puddles`;
+// the standard's look tool (../../standard/look-tuning.puck) offers that row, so a seat presses Tune (O), nudges the
+// wetness with the arrow keys and watches the stone darken and gloss on the next frame, with nothing recompiled. Every
+// nudge is the seat's own edit: Z undoes it, and the lab's admission grants a visitor cell writes in `puddles` alone (a
+// Mutate over the state section narrowed by `kindMask: "UpsertStateCell"`, and an Edit over `state:puddles`), the
+// narrowest grant that lets a guest change the value and nothing else.
+//
+// Boot it with `--world worlds/debug/labs/look-tuning.puck`.
+
+schema: "puck.world.definition.v1"
+documentId: "lab-look-tuning"
+
+import "stage" defaults
+import "../still-noon"
+import "lab-standard"
+import "../../standard/rainfall"
+import "../../standard/visitors"
+import "../../standard/look-tuning"
+import "lab-kit"
+
+// The namespace this world proves to a guest that joins it from another World to tune the slab.
+host {
+  authorityNamespace: "lab-look-tuning"
+}
+
+metadata {
+  title: "Look-tuning lab"
+  description: "A stone slab whose wetness a seat tunes live through the standard look tool, each nudge its own undoable edit."
+}
+
+state {
+  world {
+    // How wet the slab stands, 0 dry to 1 soaked: what the look tool nudges and the `puddles` lane carries.
+    slot puddles: Fixed = 0.3
+  }
+}
+
+render {
+  lanes [
+    { name: "puddles", value: "state.puddles" }
+  ]
+}
+
+use lookTuning(tunables: [{ row: "puddles", label: "Wetness", min: 0, max: 1, step: 0.1 }])
+
+labFloor(halfX: 12, halfZ: 12)
+
+prototypes {
+  prototype "look-slab" {
+    document {
+      name: "look-slab"
+      schema: "puck.creation.v2"
+      palette [rainWetted({ color: "#6A6F78", roughness: 0.82, specular: 0.04 }, wetLane: "puddles", rainLane: "puddles")]
+      shape Box "slab" {
+        material: 0
+        position [0, 0.05, 0]
+        scale [3, 0.05, 3]
+      }
+    }
+  }
+}
+
+placements {
+  placement "look-slab" {
+    prototype: "look-slab"
+    position [0, 0, -6]
+    solid
+  }
+}
+
+// Bodies for the guests the admission rows let in, right after the host's own seats.
+bodies {
+  capacity: 12
+  localSeats: 4
+  networkPlayers: 8
+  arrivals {
+    bodies: visitorBodies(4, 12)
+  }
+}
+
+// A guest's World watches the whole lab as a session, and its body arrives as a visitor that may change the slab's
+// wetness and nothing else of the world: a Mutate over the state section narrowed to writing cells, and an Edit over the
+// one row it may write them in.
+admission [
+  sessionAdmissionRow(domain: "*")
+  visitorAdmissionRow(domain: "*", grants: [
+    { budget: 64, capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell" }
+    { budget: 64, capability: Edit, subject: "state:puddles" }
+  ])
+]

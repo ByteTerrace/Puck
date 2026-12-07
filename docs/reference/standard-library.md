@@ -789,6 +789,12 @@ Values: `barkUpright`.
 | `lockOn(targets = [], reach = 14, halfAngle = 50, keep = 20, share = 0.4, aimHeight = 1.2, hold = false, distance = 4.8, pitch = 0.3, pivotOffset = [ 0, 1.2, 0 ], fieldOfView = 0.96)` | The parts every lock-on in a world shares: its rows, channels, bindings and rules. |
 | `companionLock(owner)` | An owner's companion flies to the target its owner locks onto and hovers over it, pulsing, until the lock ends, when it returns to its owner (companion.puck's guide). |
 
+## look-tuning.puck
+
+| Declaration | What it does |
+|---|---|
+| `lookTuning(tunables)` | The standard look tool: a seat presses Tune (O, on every resting page) and steps through the values a world offers for tuning, nudging each live with the arrow keys, until it presses Tune again. |
+
 ## machines.puck
 
 | Declaration | What it does |
