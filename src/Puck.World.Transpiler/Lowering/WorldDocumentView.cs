@@ -58,7 +58,7 @@ internal sealed class WorldDocumentView(JsonObject root) {
         return MatchingRows(scope: scope, stop: null, section: section, array: array, name: name);
     }
 
-    private sealed record NamedRowsFact(string Section, string Array, string Name) : IDocumentFact {
+    internal sealed record NamedRowsFact(string Section, string Array, string Name) : IDocumentFact {
         public bool ReadsOutput => true;
         public UInt128 Ask(DocumentScope scope) => Ask(scope: scope, overlay: null);
         public UInt128 Ask(DocumentScope scope, JsonObject? overlay) => DocumentCatalogDigests.Texts(texts:
@@ -76,7 +76,7 @@ internal sealed class WorldDocumentView(JsonObject root) {
         }
     }
 
-    private sealed record RowFact(string Section, string Array, string? Name, string? Field) : IDocumentFact {
+    internal sealed record RowFact(string Section, string Array, string? Name, string? Field) : IDocumentFact {
         public bool ReadsOutput => true;
         public UInt128 Ask(DocumentScope scope) => Ask(scope: scope, overlay: null);
         public UInt128 Ask(DocumentScope scope, JsonObject? overlay) {

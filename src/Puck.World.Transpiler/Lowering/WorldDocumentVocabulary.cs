@@ -13,7 +13,7 @@ namespace Puck.World.Transpiler.Lowering;
 /// <see cref="WorldConstructs.Table"/> when omitted.</param>
 /// <remarks>The description is a constructor argument rather than a static read so a law can hand one pass a
 /// description it invented and watch every reader of that pass follow it.</remarks>
-public sealed class WorldDocumentVocabulary(WorldConstructTable? constructs = null) : IDocumentVocabulary {
+public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constructs = null) : IDocumentVocabulary, IDocumentKeptVocabulary {
     /// <summary>Gets the annotation holding the full path of the directory the lowered document's relative file paths
     /// resolve against: an input a kept evaluation that read it proves again where it is served.</summary>
     public static DocumentAnnotation<string> DocumentDirectoryAnnotation { get; } = DocumentAnnotation<string>.Input(name: "DocumentDirectory", digest: DocumentCatalogDigests.Text);
