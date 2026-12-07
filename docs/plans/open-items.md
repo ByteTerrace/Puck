@@ -3818,10 +3818,10 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   write sets, arena dependencies and absence policy.
 - [high] Persisted kept evaluations (`lane/lang-persist`) are held until two
   conditions hold:
-  - every external read a kept door makes is a recorded fact. Lane lang-facts
-    fixes the document directory read in `NoteWrittenString` and the addon bytes
-    read in `ResolveAddonHash`; both already miss in one process that compiles
-    roots in different directories, or in a long-lived session;
+  - the persisted record encodes the two fact kinds every external read now
+    records: `DocumentKeptEvaluations.InputFact` (a `CompileInput` question: path,
+    kind and declarer prefix) and an annotation read (`DocumentAnnotation.Asked`
+    gives its key, `DocumentAnnotation.Named` finds it again by name);
   - the empty-store compile's wall time is measured against base, since one
     unquiet run read 32 s against 18.8 s.
 
