@@ -305,11 +305,11 @@ before the next.
 ## Engine gaps it meets
 
 - **The base frame is over the bar before any rain.** On the Steam Machine (RADV, Vulkan, 1920×1080, highest
-  quality, in-process authority, quiet lease) the route's chapters run at a median of 27.1, 26.1, 25.1 and 21.0 ms
+  quality, in-process authority, quiet lease) the route's chapters run at a median of 26.3, 26.1, 24.9 and 21.3 ms
   a frame, stamped PARTIAL with no verdict: the lighting worker is still owed traces at the window's close
   (`moving-geometry-behind`), which the walk keeps true on this device. By pass, a frame in the first chapter is
-  `views` 11.5, `surface` 3.0, `views-filter` 2.5, `views-reflections` 2.1, `resolve` 2.1, `composite` 1.6,
-  `views-probes` 1.1. With every wet program removed `views` is still about 8.8 ms and the queue busy 23.4 ms at
+  `views` 10.9, `surface` 3.0, `views-filter` 2.5, `resolve` 2.1, `views-reflections` 2.1, `composite` 1.7. With
+  every wet program removed `views` is still about 8.8 ms and the queue busy 23.4 ms at
   the hero's spawn, so the wetting costs about 1.7 ms and the particles about 0.5 ms; the rest is the per-pixel
   pipeline [the frame budget](frame-budget.md) works on, here with a night of six lights, a glass roof and a yard
   that mirrors.
