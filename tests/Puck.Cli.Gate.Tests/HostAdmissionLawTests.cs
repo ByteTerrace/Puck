@@ -27,10 +27,11 @@ public sealed class HostAdmissionLawTests {
     // A ready heavy suite holding 20 GB of commit and 1 GB resident, in a kind no law here observes: it adds no growth, and
     // headroom would be larger without it, so a start asked beside it is one a wait for it to exit could admit.
     private static readonly HostRunningStart Company = new(Id: 900, Kind: HostStartKind.HeavySuite, PrivateGb: 20, PrivateResidentGb: 1, Ready: true, StartTicks: 900);
-    private static bool Admits(HostStartKind kind, HostSample reading, HostStartTracker tracker, GateClock clock, int boundSeconds = 25, HostLoadThresholds? on = null) {
+    // Admits a start as a launch would: its reservation goes to the launch, which here keeps it unless the test takes it.
+    private static bool Admits(HostStartKind kind, HostSample reading, HostStartTracker tracker, GateClock clock, int boundSeconds = 25, HostLoadThresholds? on = null, Action<IDisposable>? receive = null) {
         using var error = new StringWriter();
 
-        return HostAdmission.Wait("start", (kind == HostStartKind.WindowedWorld), false, () => reading, clock, clock.Advance, error, CancellationToken.None, (on ?? Thresholds), TimeSpan.FromSeconds(seconds: boundSeconds), null, kind, tracker);
+        return HostAdmission.Wait("start", (kind == HostStartKind.WindowedWorld), false, () => reading, clock, clock.Advance, error, CancellationToken.None, (on ?? Thresholds), TimeSpan.FromSeconds(seconds: boundSeconds), null, kind, tracker, reserved: new HostReservationSink(Receive: (receive ?? (_ => { }))));
     }
 
     [Fact]
@@ -911,31 +912,61 @@ public sealed class HostAdmissionLawTests {
         // Without an installed admission a start is admitted at once.
         WorldAdmission.WaitInProcess(cancellationToken: TestContext.Current.CancellationToken, step: "canary").Dispose();
     }
-    // A World booted in the asking process shows no process of its own: its reservation outlives the hold a process-bound
-    // one has, and ends when its holder disposes it, so a row of Worlds booted one after another never stacks their peaks.
+    // A reservation lasts until its launch ends it, however long that takes, and ending it twice is harmless: a World booted
+    // in the asking process shows no process of its own, so a row of them booted one after another never stacks their peaks.
     [Fact]
-    public void AnInProcessWorldsReservationLastsUntilItsHolderDisposesIt() {
+    public void AReservationLastsUntilItsLaunchEndsIt() {
         var clock = new GateClock();
         var tracker = new HostStartTracker();
         var reading = Sample(commit: 10);
 
         double GrowthBesideTheWorld() => tracker.Judge(reading: reading, kind: HostStartKind.HeadlessWorld, thresholds: Thresholds, clock: clock, reserve: false).GrowthGb;
 
-        var held = tracker.Judge(reading: reading, kind: HostStartKind.HeadlessWorld, thresholds: Thresholds, clock: clock, reserve: true, owned: true).Held;
+        var held = tracker.Judge(reading: reading, kind: HostStartKind.HeadlessWorld, thresholds: Thresholds, clock: clock, reserve: true).Held;
 
         Assert.NotNull(held);
-        clock.Advance(HostStartTracker.ReservationHold + HostStartTracker.ReservationHold);
+        clock.Advance(TimeSpan.FromHours(hours: 1));
         Assert.True(condition: GrowthBesideTheWorld() > 0);
         held.Dispose();
         Assert.Equal(expected: 0.0, actual: GrowthBesideTheWorld());
         held.Dispose();
+    }
+    // A start that begins and ends between two readings leaves no reservation behind: the launch ends it when its process
+    // has exited, and the next reading, which never showed the process, counts nothing for it.
+    [Fact]
+    public void AStartThatBeginsAndEndsBetweenTwoReadingsLeavesNoReservationBehind() {
+        var clock = new GateClock();
+        var tracker = new HostStartTracker();
+        var reading = Sample(commit: 10);
+        var first = tracker.Judge(reading: reading, kind: HostStartKind.HeadlessWorld, thresholds: Thresholds, clock: clock, reserve: true);
 
-        // A process-bound reservation hands back nothing and ends when its hold passes.
-        var processBound = tracker.Judge(reading: reading, kind: HostStartKind.HeadlessWorld, thresholds: Thresholds, clock: clock, reserve: true);
+        Assert.True(condition: first.Covered);
+        first.Held!.Dispose();
 
-        Assert.Null(processBound.Held);
-        clock.Advance(HostStartTracker.ReservationHold);
-        Assert.Equal(expected: 0.0, actual: GrowthBesideTheWorld());
+        var next = tracker.Judge(reading: reading, kind: HostStartKind.HeadlessWorld, thresholds: Thresholds, clock: clock, reserve: true);
+
+        Assert.Equal(expected: (0.0, 0), actual: (next.GrowthGb, next.Growing));
+        next.Held!.Dispose();
+    }
+    // A reading taken while a reservation ended cannot show the start's process, so it still counts the reservation; a reading
+    // taken after, which shows the live process, counts the process alone.
+    [Fact]
+    public void AStartWhoseProcessIsLiveCountsOnceAndAReadingBeforeTheEndStillCountsItsReservation() {
+        var clock = new GateClock();
+        var tracker = new HostStartTracker();
+        var asked = Sample(commit: 20, limit: 64);
+        var live = Sample(commit: 20, limit: 64, starts: [new(Id: 9, Kind: HostStartKind.WindowedWorld, PrivateGb: 3)]);
+        var started = tracker.Judge(reading: asked, kind: HostStartKind.WindowedWorld, thresholds: Thresholds, clock: clock, reserve: true);
+
+        HostStartDemand Beside(HostSample reading, long epoch = long.MaxValue) => tracker.Judge(reading: reading, kind: HostStartKind.HeadlessWorld, thresholds: Thresholds, clock: clock, reserve: false, readingEpoch: epoch);
+
+        Assert.Equal(expected: HostLoadThresholds.WindowedWorldPeakGb, actual: Beside(reading: asked).GrowthGb);
+
+        var before = tracker.Epoch;
+
+        started.Held!.Dispose();
+        Assert.Equal(expected: HostLoadThresholds.WindowedWorldPeakGb, actual: Beside(reading: asked, epoch: before).GrowthGb);
+        Assert.Equal(expected: (15.0, 1), actual: (Beside(reading: live).GrowthGb, Beside(reading: live).Growing));
     }
     // A serving test worker given its next batch is a start inside a process that already stands: the batch's reservation
     // stands for that worker's growth while the batch runs, so the two are never counted together, and it ends when the
@@ -954,7 +985,7 @@ public sealed class HostAdmissionLawTests {
         Assert.Equal(expected: 1, actual: alone.Growing);
         Assert.True(condition: alone.GrowthGb > 0);
 
-        var batch = tracker.Judge(reading: reading, kind: HostStartKind.ReproduceReplica, thresholds: Thresholds, clock: clock, reserve: true, owned: true, within: worker.Id);
+        var batch = tracker.Judge(reading: reading, kind: HostStartKind.ReproduceReplica, thresholds: Thresholds, clock: clock, reserve: true, within: worker.Id);
 
         Assert.Equal(expected: 0, actual: batch.Growing);
         Assert.NotNull(batch.Held);
@@ -1178,35 +1209,27 @@ public sealed class HostAdmissionLawTests {
     [Theory]
     public void AWorldReportsReadyInItsOwnWords(string line, bool stdout, bool device, bool ready) =>
         Assert.Equal(expected: ready, actual: WorldReadiness.Signals(line: line, opensDevice: device, stdout: stdout));
-    // Two starts asked in a row cannot take the same headroom: the first admitted start holds its peak until its process
-    // shows up, so the second waits, then goes ahead when the process appears (counted at its live size) or the hold passes.
+    // Two starts asked in a row cannot take the same headroom: the first admitted start holds its peak until its launch ends
+    // the reservation, so the second waits, then goes ahead once the first's reservation has ended.
     [Fact]
     public void TwoStartsInARowCannotBothBeAdmittedIntoTheSameHeadroom() {
         var clock = new GateClock();
         var tracker = new HostStartTracker();
         var reading = Sample(commit: 40);
+        IDisposable? first = null;
 
         // 24 GB of headroom holds one windowed World and not two.
-        Assert.True(condition: Admits(kind: HostStartKind.WindowedWorld, reading: reading, tracker: tracker, clock: clock));
+        Assert.True(condition: Admits(kind: HostStartKind.WindowedWorld, reading: reading, tracker: tracker, clock: clock, receive: held => first = held));
         Assert.False(condition: Admits(kind: HostStartKind.WindowedWorld, reading: reading, tracker: tracker, clock: clock));
-        Assert.True(condition: Admits(kind: HostStartKind.WindowedWorld, reading: reading, tracker: tracker, clock: clock, boundSeconds: 100));
-        Assert.True(condition: (clock.GetElapsedTime(startingTimestamp: 0) >= HostStartTracker.ReservationHold));
+        first!.Dispose();
+        Assert.True(condition: Admits(kind: HostStartKind.WindowedWorld, reading: reading, tracker: tracker, clock: clock));
 
-        // The first start's process appears at 3 GB: its reservation ends and it counts for the 15 GB it has left, not both.
-        var answered = new HostStartTracker();
-        var asked = Sample(commit: 20, limit: 64);
-
-        Assert.True(condition: answered.Judge(reading: asked, kind: HostStartKind.WindowedWorld, thresholds: Thresholds, clock: clock, reserve: true).Covered);
-        Assert.Equal(expected: HostLoadThresholds.WindowedWorldPeakGb, actual: answered.Judge(reading: asked, kind: HostStartKind.HeadlessWorld, thresholds: Thresholds, clock: clock, reserve: false).GrowthGb);
-
-        var appeared = answered.Judge(reading: Sample(commit: 20, limit: 64, starts: [new(Id: 9, Kind: HostStartKind.WindowedWorld, PrivateGb: 3)]), kind: HostStartKind.HeadlessWorld, thresholds: Thresholds, clock: clock, reserve: false);
-
-        Assert.Equal(expected: (15.0, 1), actual: (appeared.GrowthGb, appeared.Growing));
         // A start that nothing else holds back is the only one that reserves: one held by the GPU leaves no reservation.
         var held = new HostStartTracker();
+        var asked = Sample(commit: 20, limit: 64);
         using var heldError = new StringWriter();
 
-        Assert.False(condition: HostAdmission.Wait("start", true, false, () => Sample(commit: 20, limit: 64, gpu: "Puck.World 9"), clock, clock.Advance, heldError, CancellationToken.None, Thresholds, TimeSpan.FromSeconds(seconds: 15), null, HostStartKind.WindowedWorld, held));
+        Assert.False(condition: HostAdmission.Wait("start", true, false, () => Sample(commit: 20, limit: 64, gpu: "Puck.World 9"), clock, clock.Advance, heldError, CancellationToken.None, Thresholds, TimeSpan.FromSeconds(seconds: 15), null, HostStartKind.WindowedWorld, held, reserved: new HostReservationSink(Receive: _ => { })));
         Assert.Equal(expected: 0.0, actual: held.Judge(reading: asked, kind: HostStartKind.HeadlessWorld, thresholds: Thresholds, clock: clock, reserve: false).GrowthGb);
     }
     // A finished start teaches its real peak; a still-growing start has not supplied a completed measurement.
