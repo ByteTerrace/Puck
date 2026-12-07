@@ -452,37 +452,28 @@ To run a release:
 
 ### Failing tests to route
 
-Every test project passes its non-GPU laws in a whole-solution Release run.
-What remains:
+Every other test project the lead's batch runs passes its non-GPU laws in a
+Release run. What remains:
 
-- **GPU device laws in `Puck.World.Tests`: 17 of 73 fail, on both
-  backends.** By class:
-  - `SdfSkyEnvironmentDeviceLawTests` (5): values against the CPU reference.
-    A clouds-map texel is about 9% off, and the screen reduction counts 128
-    where 32 is expected;
-  - `SdfReactivityDeviceLawTests` (2): a history value of 4e17, which may be an
-    unwritten read;
-  - `SdfCompositeAtmosphereDeviceLawTests` (2): far coverage reads 65000
-    where 0.375 is expected;
-  - `SdfFieldDeviceLawTests` (2): `cell-displace Border` misses its reference
-    by 0.013 on Vulkan;
-  - `WorldSkyCostGpuLawTests` (2): a muted gradient keeps its evaluation;
-  - `WorldTimelineLeverGpuLawTests` (2);
-  - `SdfIrradianceEraDeviceLawTests` (1);
-  - `ImportedImageConversionDeviceLawTests` (1).
-
-  Decide each from the code: a render defect, or a fixture that drifted from
-  its pass's interface.
-- **Load-dependent laws.** These pass alone and failed under a whole-solution
-  run's load:
-  - World.Server's
-    `ATickWaitTheRateCannotCompleteBeforeTheAnswerIsDueIsRefusedBeforeItArms`;
-  - SdfVm's `BounceAroundBafflesReachesTheFarRoomWhoseProbesWereRelitFirst`,
-    `AFailedBackgroundSubmissionIsContainedAndTheViewRendersAgain` and
-    `ADipInsideTheCeilingRendersEveryFrameWithoutABuildOrAnAllocation`.
-
-  A law whose verdict depends on load is made deterministic: bounded by
-  frames or a virtual clock, never by wall time or a worker's pace.
+- **The rule placement refuses a symmetry rule over a pool binding.**
+  `CompilePlaced` recompiles the rule's effects in a placement trial, where the
+  pool binding is not in scope. The rule then refuses with "pool binding '…'
+  is not live at this use". This is a correctness defect of the in-place cell
+  reads: a world that authors such a rule fails to load. Failing cases:
+  - `WorldSymmetryChannelLawTests.ACellArgument_AndAKeyedSource_ResolveThroughTheOrdinaryWalk`
+    (Schema);
+  - `SearchLawTests.SearchRechecksTheSymmetryOtherCellsLiveAudience` (Server).
+- **The live-panorama GPU laws** (`SdfSkyEnvironmentDeviceLawTests`'
+  `RefreshesALivePanoramaFromItsActualPublication`, both backends). Probe
+  lighting renders the sky with the CPU reference, which throws on a panorama
+  layer. `lane/sky-panorama` builds the fix by reading the device's environment
+  map. It waits on a review by another model family of its publication
+  invariant, and on a settled gallery check on both backends.
+- **A possibly load-dependent law:** SdfVm's
+  `ADipInsideTheCeilingRendersEveryFrameWithoutABuildOrAnAllocation` failed
+  once under a whole-solution run's load. A law whose verdict depends on load
+  is made deterministic: bounded by frames or a virtual clock, never by wall
+  time or a worker's pace.
 - **The build-mode editor's behaviour has no laws.** The editor moved from
   C# to a Puck program (`aimMove`, `aimPlace` and the aim facts), and the 22
   laws that pinned the C# editor went with it. Owner: the RTX 2060. Re-cover
