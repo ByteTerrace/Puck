@@ -10,8 +10,7 @@ namespace Puck.World.Transpiler.Validation;
 
 /// <summary>The declarations a name resolves to in one source's scope, and every authored use of each.</summary>
 /// <param name="Definitions">The declarations, each site's path in one spelling.</param>
-/// <param name="Uses">Each declaration's uses, keyed by the declaration as <see cref="Definitions"/> holds it. A use's span
-/// covers the node that names it, which can be wider than the name (a call with its arguments, a runtime expression).</param>
+/// <param name="Uses">Each declaration's uses, keyed by the declaration as <see cref="Definitions"/> holds it.</param>
 /// <param name="Refusal">Why the source could not be read for its scope, or <see langword="null"/>.</param>
 public sealed record DocumentSymbolUses(IReadOnlyCollection<DocumentSymbolSite> Definitions, IReadOnlyDictionary<DocumentSymbolSite, IReadOnlyCollection<DocumentSymbolSite>> Uses, string? Refusal) {
     /// <summary>Finds where a name in a source's scope is declared and, when asked, every use of those declarations across
@@ -28,7 +27,7 @@ public sealed record DocumentSymbolUses(IReadOnlyCollection<DocumentSymbolSite> 
     /// <returns>The declarations and their uses, or a refusal.</returns>
     public static DocumentSymbolUses Find(string path, string source, string name, Func<string, IDocumentVocabulary> vocabularyFor, Func<string, string?> read, IEnumerable<string>? importers) {
         var files = new Dictionary<string, string>(comparer: PuckPaths.Comparer);
-        var definitions = new HashSet<DocumentSymbolSite>();
+        var definitions = new Dictionary<(string Path, int Offset, string Kind), DocumentSymbolSite>();
         var uses = new Dictionary<DocumentSymbolSite, HashSet<DocumentSymbolSite>>();
 
         using var pass = Puck.Assets.CompileInputs.Pass();
@@ -45,7 +44,7 @@ public sealed record DocumentSymbolUses(IReadOnlyCollection<DocumentSymbolSite> 
 
         var symbols = new DocumentSymbols(document: expanded, path: path, vocabulary: vocabulary);
 
-        definitions.UnionWith(other: symbols.Definitions(name: name).Select(selector: Normalize));
+        foreach (var definition in symbols.Definitions(name: name)) { AddDefinition(definition); }
         var worldSymbols = ((definitions.Count == 0) && (vocabulary is WorldDocumentVocabulary));
         var withUses = (importers is not null);
 
@@ -75,22 +74,23 @@ public sealed record DocumentSymbolUses(IReadOnlyCollection<DocumentSymbolSite> 
             }
         }
         return new DocumentSymbolUses(
-            Definitions: definitions,
+            Definitions: definitions.Values,
             Refusal: null,
             Uses: uses.ToDictionary(keySelector: static pair => pair.Key, elementSelector: static pair => (IReadOnlyCollection<DocumentSymbolSite>)pair.Value));
 
         void Define(string effectiveName, DocumentSymbolSite site) {
-            if (effectiveName == name) { _ = definitions.Add(item: Normalize(site: site)); }
+            if (effectiveName == name) { AddDefinition(site); }
+        }
+        // A declaration is keyed by where it starts, since expansion can change its length.
+        void AddDefinition(DocumentSymbolSite site) {
+            var spelled = Spelled(path: site.Path);
+            definitions.TryAdd((spelled, site.Span.Offset, site.Kind), site with { Path = spelled });
         }
         void Use(DocumentSymbolSite definition, DocumentSymbolSite site) {
-            definition = Normalize(site: definition);
-            if (!definitions.Contains(item: definition)) { return; }
+            if (!definitions.TryGetValue((Spelled(path: definition.Path), definition.Span.Offset, definition.Kind), out definition)) { return; }
             if (!uses.TryGetValue(key: definition, value: out var sites)) { uses.Add(key: definition, value: (sites = [])); }
             _ = sites.Add(item: (site with { Path = Spelled(path: site.Path) }));
         }
-        // One spelling per path, differing case on Windows included; a declaration is keyed by where it starts, since an
-        // expanded library and its source give one declaration spans of different lengths.
-        DocumentSymbolSite Normalize(DocumentSymbolSite site) => (site with { Path = Spelled(path: site.Path), Span = (site.Span with { Length = 0 }) });
         string Spelled(string path) {
             var normalized = PuckPaths.Normalize(path: path);
 

@@ -30,7 +30,6 @@ public sealed record SdfFieldEmission(IReadOnlyList<SdfInstruction> Instructions
     /// <summary>Gets the thinnest glyph stroke, in world units; zero for no glyph.</summary>
     public float GlyphStroke { get; init; }
 }
-
 /// <summary>What admitting an emission did (<see cref="SdfFieldGraph.Counts"/>): load-independent counts of the graph's
 /// rows and nodes and of each canonical rewrite.</summary>
 /// <param name="Rows">The instruction rows the schedule holds.</param>
@@ -42,7 +41,6 @@ public sealed record SdfFieldEmission(IReadOnlyList<SdfInstruction> Instructions
 /// <param name="SegmentsMoved">The segments the canonical order of a hard union moved.</param>
 /// <param name="InstancesMoved">The instances a bake union's gathering and canonical order moved.</param>
 public readonly record struct SdfFieldGraphCounts(int Rows, int Nodes, int Shared, int Hardened, int Elided, int SegmentsMoved, int InstancesMoved);
-
 /// <summary>
 /// The one door a field passes into a program: a typed, hash-consed graph of an emission, from which the program's
 /// schedule (its instruction rows, instances and side tables) is generated rather than stamped. Every
@@ -74,16 +72,16 @@ public readonly record struct SdfFieldGraphCounts(int Rows, int Nodes, int Share
 /// checkpoint keys) is one key.</para>
 /// </summary>
 public sealed class SdfFieldGraph {
-    private const uint RowKind = 1u;
-    private const uint SegmentKind = 2u;
     private const uint InstanceKind = 3u;
     private const uint PlacementKind = 4u;
     private const uint RootKind = 5u;
+    private const uint RowKind = 1u;
+    private const uint SegmentKind = 2u;
     // The most members a bake union orders: its order compares every pair.
     private const int MostOrderedMembers = 256;
     // What a row may read and still commute with a row of its material: no slot, lane or sampled handle, each of which
     // names a skin member or a field by place.
-    private const SdfFieldResource Bindings = (SdfFieldResource.DynamicSlot | SdfFieldResource.SlotLanes | SdfFieldResource.SampledHandle);
+    private const SdfFieldResource Bindings = SdfFieldResource.DynamicSlot | SdfFieldResource.SlotLanes | SdfFieldResource.SampledHandle;
 
     // What the interner holds for each distinct segment and instance key: the graph counts its nodes and keeps none.
     private static readonly object SegmentNode = new();
@@ -100,10 +98,11 @@ public sealed class SdfFieldGraph {
 
     private readonly UInt128[] m_instanceKeys;
 
-    private SdfFieldGraph(SdfInstruction[] instructions, SdfInstanceRange[] instances, UInt128[] instanceKeys, SdfFieldEmission emission, (int InstructionIndex, Vector2[] Vertices)[] polygons, SdfSweepCurve[] curves, SdfCompiledPath[] paths, SdfSampledBinding[] sampled, SdfAppearance appearance, UInt128 root, SdfFieldGraphCounts counts) {
+    private SdfFieldGraph(SdfInstruction[] instructions, SdfInstanceRange[] instances, UInt128[] instanceKeys, UInt128[] partKeys, SdfFieldEmission emission, (int InstructionIndex, Vector2[] Vertices)[] polygons, SdfSweepCurve[] curves, SdfCompiledPath[] paths, SdfSampledBinding[] sampled, SdfAppearance appearance, UInt128 root, SdfFieldGraphCounts counts) {
         Instructions = instructions;
         Instances = instances;
         m_instanceKeys = instanceKeys;
+        PartKeys = partKeys;
         ConvexPolygonProfiles = polygons;
         SweepCurves = curves;
         Paths = paths;
@@ -120,6 +119,12 @@ public sealed class SdfFieldGraph {
     /// place, and what the packing reserves. Two graphs of one key schedule the same field, up to the sampled fields and
     /// displacements their rows and instances hold, which a key names by place rather than content.</summary>
     public UInt128 Root { get; }
+    /// <summary>Gets the keys of the field's parts: each instruction row's (its every lane with the side-table values it
+    /// reads), by row, then each instance's content (every fact of its range but where it stands in the stream), by
+    /// instance. A product derived from part of the field is named by the keys of the rows and instances that part reads
+    /// (<see cref="Queries.SdfFieldEvaluator.TryRestrictOver"/>), so an edit that moves an instance's place in the
+    /// stream and nothing else renames none.</summary>
+    public IReadOnlyList<UInt128> PartKeys { get; }
     /// <summary>Gets what admission did.</summary>
     public SdfFieldGraphCounts Counts { get; }
     /// <summary>Gets the appearance the field is drawn with, its emitter faces naming the scheduled instances.</summary>
@@ -150,7 +155,6 @@ public sealed class SdfFieldGraph {
     /// <returns>The key.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="instance"/> names no scheduled instance.</exception>
     public UInt128 InstanceKey(int instance) => m_instanceKeys[instance];
-
     /// <summary>Admits an emission: rewrites it to its canonical form and generates its schedule.</summary>
     /// <param name="emission">The emission.</param>
     /// <param name="appearance">The appearance the field is drawn with; its emitter faces name the emission's instances.</param>
@@ -301,6 +305,7 @@ public sealed class SdfFieldGraph {
             curves: tables.Curves(finalOf: finalOf),
             emission: emission,
             instanceKeys: instanceKeys,
+            partKeys: [.. rowKeys[..rows.Length], .. instanceKeys],
             instances: instances.ToArray(),
             instructions: instructions,
             paths: tables.Paths(finalOf: finalOf),
@@ -321,7 +326,6 @@ public sealed class SdfFieldGraph {
         }
         return true;
     }
-
     // Whether a row is an exact identity the schedule leaves out: a zero dilation, or a relief of zero amplitude, each of
     // which adds exactly zero to the running distance. A relief's mask rows stand directly before it and are read by it
     // alone, so they go with it; a relief whose rows are not all there stays for the constructor to refuse.
@@ -332,20 +336,19 @@ public sealed class SdfFieldGraph {
             case SdfOp.Displace: return (instruction.Data0.W == 0f);
             case SdfOp.CellDisplace: return (instruction.Data0.Y == 0f);
             case SdfOp.NoiseDisplace: {
-                if (instruction.Data0.Y != 0f) { return false; }
-                var masks = ((int)Math.Min(val1: instruction.Material, val2: ((uint)rows.Length)));
+                    if (instruction.Data0.Y != 0f) { return false; }
+                    var masks = ((int)Math.Min(val1: instruction.Material, val2: ((uint)rows.Length)));
 
-                if (masks != instruction.Material) { return false; }
-                for (var row = 1; (row <= masks); row++) {
-                    if ((rows[^row].Source != (at - row)) || (source[(at - row)].Op != SdfOp.ReliefRow)) { return false; }
+                    if (masks != instruction.Material) { return false; }
+                    for (var row = 1; (row <= masks); row++) {
+                        if ((rows[^row].Source != (at - row)) || (source[(at - row)].Op != SdfOp.ReliefRow)) { return false; }
+                    }
+                    rowsElided = masks;
+                    return true;
                 }
-                rowsElided = masks;
-                return true;
-            }
             default: return false;
         }
     }
-
     // A shape's or a scope pop's blend with a zero radius as its hard operator, with the radius lane cleared; null for a
     // row that keeps its blend.
     private static SdfInstruction? Hardened(SdfInstruction instruction) {
@@ -359,7 +362,6 @@ public sealed class SdfFieldGraph {
 
         return ((hard == blend) ? null : (instruction with { Blend = ((uint)hard), Data1 = (instruction.Data1 with { X = 0f }) }));
     }
-
     // Orders the segments of a stretch's hard unions by key: every depth-zero reset point opens a segment, and a run of
     // consecutive segments each composing as a hard union of one material, the same for every segment of the run, is
     // sorted. Such segments commute: the distance is their minimum, and no point can tie two of them to a material, a
@@ -393,7 +395,7 @@ public sealed class SdfFieldGraph {
             var segmentStart = starts[index];
             var segmentEnd = (((index + 1) < startCount) ? starts[(index + 1)] : end);
             var segmentKeys = keys[..(segmentEnd - segmentStart)];
-            var material = UnionMaterial(first: segmentStart, end: segmentEnd, rows: rows);
+            var material = UnionMaterial(end: segmentEnd, first: segmentStart, rows: rows);
 
             for (var at = segmentStart; (at < segmentEnd); at++) { segmentKeys[(at - segmentStart)] = rows[at].Key; }
             _ = nodes.Intern(key: StructuralKey.Of(immediate: 0u, kind: SegmentKind, operands: segmentKeys, type: 0u, words: []), make: static (_, _) => SegmentNode, state: 0);
@@ -434,7 +436,6 @@ public sealed class SdfFieldGraph {
         }
         return moved;
     }
-
     // The one material of a segment that composes as a hard union and reads no binding: a reset point, then point ops
     // that recolour nothing and union shapes all of that material. -1 for any other segment.
     private static int UnionMaterial(ReadOnlySpan<Row> rows, int first, int end) {
@@ -457,16 +458,13 @@ public sealed class SdfFieldGraph {
         }
         return material;
     }
-
     // Whether the instance at a scheduled index bakes with the one before it: both are members of one bake union.
     private static bool JoinsPrevious(ReadOnlySpan<SdfInstanceRange> instances, int at) =>
         ((at > 0) && (instances[at].BakeUnion >= 0) && !instances[at].IsDynamic && (instances[at].BakeUnion == instances[(at - 1)].BakeUnion));
-
     // Whether two instances commute in the running field (the type's summary): each may move and composes as a hard union,
     // and both hold one material, the same, reading no binding. The one test every bake-union order asks.
     private static bool Commute(in Member left, in Member right) =>
         (left.Movable && right.Movable && left.Composes && right.Composes && (left.Material >= 0) && (left.Material == right.Material) && !left.Bound && !right.Bound);
-
     // Gathers each bake union whose members stand around instances of no union (SdfProgramBuilder.BeginInstance's apart):
     // walking the apart instances from the last, each moves past the later members it commutes with, one at a time, and
     // stops at a member it does not commute with, at another apart instance or past the union's last member. The members
@@ -490,7 +488,7 @@ public sealed class SdfFieldGraph {
             var last = first;
             var apart = false;
 
-            for (var at = (first + 1); (at < instances.Length) && (instances[at].First == instances[(at - 1)].End) && ((instances[at].BakeUnion == union) || (instances[at].BakeUnion < 0)); at++) {
+            for (var at = (first + 1); ((at < instances.Length) && (instances[at].First == instances[(at - 1)].End) && ((instances[at].BakeUnion == union) || (instances[at].BakeUnion < 0))); at++) {
                 if (instances[at].BakeUnion == union) {
                     last = at;
                 } else {
@@ -534,7 +532,6 @@ public sealed class SdfFieldGraph {
         }
         return moved;
     }
-
     // Orders a bake union's members by key where they commute (the type's summary), keeping each place's own facts at the
     // place. A union of one member, or one whose members do not all compose as hard unions or differ in casting a
     // shadow, which the bake's grouping reads, keeps its order.
@@ -552,7 +549,7 @@ public sealed class SdfFieldGraph {
         for (var index = 0; (index < count); index++) {
             var instance = instances[(first + index)];
 
-            if ((index > 0) && (instances[(first + index - 1)].End != instance.First)) { return 0; }
+            if ((index > 0) && (instances[((first + index) - 1)].End != instance.First)) { return 0; }
             members[index] = MemberOf(appearance: appearance, instance: instance, rows: rows);
             if (!members[index].Movable || !members[index].Composes || (members[index].Shadowless != members[0].Shadowless)) { return 0; }
         }
@@ -571,8 +568,8 @@ public sealed class SdfFieldGraph {
         for (var left = 0; (left < count); left++) {
             for (var right = (left + 1); (right < count); right++) {
                 if (Commute(left: members[left], right: members[right])) { continue; }
-                BitWords.Add(index: left, words: before.Slice(start: (right * bits), length: bits));
-                BitWords.Add(index: right, words: after.Slice(start: (left * bits), length: bits));
+                BitWords.Add(index: left, words: before.Slice(length: bits, start: (right * bits)));
+                BitWords.Add(index: right, words: after.Slice(length: bits, start: (left * bits)));
             }
         }
 
@@ -589,7 +586,7 @@ public sealed class SdfFieldGraph {
 
         BitWords.AddRun(count: count, start: 0, words: unplaced);
         for (var member = 0; (member < count); member++) {
-            if (!BitWords.Intersects(left: before.Slice(start: (member * bits), length: bits), right: unplaced)) { BitWords.Add(index: member, words: ready); }
+            if (!BitWords.Intersects(left: before.Slice(length: bits, start: (member * bits)), right: unplaced)) { BitWords.Add(index: member, words: ready); }
         }
         for (var step = 0; (step < count); step++) {
             var best = -1;
@@ -600,8 +597,8 @@ public sealed class SdfFieldGraph {
             order[step] = best;
             BitWords.Remove(index: best, words: unplaced);
             BitWords.Remove(index: best, words: ready);
-            foreach (var later in BitWords.Members(words: after.Slice(start: (best * bits), length: bits))) {
-                if (BitWords.Contains(index: later, words: unplaced) && !BitWords.Intersects(left: before.Slice(start: (later * bits), length: bits), right: unplaced)) {
+            foreach (var later in BitWords.Members(words: after.Slice(length: bits, start: (best * bits)))) {
+                if (BitWords.Contains(index: later, words: unplaced) && !BitWords.Intersects(left: before.Slice(length: bits, start: (later * bits)), right: unplaced)) {
                     BitWords.Add(index: later, words: ready);
                 }
             }
@@ -615,7 +612,6 @@ public sealed class SdfFieldGraph {
         if (moved > 0) { Permute(first: first, instanceKeys: instanceKeys, instances: instances, order: order, rows: rows, sourceOf: sourceOf); }
         return moved;
     }
-
     // Reorders the edge-to-edge instances from `first` on: place p takes the instance order[p] held, with its rows, its
     // union, its content key (when `instanceKeys` is not empty) and its emission index (`sourceOf`), and keeps the place's
     // own facts, its object join and its part key, which name places rather than contents.
@@ -623,7 +619,7 @@ public sealed class SdfFieldGraph {
         var scratch = ScratchContext.OfThread;
         var count = order.Length;
         var start = instances[first].First;
-        using var blockLease = scratch.Rent<Row>(length: (instances[(first + count - 1)].End - start));
+        using var blockLease = scratch.Rent<Row>(length: (instances[((first + count) - 1)].End - start));
         using var rangesLease = scratch.Rent<SdfInstanceRange>(length: count);
         using var keysLease = scratch.Rent<UInt128>(length: count);
         using var sourcesLease = scratch.Rent<int>(length: count);
@@ -638,7 +634,7 @@ public sealed class SdfFieldGraph {
             var at = instances[(first + place)];
             var length = (held.End - held.First);
 
-            ranges[place] = (held with { End = (start + filled + length), First = (start + filled), JoinsPreviousObject = at.JoinsPreviousObject, Part = at.Part });
+            ranges[place] = (held with { End = ((start + filled) + length), First = (start + filled), JoinsPreviousObject = at.JoinsPreviousObject, Part = at.Part });
             if (!instanceKeys.IsEmpty) { keys[place] = instanceKeys[(first + order[place])]; }
             sources[place] = sourceOf[(first + order[place])];
             rows[held.First..held.End].CopyTo(destination: block[filled..]);
@@ -649,7 +645,6 @@ public sealed class SdfFieldGraph {
         sources.CopyTo(destination: sourceOf[first..]);
         if (!instanceKeys.IsEmpty) { keys.CopyTo(destination: instanceKeys[first..]); }
     }
-
     // What a bake-union member is for its order. It composes as a hard union when it opens with a reset point and every
     // depth-zero row is a point op, a union shape or a scope that pops as a union: then it adds min(running, its field) to
     // the field, whatever stands before it. A row inside a scope composes only into the scope.
@@ -675,15 +670,15 @@ public sealed class SdfFieldGraph {
                 case SdfOp.ResetPoint:
                     continue;
                 case SdfOp.ShapeBlend: {
-                    if ((depth == 0) && (((SdfBlendOp)instruction.Blend) != SdfBlendOp.Union)) { return default; }
+                        if ((depth == 0) && (((SdfBlendOp)instruction.Blend) != SdfBlendOp.Union)) { return default; }
 
-                    var id = ((int)instruction.Material);
+                        var id = ((int)instruction.Material);
 
-                    if ((id >= appearance.Materials.Count) || appearance.Materials[id].IsGlass) { return default; }
-                    shadowless &= appearance.Materials[id].CastsNoShadow;
-                    material = ((material == -2) ? id : ((material == id) ? material : -1));
-                    continue;
-                }
+                        if ((id >= appearance.Materials.Count) || appearance.Materials[id].IsGlass) { return default; }
+                        shadowless &= appearance.Materials[id].CastsNoShadow;
+                        material = ((material == -2) ? id : ((material == id) ? material : -1));
+                        continue;
+                    }
             }
             if ((at == instance.First) || ((depth == 0) && (SdfOpRoles.Of(op: instruction.Op) is not (SdfOpRole.Point or SdfOpRole.Lattice)))) { return default; }
         }
@@ -696,7 +691,6 @@ public sealed class SdfFieldGraph {
             Shadowless: shadowless
         );
     }
-
     // The key of an instance's content: every fact of its range but its place, and its rows' keys, or with `order` their
     // order keys (Row.Order), which the bake-union order sorts by.
     private static UInt128 InstanceKeyOf(SdfInstanceRange instance, ReadOnlySpan<Row> rows, ScratchList<uint> words, bool order) {
@@ -739,7 +733,6 @@ public sealed class SdfFieldGraph {
 
         return StructuralKey.Of(immediate: 0u, kind: InstanceKind, operands: keys, type: 0u, words: words.Span);
     }
-
     // The key of an instance at its place: its content's key with its range and its place-keyed facts, its union named
     // only by whether it bakes with the instance before it, since a union's ordinal is its emitter's numbering.
     private static UInt128 PlacementKey(UInt128 content, SdfInstanceRange instance, bool joinsPrevious, ScratchList<uint> words) {
@@ -751,14 +744,13 @@ public sealed class SdfFieldGraph {
         words.Add(item: ((uint)(instance.Part >> 32)));
         return StructuralKey.Of(immediate: 0u, kind: PlacementKind, operands: [content], type: 0u, words: words.Span);
     }
-
     // The appearance with each emitter face naming its instance's scheduled index; the appearance itself when no
     // instance moved.
     private static SdfAppearance Remapped(SdfAppearance appearance, ReadOnlySpan<int> instanceMap) {
         var moved = false;
 
         foreach (var face in appearance.EmitterFaces) {
-            if (((uint)face.Instance < (uint)instanceMap.Length) && (instanceMap[face.Instance] != face.Instance)) {
+            if ((((uint)face.Instance) < ((uint)instanceMap.Length)) && (instanceMap[face.Instance] != face.Instance)) {
                 moved = true;
                 break;
             }
@@ -770,7 +762,7 @@ public sealed class SdfFieldGraph {
         for (var index = 0; (index < faces.Length); index++) {
             var face = appearance.EmitterFaces[index];
 
-            faces[index] = (((uint)face.Instance < (uint)instanceMap.Length) ? (face with { Instance = instanceMap[face.Instance] }) : face);
+            faces[index] = ((((uint)face.Instance) < ((uint)instanceMap.Length)) ? (face with { Instance = instanceMap[face.Instance] }) : face);
         }
         return new SdfAppearance(emitterFaces: faces, materials: appearance.Materials, screenSurfaces: appearance.ScreenSurfaces);
     }
@@ -785,6 +777,7 @@ public sealed class SdfFieldGraph {
         private readonly Span<int> m_curves;
         private readonly Span<int> m_paths;
         private readonly Span<int> m_sampled;
+
         private Dictionary<SdfSampledField, int>? m_sampledOrdinals;
 
         // owners: four zeroed tables of one entry a source row, which the four side tables' owners are written into.
@@ -793,9 +786,9 @@ public sealed class SdfFieldGraph {
 
             m_emission = emission;
             m_polygons = Owners(entries: emission.ConvexPolygonProfiles, owner: static entry => entry.InstructionIndex, table: owners[..rows]);
-            m_curves = Owners(entries: emission.SweepCurves, owner: static entry => entry.InstructionIndex, table: owners.Slice(start: rows, length: rows));
-            m_paths = Owners(entries: emission.Paths, owner: static entry => entry.InstructionIndex, table: owners.Slice(start: (2 * rows), length: rows));
-            m_sampled = Owners(entries: emission.SampledBindings, owner: static entry => entry.InstructionIndex, table: owners.Slice(start: (3 * rows), length: rows));
+            m_curves = Owners(entries: emission.SweepCurves, owner: static entry => entry.InstructionIndex, table: owners.Slice(length: rows, start: rows));
+            m_paths = Owners(entries: emission.Paths, owner: static entry => entry.InstructionIndex, table: owners.Slice(length: rows, start: (2 * rows)));
+            m_sampled = Owners(entries: emission.SampledBindings, owner: static entry => entry.InstructionIndex, table: owners.Slice(length: rows, start: (3 * rows)));
         }
 
         // A row's key: its every lane with the side-table values it reads, and a sampled field by the order this
@@ -849,7 +842,6 @@ public sealed class SdfFieldGraph {
             MemoryMarshal.Cast<SdfInstructionWords, uint>(span: new ReadOnlySpan<SdfInstructionWords>(reference: in cleared)).CopyTo(destination: words.Span);
             return (key, StructuralKey.Of(immediate: 0u, kind: RowKind, operands: [], type: 0u, words: words.Span));
         }
-
         public readonly (int InstructionIndex, Vector2[] Vertices)[] Polygons(ReadOnlySpan<int> finalOf) =>
             Scheduled(entries: m_emission.ConvexPolygonProfiles, finalOf: finalOf, owner: static entry => entry.InstructionIndex, rehome: static (entry, index) => (index, entry.Vertices));
         public readonly SdfSweepCurve[] Curves(ReadOnlySpan<int> finalOf) =>
@@ -867,7 +859,6 @@ public sealed class SdfFieldGraph {
             }
             return table;
         }
-
         // A table over the scheduled rows: each entry at its row's scheduled index, entries of one row in emission order.
         // An entry naming no row keeps its index, so the constructor refuses it with its own words.
         private static T[] Scheduled<T>(IReadOnlyList<T> entries, ReadOnlySpan<int> finalOf, Func<T, int> owner, Func<T, int, T> rehome) {

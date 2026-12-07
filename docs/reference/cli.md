@@ -2450,16 +2450,24 @@ puck map worlds/debug/labs/highland.puck --out .claude/scratch/highland.png --fi
   one. `--pixels` sets the longer side (default 512). North (-Z) is up.
 
 The ground's heights are one derived product (`WorldGroundHeights`) that `puck map`, `world.map` and the `worldMap`
-producer share. It is derived in tiles of 32 columns. Each tile first proves the air over its columns empty with the
-field's box bounds, so each column's ground probe starts just above its own ground. The heights are cached across runs
-under the solid field's key and the map's rectangle and pixels. A second map of a world whose solid field has not
-changed reads its ground back at once, and a change to only a look (a colour, a paint) keeps the key. A player package
-carries the minimap's ground prewarmed (`world prepare`, above), and the map builds the same field a World presents
-(`WorldPresentationField.Of`, its screen faces included), so the tools and a World share one key. The output's
-second line says which happened: either the ground came from the cache, or how many box bounds, probes and field
-samples the derivation took and how many regions the field's index recorded. The highland basin's 386-by-372 map
-derives in under five seconds on the Steam Machine's twelve threads. Scatter copies cost more than the ground, since
-each is a ground projection of its own; `--no-scatter` leaves them out.
+producer share.
+
+- **Tiles:** the ground is the world's own lattice, anchored at its origin, so maps of one cell share their tiles. Each
+  tile of 32 columns is derived from the part of the solid field that can hold a surface over it
+  (`SdfFieldEvaluator.TryRestrictOver`): the instances whose solid reaches its column, evaluated alone.
+- **Proofs:** each tile proves the air over its columns empty with that part's box bounds, so each column's probe starts
+  just above its own ground. The probes take over-relaxed sphere steps and stop within a sixty-fourth of a column.
+- **Cache:** a tile is cached across runs under the key of that part, its place, the column edge and the heights
+  searched. An edit re-derives only the tiles of the instances it changed: moving the highland's ruins a metre
+  re-derives 16 of its 182 tiles in about two seconds. A change to only a look (a colour, a paint) keeps every key. A
+  player package carries the minimap's tiles prewarmed (`world prepare`, above).
+- **One field:** the map builds the same field a World presents (`WorldPresentationField.Of`, its screen faces
+  included), so the tools and a World share their tiles.
+
+The output's second line says how many tiles were read back and how many derived. It also gives the box bounds,
+probes and field samples the derived tiles took, and how many regions the field's index recorded. The highland
+basin's 386-by-372 map derives from nothing in about six seconds on the Steam Machine's twelve threads. Scatter copies
+cost more than the ground, since each is a ground projection of its own; `--no-scatter` leaves them out.
 
 ## `puck motion`—tick-pinned motion stills and contact sheets
 

@@ -28,7 +28,9 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
     /// <param name="sourcePath">The source file owning spans reported inside this scope, or <see langword="null"/> for the root.</param>
     /// <param name="related">Optional use-site location in the caller that entered this source.</param>
     /// <returns>A scope that restores the enclosing attribution when disposed.</returns>
-    public IDisposable PushSource(string? sourcePath, DiagnosticRelated? related = null) {
+    public IDisposable PushSource(string? sourcePath, DiagnosticRelated? related = null) => EnterSource(sourcePath: sourcePath, related: related);
+
+    internal SourceScope EnterSource(string? sourcePath, DiagnosticRelated? related = null) {
         var previousSourcePath = m_activeSourcePath;
         var previousRelated = m_activeRelated;
 
@@ -56,7 +58,7 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
             : (head with { Next = LinkRelated(head: head.Next, tail: tail) }));
     }
 
-    private sealed class SourceScope(DiagnosticBag bag, string? previousSourcePath, DiagnosticRelated? previousRelated) : IDisposable {
+    internal struct SourceScope(DiagnosticBag bag, string? previousSourcePath, DiagnosticRelated? previousRelated) : IDisposable {
         private DiagnosticBag? m_bag = bag;
 
         public void Dispose() {

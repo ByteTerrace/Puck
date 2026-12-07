@@ -80,9 +80,10 @@ public static class MapCommand {
         }
 
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        // What the field did for the map: the ground probes and their samples, the box bounds that proved the air over
-        // each block of columns empty, and the regions the field's index recorded and dropped.
-        var (marchesBefore, samplesBefore) = (SdfQueryWork.ProcessWork.Read(kind: SdfQueryWork.Marches), SdfQueryWork.ProcessWork.Read(kind: SdfQueryWork.Samples));
+        // What the field did for the map: the ground's own count of its probes, samples and box bounds; the marches a
+        // column handed to the field's ground probe; and the regions the field's index recorded and dropped.
+        var marchesBefore = SdfQueryWork.ProcessWork.Read(kind: SdfQueryWork.Marches);
+
         var (regionsBefore, resetsBefore) = (SdfFieldEvaluator.RegionWork.Read(kind: SdfFieldEvaluator.RegionsBuilt), SdfFieldEvaluator.RegionWork.Read(kind: SdfFieldEvaluator.RegionResets));
         WorldMap map;
 
@@ -102,15 +103,14 @@ public static class MapCommand {
 
         var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started);
 
-        var (marches, samples) = ((SdfQueryWork.ProcessWork.Read(kind: SdfQueryWork.Marches) - marchesBefore), (SdfQueryWork.ProcessWork.Read(kind: SdfQueryWork.Samples) - samplesBefore));
+        var handedOn = (SdfQueryWork.ProcessWork.Read(kind: SdfQueryWork.Marches) - marchesBefore);
+        var ground = map.Ground;
 
         map.WritePng(path: path);
         Console.Out.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
             handler: $"map: wrote {path} ({map.Width}x{map.Height}, {map.Cell:F3} m a pixel, west {extent.MinX:F1} north {extent.MinZ:F1} east {extent.MaxX:F1} south {extent.MaxZ:F1}, north up) in {elapsed.TotalSeconds:F1} s"));
-        Console.Out.WriteLine(value: (map.Ground.FromCache
-            ? "map: the ground was read back from the derived cache"
-            : string.Create(provider: CultureInfo.InvariantCulture,
-                handler: $"map: the ground took {map.Ground.BoxBounds} box bounds and {marches} probes of {samples} samples ({(samples / ((double)Math.Max(val1: 1L, val2: marches))):F1} a probe); the field's index recorded {(SdfFieldEvaluator.RegionWork.Read(kind: SdfFieldEvaluator.RegionsBuilt) - regionsBefore)} regions and dropped them all {(SdfFieldEvaluator.RegionWork.Read(kind: SdfFieldEvaluator.RegionResets) - resetsBefore)} times")));
+        Console.Out.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
+            handler: $"map: the ground's {ground.TileCount} tiles: {ground.TilesRead} read back, {(ground.TileCount - ground.TilesRead)} derived with {ground.BoxBounds} box bounds and {ground.Probes} probes of {ground.Samples} samples ({(ground.Samples / ((double)Math.Max(val1: 1L, val2: ground.Probes))):F1} a probe), {handedOn} handed to the field's own probe; the field's index recorded {(SdfFieldEvaluator.RegionWork.Read(kind: SdfFieldEvaluator.RegionsBuilt) - regionsBefore)} regions and dropped them all {(SdfFieldEvaluator.RegionWork.Read(kind: SdfFieldEvaluator.RegionResets) - resetsBefore)} times"));
         foreach (var line in map.Legend) { Console.Out.WriteLine(value: $"  {line}"); }
 
         return 0;

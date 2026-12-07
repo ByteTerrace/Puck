@@ -59,6 +59,7 @@ public static partial class DocumentLowering {
     // `open` holds the let and element expressions being closed, so one that reads itself is left to the evaluator to
     // refuse.
     private static Syntax.SyntaxNode? Close(ExpressionNode expr, DocumentScope scope, HashSet<ExpressionNode> open) {
+        using var depth = scope.Budget.EnterEvaluation(span: expr.Span, charge: false);
         scope.Budget.Step(span: expr.Span);
 
         switch (expr) {
@@ -116,7 +117,6 @@ public static partial class DocumentLowering {
             case IdentifierExpressionNode ident when (!scope.Locals.ContainsKey(key: ident.Name) && !scope.TryGetRefusedBinding(name: ident.Name, refusal: out _) &&
                 scope.TryGetExpression(expression: out var bound, lexical: out var lexical, name: ident.Name) && (bound is not null) && open.Add(item: bound)): {
                     // Anything but arithmetic is read through the binding, whose value the scope keeps.
-                    if (!ReferenceEquals(objA: lexical.Constants, objB: scope.Constants)) { DocumentKeptEvaluations.Taint(); }
                     var closed = (CarriesArithmetic(expression: bound) ? Close(expr: bound, open: open, scope: lexical) : Leaf(value: EvaluateValue(expr: ident, scope: scope)));
 
                     open.Remove(item: bound);
@@ -213,6 +213,7 @@ public static partial class DocumentLowering {
         return WrittenElements(expr: expr, open: new HashSet<ExpressionNode>(comparer: ReferenceEqualityComparer.Instance), scope: scope)?.Elements;
     }
     private static (bool Array, List<WrittenElement> Elements)? WrittenElements(ExpressionNode expr, DocumentScope scope, HashSet<ExpressionNode> open) {
+        using var depth = scope.Budget.EnterEvaluation(span: expr.Span, charge: false);
         switch (expr) {
             case ArrayExpressionNode array when !array.Elements.Any(predicate: static element => (element is ForExpressionNode)):
                 return (true, [.. array.Elements.Select(selector: (element, index) => new WrittenElement(Expression: element, Key: index.ToString(provider: CultureInfo.InvariantCulture), Scope: scope))]);
@@ -220,7 +221,6 @@ public static partial class DocumentLowering {
                 return (false, [.. ObjectMembers(record: record, scope: scope).Select(selector: property => new WrittenElement(Expression: property.Value, Key: property.Name, Scope: scope))]);
             case IdentifierExpressionNode ident when (!scope.Locals.ContainsKey(key: ident.Name) && !scope.TryGetRefusedBinding(name: ident.Name, refusal: out _) &&
                 scope.TryGetExpression(expression: out var bound, lexical: out var lexical, name: ident.Name) && (bound is not null) && open.Add(item: bound)): {
-                    if (!ReferenceEquals(objA: lexical.Constants, objB: scope.Constants)) { DocumentKeptEvaluations.Taint(); }
                     var elements = WrittenElements(expr: bound, open: open, scope: lexical);
 
                     open.Remove(item: bound);
@@ -254,7 +254,7 @@ public static partial class DocumentLowering {
                     ? Select(collection: record, key: JsonValue.Create(value: access.Member))
                     : null);
             // A dotted name whose head is a let holding a collection walks its members (`look.speed`).
-            case IdentifierExpressionNode ident when ((QualifiedName.Parse(text: ident.Name) is { IsQualified: true, Head.Length: > 0 } path) &&
+            case IdentifierExpressionNode ident when ((QualifiedName.ParseMember(text: ident.Name) is { } path) &&
                 !scope.TryGetExpression(expression: out _, lexical: out _, name: ident.Name)): {
                     WrittenElement? element = null;
                     var members = WrittenElements(expr: new IdentifierExpressionNode(path.Head), open: open, scope: scope);

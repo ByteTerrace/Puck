@@ -121,6 +121,11 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     private readonly SdfFieldReading m_reading;
     private readonly ReadOnlyMemory<SdfProgram.RootFrame> m_rootFrames;
     private readonly UInt128? m_fieldKey;
+    // What the evaluator reads its program as: the reading and the glyph atlas and cell a render reading binds.
+    private readonly UInt128 m_readingKey;
+    // The program's part keys (SdfProgram.PartKeys) and, for each instruction, the instance whose range holds it or -1,
+    // when the source is a program built from a field graph; null otherwise.
+    private readonly PartTables? m_parts;
 
     /// <summary>Compiles <paramref name="program"/>'s instruction stream into this evaluator's fixed-point form.</summary>
     /// <param name="program">The program to wrap. Its <see cref="SdfProgram.Instructions"/> are walked ONCE here —
@@ -159,11 +164,14 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     /// <paramref name="regional"/>.</param>
     /// <param name="glyphAtlas">The render reading's bound atlas. A glyph that names no atlas reads its cell's box.</param>
     /// <param name="glyphCell">The render bake's minimum cell for lettering, in metres. Zero keeps the authored stroke.</param>
+    /// <param name="keepsParts">Whether the evaluator keeps what it needs to answer for a part of its field: the keys of
+    /// the program's parts and a projection of the whole program (<see cref="TryRestrictOver"/>), so a product derived
+    /// from part of the world can be derived, and named, by that part alone.</param>
     /// <exception cref="ArgumentNullException"><paramref name="program"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="program"/> contains an op or shape the reading cannot
     /// interpret, or, read for contact, a <see cref="SdfOp.Scale"/> whose axes differ in magnitude.</exception>
-    public SdfFieldEvaluator(SdfProgram program, SdfFieldReading reading, bool regional = false, bool recordsRegions = false, FontAtlasImageData? glyphAtlas = null, float glyphCell = 0f)
-        : this(source: (program ?? throw new ArgumentNullException(paramName: nameof(program))), reading: reading, regional: regional, recordsRegions: recordsRegions, glyphAtlas: glyphAtlas, glyphCell: glyphCell) { }
+    public SdfFieldEvaluator(SdfProgram program, SdfFieldReading reading, bool regional = false, bool recordsRegions = false, FontAtlasImageData? glyphAtlas = null, float glyphCell = 0f, bool keepsParts = false)
+        : this(source: (program ?? throw new ArgumentNullException(paramName: nameof(program))), reading: reading, regional: regional, recordsRegions: recordsRegions, glyphAtlas: glyphAtlas, glyphCell: glyphCell, keepsParts: keepsParts) { }
     /// <summary>Compiles an admitted-subtree projection (<see cref="SdfFieldProjection"/>) into this evaluator's
     /// fixed-point form under <paramref name="reading"/>.</summary>
     /// <param name="projection">The projection to wrap.</param>
@@ -176,9 +184,9 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     /// <exception cref="ArgumentException"><paramref name="projection"/> contains an op or shape the reading cannot
     /// interpret, or, read for contact, a <see cref="SdfOp.Scale"/> whose axes differ in magnitude.</exception>
     public SdfFieldEvaluator(SdfFieldProjection projection, SdfFieldReading reading, bool regional = false, bool recordsRegions = false, FontAtlasImageData? glyphAtlas = null, float glyphCell = 0f)
-        : this(source: (projection ?? throw new ArgumentNullException(paramName: nameof(projection))), reading: reading, regional: regional, recordsRegions: recordsRegions, glyphAtlas: glyphAtlas, glyphCell: glyphCell) { }
+        : this(source: (projection ?? throw new ArgumentNullException(paramName: nameof(projection))), reading: reading, regional: regional, recordsRegions: recordsRegions, glyphAtlas: glyphAtlas, glyphCell: glyphCell, keepsParts: false) { }
 
-    private SdfFieldEvaluator(ISdfFieldSource source, SdfFieldReading reading, bool regional, bool recordsRegions, FontAtlasImageData? glyphAtlas, float glyphCell) {
+    private SdfFieldEvaluator(ISdfFieldSource source, SdfFieldReading reading, bool regional, bool recordsRegions, FontAtlasImageData? glyphAtlas, float glyphCell, bool keepsParts) {
         if ((glyphAtlas is not null) && (source.GlyphAtlas != 0) && (glyphAtlas.ContentHash.Value != source.GlyphAtlas)) {
             throw new ArgumentException(message: "The glyph atlas differs from the atlas named by the program.", paramName: nameof(glyphAtlas));
         }
@@ -188,7 +196,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
         m_marksRegions = (regional && !recordsRegions);
 
         m_reading = reading;
-        m_fieldKey = KeyOf(glyphAtlas: glyphAtlas, glyphCell: glyphCell, reading: reading, source: source);
+        m_fieldKey = KeyOf(glyphAtlas: glyphAtlas, glyphCell: glyphCell, reading: reading, readingKey: out m_readingKey, source: source);
         m_instructions = Compile(glyphAtlas: glyphAtlas, glyphCell: glyphCell, reading: reading, source: source);
         m_stepScale = CertifiedStepScale(compiled: m_instructions, source: source);
         m_marchIterations = SdfFieldMarch.IterationsFor(stepScale: m_stepScale);
@@ -199,6 +207,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
         (m_segmentGroupHeads, m_segmentGroups, m_segmentGroupNext) = BuildSegmentGroups(bounds: m_segmentBounds, compiled: m_instructions, cullBounds: m_cullBounds, enclosures: segmentEnclosures, slots: m_segmentSlots);
         m_primeable = source.Primeable;
         (m_rotationSlots, m_rotationBounds) = BuildRotationBounds(instructions: m_instructions);
+        m_parts = ((keepsParts && (source is SdfProgram program)) ? PartTablesOf(program: program) : null);
 
         for (var index = 0; (index < m_instructions.Length); index++) {
             // A Detail-flagged shape never reaches the field this evaluator computes (see the ShapeBlend case
@@ -251,15 +260,20 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
 
     // The program's field key folded with what the evaluator reads it as, or null when the key does not name every value
     // the evaluator reads.
-    private static UInt128? KeyOf(ISdfFieldSource source, SdfFieldReading reading, FontAtlasImageData? glyphAtlas, float glyphCell) {
-        if ((source is not SdfProgram program) || (program.SampledFields.Count != 0)) {
-            return null;
-        }
+    private static UInt128? KeyOf(ISdfFieldSource source, SdfFieldReading reading, FontAtlasImageData? glyphAtlas, float glyphCell, out UInt128 readingKey) {
+        Span<uint> words = [((uint)reading), ((uint)(glyphAtlas?.ContentHash.Value ?? 0UL)), ((uint)((glyphAtlas?.ContentHash.Value ?? 0UL) >> 32)), BitConverter.SingleToUInt32Bits(value: glyphCell), BitConverter.SingleToUInt32Bits(value: source.GlyphStroke)];
 
-        Span<uint> words = [((uint)reading), ((uint)(glyphAtlas?.ContentHash.Value ?? 0UL)), ((uint)((glyphAtlas?.ContentHash.Value ?? 0UL) >> 32)), BitConverter.SingleToUInt32Bits(value: glyphCell)];
+        readingKey = Puck.Abstractions.Compilation.StructuralKey.Of(immediate: 0u, kind: ReadingKeyKind, operands: [], type: 0u, words: words);
 
-        return Puck.Abstractions.Compilation.StructuralKey.Of(immediate: 0u, kind: 0x46454B59u, operands: [program.FieldKey], type: 0u, words: words);
+        return (((source is not SdfProgram program) || (program.SampledFields.Count != 0))
+            ? null
+            : Puck.Abstractions.Compilation.StructuralKey.Of(immediate: 0u, kind: FieldKeyKind, operands: [program.FieldKey, readingKey], type: 0u, words: []));
     }
+
+    // The node kinds of the keys this evaluator names its field and its parts by.
+    private const uint FieldKeyKind = 0x46454B59u;
+    private const uint ReadingKeyKind = 0x52454B59u;
+    private const uint BoxKeyKind = 0x42454B59u;
 
     /// <summary>Gets a value indicating whether the compiled stream declares any shape: without one, every query answers nothing.</summary>
     public bool HasShape => m_hasShape;

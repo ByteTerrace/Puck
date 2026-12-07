@@ -1132,16 +1132,27 @@ measured.**
 Unranked work beside the queue; the windowed checks owed are
 [the verification debts](#verification-debts).
 
-**The ground heights' probes still converge slowly on steep ground.** Each
-column of `WorldGroundHeights` starts its probe within a column's edge of its
-block's highest ground. On the highland it still takes about fifteen field
-samples to converge, since a vertical probe beside a slope steps by its
-distance to the slope rather than to the ground. That is about three quarters
-of the derivation. A probe that brackets the surface and closes the bracket by
-secant steps, with a box bound proving the air above the root empty, would cut
-it to a few. So would starting from a neighbouring column's height, proved the
-same way. Failing case: `puck map worlds/debug/labs/highland.puck --pixels 400
---no-scatter` reports 14.9 samples a probe.
+**The ground heights' probes still take eight samples a column.** Each column
+of `WorldGroundHeights` starts its probe within a column's edge of its block's
+highest ground and closes the gap by over-relaxed sphere steps. On the highland
+that still takes about eight field samples, three quarters of the derivation:
+beside a slope a step closes only a share of the gap. A secant through the
+last two samples lands on a planar surface at once, but proving the air above
+its root empty failed on the highland. A box bound of the field is too loose
+there, since the floor's relief is noise, and `ChartSlopeBounds` was costly
+and seldom certain. A cheaper proof of a single crossing (a Lipschitz bound of
+the field's slope down the column) would make the secant pay. Failing case:
+`puck map worlds/debug/labs/highland.puck --pixels 400 --no-scatter` reports
+8.4 samples a probe.
+
+**A shape's step clamp can hang on another instance.** `ShapeStepScaleAt`
+comes from a walk of the whole stream (`SdfProgram.FindMagnitudeReaders`). A
+detail soft blend in one instance can lift a clamp on another instance's shapes
+and change their values. A ground tile's key names the step scale of the whole
+field and the contents of the instances that reach it
+(`SdfFieldEvaluator.TryRestrictOver`), so it usually changes too, but not
+always. The tile would then keep heights derived under the old clamp. Making
+each shape's clamp a function of its own instance closes it.
 
 **An authored smooth radius past half a metre is clamped without a word.**
 `ShapeDocument.SmoothRadius` clamps to `ShapeDocument.MaxSmooth` (0.5 m),
@@ -3797,25 +3808,19 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
   for any `e` but a whole-number literal) need a cost corpus over bake groups
   and the work sheet.
-- [low] A cell addressed by names and literal keys (`row[near]`, `box.size`) lowers
-  to one operand read, so a `let … in` or a rule `local` bound to one could be written
-  in place wherever it is read, saving the slot. Today both spellings keep the slot
-  and only a bare name is written in place
-  (`WorldDocumentEmitter.OperandExpansion.cs`, `LowerBinding`). Widen it in both
-  lowerings at once, so the two spellings still reach one form (`ProjectionLawTests`
-  holds them to it).
+- [low] A rule `local` bound to one cell's read (`local c = box.size`) costs a setup
+  read every evaluation plus a slot read per use, where the read written in place
+  costs one read per use, so `local c = box.size` and `when c > 1` price above
+  `when box.size > 1`. A `let … in` over such a read is already written in place
+  (`WorldDocumentEmitter.OperandExpansion.cs`, `IsCellAddress`); a local is not, because
+  its value is taken before the gate and an effect may write the cell before a later
+  effect reads the local (`RuleEvaluator.Effects.cs`, `ReadSources`). Write such a local
+  in place where no effect ahead of a read can write the cell it reads, judged from the
+  effects' write sets, and keep the slot elsewhere.
 - [low] The core rule compiler and the world's facts compiler each run the same
   name check and ordered traversal in their `CompileAll`
   (`RuleCompiler.CompileAll`, `WorldFactsCompiler.CompileAll`). Make them one,
   keeping the world's policy compilation and context construction.
-- [medium] A rule operand's names carry no source position (`ExpressionSpelling.SourceName`,
-  `SourceCall` and `SourceAccess` hold the name alone), so a use inside an operand is located
-  only by the operand's whole span (`DocumentSymbols.VisitReferences`). The editor's rename
-  therefore finds the name inside that span as a whole word, and refuses a use in an operand
-  that spells the name more often than it uses the declaration
-  (`PuckLanguageServer.References.cs`, `Sites`: `when size > 0 and box.size > 1` refuses to
-  rename the `let size`). Give operand names their positions, so every use has its own
-  span, and delete the in-span search and the refusal.
 - [low] A rule operand's syntax tree (`ExpressionSpelling`) is binary: a run of
   one operator level is a left spine that the printer and the program emitter
   walk in a loop and the parser counts as one level, but the binder's walks
