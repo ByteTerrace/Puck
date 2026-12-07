@@ -74,6 +74,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         public Lock PersistLock { get; } = new();
         public PuckSourceTable Sources { get; } = sources;
         public Puck.Transpiler.Lowering.DocumentKeptEvaluations Kept { get; } = new();
+        public KeptDirectory? KeptIndex;
     }
     // An editor buffer's latest compile: the text and vocabulary it compiled, and the compilation, whose diagnostics are
     // the session's own copy.
@@ -191,7 +192,8 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     /// <summary>Writes this session's compiles, composed images and layers to its directory off the thread that made them
     /// from now on, one at a time in the order they came: a long-lived host whose reload must not wait for the disk (the
     /// World) calls this once at startup. A read of the directory waits for the writes queued before it, and the process
-    /// waits for them as it exits; a session that never calls this writes each product as it is held.</summary>
+    /// gives them a bounded drain at exit. A session that never calls this writes its whole products as they are
+    /// held and offers its kept evaluations at exit.</summary>
     public void DeferWrites() => Volatile.Write(location: ref m_state.DeferWrites, value: true);
     /// <summary>Compiles <paramref name="source"/> to its canonical world document through this session: its import
     /// walk reads every library through <see cref="Sources"/>, and a basis read for its enums or a test's composed
@@ -521,20 +523,14 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     private static void WriteInputs(BinaryWriter writer, IReadOnlyList<CompileInput> inputs) {
         writer.Write(value: inputs.Count);
         foreach (var input in inputs) {
-            writer.Write(value: input.ContentHash);
-            writer.Write(value: ((byte)input.Kind));
-            writer.Write(value: input.Path);
+            Puck.Assets.BinaryCacheEntry.WriteInput(writer: writer, input: input);
         }
     }
     private static CompileInput[] ReadInputs(BinaryReader reader) {
         var inputs = new CompileInput[Puck.Assets.BinaryCacheEntry.ReadCount(reader: reader)];
 
         for (var index = 0; (index < inputs.Length); index++) {
-            inputs[index] = new CompileInput(
-                ContentHash: reader.ReadString(),
-                Kind: ((CompileInputKind)reader.ReadByte()),
-                Path: reader.ReadString()
-            );
+            inputs[index] = Puck.Assets.BinaryCacheEntry.ReadInput(reader: reader);
         }
         return inputs;
     }

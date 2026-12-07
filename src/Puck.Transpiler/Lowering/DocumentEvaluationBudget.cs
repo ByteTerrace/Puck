@@ -44,6 +44,7 @@ public sealed class DocumentEvaluationBudget {
     private DocumentDepth m_peak;
     private int m_keptServed;
     private int m_keptRecorded;
+    private int m_keptMissed;
     private int m_keptWork;
     private Dictionary<JsonNode, UInt128>? m_keptDigests;
     private Dictionary<string, object?>? m_catalogs;
@@ -73,11 +74,15 @@ public sealed class DocumentEvaluationBudget {
     /// <summary>Gets the evaluations the compilation's session keeps for its later compiles, or <see langword="null"/>
     /// for a compilation that keeps none and is served none.</summary>
     public DocumentKeptEvaluations? Kept { get; init; }
+    /// <summary>Gets the compile cache view opened for this compilation's code and vocabulary, if any.</summary>
+    public IDocumentKeptPersistence? KeptPersistence { get; init; }
     internal long Serial => (field != 0 ? field : field = DocumentBindingSerials.Next());
     /// <summary>Gets how many kept evaluations this compilation was served.</summary>
     public int KeptServed => m_keptServed;
     /// <summary>Gets how many of its evaluations this compilation kept for later compiles.</summary>
     public int KeptRecorded => m_keptRecorded;
+    /// <summary>Gets how many kept lookups had no usable record after checking the cache and its proofs.</summary>
+    public int KeptMissed => m_keptMissed;
     /// <summary>Gets the work units the kept evaluations this compilation was served charged in its place: work it
     /// counted but did not do.</summary>
     public int KeptWork => m_keptWork;
@@ -98,6 +103,7 @@ public sealed class DocumentEvaluationBudget {
         Observe(depth: (m_depth + height));
     }
     internal void CountKept() => m_keptRecorded++;
+    internal void CountKeptMiss() => m_keptMissed++;
 
     // A memo read contributes exactly the height its evaluation would have reached. A read beyond the limit is
     // evaluated again to report the authoring chain at the same source as a cold read.

@@ -1,4 +1,5 @@
 using Puck.Transpiler.Lowering;
+using static Puck.Assets.BinaryCacheEntry;
 
 namespace Puck.Transpiler.Diagnostics;
 
@@ -13,6 +14,24 @@ public sealed record SourceOrigin(SourceSpan Span, string? SourcePath, string? M
     public SourceSpan? ValueSpan { get; init; }
     /// <summary>The vocabulary's spelling for a replacement value at this position.</summary>
     public DocumentValueForm ValueForm { get; init; }
+
+    /// <summary>Writes the location and spelling information to a binary cache entry.</summary>
+    public void Write(BinaryWriter writer) {
+        Span.Write(writer: writer);
+        WriteOptionalText(writer: writer, text: SourcePath);
+        WriteOptionalText(writer: writer, text: ModuleInstancePath);
+        writer.Write(value: DefinesNode);
+        writer.Write(value: ValueSpan.HasValue);
+        if (ValueSpan is { } value) { value.Write(writer: writer); }
+        writer.Write(value: (byte)ValueForm);
+    }
+    /// <summary>Reads an origin written by <see cref="Write"/>.</summary>
+    public static SourceOrigin Read(BinaryReader reader) =>
+        new(SourceSpan.Read(reader: reader), ReadOptionalText(reader: reader), ReadOptionalText(reader: reader)) {
+            DefinesNode = reader.ReadBoolean(),
+            ValueSpan = (reader.ReadBoolean() ? SourceSpan.Read(reader: reader) : null),
+            ValueForm = (DocumentValueForm)reader.ReadByte(),
+        };
 }
 /// <summary>Maintains bidirectional mapping between canonical JSON pointers and source AST origins.</summary>
 public sealed class SourceMap {

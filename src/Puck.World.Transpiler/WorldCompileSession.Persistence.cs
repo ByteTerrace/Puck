@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Puck.Confinement;
 using System.Text;
 using Puck.Assets;
@@ -13,12 +14,17 @@ public sealed partial class WorldCompileSession {
     // from a damaged entry can only fail to hold, and a damaged entry whose facts happen to hold fails its digest after.
     private T? ReadPersisted<T>(string key, Func<BinaryReader, T> read, string? identity = null, Func<BinaryReader, bool>? stands = null) where T : class {
         identity ??= CompilerIdentity;
-        if (EntryPath(identity: identity, key: key) is not { } path) { return null; }
+        return (EntryPath(identity: identity, key: key) is { } path && File.Exists(path: path)
+            ? ReadPersistedEntry(path: path, identity: identity, key: key, read: read, stands: stands)
+            : null);
+    }
+
+    private static T? ReadPersistedEntry<T>(string path, string identity, string key, Func<BinaryReader, T> read, Func<BinaryReader, bool>? stands = null) where T : class {
         try {
-            if (!File.Exists(path: path)) { return null; }
             byte[] bytes;
 
-            using (var file = new FileStream(path: path, mode: FileMode.Open, access: FileAccess.Read, share: FileShare.Read, bufferSize: 4096)) {
+            using (var file = new FileStream(path: path, mode: FileMode.Open, access: FileAccess.Read, share: (FileShare.Read | FileShare.Delete), bufferSize: 4096)) {
+                if ((file.Length > MaxPersistedBytes) || (file.Length > Array.MaxLength)) { return null; }
                 if (stands is not null) {
                     using var prefix = new BinaryReader(file, Encoding.UTF8, leaveOpen: true);
                     Span<byte> magic = stackalloc byte[Magic.Length];
@@ -46,22 +52,29 @@ public sealed partial class WorldCompileSession {
             // A served entry is used now, so the directory's retention keeps it over entries no read wants.
             Puck.Abstractions.CacheRetention.Stamp(path: path);
             return value;
-        } catch (Exception exception) when ((exception is IOException or InvalidDataException or UnauthorizedAccessException or FormatException or ArgumentException or OverflowException)) {
+        } catch (Exception exception) when (InvalidCacheRead(exception: exception)) {
             return null;
         }
     }
-    // Hash while writing the atomic file; no entry-sized staging buffer or copy is needed. Only ScheduleWrite calls it.
+
+    private static bool InvalidCacheRead(Exception exception) =>
+        exception is IOException or InvalidDataException or UnauthorizedAccessException or FormatException or ArgumentException or OverflowException or System.Text.Json.JsonException;
+    // Hash while writing the atomic file, without an entry-sized staging buffer.
     private void WritePersisted(string key, Action<BinaryWriter> write, string identity) {
         if (EntryPath(identity: identity, key: key) is not { } path) { return; }
+        WritePersistedEntry(path: path, key: key, write: write, identity: identity);
+    }
+
+    private static void WritePersistedEntry(string path, string key, Action<BinaryWriter> write, string identity) {
         try {
-            AtomicFile.Write(path: path, write: stream => {
+            AtomicFile.WriteVerifiedCache(path: path, state: (key, write, identity), write: static (stream, entry) => {
                 using var hashing = new Puck.Abstractions.IdentityKeyStream(inner: stream);
 
                 using (var writer = new BinaryWriter(hashing, Encoding.UTF8, leaveOpen: true)) {
                     writer.Write(buffer: Magic);
-                    writer.Write(value: identity);
-                    writer.Write(value: key);
-                    write(writer);
+                    writer.Write(value: entry.identity);
+                    writer.Write(value: entry.key);
+                    entry.write(writer);
                 }
                 stream.Write(buffer: hashing.Key());
             });
@@ -81,12 +94,28 @@ public sealed partial class WorldCompileSession {
     // A deferring session's compiles, composed images and layers (DeferWrites) are written here, off the thread that made
     // them, one at a time in the order they came: a reload's compile and recomposition hold what they made in memory at
     // once (Held, WorldDefinitionFileSource) and never wait for the disk. A read of a compile or a composition waits for
-    // the writes queued before it, and the process waits for them as it ends.
-    private static readonly TimeSpan WritesExitDrain = TimeSpan.FromSeconds(seconds: 10);
-    private static readonly BoundedWorkQueue<Action> Writes = BoundedWorkQueue<Action>.DrainedAtExit(concurrency: 1, exitDrain: WritesExitDrain, run: static write => write());
+    // the writes queued before it. At exit these writes and optional kept packs share one small budget.
+    private static readonly TimeSpan WriteReadWait = TimeSpan.FromSeconds(seconds: 10);
+    private static readonly TimeSpan ExitWriteBudget = TimeSpan.FromMilliseconds(milliseconds: 50);
+    private static readonly BoundedWorkQueue<Action> Writes = new(concurrency: 1, run: static write => write());
+
+    /// <summary>Reports the process exit drain duration, the process's kept record encoding time and its published
+    /// kept bytes, in that order.</summary>
+    public static event Action<TimeSpan, TimeSpan, long>? ExitWritesMeasured;
+
+    static WorldCompileSession() => AppDomain.CurrentDomain.ProcessExit += static (_, _) => DrainExitWrites();
+
+    private static void DrainExitWrites() {
+        var clock = Stopwatch.StartNew();
+        _ = Writes.WaitIdle(timeout: (ExitWriteBudget - clock.Elapsed));
+        // Leave the second half of the budget for the manifest and atomic rename.
+        _ = PublishKeptEvaluations(clock: clock, until: ExitWriteBudget, encodeUntil: (ExitWriteBudget / 2));
+        clock.Stop();
+        ExitWritesMeasured?.Invoke(clock.Elapsed, KeptEncodingTime, Interlocked.Read(location: ref KeptBytesPublished));
+    }
 
     private static void WaitForWrites() {
-        if (Writes.Unfinished > 0) { _ = Writes.WaitIdle(timeout: WritesExitDrain); }
+        if (Writes.Unfinished > 0) { _ = Writes.WaitIdle(timeout: WriteReadWait); }
     }
     /// <inheritdoc />
     public WorldComposedDocument? ReadComposition(string key) {
@@ -103,11 +132,7 @@ public sealed partial class WorldCompileSession {
     void IWorldCompositionStore.WriteLayer(string key, Action<BinaryWriter> write) =>
         ScheduleWrite(identity: CompositionLayerIdentity, key: key, write: write);
     private static WorldComposedDocument ReadImage(BinaryReader reader) {
-        var inputs = new CompileInput[BinaryCacheEntry.ReadCount(reader: reader)];
-
-        for (var index = 0; (index < inputs.Length); index++) {
-            inputs[index] = new CompileInput(reader.ReadString(), ((CompileInputKind)reader.ReadByte()), reader.ReadString());
-        }
+        var inputs = ReadInputs(reader: reader);
         var reach = reader.ReadInt32();
         var json = ReadBytes(reader: reader);
         var links = new WorldComposedLink[BinaryCacheEntry.ReadCount(reader: reader)];
@@ -144,12 +169,7 @@ public sealed partial class WorldCompileSession {
         }
     }
     private static void WriteImage(WorldComposedDocument image, IReadOnlyList<CompileInput> inputs, BinaryWriter writer) {
-        writer.Write(value: inputs.Count);
-        foreach (var input in inputs) {
-            writer.Write(value: input.Path);
-            writer.Write(value: ((byte)input.Kind));
-            writer.Write(value: input.ContentHash);
-        }
+        WriteInputs(writer: writer, inputs: inputs);
         writer.Write(value: image.Reach);
         writer.Write(value: image.ComposedJson.Length);
         writer.Write(buffer: image.ComposedJson);

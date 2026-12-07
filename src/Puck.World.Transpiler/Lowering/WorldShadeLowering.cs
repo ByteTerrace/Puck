@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Puck.Assets;
 using Puck.Assets.Documents;
 using Puck.SignedDistance;
 using Puck.Transpiler.Ast;
@@ -77,11 +78,14 @@ internal sealed class WorldShadeLowering {
 
     [SideTable(reason: "indexes the free names of each callable examined by shade lowering")]
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DocumentEvaluationBudget, Compilation> Compilations = new();
-    private const string ShadePrograms = "ShadePrograms";
+    internal static readonly DocumentCatalogEncoding<ProgramJson> ShadePrograms = new(
+        name: "ShadePrograms",
+        digest: static program => DocumentCatalogDigests.Text(text: ShadeReference.KeyOf(definition: program.Definition)),
+        write: static (writer, program) => program.Write(writer: writer),
+        read: ProgramJson.Read);
 
     private static DocumentCatalogView<ProgramJson> Programs(DocumentScope scope) =>
-        DocumentCatalog<ProgramJson>.Of(name: ShadePrograms, scope: scope, shared: true, digest: static program =>
-            DocumentCatalogDigests.Text(text: ShadeReference.KeyOf(definition: program.Definition)));
+        DocumentCatalog<ProgramJson>.Of(encoding: ShadePrograms, scope: scope, shared: true);
     private static DocumentCatalogView<string> LoweredPrograms(DocumentScope scope) =>
         DocumentCatalog<string>.Of(name: "LoweredShadePrograms", scope: scope, shared: true, digest: DocumentCatalogDigests.Text);
 
@@ -89,18 +93,26 @@ internal sealed class WorldShadeLowering {
     /// were first lowered; empty when it lowered none. No document holds them: the canonical walk places a clone of each
     /// its document keeps (<see cref="WorldDocumentMembers"/>), so none of the document's own walks reads a program.</summary>
     internal static IReadOnlyDictionary<string, ProgramJson> ProgramsOf(DocumentEvaluationBudget budget) =>
-        DocumentCatalog<ProgramJson>.SharedEntries(budget: budget, name: ShadePrograms);
+        DocumentCatalog<ProgramJson>.SharedEntries(budget: budget, name: ShadePrograms.Name);
 
     /// <summary>A program's document form: its JSON, held once for every compilation that lowers the program, and what
     /// placing it in a compilation's output charges. The JSON is canonical as serialized: the document's canonical walks
     /// write a serialized program exactly as they find it, so it is placed without them.</summary>
     internal sealed class ProgramJson {
+        private static readonly CodeDerivedCache<string, ProgramJson> ReadPrograms = new(
+            capacity: 256, weigh: static program => ((2L * program.m_text!.Length) + (64L * program.Charge.Work)),
+            weightCapacity: (16L << 20));
+
         // Never placed or changed: every placement is a clone, which shares the node's parsed bytes until it is read.
         private readonly JsonNode m_node;
+        private string? m_text;
 
-        internal ProgramJson(SdfShadeDefinition definition) {
+        internal ProgramJson(SdfShadeDefinition definition, string? text = null) {
             Definition = definition;
-            m_node = JsonSerializer.SerializeToNode(definition, CreationJsonContext.Document.SdfShadeDefinition)!;
+            m_text = text;
+            m_node = (text is null
+                ? JsonSerializer.SerializeToNode(definition, CreationJsonContext.Document.SdfShadeDefinition)!
+                : JsonNode.Parse(json: text)!);
             // Measured through a clone, so the held node itself is only ever cloned, never read node by node.
             Charge = DocumentEvaluationBudget.Measure(value: m_node.DeepClone());
         }
@@ -113,6 +125,13 @@ internal sealed class WorldShadeLowering {
         /// <summary>Returns the program's JSON for one document to place.</summary>
         /// <returns>A node no other document holds.</returns>
         public JsonNode Place() => m_node.DeepClone();
+
+        // Catalog journals from different evaluations can carry the same program.
+        internal static ProgramJson Read(BinaryReader reader) => ReadPrograms.GetOrAdd(key: reader.ReadString(), derive: static text =>
+            new ProgramJson(definition: JsonSerializer.Deserialize(json: text, jsonTypeInfo: CreationJsonContext.Document.SdfShadeDefinition) ??
+                throw new InvalidDataException(message: "A kept shade program has no definition."), text: text));
+
+        internal void Write(BinaryWriter writer) => writer.Write(value: (m_text ??= m_node.ToJsonString()));
     }
 
     // Each admitted program's JSON, derived once: SdfShadeProgram.Compile answers equal source content with one held

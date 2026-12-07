@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using static Puck.Assets.BinaryCacheEntry;
 
 namespace Puck.Transpiler.Diagnostics;
 
@@ -15,6 +16,31 @@ public sealed record DiagnosticRelated(
     string Message,
     DiagnosticRelated? Next = null
 ) {
+    /// <summary>Writes a diagnostic's related locations from its immediate site back to the root.</summary>
+    public static void WriteChain(BinaryWriter writer, DiagnosticRelated? related) {
+        var links = (related?.Chain().ToArray() ?? []);
+        writer.Write(value: links.Length);
+        foreach (var link in links) {
+            WriteOptionalText(writer: writer, text: link.SourcePath);
+            link.Span.Write(writer: writer);
+            writer.Write(value: link.Message);
+        }
+    }
+
+    /// <summary>Reads related locations written by <see cref="WriteChain"/>.</summary>
+    public static DiagnosticRelated? ReadChain(BinaryReader reader) {
+        var links = new (string? SourcePath, SourceSpan Span, string Message)[ReadCount(reader: reader)];
+        for (var index = 0; index < links.Length; index++) {
+            links[index] = (ReadOptionalText(reader: reader), SourceSpan.Read(reader: reader), reader.ReadString());
+        }
+        DiagnosticRelated? related = null;
+        for (var index = links.Length - 1; index >= 0; index--) {
+            var link = links[index];
+            related = new DiagnosticRelated(link.SourcePath, link.Span, link.Message, Next: related);
+        }
+        return related;
+    }
+
     /// <summary>Walks this link and every enclosing link in order, innermost first.</summary>
     /// <returns>Each link from the immediate site back to the root.</returns>
     public IEnumerable<DiagnosticRelated> Chain() {

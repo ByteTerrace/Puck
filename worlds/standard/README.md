@@ -512,9 +512,8 @@ channels, the binding page that opens while both triggers are squeezed (blank un
 `ventSources`), the rules that raise and lower the
 instrument, the `instrumentBeat` row of the beat each raised instrument last felt and its `haptics` rows
 (`instrument-beat-<seat>`), and the judge over the vents, and `instrumentFamily(...)` is the input family a world lists
-in its `inputModes` so the vents are accepted only while the instrument is up. The debug
-world's [`bard.puck`](../debug/bard.puck) expands it against its [score](../debug/score.puck); the breath and the vents
-are pressed through the console, since the standard binds no key or button to them.
+in its `inputModes` so the vents are accepted only while the instrument is up. The [bard world](../debug/bard.puck)
+plays the [debug score](../debug/score.puck) on the labs' stage. Press breath and the vents through the console.
 
 `typing.puck` is a library: `typingPlay(...)` authors a typing game with no place or look in it. Words come down lanes
 toward a seat on its world's beat, the seat types one to clear it, and one that arrives costs a life. It authors the

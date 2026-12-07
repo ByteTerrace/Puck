@@ -4,6 +4,7 @@ using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.State;
 using Puck.Transpiler.Lowering;
+using static Puck.Assets.BinaryCacheEntry;
 
 namespace Puck.World.Transpiler.Lowering;
 
@@ -19,14 +20,33 @@ public static partial class WorldDocumentEmitter {
 
     // The family catalog of the scope's document. A value can depend on a family's absence as much as on its members, so
     // a kept evaluation's record holds each question it asked of the catalog (DocumentCatalog).
-    internal static DocumentCatalogView<StateFamilyInfo> GetOrCreateStateFamilies(DocumentScope scope) =>
-        DocumentCatalog<StateFamilyInfo>.Of(digest: static family => DocumentCatalogDigests.Texts(texts: [
+    internal static readonly DocumentCatalogEncoding<StateFamilyInfo> StateFamilies = new(
+        name: "StateFamilies", digest: static family => DocumentCatalogDigests.Texts(texts: [
             family.Name,
             family.Size.ToString(provider: System.Globalization.CultureInfo.InvariantCulture),
             .. family.MemberNames,
             "|",
             .. family.Indices.Select(selector: static index => index.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)),
-        ]), name: "StateFamilies", scope: scope);
+        ]),
+        write: static (writer, family) => {
+            writer.Write(value: family.Name);
+            writer.Write(value: family.Size);
+            writer.Write(value: family.MemberNames.Count);
+            foreach (var member in family.MemberNames) { writer.Write(value: member); }
+            writer.Write(value: family.Indices.Count);
+            foreach (var index in family.Indices) { writer.Write(value: index); }
+        },
+        read: static reader => {
+            var name = reader.ReadString();
+            var size = reader.ReadInt32();
+            var members = ReadTexts(reader: reader);
+            var indices = new int[ReadCount(reader: reader)];
+            for (var index = 0; index < indices.Length; index++) { indices[index] = reader.ReadInt32(); }
+            return new StateFamilyInfo(Name: name, Size: size, MemberNames: members, Indices: indices);
+        });
+
+    internal static DocumentCatalogView<StateFamilyInfo> GetOrCreateStateFamilies(DocumentScope scope) =>
+        DocumentCatalog<StateFamilyInfo>.Of(encoding: StateFamilies, scope: scope);
     // What a row declaration says about the family it declares, or null for a single row.
     private sealed record FamilyDeclaration(string Name, ExpressionNode? NameExpression, ExpressionNode? Size, IReadOnlyList<FamilyMemberNode>? Members, string? MemberIndex);
 
