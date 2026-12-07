@@ -33,6 +33,12 @@ public sealed class NumericPromotionTests {
     }
 
     [Theory]
+    [InlineData("score", CellKind.Fixed, 327680L)]
+    [InlineData("score + ratio", CellKind.Fixed, 327680L)]
+    [InlineData("minimum(score, ratio)", CellKind.Fixed, 0L)]
+    [InlineData("score > 0 ? score : ratio", CellKind.Fixed, 327680L)]
+    [InlineData("score < 0 ? score : ratio + 0.5", CellKind.Fixed, 32768L)]
+    [InlineData("squareRoot(score * 5)", CellKind.Fixed, 327680L)]
     [InlineData("score / 2", CellKind.Fixed, 163840L)]
     [InlineData("score / 2", CellKind.Int, 2L)]
     [InlineData("(score / 2) + ratio", CellKind.Fixed, 163840L)]
@@ -89,17 +95,6 @@ public sealed class NumericPromotionTests {
         var compiled = RuleCompiler.CompileExpression(ExpressionProgram.Parse(text), CellKind.Fixed, "promotion", "write", RulesFixture.Context());
         Assert.True(RuleExpressions.EvaluateDetached(null, compiled, CellKind.Fixed).TryFinite(out var raw));
         Assert.Equal(expected, raw);
-    }
-
-    [Theory]
-    [InlineData("score")]
-    [InlineData("score + ratio")]
-    [InlineData("minimum(score, ratio)")]
-    [InlineData("score > 0 ? score : ratio")]
-    [InlineData("squareRoot(score)")]
-    public void LiveIntReadsPromoteInsideFixedExpressions(string text) {
-        var compiled = RuleCompiler.CompileExpression(ExpressionProgram.Parse(text), CellKind.Fixed, "promotion", "write", RulesFixture.Context());
-        Assert.Contains(compiled, token => token.Operation == ExpressionOp.ToFixed);
     }
 
     [Fact]
