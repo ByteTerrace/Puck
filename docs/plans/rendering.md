@@ -24,6 +24,10 @@ Measure the prewarmed player build on the RTX 2060 at 1920×1080 (`table=rtx2060
   - *Infinity views:* verify `sky-portal` rotation-only projection and angular-rect rendering, enforce the infinity-view admission cap with named refusal and `world.budget` visibility, and verify live external sources against capture fill.
 - **P19 — Wallpaper-fold neighbour bounds:** extend `SdfWallpaperFold` beyond the 4 continuous groups (`PMM`, `P4M`, `P3M1`, `P6M`) to all 17 groups by storing tight neighbour-content tile boxes in a side table and certifying CPU queries and bake lattices across cell walls and sector seams. Done when all seventeen groups accept off-centre prototypes, CPU distance and region-query results agree with explicit neighbouring copies, and bake samples and contours stay correct across cell walls and sector seams, on both backends in the debug gallery.
 - **P20 — Visibility observations:** isolate the 1-code lit difference between frustum and occlusion culling; observe VRR at 60+ Hz (`world.target vrr`, `world.rates`); make `WorldViewGraphHost.Rates` rate camera views filmed onto in-world screens by their glass size as session views already do.
+- **P21 — A program's gloss before views:** the reflection pass and the rate survey read a material's glossiest envelope, bounded over its program, instead of its row ([the design](#p21-a-programs-gloss-reaches-the-passes-before-views)).
+- **P22 — Light in the air:** one function lights a point in the air through its lights' shadows, for particles and every sample of a bounded medium ([the design](#p22-light-arriving-at-a-point-in-the-air)).
+- **P23 — Generated particles:** a streak spreads a drop's light over its path; the tiers set the particle budget and the particle light's scale; a drip line turns and lands under its cover ([the design](#p23-generated-particles)).
+- **P24 — Rain shelter:** a depth entry along the rain's way replaces the ground window for landing, a surface's shelter, drips and the listener ([the design](#p24-rain-shelter-along-the-way-the-rain-falls)).
 ## P14: bake quality
 
 ### The contour rule for cells the lattice cannot resolve
@@ -552,6 +556,183 @@ lowering, which reads the same shape.
   and checked at one point.
 - The far foot's candidate lower bound when its search stalls.
 
+## P21: a program's gloss reaches the passes before views
+
+**The gap.** Two passes decide from a material's palette row how glossy its pixels are, before views runs the row's
+shade program: the reflection pass picks the pixels that trace a mirror ray (`sdfReflectSurfaceAt` in
+`passes/sdf-world-views-reflections.comp.hlsl`), and the rate survey keeps a narrow lobe at full rate
+(`sdfViewsRateSurveyBegin` in `passes/sdf-views-rate.hlsli`). A row of roughness 0.9 whose program writes 0.1 traces no
+mirror ray and may shade at quarter rate, so its glint is lost twice. The standard's `rainWetted` works round it by
+putting the wet film's gloss on the row and restoring the dry values in its program, so the rate survey takes the
+pools (roughness 0.07) for a 0.3 film and the reflection pass traces dry stone as if it were wet.
+
+**The question.** How glossy can a pixel of a material be, before its program runs?
+
+**What answers it today.** The palette row (`sdfMaterialLoad`), read by both passes. `SdfShadeDemand` is a program's
+conservative envelope for the surface pass's shadow query (its wrap and normal tilt, folded into the row's wrap by
+`SdfShadeDemand.Cosine`), so the pattern exists for another output. `SdfSpatialProgram.BoundStep` already bounds every
+shade op over `FixedInterval`, for the placement tier.
+
+**The design.** Each material row carries its envelope's glossiest point: the least roughness and the greatest
+specular, metal and coat its row and program can produce, in the row's free vector 23. The host bounds the program's
+surface phase once a material, over intervals: an input the program reads is its whole range, a parameter or a
+`material.*` input the row's own value, and each op takes its interval rule from the one table the spatial tier uses,
+which moves to a shared home both call. The reflection pass and the rate survey read the envelope instead of the row.
+The reflection pass traces at the envelope's roughness; views, which knows the roughness its program wrote, takes the
+screen's share in the ratio of the two glossinesses (`sdfReflectGlossy` of each), which is at most one since the
+envelope is the glossier. `rainWetted` carries the row's dry values.
+
+**Neutral default and authored surface.** A row without a program has its own values as its envelope, so nothing
+changes for it. Nothing new is authored: the program's own expressions are bounded.
+
+**Budget.** No GPU work: the passes read a row they already read. The bound costs the host one walk of the program's
+values a material upload.
+
+**Done when.** In the waystation, `world.counters gpu pass sdf.world$views-reflections` counts rays on the yard's pools
+and none on the dry ground under the porch, `world.view.pick` on a pool reads the program's roughness, the cobbles
+view still shows the lanterns' long reflections, and a lab row of roughness 0.9 whose program writes 0.1 mirrors what
+stands over it. The envelope's limit is stated where it is built: a row whose program can write a mirror anywhere
+traces at the mirror's lobe everywhere, so a wet film beside a pool reflects a little sharper than its own roughness.
+
+## P22: light arriving at a point in the air
+
+**The gap.** Light that reaches a point in the air is not shadowed. A particle takes the sky overhead, each
+directional light and each point light of its light-grid cell, none shadowed (`sdfParticleIncident` in
+`passes/sdf-particles.comp.hlsl`), so a lantern behind the hut lights the rain in front of it and the moon lights the
+drips under the porch. A bounded medium takes one light sample at its centre (`SdfVolumeLight.Stage` reads the
+irradiance volume there; `sdfVolumeIncoming` in `shade/shade-volumes.hlsli` only blends its up, down and side rows by
+height), so a cloud about a lamp draws as a uniformly lit ball and no point light falls off inside it.
+
+**The question.** What light arrives at a point in the air, through what stands between it and each light?
+
+**What answers it today.** For a surface, the light stage's inputs (`SdfLightInputs` in `shade/sdf-light.hlsli`): a
+directional light's visibility from its cascades where they hold the point and the probes past them; a ranged light's
+from the share of the probes about the point that see it (`sdfMeshLightVisibility`, for a traced light) and the
+analytic occluders (`sdfOccludersShadow`). Point lights have no shadow maps anywhere. For the air, three partial
+answers: `sdfParticleIncident`, unshadowed; `SdfVolumeLight`, one irradiance sample a medium; `sdfAirBodies`, the
+directional lights scaled by a medium's open-sky share.
+
+**The design.** One function answers it for any point in the air, `sdfAirIncident(position, ray, anisotropy)` in a
+frame header the composite's set binds: the sky's radiance by the irradiance volume's sky visibility at the point; each
+directional light by its cascades at the point (a volumetric tap: a point has no receiver plane, so it compares its
+own depth) and the probes past the cascades; each ranged light of the point's light-grid cell by its probe share at
+the point and the occluders; and the volume's indirect light there. Each term by the air's phase (`sdfAirPhase`). The
+particle pass calls it at a streak's middle in place of `sdfParticleIncident`, and a bounded medium's march calls it at
+its samples (every sample, or every few with the light held between, by the medium's `steps`), replacing
+`SdfVolumeLight`'s centre rows. The composite's set gains the cascade images and the probe tables it reads, and the
+cascade helpers leave the surface stage (`passes/sdf-surface-stage.hlsli`, which needs a face normal for each) for a
+header both include.
+
+**Neutral default and authored surface.** None new: the lights' own `shadows` flags and the medium's `steps` decide.
+
+**Budget.** Particles: one cascade tap and one probe read a particle, about 0.1 ms in the waystation's downpour. A
+medium: its steps times the lights of its cells; the lab's lantern glow volumes are measured before and after.
+
+**Done when.** In the waystation, a capture from behind the hut shows the rain dark where the hut hides the lantern,
+the drips under the porch are dark where the porch hides the moon, and a lantern's glow falls off from the lamp
+outward (`world.view.pick` reads its luminance at two radii); `world.gpu-timing` reads `composite` before and after.
+
+## P23: generated particles
+
+**The gaps.**
+
+- *A streak is lit as a rod of water.* Each texel a streak covers adds its emitter's whole scatter of the light there,
+  weighted by its width's share of the texel, so a streak's light grows with its length (its speed times the
+  exposure). A drop's fixed light spreads over the path it covers: a texel holds it for the drop's width over the
+  path's length of the exposure (Garg and Nayar's streak opacity, about 2 % for the standard's rain). The rain's
+  brightness is therefore set by `scatter` alone, at about fifty times what its drops return.
+- *The particle light's grid is half the output's* (`frame/sdf-particle-light.hlsli`), so a streak is at least two
+  output pixels wide.
+- *The quality tiers set no particle budget.* Every view takes up to `SdfParticleEmitter.MaxParticles`
+  (`WorldEnvironmentResolve` shares it out), whatever its device.
+- *A drip line is an axis-aligned box in an open ground column.* An anchored emitter's cell does not turn, so an edge
+  across the axes takes a box as wide as its diagonal; and a particle born under the highest surface of its column is
+  culled (`sdfParticleEmitted`'s `world.y < over` test runs for anchored emitters too), so a drip closer to its lip
+  than a column is never drawn.
+
+**The questions.** How much of a drop's light does a texel it crosses hold? How fine is the particle light, and how
+many particles may a view draw, on each device? Which way does a drip line run, and where does a drop born under a
+cover land?
+
+**What answers them today.** The streak walk (`sdfParticleStreak`) sets the share; `SdfSkyRecorder.ParticleLightBytes`
+fixes the grid at half; the quality tiers (`WorldQualityPreset`, the tables in `worlds/standard/quality.puck`) set every
+other per-device cost; the anchored cell is the emitter's `extent` about `at`, in world axes.
+
+**The design.**
+- The streak walk spreads the drop's light over its path: each step adds the light times the drop's projected width
+  over the streak's projected length, so a streak's whole light is a disc of its width, and a streak seen end-on
+  (looking up into the rain) is a bright point. `scatter` becomes what a drop returns of the light that reaches it,
+  and the standard authors its rain again by it, its density and its phase.
+- The tiers carry a particle budget (the share-out's total) and the particle light's scale (one texel an output pixel,
+  or one a 2×2 block), as `WorldQualityPreset` fields the standard's tables set and `world.quality` writes; the 2^18
+  ceiling stays the kernel's.
+- An anchored emitter takes a turn (`yaw`, degrees about the world's up), so its cell lies along its edge, and lands
+  on the first surface below its cell's top, which [P24](#p24-rain-shelter-along-the-way-the-rain-falls)'s entry for
+  the cell answers.
+
+**Neutral defaults and authored surface.** An emitter's defaults stay a white unlit disc of one unit, and `yaw`
+defaults to 0. A tier that names no particle fields draws at the kernel's ceiling at half scale.
+
+**Budget.** The drop's share costs one multiply a step. A full-scale grid is four times the buffer (about 50 MiB at
+1920×1080) and its atomics; the high tier on the 4070 and the Steam Machine is measured before it takes it.
+
+**Done when.** The waystation's streaks read as faint lines away from the lanterns and bright beside them at the
+standard's retuned values (captures of the lantern and overview views); `world.quality low` draws the low tier's
+budget (the particle total in `world.counters`); a drip line along a diagonal edge drops from the whole lip and not
+beside it.
+
+## P24: rain shelter along the way the rain falls
+
+**The gaps.** The ground window (`WorldGroundWindow`, `WorldGroundHeights`, `frame/sdf-ground-lattice.hlsli`) answers
+what stands over a point for the rain, and its shape limits every reader:
+
+- It holds one height a column, the highest. Nothing blows in under an overhang from its open side, a floor under a
+  roof is never rained on however the wind leans, and a drop born under a roof (a drip) has no ground to land on.
+- It holds the static field only (the presentation query field), so a body, a cart or a moving platform shelters
+  nothing.
+- It follows the first view's eye (`WorldFramePresenter` passes `m_frameViews[0]`), so a second view far from it reads
+  open ground everywhere.
+- A landing particle walks its path back through at most eight columns (`sdfParticleShadowed`), so thin cover farther
+  upwind is missed, and a burst is thrown as if the surface faced up.
+- A speaker cannot read the cover over the listener, so the rain's hiss is as loud under the porch as in the yard;
+  only an authored bed at a typed centre and radius (`rainfallPatter`) knows where a roof is.
+
+**The question.** What stands between a point and the sky along the way the rain falls, and where does a falling
+thing first meet a surface?
+
+**What answers it today.** The ground window, for the rain (static, one height, the first view). The world's shadow
+solution (`SdfWorldShadows`) answers the same question for each shadowing directional light: depth layers drawn along
+the light's way over a box about each view's anchor, from the meshes the frame draws, kept by rectangles where a
+caster moves, and read by every view. The map's top-down picture keeps `WorldGroundHeights`: a map asks for the
+ground's height, not for shelter.
+
+**The design.** Shelter is a depth entry drawn along the rain's way: an entry of the world's shadow solution whose
+direction is a landing emitter's transport direction rather than a light's, over a box about each view's anchor as
+wide as the emitter's cell. It holds everything the frame draws, moving casters included, and follows every view. Its
+readers:
+- A landing particle stops at the entry's depth along its path, so slanted rain reaches under an eave exactly as far
+  as it falls, and its burst leaves along the surface's normal, from the entry's depth gradient.
+- A shade program's `surface.overhead` becomes the surface's shelter along the rain's way (`surface.sheltered`, 0 open
+  to 1 covered), the entry's filtered visibility at the surface point.
+- An anchored emitter's entry is its own cell's: a depth entry whose near plane is the cell's top, along its fall, so a
+  drip lands on the first surface below its lip whatever stands over it.
+- The listener's shelter is the share of the entry's texels about the listener that are covered, read back once a
+  frame, which a speaker's gain binds as `listener.sheltered`.
+
+The ground window and its sampled-table section are deleted with their last reader; the map producer keeps
+`WorldGroundHeights`.
+
+**Neutral default and authored surface.** No landing emitter, no entry: nothing is drawn, a particle lands on nothing
+and `surface.sheltered` reads open. `render.ground` gives way to the emitter's own `lands { texels }` (the entry's
+resolution over its cell).
+
+**Budget.** A still world draws an entry once; a walking body costs the rectangles its shelter sweeps, as a shadow
+does. One 512² depth layer a view's anchor (1 MiB). The readback is one value a frame.
+
+**Done when.** In the waystation, a leaning downpour wets a strip under the porch's open side and the floor deeper in
+stays dry (`world.view.pick` reads the wetness at both); a body standing in the open leaves a dry shadow at its feet;
+the eaves' drips land on the cobbles under the lip; the hiss drops under the porch (`audio.mix.render` beside the
+yard's); a second view across the yard reads its own shelter.
 
 ## Deferred to the end
 

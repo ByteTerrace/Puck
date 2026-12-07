@@ -4,6 +4,16 @@ Target on the RTX 4070 at 2560×1440: keep the per-pixel pipeline well inside th
 
 ## Open steps
 
+0. **A program tile costs what its program adds.** On the Steam Machine (Vulkan, 1920×1080, high), every
+   program-specialized views kernel (`sdf-world-views-shade` for a program set) compiles to the 256-register ceiling
+   and runs four waves a SIMD, the standard's `cel` alone included, where the plain kernel (`sdf-world-views-plain`)
+   takes 168 and runs six (`world.shaders.status`, `puck kernel-statistics`). At the waystation's lantern view the
+   program path costs about 4.8 of `views`' 9.5 ms (`world.shade layers` against `programs`), with three quarters of
+   the tiles on it. Find what a specialized kernel holds live across the light walk that the plain one does not (the
+   stamp, the light phase's carry, the compose phase's inputs) and shape the kernel so a program costs its own
+   operations, not the occupancy of every pixel it shades. *Check:* every program kernel the waystation and the
+   gallery specialize reads no more registers than the plain kernel plus what its own phases need, and `views` at
+   `waystation-lantern` falls by at least two thirds of the gap between the two paths.
 1. **Windows allocate by octave:** record native session windows at their render grid into a corner of an octave-sized allocation (`SdfViewSnapshot.ImageWindow`) so resizing a window does not allocate a second graph beside the first; update screen emission, picking and capture readers to map that sub-rect. *Check:* `session` family `allocated` stays within twice `peak` over the route.
 2. **A prefiltered environment, if its share is the environment's.** The environment node writes the reflected sky, its panels included, at a few roughness levels, and views takes one lookup. Read first what `SDF_VIEWS_OMIT_REFLECTION` removes, since the switch also compiles out the slots' reflection read (`sdfViewsReflectionShare`) and the lobe's directional albedo. The planes are a second output of the reduction pass (`sdf-sky-environment-reduce`), bound as a World table beside the map; a sky that authors panels keeps the exact panel loop for a mirror. *Check:* `SDF_VIEWS_OMIT_REFLECTION` removes under 0.4 ms.
 3. **Coarse-pyramid skipping in reflections:** `views-reflections` currently takes ~28 march steps on floors because near pixels fill coarse nearest-depth cells. Track farthest depth beside nearest (or test coarse levels against the ray's receiver) so `views-reflections` stays under 0.5 ms.
