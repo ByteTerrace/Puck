@@ -13,7 +13,13 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         var capacity = rig.Engine.ProgramWordCapacity;
         var waits = gpu.Count(key: "IGpuDeviceContext.WaitIdle");
 
-        Assert.Equal(rig.Frame.Program.WordCount + shade.Words.Length + shade.ParameterWords.Length, capacity);
+        // The region holds the program, the default's code and parameters, and the gloss table, a vector a material, the
+        // default needs where it shades a material whose own row cannot carry its envelope.
+        var appearance = rig.Frame.Program.Appearance;
+        var gloss = appearance.GlossUnder(fallback: shade);
+        var glossWords = (ReferenceEquals(objA: gloss, objB: appearance.Gloss) ? 0 : (4 * gloss.Materials.Count));
+
+        Assert.Equal(rig.Frame.Program.WordCount + shade.Words.Length + shade.ParameterWords.Length + glossWords, capacity);
         rig.Render();
         Assert.Equal(waits, gpu.Count(key: "IGpuDeviceContext.WaitIdle"));
         Assert.Equal(capacity, rig.Engine.ProgramWordCapacity);

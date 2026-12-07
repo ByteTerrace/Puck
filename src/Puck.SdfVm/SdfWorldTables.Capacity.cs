@@ -92,6 +92,15 @@ public sealed partial class SdfWorldTables {
     private static int ProgramRegionWords(SdfProgram program, int tailWords) => checked(program.WordCount + tailWords);
     // The words a program's code and parameters take in the shading tail.
     private static int ShadeWords(SdfShadeProgram? shade) => ((shade is null) ? 0 : checked(shade.Words.Length + shade.ParameterWords.Length));
+    // The tail the first frame packs before any view binds a program of its own (PackShadePrograms): the default's code and
+    // parameters, and the world's gloss table, a vector a material, when the default shades a material its own row cannot
+    // carry the envelope of. The constructor provisions it, so the first frame packs into the region it was built with.
+    private static int DefaultTailWords(SdfProgram program, SdfShadeProgram? shadeDefault) {
+        var appearance = program.Appearance;
+        var gloss = appearance.GlossUnder(fallback: shadeDefault);
+
+        return checked(ShadeWords(shade: shadeDefault) + (ReferenceEquals(objA: gloss, objB: appearance.Gloss) ? 0 : (4 * gloss.Materials.Count)));
+    }
 
     // The one growth path of the program region and the instance capacity the bake's masks are sized by. The region grows
     // without waiting for the device: what it replaces retires after the following upload, which signals only once every

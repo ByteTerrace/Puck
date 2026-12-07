@@ -119,7 +119,8 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         // tables fixture has none.
         var copyPool = SdfWorldTables.DescriptorPools[1];
         var stridedPool = GpuBufferStridedCopy.PoolSizes(frameSlotCount: SdfWorldTables.FrameRingSize, recordingCount: 2);
-        var shadowPools = SdfWorldTables.DescriptorPools[^7..^3];
+        // The shadow entries' pools run from after the strided-history-copy pool to before the bake's and probe's three.
+        var shadowPools = SdfWorldTables.DescriptorPools[(3 + SdfMeshRegionStore.DescriptorPools.Length)..^3];
 
         Assert.Equal(
             expected: [copyPool, .. SdfMeshRegionStore.DescriptorPools, stridedPool, SdfWorldTables.DescriptorPoolSizes, .. shadowPools],

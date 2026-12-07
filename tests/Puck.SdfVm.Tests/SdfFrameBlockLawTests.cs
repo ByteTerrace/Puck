@@ -80,7 +80,7 @@ public sealed class SdfFrameBlockLawTests {
         SdfWorldPackage.ScreenWindows,
         // The cascade set is the recorder's, written after the view's values (SdfFrameBlock.WriteMeshShadows).
         SdfWorldPackage.MeshShadowCascades, SdfWorldPackage.MeshShadowCount, SdfWorldPackage.MeshShadowParameters, SdfWorldPackage.MeshShadowTexels,
-        SdfWorldPackage.MeshShadowSlopes, SdfWorldPackage.MeshShadowRoles,
+        SdfWorldPackage.MeshShadowSlopes, SdfWorldPackage.MeshShadowRoles, SdfWorldPackage.MeshShadowCoverCamera, SdfWorldPackage.MeshShadowCoverTexels,
         // The irradiance volume's levels and its geometry and window serials, written with them (SdfFrameBlock.WriteMeshIrradiance).
         SdfWorldPackage.MeshIrradianceLevels, SdfWorldPackage.MeshIrradianceSpacings, SdfWorldPackage.MeshIrradianceGeometry,
         // No exposures are staged here, so the meter has no reading, a manual exposure adapts nothing locally, and the view

@@ -358,7 +358,7 @@ public sealed partial class SdfWorldTables : IDisposable {
         // reserve: a probed worst case can run to hundreds of megabytes, which a ring holds once per slot. A larger program
         // grows the region by half again.
         m_programWordReserve = options.ProgramWordCapacity;
-        m_programWordCapacity = ProgramRegionWords(program: options.Program, tailWords: ShadeWords(shade: options.ShadeDefault));
+        m_programWordCapacity = ProgramRegionWords(program: options.Program, tailWords: DefaultTailWords(program: options.Program, shadeDefault: options.ShadeDefault));
         // Every region's copy sets, before any region writes them: the copy pool the admission states.
         m_regionCopyPool = ReserveRegionCopyPool(scope: scope);
         // The host-written tables, each a region the kernels bind through its slot's buffer (SdfWorldTables.Regions.cs).

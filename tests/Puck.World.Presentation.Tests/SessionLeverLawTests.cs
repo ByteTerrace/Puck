@@ -381,6 +381,7 @@ public sealed class SessionLeverLawTests {
             WorldSessionLevers.MasterVolume,
             WorldSessionLevers.NestedTable,
             WorldSessionLevers.Parking,
+            WorldSessionLevers.ParticleQuality,
             WorldSessionLevers.Rates,
             WorldSessionLevers.RayQueries,
             WorldSessionLevers.Reflections,

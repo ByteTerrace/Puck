@@ -13,7 +13,8 @@ namespace Puck.World.Schema.Tests;
 /// THE LAW: a <see cref="ShapeDomainOp.Repeat"/>/<see cref="ShapeDomainOp.Polar"/> domain op's <c>origin</c> centres
 /// its fold on that point instead of the shape's own cell, on both emission chains
 /// (<see cref="CreationStampEmitter"/> and the client's animated stamper, which share
-/// <see cref="ShapeDomainOps.Apply"/>) and the contact expansion (<see cref="ShapeDomainOps.TryExpand"/>), while a
+/// <see cref="ShapeDomainOps.Apply"/>) and the contact expansion
+/// (<see cref="ShapeDomainOps.TryExpand(IReadOnlyList{ShapeDomainOp}, Vector3, out SdfRigidFrame[], out string)"/>), while a
 /// null origin centres on the shape's own cell via <see cref="SdfDomainOps.CentreOf"/> so an off-centre bounded
 /// lattice distributes copies around the shape instead of collapsing them.
 /// </summary>

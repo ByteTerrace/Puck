@@ -726,8 +726,11 @@ public sealed class SdfMaterialLawTests {
         );
         var offset = (((int)program.CopyWords()[3]) * 4);
 
-        // The inset's unused tail shares two lanes with the material's unit-default indirect bleed channels.
+        // The inset's unused tail shares two lanes with the material's unit-default indirect bleed channels, and row 23
+        // carries the material's gloss envelope, its glossiest point under its own row (SdfAppearance.Gloss), which an
+        // unauthored material has too.
         for (var i = (4 * 4); (i < (SdfAppearance.MaterialVectorsPerEntry * 4)); i++) {
+            if ((i / 4) == 23) { continue; }
             Assert.Equal(
                 ((i is 30 or 31) ? BitConverter.SingleToUInt32Bits(value: 1f) : 0u),
                 program.CopyWords()[(offset + i)]
