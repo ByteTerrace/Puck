@@ -2098,13 +2098,13 @@ the extra shutdown ticks). Executable build reuse is reported separately.
 A worker process stays alive across its scenarios (the first boot in a process
 pays the one-time start-up; later boots are cheaper) and boots each scenario
 through the normal World composition root into a fresh native host with its own
-state directory. The CLI runs one batch per worker (`--test-batch`). The local
-Operator's `puck_test` runs the same verb on workers it keeps serving between
-calls (`--test-serve`, `TestWorkers.Held`), so a later call reuses their compiled
-code and kept evaluations. A worker retires when the World's sources change, after
-ten idle minutes, or with the adapter. Each batch on a kept worker is admitted
-as work inside that standing process: its reservation lasts for the batch alone,
-and the worker's own growth is not counted beside it (`HostReservationSink`). No authority, clock, session allocator, guest memory, client
+state directory. The CLI and the local Operator's `puck_test` run one batch per
+worker (`--test-batch`). A worker can also serve batch after batch
+(`--test-serve`, `TestWorkers.Held`), so a later run reuses its compiled code and
+kept evaluations. That stays off until other processes' admission can see a kept
+worker's batch and its build stays pinned while it runs. A directory's sweep stays
+inside the checkout it starts in. It descends into no nested checkout (a worktree
+under `.claude/worktrees`) and follows no link (`WorldCompileSession.TryCarriers`). No authority, clock, session allocator, guest memory, client
 input producer or schedule carries from one scenario to the next. Reproduction
 requires a capturable starting checkpoint. Native dependency validation,
 singleton identity in child scopes and caller ownership of supplied singleton
