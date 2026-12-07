@@ -355,9 +355,10 @@ public static class McpCommand {
             // waits for the host admission `puck lease` and the gate wait on.
             var checkout = (checkoutPath ?? RepositoryPaths.FindRoot());
             var launch = ((checkout is null) ? null : new OperatorWorldLaunch(Checkout: checkout, Start: StartWorldAsync));
-            // puck_compile and puck_library run this process's compiler, whose one compile session stays warm across calls;
-            // puck_test runs on test workers this process keeps serving, which end with it.
-            using var testWorkers = Puck.Cli.Test.TestWorkers.Held();
+            // puck_compile and puck_library run this process's compiler, whose one compile session stays warm across calls.
+            // puck_test starts fresh workers for each run, as the CLI does: a worker kept between runs is not yet visible
+            // to other processes' admission, and its build can be released while it still runs.
+            var testWorkers = Puck.Cli.Test.TestWorkers.OneShot;
             var language = ((checkout is null) ? null : new OperatorLanguage(
                 Check: (source, validate) => CheckSource(checkout: checkout, source: source, validate: validate),
                 Search: (query, limit) => SearchLibrary(checkout: checkout, limit: limit, query: query),

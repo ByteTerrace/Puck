@@ -4,7 +4,7 @@ using Puck.SignedDistance;
 namespace Puck.World.Client;
 
 public sealed partial class WorldEnvironmentResolve {
-    private WorldResolvedIndirect m_indirect = new(SdfIndirectGains.One, null, SdfIndirectApplication.Default, SdfIndirectBudget.Unbounded, default);
+    private WorldResolvedIndirect m_indirect = new(SdfIndirectGains.One, null, SdfIndirectApplication.Default, SdfIndirectBudget.Unbounded, default, default);
 
     private void WriteIndirect(WorldStateMirror mirror, WorldRenderIndirect? indirect) {
         var sources = indirect?.Sources;
@@ -24,7 +24,8 @@ public sealed partial class WorldEnvironmentResolve {
                 Contact: Scalar(mirror, indirect?.Apply?.Contact, 1f, WorldValueFields.IndirectContact, applySite)),
             new SdfIndirectBudget(RelightPerFrame: (indirect?.Budget?.RelightPerFrame ?? 0), TracePerFrame: (indirect?.Budget?.TracePerFrame ?? 0), Age: (indirect?.Budget?.Age ?? 0f)),
             new SdfIndirectLightingGrid(DirectionDegrees: (indirect?.LightingGrid?.DirectionDegrees ?? 0), Radiance: (indirect?.LightingGrid?.Radiance ?? 0),
-                Openings: (indirect?.LightingGrid?.Openings ?? 0)));
+                Openings: (indirect?.LightingGrid?.Openings ?? 0)),
+            (indirect?.Window?.Resolve() ?? default));
     }
 }
 /// <summary>The immutable indirect controls resolved through the environment's existing bindings and clocks.</summary>
@@ -33,4 +34,5 @@ public sealed partial class WorldEnvironmentResolve {
 /// <param name="Apply">Receiver-only controls.</param>
 /// <param name="Budget">The irradiance work each frame grants the volume; zero members are unbounded.</param>
 /// <param name="LightingGrid">The fixed grid for indirect captures; zero members leave values continuous.</param>
-public readonly record struct WorldResolvedIndirect(SdfIndirectGains Gains, int? Bounces, SdfIndirectApplication Apply, SdfIndirectBudget Budget, SdfIndirectLightingGrid LightingGrid);
+/// <param name="Window">Where the volume's windows stand and how its middle level spaces its probes; the default is neutral.</param>
+public readonly record struct WorldResolvedIndirect(SdfIndirectGains Gains, int? Bounces, SdfIndirectApplication Apply, SdfIndirectBudget Budget, SdfIndirectLightingGrid LightingGrid, SdfIndirectWindow Window);

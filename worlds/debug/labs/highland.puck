@@ -175,9 +175,7 @@ let highlandTrack = [
 let highlandTrackWidth = 4
 // The curve can dip a hair under its points where the climb begins, so the course is held at the floor's level.
 let highlandTrackCourse = map(course(highlandTrack, 4), p => [p[0], maximum(p[1], 0.06), p[2]])
-// Leg `i` of the track. Its embankment reaches from 22 cm under the gravel's top to a metre under the floor at the leg's
-// higher end (`deep`): deep enough that its smooth blend (which swells a union by up to a quarter of its radius) stays
-// under the gravel.
+// One leg of the track between two course points.
 function highlandTrackLeg(i) = let a = highlandTrackCourse[i] in
 let b = highlandTrackCourse[(i + 1)] in
 let run = hypotenuse((b[0] - a[0]), (b[2] - a[2])) in
@@ -186,6 +184,8 @@ let turn = compose(
   rotate([0, 1, 0], (arcTangent2((b[0] - a[0]), (b[2] - a[2])) * 1rad)),
   rotate([1, 0, 0], (0 - pitch))
 ) in
+// The embankment reaches from 22 cm under the gravel's top to a metre under the floor at the leg's higher end:
+// deep enough that its smooth blend (which swells a union by up to a quarter of its radius) stays under the gravel.
 let deep = ((maximum(a[1], b[1]) / 2) + 0.6) in
 let shoulder = ((highlandTrackWidth / 2) + 1.2) in
 {

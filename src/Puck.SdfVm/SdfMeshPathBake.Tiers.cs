@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Numerics;
 using Puck.Abstractions;
-using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.SignedDistance;
 
@@ -17,10 +16,11 @@ public sealed partial class SdfMeshPathBake {
     // its new program's index; one left standing off this list is finished by nothing and holds a ladder bake forever.
     private readonly List<Group> m_replacing = [];
 
-    // The groups whose demanded tier is finer than the one they draw, as of the latest frame, the worst owed error among
+    // The groups that still owe a finer tier, as of the latest decision, the worst owed error among
     // them in display pixels and the longest owed interval in frames; the worst of each before every group first landed
     // (the warm-up, NoteOwed) and since; and the finer tiers that landed, those the library already held among them.
     private int m_tiersOwed;
+    private readonly int[] m_tiersDropped = new int[(int)TierDecline.Evicted + 1];
     private float m_owedError;
     private int m_owedFrames;
     private float m_warmupWorstOwedError;
@@ -146,7 +146,7 @@ public sealed partial class SdfMeshPathBake {
         }
     }
     private static bool MeshedNothingPastFloor(Group group) =>
-        (group.Done && !group.Failed && (group.Mesh is null) && (group.Replaces is null) && (group.Tier > group.FloorTier));
+        (group.EmptyResult && group.Replaces is null && group.Tier > group.FloorTier);
     // Whether a group the bake held has nothing to draw: none, or one still bringing its floor with nothing shown yet. A
     // planned group whose shape only such groups held plans its floor first (Tiers, HeldTiers.PlansFloor).
     private static bool Arrives(Group? old) => ((old is null) || ((old.Shown is null) && old.AtFloor));
@@ -221,29 +221,23 @@ public sealed partial class SdfMeshPathBake {
     // The metres one display pixel covers at a shared geometry's box, given in the geometry's own frame, from the demand
     // point that sees one of its copies finest, in the geometry's units; infinity, and no point, with no copy. Also the
     // fewest units a copy is measured in.
-    // Each copy's box is read once and held on this thread (SdfMeshDemand.ReadBoxes), with the copies' scales, for the
-    // bounds a measure then reads at each (SdfMeshDemand.HeldBoundsOf).
-    private float CopiesPixel(IReadOnlyList<int> copies, Vector3 center, Vector3 half, out int point, out float units) {
-        var count = copies.Count;
+    // Box queries share the demand's bounded projection cache, including the later bounds query for the selected tier.
+    private float CopiesPixel(IReadOnlyList<int> copies, Vector3 center, Vector3 half, out int point, out float units) =>
+        CopiesPixel(copies: copies, center: center, half: half, point: out point, units: out units, priority: out _);
 
-        if (m_copyCenters.Length < count) {
-            var capacity = ArrayCapacity.Grown(m_copyCenters.Length, count);
-
-            m_copyCenters = new Vector3[capacity];
-            m_copyHalves = new Vector3[capacity];
-            m_copyScales = new float[capacity];
-        }
-        for (var copy = 0; (copy < count); copy++) { (m_copyCenters[copy], m_copyHalves[copy], m_copyScales[copy]) = CopyBox(center: center, copy: copies[copy], half: half); }
-        Demand.ReadBoxes(centers: m_copyCenters.AsSpan(start: 0, length: count), halves: m_copyHalves.AsSpan(start: 0, length: count));
-
+    private float CopiesPixel(IReadOnlyList<int> copies, Vector3 center, Vector3 half, out int point, out float units, out float priority) {
         var finest = float.PositiveInfinity;
 
         point = -1;
         units = float.PositiveInfinity;
-        for (var copy = 0; (copy < count); copy++) {
-            var pixel = (Demand.HeldPixelAt(box: copy, point: out var seen) / m_copyScales[copy]);
+        priority = 0f;
+        foreach (var copy in copies) {
+            var (copyCenter, copyHalf, copyUnits) = CopyBox(center: center, copy: copy, half: half);
+            var displayPixel = Demand.PixelAt(center: copyCenter, half: copyHalf, point: out var seen);
+            var pixel = displayPixel / copyUnits;
 
-            units = MathF.Min(x: units, y: m_copyScales[copy]);
+            priority = MathF.Max(priority, SdfMeshDemand.PriorityOf(pixel: displayPixel, half: copyHalf));
+            units = MathF.Min(x: units, y: copyUnits);
             if (pixel < finest) {
                 finest = pixel;
                 point = seen;
@@ -253,12 +247,8 @@ public sealed partial class SdfMeshPathBake {
 
         return finest;
     }
-    // The copies' boxes and scales the latest CopiesPixel read.
-    private Vector3[] m_copyCenters = [];
-    private Vector3[] m_copyHalves = [];
-    private float[] m_copyScales = [];
-    // Retires each replaced group whose replacement has landed and taken the draws (Group.Ahead), and hands back one
-    // whose replacement meshed nothing: the one step every tier's replacement (Retier) ends in. Under the gate.
+    // Reconciles group ownership after the draw decision. An unusable candidate gives the place back to the
+    // predecessor. A ready one releases it only after it has the draws.
     private void FinishReplacements() {
         for (var at = (m_replacing.Count - 1); (at >= 0); at--) {
             var group = m_replacing[at];
@@ -274,20 +264,22 @@ public sealed partial class SdfMeshPathBake {
                 FinishFill(fill: group, index: index, replaced: replaced);
                 continue;
             }
-            if (group.Declined) {
-                m_replacing.RemoveAt(index: at);
-                replaced.RetierRefused = true;
-                GiveBack(index: index, replaced: replaced, replacement: group);
-                continue;
-            }
-            if (!group.Done || group.Ahead) { continue; }
+            if (!group.Done || group.RetryPending || group.Ahead) { continue; }
             m_replacing.RemoveAt(index: at);
             // A finer rung taken because the replaced one meshed nothing takes its place whatever it meshed, so the next
             // decision steps down from it (MeshedNothingPastFloor).
-            if ((group.Mesh is null) && ((replaced.Mesh is not null) || (group.Tier > replaced.Tier))) {
+            var placementGiveBack = group.PlacementRefused && replaced.Shown is { } prior &&
+                m_observedTables is { } tables && PlacementOf(tables, prior) == AheadState.Stands;
+            if (((group.Failed || group.ShapeRefused || placementGiveBack || group.EmptyResult) &&
+                replaced is { DrawsOwn: true, Shown: not null }) || (group.EmptyResult && group.Tier > replaced.Tier)) {
                 // The replaced group keeps drawing, and a finer tier is not tried until the demand asks another; the
                 // replacement retires, letting go of the floor it kept.
-                replaced.RetierRefused = true;
+                replaced.DeclinedTier = group.CpuOutcome switch {
+                    SdfProductOutcome.Empty => TierDecline.Empty,
+                    SdfProductOutcome.Failed => TierDecline.Failed,
+                    SdfProductOutcome.ShapeRefused => TierDecline.ShapeRefused,
+                    _ => TierDecline.PlacementRefused,
+                };
                 GiveBack(index: index, replaced: replaced, replacement: group);
                 continue;
             }
@@ -298,9 +290,16 @@ public sealed partial class SdfMeshPathBake {
             replaced.Retired = true;
             group.Replaces = null;
             Touch(group: group);
-            if (group.FirstDetail) { m_floorsRaised++; } else if (group.Tier > replaced.Tier) { m_coarsened++; } else { m_retiers++; }
+            if (group.Evicted) {
+                if (group.Shown is not null) {
+                    m_evicted++;
+                    m_evictedBytes -= group.RetierDeltaBytes;
+                }
+            } else {
+                if (group.FirstDetail) { m_floorsRaised++; } else if (group.Tier > replaced.Tier) { m_coarsened++; } else { m_retiers++; }
+                if (group.Stored) { m_retiersReused++; }
+            }
             group.FirstDetail = false;
-            if (group.Stored) { m_retiersReused++; }
             group.RetierDeltaBytes = 0L;
             NoteOwed(error: 0f, frames: group.OwedFrames);
             group.OwedFrames = 0;
@@ -407,12 +406,7 @@ public sealed partial class SdfMeshPathBake {
         candidates.Clear();
         spare.Clear();
         firsts.Clear();
-
-        // A second scene of a world another residency draws follows that residency's tiers, group by group.
-        var board = FollowedTiers(frame: frame);
-        var follow = m_followCandidates;
-
-        follow.Clear();
+        Array.Clear(m_tiersDropped);
 
         // Only the groups the demand watch measured or the list set since they last stood (Attend): every other group
         // demands the tier it draws, with nothing owed and nothing in flight, so it adds nothing below.
@@ -434,11 +428,7 @@ public sealed partial class SdfMeshPathBake {
             var demanded = DemandedTierOf(group: group, pixel: pixel);
             // The tier a frame draws is the replaced group's while a replacement is still to land.
             var resident = (group.Replaces ?? group).Tier;
-            var leadTier = 0;
-            var led = ((board is not null) && board.TryGet(demanded: demanded, shape: group.Shape, tier: out leadTier));
-
-            if (led) { demanded = leadTier; }
-            else if (float.IsPositiveInfinity(pixel) && (demanded > resident)) {
+            if (float.IsPositiveInfinity(pixel) && (demanded > resident)) {
                 // A reader can return on a cut. Release detail to the floor already held for this shape.
                 // Keep the current product until a reader or a real eviction requires another bake.
                 demanded = (group.CurrentFloor is not null && !group.Live && group.FloorVerdict?.Declined != true)
@@ -452,7 +442,7 @@ public sealed partial class SdfMeshPathBake {
             // that comes back asks the rung then.
             if (!float.IsPositiveInfinity(pixel) && MeshedNothingPastFloor(group: group)) { demanded = Math.Min(val1: demanded, val2: (resident - 1)); }
 
-            Decide(group: group, index: index, pixel: pixel, demanded: demanded, resident: resident, led: led);
+            Decide(group: group, index: index, pixel: pixel, demanded: demanded, resident: resident);
             if ((demanded == resident) && !group.FirstDetailOwed && (group.Replaces is null)) {
                 attention.Drop(group: group);
                 continue;
@@ -464,10 +454,16 @@ public sealed partial class SdfMeshPathBake {
 
         // Reads one group's demanded tier against the one it draws: a first detail it owes, a finer tier it owes or a
         // coarser one it could give back, each counted and, past its hold, a candidate.
-        void Decide(Group group, int index, float pixel, int demanded, int resident, bool led) {
+        void Decide(Group group, int index, float pixel, int demanded, int resident) {
+            group.FarHeldBack = false;
             if (demanded != group.DemandedTier) {
                 group.DemandedTier = demanded;
-                group.RetierRefused = false;
+                group.DeclinedTier = TierDecline.None;
+                group.OwedFrames = 0;
+            }
+            if (group.RetryPending || group.Failed || group.ShapeRefused || group.PlacementRefused) {
+                if (!group.RetryPending) { group.FirstDetailOwed = false; }
+                return;
             }
             // A floor planned on arrival starts its demanded tier once it has landed, with no hold, whatever the budget:
             // the arrival's detail is what a first plan at the demanded tier would have baked.
@@ -480,17 +476,6 @@ public sealed partial class SdfMeshPathBake {
                     if (group.Done && (group.Replaces is null) && !group.Ahead) { firsts.Add(item: ((AwaitedByStandIn(group: group) ? float.NegativeInfinity : pixel), index, demanded, group)); }
                     return;
                 }
-            }
-            // A group the world's own residency draws takes that residency's tier at once, with no hold and whatever the
-            // budget: the mesh is already placed for the other residency, so following costs no bytes, and a tier of this
-            // scene's own choosing would be placed beside it.
-            if (led) {
-                group.OwedFrames = 0;
-                group.SpareFrames = 0;
-                if ((demanded != resident) && group.Done && (group.Replaces is null) && !group.RetierRefused && !group.Ahead && !group.Failed && ((demanded < resident) || (group.Mesh is not null))) {
-                    follow.Add(item: (index, demanded));
-                }
-                return;
             }
             if (demanded >= resident) {
                 group.OwedFrames = 0;
@@ -513,14 +498,14 @@ public sealed partial class SdfMeshPathBake {
                     group.SpareMovedFrames = group.SpareFrames;
                     group.SpareMovedRung = rung;
                 }
-                if (!group.Done || (group.Replaces is not null) || group.RetierRefused || group.Ahead) { return; }
+                if (!group.Done || (group.Replaces is not null) || group.DeclinedTier != TierDecline.None || group.Ahead) { return; }
 
                 var bytes = group.PlacedBytes;
                 var saving = (bytes - SdfMeshTier.BytesAt(bytes: bytes, from: resident, to: demanded));
 
                 // Counted whether or not the group has waited its hold: what every spare tier would give back.
                 spareSaving = spareSaving.AddSaturating(right: saving);
-                if (group.SpareFrames < SdfMeshTier.HoldFrames) {
+                if (!StoodHold(frames: group.SpareFrames, elapsed: elapsed)) {
                     sparesWaiting++;
                     return;
                 }
@@ -533,7 +518,11 @@ public sealed partial class SdfMeshPathBake {
             // frame draws coarser than its demand: a group that meshed nothing owes its finer rung but adds no error.
             var drawing = (group.Replaces ?? group);
 
-            if (!drawing.Done) {
+            // A terminal attempt leaves its predecessor drawing. This demand has an answer until it asks another
+            // tier, so it contributes to the declined count instead of keeping the debt clock running.
+            var declined = group.DeclinedTier;
+            if (declined != TierDecline.None) { m_tiersDropped[(int)declined]++; }
+            if (!drawing.Done || declined != TierDecline.None) {
                 group.OwedFrames = 0;
                 return;
             }
@@ -545,8 +534,8 @@ public sealed partial class SdfMeshPathBake {
             }
             // A group that meshed nothing owes its finer tier like any other: a finer lattice may find the surface its
             // cells stepped over, and one that finds none takes its place and owes nothing more.
-            if (!group.Done || group.Failed || (group.Replaces is not null) || group.RetierRefused || group.Ahead) { return; }
-            if (group.OwedFrames < SdfMeshTier.HoldFrames) {
+            if (!group.Done || (group.Replaces is not null) || group.Ahead) { return; }
+            if (!StoodHold(frames: group.OwedFrames, elapsed: elapsed)) {
                 owedWaiting++;
                 return;
             }
@@ -573,18 +562,6 @@ public sealed partial class SdfMeshPathBake {
         firstsInFlight += firstsStarted;
         firstsOwed = m_firstDetailsOwed;
 
-        foreach (var (index, tier) in follow) {
-            if (inFlight >= SdfMeshTier.MaxInFlight) { break; }
-
-            var started = Retier(delta: 0L, frame: frame, index: index, old: m_groups[index], tier: tier);
-
-            if (started == TierStart.None) { continue; }
-            if (started == TierStart.Baking) {
-                inFlight++;
-                replaced = true;
-            }
-            m_tiersFollowed++;
-        }
         foreach (var (_, index, tier) in candidates) {
             var old = m_groups[index];
             var bytes = old.PlacedBytes;
@@ -593,6 +570,7 @@ public sealed partial class SdfMeshPathBake {
             // A finer tier the budget has no room for waits, the finest demand first in line for what is freed, and what
             // it would add is asked of the room the other residencies leave.
             if ((heldBack > 0) || (delta > (budget - filled))) {
+                old.FarHeldBack = true;
                 heldBack++;
                 wanted = wanted.AddSaturating(right: delta);
                 continue;
@@ -680,10 +658,10 @@ public sealed partial class SdfMeshPathBake {
                 CanLower: (!over && (firstsInFlight == 0) && (firstsOwed == 0) && ((bias == 0) || (FinerBytes(bias: bias).AddSaturating(right: (filled - named)) <= target))),
                 Elapsed: elapsed,
                 Floored: floored,
-                Over: over
+                Over: over,
+                DemandRevision: Demand.Revision
             )));
         }
-        PublishTiers(frame: frame);
         // A ladder bake's detail is settled once every drawn geometry's other rungs stand in the store too.
         var ladders = ((Library.Policy == SdfMeshCachePolicy.Ladder) ? FillLadders(fills: fills) : default);
 
@@ -701,17 +679,52 @@ public sealed partial class SdfMeshPathBake {
             Over: over,
             Spares: (spare.Count + sparesWaiting + coarsening),
             Bias: bias,
-            Ladders: ladders
+            Ladders: ladders,
+            BiasFalls: ((m_detail?.Selector.FallPending ?? false) && FallReplans(bias: Volatile.Read(location: ref m_bias)))
         );
         var quiet = (hold.Holds ? 0 : Math.Min(val1: (m_detailQuiet + elapsed), val2: SdfMeshTier.SettleFrames));
 
         // The decision that would settle the detail first proves the attention list held every group it had to read.
-        if ((quiet >= SdfMeshTier.SettleFrames) && (m_detailQuiet < SdfMeshTier.SettleFrames) && (board is null) && (AuditUnattended() is var missed and > 0)) {
-            hold = hold with { Missed = missed };
-            quiet = 0;
+        if ((quiet >= SdfMeshTier.SettleFrames) && (m_detailQuiet < SdfMeshTier.SettleFrames)) {
+            if (AuditUnattended() is var missed and > 0) {
+                hold = hold with { Missed = missed };
+                quiet = 0;
+            } else {
+                m_settledRevision = Demand.Revision;
+                m_settledBias = Volatile.Read(location: ref m_bias);
+            }
         }
         m_detailHold = hold;
         Volatile.Write(location: ref m_detailQuiet, value: quiet);
+    }
+    // Whether a demand counted `frames` up to this decision has stood for the hold (SdfMeshTier.HoldFrames). A decision
+    // runs once every SdfMeshTier.MeasureFrames frames and adds the frames since the one before, but the decision that first
+    // sees a demand has no reading of it over those frames: the hold is counted from that decision, so a demanded tier must
+    // be read at two decisions, a hold apart, before a group is planned again at it, and a demand that flips between two
+    // rungs from one decision to the next re-plans nothing.
+    private static bool StoodHold(int frames, int elapsed) => ((frames - elapsed) >= SdfMeshTier.HoldFrames);
+
+    // Where the detail last settled: the demand points' revision (SdfMeshDemand.Revision) and the bias, or -1 before the
+    // first settle; and the tiers started since, by what moved after it. A start with the demand and the bias where the
+    // settle left them is a re-plan no reader asked for (still, split finer and coarser); a start after a bias step names
+    // the budget (bias), and one after a reader moved names the demand (moved). world.residency reads them as
+    // retiers-after-settle.
+    private long m_settledRevision = -1L;
+    private int m_settledBias;
+    private (long Moved, long Bias, long StillFiner, long StillCoarser) m_retiersAfterSettle;
+
+    // Counts a tier started (Retier) against the latest settle.
+    private void NoteRetierAfterSettle(int tier, int from) {
+        if (m_settledRevision < 0L) { return; }
+        if (Demand.Revision != m_settledRevision) {
+            m_retiersAfterSettle.Moved++;
+        } else if (Volatile.Read(location: ref m_bias) != m_settledBias) {
+            m_retiersAfterSettle.Bias++;
+        } else if (tier < from) {
+            m_retiersAfterSettle.StillFiner++;
+        } else {
+            m_retiersAfterSettle.StillCoarser++;
+        }
     }
     // The groups the latest settle audits found the attention list missed (AuditUnattended), since the bake began.
     private long m_watchMissed;
@@ -719,9 +732,8 @@ public sealed partial class SdfMeshPathBake {
     // list demands the tier it draws (the demand watch's header). Measures every listed group off the list that draws a
     // mesh of its own afresh (MeasurePixel), and attends each whose demand asks a finer tier than it draws, with that
     // pixel, so the next decision owes it that tier and the detail stays unsettled until it lands; the first such group
-    // is named on stderr, since a miss is a hole in the watch's routes. Answers how many it found. A group no point
-    // demands (an infinite pixel), or one whose tier another residency leads (the caller audits no follower), owes no
-    // finer tier here. Runs only at the settle edge, so a settled scene pays one walk per settling. Under the gate, on the
+    // is named on stderr. A group no observer demands owes no finer tier here. The audit runs at the settle edge,
+    // under the gate, on the
     // frame's thread.
     private int AuditUnattended() {
         var missed = 0;
@@ -731,7 +743,7 @@ public sealed partial class SdfMeshPathBake {
 
             var drawing = (group.Replaces ?? group);
 
-            if (!drawing.Done || drawing.Failed || (drawing.Mesh is null)) { continue; }
+            if (!drawing.Done || drawing.Failed || drawing.PlacementRefused || (drawing.Mesh is null)) { continue; }
 
             var stored = group.DemandPixel;
             var pixel = MeasurePixel(group: group, point: out _);
@@ -740,7 +752,7 @@ public sealed partial class SdfMeshPathBake {
             if (!float.IsFinite(f: pixel) || (demanded >= drawing.Tier)) { continue; }
             if (missed++ == 0) {
                 EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
-                    handler: $"[sdf.mesh-bake] watch-missed residency={Residency} {group.State()} drawn-tier={drawing.Tier} demanded-tier={demanded} pixel={pixel:0.####} stored-pixel={stored:0.####} demanded-before={group.DemandedTier} measured-at={group.Watch.Stamp} frustum-watch={group.FrustumWatch}"));
+                    handler: $"[sdf.mesh-bake] watch-missed residency={Residency} {group.State()} drawn-tier={drawing.Tier} demanded-tier={demanded} pixel={pixel:0.####} stored-pixel={stored:0.####} demanded-before={group.DemandedTier} measured-at={group.Watch.Stamp} plane-slack={group.Watch.PlaneSlack}"));
             }
             group.DemandPixel = pixel;
             Attend(group: group);
@@ -748,95 +760,40 @@ public sealed partial class SdfMeshPathBake {
         m_watchMissed += missed;
         return missed;
     }
-    // The groups a second scene's decision moves to the tier the world's own residency draws, the tiers it has followed,
-    // and the board revision and product revision it last read and published at.
-    private readonly List<(int Index, int Tier)> m_followCandidates = [];
-    private long m_tiersFollowed;
-    // The followed board's last census (FollowedTiers): the groups it leads, those of them drawn at another tier, and the
-    // groups and placed bytes it leads none of.
-    private (int Led, int Apart, int Unled, long UnledBytes) m_boardCensus;
-    private long m_followedRevision = -1L;
-    private long m_publishedRevision = -1L;
-    private object? m_publishedWorld;
-
-    // The tiers this bake follows, when its frame is of a second scene of a world another residency draws
-    // (SdfFrameContent.DemandWorld with SdfFrameContent.DemandViews); null otherwise. Every group is decided again when
-    // the board has moved, since a group whose own demand stands still is on no list.
-    private SdfMeshLibrary.TierBoard? FollowedTiers(SdfFrame frame) {
-        if ((frame.Content.DemandWorld is not { } world) || (frame.Content.DemandViews.Count == 0)) {
-            m_followedRevision = -1L;
-            return null;
-        }
-
-        var board = Library.TiersOf(world: world);
-        var revision = board.Revision;
-
-        if (revision != m_followedRevision) {
-            m_followedRevision = revision;
-
-            var (led, unled, unledBytes, apart) = (0, 0, 0L, 0);
-
-            foreach (var group in m_groups) {
-                if (group.Retired || !group.Listed) { continue; }
-                if (group.HasDemandBox) { Attend(group: group); }
-                // What the board leads, as world.residency reads it: the groups the world's own residency draws, those it
-                // draws at no tier this bake draws now, and the groups and bytes whose shape it does not draw at all.
-                var resident = (group.Replaces ?? group).Tier;
-
-                if (board.TryGet(demanded: resident, shape: group.Shape, tier: out var tier)) {
-                    led++;
-                    if (tier != resident) { apart++; }
-                } else {
-                    unled++;
-                    unledBytes += group.PlacedBytes;
-                }
-            }
-            m_boardCensus = (led, apart, unled, unledBytes);
-        }
-        return board;
-    }
-    // Publishes the tier each group draws, by its shape, when this bake's frame is of the residency that draws a world
-    // for the presentation and its products have changed since it last published.
-    private void PublishTiers(SdfFrame frame) {
-        if ((frame.Content.DemandWorld is not { } world) || (frame.Content.DemandViews.Count != 0)) { return; }
-        if ((m_publishedRevision == m_productRevision) && ReferenceEquals(objA: world, objB: m_publishedWorld)) { return; }
-        m_publishedRevision = m_productRevision;
-        m_publishedWorld = world;
-        Library.TiersOf(world: world).Publish(state: m_groups, list: static (groups, add) => {
-            foreach (var group in groups) {
-                if (group.Retired || !group.Listed) { continue; }
-                add(arg1: group.Shape, arg2: (group.Replaces ?? group).Tier);
-            }
-        });
-    }
     // Whether another half rung of bias would relieve the budget: some group drawing a mesh of its own would then demand a
     // coarser tier no finer than the one it draws, so it turns spare (given back coarser) or stops owing the finer tier it
     // waits on (held back). A demand that moves on a group drawing nothing (an arrival whose floor has not landed, a world
     // whose bake has not sampled) frees no byte, and neither does one that moves between two tiers both finer than the
     // drawn one: the bias stops where no rise moves a drawn tier (SdfMeshTier.Demanded never coarsens past the floor).
-    private bool BiasRelieves(int bias) {
+    private bool BiasRelieves(int bias) => BiasMovesDrawn(bias: bias, rise: true);
+    // Whether the bias falling half a rung from `bias` would re-plan a tier this bake draws: some group drawing a mesh would
+    // then demand a finer tier than both its present demand and the tier it draws. A pending fall holds the settle only
+    // here, so a residency the fall leaves alone (one with no groups, or every group at its finest) settles.
+    private bool FallReplans(int bias) => ((bias > 0) && BiasMovesDrawn(bias: bias, rise: false));
+    // The one walk both read: whether a half rung of bias up (rise) or down from `bias` moves some drawn group's demand past
+    // the tier it draws, in that direction.
+    private bool BiasMovesDrawn(int bias, bool rise) {
         foreach (var group in m_groups) {
             if (group.Retired || !group.Listed || !group.HasDemandBox || float.IsNaN(f: group.DemandPixel)) { continue; }
 
             var drawn = (group.Replaces ?? group);
 
-            if (!drawn.Done || (drawn.Mesh is null)) { continue; }
+            if (!drawn.Done || drawn.PlacementRefused || (drawn.Mesh is null)) { continue; }
 
             var finest = FinestTierNow(group: group);
             var now = SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: finest, floor: group.FloorTier, halfRungs: bias, pixel: group.DemandPixel);
-            var risen = SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: finest, floor: group.FloorTier, halfRungs: (bias + 1), pixel: group.DemandPixel);
+            var moved = SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: finest, floor: group.FloorTier, halfRungs: (rise ? (bias + 1) : (bias - 1)), pixel: group.DemandPixel);
 
-            if ((risen > now) && (risen >= drawn.Tier)) { return true; }
+            if (rise ? ((moved > now) && (moved >= drawn.Tier)) : ((moved < now) && (moved < drawn.Tier))) { return true; }
         }
         return false;
     }
-
     // What the latest tier decision found keeping the detail from settled (DetailSettled), one count or flag a reason: a
     // tier started this decision, replacements still baking or landing ahead of the draws, owed finer tiers waiting their
     // hold, first details in flight or owed, a budget that presses on something it can still coarsen (over its budget,
     // with spare groups or the bias short of its most), and a ladder still being filled.
-    private readonly record struct DetailHold(bool Replaced, int InFlight, int Landing, int OwedWaiting, int FirstsInFlight, int FirstsOwed, bool Pressing, bool Over, int Spares, int Bias, LadderHold Ladders, int Missed = 0) {
-        public bool Holds => (Replaced || (InFlight > 0) || (Landing > 0) || (OwedWaiting > 0) || (FirstsInFlight > 0) || (FirstsOwed > 0) || Pressing || Ladders.Holds || (Missed > 0));
+    private readonly record struct DetailHold(bool Replaced, int InFlight, int Landing, int OwedWaiting, int FirstsInFlight, int FirstsOwed, bool Pressing, bool Over, int Spares, int Bias, LadderHold Ladders, int Missed = 0, bool BiasFalls = false) {
+        public bool Holds => (Replaced || (InFlight > 0) || (Landing > 0) || (OwedWaiting > 0) || (FirstsInFlight > 0) || (FirstsOwed > 0) || Pressing || Ladders.Holds || (Missed > 0) || BiasFalls);
 
         public override string ToString() {
             var parts = new List<string>();
@@ -850,6 +807,7 @@ public sealed partial class SdfMeshPathBake {
             if (Pressing) { parts.Add(item: $"the budget presses (over={(Over ? 1 : 0)} spares={Spares} bias={Bias}/{SdfMeshTier.MaxBias})"); }
             if (Ladders.Holds) { parts.Add(item: $"a ladder is still filling ({Ladders})"); }
             if (Missed > 0) { parts.Add(item: $"{Missed} group(s) owing a finer tier the demand watch missed"); }
+            if (BiasFalls) { parts.Add(item: $"the bias falls from {Bias} once its quiet wait passes"); }
             return string.Join(separator: ", ", values: parts);
         }
     }
@@ -900,7 +858,8 @@ public sealed partial class SdfMeshPathBake {
             // The floor's place is the list's record of it, which a restart since the decision may have moved.
             var index = floor.Index;
 
-            if (!GroupList.Holds(group: floor) || !floor.FirstDetailOwed || floor.Retired || !floor.Done || (floor.Replaces is not null) || floor.Ahead) { continue; }
+            if (!GroupList.Holds(group: floor) || !floor.FirstDetailOwed || floor.Retired || !floor.Done || (floor.Replaces is not null) ||
+                floor.Ahead || floor.RetryPending || floor.Failed || floor.ShapeRefused || floor.PlacementRefused) { continue; }
             floor.FirstDetailOwed = false;
             m_firstDetailsOwed--;
 
@@ -917,18 +876,21 @@ public sealed partial class SdfMeshPathBake {
         }
         return started;
     }
-    // How a tier's replacement started (StartReplacement): none started, so the group is not asked that tier again until
-    // its demand names another (Group.RetierRefused); the library's mesh landed at once; or it bakes or loads while the
+    // How a tier's replacement started (StartReplacement): none started; the library's mesh landed at once;
+    // or it bakes or loads while the
     // mesh it replaces keeps drawing. Only a replacement that bakes or loads keeps the detail unsettled: one the library
     // held moves the detail between meshes already held and settles nothing (Group.Took).
     private enum TierStart : byte { None, Landed, Baking }
+
+    // A terminal answer for the group's current demanded tier. Retier clears it when the demand names a different rung.
+    private enum TierDecline : byte { None, Empty, Failed, ShapeRefused, PlacementRefused, NoPlan, Evicted }
 
     // Plans a group again at another tier, as Plan would plan it at this frame, and starts it in the group's place: the
     // library's mesh of that geometry lands at once, and otherwise the group bakes (or loads from the store) while the
     // mesh it replaces keeps drawing. The delta is the bytes of mesh region the replacement is expected to add; a first
     // detail replaces a floor planned on arrival, outside the budget. `pressed` lets a coarser tier land on a stored rung
     // coarser than the one asked, for a budget that presses for the bytes (DemandRung).
-    private TierStart Retier(SdfFrame frame, int index, Group old, int tier, long delta, bool first = false, bool pressed = false) {
+    private TierStart Retier(SdfFrame frame, int index, Group old, int tier, long delta, bool first = false, bool pressed = false, bool retry = false) {
         var plans = new List<Group> { old };
 
         _ = SdfMeshBakeGroup.Refresh(
@@ -947,40 +909,47 @@ public sealed partial class SdfMeshPathBake {
         // A dynamic slot no active instance rides any more plans nothing, and the next program drops the group; until then
         // it is not asked this tier again, or every decision would ask it and the detail would never settle.
         if (ReferenceEquals(objA: group, objB: old)) {
-            old.RetierRefused = true;
+            old.DeclinedTier = TierDecline.NoPlan;
             return TierStart.None;
         }
-        group.FirstDetail = first;
+        group.FirstDetail = first || (retry && old.FirstDetail);
+        group.FailureRetried = retry && old.Failed;
+        group.FirstDetailOwed = group.FailureRetried && old.FirstDetailOwed;
+        if (retry && !old.Failed) { group.DeclinedTier = TierDecline.PlacementRefused; }
         group.RetierDeltaBytes = delta;
         group.OwedFrames = old.OwedFrames;
         group.DemandedTier = old.DemandedTier;
         group.DemandPixel = old.DemandPixel;
-        return StartReplacement(group: group, index: index, old: old, pressed: pressed);
+
+        var started = StartReplacement(group: group, index: index, old: old, pressed: pressed, retry: retry);
+
+        if (started != TierStart.None && tier != old.Tier) { NoteRetierAfterSettle(from: old.Tier, tier: tier); }
+        return started;
     }
     // Starts a replacement planned for a landed group in that group's place: the library's mesh of its geometry is its
     // product at once, and otherwise it bakes (or loads from the store); the mesh it replaces keeps drawing until the
     // product stands in the mesh region. FinishReplacements retires the replaced group once the product has the draws.
     // Under the gate. `pressed` as Retier takes it.
-    private TierStart StartReplacement(Group group, Group old, int index, bool pressed = false) {
+    private TierStart StartReplacement(Group group, Group old, int index, bool pressed = false, bool retry = false) {
         var eviction = group.Evicted;
         var fill = group.Fill;
         // A tier of a live group is live: its tiers bake as its steps do, and no cache holds them.
         group.InheritLive(from: old);
         // A bake that starts from a shipped cache counts each rung asked that the cache did not carry, before the stored
         // rung below or a bake answers it.
-        if ((Library.Policy == SdfMeshCachePolicy.Stored) && !group.Live && !Stores(group: group, identity: Identity.Value)) {
+        if (!eviction && !retry && (Library.Policy == SdfMeshCachePolicy.Stored) && !group.Live && !Stores(group: group, identity: Identity.Value)) {
             CountRungMissed(asked: group, drawn: old.Tier, why: (group.FirstDetail ? "first-detail" : ((group.Tier < old.Tier) ? "finer" : "coarser")));
         }
         // A bake takes a stored rung that answers the tier asked before it bakes one the store lacks.
         var floor = old.AcquireFloorFor(planned: group);
-        if (floor is null && DemandRung(drawn: old.Tier, identity: Identity.Value, planned: group, pressed: pressed) is { } rung) {
+        if (!retry && !eviction && floor is null && DemandRung(drawn: old.Tier, identity: Identity.Value, planned: group, pressed: pressed) is { } rung) {
             rung.FirstDetail = group.FirstDetail;
             rung.RetierDeltaBytes = group.RetierDeltaBytes;
             rung.OwedFrames = group.OwedFrames;
             rung.InheritLive(from: old);
             group.Retired = true;
             group = rung;
-        } else if (floor is null && group.FirstDetail && old.Stored && !group.Live && !Stores(group: group, identity: Identity.Value)) {
+        } else if (!retry && floor is null && group.FirstDetail && old.Stored && !group.Live && !Stores(group: group, identity: Identity.Value)) {
             // A first detail raising a floor the store brought, whose tier no stored rung answers, is no arrival's own
             // bake: the run that stored the floor held that tier back or never asked it. It is left to the tier
             // decisions as an owed finer tier, under the hold and the budget, rather than baked outside them.
@@ -993,26 +962,30 @@ public sealed partial class SdfMeshPathBake {
             (group.Dynamic && Library.TryTakeForm(form: group.Form, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked));
         // An owed far product reads a group at its far tier whether or not a view does (FarDemand).
         var outside = (float.IsPositiveInfinity(old.DemandPixel) && !FarReads(group: group));
-        if (outside && !resident && !eviction && !fill) {
+        if (outside && !resident && !eviction && !fill && !retry) {
             // The queued tier may have lost its reader since it was chosen. Leave the old draws in
             // place. A later demand can request the tier again, including at the same resolution.
             group.Retired = true;
             return TierStart.None;
         }
-        SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierStarts);
-        if (outside) {
-            SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierStartsWithoutDemand);
+        if (!eviction && group.Tier != old.Tier) {
+            SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierStarts);
+            if (outside) { SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.TierStartsWithoutDemand); }
         }
         group.TakeDemandBox();
-        group.Replaces = old;
+        group.Replaces = retry ? old.Replaces : old;
+        if (retry) { old.Replaces = null; }
         Replace(group: group, index: index);
-        m_replacing.Add(item: group);
+        if (group.Replaces is not null) { m_replacing.Add(item: group); }
         ShowReplaced(group: group, old: old);
+        if (retry) {
+            m_retiredGroups.Add(old);
+            old.Retired = true;
+        }
         // The mesh of the geometry, or for a dynamic group the latest of its form, baked at another pose, as an
         // arriving group takes one (Place).
         if (resident) {
-            Draw(group: group, mesh: baked);
-            group.Done = true;
+            CompleteDraw(group, SdfProductOutcome.Ready, baked, tables: eviction ? m_observedTables : null);
             group.Stored = true;
             group.Took = true;
             return TierStart.Landed;

@@ -18,11 +18,16 @@ namespace Puck.Abstractions.Gpu;
 /// </summary>
 public sealed class GpuDeviceRetirement {
     private readonly Lock m_gate = new();
-    private readonly List<IDisposable> m_arrived = [];
-    private readonly List<IDisposable> m_taken = [];
-    private readonly GpuRetirementQueue<IDisposable> m_queue = new();
-    private readonly Action<IDisposable> m_release;
+    private readonly record struct Entry(IDisposable Item, long DeviceBytes);
+    private readonly List<Entry> m_arrived = [];
+    private readonly List<Entry> m_taken = [];
+    private readonly GpuRetirementQueue<Entry> m_queue = new();
+    private readonly Action<Entry> m_release;
     private List<Exception>? m_failures;
+    private long m_deviceBytes;
+
+    /// <summary>Gets the device bytes represented by retirements that still own their allocations.</summary>
+    public long PendingDeviceBytes => Interlocked.Read(ref m_deviceBytes);
 
     /// <summary>Initializes a new instance of the <see cref="GpuDeviceRetirement"/> class.</summary>
     public GpuDeviceRetirement() => m_release = Release;
@@ -40,12 +45,14 @@ public sealed class GpuDeviceRetirement {
     /// disposes it once a checkpoint queued after this call has completed, or at the next <see cref="Drain"/>. Any
     /// thread.</summary>
     /// <param name="item">The object; the retirement owns it from now on.</param>
+    /// <param name="deviceBytes">The outgoing device bytes released by disposal.</param>
     /// <exception cref="ArgumentNullException"><paramref name="item"/> is <see langword="null"/>.</exception>
-    public void Retire(IDisposable item) {
+    public void Retire(IDisposable item, long deviceBytes = 0L) {
         ArgumentNullException.ThrowIfNull(argument: item);
 
         lock (m_gate) {
-            m_arrived.Add(item: item);
+            m_arrived.Add(item: new Entry(item, deviceBytes));
+            Interlocked.Add(ref m_deviceBytes, deviceBytes);
         }
     }
     /// <summary>Queues a checkpoint behind every object retired since the last poll and disposes those whose checkpoint
@@ -99,11 +106,13 @@ public sealed class GpuDeviceRetirement {
             return true;
         }
     }
-    private void Release(IDisposable item) {
+    private void Release(Entry item) {
         try {
-            item.Dispose();
+            item.Item.Dispose();
         } catch (Exception error) {
             (m_failures ??= []).Add(item: error);
+        } finally {
+            Interlocked.Add(ref m_deviceBytes, -item.DeviceBytes);
         }
     }
     private void ThrowFailures() {

@@ -307,7 +307,7 @@ public static partial class WorldDocumentEmitter {
         for (var i = 0; (i < enumNode.Members.Count); i++) {
             var member = enumNode.Members[i].Name;
 
-            scope.Constants[QualifiedName.Parse(text: enumNode.Name).Append(member: member).ToString()] = new LiteralExpressionNode(Value: ((long)i));
+            scope.BindConstant(name: QualifiedName.Parse(text: enumNode.Name).Append(member: member).ToString(), expression: new LiteralExpressionNode(Value: ((long)i)));
 
             // A bare member reads as its ordinal, so it cannot share a spelling with a let or a module parameter. Two
             // enums may share a member, and each reads it qualified; the bare spelling then names no one ordinal, so
@@ -340,7 +340,7 @@ public static partial class WorldDocumentEmitter {
             var ordinal = new LiteralExpressionNode(Value: ((long)i));
 
             EnumMemberConstants.AddOrUpdate(key: ordinal, value: enumNode);
-            scope.Constants[member] = ordinal;
+            scope.BindConstant(name: member, expression: ordinal);
         }
     }
 

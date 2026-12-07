@@ -2104,13 +2104,13 @@ the extra shutdown ticks). Executable build reuse is reported separately.
 A worker process stays alive across its scenarios (the first boot in a process
 pays the one-time start-up; later boots are cheaper) and boots each scenario
 through the normal World composition root into a fresh native host with its own
-state directory. The CLI runs one batch per worker (`--test-batch`). The local
-Operator's `puck_test` runs the same verb on workers it keeps serving between
-calls (`--test-serve`, `TestWorkers.Held`), so a later call reuses their compiled
-code and kept evaluations. A worker retires when the World's sources change, after
-ten idle minutes, or with the adapter. Each batch on a kept worker is admitted
-as work inside that standing process: its reservation lasts for the batch alone,
-and the worker's own growth is not counted beside it (`HostReservationSink`). No authority, clock, session allocator, guest memory, client
+state directory. The CLI and the local Operator's `puck_test` run one batch per
+worker (`--test-batch`). A worker can also serve batch after batch
+(`--test-serve`, `TestWorkers.Held`), so a later run reuses its compiled code and
+kept evaluations. That stays off until other processes' admission can see a kept
+worker's batch and its build stays pinned while it runs. A directory's sweep stays
+inside the checkout it starts in. It descends into no nested checkout (a worktree
+under `.claude/worktrees`) and follows no link (`WorldCompileSession.TryCarriers`). No authority, clock, session allocator, guest memory, client
 input producer or schedule carries from one scenario to the next. Reproduction
 requires a capturable starting checkpoint. Native dependency validation,
 singleton identity in child scopes and caller ownership of supplied singleton
@@ -5873,8 +5873,7 @@ the bake being what sets a session's peak. That is five eighths of the machine: 
 10 GB private a windowed World read there, and above every profile's figure from 32 GB up. `HostLoadThresholds.ResidentFraction` (0.7) of the profile's expected
 private-byte peak is the private working-set fallback until the profile's private working set is measured. The ordinary host samplers feed this same tracker,
 including during a benchmark; no separate admission or sampling service runs.
-Pre-process reservations remain local and expire when a matching process appears
-or after `HostStartTracker.ReservationHold`. The wait is the same bounded, heartbeat-printing one, and a start the bound refuses fails with `HostAdmissionRefusedException`, which a verb reports as it reports any process that would not start. Every World joins a job the operating system ends with the CLI on Windows, so a killed verb leaves no World running. The in-process World boots of `bench` and `determinism` pass the admission through `WorldAdmission.WaitInProcess`, which returns the World's reservation: it shows no process to answer it, so it holds the World's expected peak until the World is disposed, and a row of Worlds booted one after another never stacks.
+A start's reservation stays local to the process that admitted it, and the start's launch (`WorldLaunch`) owns it: the launch ends it as soon as the World's process stands and is marked with its profile, so every reader counts it as a live start, or when the process has exited, and no reading is awaited to answer it. A reading taken before the reservation ended still counts it (`HostStartTracker.Epoch`), so a start never goes uncounted between a reading and its process. A start inside a process that already stands (a World booted by `WorldAdmission.WaitInProcess`, which `bench` and `determinism` use, or a serving test worker's next batch) holds its expected peak until the launch or the World's holder disposes it, so a row of them never stacks. A caller that owns no reservation (`puck lease`, `puck gate`) reserves nothing in its own process; another process counts the lease it holds from the lease's record. The wait is the same bounded, heartbeat-printing one, and a start the bound refuses fails with `HostAdmissionRefusedException`, which a verb reports as it reports any process that would not start. Every World joins a job the operating system ends with the CLI on Windows, so a killed verb leaves no World running.
 
 ### `puck lease list`—who holds what and who waits
 

@@ -23,30 +23,29 @@ public static partial class PuckPrinter {
     private static string CanonicalText(DocumentNode document) {
         var writer = new Writer(wraps: false);
 
-        writer.Document(document: (DocumentNode)Canonical.Instance.Of(node: document));
+        writer.Document(document: (DocumentNode)Canonical.Document.Of(node: document));
 
         return writer.ToString();
     }
 
     // Strips what a format may change without changing the document: trivia, an operand's
     // spacing and line breaks, and the parentheses a format wraps around a whole operand.
-    private sealed class Canonical : ISyntaxMap {
-        public static readonly Canonical Instance = new();
+    private sealed class Canonical(bool ungroupOperands) : ISyntaxMap {
+        public static readonly Canonical Document = new(ungroupOperands: true);
+        public static readonly Canonical Expression = new(ungroupOperands: false);
 
         public SyntaxNode Of(SyntaxNode node) {
             var mapped = node.MapChildren(map: this);
 
             mapped = (mapped switch {
-                OperandExpressionNode { Syntax: { } syntax } operand => (operand with {
+                OperandExpressionNode { Syntax: { } syntax } operand when ungroupOperands => (operand with {
                     Syntax = Syntax.Ungrouped(node: syntax),
                     Text = Syntax.PrintSyntax(atom: index => PrintExpression(expression: operand.Atoms[index].Value), syntax: Syntax.Ungrouped(node: syntax)),
                 }),
-                // A run's operators carry their comments apart from its own trivia.
-                ChainExpressionNode { Links.Count: > 0 } chain => (chain with { Links = [] }),
                 _ => mapped,
             });
 
-            return (mapped.Trivia.IsEmpty && (mapped.Trivia.Header.Count == 0) && !mapped.Trivia.OnNewLine)
+            return (mapped.Trivia.IsEmpty && !mapped.Trivia.OnNewLine)
                 ? mapped
                 : mapped.WithTrivia(trivia: SyntaxTrivia.None);
         }

@@ -39,7 +39,7 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
             PendingBakeKind.MeasuringDemand => "the world's bake is still measuring its groups against the demand the wait armed on",
             PendingBakeKind.HostBehindProgram => $"still baking: the world's bake holds another program than the presenter's ({Reasons(bake: pending.Residency!.MeshPathBake)}) {pending.Residency.MeshPathBake.Describe()}",
             // What holds a bake, then its report, which opens with its own tag ([sdf.mesh-bake]) that `puck world player` cuts at.
-            PendingBakeKind.HostBaking or PendingBakeKind.ViewBaking => $"still baking: ({Reasons(bake: pending.Residency!.MeshPathBake)}) {pending.Residency.MeshPathBake.Describe()}",
+            PendingBakeKind.HostBaking or PendingBakeKind.ViewBaking => $"still baking: ({pending.Residency!.SourceWaiting ?? Reasons(bake: pending.Residency.MeshPathBake)}) {pending.Residency.MeshPathBake.Describe()}",
             PendingBakeKind.HostDetailMoving => $"the world's meshes are still moving to the detail their demand asks ({Reasons(bake: pending.Residency!.MeshPathBake)}): {pending.Residency.MeshPathBake.Describe()}",
             PendingBakeKind.ScatterPending => "scatter cells pending",
             _ => throw new InvalidOperationException(message: $"Unknown pending bake kind {pending.Kind}."),
@@ -80,8 +80,6 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
 
     internal string? PendingMeshResidencyReason => PendingMeshResidency;
 
-    internal IEnumerable<SdfWorldResidency> AllResidencies() => Residencies();
-
     private string? PendingMeshResidency => ((ViewHost is not { } host)
         ? "the world has no residency"
         : ((!HostStandsAside && (host.MeshResidencyPending is { } pending))
@@ -119,11 +117,11 @@ public sealed partial class WorldScreenBinder : IWorldBakeReadiness {
             if (!ReferenceEquals(objA: world.MeshPathBake.Program, objB: presenter.Composed.Program)) {
                 return new(Kind: PendingBakeKind.HostBehindProgram, Residency: world);
             }
-            if (world.MeshPathBake.StillPending) {
+            if (world.BakeUnsettled) {
                 return new(Kind: PendingBakeKind.HostBaking, Residency: world);
             }
         }
-        if (m_renderProbe?.Views?.FirstPendingViewBake() is { } view) {
+        if (m_renderProbe is { Root.Runtime: { } runtime, Views: { } views } && views.FirstPendingViewBake(runtime) is { } view) {
             return new(Kind: PendingBakeKind.ViewBaking, Residency: view);
         }
         if (!parked && !world.MeshPathBake.DetailSettled) {

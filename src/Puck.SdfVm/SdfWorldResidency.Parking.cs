@@ -119,11 +119,10 @@ public sealed partial class SdfWorldResidency {
             return ((pressed > 0d) && m_sighted && (shown != 0L) && (m_clock is { } clock) && (clock.GetElapsedTime(startingTimestamp: Math.Max(val1: m_wantedAt, val2: shown)).TotalSeconds >= pressed));
         }
     }
-    /// <summary>Gets whether the residency holds tables that have not yet held a frame the views can render (every pipeline
-    /// they record with built), so the world has not been shown and the sight cannot have let it go
-    /// (<see cref="SightLetGo"/>). It owes a preparation until that frame stands (<see cref="OwesPreparation"/>), unless a
-    /// pipeline it waits on was refused, which no preparation settles.</summary>
-    public bool OwesFirstFrame => ((Volatile.Read(location: ref m_shownAt) == 0L) && (m_tables is not null) && (m_pipelineWaiting?.Refusal is null));
+    /// <summary>Gets whether a captured frame still needs its first renderable tables. Preparation continues through
+    /// table and pipeline builds until the frame stands or the build is refused.</summary>
+    public bool OwesFirstFrame => Volatile.Read(ref m_shownAt) == 0L && m_frame is not null &&
+        m_pipelines.Refusal is null && m_pipelineWaiting?.Refusal is null;
     // Records the first frame the current tables hold that the views can render (SightLetGo counts from it). Called where
     // the tables become ready.
     private void NoteFrameShown() {
@@ -210,7 +209,8 @@ public sealed partial class SdfWorldResidency {
     /// <returns><see langword="true"/> when the tables were given back; <see langword="false"/> when the residency has
     /// none, is released, holds its frame for a capture or has begun the frame's preparation.</returns>
     internal bool Park() {
-        if (m_disposed || (m_tables is not { } tables) || (m_deviceContext is not { } device) || HoldsFrame || (m_pack != PackStage.None) || m_submitted) {
+        if (m_disposed || MeshPathBake.HasSharedDemand || (KernelReloadOwed && m_kernelPublisher is null) ||
+            (m_tables is not { } tables) || (m_deviceContext is not { } device) || HoldsFrame || (m_pack != PackStage.None) || m_submitted) {
             return false;
         }
 
@@ -221,8 +221,16 @@ public sealed partial class SdfWorldResidency {
         m_lightingForgotten = false;
         m_parks++;
         GiveBack(tables: tables, device: device);
+        ParkDemand();
 
         return true;
+    }
+    // A parked residency shows nothing, so its readers leave its mesh demand; the capture that wakes it publishes them
+    // again (PublishCaptured). The snapshot it held stays the base the next one is captured against, so the woken readers
+    // keep their camera revisions.
+    private void ParkDemand() {
+        if (DisplayDemand.Observers.IsEmpty) { return; }
+        MeshDemand.Observe(demand: SdfDisplayDemand.Empty);
     }
     // Gives back tables whose background service failed (SdfGpuWork.Faulted). The service refuses every later pump, and
     // only its disposal drains the failed submission, so the tables go to the retirement as a park's do and the next
@@ -245,11 +253,13 @@ public sealed partial class SdfWorldResidency {
     // them once every submission recorded before now has completed; the residency builds tables again when it is next
     // prepared (EnsureTables).
     private void GiveBack(SdfWorldTables tables, IGpuDeviceContext device) {
+        var bytes = ParkableBytes;
         // The signals reset before the tables go, so a build that finds no tables behind a completed signal knows another
         // is coming (WaitTablesAsync, WaitReadyTablesAsync).
         ResetReady();
         Reset(source: ref m_tablesBuilt);
         Volatile.Write(location: ref m_tables, value: null);
+        MeshPathBake.ForgetTables(tables: tables);
         m_probeTables = null;
         ForgetContent();
         Array.Clear(array: m_renderedSignatures);
@@ -259,7 +269,7 @@ public sealed partial class SdfWorldResidency {
         // Its service leaves the host's waits now: the given-back tables are never pumped again, and the registration
         // would keep them reachable until the retirement disposes them.
         tables.GpuWork.Unregister();
-        device.Services.Retirement.Retire(item: tables);
+        device.Services.Retirement.Retire(item: tables, deviceBytes: bytes);
     }
     // Gives back the measured lighting of a residency parked for Parking.ForgetLightingSeconds (when positive): its
     // irradiance volume (the probe cache's blocks and tables, the volume's words and the trace scene's hierarchies, all
@@ -298,5 +308,5 @@ public sealed partial class SdfWorldResidency {
     }
     /// <summary>Describes the residency's parking for <c>world.residency</c>.</summary>
     /// <returns>One line.</returns>
-    public string DescribeParking() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"parking parked={(m_parked ? "yes" : "no")} sighted={(m_sighted ? "yes" : "no")} wake-owed={(m_wakeOwed ? "yes" : "no")} parks={m_parks} wakes={m_wakes} renewals={m_renewals} unobserved={UnobservedSeconds():0.0}s read-ago={SecondsSince(at: m_observedAt):0.0}s read-by={m_observedBy ?? "none"} wanted={m_wantedWhy ?? "never"}{(float.IsNaN(f: m_wantedMetres) ? string.Empty : $"@{m_wantedMetres:0.0}m")} by={m_wantedBy ?? "none"} wanted-ago={SecondsSince(at: m_wantedAt):0.0}s pressed-after={PressedParkAfter:0.0}s lighting-drops={m_lightingDrops} parkable-device-bytes={ParkableBytes} waking={(Waking is null ? "no" : "yes")}");
+    public string DescribeParking() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"parking parked={(m_parked ? "yes" : "no")} tables-generation={TablesGeneration} kernel-generation={ShaderBatchesInstalled} sighted={(m_sighted ? "yes" : "no")} wake-owed={(m_wakeOwed ? "yes" : "no")} parks={m_parks} wakes={m_wakes} renewals={m_renewals} unobserved={UnobservedSeconds():0.0}s read-ago={SecondsSince(at: m_observedAt):0.0}s read-by={m_observedBy ?? "none"} wanted={m_wantedWhy ?? "never"}{(float.IsNaN(f: m_wantedMetres) ? string.Empty : $"@{m_wantedMetres:0.0}m")} by={m_wantedBy ?? "none"} wanted-ago={SecondsSince(at: m_wantedAt):0.0}s pressed-after={PressedParkAfter:0.0}s lighting-drops={m_lightingDrops} parkable-device-bytes={ParkableBytes} waking={(Waking is null ? "no" : "yes")}");
 }

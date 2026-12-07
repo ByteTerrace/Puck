@@ -573,6 +573,31 @@
           "additionalProperties": false,
           "default": null,
           "title": "WorldRenderIndirectLightingGrid"
+        },
+        "window": {
+          "description": "Where the volume\u0027s windows stand and how its middle level spaces its probes; absent keeps the engine\u0027s neutral placement.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "lookAhead": {
+              "description": "The share, from 0 to 0.5, of the finest window\u0027s horizontal extent the window leads the anchoring view\u0027s gaze by; absent centres it on the view.",
+              "type": [
+                "number",
+                "null"
+              ],
+              "default": null
+            },
+            "middleSpacing": {
+              "$ref": "./common.schema.json#/$defs/DocumentVector3",
+              "description": "The middle level\u0027s probe spacing in metres along X, Y and Z, each from 0.5 to 32: a world of storeys spaces Y finer so a probe plane falls in every storey. Absent spaces it 4 m on every axis.",
+              "default": null
+            }
+          },
+          "additionalProperties": false,
+          "default": null,
+          "title": "WorldRenderIndirectWindow"
         }
       },
       "additionalProperties": false,

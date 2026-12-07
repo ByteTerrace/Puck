@@ -12,7 +12,17 @@ namespace Puck.World.Client;
 /// body stays on it.
 /// </summary>
 public sealed class WorldSessionStampSource : IWorldStampSource {
-    private readonly WorldSessionMirror m_mirror;
+    private WorldSessionMirror m_mirror;
+
+    internal void FollowMirror(WorldSessionMirror mirror) {
+        m_mirror = mirror;
+        m_presented.Clear();
+        m_presentedRevision = -1;
+        m_alpha = float.NaN;
+        m_newMirror = true;
+    }
+
+    private bool m_newMirror;
 
     /// <summary>Initializes a new instance of the <see cref="WorldSessionStampSource"/> class.</summary>
     /// <param name="mirror">The destination's mirror.</param>
@@ -81,7 +91,8 @@ public sealed class WorldSessionStampSource : IWorldStampSource {
     /// frame publishes the changes and the rest read the same serial while nothing moves between them.</remarks>
     public long BodyChangesSerial {
         get {
-            var whole = m_mirror.CollectBodyChanges(cursor: m_deliveries, into: m_delivered);
+            var whole = m_mirror.CollectBodyChanges(cursor: m_deliveries, into: m_delivered) || m_newMirror;
+            m_newMirror = false;
             var alpha = m_mirror.InterpolationAlpha;
 
             m_deliveries.Commit();

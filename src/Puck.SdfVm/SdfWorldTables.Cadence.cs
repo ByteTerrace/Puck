@@ -195,8 +195,10 @@ public sealed partial class SdfWorldTables {
         if (!ReferenceEquals(objA: inputs.MaskFrame, objB: frame) || (inputs.MaskEpoch != m_viewInputsEpoch)
             || (BitConverter.SingleToUInt32Bits(value: inputs.MaskExposure) != BitConverter.SingleToUInt32Bits(value: exposure))) {
             SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.LightSelections);
-            var camera = frame.Views[index].Camera;
-            var count = SdfLightSelection.Select(camera: in camera, destination: ref inputs.SelectedLights, exposure: exposure, far: frame.FarDistance, lights: m_shadedLights);
+            var snapshot = frame.Views[index];
+            var camera = snapshot.Camera;
+            var far = snapshot.FarDistanceOf(frame.FarDistance);
+            var count = SdfLightSelection.Select(camera: in camera, destination: ref inputs.SelectedLights, exposure: exposure, far: far, lights: m_shadedLights);
             var frameCount = 0;
 
             while ((frameCount < count) && (inputs.SelectedLights[frameCount] < m_faceLightBase)) {
@@ -206,7 +208,7 @@ public sealed partial class SdfWorldTables {
             inputs.SelectedLightCount = count;
             inputs.SelectedFrameLightCount = frameCount;
             inputs.OccluderMask = ((frame.Occluders.Count > 0)
-                ? SdfLightSelection.SelectOccluders(camera: in camera, exposure: exposure, far: frame.FarDistance, selectedLights: inputs.SelectedLights.AsSpan(start: 0, length: count), lights: m_shadedLights, occluders: frame.Occluders)
+                ? SdfLightSelection.SelectOccluders(camera: in camera, exposure: exposure, far: far, selectedLights: inputs.SelectedLights.AsSpan(start: 0, length: count), lights: m_shadedLights, occluders: frame.Occluders)
                 : UInt128.Zero);
             inputs.MaskFrame = frame;
             inputs.MaskEpoch = m_viewInputsEpoch;
@@ -539,6 +541,7 @@ public sealed partial class SdfWorldTables {
         hash.Add(value: inputs.Whole);
         hash.Add(value: unchecked((ulong)inputs.Shadows));
         hash.AddBits(value: frame.Views[view].Quality.SkyFieldFraction);
+        hash.AddBits(value: frame.Views[view].FarDistance);
         var bloom = frame.Views[view].Bloom;
 
         hash.AddBits(value: (bloom?.Scatter ?? 0f));

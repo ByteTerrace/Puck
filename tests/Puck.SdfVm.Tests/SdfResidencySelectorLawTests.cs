@@ -95,7 +95,7 @@ public sealed class SdfResidencySelectorLawTests {
         var spare = (pressing with { AnySpare = true });
         var quiet = new SdfDetailReport(AnySpare: false, CanLower: true, Elapsed: SdfMeshTier.MeasureFrames, Over: false);
         // The decisions of the largest residency that span the hold.
-        var decisions = (((SdfMeshTier.HoldFrames + SdfMeshTier.MeasureFrames) - 1) / SdfMeshTier.MeasureFrames);
+        var decisions = 1 + (((SdfMeshTier.HoldFrames + SdfMeshTier.MeasureFrames) - 1) / SdfMeshTier.MeasureFrames);
 
         // While any residency still holds detail it can give up, the bias waits.
         _ = painting.Decide(report: in spare);
@@ -128,7 +128,7 @@ public sealed class SdfResidencySelectorLawTests {
         _ = painting.Budget(filled: (10L * Mebibyte), named: (10L * Mebibyte));
 
         var floored = new SdfDetailReport(AnySpare: false, CanLower: false, Elapsed: SdfMeshTier.MeasureFrames, Over: true, Floored: true);
-        var decisions = (((SdfMeshTier.HoldFrames + SdfMeshTier.MeasureFrames) - 1) / SdfMeshTier.MeasureFrames);
+        var decisions = 1 + (((SdfMeshTier.HoldFrames + SdfMeshTier.MeasureFrames) - 1) / SdfMeshTier.MeasureFrames);
 
         // Every demand stands where another half rung moves nothing: the budget presses, and the detail rests over it.
         _ = painting.Decide(report: in floored);
@@ -693,6 +693,7 @@ public sealed class SdfResidencySelectorLawTests {
         _ = painting.Budget(filled: (10L * Mebibyte), named: (10L * Mebibyte));
         _ = valley.Decide(report: in pressing);
         _ = painting.Decide(report: in pressing);
+        _ = valley.Decide(report: in pressing);
         Assert.Equal(expected: 1, actual: selector.Bias);
         // The limit is restored. The painting's last report still says the budget presses, and is a moment old; the
         // valley decides against the limit as it stands, where everything named fits, and the bias does not rise.
@@ -704,6 +705,7 @@ public sealed class SdfResidencySelectorLawTests {
         Assert.Equal(expected: (1, (1, 0)), actual: (selector.Bias, selector.BiasSteps));
         // And what every residency names passing the budget presses whatever the deciding one reports of itself.
         account.SetBudget(bytes: (512L * Mebibyte), pool: PhysicalMemory.Device);
+        _ = valley.Decide(report: in fitting);
         _ = valley.Decide(report: in fitting);
         Assert.Equal(expected: 2, actual: selector.Bias);
     }
@@ -724,6 +726,9 @@ public sealed class SdfResidencySelectorLawTests {
         Assert.Equal(expected: 0, actual: selector.Bias);
         _ = valley.Decide(report: in pressing);
         Assert.Equal(expected: 0, actual: selector.Bias);
+        _ = session.Decide(report: in fitting);
+        Assert.Equal(expected: 0, actual: selector.Bias);
+        _ = valley.Decide(report: in pressing);
         _ = session.Decide(report: in fitting);
         Assert.Equal(expected: 1, actual: selector.Bias);
         // The report presses one decision: with no newer report from the valley, the bias stands.

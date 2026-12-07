@@ -323,10 +323,10 @@ public sealed class WorldLaunch : IDisposable {
     }
     private static async Task<WorldLaunch> AdmitCoreAsync(WorldLaunchRequest request, Action<string> stage, CancellationToken cancellationToken) {
         var profile = request.PredictProfile();
-        // A start in a process that already stands holds its reservation until the launch is disposed: no new process
-        // appears to end it.
+        // The launch owns the start's reservation: it ends it once the World's process stands (Stood) or the launch is
+        // disposed, and a start in a process that already stands holds it until the launch is disposed.
         var standing = new StandingReservation();
-        var sink = ((request.WithinProcess is { } host) ? new HostReservationSink(Receive: standing.Take, WithinProcessId: host) : null);
+        var sink = new HostReservationSink(Receive: standing.Take, WithinProcessId: request.WithinProcess);
 
         if ((!request.OpensDevice && !request.HeavySuite) || request.Reserved) {
             stage.Invoke(obj: "host-admission");
@@ -403,6 +403,7 @@ public sealed class WorldLaunch : IDisposable {
                 started: process => {
                     ChildProcessJob.Assign(process: process);
                     readiness = Readiness(process: process);
+                    Stood();
                 },
                 timeout: timeout,
                 workingDirectory: m_request.WorkingDirectory
@@ -476,13 +477,20 @@ public sealed class WorldLaunch : IDisposable {
     }
 
     /// <summary>Releases the GPU lease of a launch whose World never started, or that has finished its captured run, and
-    /// the reservation of a start in a standing process (<see cref="WorldLaunchRequest.WithinProcess"/>).</summary>
+    /// the start's reservation, which a start of its own process has ended once the process stood.</summary>
     public void Dispose() {
         Interlocked.Exchange(location1: ref m_gpu, value: null)?.Dispose();
         m_standing?.Dispose();
     }
 
-    // The reservation an admission hands a start in a standing process; an admission that judges again replaces it.
+    // The World's own process stands, is marked with its profile and shows to every reader as a live start, which counts its
+    // growth from here: the reservation ends. A start inside a process that already stands has no process of its own to show,
+    // so its reservation lasts until Dispose.
+    private void Stood() {
+        if (m_request.WithinProcess is null) { m_standing?.Dispose(); }
+    }
+
+    // The reservation an admission hands a start; an admission that judges again replaces it.
     private sealed class StandingReservation : IDisposable {
         private IDisposable? m_held;
 

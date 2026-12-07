@@ -406,6 +406,8 @@ public static partial class WorldDocumentEmitter {
                     AppendExportFacet(
                         facetKey: facetKey,
                         names: exportNode.Names.Select(selector: name => (scope.TryQualify(qualified: out var instanceName, reference: name) ? instanceName : name)),
+                        scope: scope,
+                        span: exportNode.Span,
                         target: target
                     );
                     break;
@@ -830,7 +832,7 @@ public static partial class WorldDocumentEmitter {
             string.Equals(a: id, b: "exports", comparisonType: StringComparison.Ordinal) &&
             WorldDocumentView.IsRoot(scope: scope, target: parent)
         ) {
-            MergeExportsObject(incoming: blockObj, target: parent);
+            MergeExportsObject(incoming: blockObj, scope: scope, span: block.Span, target: parent);
             return;
         }
 
@@ -844,8 +846,9 @@ public static partial class WorldDocumentEmitter {
     }
     // Appends one facet's exported names into `target["exports"][facetKey]`. Names already exported by an earlier
     // `export` statement or `exports { }` block are not duplicated (so two templates exporting the same binding compose
-    // cleanly), while duplicates authored within a single statement or block are preserved for schema validation.
-    private static void AppendExportFacet(JsonObject target, string facetKey, IEnumerable<string> names) {
+    // cleanly), while duplicates authored within a single statement or block are preserved for schema validation. Each
+    // appended name is registered at its own pointer so a refusal of that export lands on the line that wrote it.
+    private static void AppendExportFacet(JsonObject target, string facetKey, IEnumerable<string> names, DocumentScope scope, SourceSpan span) {
         if (target["exports"] is not JsonObject exportsObj) {
             exportsObj = [];
             target["exports"] = exportsObj;
@@ -863,18 +866,21 @@ public static partial class WorldDocumentEmitter {
             }
         }
 
+        var facetPointer = DocumentJsonPointer.Child(name: facetKey, pointer: DocumentJsonPointer.Child(name: "exports", pointer: scope.CurrentPointer));
+
         foreach (var name in names) {
             if (!existing.Contains(item: name)) {
+                scope.SourceMap?.Register(jsonPointer: DocumentJsonPointer.Child(index: facetArr.Count, pointer: facetPointer), span: span);
                 facetArr.AppendNode(item: JsonValue.Create(value: name));
             }
         }
     }
     // Merges an `exports { ... }` block into `target["exports"]`, appending each facet list onto any earlier `exports`
     // block or `export` statement rather than overwriting it.
-    private static void MergeExportsObject(JsonObject target, JsonObject incoming) {
+    private static void MergeExportsObject(JsonObject target, JsonObject incoming, DocumentScope scope, SourceSpan span) {
         if (target["exports"] is not JsonObject exportsObj) {
-            target["exports"] = incoming;
-            return;
+            exportsObj = [];
+            target["exports"] = exportsObj;
         }
 
         foreach (var (facetKey, node) in incoming.ToArray()) {
@@ -886,7 +892,7 @@ public static partial class WorldDocumentEmitter {
                         names.Add(item: text);
                     }
                 }
-                AppendExportFacet(facetKey: facetKey, names: names, target: target);
+                AppendExportFacet(facetKey: facetKey, names: names, scope: scope, span: span, target: target);
             } else {
                 exportsObj[facetKey] = node?.DeepClone();
             }
@@ -979,7 +985,7 @@ public static partial class WorldDocumentEmitter {
     // An interaction binds the instance on each of its sides as `left` and `right`, so a pool field its effects
     // name is written `left.field` exactly as a rule writes a claimed instance's.
     private static T WithInteractionSides<T>(DocumentScope scope, Func<T> lower) {
-        var bindings = GetPoolBindings(scope: scope);
+        var bindings = PoolBindings(scope: scope).Names;
         var left = bindings.Add(item: "left");
         var right = bindings.Add(item: "right");
 
@@ -1000,7 +1006,7 @@ public static partial class WorldDocumentEmitter {
         if ((DocumentLowering.MemberContext(scope: scope) is not Type model) || ((model != typeof(WorldInteractionsSection)) && (model != typeof(WorldInteraction)))) {
             return false;
         }
-        var bindings = GetPoolBindings(scope: scope);
+        var bindings = PoolBindings(scope: scope).Names;
 
         if (bindings.Contains(item: "left") && bindings.Contains(item: "right")) {
             return false;
@@ -1105,11 +1111,20 @@ public static partial class WorldDocumentEmitter {
             var isolated = scope.SourceMap?.PushIsolatedEntries();
 
             try {
-                DocumentLowering.ExpandTemplate(
+                var context = (scope.Annotations.GetValueOrDefault(key: PlacementRowKey) is not null ||
+                    scope.Annotations.GetValueOrDefault(key: PrototypeRowKey) is true ||
+                    scope.Annotations.GetValueOrDefault(key: "CurrentRule") is not null ||
+                    scope.Annotations.GetValueOrDefault(key: RuleLocalsAnnotation) is not null ||
+                    scope.RuleBinders.Count != 0)
+                    ? null : $"{WorldDocumentView.IsRoot(scope: scope, target: target)}:{scope.Annotations.GetValueOrDefault(key: "IncludeTests") is not false}:{TemplatePoolBindings(scope: scope)}";
+
+                DocumentLowering.ExpandTemplateOverlay(
                     call: call,
+                    context: context,
+                    entries: isolated,
+                    overlay: ref overlay,
                     scope: scope,
-                    sink: ProcessStatement,
-                    target: overlay
+                    sink: ProcessStatement
                 );
             } finally {
                 isolated?.Dispose();
@@ -1117,6 +1132,9 @@ public static partial class WorldDocumentEmitter {
             }
         }
     }
+    [ThreadStatic]
+    private static Dictionary<string, string>? OverlayMemberNames;
+
     // Lands an overlay in its target as lowering its body in place would have left both: each member assigned as it was
     // written (DocumentLowering.AssignMembers), and each source-map entry the body registered under the target's pointer
     // registered again where its node lands, a row appended to an array the target held moved by that array's length.
@@ -1126,10 +1144,14 @@ public static partial class WorldDocumentEmitter {
         // Where each entry's node lands is read before the merge moves anything, since a row's place depends on the rows
         // the target held before it.
         if ((entries is { Count: > 0 }) && (scope.SourceMap is not null)) {
+            var names = (OverlayMemberNames ??= new(comparer: StringComparer.Ordinal));
+            var lookup = names.GetAlternateLookup<ReadOnlySpan<char>>();
+
             landed = new(capacity: entries.Count);
             foreach (var (source, origin) in entries) {
-                if (Landing(source: source) is { } landing) { landed.Add(item: (landing, origin)); }
+                if (Landing(source: source, names: lookup) is { } landing) { landed.Add(item: (landing, origin)); }
             }
+            names.Clear();
         }
         DocumentLowering.AssignMembers(incoming: overlay, scope: scope, target: target);
         if (landed is null) { return; }
@@ -1141,7 +1163,7 @@ public static partial class WorldDocumentEmitter {
         // holds after that array's rows; null for an entry that names no node of the overlay. Only the first array the
         // path passes that the target holds moves (a row appended there is new beneath it), so the pointer is the
         // entry's own with that one index replaced.
-        string? Landing(string source) {
+        string? Landing(string source, Dictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> names) {
             if (!source.StartsWith(value: pointer, comparisonType: StringComparison.Ordinal) || ((source.Length > pointer.Length) && (source[pointer.Length] != '/'))) {
                 return null;
             }
@@ -1158,7 +1180,12 @@ public static partial class WorldDocumentEmitter {
 
                 switch (node) {
                     case JsonObject members: {
-                            var name = (segment.Contains(value: '~') ? DocumentJsonPointer.Unescape(value: segment.ToString()) : segment.ToString());
+                            if (!names.TryGetValue(key: segment, value: out var name)) {
+                                var encoded = segment.ToString();
+
+                                name = (segment.Contains(value: '~') ? DocumentJsonPointer.Unescape(value: encoded) : encoded);
+                                names.Dictionary.Add(key: encoded, value: name);
+                            }
 
                             if (!members.TryGetPropertyValue(jsonNode: out var member, propertyName: name)) { return null; }
                             below = (below as JsonObject)?[name];
@@ -1176,9 +1203,11 @@ public static partial class WorldDocumentEmitter {
                 }
                 at = end;
             }
-            return ((moved is { } shift)
-                ? string.Concat(str0: source[..shift.Start], str1: shift.Index.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), str2: source[shift.End..])
-                : source);
+            if (moved is not { } shift) { return source; }
+            Span<char> ordinal = stackalloc char[11];
+
+            _ = shift.Index.TryFormat(destination: ordinal, charsWritten: out var length, provider: System.Globalization.CultureInfo.InvariantCulture);
+            return string.Concat(str0: source.AsSpan(start: 0, length: shift.Start), str1: ordinal[..length], str2: source.AsSpan(start: shift.End));
         }
     }
     internal static bool ReadModuleExports(string name, IReadOnlyList<string> required, SourceSpan span, DocumentScope scope) {
@@ -1233,10 +1262,9 @@ public static partial class WorldDocumentEmitter {
                 }
             );
             if (expansionScope is not null) {
-                // The template's own expansion level ended when its statements were collected; the body's statements,
-                // a nested `use` among them, lower inside this one, so a chain of modules nests against the same
-                // DepthLimit a chain of templates does.
-                using var nesting = scope.Budget.Expand(label: $"Expanded module '{call.Name}' here.", sourcePath: scope.SourcePath, span: call.Span);
+                // Entering the module's origin re-enters its expansion level, so the body's statements, a nested `use`
+                // among them, lower beneath it and a chain of modules nests against the same DepthLimit a chain of
+                // templates does.
                 using var moduleOrigin = expansionScope.EnterOrigin();
                 var expandedModuleStatements = ExpandRootStatements(
                     statements: [.. collected.Select(selector: static pair => pair.Statement)],
@@ -1308,8 +1336,23 @@ public static partial class WorldDocumentEmitter {
             scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: $"Module arguments cannot be restored: {restoreReason}", span: statement.Span);
             return;
         }
-        if (!WorldModuleExports.TryTake(module: expanded, moduleName: statement.UseAlias ?? call.Name, exports: out _, reason: out var exportReason)) {
+        var moduleName = (statement.UseAlias ?? call.Name);
+
+        if (!WorldModuleExports.TryTake(module: expanded, moduleName: moduleName, exports: out var exports, reason: out var exportReason)) {
             scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: exportReason, span: statement.Span);
+            return;
+        }
+        if (!exports.IsEmpty && !exports.TryValidate(declared: WorldModuleExports.Declared(module: expanded), facet: out var exportFacet, index: out var exportIndex, reason: out var undeclared)) {
+            var pointer = DocumentJsonPointer.Child(index: exportIndex, pointer: DocumentJsonPointer.Child(name: WorldExports.MemberOf(facet: exportFacet)[(WorldExports.MemberName.Length + 1)..], pointer: DocumentJsonPointer.Child(name: WorldExports.MemberName, pointer: "")));
+
+            // The export belongs to the module's source, so the refusal lands on the line that wrote it.
+            using var exportOrigin = expansionScope.EnterOrigin();
+
+            scope.Diagnostics.ReportError(
+                code: PuckDiagnosticCodes.InvalidValue,
+                message: $"{moduleName}: {undeclared}",
+                span: (expandedSpans.TryGetValue(key: pointer, value: out var exportSite) ? exportSite.Span : statement.Span)
+            );
             return;
         }
         if (expanded["state"] is JsonObject state) { PublishStateNames(state: state, scope: scope); }

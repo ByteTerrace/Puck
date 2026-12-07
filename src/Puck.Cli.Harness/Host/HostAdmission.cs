@@ -141,9 +141,9 @@ public static class HostAdmission {
     /// is admitted; <see langword="null"/> for a tracker of this call alone.</param>
     /// <param name="reserve">Whether an admitted start reserves its expected peak; a caller that only waits for headroom to
     /// exist, and judges the start itself later, reserves nothing and leaves the admitted and CPU lines to that judgement.</param>
-    /// <param name="reserved">Receives the reservation of the admitted start when it runs in a process that already stands,
-    /// which holds its expected peak until the caller disposes it (<see cref="HostStartTracker.Judge"/>); <see langword="null"/>
-    /// for a start whose own new process the reservation waits for.</param>
+    /// <param name="reserved">Receives the reservation of the admitted start, which holds its expected peak until the
+    /// start's launch disposes it (<see cref="HostStartTracker.Judge"/>); <see langword="null"/> for a caller that owns no
+    /// reservation, which reserves nothing: another process counts a start it holds under a lease from the lease's record.</param>
     /// <returns><see langword="true"/> once the host can take the step; <see langword="false"/> when the bound passed
     /// first.</returns>
     public static bool Wait(string step, bool device, bool heavySuite, Func<HostSample> sample, TimeProvider clock, Action<TimeSpan> delay, TextWriter error, CancellationToken cancellationToken, HostLoadThresholds thresholds, TimeSpan? bound = null, Action<string>? stage = null, HostStartProfile? kind = null, HostStartTracker? tracker = null, bool reserve = true, HostReservationSink? reserved = null) {
@@ -156,12 +156,14 @@ public static class HostAdmission {
 
         while (true) {
             cancellationToken.ThrowIfCancellationRequested();
+            // The epoch is read before the reading is taken: a reservation that ends while the machine is read still counts for it.
+            var epoch = starts.Epoch;
             var reading = sample();
             var gpu = (device ? DeviceFull(reading: reading, thresholds: thresholds) : null);
             var cpu = (heavySuite ? Crowded(reading: reading, thresholds: thresholds) : null);
             // The peak is judged last: only a start that nothing else holds back reserves its headroom.
             var held = ((gpu is not null) || (cpu is not null) || Shortfalls(reading: reading, thresholds: thresholds, demand: null).Any());
-            var demand = starts.Judge(clock: clock, kind: peak, reading: reading, reserve: (reserve && !held), thresholds: thresholds, owned: (reserved is not null), within: reserved?.WithinProcessId);
+            var demand = starts.Judge(clock: clock, kind: peak, reading: reading, reserve: (reserve && (reserved is not null) && !held), thresholds: thresholds, within: reserved?.WithinProcessId, readingEpoch: epoch);
 
             // A start the idle machine could not hold is refused by name at once: no wait changes it.
             if (thresholds.NeverFits(reading: reading, ownGb: demand.LoneOwnGb, residentOwnGb: demand.LoneResidentOwnGb) is { } never) {
@@ -233,8 +235,8 @@ public static class HostAdmission {
     /// <paramref name="heavySuite"/> is set and an ordinary step otherwise. The start is read against
     /// <see cref="HostStartTracker.Session"/>.</param>
     /// <param name="reserve">Whether an admitted start reserves its expected peak.</param>
-    /// <param name="reserved">Receives the reservation of an admitted start that runs in a process that already stands, or
-    /// <see langword="null"/>.</param>
+    /// <param name="reserved">Receives the reservation of an admitted start, or <see langword="null"/> for a caller that owns
+    /// none.</param>
     /// <returns><see langword="true"/> once the host can take the step; <see langword="false"/> when the bound passed
     /// first.</returns>
     public static bool Wait(string step, bool device, bool heavySuite, HostProbe probe, TimeProvider clock, TextWriter error, CancellationToken cancellationToken, TimeSpan? bound = null, Action<string>? stage = null, HostStartProfile? kind = null, bool reserve = true, HostReservationSink? reserved = null) =>

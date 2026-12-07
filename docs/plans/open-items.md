@@ -2029,7 +2029,7 @@ says how one is reproduced and profiled.
   so authors split objects into prototypes; every text run bakes as its own
   group; one non-union blend makes the whole creation one scope; folds are
   cheaper than copies but cannot swing, slide, carry panels or always collide.
-- [medium · unconfirmed] `SdfWorldResidency.ReconcileGlyphAtlas` swaps the
+- [medium · unconfirmed] `SdfWorldTables.ReconcileGlyphAtlas` swaps the
   atlas texture apart from the program naming its identity
   (`SdfProgram.GlyphAtlas`), so a bake between could store old pixels under the
   new key. Confirm the order inside `SdfWorldResidency.Prepare`, else bind both
@@ -2440,9 +2440,8 @@ The volume's cost and convergence:
   slow (hundreds of groups minutes after a warm boot) and its verdict belongs
   in the mesh store; a declined or unjudged group needs the
   [stable trace mesh](illumination.md#after-the-gpu-trace), once
-  `trace-drawn` and `trace-declined` say how many need one. (b) A window move
-  still drops the batch in flight (`Stands`, `KeepsGpuPublication`). (c) The
-  windowed readings on both backends are the lead's.
+  `trace-drawn` and `trace-declined` say how many need one. (b) The windowed
+  readings on both backends are the lead's.
 - [medium] A held frame's hold stops at the instance
   (`IRenderGraphPackageFactory.WithheldOf`), and a residency no scheduled
   render reads is not driven (`SdfGpuWork.Drive`): propagate the hold to the
@@ -2459,17 +2458,20 @@ The volume's cost and convergence:
   read the kernel's map, leaving one implementation.
 - [medium] GPU probe work duplicates memory and copies: a CPU copy of the
   feedback region as large as the volume (`trace-feedback-shadow-bytes`);
-  `RecordCommit` copies per probe where one scatter dispatch would do;
-  `Record` reads back `SdfMeshProbeRelight.ResultWords` though only the
-  `OutputWords` prefix is decoded; with ray queries the device holds both the
+  `Record` reads back `SdfMeshProbeRelight.ResultWords` though the host reads
+  only each row's light list and moved flag; a relight that traces nothing
+  stages and publishes its record's surface map though it only copies it from
+  the published record (`sdf-probe-cache`), which a publish step of the lit
+  words alone would halve; with ray queries the device holds both the
   acceleration structures and the software walk's scene (about a gigabyte):
   keep one, after a device law judges their hits against each other.
 - [medium] `SdfMeshIrradianceScene.GpuArena` never lowers its word count, so
   Vulkan keeps its high-water mark; reclaim it safely, and unify the arena
   with `SdfMeshRegionArena`'s keyed placement over shared free ranges.
 - [medium] A world's session copy shares few trace geometries with the world
-  (328 of 1,954 on the 2060's route): find why its scene names other meshes
-  (`SdfMeshLibrary.TiersOf`) and make one world's scenes name one set.
+  (328 of 1,954 on the 2060's route). Compare the trace geometry keys after
+  both scenes take demand from `SdfDisplayDemand` and find what still
+  separates meshes of equal content.
 - [low] `SdfMeshProbeScenes.RecordOwed` and `SdfMeshRegionStore.RecordOwed`
   each keep an upload slot ring: one type both record through.
 - [medium] Full relight, selection, metering and hit-cache paths need CPU and
@@ -3792,11 +3794,27 @@ rigid solver's interface in `Puck.Physics`, and D12 is the physics lane's.
 Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 `roles` module re-check.
 
+- [low] Toggling an earlier rule with a pool binding from `if 0` to `if 1` makes
+  a later, unchanged template's proof miss. `RefusePoolBindingRowCollision` reads
+  the catalog count for its write key (`src/Puck.World.Transpiler/Lowering/WorldDocumentEmitter.Rules.cs:1499`).
+  Key the binding by its authored path, span and alias, preserving the diagnostics
+  for distinct template invocations that expand the same rule.
+- [low] Inserting a comment above a template and call moves both spans and makes
+  the unchanged expansion miss (`src/Puck.Transpiler/Lowering/DocumentKeptEvaluations.cs:1327`).
+  Use relative spans in both digests and relocate the kept entries and member
+  origins on replay.
 - [medium] Cost pairs two documents cannot share (static placements against
   one creation, `wall - opening` against its box tiling, a mirrored pair
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
   for any `e` but a whole-number literal) need a cost corpus over bake groups
   and the work sheet.
+- [low] A cell addressed by names and literal keys (`row[near]`, `box.size`) lowers
+  to one operand read, so a `let … in` or a rule `local` bound to one could be written
+  in place wherever it is read, saving the slot. Today both spellings keep the slot
+  and only a bare name is written in place
+  (`WorldDocumentEmitter.OperandExpansion.cs`, `LowerBinding`). Widen it in both
+  lowerings at once, so the two spellings still reach one form (`ProjectionLawTests`
+  holds them to it).
 - [low] The core rule compiler and the world's facts compiler each run the same
   name check and ordered traversal in their `CompileAll`
   (`RuleCompiler.CompileAll`, `WorldFactsCompiler.CompileAll`). Make them one,
@@ -4214,6 +4232,18 @@ and the GPU lease, then one built CLI; then `puck integrate` and the launch
 and process lifecycles, each as one change giving its lifecycle an explicit
 state.
 
+- [high] Warm test workers stay off: `puck_test` runs fresh workers per run
+  (`TestWorkers.OneShot`, McpCommand). A worker kept between runs
+  (`TestWorkers.Held`, `--test-serve`) reran five test worlds in 3.6 s against
+  10.8 s cold, but a review found it unsound:
+  - other processes' admission cannot see a kept worker's batch;
+  - its build can be released while it runs;
+  - a batch's stderr can race its completion line;
+  - its identity ignores the cache directory;
+  - cancellation does not reach a running batch.
+
+  Make it sound (the ownership, admission and stream design), then switch
+  `puck_test` back to `Held` and delete this item.
 - [high] Check the shared GPU lease (`HostStartProfile`, slots shared by
   measured headroom, an exclusive hold for timing): two warm windowed Worlds
   run side by side and a third waits its turn rather than being refused. The

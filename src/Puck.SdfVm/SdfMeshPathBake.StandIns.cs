@@ -8,7 +8,7 @@ namespace Puck.SdfVm;
 //
 // The invariant: the dresser draws every copy whose previous template drew through that template, never through
 // none, until each group of the template it now names shows what a settled bake of it shows: its own product past the
-// floor an arrival plans first, or no surface (RangeShown with settled, ShowsProduct). Enforced by
+// floor an arrival plans first, or no surface (RangeShown and DrawOutcome). Enforced by
 // DressedCopiesOf, the one list the dresser reads a group's copies from (FrameAccess.CopiesOf). Demand reads the
 // copies a template is named by and those still standing in on it (CopiesOf), so the template a copy names is
 // measured, planned and baked as if it already drew, and the one it stands in on keeps its demand until the copy
@@ -25,6 +25,7 @@ public sealed partial class SdfMeshPathBake {
     private readonly Dictionary<int, List<int>> m_heldCopies = [];
     // The instances of the templates a stand-in waits on, whose groups bake first (Prioritized, RaiseAwaited).
     private readonly HashSet<int> m_awaitedInstances = [];
+    private long m_standInsNamed = -1L;
 
     // Decides the stand-ins after the membership index is rebuilt: a copy at the same index and with the same motion
     // identity as before, whose template moved from one that draws to one that does not yet, stands in on the one it
@@ -118,25 +119,25 @@ public sealed partial class SdfMeshPathBake {
         group.InView = true;
         if (group.Waiter is { } waiter) { waiter.Priority = float.MaxValue; }
     }
-    // Whether every listed group of a template's instances shows what a settled bake of it shows (ShowsProduct), or,
-    // unsettled, draws anything at all or found no surface: what a copy may stand in on.
+    // A template can hold a copy while it has a surface. A successor takes the copy when every group has settled
+    // and its surfaces stand in the region.
     private bool RangeShown(SdfMeshTemplateRange range, bool settled) {
-        for (var instance = range.FirstInstance; (instance < (range.FirstInstance + range.InstanceCount)); instance++) {
-            for (var at = m_groups.FirstOf(dynamic: false, key: instance); (at >= 0); at = m_groups.NextOf(index: at)) {
+        for (var key = range.FirstInstance; key < range.FirstInstance + range.InstanceCount; key++) {
+            for (var at = m_groups.FirstOf(dynamic: false, key: key); at >= 0; at = m_groups.NextOf(index: at)) {
                 var group = m_groups[at];
 
-                if (group.Retired || (settled ? ShowsProduct(group: group) : ((group.Shown is not null) || (group.Done && (group.Mesh is null))))) { continue; }
-                return false;
+                if (group.Retired) { continue; }
+                if (!settled) {
+                    if (group.Shown is { Lost: false }) { return true; }
+                    continue;
+                }
+                var outcome = DrawOutcome(group, m_observedTables);
+                if (outcome != SdfProductOutcome.Ready && outcome != SdfProductOutcome.Empty) { return false; }
             }
         }
-        return true;
+        return settled;
     }
-    // Whether a group draws its own product, the tier its demand asks or one a retier since chose, or finished with no
-    // surface: not nothing, not a replaced group's mesh it draws while its own bakes or waits ahead (DrawsOwn), and not
-    // the floor an arrival plans first while it still owes its first detail (FirstDetailOwed). A floor's coarse lattice
-    // can sit off a thin face's plane, where the face's paints and lettering do not reach it.
-    private static bool ShowsProduct(Group group) =>
-        ((group.Shown is null) ? (group.Done && (group.Mesh is null)) : (group.DrawsOwn && !group.FirstDetailOwed));
+
     // The copies at a static template's instance: those the dresser draws there, or those demand reads there (the copies
     // naming it and those standing in on it). Null where the instance is no template's.
     private IReadOnlyList<int>? StandInCopiesOf(int instance, bool drawn) =>

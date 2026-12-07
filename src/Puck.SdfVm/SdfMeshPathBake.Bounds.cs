@@ -346,9 +346,7 @@ public sealed partial class SdfMeshPathBake {
             } else if (bounded && empty) {
                 group.ReleaseProjectedField();
                 group.FoundNoSurface(how: $" after {group.Refinements} refinements, by its bounds");
-                group.Next = null;
-                group.Done = true;
-                group.Mesh = null;
+                CompleteDraw(group, SdfProductOutcome.Empty);
             } else {
                 group.Next = (bounded ? blocks!.Request(end: blocks.Count.Z, first: 0, lattice: in request) : request) with { Bounded = true };
             }
@@ -614,11 +612,8 @@ public sealed partial class SdfMeshPathBake {
         var emptied = group.Final;
 
         group.ReleaseProjectedField();
-        group.Outcome = "no crossed cell in the final lattice";
         group.Final = null;
-        group.Next = null;
-        group.Done = true;
-        group.Mesh = null;
+        CompleteDraw(group, SdfProductOutcome.Empty, reason: "no crossed cell in the final lattice");
         return emptied;
     }
 }

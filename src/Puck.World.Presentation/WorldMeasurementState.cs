@@ -40,7 +40,7 @@ public readonly record struct WorldMeasurementReasons(string? Settling, string? 
 /// <summary>
 /// The World's one settled-state answer (<see cref="IMeasurementState"/>): computes whether the running World is at
 /// rest for measurement from the five conditions every reading requires — bakes done, every residency landed, shade
-/// programs specialized, lighting settled (<see cref="SdfMeshIrradiance.MeasurementPending()"/>: at rest with its
+/// programs specialized, lighting settled (<see cref="SdfLightingReadiness.Settled"/>: at rest with its
 /// history filled while nothing moves, its owed work within its bound while the lighting or the views move), and the GPU clock at
 /// speed — or names every condition that is still moving, by kind (<see cref="Reasons"/>). A headless host composes no
 /// renderer and is always settled.
@@ -81,12 +81,13 @@ public sealed class WorldMeasurementState(WorldScreenBinder binder, WorldGpuTimi
 
         var seen = new HashSet<SdfWorldResidency>(comparer: ReferenceEqualityComparer.Instance);
 
-        foreach (var node in binder.AllResidencies().Prepend(element: host)) {
+        var readers = renderProbe is { Root.Runtime: { } runtime, Views: { } views } ? views.ReadResidencies(runtime) : [];
+        foreach (var node in readers.Prepend(element: host)) {
             if (!seen.Add(item: node)) { continue; }
             var isHost = ReferenceEquals(objA: node, objB: host);
             // The world's own residency owes nothing while it stands aside (WorldScreenBinder.HostStandsAside): parked, with
             // no seat presented in it.
-            if (isHost ? binder.HostStandsAside : !node.MeshPathBake.Driven) { continue; }
+            if (isHost && binder.HostStandsAside) { continue; }
 
             var prefix = (isHost ? string.Empty : $"{node.Name} ");
 
@@ -96,8 +97,8 @@ public sealed class WorldMeasurementState(WorldScreenBinder binder, WorldGpuTimi
             if (node.ShadePendingSummary is { } shade) {
                 settling.Add(item: $"shaders: {prefix}{shade}");
             }
-            if (node.MeshIrradiance.MeasurementPending(behind: out var behind) is { } lighting) {
-                (behind ? device : settling).Add(item: $"lighting: {prefix}{lighting}");
+            if (node.Readiness.Lighting is { Pending: { } lighting } readiness) {
+                (readiness.Behind ? device : settling).Add(item: $"lighting: {prefix}{lighting}");
             }
         }
         return new WorldMeasurementReasons(Clock: gpuTiming.LowClockReason(), Device: Joined(parts: device), Settling: Joined(parts: settling));

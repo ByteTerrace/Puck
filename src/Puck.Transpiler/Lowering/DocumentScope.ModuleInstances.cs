@@ -57,9 +57,9 @@ public sealed partial class DocumentScope {
         foreach (var (alias, module) in collected) { _ = instances.TryAdd(key: alias, value: module); }
     }
     private Dictionary<string, string>? InstancesOfModule(string module) {
-        if (!Templates.TryGetValue(
-            key: module,
-            value: out var template
+        if (!TryTemplate(
+            name: module,
+            template: out var template
         )) {
             return null;
         }
@@ -96,8 +96,6 @@ public sealed partial class DocumentScope {
 
         var dotted = QualifiedName.Parse(text: reference);
 
-        // Which module instances a scope holds is no read a kept evaluation's record holds.
-        if (dotted.IsQualified && DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.Taint(); }
         if (!dotted.IsQualified) {
             return false;
         }

@@ -10412,7 +10412,7 @@ export type WorldHudElement = {
    */
   template?: string | null;
   /**
-   * A Frame element's sampled frame — the same WorldFrameSource vocabulary a screen row or probe socket plugs into (camera/view/probe/capture). Required for Frame; refused on every other kind. Omitted from the wire when null.
+   * A Frame element's sampled frame — the same WorldFrameSource vocabulary a screen row or probe socket plugs into: a view, a probe, or any image producer (a camera, a capture, a map, a pattern), each read through the image a screen showing it reads. Required for Frame; refused on every other kind. Omitted from the wire when null.
    */
   source?: WorldFrameSource | null;
   /**
@@ -14132,6 +14132,10 @@ export type WorldRenderIndirect = {
    * Fixed angular and radiometric grids for indirect captures; absent leaves them continuous.
    */
   lightingGrid?: WorldRenderIndirectLightingGrid | null;
+  /**
+   * Where the volume's windows stand and how its middle level spaces its probes; absent keeps the engine's neutral placement.
+   */
+  window?: WorldRenderIndirectWindow | null;
 };
 
 export type WorldRenderIndirectApply = {
@@ -14203,6 +14207,17 @@ export type WorldRenderIndirectSources = {
    * Reflected preceding-sweep radiance gain, once per bounce.
    */
   feedback?: BindableScalar;
+};
+
+export type WorldRenderIndirectWindow = {
+  /**
+   * The share, from 0 to 0.5, of the finest window's horizontal extent the window leads the anchoring view's gaze by; absent centres it on the view.
+   */
+  lookAhead?: number | null;
+  /**
+   * The middle level's probe spacing in metres along X, Y and Z, each from 0.5 to 32: a world of storeys spaces Y finer so a probe plane falls in every storey. Absent spaces it 4 m on every axis.
+   */
+  middleSpacing?: DocumentVector3;
 };
 
 export type WorldRenderLane = {

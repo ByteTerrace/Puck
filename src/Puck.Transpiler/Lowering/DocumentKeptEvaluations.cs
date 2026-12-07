@@ -7,8 +7,10 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Puck.Assets;
 using Puck.Transpiler.Ast;
+using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Formatting;
 using Puck.Transpiler.Units;
+using static Puck.Transpiler.Lowering.DocumentCatalogDigests;
 
 namespace Puck.Transpiler.Lowering;
 
@@ -28,11 +30,21 @@ internal enum DocumentBindingRole : byte {
 /// <remarks>Two facts that are equal ask the same question. A fact holds nothing of the compilation that asked it, since
 /// a record outlives its compilation.</remarks>
 public interface IDocumentFact {
+    /// <summary>Gets whether the question reads from compile-wide state shared by module scopes.</summary>
+    bool Shared => false;
+    /// <summary>Gets whether the question reads the partially lowered output.</summary>
+    bool ReadsOutput => false;
     /// <summary>Returns the answer to the question in <paramref name="scope"/>, as a digest that is equal exactly when the
     /// answer is.</summary>
     /// <param name="scope">The scope the question is asked in; its annotations hold what is asked about.</param>
     /// <returns>The answer's digest.</returns>
     UInt128 Ask(DocumentScope scope);
+
+    /// <summary>Returns the answer from the document as it stood before the given overlay began.</summary>
+    /// <param name="scope">The scope asking the question.</param>
+    /// <param name="overlay">The expansion's overlay, or null to read the current document.</param>
+    /// <returns>The answer's digest.</returns>
+    UInt128 Ask(DocumentScope scope, JsonObject? overlay) => Ask(scope: scope);
 }
 
 /// <summary>The clock a binding frame is stamped with when it is made: a count per thread under a prefix that names the
@@ -65,75 +77,78 @@ internal static class DocumentBindingSerials {
 /// value without having seen what it read is not kept.</summary>
 /// <param name="boundAt">The serial the binding took on its thread's clock (<see cref="DocumentBindingSerials.Next"/>).</param>
 internal sealed class DocumentByNeed(long boundAt) {
-    // The frames that saw every evaluation of the value so far, or null before its first.
-    private long[]? m_seenBy;
+    // The frames that saw every evaluation of the value so far. Most values are seen by at most one frame.
+    private long m_seenBy = -1;
+    private long[]? m_seenTogether;
 
     /// <summary>Gets the serial the binding took when it was bound: a frame begun at or after it is inside the call.</summary>
     public long BoundAt { get; } = boundAt;
     /// <summary>Gets the binding's values as its reads took them, by field and destination, whichever scope read them
     /// (<see cref="DocumentScope.TryEvaluateBinding(string, string?, out JsonNode?)"/>).</summary>
-    public Dictionary<(Puck.Abstractions.Collections.ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination), JsonNode?> Values => (field ??= []);
+    public DocumentBindingMemo Values => (field ??= new());
 
     /// <summary>Stamps one evaluation of the value with the frames that saw it, keeping only the frames that saw every
     /// evaluation.</summary>
     /// <param name="seen">The identities of the frames that see this evaluation.</param>
     public void Stamp(List<long> seen) {
-        if ((m_seenBy is { Length: 0 }) || ((m_seenBy is null) && (seen.Count == 0))) {
-            m_seenBy = [];
+        if (m_seenBy == 0) { return; }
+        if (seen.Count == 0) { SetSeen(first: 0, together: null); return; }
+        if (m_seenBy == -1) { SetSeen(first: seen[0], together: (seen.Count == 1 ? null : seen.ToArray())); return; }
+        if (m_seenTogether is null) {
+            if (!seen.Contains(item: m_seenBy)) { SetSeen(first: 0, together: null); }
             return;
         }
-        m_seenBy = ((m_seenBy is null) ? [.. seen] : [.. m_seenBy.Where(predicate: seen.Contains)]);
+        var count = 0;
+        var first = 0L;
+        foreach (var id in m_seenTogether) {
+            if (!seen.Contains(item: id)) { continue; }
+            if (count++ == 0) { first = id; }
+        }
+        if (count == m_seenTogether.Length) { return; }
+        long[]? together = null;
+        if (count > 1) {
+            together = new long[count];
+            var index = 0;
+
+            foreach (var id in m_seenTogether) {
+                if (seen.Contains(item: id)) { together[index++] = id; }
+            }
+        }
+        SetSeen(first: first, together: together);
+    }
+    private void SetSeen(long first, long[]? together) {
+        if (DocumentKeptEvaluations.Proving) {
+            DocumentKeptEvaluations.NoteProofMutation(owner: this, previous: m_seenTogether, serial: m_seenBy, restore: static (owner, _, previous, serial) => {
+                var binding = (DocumentByNeed)owner;
+
+                (binding.m_seenBy, binding.m_seenTogether) = (serial, (long[]?)previous);
+            });
+        }
+        (m_seenBy, m_seenTogether) = (first, together);
     }
     /// <summary>Returns whether a frame saw every evaluation of the value.</summary>
     /// <param name="frame">The frame's identity.</param>
     /// <returns><see langword="true"/> when the value was evaluated and the frame saw each evaluation.</returns>
-    public bool WasSeenBy(long frame) => ((m_seenBy is not null) && (Array.IndexOf(array: m_seenBy, value: frame) >= 0));
+    public bool WasSeenBy(long frame) => ((m_seenBy == frame) || ((m_seenTogether is not null) && (Array.IndexOf(array: m_seenTogether, value: frame) >= 0)));
 }
 
 /// <summary>
-/// The evaluations a compile session keeps for its later compiles, and the one door every kept evaluation passes:
-/// a call of a document-level <c>function</c>, and the value of a document-level <c>let</c>. An
-/// edit then evaluates again only what read what it changed, so a value factored into a shared <c>let</c> costs no more
-/// to tune than the same value written in place.
+/// Keeps functions, document bindings and statement template expansions across compiles. Each record holds the
+/// reads its evaluation made and the work and depths it charged. Its key covers the declaration and call,
+/// with the base path, position and vocabulary. A template key also covers the authored spans and its landing
+/// context because its result carries source origins.
 /// <para>
-/// The invariant: a kept evaluation is served only when everything its recorded evaluation read is the same now. Its
-/// key holds what it was handed: the declaration's printed form (<see cref="PuckPrinter"/>, whose fixed point compiles
-/// as the declaration does) with the file it was declared in, a call's arguments (their values exactly, when each is a
-/// literal, a colour or a local: structure, member order, each scalar's kind and value, and the record a value carries,
-/// the directory a string was written beside; otherwise each argument as written), the field and the position it lowers
-/// at, the base path and the vocabulary. Its
-/// record holds, in the order they were made, every read of a name that resolved outside the bindings the evaluation
-/// made itself (<see cref="DocumentBindings{TValue}"/> reports each), with the declaration it found or that it found
-/// none, and the value of every binding it took; and the declarations it expanded. Serving replays the record's reads
-/// in order and stops at the first that differs, so it reads nothing the evaluation itself would not read.
+/// The proof asks each read again in order. It asks a call's own parameter and template binding reads in the new
+/// invocation. Other lexical reads must resolve in the document's constants or in bindings the evaluation made.
+/// <see cref="ByNeed"/> assigns a deferred evaluation's reads and work to callers outside the call that bound it.
 /// </para>
 /// <para>
-/// Every read a record holds is asked again in the document's constants, so a lookup that asked any other frame the
-/// evaluation did not make leaves the record unkept; the one exception is a call's read of its own parameter's value,
-/// which the proof asks in the new call's body scope, made before the door, where it evaluates the new argument as the
-/// body would. A by-need value (a call's argument, a block's <c>let</c>) is evaluated only through
-/// <see cref="ByNeed"/>: what it reads and charges belongs to the frames begun before it was bound, never to the call
-/// that bound it, and a frame that reads such a value without having seen its evaluation is not kept.
-/// </para>
-/// <para>
-/// Any other read makes the record unkeepable: a vocabulary's own lowering of a value
-/// (<see cref="IDocumentVocabulary.TryLowerValue"/> answering), a position the vocabulary does not keep
-/// (<see cref="IDocumentVocabulary.KeepsAt"/>), a module instance's name, a template read as an arm, a write to the
-/// source map, a binding evaluated in a scope the evaluation did not read, and any diagnostic or exception. A served
-/// evaluation replays what it charged its budget (work, and how deep it nested) and the records its value carried, and
-/// is never served where it would recur or overrun a limit the evaluation stayed within.
-/// </para>
-/// <para>
-/// A vocabulary that reads the compilation's state outside its bindings where an evaluation can stand (a catalog in a
-/// scope's annotations, read by <see cref="IDocumentVocabulary.TryLowerValue"/> even when it answers that it lowered
-/// nothing) notes the read as a fact (<see cref="NoteFact"/>), which the proof asks again.
-/// </para>
-/// <para>
-/// Where the guarantee stops: a vocabulary read of compile state that notes no fact; a compile that runs out of work budget, which may report the exhaustion at a
-/// different place; and the thread's stack, which no record holds. Safe for concurrent compiles.
+/// A template's result is its overlay, source entries and member origins. Catalog writes are journaled with the
+/// reads that observe them. A successful proof leaves the writes in place and returns a copy of the result.
+/// A failed proof rewinds its changes before lowering. Diagnostics and untracked state prevent keeping.
 /// </para>
 /// </summary>
-public sealed class DocumentKeptEvaluations {
+public sealed partial class DocumentKeptEvaluations {
     /// <summary>The most distinct calls and bindings a session keeps.</summary>
     public const int DefaultCapacity = (1 << 17);
     /// <summary>The most bytes, estimated, a session's kept evaluations hold.</summary>
@@ -169,6 +184,7 @@ public sealed class DocumentKeptEvaluations {
     // A kept evaluation's identity: the digest of its kind, declaration, field, base path and arguments, and the two
     // things the digest cannot spell, compared by identity: the position it lowers at and the vocabulary.
     private readonly record struct Key(UInt128 Digest, object? Position, IDocumentVocabulary Vocabulary);
+    private readonly record struct CallSpelling(CallExpressionNode Call, IReadOnlyList<TemplateParameterNode> Parameters, int[] Bound);
 
     private enum ReadKind : byte {
         Declaration,
@@ -181,26 +197,48 @@ public sealed class DocumentKeptEvaluations {
         // A question about the compilation's state outside its bindings (IDocumentFact, held as the read's position),
         // asked again in the declaration's scope.
         Fact,
+        Write,
+        Template,
+        Dimension,
+        ArgumentDimension,
     }
     // One read a recorded evaluation made, as it is proved again: the name, the field and position it was read for (a
     // fact read's position is the fact), the field being evaluated when it was read (which decides whether a binding
     // evaluated by the read checks its dimension), and the digest of what it found.
-    private readonly record struct Read(ReadKind Kind, string Name, string? Field, object? Position, (bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) State, UInt128 Digest);
+    private readonly record struct Read(ReadKind Kind, string Name, string? Field, object? Position, (bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) State, UInt128 Digest, int Height);
     // A read as a recording holds it, the declaration or value it found still a node.
-    private readonly record struct Found(ReadKind Kind, string Name, string? Field, object? Position, (bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) State, object? Node);
+    private readonly record struct Found(ReadKind Kind, string Name, string? Field, object? Position, (bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) State, object? Node, int Height = 0);
+    private readonly record struct RecordingMark(Recorder Frame, int Reads, int Excluded, bool Tainted) {
+        public void Restore() {
+            (Frame.Excluded, Frame.Tainted) = (Excluded, Tainted);
+            if (Frame.Reads.Count == Reads) { return; }
+            Frame.Reads.RemoveRange(index: Reads, count: (Frame.Reads.Count - Reads));
+            Frame.Seen.Clear();
+            foreach (var read in Frame.Reads) {
+                if (read.Kind == ReadKind.Write) {
+                    Frame.Seen.RemoveWhere(match: static read => read.Kind == ReadKind.Fact);
+                } else {
+                    Frame.Seen.Add(item: (read.Kind, read.Name, read.Field, read.Position, read.State.Active));
+                }
+            }
+        }
+    }
     // A record of one evaluation.
-    private sealed class Kept(Read[] reads, UInt128[] expanded, int work, int nesting, int expansion, JsonNode? value, Mark[] marks, long weight) {
+    private sealed class Kept(Read[] reads, UInt128[] expanded, int work, int nesting, int expansion, int bindings, EncodedValue value, Mark[] marks, KeyValuePair<string, SourceOrigin>[] entries, long weight, long argumentTrial) {
         public Read[] Reads { get; } = reads;
         public UInt128[] Expanded { get; } = expanded;
         public int Work { get; } = work;
         public int Nesting { get; } = nesting;
         public int Expansion { get; } = expansion;
-        public JsonNode? Value { get; } = value;
+        public int Bindings { get; } = bindings;
+        public EncodedValue Value { get; } = value;
         public Mark[] Marks { get; } = marks;
+        public KeyValuePair<string, SourceOrigin>[] Entries { get; } = entries;
         public long Weight { get; } = weight;
+        public long ArgumentTrial { get; } = argumentTrial;
     }
     // A record a node of a kept value carries, at the node's place in a preorder walk of the value.
-    private readonly record struct Mark(int Index, string? WrittenBeside);
+    private readonly record struct Mark(int Index, string? WrittenBeside, KeyValuePair<string, (string? SourcePath, SourceSpan Span)>[]? Origins);
 
     // What one evaluation in flight records: a frame per kept evaluation, nested as they nest, and a barrier frame for an
     // evaluation that reads for itself. A barrier hides the frames under it that began at or after its threshold: every
@@ -231,22 +269,40 @@ public sealed class DocumentKeptEvaluations {
         public bool Tainted { get; set; }
         // The annotations of the scope a kept evaluation's proof asks its facts in; null for a barrier.
         public Dictionary<string, object?>? Annotations { get; private set; }
+        public Dictionary<string, TemplateNode>? Templates { get; private set; }
+        public DocumentBindings<ExpressionNode>? DeclarationConstants { get; private set; }
+        public DocumentEvaluationBudget? Budget { get; private set; }
+        public JsonObject? Overlay { get; private set; }
+        public long InvocationFrame { get; private set; }
+        public IReadOnlyDictionary<string, SourceOrigin>? Entries { get; private set; }
+        public HashSet<JsonObject> OriginTargets { get; } = new(comparer: ReferenceEqualityComparer.Instance);
         public List<Found> Reads { get; } = [];
         // Each read once, by what decides its answer: a value read is memoized by the active destination too.
         public HashSet<(ReadKind Kind, string Name, string? Field, object? Position, FieldUnit? Active)> Seen { get; } = [];
         public HashSet<SyntaxNode> ExpandedNodes { get; } = new(comparer: ReferenceEqualityComparer.Instance);
         public HashSet<UInt128> ExpandedDigests { get; } = [];
 
-        public static Recorder Rent(Recorder? parent, bool barrier, long since, int work, long threshold = long.MinValue, long argumentsAt = long.MinValue, bool argumentsKeyed = false, Dictionary<string, object?>? annotations = null) {
+        public static Recorder Rent(Recorder? parent, bool barrier, long since, int work, long threshold = long.MinValue, long argumentsAt = long.MinValue, bool argumentsKeyed = false, DocumentScope? scope = null, DocumentScope? declaration = null, JsonObject? overlay = null, IReadOnlyDictionary<string, SourceOrigin>? entries = null) {
             var recorder = (((Spare is { Count: > 0 } spare) ? spare.Pop() : null) ?? new Recorder());
 
-            (recorder.Parent, recorder.Barrier, recorder.Since, recorder.Work, recorder.Excluded, recorder.Tainted, recorder.Annotations) = (parent, barrier, since, work, 0, false, annotations);
+            (recorder.Parent, recorder.Barrier, recorder.Since, recorder.Work, recorder.Excluded, recorder.Tainted, recorder.Annotations, recorder.Templates) =
+                (parent, barrier, since, work, 0, false, scope?.Annotations, scope?.Templates);
             (recorder.Id, recorder.Threshold, recorder.ArgumentsAt, recorder.ArgumentsKeyed) = (++NextId, threshold, argumentsAt, argumentsKeyed);
+            (recorder.Overlay, recorder.Entries, recorder.InvocationFrame) = (overlay, entries, scope?.Constants.FrameSerial ?? long.MinValue);
+            recorder.Budget = scope?.Budget;
+            recorder.DeclarationConstants = declaration?.Constants;
             return recorder;
         }
         public static void Return(Recorder recorder) {
             recorder.Parent = null;
+            recorder.Id = 0;
             recorder.Annotations = null;
+            recorder.Templates = null;
+            recorder.Budget = null;
+            recorder.DeclarationConstants = null;
+            recorder.Overlay = null;
+            recorder.Entries = null;
+            recorder.OriginTargets.Clear();
             recorder.Reads.Clear();
             recorder.Seen.Clear();
             recorder.ExpandedNodes.Clear();
@@ -263,6 +319,68 @@ public sealed class DocumentKeptEvaluations {
     private static DocumentByNeed? Announced;
     [ThreadStatic]
     private static List<long>? SeenScratch;
+    [ThreadStatic]
+    private static List<ProofChange>? ProofUndo;
+    [ThreadStatic]
+    private static int ProofDepth;
+    [ThreadStatic]
+    private static int BindingProofDepth;
+    [ThreadStatic]
+    private static List<RecordingMark>? ProofFrames;
+    private sealed class Unproven : Exception;
+    private readonly record struct ProofChange(object Owner, object? Key, object? Previous, long Serial, Action<object, object?, object?, long> Restore) {
+        public void Undo() => Restore(arg1: Owner, arg2: Key, arg3: Previous, arg4: Serial);
+    }
+
+    internal static bool Proving => (ProofDepth != 0);
+    internal static void NoteProofMutation(object owner, Action<object, object?, object?, long> restore, object? key = null, object? previous = null, long serial = 0) =>
+        ProofUndo!.Add(item: new ProofChange(Owner: owner, Key: key, Previous: previous, Serial: serial, Restore: restore));
+    internal static void NoteProofInsertion<TKey, TValue>(Dictionary<TKey, TValue> table, TKey key) where TKey : notnull =>
+        NoteProofMutation(owner: table, key: key, restore: static (owner, key, _, _) => ((Dictionary<TKey, TValue>)owner).Remove(key: (TKey)key!));
+    internal static void NoteProofAssignment<TKey, TValue>(Dictionary<TKey, TValue> table, TKey key) where TKey : notnull {
+        if (table.TryGetValue(key: key, value: out var previous)) {
+            NoteProofMutation(owner: table, key: key, previous: previous,
+                restore: static (owner, key, previous, _) => ((Dictionary<TKey, TValue>)owner)[(TKey)key!] = (TValue)previous!);
+        } else {
+            NoteProofInsertion(table: table, key: key);
+        }
+    }
+    private static void TrackSet<T>(Recorder frame, HashSet<T> set, T item, bool add) {
+        if (!(add ? set.Add(item: item) : set.Remove(item: item)) || !Proving) { return; }
+        NoteProofMutation(owner: frame, key: item, previous: set, serial: frame.Id,
+            restore: add
+                ? static (owner, key, set, serial) => { if (((Recorder)owner).Id == serial) { _ = ((HashSet<T>)set!).Remove(item: (T)key!); } }
+                : static (owner, key, set, serial) => { if (((Recorder)owner).Id == serial) { _ = ((HashSet<T>)set!).Add(item: (T)key!); } });
+    }
+    private static void NoteExpanded(Recorder frame, UInt128[] digests) {
+        if (!Proving) { frame.ExpandedDigests.UnionWith(other: digests); return; }
+        foreach (var digest in digests) { TrackSet(frame: frame, set: frame.ExpandedDigests, item: digest, add: true); }
+    }
+
+    private static bool ProveBinding(Read read, DocumentScope scope, DocumentScope? body, DocumentEvaluationBudget budget) {
+        using var state = DocumentLowering.InFieldState(state: read.State);
+        var asked = ((read.Kind is ReadKind.Argument or ReadKind.ArgumentAt) ? body : scope);
+        if (asked is null) { return false; }
+        BindingProofDepth++;
+        var peak = budget.BeginBindingHeight();
+        try {
+            JsonNode? value;
+            bool found;
+            int height;
+
+            try {
+                found = (read.Kind is ReadKind.ValueAt or ReadKind.ArgumentAt)
+                    ? asked.TryLowerBindingAtHeld(fieldKey: read.Field, name: read.Name, position: read.Position!, value: out value)
+                    : asked.TryEvaluateBinding(fieldKey: read.Field, name: read.Name, value: out value);
+            } finally {
+                height = budget.EndBindingHeight(peak: peak);
+            }
+
+            return found && (height == read.Height) && (ValueDigest(budget: budget, node: value) == read.Digest);
+        } finally {
+            BindingProofDepth--;
+        }
+    }
 
     // The first frame at or under `frame` that a read on this thread reaches, `threshold` carrying the barriers passed:
     // a frame begun at or after the least threshold of the barriers above it is hidden.
@@ -273,7 +391,7 @@ public sealed class DocumentKeptEvaluations {
                 if (threshold == long.MinValue) { return null; }
                 continue;
             }
-            if (frame.Since < threshold) { return frame; }
+            if (!frame.Tainted && (frame.Since < threshold)) { return frame; }
         }
         return null;
     }
@@ -287,6 +405,9 @@ public sealed class DocumentKeptEvaluations {
         }
     }
 
+    /// <summary>Gets whether an output read can affect a recording or a binding proof.</summary>
+    public static bool ObservesOutput => ((BindingProofDepth != 0) || Recording);
+
     /// <summary>Marks every evaluation being recorded on this thread as one that read something its record cannot
     /// hold, so it is not kept.</summary>
     internal static void Taint() {
@@ -297,22 +418,22 @@ public sealed class DocumentKeptEvaluations {
         }
     }
     /// <summary>Notes a lookup of a name: what it found, or that it found nothing, in a frame each evaluation being
-    /// recorded did not make, is one of its reads. A lookup that asked a frame outside the document's constants that the
-    /// evaluation did not make (<paramref name="foreign"/>, the oldest such frame's serial, or <see cref="long.MaxValue"/>
-    /// for none) read a namespace no proof asks again, so the evaluation is not kept.</summary>
-    internal static void NoteBinding(string name, bool found, long foreign, DocumentBindingRole role, long serial, object? value) {
+    /// recorded did not make, is one of its reads. The evaluation can prove the lookup only through its declaration's
+    /// constants and the frames it made above them.</summary>
+    internal static void NoteBinding(object bindings, string name, bool found, DocumentBindingRole role, long serial, object? value) {
         var threshold = long.MaxValue;
 
         for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
-            if (DocumentBindingSerials.MadeSince(serial: serial, since: frame.Since)) {
-                continue;
-            }
+            var owned = DocumentBindingSerials.MadeSince(serial: serial, since: frame.Since);
+            if ((role == DocumentBindingRole.Local) && owned) { continue; }
             // A local the evaluation did not bind is a value it captured, which nothing keyed it by; a constant a scope
             // outside the document's own bound is one no proof asks again.
-            if ((role == DocumentBindingRole.Local) || ((foreign != long.MaxValue) && !DocumentBindingSerials.MadeSince(serial: foreign, since: frame.Since))) {
+            if ((role == DocumentBindingRole.Local) || (bindings is not DocumentBindings<ExpressionNode> constants) ||
+                !constants.Reaches(declaration: frame.DeclarationConstants!, since: frame.Since)) {
                 frame.Tainted = true;
                 continue;
             }
+            if (found && owned) { continue; }
             var kind = (found ? ReadKind.Declaration : ReadKind.Absent);
 
             if (frame.Seen.Add(item: (kind, name, null, null, null))) {
@@ -323,16 +444,58 @@ public sealed class DocumentKeptEvaluations {
     /// <summary>Notes a binding's value taken for <paramref name="field"/> at <paramref name="position"/> (at no
     /// position when <see langword="null"/>): one of the reads of each evaluation being recorded that did not bind
     /// it. A by-need binding's value is noted by <see cref="ReadByNeed"/>.</summary>
-    internal static void NoteValue(string name, string? field, object? position, long serial, JsonNode? value) {
+    internal static void NoteValue(string name, string? field, object? position, long serial, DocumentBindingValue value) {
         var threshold = long.MaxValue;
 
         for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
-            // A binding the evaluation made evaluates in a scope its record never reads again.
+            var kind = ((position is null) ? ReadKind.Value : ReadKind.ValueAt);
             if (DocumentBindingSerials.MadeSince(serial: serial, since: frame.Since)) {
-                frame.Tainted = true;
-                continue;
+                if ((frame.Overlay is null) || (frame.InvocationFrame != serial)) {
+                    frame.Tainted = true;
+                    continue;
+                }
+                kind = ((position is null) ? ReadKind.Argument : ReadKind.ArgumentAt);
             }
-            Add(frame: frame, read: new Found(Field: field, Kind: ((position is null) ? ReadKind.Value : ReadKind.ValueAt), Name: name, Node: value, Position: position, State: DocumentLowering.FieldState));
+            Add(frame: frame, read: new Found(Field: field, Kind: kind, Name: name, Node: value.Node, Position: position, State: DocumentLowering.FieldState, Height: value.Height));
+        }
+    }
+
+    internal static void NoteTemplate(DocumentScope scope, string name, TemplateNode? template) {
+        var threshold = long.MaxValue;
+
+        for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
+            if (!ReferenceEquals(objA: frame.Templates, objB: scope.Templates)) {
+                frame.Tainted = true;
+            } else {
+                Add(frame: frame, read: new Found(Field: null, Kind: ReadKind.Template, Name: name, Node: template, Position: null, State: default));
+            }
+        }
+    }
+    internal static void NoteDimension(string name, DocumentByNeed? deferred, DocumentByNeed? evidence, InferredDimension value) {
+        var threshold = long.MaxValue;
+
+        for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
+            var kind = ReadKind.Dimension;
+            if (deferred is not null) {
+                if (deferred.BoundAt == frame.ArgumentsAt) {
+                    kind = ReadKind.ArgumentDimension;
+                } else {
+                    if (evidence?.WasSeenBy(frame: frame.Id) != true) { frame.Tainted = true; }
+                    continue;
+                }
+            }
+            if (frame.Seen.Add(item: (kind, name, null, null, null))) {
+                frame.Reads.Add(item: new Found(Field: null, Kind: kind, Name: name, Node: value, Position: null, State: default));
+            }
+        }
+    }
+    /// <summary>Notes a read of scoped state whose lifetime is bounded by a statement overlay.</summary>
+    public static void NoteOverlayState() {
+        if (BindingProofDepth != 0) { throw new Unproven(); }
+        var threshold = long.MaxValue;
+
+        for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
+            if (frame.Overlay is null) { frame.Tainted = true; }
         }
     }
     /// <summary>Notes that the evaluation being lowered in <paramref name="scope"/> read the compilation's state outside
@@ -344,26 +507,67 @@ public sealed class DocumentKeptEvaluations {
     public static void NoteFact(DocumentScope scope, IDocumentFact fact) {
         ArgumentNullException.ThrowIfNull(argument: scope);
         ArgumentNullException.ThrowIfNull(argument: fact);
-        if (!Recording) { return; }
+        if ((BindingProofDepth != 0) && fact.ReadsOutput) { throw new Unproven(); }
         var threshold = long.MaxValue;
-        UInt128? answer = null;
+        JsonObject? askedOverlay = null;
+        object? answer = null;
 
         for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
-            if (!ReferenceEquals(objA: frame.Annotations, objB: scope.Annotations)) {
+            if (!(fact.Shared ? ReferenceEquals(objA: frame.Budget, objB: scope.Budget) : ReferenceEquals(objA: frame.Annotations, objB: scope.Annotations))) {
                 frame.Tainted = true;
                 continue;
             }
-            Add(frame: frame, read: new Found(Field: null, Kind: ReadKind.Fact, Name: string.Empty, Node: (answer ??= fact.Ask(scope: scope)), Position: fact, State: default));
+            if (frame.Seen.Add(item: (ReadKind.Fact, string.Empty, null, fact, null))) {
+                if ((answer is null) || (fact.ReadsOutput && !ReferenceEquals(objA: askedOverlay, objB: frame.Overlay))) {
+                    askedOverlay = frame.Overlay;
+                    answer = fact.Ask(scope: scope, overlay: askedOverlay);
+                }
+                frame.Reads.Add(item: new Found(Field: null, Kind: ReadKind.Fact, Name: string.Empty, Node: answer, Position: fact, State: default));
+            }
         }
     }
-    /// <summary>Notes a write to the compilation's state outside its bindings (<see cref="DocumentCatalog"/>): no record
-    /// holds a write to replay, so every evaluation being recorded is left unkept.</summary>
-    public static void NoteWrite() {
-        if (Recording) { Taint(); }
+    internal static void NoteWrite(DocumentCatalog catalog, DocumentCatalog.IWrite write) {
+        var threshold = long.MaxValue;
+
+        for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
+            var store = (catalog.Shared ? frame.Budget?.Catalogs : frame.Annotations);
+            if (!ReferenceEquals(objA: store?.GetValueOrDefault(key: catalog.Name), objB: catalog)) {
+                frame.Tainted = true;
+            } else {
+                frame.Reads.Add(item: new Found(Field: null, Kind: ReadKind.Write, Name: string.Empty, Node: null, Position: write, State: default));
+                frame.Seen.RemoveWhere(match: static read => read.Kind == ReadKind.Fact);
+            }
+        }
+    }
+    internal static void NoteSourceMap(SourceMap.IsolatedEntries? entries) {
+        var threshold = long.MaxValue;
+
+        for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
+            if ((frame.Entries is null) || (entries?.Inside(entries: frame.Entries) != true)) { frame.Tainted = true; }
+        }
+    }
+    internal static void NoteMemberOrigin(DocumentScope scope, JsonObject target) {
+        var threshold = long.MaxValue;
+
+        for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
+            if ((frame.Overlay is null) || !ReferenceEquals(objA: frame.Annotations, objB: scope.Annotations)) {
+                frame.Tainted = true;
+            } else {
+                TrackSet(frame: frame, set: frame.OriginTargets, item: target, add: true);
+            }
+        }
+    }
+    internal static void NoteMergedMembers(JsonObject source) {
+        var threshold = long.MaxValue;
+
+        for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
+            TrackSet(frame: frame, set: frame.OriginTargets, item: source, add: false);
+        }
     }
     /// <summary>Notes a read of the compilation's state outside its bindings that no fact can ask again
     /// (<see cref="DocumentCatalog.Opaque{T}"/>): every evaluation being recorded is left unkept.</summary>
     public static void NoteUnheld() {
+        if (Proving) { throw new Unproven(); }
         if (Recording) { Taint(); }
     }
     private static void Add(Recorder frame, Found read) {
@@ -377,13 +581,13 @@ public sealed class DocumentKeptEvaluations {
     /// <param name="position">The position it was lowered at, or <see langword="null"/> for none.</param>
     /// <param name="binding">The by-need binding.</param>
     /// <param name="value">The value taken.</param>
-    internal static void ReadByNeed(string name, string? field, object? position, DocumentByNeed binding, JsonNode? value) {
+    internal static void ReadByNeed(string name, string? field, object? position, DocumentByNeed binding, DocumentBindingValue value) {
         var threshold = long.MaxValue;
 
         for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
             if (frame.ArgumentsAt == binding.BoundAt) {
                 if (!frame.ArgumentsKeyed) {
-                    Add(frame: frame, read: new Found(Field: field, Kind: ((position is null) ? ReadKind.Argument : ReadKind.ArgumentAt), Name: name, Node: value, Position: position, State: DocumentLowering.FieldState));
+                    Add(frame: frame, read: new Found(Field: field, Kind: ((position is null) ? ReadKind.Argument : ReadKind.ArgumentAt), Name: name, Node: value.Node, Position: position, State: DocumentLowering.FieldState, Height: value.Height));
                 }
             } else if ((frame.Since >= binding.BoundAt) || !binding.WasSeenBy(frame: frame.Id)) {
                 frame.Tainted = true;
@@ -426,7 +630,7 @@ public sealed class DocumentKeptEvaluations {
         var threshold = long.MaxValue;
 
         for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
-            frame.ExpandedNodes.Add(item: declaration);
+            TrackSet(frame: frame, set: frame.ExpandedNodes, item: declaration, add: true);
         }
     }
 
@@ -492,9 +696,9 @@ public sealed class DocumentKeptEvaluations {
     /// <param name="callee">The function.</param>
     /// <param name="arguments">The value of each parameter in order, when every argument is one whose value reading
     /// cannot refuse; otherwise <see langword="null"/>, and the call is kept by the reads its body makes of its
-    /// parameters, each argument as written (<paramref name="written"/>) keying it.</param>
-    /// <param name="written">The expression each parameter is bound to, as written at the call or as its default, and
-    /// whether it is the default.</param>
+    /// parameters, each argument as written in the <paramref name="call"/> keying it.</param>
+    /// <param name="bound">The written argument index for each parameter, or a negative index for its default.</param>
+    /// <param name="call">The call as written.</param>
     /// <param name="caller">The scope the call stands in.</param>
     /// <param name="fieldKey">The field the call's value fills.</param>
     /// <param name="body">The call's body scope, each parameter bound there by need, which <paramref name="evaluate"/>
@@ -502,7 +706,7 @@ public sealed class DocumentKeptEvaluations {
     /// <param name="boundAt">The serial the parameters were bound at (<see cref="DocumentByNeed.BoundAt"/>).</param>
     /// <param name="evaluate">The call's evaluation: its body inlined in <paramref name="body"/>.</param>
     /// <returns>The call's value, borrowed.</returns>
-    internal static JsonNode? Call(DocumentCallable callee, JsonNode?[]? arguments, IReadOnlyList<(ExpressionNode Expression, bool IsDefault)> written, DocumentScope caller, string? fieldKey, DocumentScope body, long boundAt, Func<JsonNode?> evaluate) {
+    internal static JsonNode? Call(DocumentCallable callee, JsonNode?[]? arguments, int[] bound, CallExpressionNode call, DocumentScope caller, string? fieldKey, DocumentScope body, long boundAt, Func<JsonNode?> evaluate) {
         var scope = callee.Scope;
         using var cleared = DocumentLowering.ClearValueLocation(scope: scope);
 
@@ -523,13 +727,8 @@ public sealed class DocumentKeptEvaluations {
         // operand inlines it); its value is a read the proof asks again in the new call's body scope. Where it was
         // written keys it too: a default's names resolve in the call's own invocation (another parameter), an argument's
         // where the call stands, and following a callable through either reads no value the proof asks again.
-        var digests = new JsonNode?[written.Count];
-
-        for (var index = 0; (index < digests.Length); index++) {
-            if (Digests.Of(node: written[index].Expression) is not { } digest) { return evaluate(); }
-            digests[index] = JsonValue.Create(value: $"{(written[index].IsDefault ? 'd' : 'a')}{digest.ToString(format: "x32", provider: CultureInfo.InvariantCulture)}");
-        }
-        return kept.Through(arguments: digests, body: body, boundAt: boundAt, calling: caller, declaration: declaration, evaluate: evaluate, fieldKey: fieldKey, keyed: false, kind: 'A', position: position, scope: scope);
+        return kept.Through(arguments: [], body: body, boundAt: boundAt, calling: caller, declaration: declaration, evaluate: evaluate, fieldKey: fieldKey, keyed: false, kind: 'A', position: position, scope: scope,
+            spelling: new CallSpelling(Call: call, Parameters: callee.Parameters, Bound: bound));
     }
     /// <summary>Evaluates a document-level binding's value through the door, at no position or at
     /// <paramref name="position"/>: served from a kept evaluation that still stands, or evaluated and kept. A binding
@@ -554,27 +753,59 @@ public sealed class DocumentKeptEvaluations {
     // kept. `scope` is where the declaration's names resolve (the document's constants), `calling` where the call stands
     // (its expansions), and `body` a call's body scope, where its reads of its own parameters (bound at `boundAt`) are
     // proved; a call's record begins at `boundAt`, so its parameters are bindings it made.
-    private JsonNode? Through(char kind, ExpressionNode declaration, DocumentScope scope, DocumentScope? body, long boundAt, bool keyed, DocumentScope calling, string? fieldKey, object? position, JsonNode?[] arguments, Func<JsonNode?> evaluate) {
-        var budget = scope.Budget;
+    internal JsonObject Expand(DocumentLowering.TemplateInvocation invocation, CallExpressionNode call, DocumentScope calling, JsonObject overlay, SourceMap.IsolatedEntries? entries, string context, Func<JsonNode?> evaluate) {
+        // An enclosing overlay already records the child's reads, writes and output.
+        var threshold = long.MaxValue;
+        for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
+            if (frame.Overlay is not null) { return (JsonObject)evaluate()!; }
+        }
+        var scope = invocation.Scope;
+        var origin = scope.SourceMap?.CaptureOrigin(span: call.Span);
+        if (Digests.Of(node: call) is not { } site) { return (JsonObject)evaluate()!; }
+        string?[] inputs = [
+            site.ToString("x32", CultureInfo.InvariantCulture),
+            calling.SourcePath,
+            calling.BasePath,
+            calling.CurrentPointer,
+            origin?.SourcePath,
+            origin?.ModuleInstancePath,
+            context,
+            (entries is null ? null : "source map"),
+        ];
 
-        if (!scope.Vocabulary.KeepsAt(context: position) || (Digests.Of(node: declaration) is not { } declared)) {
+        return (JsonObject)Through(kind: 'T', declaration: invocation.Template, scope: scope, body: scope, definition: invocation.Definition,
+            boundAt: invocation.BoundAt, keyed: false, calling: calling, fieldKey: null, position: DocumentLowering.MemberContext(scope: scope),
+            arguments: [], evaluate: evaluate, overlay: overlay, entries: entries, inputs: inputs)!;
+    }
+
+    /// <summary>Returns a declaration's reusable identity, including its source, or null when it carries a live binding.</summary>
+    public static UInt128? SyntaxDigest(SyntaxNode declaration) => Digests.Of(node: declaration);
+
+    private JsonNode? Through(char kind, SyntaxNode declaration, DocumentScope scope, DocumentScope? body, long boundAt, bool keyed, DocumentScope calling, string? fieldKey, object? position, JsonNode?[] arguments, Func<JsonNode?> evaluate, JsonObject? overlay = null, SourceMap.IsolatedEntries? entries = null, string?[]? inputs = null, DocumentScope? definition = null, CallSpelling? spelling = null) {
+        var budget = scope.Budget;
+        definition ??= scope;
+
+        if (scope.Diagnostics.HasErrors || (Digests.Of(node: declaration) is not { } declared)) {
             return evaluate();
         }
         // A declaration not kept lately is evaluated as it stands, and recorded again now and then in case its later
         // calls are kept.
-        if (m_unkept.TryGetValue(key: declared, value: out var unkept) && (unkept >= UnkeptLimit)) {
-            m_unkept[declared] = (((unkept + 1) >= (UnkeptLimit * 64)) ? 0 : (unkept + 1));
+        if ((overlay is null) && BackOff(declared: declared)) { return evaluate(); }
+        if (KeyOf(arguments: arguments, budget: budget, declared: declared, fieldKey: fieldKey, kind: kind, position: position, scope: scope, inputs: inputs, spelling: spelling) is not { } key) {
             return evaluate();
         }
-        var key = KeyOf(arguments: arguments, budget: budget, declared: declared, fieldKey: fieldKey, kind: kind, position: position, scope: scope);
 
         if (m_kept.TryGetValue(key: key, value: out var variants)) {
             foreach (var variant in variants) {
-                if (Stands(body: body, budget: budget, calling: calling, kept: variant, scope: scope)) {
+                // A fresh by-need invocation has no argument memo. Repeated probes in the compile that recorded it
+                // would evaluate the arguments speculatively and often discard that work again.
+                if ((variant.ArgumentTrial != 0) && (variant.ArgumentTrial == budget.Serial)) { continue; }
+                if (Stands(body: body, budget: budget, calling: calling, kept: variant, scope: scope, definition: definition, overlay: overlay)) {
                     if (m_missed.ContainsKey(key: key.Digest)) { _ = m_missed.TryRemove(key: key.Digest, value: out _); }
-                    return Serve(budget: budget, declaration: ((body is not null) ? declaration : null), kept: variant);
+                    return Serve(scope: scope, declaration: ((declaration is ExpressionNode && body is not null) ? declaration : null), kept: variant);
                 }
             }
+            if ((variants[0].ArgumentTrial != 0) && (variants[0].ArgumentTrial == budget.Serial)) { return evaluate(); }
             // A key whose every variant fails again and again (a call in a loop, keyed by an argument as written whose
             // value each iteration changes) would record a variant only to evict it unserved; past the limit it is
             // evaluated as it stands, and recorded again now and then in case its calls settle.
@@ -586,7 +817,14 @@ public sealed class DocumentKeptEvaluations {
                 }
             }
         }
-        return Record(argumentsAt: ((body is not null) ? boundAt : long.MinValue), budget: budget, declared: declared, evaluate: evaluate, key: key, keyed: keyed, scope: scope, variants: variants);
+        if (Proving || ((overlay is not null) && BackOff(declared: declared))) { return evaluate(); }
+        return Record(argumentsAt: ((body is not null) ? boundAt : long.MinValue), budget: budget, declared: declared, evaluate: evaluate, key: key, keyed: keyed, scope: scope, definition: definition, variants: variants, overlay: overlay, entries: entries?.Entries);
+    }
+
+    private bool BackOff(UInt128 declared) {
+        if (!m_unkept.TryGetValue(key: declared, value: out var unkept) || (unkept < UnkeptLimit)) { return false; }
+        m_unkept[declared] = (((unkept + 1) >= (UnkeptLimit * 64)) ? 0 : (unkept + 1));
+        return true;
     }
 
     // One hasher a thread reuses for keys and one for values, so keying a call allocates none.
@@ -602,19 +840,44 @@ public sealed class DocumentKeptEvaluations {
         return hash;
     }
 
-    private static Key KeyOf(char kind, UInt128 declared, DocumentScope scope, DocumentEvaluationBudget budget, string? fieldKey, object? position, JsonNode?[] arguments) {
+    private static Key? KeyOf(char kind, UInt128 declared, DocumentScope scope, DocumentEvaluationBudget budget, string? fieldKey, object? position, JsonNode?[] arguments, string?[]? inputs, CallSpelling? spelling) {
         var hash = Fresh(held: ref KeyHasher);
 
         AppendKind(hash: hash, kind: kind);
         AppendDigest(digest: declared, hash: hash);
         AppendText(hash: hash, text: fieldKey);
-        AppendText(hash: hash, text: (DocumentLowering.EntersOwnField(fieldKey: fieldKey) ? "=" : "~"));
+        AppendKind(hash: hash, kind: (DocumentLowering.EntersOwnField(fieldKey: fieldKey) ? '=' : '~'));
         var destination = DocumentDimensions.DestinationOf(fieldKey: fieldKey, scope: scope);
 
-        AppendText(hash: hash, text: ((destination is { } unit) ? $"{(unit.AdmitsUnits ? 'U' : 'R')}:{(unit.Degrees ? 'D' : 'C')}:{unit.Dimension}" : null));
+        AppendKind(hash: hash, kind: (destination.HasValue ? 'D' : 'N'));
+        if (destination is { } unit) {
+            var dimension = unit.Dimension;
+
+            AppendKind(hash: hash, kind: (unit.AdmitsUnits ? 'U' : 'R'));
+            AppendKind(hash: hash, kind: (unit.Degrees ? 'D' : 'C'));
+            hash.Append(source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<PhysicalDimension>(reference: in dimension)));
+        }
         AppendText(hash: hash, text: scope.BasePath);
         foreach (var argument in arguments) {
             AppendValue(budget: budget, hash: hash, node: argument);
+        }
+        if (spelling is { } written) {
+            for (var index = 0; (index < written.Bound.Length); index++) {
+                var argument = written.Bound[index];
+                var expression = ((argument < 0) ? written.Parameters[index].DefaultValue! : written.Call.Arguments[argument].Value);
+
+                if (Digests.Of(node: expression) is not { } digest) { return null; }
+                AppendKind(hash: hash, kind: ((argument < 0) ? 'd' : 'a'));
+                AppendDigest(hash: hash, digest: digest);
+            }
+        }
+        if (inputs is not null) {
+            foreach (var input in inputs) { AppendText(hash: hash, text: input); }
+            for (var origin = scope.OriginRelated; origin is not null; origin = origin.Next) {
+                AppendText(hash: hash, text: origin.Message);
+                AppendText(hash: hash, text: origin.SourcePath);
+                AppendSpan(hash: hash, span: origin.Span);
+            }
         }
         return new Key(Digest: hash.GetCurrentHashAsUInt128(), Position: position, Vocabulary: scope.Vocabulary);
     }
@@ -624,8 +887,8 @@ public sealed class DocumentKeptEvaluations {
     // finds what it found. A read that differs stops the proof, so the proof reads only what the evaluation would. A
     // call's reads of its own parameters are asked in its body scope (`body`), where the new call's arguments are bound
     // by need: a proof that reads one evaluates the argument as the body would, once for the proof and the call.
-    private static bool Stands(Kept kept, DocumentScope scope, DocumentScope? body, DocumentScope calling, DocumentEvaluationBudget budget) {
-        if (!budget.HasRoomFor(work: kept.Work, nesting: kept.Nesting, expansion: kept.Expansion)) {
+    private static bool Stands(Kept kept, DocumentScope scope, DocumentScope definition, DocumentScope? body, DocumentScope calling, DocumentEvaluationBudget budget, JsonObject? overlay) {
+        if (!budget.HasRoomFor(work: kept.Work, nesting: kept.Nesting, expansion: kept.Expansion, bindings: kept.Bindings)) {
             return false;
         }
         if (kept.Expanded.Length > 0) {
@@ -635,56 +898,91 @@ public sealed class DocumentKeptEvaluations {
                 }
             }
         }
+        // No observable state may survive a failed proof. Successful binding reads leave their memo and spend in
+        // place, and successful journal writes become the expansion's writes.
+        var checkpoint = budget.ProofCheckpoint();
+        var undo = (ProofUndo ??= []);
+        var frames = (ProofFrames ??= []);
+        var marked = frames.Count;
+        var start = undo.Count;
+        var stands = false;
+        for (var frame = Top; frame is not null; frame = frame.Parent) {
+            if (!frame.Barrier) {
+                frames.Add(item: new RecordingMark(Frame: frame, Reads: frame.Reads.Count, Excluded: frame.Excluded, Tainted: frame.Tainted));
+            }
+        }
+        ProofDepth++;
+        try {
+            stands = ProveReads(kept: kept, scope: scope, definition: definition, body: body, budget: budget, overlay: overlay);
+            return stands;
+        } catch (Exception error) when (error is DocumentEvaluationException or Unproven) {
+            return false;
+        } finally {
+            if (!stands) {
+                for (var index = undo.Count - 1; index >= start; index--) { undo[index].Undo(); }
+                undo.RemoveRange(index: start, count: (undo.Count - start));
+                budget.RestoreProof(checkpoint: checkpoint);
+                for (var index = marked; index < frames.Count; index++) { frames[index].Restore(); }
+            }
+            frames.RemoveRange(index: marked, count: (frames.Count - marked));
+            if (--ProofDepth == 0) { undo.Clear(); }
+        }
+    }
+
+    private static bool ProveReads(Kept kept, DocumentScope scope, DocumentScope definition, DocumentScope? body, DocumentEvaluationBudget budget, JsonObject? overlay) {
         foreach (var read in kept.Reads) {
             switch (read.Kind) {
                 case ReadKind.Declaration:
-                    if (!scope.Constants.TryGetValue(key: read.Name, value: out var bound) || (Digests.Of(node: bound) != read.Digest)) {
+                    if (!definition.Constants.TryGetValue(key: read.Name, value: out var bound) || (Digests.Of(node: bound) != read.Digest)) {
                         return false;
                     }
                     break;
                 case ReadKind.Absent:
-                    if (scope.Constants.TryGetValue(key: read.Name, value: out _)) {
+                    if (definition.Constants.TryGetValue(key: read.Name, value: out _)) {
+                        return false;
+                    }
+                    break;
+                case ReadKind.Template:
+                    if ((scope.TryTemplate(name: read.Name, template: out var template) ? Digests.Of(node: template) : UInt128.Zero) != read.Digest) {
+                        return false;
+                    }
+                    break;
+                case ReadKind.Dimension or ReadKind.ArgumentDimension:
+                    var dimensions = ((read.Kind == ReadKind.Dimension) ? definition : body);
+                    if ((dimensions is null) || (DocumentDimensions.Identifier(name: read.Name, scope: dimensions) != (InferredDimension)read.Position!)) {
                         return false;
                     }
                     break;
                 case ReadKind.Fact:
-                    if (((IDocumentFact)read.Position!).Ask(scope: scope) != read.Digest) {
+                    var fact = (IDocumentFact)read.Position!;
+                    if (fact.Ask(scope: scope, overlay: overlay) != read.Digest) {
                         return false;
                     }
+                    NoteFact(fact: fact, scope: scope);
                     break;
-                case ReadKind.Value or ReadKind.Argument: {
-                        using var state = DocumentLowering.InFieldState(state: read.State);
-                        var asked = ((read.Kind == ReadKind.Argument) ? body : scope);
-
-                        if ((asked is null) || !asked.TryEvaluateBinding(fieldKey: read.Field, name: read.Name, value: out var value) || (ValueDigest(budget: budget, node: value) != read.Digest)) {
-                            return false;
-                        }
-                        break;
-                    }
-                case ReadKind.ValueAt or ReadKind.ArgumentAt: {
-                        using var state = DocumentLowering.InFieldState(state: read.State);
-                        var asked = ((read.Kind == ReadKind.ArgumentAt) ? body : scope);
-
-                        if ((asked is null) || !asked.TryLowerBindingAtHeld(fieldKey: read.Field, name: read.Name, position: read.Position!, value: out var lowered) || (ValueDigest(budget: budget, node: lowered) != read.Digest)) {
-                            return false;
-                        }
-                        break;
-                    }
+                case ReadKind.Write:
+                    if (!((DocumentCatalog.IWrite)read.Position!).TryApply(scope: scope)) { return false; }
+                    break;
+                case ReadKind.Value or ReadKind.Argument or ReadKind.ValueAt or ReadKind.ArgumentAt:
+                    if (!ProveBinding(read: read, scope: definition, body: body, budget: budget)) { return false; }
+                    break;
             }
         }
-        return budget.HasRoomFor(work: kept.Work, nesting: kept.Nesting, expansion: kept.Expansion);
+        budget.CancellationToken.ThrowIfCancellationRequested();
+        return budget.HasRoomFor(work: kept.Work, nesting: kept.Nesting, expansion: kept.Expansion, bindings: kept.Bindings);
     }
     // A served record charges what its evaluation charged, tells every evaluation it stands inside what it expanded (a
     // served call, the function itself too), and answers a copy of its value carrying the records the value carried.
-    private static JsonNode? Serve(Kept kept, DocumentEvaluationBudget budget, SyntaxNode? declaration) {
+    private static JsonNode? Serve(Kept kept, DocumentScope scope, SyntaxNode? declaration) {
+        var budget = scope.Budget;
         var threshold = long.MaxValue;
 
-        budget.Replay(work: kept.Work, nesting: kept.Nesting, expansion: kept.Expansion);
+        budget.Replay(work: kept.Work, nesting: kept.Nesting, expansion: kept.Expansion, bindings: kept.Bindings);
         for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
-            frame.ExpandedDigests.UnionWith(other: kept.Expanded);
-            if (declaration is not null) { frame.ExpandedNodes.Add(item: declaration); }
+            NoteExpanded(frame: frame, digests: kept.Expanded);
+            if (declaration is not null) { TrackSet(frame: frame, set: frame.ExpandedNodes, item: declaration, add: true); }
         }
-        var value = kept.Value?.DeepClone();
+        var value = kept.Value.Decode();
 
         if (kept.Marks.Length > 0) {
             var index = 0;
@@ -697,6 +995,12 @@ public sealed class DocumentKeptEvaluations {
                     var mark = kept.Marks[marks++];
 
                     if ((mark.WrittenBeside is { } directory) && (node is JsonValue text)) { budget.NoteWrittenBeside(directory: directory, value: text); }
+                    if ((mark.Origins is { } origins) && (node is JsonObject originObject)) {
+                        var owners = DocumentLowering.MemberOrigins(scope: scope);
+
+                        if (Proving) { NoteProofInsertion(table: owners, key: originObject); }
+                        owners[originObject] = new(collection: origins, comparer: StringComparer.Ordinal);
+                    }
                 }
                 index++;
                 switch (node) {
@@ -709,16 +1013,19 @@ public sealed class DocumentKeptEvaluations {
                 }
             }
         }
+        foreach (var (pointer, origin) in kept.Entries) {
+            scope.SourceMap!.Register(jsonPointer: pointer, origin: origin);
+        }
         return value;
     }
 
-    private JsonNode? Record(Key key, UInt128 declared, DocumentScope scope, DocumentEvaluationBudget budget, Kept[]? variants, long argumentsAt, bool keyed, Func<JsonNode?> evaluate) {
-        var reported = scope.Diagnostics.Reported;
+    private JsonNode? Record(Key key, UInt128 declared, DocumentScope scope, DocumentScope definition, DocumentEvaluationBudget budget, Kept[]? variants, long argumentsAt, bool keyed, Func<JsonNode?> evaluate, JsonObject? overlay, IReadOnlyDictionary<string, SourceOrigin>? entries) {
         // Every frame made from here on (its lambdas' and loops' locals) is the evaluation's own, and a call's from where
         // its parameters were bound. The clock advances, so a binding made after this record began is never mistaken
         // for one made before it.
         var since = ((argumentsAt != long.MinValue) ? argumentsAt : DocumentBindingSerials.Next());
-        var frame = Recorder.Rent(annotations: scope.Annotations, argumentsAt: argumentsAt, argumentsKeyed: keyed, barrier: false, parent: Top, since: since, work: budget.Work);
+        var frame = Recorder.Rent(scope: scope, declaration: definition, argumentsAt: argumentsAt, argumentsKeyed: keyed, barrier: false, parent: Top, since: since, work: budget.Work,
+            overlay: overlay, entries: entries);
         var depths = budget.BeginPeaks();
         JsonNode? value = null;
         var finished = false;
@@ -739,7 +1046,7 @@ public sealed class DocumentKeptEvaluations {
             }
         }
         Top = frame.Parent;
-        var (nesting, expansion) = budget.EndPeaks(start: depths);
+        var (nesting, expansion, bindings) = budget.EndPeaks(start: depths);
         var work = ((budget.Work - frame.Work) - frame.Excluded);
 
         var threshold = long.MaxValue;
@@ -747,9 +1054,10 @@ public sealed class DocumentKeptEvaluations {
         for (var outer = Visible(frame: Top, threshold: ref threshold); (outer is not null); outer = Visible(frame: outer.Parent, threshold: ref threshold)) {
             outer.ExpandedDigests.UnionWith(other: frame.ExpandedDigests);
         }
-        var kept = ((frame.Tainted || (scope.Diagnostics.Reported != reported) || (work < MinimumWork))
+        var kept = ((frame.Tainted || (work < MinimumWork))
             ? null
-            : Keep(budget: budget, frame: frame, value: value, work: work, nesting: nesting, expansion: expansion));
+            : Keep(scope: scope, budget: budget, frame: frame, value: value, work: work, nesting: nesting, expansion: expansion, bindings: bindings));
+
 
         Recorder.Return(recorder: frame);
         if (kept is null) {
@@ -757,17 +1065,24 @@ public sealed class DocumentKeptEvaluations {
             return value;
         }
         if (m_unkept.ContainsKey(key: declared)) { _ = m_unkept.TryRemove(key: declared, value: out _); }
-        m_kept.Set(key: key, value: ((variants is null) ? [kept] : [kept, .. variants.Take(count: (MostVariants - 1))]));
+        var previous = Math.Min(val1: (variants?.Length ?? 0), val2: (MostVariants - 1));
+        var next = new Kept[previous + 1];
+
+        next[0] = kept;
+        variants.AsSpan(start: 0, length: previous).CopyTo(destination: next.AsSpan(start: 1));
+        m_kept.Set(key: key, value: next);
         budget.CountKept();
         return value;
     }
     // The record of a finished evaluation: its reads as digests, what it expanded, and a copy of its value with the
     // records the value's nodes carry. Null when a read cannot be spelled as a digest.
-    private static Kept? Keep(Recorder frame, DocumentEvaluationBudget budget, JsonNode? value, int work, int nesting, int expansion) {
+    private static Kept? Keep(DocumentScope scope, DocumentEvaluationBudget budget, Recorder frame, JsonNode? value, int work, int nesting, int expansion, int bindings) {
         var reads = new Read[frame.Reads.Count];
+        var argumentTrial = 0L;
 
         for (var index = 0; (index < reads.Length); index++) {
             var found = frame.Reads[index];
+            var position = found.Position;
             UInt128 digest;
 
             switch (found.Kind) {
@@ -776,6 +1091,15 @@ public sealed class DocumentKeptEvaluations {
                     digest = printed;
                     break;
                 case ReadKind.Absent:
+                case ReadKind.Write:
+                    digest = default;
+                    break;
+                case ReadKind.Template:
+                    if ((found.Node is TemplateNode template) && (Digests.Of(node: template) is not { })) { return null; }
+                    digest = (found.Node is TemplateNode held ? Digests.Of(node: held)!.Value : UInt128.Zero);
+                    break;
+                case ReadKind.Dimension or ReadKind.ArgumentDimension:
+                    position = found.Node;
                     digest = default;
                     break;
                 case ReadKind.Fact:
@@ -785,39 +1109,61 @@ public sealed class DocumentKeptEvaluations {
                     digest = ValueDigest(budget: budget, node: (JsonNode?)found.Node);
                     break;
             }
-            reads[index] = new Read(Digest: digest, Field: found.Field, Kind: found.Kind, Name: found.Name, Position: found.Position, State: found.State);
+            if (found.Kind is ReadKind.Argument or ReadKind.ArgumentAt or ReadKind.ArgumentDimension) { argumentTrial = budget.Serial; }
+            reads[index] = new Read(Digest: digest, Field: found.Field, Kind: found.Kind, Name: found.Name, Position: position, State: found.State, Height: found.Height);
         }
-        var expanded = new HashSet<UInt128>(collection: frame.ExpandedDigests);
+        var expanded = frame.ExpandedDigests;
 
         foreach (var node in frame.ExpandedNodes) {
             if (Digests.Of(node: node) is not { } digest) { return null; }
             expanded.Add(item: digest);
         }
-        var marks = new List<Mark>();
+        List<Mark>? marks = null;
+        var scalars = (ScalarScratch ??= []);
+        scalars.Clear();
         var nodes = 0;
         var refused = false;
+        var origins = ((frame.Overlay is not null) ? DocumentLowering.MemberOrigins(scope: scope) : null);
 
         Collect(node: value);
         // A value carrying a refusal's placeholder stands for a mistake reported elsewhere, which a copy would serve as
         // a plain value; such an evaluation is not kept.
-        if (refused) { return null; }
+        if (refused || (frame.OriginTargets.Count != 0)) { return null; }
+
+        var encoded = EncodedValue.Encode(node: value, scalars: scalars);
+        var weight = 160L + encoded.Bytes + (80L * reads.Length) + (16L * expanded.Count);
+        foreach (var read in reads) {
+            weight += (2L * read.Name.Length);
+            if (read.Position is DocumentCatalog.IWrite write) { weight += write.Weight; }
+        }
+        if (frame.Entries is not null) {
+            foreach (var (pointer, _) in frame.Entries) { weight += 160L + (2L * pointer.Length); }
+        }
+        if (marks is not null) {
+            foreach (var mark in marks) { weight += 32L + (56L * (mark.Origins?.Length ?? 0)); }
+        }
 
         return new Kept(
+            argumentTrial: argumentTrial,
+            bindings: bindings,
             expanded: [.. expanded],
+            entries: (frame.Entries is null ? [] : [.. frame.Entries]),
             expansion: expansion,
-            marks: [.. marks],
+            marks: (marks is null ? [] : [.. marks]),
             nesting: nesting,
             reads: reads,
-            value: value?.DeepClone(),
-            weight: (512L + (64L * (nodes + reads.Length + expanded.Count))),
+            value: encoded,
+            weight: weight,
             work: work
         );
 
         void Collect(JsonNode? node) {
             var written = (((node is JsonValue text) && budget.TryGetWrittenBeside(directory: out var directory, value: text)) ? directory : null);
+            var members = ((node is JsonObject originObject) ? origins?.GetValueOrDefault(key: originObject) : null);
+            if (node is JsonObject owned) { frame.OriginTargets.Remove(item: owned); }
 
-            if (written is not null) {
-                marks.Add(item: new Mark(Index: nodes, WrittenBeside: written));
+            if ((written is not null) || (members is not null)) {
+                (marks ??= []).Add(item: new Mark(Index: nodes, WrittenBeside: written, Origins: (members is null ? null : [.. members])));
             }
             refused |= DocumentLowering.IsRefusedRead(value: node);
             nodes++;
@@ -827,6 +1173,12 @@ public sealed class DocumentKeptEvaluations {
                     break;
                 case JsonObject obj:
                     foreach (var (_, member) in obj) { Collect(node: member); }
+                    break;
+                case JsonValue scalar:
+                    var kind = ScalarOf(scalar: scalar);
+
+                    refused |= (kind == ScalarKind.Unsupported);
+                    scalars.Add(item: kind);
                     break;
             }
         }
@@ -919,17 +1271,14 @@ public sealed class DocumentKeptEvaluations {
     private static void AppendKind(XxHash128 hash, char kind) => hash.Append(source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<char>(reference: in kind)));
     private static void AppendCount(XxHash128 hash, int count) => hash.Append(source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<int>(reference: in count)));
     private static void AppendDigest(XxHash128 hash, UInt128 digest) => hash.Append(source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<UInt128>(reference: in digest)));
-    // Text, length first, so two texts never run together; null apart from every text.
-    private static void AppendText(XxHash128 hash, string? text) {
-        AppendCount(count: (text?.Length ?? -1), hash: hash);
-        if (text is not null) { hash.Append(source: MemoryMarshal.AsBytes(span: text.AsSpan())); }
-    }
 
     // Each declaration's digest, held by its node: its printed form (PuckPrinter, whose output compiles as the
     // declaration does, wherever it stands in its file), the file that declared it, and whether a read of its value is
     // refused. A library's declarations are parsed once for every compile that imports it, so its digests are too.
     private static class Digests {
         private static readonly Puck.Abstractions.CodeDerivedTable<SyntaxNode, Digest> Held = new();
+        [ThreadStatic]
+        private static XxHash128? Hasher;
 
         private sealed class Digest(UInt128? value) {
             public UInt128? Value { get; } = value;
@@ -942,6 +1291,10 @@ public sealed class DocumentKeptEvaluations {
 
             try {
                 switch (node) {
+                    case TemplateNode template:
+                        if (PuckPrinter.TryPrint(document: new DocumentNode(Schema: null, Statements: [template])) is not { } printed) { return null; }
+                        text.Append(value: printed).Append(value: '\0').Append(value: template.DefinitionPath);
+                        break;
                     case FunctionExpressionNode function:
                         text.Append(value: "function(");
                         foreach (var parameter in function.Parameters) {
@@ -968,10 +1321,24 @@ public sealed class DocumentKeptEvaluations {
                 text.Append(value: '\0').Append(value: DocumentScope.DefinitionPathOf(value: declared));
                 if (DocumentScope.IsRefusedBinding(expression: declared)) { text.Append(value: "\0refused"); }
             }
-            var hash = new XxHash128();
+            var hash = Fresh(held: ref Hasher);
 
             AppendText(hash: hash, text: text.ToString());
+            if (node is TemplateNode or CallExpressionNode) { AppendSpans(hash: hash, node: node); }
             return hash.GetCurrentHashAsUInt128();
         }
+    }
+
+    private static void AppendSpans(XxHash128 hash, SyntaxNode node) {
+        AppendSpan(hash: hash, span: node.Span);
+        var children = node.Children();
+        AppendCount(count: children.Count, hash: hash);
+        foreach (var child in children) { AppendSpans(hash: hash, node: child); }
+    }
+    private static void AppendSpan(XxHash128 hash, SourceSpan span) {
+        AppendCount(count: span.Offset, hash: hash);
+        AppendCount(count: span.Length, hash: hash);
+        AppendCount(count: span.Line, hash: hash);
+        AppendCount(count: span.Column, hash: hash);
     }
 }

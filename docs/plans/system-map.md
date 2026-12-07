@@ -118,29 +118,45 @@ list what looked like a duplicate and is not worth merging.
 - **Answers:** what a group looks like at a tier; what a lattice costs; whether
   the bake still owes anything. One published sum (`PublishOwing`) is read
   through `Pending`, `DrawsPending` and `StillPending`, beside `DetailSettled`,
-  `Filling`, `Driven` and `FarTierLanded`.
+  `Filling` and `FarReadiness`. Current failures and refusals have their own
+  product outcomes.
 
 ### The mesh store and caches
 
 - **Reads:** a bake identity (`SdfMeshBakeClosure`) and a geometry key.
 - **Derives:** nothing of its own. One key names a mesh at every level: on disk
-  (`SdfMeshStore`), in the process (`SdfMeshLibrary`, with one bake a geometry,
-  `SdfMeshBakeShare`) and on the device (`SdfMeshRegionStore`).
+  (`SdfMeshStore`), in the process (`SdfMeshLibrary` and its
+  `SdfMeshBakeShare`), and on the device (`SdfMeshRegionStore`). A share stays
+  claimed until its CPU and GPU work returns. Waiters contribute demand to
+  the scene driving the attempt, and can start another attempt after retirement.
 - **Answers:** whether this geometry was baked under this code before, and
   whether its words stand on the device (`SdfWorldTables.MeshResidencyPending`).
 
 ### Residency and streaming
 
-- **Reads:** the frame's views (`SdfFrame.Views`), the views another residency
-  draws of the same world (`SdfFrameContent.DemandViews`), and where views are
-  heading (`SdfFrameContent.AnticipatedViews`).
-- **Derives:** demand points (`SdfMeshDemand`). A shown view
-  (`SdfViewSnapshot.HasDisplayDemand`) is measured in the pixels its image can
-  show (`SdfViewSnapshot.DetailHeight`). The selector turns the demand points
-  into a tier per group under the memory pools and one bias
+- **Reads:** one immutable `SdfDisplayDemand` per captured scene. Its
+  cameras are already mapped to the scene and carry their projected height.
+- **Derives:** display priority and tier from one box reading
+  (`SdfMeshDemand`). Each group retains a fixed-size motion bound, and the
+  selector turns its measurements into a tier under the memory pools and one bias
   (`SdfResidencySelector`, `SdfResidencyGrant`).
-- **Keeps it in:** each `SdfWorldResidency`.
-- **Answers:** what is near a viewer, and at what detail, for meshes.
+- **Keeps it in:** the scene's `SdfWorldResidency`. The presenter routes
+  seats, windows and full-scene skies with equivalent delivery to the same
+  endpoint scene. The binder still checks each output's delivery proof.
+- **Answers:** what is near a viewer, at what detail, and which visible glass
+  should get a shading slot.
+
+### Table lifetime and shader generations
+
+- A table owns its glyph binding, named geometry and upload publication.
+  Parking takes the tables out of service and the device retirement owns
+  their bytes through the queue checkpoint.
+- The device's presentation reload owner publishes validated kernel batches.
+  A live scene follows those batches, and a parked scene reads the latest
+  one before it builds its next tables. A bake whose kernel identity changed
+  replans through the existing predecessor and placement doors.
+- The pipeline catalog reserves authored specialization jobs before they
+  start. The interpreter serves programs while they wait for a slot.
 
 ### The far tier's planning
 
@@ -148,27 +164,36 @@ list what looked like a duplicate and is not worth merging.
   viewer.
 - **Derives:** a far product named by a digest of the world's plan
   (`SdfFarProduct.Take` and `Key`). On a miss it is derived from a residency
-  that demands every group at its far tier (`SdfMeshPathBake.FarDemand`, taken
-  once `FarTierLanded`). Separately, the screen binder decides each frame whether
+  that demands the groups it reads at their far tier
+  (`SdfMeshPathBake.FarDemand` and `FarReadiness`). A complete CPU product can
+  be collected while a view is still uploading other geometry. The binder decides whether
   a window draws its world whole, draws the product, or waits
   (`WorldScreenBinder.FarWindowOf`).
-- **Keeps it in:** the mesh library's store.
+- **Keeps it in:** the mesh library's store. The binder keeps live claims
+  only while a destination is wanted or a published output is still reading them.
 - **Answers:** what a world looks like from far away, and when a window is far
   enough to show it.
 
 ### Mesh irradiance, on the CPU
 
-- **Reads:** the shown views' cameras (`SdfMeshIrradiance.CaptureViewCameras`),
-  the static draws, the lights and the budget's age bound.
+- **Reads:** residency's mapped display demand (`SdfMeshDemand.Display`), the
+  static draws, the lights and the budget's age bound.
 - **Derives:**
-  - **Windows.** A window of probes a level, kept about the first view's camera
-    and its anchor (`WindowAnchor`, `WindowLow`).
+  - **Windows.** A window of probes per level, centred on observers that fit
+    around the primary camera and its anchor (`WindowLow`), with the world's
+    authored spacing and look-ahead (`SdfIndirectWindow`).
+  - **Owed work.** One walk of the windows (`List`), each cell classified once
+    (`ClassifyHits`): a trace, a relight, or a check that the CPU answers
+    (`Affected`) and the device's selection answers on the GPU.
+  - **Admission.** Two doors for the probe service's jobs: the scene
+    (`KeepsGpuScene`), and the scene with the publication serial
+    (`KeepsGpuCommit`) for every job that reads or writes the published volume.
   - **A trace scene.** The trace scene of the standing static draws, with
     floors where the judge admits them (`TraceDraws`).
   - **What changed.** A change hierarchy over the static draws that changed
     between two trace snapshots (`ChangedBoxes`).
-  - **Settledness.** One test of being at rest, `AtRestUnder`, read by
-    `Converged` and by `MeasurementPending`.
+  - **Settledness.** One verdict, `Readiness` (`ReadinessOf`), whose lit and
+    settled parts the iteration clock and measurement read.
 - **Keeps it in:** one volume a residency (`SdfWorldResidency.MeshIrradiance`).
 - **Answers:** where light is owed, whether the volume is at rest, and what
   changed in what the light sees.
@@ -330,32 +355,17 @@ they read and an edit names the parts it changed, in one vocabulary
 
 | Who answers | Which views count | Measure |
 |---|---|---|
-| Mesh demand (`SdfMeshDemand`) | Shown views, `DemandViews`, `AnticipatedViews` | `DetailHeight` |
-| Lighting windows (`CaptureViewCameras`) | Shown views of this frame; the first leads | A fixed spacing a level |
+| Mesh tiers, bake order and screen slots (`SdfMeshDemand`) | Mapped observers from `SdfDisplayDemand` | Projected density and widened frustum |
+| Probe lighting (`SdfMeshIrradiance`) | Mapped observers from `SdfMeshDemand.Display`, including anticipated views | Per-view frustum and reach, with probe support margins |
 | Scatter (`WorldScatterView.NoteViewers`) | The boot presentation's frame views, up to `PlayerRoster.MaxSlots` | Distance |
 | Body update rates (`WorldCreationInstances.RateBy`) | Every view, detail zero when not shown | `DetailHeight` |
-| Exposure and the camera sample (`SdfViewExposures`, `SdfMeshIrradiance.CameraSample.cs`) | Shown views | None |
+| Exposure and the camera sample (`SdfViewExposures`, `SdfMeshIrradiance`) | Rendered observers from `SdfDisplayDemand` | None |
 | The far window switch (`FarWindowOf`) | Each window | The glass's whole span (`GlassSpanOf`), with hysteresis |
 | Background weights (`SdfWorldResidency.EndPack`) | The frame | Its share of the display's pixels |
 
-**The lighting windows and the demand: disagree. Already tracked.** The windows
-read only the shown views of their own frame (`CaptureViewCameras`). They
-ignore `AnticipatedViews`, and the finest window anchors on the first view
-(`WindowAnchor` reads `m_viewCameras[0]`). The failing cases, inferred from the
-code:
-
-- **A camera easing toward another wall.** The meshes there are demanded
-  before the camera arrives. The light's window moves only once it is there,
-  so the place first shows the camera sample's stand-in.
-- **A split screen.** The second seat's finest probes are what fits around the
-  first.
-
-Streaming's decision 9 already favours the lighting reading the demand's
-points instead of deriving its own
-([decision 9](streaming-and-memory.md#decision-9-lighting-reads-the-same-demand-and-pays-on-demand)).
-
-- **Home:** `SdfMeshDemand`.
-- **Deleted:** the view walk in `CaptureViewCameras`.
+**Lighting and mesh demand share `SdfDisplayDemand`.** Probe windows can follow
+an approaching camera before it is shown. When split-screen cameras cannot fit
+in one window, the rendered observer with the highest projected density leads.
 
 **Scatter and the demand: disagree.** Scatter streams around the positions the
 boot presentation records (`WorldFramePresenter` calls `NoteScatterViewers`).
@@ -534,24 +544,22 @@ rule keeps them apart.
 
 #### Bake readiness in the screen binder
 
-**Verdict: agree, already one walk.** `WorldScreenBinder.FirstPending` in
-`WorldScreenBinder.Device.Bakes.cs` walks the bake-readiness conditions once
-without allocating (iterating `m_infinityRoots` directly without allocating an
-entries list) and returns the first holding `PendingBake` condition.
-`IsSettledSince`, `PendingReasonSince` and `PendingBakeSummary` are its three
-spellings, so the test and both reasons cannot disagree while a bake moves.
+`SdfResidencyReadiness` names the current bake, static geometry, table and
+kernel milestones. The bake wait uses the bake outcome through
+`WorldScreenBinder.FirstPending`. The residency wait also needs completed row
+publication from each contributing table. A parked view can contribute its
+retained image until a reader asks it to wake.
 
 **Measurement and the binder: agree, already composed.**
 `WorldMeasurementState.Reasons` reads the binder's `PendingBakeSummary` and
 `PendingMeshResidencyReason`, and adds shader status, each driven residency's
 lighting and the clock. The benchmark stamps the same answer.
 
-**The lighting's settledness: agree, already one door.** The iteration clock's
-lit stage reads `SdfMeshIrradiance.Converged`, and measurement reads
-`MeasurementPending`. Both go through `AtRestUnder`; measurement also waits for
-the history fill while nothing moves. `Settling` is a different question, whether
-any work is in flight now (`SdfWorldResidency.OwesPreparation`, a frame's
-`LightingPending`).
+**The iteration clock and measurement share `SdfResidencyReadiness.Lighting`.**
+The clock reads `Lit`. Measurement reads `Settled`, which at rest also waits
+for history fill. The verdict reads the relight deadline live
+([probe lighting](probe-lighting.md#one-readiness-published-through-residencys-record)).
+Preparation and the frame's `LightingPending` ask whether work is in flight.
 
 **The bake wait and the lighting: looks alike, with a tracked gap.**
 `world.wait bakes` reads bakes only, and measurement reads lighting too. Step 9
@@ -559,10 +567,10 @@ of streaming already records that the wait returns before the trace scene has
 rebuilt over swapped meshes
 ([step 9](streaming-and-memory.md#step-9-lighting-on-the-same-demand)).
 
-**Residency arrival: agree, one owner.** `SdfWorldTables.MeshesArriving` and
-`MeshResidencyPending` read the same owed words and copies. `MeshesArriving`
-leaves out the refusals no frame brings, as its documentation says.
-`MeshesResident`, the boolean form, has no reader outside tests.
+Device readiness follows each table's geometry words, row changes and the
+upload that published them (`SdfWorldTables.MeshReadiness`). Far derivation
+reads CPU readiness, while a visual replacement keeps its predecessor until
+every piece can draw in the device region.
 
 ### Which copy of the field a reader walks
 

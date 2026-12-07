@@ -66,7 +66,7 @@ public sealed class SdfMeshRegionArena : IDisposable {
 
     private readonly int m_retainedSlackWords;
     // The region's words up to the limit: each placed mesh a range of its own, and each word range a move left.
-    private readonly GpuRangeAllocator m_ranges;
+    private GpuRangeAllocator m_ranges;
 
     private readonly HashSet<SdfMesh> m_toPlace = new(comparer: ReferenceEqualityComparer.Instance);
     private readonly HashSet<SdfMesh> m_unused = new(comparer: ReferenceEqualityComparer.Instance);
@@ -206,6 +206,38 @@ public sealed class SdfMeshRegionArena : IDisposable {
     /// <param name="mesh">The mesh.</param>
     /// <returns><see langword="true"/> when the mesh is named ahead.</returns>
     public bool NamesAhead(SdfMesh mesh) => m_ahead.ContainsKey(key: mesh);
+
+    internal int AheadNamesOf(SdfMesh mesh) => m_ahead.GetValueOrDefault(mesh).Names;
+
+    // The trial frees only placements whose last draw is being replaced. It never changes the live arena.
+    internal GpuRangeAllocator? PlanExchange(List<SdfMesh> leaving, List<SdfMesh> arriving, List<int> offsets,
+        Func<int, int, bool> backed) {
+        var ranges = m_ranges.Fork();
+        offsets.Clear();
+        foreach (var mesh in leaving) { _ = ranges.Free((ulong)m_placements[mesh]); }
+        var limit = Math.Min((ulong)LimitWords, (m_admissionBytes ?? ulong.MaxValue) / sizeof(uint));
+        foreach (var mesh in arriving) {
+            var words = SdfMeshRegion.PlacedWordsOf(mesh);
+            if (words == 0 || !ranges.TryAllocate((ulong)words, out var start, SdfMeshVertexGrid.AlignmentWords) ||
+                start + (ulong)words > limit || !backed((int)start, words)) { return null; }
+            offsets.Add((int)start);
+        }
+        return ranges;
+    }
+
+    internal void CommitExchange(GpuRangeAllocator ranges, List<SdfMesh> leaving, List<SdfMesh> arriving, List<int> offsets) {
+        foreach (var mesh in leaving) {
+            _ = Forget(mesh);
+            m_forgotten.Add(mesh);
+        }
+        m_ranges = ranges;
+        for (var index = 0; index < arriving.Count; index++) {
+            var mesh = arriving[index];
+            _ = mesh.Acquire(cached: true);
+            PlaceAt(mesh, offsets[index], SdfMeshRegion.PlacedWordsOf(mesh));
+        }
+        Changed = true;
+    }
     /// <summary>Lists the meshes named ahead into a list.</summary>
     /// <param name="meshes">The list the meshes are appended to.</param>
     public void ListAhead(List<SdfMesh> meshes) {
@@ -238,8 +270,7 @@ public sealed class SdfMeshRegionArena : IDisposable {
     /// meshes named ahead only as products, which replace a drawn mesh and wait beside it (<see cref="NameAhead"/>). No
     /// such product is placed where it would pass the limit, which <c>TryPlace</c>, the one placing door, enforces, and
     /// a held limit lowered under what the region already holds takes that storage back at the next plan, the unnamed
-    /// meshes first and then the products, largest first, which become refused ahead and take their draws without
-    /// waiting beside the mesh they replace. A mesh a draw names and a floor named ahead are placed and kept whatever
+    /// meshes first and then the products, largest first. A refused product can exchange ranges or give back its attempt. A mesh a draw names and a floor named ahead are placed and kept whatever
     /// the held limit says, so it never takes a drawn mesh or its fallback out of a frame: the residencies' budgets
     /// coarsen those (<see cref="SdfResidencyGrant.Budget"/>), and until they have the region holds more than its limit.
     /// The address limit takes nothing back.</para></summary>
@@ -662,16 +693,19 @@ public sealed class SdfMeshRegionArena : IDisposable {
             return false;
         }
 
-        m_placements.Add(key: mesh, value: ((int)start));
+        PlaceAt(mesh, (int)start, SdfMeshRegion.PlacedWordsOf(mesh));
+        return true;
+    }
+
+    private void PlaceAt(SdfMesh mesh, int start, int words) {
+        m_placements.Add(key: mesh, value: start);
         _ = m_refused.Remove(item: mesh);
         _ = m_aheadRefused.Remove(item: mesh);
         m_placed.Add(item: mesh);
         m_placementChanges++;
-        m_placedWords += SdfMeshRegion.PlacedWordsOf(mesh: mesh);
-        CountChunks(count: 1, word: ((long)start), words: SdfMeshRegion.PlacedWordsOf(mesh: mesh));
+        m_placedWords += words;
+        CountChunks(count: 1, word: start, words: words);
         RefreshUnused(mesh: mesh);
-
-        return true;
     }
     // Frees a placed mesh's words and lets its placement claim go; its words.
     private long Forget(SdfMesh mesh) {

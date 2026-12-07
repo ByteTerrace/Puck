@@ -434,8 +434,8 @@ internal sealed class SdfWorldShadows : IDisposable {
         var views = frame.Views.Count;
         var casters = (byte)0;
 
-        for (var view = 0; (view < views); view++) {
-            if (frame.Views[view].Audience != 0) { casters = SdfMeshAudience.NeutralOnly; break; }
+        foreach (var reader in frame.DisplayDemand.Observers) {
+            if (reader.Kind == SdfDisplayDemandKind.Rendered && reader.Audience != 0) { casters = SdfMeshAudience.NeutralOnly; break; }
         }
         if (casters != m_casterAudience) {
             m_casterAudience = casters;
@@ -553,10 +553,10 @@ internal sealed class SdfWorldShadows : IDisposable {
 
         Array.Copy(sourceArray: m_viewAnchors, destinationArray: previous, length: views);
         foreach (var anchor in m_anchors) { anchor.View = -1; }
-        for (var view = 0; (view < views); view++) {
-            m_viewAnchors[view] = -1;
-            var reader = frame.Views[view];
-            if (!reader.ReadsShadows) { continue; }
+        m_viewAnchors.AsSpan(0, views).Fill(-1);
+        foreach (var reader in frame.DisplayDemand.Observers) {
+            if (reader.Kind != SdfDisplayDemandKind.Rendered || !reader.ReadsShadows) { continue; }
+            var view = reader.View;
 
             var eye = reader.Camera.Position;
             var cell = SdfMeshShadowCascades.CellOf(eye: eye, reach: SdfMeshShadowCascades.ReachOf(frame: frame, index: SdfMeshShadowCascades.NearEntry));

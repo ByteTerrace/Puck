@@ -68,7 +68,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     // bind with a loud note, falling back to the default projection" decision is made and narrated.
     private readonly string? m_effectiveCameraName;
     private readonly float m_fieldOfViewRadians;
-    private readonly WorldSessionMirror m_mirror;
+    private WorldSessionMirror m_mirror;
 
     // The frame's views: the session's own, then the destination's cameras Film adds.
     private readonly List<SdfViewSnapshot> m_views = [];
@@ -77,7 +77,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     // the rows, its screens then its seated faces, a text screen's lines are read from.
     private readonly WorldTextCatalog m_text = new();
 
-    private readonly WorldScreenDecals m_decals;
+    private WorldScreenDecals m_decals;
 
     private WorldDefinition? m_textDefinition;
 
@@ -147,7 +147,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
 
     private readonly WorldShadowSelection m_deliveredShadows = new();
 
-    private readonly WorldSessionMirror.DeliveredStateObservation m_shadowObservation;
+    private WorldSessionMirror.DeliveredStateObservation m_shadowObservation;
 
     /// <summary>Initializes the emitter over a resolved session mirror and a bind-time-resolved camera choice.</summary>
     /// <param name="mirror">The destination's client-side mirror this emitter reads static geometry from.</param>
@@ -182,17 +182,32 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
         m_faces = WorldPrototypeFacets.Seated(initial);
         m_screenSlots.Reconcile(initial.ScreenFrames, m_faces);
         m_deliveredShadows.SetSettings(settings: (shadowSettings?.Invoke() ?? WorldShadowSettings.From(render: mirror.Definition.Render)));
-        m_shadowObservation = mirror.ObserveDeliveredState(observer: (definition, revision, state) => {
+        m_shadowObservation = ObserveShadows(mirror);
+        m_decals = DecalsOf(mirror);
+    }
+
+    internal void FollowMirror(WorldSessionMirror mirror) {
+        m_shadowObservation.Dispose();
+        m_mirror = mirror;
+        m_source.FollowMirror(mirror);
+        m_preparedFrames = null;
+        m_textDefinition = null;
+        m_shadowObservation = ObserveShadows(mirror);
+        m_decals = DecalsOf(mirror);
+    }
+
+    private WorldSessionMirror.DeliveredStateObservation ObserveShadows(WorldSessionMirror mirror) =>
+        mirror.ObserveDeliveredState(observer: (definition, revision, state) => {
             if (m_shadowSettings is null) { m_deliveredShadows.SetSettings(settings: WorldShadowSettings.From(render: definition.Render)); }
             m_deliveredShadows.Advance(definition: definition, mirror: state, revision: revision);
         });
-        m_decals = new WorldScreenDecals(
-            catalog: TextCatalog,
-            colors: new WorldBakedColors(mirror: mirror.FollowState()),
-            screens: ((mirror.Definition is { } definition) ? WorldPlacementPolicy.ScreenSpan(definition: definition) : 0),
-            textAt: TextAt
-        );
-    }
+
+    private WorldScreenDecals DecalsOf(WorldSessionMirror mirror) => new(
+        catalog: TextCatalog,
+        colors: new WorldBakedColors(mirror: mirror.FollowState()),
+        screens: WorldPlacementPolicy.ScreenSpan(definition: mirror.Definition),
+        textAt: TextAt
+    );
 
     /// <summary>Gets or sets what films the destination's cameras into each dressed frame: handed the frame's views, the
     /// session's own first, it adds a view of each camera of the destination a screen shows, at an index the caller
@@ -465,7 +480,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
             }
         );
 
-        return ((HostFrame is { } host) ? TakeLevers(frame: m_frameWriter, height: height, host: host(), views: m_views, width: width) : frame);
+        return HostFrame is { } host ? TakeLevers(frame: m_frameWriter, host: host()) : frame;
     }
     /// <summary>Gets or sets the authored window exposure adaptation share for an opening view, in [0, 1].</summary>
     public float WindowAdaptation { get; set; }
@@ -483,16 +498,9 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     /// <param name="frame">The writer of the frame dressed for the session or scene, which holds its final views.</param>
     /// <param name="host">The frame the presentation dressed this frame, or <see langword="null"/> before it has dressed
     /// one, when the frame keeps its own levers.</param>
-    /// <param name="views">The frame's final views.</param>
-    /// <param name="width">The frame's width, in pixels.</param>
-    /// <param name="height">The frame's height, in pixels.</param>
-    /// <returns>The frame under the presentation's levers.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="frame"/> or <paramref name="views"/> is
-    /// <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException"><paramref name="frame"/> has written no frame yet.</exception>
-    public SdfFrame TakeLevers(SdfFrame.Writer frame, SdfFrame? host, IReadOnlyList<SdfViewSnapshot> views, uint width, uint height) {
+    public SdfFrame TakeLevers(SdfFrame.Writer frame, SdfFrame? host) {
         ArgumentNullException.ThrowIfNull(argument: frame);
-        ArgumentNullException.ThrowIfNull(argument: views);
 
         var written = (frame.Frame ?? throw new InvalidOperationException(message: "A frame takes the presentation's levers only once it is written."));
         var dressed = ((host is null) ? written : frame.Write(settings: (written.Settings with {
@@ -504,9 +512,13 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
             RateIntervals = host.RateIntervals,
         })));
 
-        m_pool.RateBy(counts: dressed.RateCounts, height: height, intervals: dressed.RateIntervals, views: views);
-        m_pool.ShadowBy(frame: dressed);
         return dressed;
+    }
+
+    /// <summary>Rates body poses by the frame's final fitted display demand.</summary>
+    public void RateBy(SdfFrame frame) {
+        m_pool.RateBy(counts: frame.RateCounts, intervals: frame.RateIntervals, demand: frame.DisplayDemand);
+        m_pool.ShadowBy(frame: frame);
     }
     /// <inheritdoc/>
     public void Emit(SdfProgramBuilder builder, in SdfEmitContext context) {
