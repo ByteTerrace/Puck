@@ -317,9 +317,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // longer stand, into `result`: SdfMeshProbeRelight.CameraSampleOutputWords words an origin, in order. The origins are
     // cut like a relight's probes, into jobs of at most the origins whose predicted rays (`rays`, CameraSampleRays) fit the
     // live frame allowance at the measured rate, at least one each; a job's origins keep their cache slots, its first
-    // origin's index the one word of its input. The task ends once every job answered, or with the first job's failure or
-    // cancellation, every job's admission being the volume's publication (`publication`, SdfMeshIrradiance.KeepsGpuCommit).
-    internal async Task CameraSample(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<long> rays, Vector4[] lighting, int words, int publication, uint[] result) {
+    // origin's index the one word of its input. Its completion ends once every job answered and their words are copied,
+    // or with the first job's failure or cancellation, every job's admission being the volume's publication
+    // (`publication`, SdfMeshIrradiance.KeepsGpuCommit).
+    internal CameraSampleAnswer CameraSample(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<long> rays, Vector4[] lighting, int words, int publication, uint[] result) {
         var parts = new List<(int Start, int Count, Task<Memory<uint>> Answer)>();
         var bound = m_rates[(int)JobKind.CameraSample].UnitsWithin(most: long.MaxValue, seconds: FrameAllowanceSeconds);
         var predicted = rays.Span;
@@ -336,9 +337,40 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             })));
             start = end;
         }
-        await Task.WhenAll(tasks: parts.Select(selector: static part => part.Answer)).ConfigureAwait(false);
-        foreach (var (start, count, answer) in parts) {
-            answer.Result.Span[..(count * SdfMeshProbeRelight.CameraSampleOutputWords)].CopyTo(destination: result.AsSpan(start: (start * SdfMeshProbeRelight.CameraSampleOutputWords)));
+        return new CameraSampleAnswer(parts: [.. parts], result: result);
+    }
+    /// <summary>A camera sample asked of the device: one job's answer for each part of its origins, and the host's copy of
+    /// their words into the sample's result once all have answered.</summary>
+    internal sealed class CameraSampleAnswer {
+        private readonly (int Start, int Count, Task<Memory<uint>> Answer)[] m_parts;
+
+        internal CameraSampleAnswer((int Start, int Count, Task<Memory<uint>> Answer)[] parts, uint[] result) {
+            m_parts = parts;
+            Completion = CopyAsync(result: result);
+        }
+
+        /// <summary>Gets whether the device has answered every part, read from the parts' own answers: a job's answer
+        /// completes on the thread that lands its fence and runs its continuations on the pool
+        /// (<see cref="TaskCreationOptions.RunContinuationsAsynchronously"/>), so this reads the device's answer with no
+        /// pool continuation between, where <see cref="Completion"/> waits for the host's copy.</summary>
+        internal bool Answered {
+            get {
+                foreach (var part in m_parts) {
+                    if (!part.Answer.IsCompleted) { return false; }
+                }
+                return true;
+            }
+        }
+        /// <summary>Gets the task that ends once every part answered and the host copied its words into the result, or, once
+        /// every part answered, with the first part's failure or cancellation: no part is still in flight when it ends, so
+        /// the next sample may rewrite the lighting rows its jobs read.</summary>
+        internal Task Completion { get; }
+
+        private async Task CopyAsync(uint[] result) {
+            await Task.WhenAll(tasks: m_parts.Select(selector: static part => part.Answer)).ConfigureAwait(false);
+            foreach (var (start, count, answer) in m_parts) {
+                answer.Result.Span[..(count * SdfMeshProbeRelight.CameraSampleOutputWords)].CopyTo(destination: result.AsSpan(start: (start * SdfMeshProbeRelight.CameraSampleOutputWords)));
+            }
         }
     }
     // The rays a camera sample's origin is predicted to run (sdf-probe-camera-sample), its rate's units: a ray toward each of

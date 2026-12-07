@@ -63,11 +63,11 @@ public interface IWorldFacts : IFacet {
     /// <summary>Returns a number an aim answers for a body, solved along the aim its seat sent with this tick's input.</summary>
     /// <param name="operand">The operand.</param>
     /// <returns>The fact; zero for a body that sends no aim.</returns>
-    Fact Read(WorldAimOperand operand);
+    Fact Read(AimOperand operand);
     /// <summary>Returns a name an aim answers for a body.</summary>
     /// <param name="operand">The operand.</param>
     /// <returns>The name, empty when there is none.</returns>
-    Resolved<string> ReadName(WorldAimNameOperand operand);
+    Resolved<string> ReadName(AimNameOperand operand);
     /// <summary>Returns one kinematic witness of a body's own step.</summary>
     /// <param name="operand">The operand.</param>
     /// <returns>The fact.</returns>

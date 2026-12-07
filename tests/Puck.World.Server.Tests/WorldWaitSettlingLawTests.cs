@@ -70,15 +70,15 @@ public sealed class WorldWaitSettlingLawTests {
     }
     // A refusal names the engine's reason, then what stands in the process's door (HostWaits, process-global, so other
     // tests running beside this one may be holding a wait there). Pins the text around that one slot and requires the
-    // slot to be empty or the door's own clause.
-    private static void AssertRefusal((string Line, bool IsError, string Output) answer, string line, string before, string after) {
+    // slot to read `bare` (what it reads with nothing in the door) or the door's own clause, opened by `door`.
+    private static void AssertRefusal((string Line, bool IsError, string Output) answer, string line, string before, string after, string bare = "", string door = "; waiting in the door: ") {
         Assert.Equal(expected: (line, true), actual: (answer.Line, answer.IsError));
         Assert.StartsWith(expectedStartString: before, actualString: answer.Output, comparisonType: StringComparison.Ordinal);
         Assert.EndsWith(expectedEndString: after, actualString: answer.Output, comparisonType: StringComparison.Ordinal);
 
-        var door = answer.Output[before.Length..^after.Length];
+        var slot = answer.Output[before.Length..^after.Length];
 
-        Assert.True(condition: ((door.Length == 0) || door.StartsWith(value: "; waiting in the door: ", comparisonType: StringComparison.Ordinal)), userMessage: $"unexpected text after the engine's reason: '{door}'");
+        Assert.True(condition: (string.Equals(a: slot, b: bare, comparisonType: StringComparison.Ordinal) || slot.StartsWith(value: door, comparisonType: StringComparison.Ordinal)), userMessage: $"unexpected text where the engine's reason or the door's clause stands: '{slot}'");
     }
 
     [Fact]
@@ -145,12 +145,18 @@ public sealed class WorldWaitSettlingLawTests {
         console.Clock.Advance(by: budget);
         console.Source.Collect();
 
-        Assert.Equal(
-            actual: console.Answered,
-            expected: [
-                ($"world.wait {fits}", true, $"[world.wait: this call's answer was due at tick 1, before release tick {fits}, so the session stopped waiting; the world is completing ticks slower than its rate — wait in shorter steps or give the call a longer deadline]"),
-                ("probe", false, "[probe]"),
-            ]
+        // With a wait standing in the process's door, the refusal names it as what stands in place of the rate.
+        Assert.Collection(
+            console.Answered,
+            refused => AssertRefusal(
+                after: " — wait in shorter steps or give the call a longer deadline]",
+                answer: refused,
+                bare: "the world is completing ticks slower than its rate",
+                before: $"[world.wait: this call's answer was due at tick 1, before release tick {fits}, so the session stopped waiting; ",
+                door: "standing: waiting in the door: ",
+                line: $"world.wait {fits}"
+            ),
+            probe => Assert.Equal(expected: ("probe", false, "[probe]"), actual: probe)
         );
     }
     [Fact]

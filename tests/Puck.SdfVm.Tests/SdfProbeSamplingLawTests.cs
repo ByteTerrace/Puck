@@ -10,7 +10,7 @@ public sealed class SdfProbeSamplingLawTests : SdfMeshIrradianceTestBase {
         var volume = Volume();
         var frame = Frame() with { ConvergesLighting = true, IndirectBounces = 0 };
 
-        _ = volume.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.Medium, write: _ => { });
+        _ = Converge(frame: frame, tier: SdfIndirectTier.Medium, volume: volume, write: static _ => { });
         Assert.Contains("unsettled; published-window=", volume.DescribeProbes(Vector3.One, Vector3.UnitY)[0]);
         _ = volume.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.Medium, write: _ => { });
         Assert.DoesNotContain("unsettled", volume.DescribeProbes(Vector3.One, Vector3.UnitY)[0]);
@@ -22,12 +22,12 @@ public sealed class SdfProbeSamplingLawTests : SdfMeshIrradianceTestBase {
         uint[] before = [];
         uint[] after = [];
 
-        _ = volume.Stage(frame: frame, tier: SdfIndirectTier.Medium, bakePending: false, write: words => before = words.ToArray());
+        _ = Converge(frame: frame, tier: SdfIndirectTier.Medium, volume: volume, write: words => before = words.ToArray());
         Assert.True(condition: (volume.DiagnosticScene(frame: frame)!.TriangleCount > 0));
         // Dynamic and glass surfaces receive light but contribute no opaque static occluder.
         var empty = frame with { MeshDraws = [frame.MeshDraws[0] with { IsDynamic = true }, frame.MeshDraws[1] with { Glass = true }] };
 
-        _ = volume.Stage(frame: empty, tier: SdfIndirectTier.Medium, bakePending: false, write: words => after = words.ToArray());
+        _ = Converge(frame: empty, tier: SdfIndirectTier.Medium, volume: volume, write: words => after = words.ToArray());
         var scene = Assert.IsType<SdfMeshIrradianceScene>(@object: volume.DiagnosticScene(frame: empty));
 
         Assert.Equal(expected: 0, actual: scene.TriangleCount);
