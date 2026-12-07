@@ -23,8 +23,8 @@ namespace Puck.World;
 /// <c>shown</c>: every mesh group of that program draws its own geometry at some tier
 /// (<see cref="SdfMeshPathBake.DrawsOwn"/>), the moment a changed form shows whole. <c>meshes</c>: the bakes are settled
 /// at the detail their demand asks and resident in the mesh region (<see cref="IWorldBakeReadiness.IsResidentSince"/>),
-/// counted from the frame the edit reached. <c>lit</c>: the world residency's irradiance volume has converged
-/// (<see cref="SdfMeshIrradiance.Converged"/>: no tracing or relighting left, or under a moving lighting such as a day
+/// counted from the frame the edit reached. <c>lit</c>: the world residency's irradiance volume is lit
+/// (<see cref="SdfProbeReadiness.Lit"/>: no tracing or relighting left, or under a moving lighting such as a day
 /// clock's sun, its geometry settled and its relight keeping up), the settled frame. The line splits the wait from
 /// <c>frame</c> to <c>lit</c> by what kept the volume settling (<c>lit-waits</c>, <see cref="SdfMeshIrradiance.SettlingNow"/>),
 /// and the boot's line names where the time before its first frame went (<c>phases</c>, the process's marks,
@@ -265,10 +265,11 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     }
 
     // Whether the volume shows the loop's light: it answered a frame after the one that carried the edit, so it captured
-    // the edit's lighting, and it converged (SdfMeshIrradiance.Converged: settled, or under a moving lighting, its relight
-    // keeps within its age bound), the same answer the settled stamp reads (MeasurementPending).
+    // the edit's lighting, and its readiness is lit (SdfProbeReadiness.Lit: nothing owed, or under a moving lighting its
+    // owed work within its bound). The settled stamp reads the same verdict's Settled, which also waits for the correction
+    // histories to fill, so the clock may call an edit lit before a reading may be taken.
     private static bool Lit(WorldIterationLoop loop, SdfMeshIrradiance volume) =>
-        (volume.LightingMatches > loop.LightingMark) && volume.Converged;
+        (volume.LightingMatches > loop.LightingMark) && volume.Readiness.Lit;
 
     // Whether the frame carries the loop's edit: a document past the one installed when it began (any delivered document
     // for the boot), a kernel batch installed since, for a live state edit a tick collected after the one it began at, or for

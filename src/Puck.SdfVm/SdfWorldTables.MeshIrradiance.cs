@@ -4,9 +4,9 @@ namespace Puck.SdfVm;
 
 // The mesh path's irradiance table (SdfMeshIrradiance): SdfMeshIrradianceProbe.ProbeWords words a probe, the slots of the
 // active tier's volume, read by the views pass through the World set (sdfMeshIrradiance). It is the probe service's
-// feedback table itself (SdfMeshProbeGpuWork), which its relights read and commit into, so the volume stands once on the
-// device: a publication binds that table and moves the irradiance revision, and copies nothing. Until the volume first
-// publishes into these tables the World set binds the dummy buffer and the volume's parameters are disabled
+// feedback table itself (SdfMeshProbeGpuWork), which its relights read and its publish steps write, so the volume stands
+// once on the device: a publication binds that table and moves the irradiance revision, and copies nothing. Until the
+// volume first publishes into these tables the World set binds the dummy buffer and the volume's parameters are disabled
 // (SdfMeshIrradiance.Stage).
 //
 // Invariant: a feedback table is disposed only once no submission that reads it can still run: the probe jobs that
@@ -18,10 +18,13 @@ namespace Puck.SdfVm;
 // view renders the residency (RetirementOwesUpload, staged by SdfWorldPasses.StageOwedRetirements), so a still view
 // through a portal or a sky never holds the retired table, or the service waiting on it, without bound.
 //
-// A view reads the feedback as the device last wrote it, which may run a few frames ahead of the published parameters
-// (a commit that landed but was not yet published); every slot carries the cell it holds and the views reject a slot of
-// another cell, and a still view stands until a publication moves the irradiance revision its signature folds. The
-// probe service hands the table to the views' stages (TableReaders) after every write it records.
+// A view reads the feedback as the device's latest publish step left it: a generation the volume had already accepted
+// (SdfMeshIrradiance.Accept), never a relight's results before their acceptance, which lie in a stage no view binds. The
+// table may run a step ahead of the published parameters (a step the device ran and the next staging has not yet
+// published); every slot carries the cell it holds and the views reject a slot of another cell, and a still view stands
+// until a publication moves the irradiance revision its signature folds, which follows the step on the device
+// (SdfMeshIrradiance.NotePublished). The probe service hands the table to the views' stages (TableReaders) after every
+// write it records.
 public sealed partial class SdfWorldTables {
     // The feedback table the World sets bind, or null for the dummy buffer; and the bound table its probe service retired,
     // which the next preparation unbinds.

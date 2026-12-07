@@ -99,19 +99,22 @@ public sealed partial class SdfMeshIrradiance {
     // that stops between two samples still receives its final relight without spinning or listing each frame.
     private long m_nextLightCheck;
     private long m_listingLightCheck;
+    // A drain owes every probe of the windows a relight whatever its inputs: its first pass relights each from no
+    // correction, history or draw count (Process), so a lighting-converged frame's light is a function of its scene,
+    // lighting and windows alone and never of the corrections earlier frames left, the bounce on or off.
     private bool OwesRelight(in ProbeData probe, InputChange change, in Snapshot snapshot, bool drain, bool interleave, int level, float age, float bound, int phase, long now, ref bool deferred) {
-        if (m_fillList && Young(probe: in probe)) { return true; }
-        if (!InputsDue(in probe, change, in snapshot, drain, age, bound, phase, now)) { return false; }
-        if (drain || !interleave || SdfMeshProbeRelight.RelightDue(m_selectionSweep, phase, SdfMeshProbeRelight.InterleaveOf(level), age, bound)) { return true; }
+        if (drain || (m_fillList && Young(probe: in probe))) { return true; }
+        if (!InputsDue(in probe, change, in snapshot, age, bound, phase, now)) { return false; }
+        if (!interleave || SdfMeshProbeRelight.RelightDue(m_selectionSweep, phase, SdfMeshProbeRelight.InterleaveOf(level), age, bound)) { return true; }
         deferred = true;
         return false;
     }
 
-    private bool InputsDue(in ProbeData probe, InputChange change, in Snapshot snapshot, bool drain, float age, float bound, int phase, long now) {
+    private bool InputsDue(in ProbeData probe, InputChange change, in Snapshot snapshot, float age, float bound, int phase, long now) {
         if (change == InputChange.None) {
-            return probe.ReceivesSurface && snapshot.Lighting.Feedback && snapshot.Layout.Bounce && (drain || probe.Sweep != snapshot.Sweep);
+            return probe.ReceivesSurface && snapshot.Lighting.Feedback && snapshot.Layout.Bounce && (probe.Sweep != snapshot.Sweep);
         }
-        if (change == InputChange.Due || drain) { return true; }
+        if (change == InputChange.Due) { return true; }
         // Distribute small updates over the eight existing cell phases before the hard age deadline.
         var release = bound * (phase / 8f);
         if (!(age < release)) { return true; }

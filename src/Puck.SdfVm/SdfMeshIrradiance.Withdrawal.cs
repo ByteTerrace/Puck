@@ -28,8 +28,9 @@ namespace Puck.SdfVm;
 //   (WindowsStand), so the staging after StartEra lays the volume out afresh, with empty caches, whatever its windows did;
 // - the device's feedback table is made for one era too: a relight of another era retires it through the tables'
 //   retirement, after the views and jobs that read it, and makes a new one (SdfMeshProbeGpuWork.TryTake);
-// - every result in flight is dropped on landing unless its era still stands: a relight batch or a reading by its
-//   geometry, which StartEra advances (Stands, KeepsGpuPublication), and a camera sample by its era (ReadCameraSample),
+// - every job that reads or writes the publication is admitted only while the publication it was asked under stands,
+//   which StartEra moves (KeepsGpuCommit), and dropped on landing unless it still stands: a relight batch (Accept), a
+//   camera sample (ReadCameraSample), and a record reading by its geometry, which StartEra advances (ReadCpuQuery);
 //   and StartEra drops the camera samples the volume holds and every reader holds (CameraSampleReach).
 public sealed partial class SdfMeshIrradiance {
     // The union of the labels of the openings the captures since the latest withdrawal lit from; public while none did.
@@ -109,26 +110,27 @@ public sealed partial class SdfMeshIrradiance {
 
         if (era != m_era) { StartEra(era: era); }
     }
-    // Starts an epoch era, under the gate: no reader reaches a probe relit before it. The publication is withdrawn at once,
-    // so the views read no level and no camera sample is asked until a relight of the new era lands (Unpublish), and the
-    // samples held are dropped; the geometry steps, so no batch or reading begun before stands; the volume's words
-    // stop standing (WindowsStand), so the next staging lays the volume out afresh in new words with empty caches; and the
-    // first relight of the era replaces the device's table (SdfMeshProbeGpuWork.TryTake). A floor moves up to the era's
-    // first epoch, below which nothing stands. The probes are traced and relit again, once an era.
+    // Starts an epoch era, under the gate: no reader reaches a probe relit before it. The publication ends at once
+    // (EndPublication), so the views read no level and no camera sample is asked until the next one has shown a relight
+    // of the new era, and the samples held are dropped; the geometry steps, so no batch or reading begun before stands;
+    // the volume's words stop standing (WindowsStand), so the next staging lays the volume out afresh in new words with
+    // empty caches; and the first relight of the era replaces the device's table (SdfMeshProbeGpuWork.TryTake). A floor
+    // moves up to the era's first epoch, below which nothing stands. The probes are traced and relit again, once an era.
     private void StartEra(int era) {
         m_era = era;
-        Unpublish();
+        EndPublication();
         AdvanceGeometry();
         DropCameraSamples();
         if (m_floor != 0u) { m_floor = ((((uint)(era << m_eraBits)) & SdfMeshIrradianceProbe.EpochMask) + 1u); }
         m_published = (m_published with { Floor = m_floor });
     }
-    // Whether the windows stand over words of the current era: laid out (m_windowValid) in words made for it
-    // (VolumeWords.Era). Every reader of the windows, and the staging's choice to lay them out again (VolumeChangeOf),
-    // reads this, so a window move in the staging that started an era cannot keep the old era's words.
-    /// <summary>Gets whether the windows stand over words made for the current epoch era; false from the capture that starts
-    /// an era until a staging lays the volume out afresh.</summary>
-    public bool WindowsStand =>(m_windowValid && (m_volume.Era == m_era));
+    // Whether the windows stand over words of the current era and publication: laid out (m_windowValid) in words made for
+    // both (VolumeWords.Era, VolumeWords.Publication). Every reader of the windows, and the staging's choice to lay them
+    // out again (VolumeChangeOf), reads this, so a window move in the staging that started an era or ended a publication
+    // cannot keep the old words, or the keys they hold.
+    /// <summary>Gets whether the windows stand over words made for the current epoch era and publication; false from the
+    /// capture that starts an era, or the end of a publication, until a staging lays the volume out afresh.</summary>
+    public bool WindowsStand => (m_windowValid && (m_volume.Era == m_era) && (m_volume.Publication == m_publication));
     // Whether a probe relit under `epoch` stands at or past the views' floor. KEEP IN SYNC with sdfMeshIrradianceShown
     // (shade/sdf-mesh-irradiance.hlsli).
     private static bool AtOrPastFloor(int epoch, uint floor) =>

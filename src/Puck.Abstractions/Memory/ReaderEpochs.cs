@@ -14,20 +14,28 @@ namespace Puck.Abstractions.Memory;
 /// and reclaiming take the instance's own lock, so any thread may call them. A reader that keeps a published reference
 /// past its hold, or reads without one, is outside this guarantee.
 /// </para>
+/// <para>
+/// The retired storage is kept on lists threaded through the items themselves (<see cref="EpochRetired{T}"/>), so
+/// <see cref="Retire"/> allocates nothing and cannot fail: an owner may retire under its own lock, in the middle of a
+/// write it must finish, without that write resting on the managed heap.
+/// </para>
 /// </summary>
 /// <typeparam name="T">The retired storage.</typeparam>
-public sealed class ReaderEpochs<T> where T : class {
+public sealed class ReaderEpochs<T> where T : EpochRetired<T> {
     private readonly Lock m_gate = new();
     // Holds admitted in an even and an odd epoch.
     private readonly long[] m_active = new long[2];
-    // What was retired in the last even and odd epoch, freed once both of the epochs that could reach it have no hold.
-    private readonly List<T>[] m_retired = [[], []];
+    // What was retired in the last even and odd epoch, oldest first, each a list threaded through its items, and how many
+    // each holds: freed once both of the epochs that could reach it have no hold.
+    private readonly T?[] m_first = new T?[2];
+    private readonly T?[] m_last = new T?[2];
+    private readonly int[] m_count = new int[2];
     private long m_epoch;
 
     /// <summary>Gets the number of retired items not yet reclaimed.</summary>
     public int Pending {
         get {
-            lock (m_gate) { return (m_retired[0].Count + m_retired[1].Count); }
+            lock (m_gate) { return (m_count[0] + m_count[1]); }
         }
     }
 
@@ -44,14 +52,21 @@ public sealed class ReaderEpochs<T> where T : class {
             _ = Interlocked.Decrement(location: ref m_active[parity]);
         }
     }
-    /// <summary>Retires storage that no table the owner publishes names any more.</summary>
+    /// <summary>Retires storage that no table the owner publishes names any more. Allocates nothing.</summary>
     /// <param name="item">The storage, which the owner neither publishes nor retires again until it is reclaimed.</param>
     public void Retire(T item) {
         ArgumentNullException.ThrowIfNull(argument: item);
-        lock (m_gate) { m_retired[(int)(m_epoch & 1L)].Add(item: item); }
+        lock (m_gate) {
+            var parity = (int)(m_epoch & 1L);
+
+            item.NextRetired = null;
+            if (m_last[parity] is { } last) { last.NextRetired = item; } else { m_first[parity] = item; }
+            m_last[parity] = item;
+            m_count[parity]++;
+        }
     }
-    /// <summary>Hands each retired item no open hold can reach to <paramref name="release"/>, advancing the epoch as far
-    /// as the holds allow (at most twice, which frees everything when no hold is open).</summary>
+    /// <summary>Hands each retired item no open hold can reach to <paramref name="release"/>, oldest first, advancing the
+    /// epoch as far as the holds allow (at most twice, which frees everything when no hold is open).</summary>
     /// <param name="release">Receives each reclaimable item once, under the instance's lock; it must not enter, retire
     /// or reclaim on this instance.</param>
     /// <returns>The number of items released.</returns>
@@ -66,11 +81,17 @@ public sealed class ReaderEpochs<T> where T : class {
                 // The holds that share the next epoch's counter entered two epochs back; while one is open, what was
                 // retired then may still be read.
                 if (Interlocked.Read(location: ref m_active[next]) != 0L) { break; }
-                var freed = m_retired[next];
+                var item = m_first[next];
 
-                foreach (var item in freed) { release(obj: item); }
-                released += freed.Count;
-                freed.Clear();
+                released += m_count[next];
+                (m_first[next], m_last[next], m_count[next]) = (null, null, 0);
+                while (item is not null) {
+                    var following = item.NextRetired;
+
+                    item.NextRetired = null;
+                    release(obj: item);
+                    item = following;
+                }
                 Volatile.Write(location: ref m_epoch, value: (m_epoch + 1L));
             }
         }
@@ -94,4 +115,11 @@ public sealed class ReaderEpochs<T> where T : class {
             _ = Interlocked.Decrement(location: ref owner.m_active[m_parity]);
         }
     }
+}
+/// <summary>Storage a <see cref="ReaderEpochs{T}"/> retires. It carries the link of the list its epoch keeps it on, so
+/// retiring it allocates nothing.</summary>
+/// <typeparam name="T">The storage's own type.</typeparam>
+public abstract class EpochRetired<T> where T : EpochRetired<T> {
+    // The item retired after this one in the same epoch; the epochs' alone, under their lock.
+    internal T? NextRetired;
 }

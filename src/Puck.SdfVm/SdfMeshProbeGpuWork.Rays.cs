@@ -163,8 +163,10 @@ internal sealed partial class SdfMeshProbeGpuWork {
         estimatedSeconds = 0;
         if (m_structures is null) { return false; }
         ReleaseStaleStructures();
+        // A structure job passes the same scene door as a trace (KeepsGpuScene): no structure is built for a scene the
+        // volume has replaced.
         if (m_structureInFlight || !m_volume.RayQueries || (m_scene is not { } scene) ||
-            ((m_top is { } top) && SdfMeshIrradianceScene.SameGpuContent(first: top.Scene, second: scene))) { return false; }
+            ((m_top is { } top) && SdfMeshIrradianceScene.SameGpuContent(first: top.Scene, second: scene)) || !m_volume.KeepsGpuScene(scene: scene)) { return false; }
         if ((m_structureBackoff != TimeSpan.Zero) && SdfMeshIrradianceScene.SameGpuContent(first: m_structureBackoffScene, second: scene) &&
             (Stopwatch.GetTimestamp() < m_structureRetryAt)) { return false; }
 

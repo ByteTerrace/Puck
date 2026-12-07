@@ -37,7 +37,7 @@ public sealed class SdfIrradianceMotionLawTests : SdfMeshIrradianceTestBase {
 
             Step(volume: volume);
             _ = volume.Stage(bakePending: false, frame: turned, tier: SdfIndirectTier.High, write: _ => { });
-            Assert.True(condition: (volume.MeasurementPending() is null), userMessage: $"turn {turn}: {volume.MeasurementPending()}; {volume.Describe()}");
+            Assert.True(condition: volume.Readiness.Settled, userMessage: $"turn {turn}: {volume.Readiness.Pending}; {volume.Describe()}");
         }
         Assert.Equal(expected: traced, actual: volume.Counters.Read(kind: SdfMeshIrradiance.Traced));
     }
@@ -73,7 +73,7 @@ public sealed class SdfIrradianceMotionLawTests : SdfMeshIrradianceTestBase {
 
         var near = far with { MeshDraws = [.. far.MeshDraws, Block(x: 3f)] };
 
-        // Trace stages until MeasurementPending is null, so the probes the block reaches had to be traced first.
+        // Trace stages until the readiness is settled, so the probes the block reaches had to be traced first.
         _ = Trace(frame: near, volume: volume);
         Assert.True(condition: (volume.Counters.Read(kind: SdfMeshIrradiance.Traced) > (settled + farTraced)), userMessage: volume.Describe());
     }
@@ -104,7 +104,7 @@ public sealed class SdfIrradianceMotionLawTests : SdfMeshIrradianceTestBase {
         Step(volume: volume);
         _ = volume.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.Medium, write: _ => { });
 
-        var pending = volume.MeasurementPending();
+        var pending = volume.Readiness.Pending;
 
         TestLiveness.Until(reason: volume.Describe, step: () => !volume.HostWorking);
         return pending;

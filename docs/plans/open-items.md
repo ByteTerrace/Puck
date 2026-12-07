@@ -2438,9 +2438,8 @@ The volume's cost and convergence:
   slow (hundreds of groups minutes after a warm boot) and its verdict belongs
   in the mesh store; a declined or unjudged group needs the
   [stable trace mesh](illumination.md#after-the-gpu-trace), once
-  `trace-drawn` and `trace-declined` say how many need one. (b) A window move
-  still drops the batch in flight (`Stands`, `KeepsGpuPublication`). (c) The
-  windowed readings on both backends are the lead's.
+  `trace-drawn` and `trace-declined` say how many need one. (b) The windowed
+  readings on both backends are the lead's.
 - [medium] A held frame's hold stops at the instance
   (`IRenderGraphPackageFactory.WithheldOf`), and a residency no scheduled
   render reads is not driven (`SdfGpuWork.Drive`): propagate the hold to the
@@ -2457,9 +2456,11 @@ The volume's cost and convergence:
   read the kernel's map, leaving one implementation.
 - [medium] GPU probe work duplicates memory and copies: a CPU copy of the
   feedback region as large as the volume (`trace-feedback-shadow-bytes`);
-  `RecordCommit` copies per probe where one scatter dispatch would do;
-  `Record` reads back `SdfMeshProbeRelight.ResultWords` though only the
-  `OutputWords` prefix is decoded; with ray queries the device holds both the
+  `Record` reads back `SdfMeshProbeRelight.ResultWords` though the host reads
+  only each row's light list and moved flag; a relight that traces nothing
+  stages and publishes its record's surface map though it only copies it from
+  the published record (`sdf-probe-cache`), which a publish step of the lit
+  words alone would halve; with ray queries the device holds both the
   acceleration structures and the software walk's scene (about a gigabyte):
   keep one, after a device law judges their hits against each other.
 - [medium] `SdfMeshIrradianceScene.GpuArena` never lowers its word count, so

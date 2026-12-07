@@ -132,6 +132,9 @@ Decisions: [rendering](../decisions/rendering.md),
   scale, face lights at night, AO and GPU probe trace gaps;
   [the settle-time record](illumination/research-settle-time.md) measures how
   long lighting takes to settle.
+- [Probe lighting](probe-lighting.md): the probe volume's scheduler,
+  publication and readiness rebuilt around one priced work list, one
+  publication door and one readiness verdict.
 - [Transmission and self-shadow](transmission.md): wrapped-material self-shadow
   via per-cascade-texel body identity.
 - [Author shaders](author-shaders.md): `.puck` `shade` programs, background

@@ -14132,6 +14132,10 @@ export type WorldRenderIndirect = {
    * Fixed angular and radiometric grids for indirect captures; absent leaves them continuous.
    */
   lightingGrid?: WorldRenderIndirectLightingGrid | null;
+  /**
+   * Where the volume's windows stand and how its middle level spaces its probes; absent keeps the engine's neutral placement.
+   */
+  window?: WorldRenderIndirectWindow | null;
 };
 
 export type WorldRenderIndirectApply = {
@@ -14203,6 +14207,17 @@ export type WorldRenderIndirectSources = {
    * Reflected preceding-sweep radiance gain, once per bounce.
    */
   feedback?: BindableScalar;
+};
+
+export type WorldRenderIndirectWindow = {
+  /**
+   * The share, from 0 to 0.5, of the finest window's horizontal extent the window leads the anchoring view's gaze by; absent centres it on the view.
+   */
+  lookAhead?: number | null;
+  /**
+   * The middle level's probe spacing in metres along X, Y and Z, each from 0.5 to 32: a world of storeys spaces Y finer so a probe plane falls in every storey. Absent spaces it 4 m on every axis.
+   */
+  middleSpacing?: DocumentVector3;
 };
 
 export type WorldRenderLane = {
