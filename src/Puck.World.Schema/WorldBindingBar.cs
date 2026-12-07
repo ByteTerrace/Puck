@@ -24,7 +24,7 @@ public static class WorldBindingBarCapacity {
     /// <c>Puck.World.Client.WorldOverlayCapacity.FromSchema</c>), the feed's per-seat slot array, and the validator's
     /// slot-set ceiling all size from. The slot set names INPUT SOURCES, not gamepad flags, so no device enum bounds
     /// it any more.</summary>
-    public const int MaxSlots = 48;
+    public const int MaxSlots = 32;
 }
 /// <summary>Where a bar hangs: a viewport edge and how far in from it. Every bank anchored to the same edge and
 /// inset shares one frame — their plates are laid out together on one pitch grid and the nearest plate of the whole

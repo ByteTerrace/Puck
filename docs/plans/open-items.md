@@ -4838,8 +4838,7 @@ The standard's own surface:
 - Overlay text advances a padded atlas cell, not the font's advance: decide
   whether overlay mono text renders at its nominal size (a 12 px run's em is
   10.4 px).
-- In `worlds/minimal` at 1280×900 `editor.bar` runs past the window's edge
-  with no icons, and the resting page draws no bar.
+- In `worlds/minimal` at 1280×900 the resting page draws no bar.
 - A windowed boot of a world with no `host` section opens a 120×1 window
   (`WorldHostDefaults.Absent`): refuse it by name, or let the standard author
   the host default.

@@ -106,9 +106,21 @@ bool sdfGridMoves(SdfVisibility visibility) {
     return ((sdfMeshRecordWord((((sdfVisibilitySource(visibility.identity) * SDF_MESH_DRAW_WORDS) + SDF_MESH_SELECTION_WORD) + 3u)) & SDF_MESH_DYNAMIC_FLAG) != 0u);
 }
 
-// Whether the view draws a grid or a cursor: uniform across a dispatch.
+// Whether the view draws a grid, a cursor or a mark: uniform across a dispatch.
 bool sdfGridShown() {
-    return or((passGroup.gridFlags != 0u), (passGroup.gridCursor.w > 0.0));
+    return or(or((passGroup.gridFlags != 0u), (passGroup.gridCursor.w > 0.0)), (passGroup.gridMark.w > 0.0));
+}
+// The coverage of a ring over a pixel's patch of a surface: `ring` is its centre and, in w, its radius, in world units;
+// `inner` is the radius of the dot at its centre, in line widths, zero for none. The distance from the centre changes
+// across a pixel by `step`, which measures the ring's line in pixels.
+float sdfGridRing(SdfGridPatch surface, float4 ring, float width, float inner) {
+    float3 offset = (surface.position - ring.xyz);
+    float away = length(offset);
+    float step = max(length(float2((length(offset + surface.acrossX) - away), (length(offset + surface.acrossY) - away))), 1.0e-12);
+    float stroke = saturate((((0.5 * GridMajorWidth) * width) + 0.5) - (abs(away - ring.w) / step));
+    float centre = ((inner > 0.0) ? saturate((((inner * width) + 0.5) - (away / step))) : 0.0);
+
+    return max(stroke, centre);
 }
 // The view's grids and cursor over a display-referred pixel. `render` is the render pixel under the output pixel.
 float3 sdfGridOver(float3 color, uint2 pixel, uint2 render) {
@@ -194,18 +206,16 @@ float3 sdfGridOver(float3 color, uint2 pixel, uint2 render) {
         }
     }
 
+    // The mark, a ring on the surfaces about what the seat selected, then the cursor over it: a ring of its radius and
+    // a dot at its centre, on the surface under it.
+    float4 mark = passGroup.gridMark;
     float4 cursor = passGroup.gridCursor;
 
+    if ((mark.w > 0.0) && (surface.distance > 0.0)) {
+        color = lerp(color, passGroup.gridMarkColor.rgb, (sdfGridRing(surface, mark, width, 0.0) * passGroup.gridMarkColor.a));
+    }
     if ((cursor.w > 0.0) && (surface.distance > 0.0)) {
-        // The cursor: a ring of its radius about its centre and a dot at the centre, on the surface under it. The
-        // distance from the centre changes across a pixel by `step`, which measures the ring's line in pixels.
-        float3 offset = (surface.position - cursor.xyz);
-        float away = length(offset);
-        float step = max(length(float2((length(offset + surface.acrossX) - away), (length(offset + surface.acrossY) - away))), 1.0e-12);
-        float ring = saturate((((0.5 * GridMajorWidth) * width) + 0.5) - (abs(away - cursor.w) / step));
-        float centre = saturate((((1.5 * width) + 0.5) - (away / step)));
-
-        color = lerp(color, passGroup.gridCursorColor.rgb, (max(ring, centre) * passGroup.gridCursorColor.a));
+        color = lerp(color, passGroup.gridCursorColor.rgb, (sdfGridRing(surface, cursor, width, 1.5) * passGroup.gridCursorColor.a));
     }
 
     return color;

@@ -67,6 +67,8 @@ public static partial class SdfFrameBlock {
     private static readonly int FrustumOffset = Offset(member: SdfWorldPackage.FrustumOffset);
     private static readonly int GridCursor = Offset(member: SdfWorldPackage.GridCursor);
     private static readonly int GridCursorColor = Offset(member: SdfWorldPackage.GridCursorColor);
+    private static readonly int GridMark = Offset(member: SdfWorldPackage.GridMark);
+    private static readonly int GridMarkColor = Offset(member: SdfWorldPackage.GridMarkColor);
     private static readonly int GridFlags = Offset(member: SdfWorldPackage.GridFlags);
     private static readonly int GridMajorEvery = Offset(member: SdfWorldPackage.GridMajorEvery);
     private static readonly int GridObjectColor = Offset(member: SdfWorldPackage.GridObjectColor);
@@ -411,6 +413,8 @@ public static partial class SdfFrameBlock {
         WriteVector4(block: block, offset: GridObjectColor, value: grid.Look.ObjectColor);
         WriteVector4(block: block, offset: GridCursor, value: grid.Cursor);
         WriteVector4(block: block, offset: GridCursorColor, value: grid.Look.CursorColor);
+        WriteVector4(block: block, offset: GridMark, value: grid.Mark);
+        WriteVector4(block: block, offset: GridMarkColor, value: grid.Look.MarkColor);
         WriteVector4(block: block, offset: FieldPlane, value: tables.Field.Plane);
         WriteVector4(block: block, offset: FieldStyle, value: tables.Field.Style);
         WriteVector4(block: block, offset: FieldScope, value: tables.Field.Scope);

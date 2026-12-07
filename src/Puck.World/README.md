@@ -638,51 +638,76 @@ changes, held commands and chord/page latches from the old group are cleared.
 
 ## Build mode
 
-Build mode is authored: the standard's `worlds/standard/editor.puck` gives a
-world its `editor` section and build page, and a world without the section has
-no build controls (its editor verbs refuse by name). `player.build [seat]`
-(Back on a pad, in the standard) flips the seat between the `play` and
-`build` states of the built-in `editor` context family; `player.mode editor
-build|play` makes the same flip. The engine composes the section's `toggle`
-entry beneath the resting page of every group the world binds
-(`WorldEditorBindings`), and the standard's `editor` binding overlay selects its
-`build` group, whose page binds the editor verbs, with the context row
-`{editor, build, build}` while the seat builds. The build page replaces the
-seat's play page, so the movement keys nudge instead of walking. A world that
-binds a toggle source keeps its own meaning, and a world may extend or rebind
-the build page by id like any other.
+Build mode is a Puck program: the standard's `worlds/standard/editor.puck`
+authors the whole tool as rules over cells keyed by each seat's body (whether it
+builds, what it holds, its grid and snapping, its current placement and its
+reference), and the authority judges every edit from the seat's input. The
+engine provides the mechanisms the rules read and act through, each with a
+neutral default of none:
 
-While a seat builds, its binding bar shows the build page: the world's own bar
-when it places a bank for a page the section's `bar` shows, otherwise that
-`bar` (the standard's: the keys that set the grid, snapping and history above
-the keys that act on placements, above the pad's). Each plate shows its
-control's cap and a mark for what the control does, named by the bar's
-`iconRow` (the standard's `state.buildIcons`, keyed by the page's entry ids). A
-seat whose principal may not mutate placements still builds; its bar reads the
-section's `readOnlyLabel` (`Build (read-only)`), and its edits are refused by
-name at the tick boundary as they are from the console. The standard starts a
-building seat with its grid shown and snapping on.
+- **Aims** (`aims`, `WorldAim`): what a body's aim meets, and where a creation
+  would rest there, snapped to a lattice, resting on floors and stepping out of
+  walls. While an aim holds for a body, its seat sends the ray it aims along
+  with its input (`WorldPointerRayCapture`: through its pointer over its view,
+  else the middle of its view). The authority solves the aim from that tick's
+  input against its colliders (`WorldPopulation.AimField`), and the seat's view
+  solves it every frame along its live aim against its presented surfaces: one
+  fixed-point solve (`WorldAimEvaluation.Solve`), so what the seat sees is what
+  a rule commits.
+- **Aim facts**: `aim(<aim>, <body>, <field>)` reads a number (whether it hits,
+  lands or can place; the landing's position, yaw and scale; the aimed
+  placement's yaw and scale; the current and reference placements' frames), and
+  `aimName(<aim>, <body>, aimed|creation|mint|next|previous)` a name, which a
+  text copy writes into a Text cell (`ITextOperand`).
+- **Aim edits**: `aimPlace`, `aimRemove` and `aimMove` write placement rows as
+  the body's own edit, under the principal that drives it, so its grants admit
+  them and its own `world.undo` takes them back. Each is prepared with the
+  firing's other document rows and refuses, rewinding the firing, when the aim
+  names nothing or the document would not validate.
+- **Marks** (`marks`, `WorldMarks`): the lattice, cursor ring, mark ring and
+  ghost a seat's view draws for its own body while a row holds, each member a
+  literal or a `state.<row>.$body` binding.
+- **Every-group entries** (`WorldBindingEveryGroup`): a resting row of group
+  `*` puts its entries beneath every group's resting page, so Build is reachable
+  from wherever a seat rests.
+- **Page label templates** (`WorldSeatLabels`): a page label may carry
+  `{state.<row>.$body}` placeholders, read for the seat; the build page's label
+  reads what the seat holds, its pitch, whether it snaps and its current
+  placement.
 
-| Verb | Build page | What it does |
+The build page shows on the world's own bar in the resting page's place, while
+the seat's `building` cell selects the `build` group (`{state:building, 1,
+build}`). The page replaces the play page, so the movement keys nudge instead of
+walking. A seat whose principal may not mutate placements still builds; its
+ghost takes the refused tint, and its edits are refused at the tick boundary.
+While it builds, its camera rides the standard's `build-view` framing over its
+right shoulder, so the aim through the middle of its view passes beside its
+body. The standard starts a building seat with its grid shown and snapping on.
+
+| Channel | Build page | What its rule does |
 |---|---|---|
-| `world.grid on\|off\|toggle` | G, North | Shows or hides the seat's grid. |
-| `world.grid next\|surface\|follow\|plane <y>` | H | Chooses where it draws: on every surface, on a working plane that follows the surface under the pointer, or on a fixed plane. |
-| `world.grid pitch <x> [<z>]\|pitch up\|pitch down` | `-`, `=` | Sets the grid pitch, or halves and doubles it. |
-| `world.snap on\|off\|toggle\|angle <deg>\|surface on\|off` | N, West | Moves snapping: whether positions snap, the turn step, and whether placing rests on the surface below. |
-| `world.snap reference [<placement>]\|clear` | C | Aligns to a placement's own lattice, drawn as the orange object grid. |
-| `world.snap.invert [on\|off]` | Left Alt, left stick press (held) | Snaps the opposite way while held: free placement with snapping on, the grid with it off. |
-| `world.undo`, `world.redo` | Z, Y, right stick press (undo) | Takes back the seat's last edit, or puts it back: the keys the construction tool uses. |
-| `world.hold [<creation>\|next\|prev\|none\|aimed]` | X, V, East; B picks | Sets the creation the seat holds; its view previews it where `world.place` would put it. `aimed` picks the creation of the placement the seat aims at, to be placed as that placement stands. |
-| `world.place [<creation>] [<id>]` | Enter, South | Puts down what the seat holds, where its preview stands. |
-| `world.remove [<placement>\|aimed] [hold]` | Backspace, Start; T takes | Removes a placement, the aimed one when none is named. With `hold` the seat then holds what it removed, so placing it again moves it. |
-| `world.select [<placement>\|aimed\|none]` | Tab | Makes a placement the seat's current one, which `world.nudge`, `world.turn` and `world.snap reference` act on. |
-| `world.aim [<creation>]` | | Echoes what `world.place` would put down now, and submits nothing. |
-| `world.nudge [<placement>] x\|y\|z <steps>` | WASD, R, F, d-pad | Moves a placement by whole grid steps. |
-| `world.turn [<placement>] <steps>` | Q, E, shoulders | Turns what the seat holds, else a placement, by whole angle steps. |
-| `world.history step -1\|step 1`, `resume`, `branch kept` | | Steps the in-session history, continues from its cursor, or keeps the recorded future as the branch `kept`. |
-| `world.history.drag` | Left mouse button | Held over the scrubber row, seeks to the tick under the pointer. |
+| `build` | Back (every resting page), the wheel's Build | Builds, or stops building. |
+| `editGrid`, `editGridMode` | G, North; H | Shows or hides the grid; steps where it draws: on every surface, on a plane following the aimed surface, on a fixed plane. |
+| `editGridFiner`, `editGridCoarser` | `-`, `=` | Halves or doubles the pitch, within 1/16 m and 64 m. |
+| `editSnap`, `editSnapFree` | N, West; Left Alt, left stick press (held) | Snaps on or off; snaps the other way while held. |
+| `editSnapReference` | C | Aligns the grid to the current placement's own lattice and faces, drawn orange; again to stop. |
+| `editHoldNext`, `editHoldPrevious` | X, East; V | Steps through the creations the world places. |
+| `editPick` | B | Holds the aimed placement's creation as it stands. |
+| `editPlace` | Enter, South | Puts down what the seat holds where its ghost stands (holding nothing, a copy of its current placement); it becomes the current placement. |
+| `editRemove`, `editTake` | Backspace, Start; T | Removes the aimed placement; take also holds it, so placing it again moves it. |
+| `editSelect` | Tab | Makes the aimed placement the current one. |
+| `editNudge*` | WASD, R, F, d-pad | Moves the current placement by whole grid steps, along the reference's axes while aligned. |
+| `editTurnLeft`, `editTurnRight` | Q, E, shoulders | Turns what the seat holds, else its current placement, by whole angle steps. |
+| `editScaleDown`, `editScaleUp` | K, L | Scales what the seat holds, else its current placement about its base, by whole grid steps. |
+| `world.undo`, `world.redo` (commands) | Z, Y, right stick press (undo) | Takes back the seat's last edit, or puts it back. |
+| `world.history.drag` (command) | Left mouse button | Held over the scrubber row, seeks to the tick under the pointer. |
 
-While `world.history` is on, a building seat's view draws the history's window
+A console or script presses a channel for a seat's body with `body.press
+<channel>`. The editing rules (place, remove, take, nudge, turn, scale) land at
+most `buildEditsPerTick` seats' presses of one kind a tick; a press past them
+waits for the next tick, so many builders spread their edits.
+
+While `world.history` is on, the view of a seat whose page binds the scrub draws the history's window
 as a scrubber row along its lower edge. The bar is the window, each keyframe is
 a tick on it, each kept branch is a fork raised above it, and the cursor is
 labelled with its tick; `world.history row` echoes the same facts. The history
@@ -693,94 +718,52 @@ on` itself, `switch`, `save`, `diff` and the other forms stay the operator's;
 the [state reference](../../docs/reference/state/worlds.md#travel-through-recorded-time)
 lists them.
 
-`world.grid` and `world.snap` echo the seat's whole state with no argument and
-after every change. They move presentation state only: each value a verb has
-not moved reads through to the document's `editor` section, so a reload that
-changes the section reaches every seat that never overrode it, and `world.save`
-folds seat 1's moved values back into the section. A seat that leaves forgets
-what it moved.
+An aim's rest lands on the first surface the aim meets, or four metres ahead
+when it meets none. While it snaps, the position snaps to the lattice, or to the
+reference placement's own lattice, faces, flush and centre; on a surface facing
+up while it rests on surfaces, the snapped column drops back onto that surface,
+so a placement stands on a platform or a ramp rather than at a lattice height.
+When the aim meets a wall or the side of another placement, the landing steps
+out along that surface's normal until the creation's material stands clear (by
+whole lattice steps while snapping, exactly touching while not), then drops
+onto what stands beneath it; aiming at the side of the last placement puts the
+next one beside it. The material is the boxes the validator judges overlap by
+(`WorldSocketMount.AddMaterial`). What a placement stands like (its yaw, scale
+and solidity) is the placement the rest names `like`, else its `current` one
+when that shows the same creation, else the creation's first placement. A row
+an aim writes takes its values to the nearest ten-thousandth, so a saved row
+reads as authored.
 
-`world.place` casts the seat's aim, through its pointer when the pointer is over
-its view and otherwise through the middle of the view, against the
-presentation's static field (the solid placements, screens and adjacencies a
-body can touch). It lands on the first surface the aim meets, or four units
-ahead of the camera when it meets none. With snapping on, the position snaps to
-the grid, or to the captured reference's lattice and faces, through
-`GridSnap`; with surface snapping on and an upward-facing surface under the
-aim, the snapped column drops back onto the surface, so a placement rests on a
-platform or a ramp instead of a lattice height. When the aim meets a wall or the
-side of another placement, the landing steps out along that surface's normal
-until the creation's material stands clear of it (by whole grid steps while
-snapping is on, exactly touching while it is off), then rests on the surface
-beneath it when surface snapping is on. Aiming at the side of the last
-placement therefore puts the next one beside it. The material is the boxes the
-validator judges overlap by (`WorldSocketMount.AddMaterial`). A bare `world.place` places the
-creation the seat holds, else another of the seat's current placement's
-creation, copying that creation's scale, yaw and solidity.
+The placement an aim meets is the one whose analytic static solid its surface
+is (`WorldColliderSet.TrySurfaceAlong` on the authority; the presentation field's
+instance part keys in a view, `WorldQueryField.PlacementAt`), so a creation of
+any shape is found by its own surface. A moving solid, and a placement whose
+creation has no contact, name none.
 
-`world.hold` sets what the seat holds: a creation by id, or `next` and `prev`
-through the creations the world's placements show. While a building seat holds
-one, its own view draws a preview of it at the landing `world.place` would
-commit, with a cursor ring under it; one function computes both
-(`WorldEditorPlacing.TryLand`), so the placement lands where the preview stood.
-The preview follows the seat's aim, grid, snapping and the yaw `world.turn`
-gives the hold, and `world.snap.invert`, held, flips snapping for as long as it
-is held. No other view and no authority sees the preview: it is one rigid copy
-of the creation's own template in the seat's presentation, which casts no
-shadow. `world.aim` echoes the same landing as text. A seat that holds its view
-still marches no ray: the pointer remembers each seat's latest casts through a
-published static field (`WorldEditorPointer`), and a field is replaced, never
-changed, when the world changes.
+A seat's marks follow the first `marks` row that holds for its body: the lattice
+on every surface, on a plane following its aim's surface, or on a fixed plane,
+with the reference's lattice drawn about it in the reference look; the cursor
+where the aim's creation would rest, sized to it, else about the placement it
+meets; the mark ring about a named placement; and the ghost, one rigid copy of
+the creation in the seat's presentation, which no other view sees. The
+engine's look is neutral (white lines at half cover, every line alike, no mark
+ring, an untinted opaque ghost); the standard authors blue lines, an orange
+reference lattice, a heavier line every fourth, a white cursor, a yellow
+selection ring and a solid blue-washed ghost. The composite draws the lattice
+and rings per output pixel over the finished picture, so they stay one width at
+any render scale and hold still under the temporal resolve. A seat that holds
+its view still marches no ray: the pointer remembers each seat's latest casts
+through a published static field (`WorldEditorPointer`), and a field is
+replaced, never changed, when the world changes.
 
-The placement a seat aims at is the one whose material holds the point just
-inside the first surface its aim meets, the smallest box when several hold it
-(`WorldEditorPlacing.Aimed`, over the same material boxes), so a post on a
-plate is found before the plate. While a building seat holds nothing, its
-cursor rings that placement's footprint: it is what `world.remove`,
-`world.select aimed` and `world.hold aimed` act on. `world.hold aimed` keeps
-the picked placement's scale, yaw and solidity for what the seat places next;
-`world.remove` submits one `placements` removal through the same queue, guard
-and journal as the upserts, so `world.undo` puts the placement back, and the
-world refuses a removal that would leave a mounted row without its parent.
+Building follows the seat. A seat's cells, its aim and its edits belong to the
+world its body is in; after it crosses into a nested world, it builds there with
+that world's rules. A seat that sees a nested world across an adjacency, drawn in
+this world's frame, sees its lattice drawn in that world's frame
+(`GridOverlayState.WorldOrigin` and `WorldFrame`), and no ring or ghost.
 
-The grid's lines, the cursor and the preview's tint are the world's:
-`editor.grid.look` (the line and reference colours and opacities, how often a
-heavier line falls, the reach the grid fades out by, the cursor's colour) and
-`editor.preview` (opacity, the tint and its share, and the tint a preview
-takes when the seat may not place it). The engine's defaults are neutral: white
-lines at half cover with no heavier lines and no reach, and an untinted opaque
-preview. The standard authors blue lines, an orange reference lattice, a
-heavier line every fourth and a solid blue-washed preview. The composite draws
-the grid per output pixel over the finished picture, so its lines stay one
-width at any render scale and hold still under the temporal resolve.
-
-`world.nudge` and `world.turn` act on the named placement or the seat's current
-one (the one it last placed or moved, or chose with `world.select`). A nudge moves along the world axes by
-the grid pitch, or along the captured reference's axes by its lattice; with
-snapping on, the moved axis lands on the lattice. A placement whose position is
-resolved through another row (a parent, an attachment, a board) is refused by
-name. Each of the three verbs submits one `placements` upsert through the
-section upsert `world.row.set` uses, under the issuing principal and a
-row-edit window guard, so the grant check, revalidation, journal and
-`world.undo` govern it exactly as they govern every row edit.
-
-Editing follows the seat. Every build verb acts on the world the seat is
-presented in: after a seat crosses a portal into a nested world, its grid reads
-that world's `editor` section, its surface queries march that world's scene,
-and its edits are submitted through that world's own link, whose admission
-accepts them or refuses them by name. They never touch the world the seat left.
-A seat's selection (its current placement, its reference, the height its
-following plane found) belongs to the world it was made in, so a bound nudge
-after a crossing names nothing until the seat selects again there. A seat that
-sees a nested world across an adjacency, drawn in this world's frame, still
-edits in that world's own coordinates: its aim and every surface it meets are
-carried through the adjacency's isometry, the one its crossing and rendering
-use; its grid and snapping read that world's `editor` section, and its grid is
-drawn in that world's frame (`GridOverlayState.WorldOrigin` and `WorldFrame`), so
-the lines, the plane height it follows and the reference's lattice lie where its
-edits snap.
-
-Edits to one placement run one at a time (`WorldEditorEditQueue`). Each is based
+The construction tool's `build.*` verbs edit from the console's side. Their edits
+to one placement run one at a time (`WorldEditorEditQueue`). Each is based
 on the latest value submitted or queued for it, not on the document as it last
 arrived, which trails every edit still in flight. An edit is checked (finite
 position and yaw, positive scale) and composed under the principal that issued
@@ -818,10 +801,9 @@ has already moved on to the next world rolls back instead of landing there. The
 row doors that read a row before writing it (`world.row.add`, `.remove`, the
 literal `.set`, `.step`) and `creation.sculpt` carry it too.
 
-The grid rides each view's pass block (`SdfViewSnapshot.Grid`), so one seat can
-build on a grid while another plays. [The editor plan](../../docs/plans/editor.md)
-holds the work that follows: selection, a ghost preview, the editor camera and
-the rest.
+The lattice and rings ride each view's pass block (`SdfViewSnapshot.Grid`), so
+one seat can build while another plays. [The editor plan](../../docs/plans/editor.md)
+holds the work that follows.
 
 ## Shader pipelines
 

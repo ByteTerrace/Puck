@@ -1002,7 +1002,7 @@ public static partial class WorldDefinitionValidator {
             definition: definition,
             errors: errors
         );
-        ValidateEditor(
+        ValidateAimsAndMarks(
             definition: definition,
             errors: errors
         );

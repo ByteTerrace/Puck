@@ -1,0 +1,120 @@
+{
+  "description": "What each body\u0027s aim meets and where a creation would rest there (WorldAim).",
+  "type": [
+    "array",
+    "null"
+  ],
+  "items": {
+    "description": "One row of aims: what each body\u0027s aim meets, and where a creation would rest there. A body aims along the ray its seat sends with its input while an aim holds for it (through a pointer over its view, else the middle of its view), so the authority reads the aim from that tick\u0027s input and the seat\u0027s own view reads it every frame along its live aim: one solve on both sides (WorldAimEvaluation), so what a seat sees is what a rule commits. Rules read an aim through its facts (aim(\u003Cid\u003E, each, \u003Cfield\u003E), aimed(\u003Cid\u003E, each)) and act on it through the placement effects; a seat\u0027s marks show it (marks).",
+    "type": [
+      "object",
+      "null"
+    ],
+    "properties": {
+      "id": {
+        "description": "The aim\u0027s id, unique within the section, which rules and marks name it by.",
+        "type": "string"
+      },
+      "when": {
+        "$ref": "./common.schema.json#/$defs/BindableScalar",
+        "description": "The aim holds for a body while this reads positive; a binding keyed $body reads the body\u0027s own cell. While it holds, the body\u0027s seat sends its aim with its input."
+      },
+      "reach": {
+        "description": "How far along the aim it looks for a surface, in metres; positive.",
+        "type": "number"
+      },
+      "rest": {
+        "description": "Where a creation rests where the aim lands, or null for an aim that only names what it meets.",
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "creation": {
+            "description": "The creation rested; an empty name rests none.",
+            "type": "string"
+          },
+          "like": {
+            "description": "The placement the creation stands like, whose yaw, scale and solidity it takes; else Current when that shows the same creation; else the creation\u0027s first placement.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "current": {
+            "description": "A placement the creation stands like when it shows the same creation.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "yawDegrees": {
+            "$ref": "./common.schema.json#/$defs/BindableScalar",
+            "description": "Degrees added to the template\u0027s yaw, or the yaw itself while OwnYaw reads positive.",
+            "default": null
+          },
+          "scale": {
+            "$ref": "./common.schema.json#/$defs/BindableScalar",
+            "description": "The uniform scale; zero or less takes the template\u0027s.",
+            "default": null
+          },
+          "pitch": {
+            "description": "The lattice\u0027s pitch on X, Y and Z, in metres; a component at or below zero leaves that axis free.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "default": null,
+            "items": {
+              "$ref": "./common.schema.json#/$defs/BindableScalar"
+            }
+          },
+          "snap": {
+            "$ref": "./common.schema.json#/$defs/BindableScalar",
+            "description": "Whether the position snaps to the lattice and the yaw to AngleStepDegrees.",
+            "default": null
+          },
+          "angleStepDegrees": {
+            "$ref": "./common.schema.json#/$defs/BindableScalar",
+            "description": "The angle the yaw snaps to, in degrees.",
+            "default": null
+          },
+          "surface": {
+            "$ref": "./common.schema.json#/$defs/BindableScalar",
+            "description": "Whether the creation stands on the surface it rests on rather than on the lattice\u0027s height.",
+            "default": null
+          },
+          "reference": {
+            "description": "A placement whose own frame and faces the creation snaps against in place of the world lattice: its faces, flush and centre within half the finer horizontal pitch, else its lattice of the same pitch.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "ownYaw": {
+            "$ref": "./common.schema.json#/$defs/BindableScalar",
+            "description": "While this reads positive, YawDegrees is the yaw itself, kept when the placement it was taken from is gone.",
+            "default": null
+          }
+        },
+        "required": [
+          "creation"
+        ],
+        "additionalProperties": false,
+        "default": null,
+        "title": "WorldAimRest"
+      }
+    },
+    "required": [
+      "id",
+      "when",
+      "reach"
+    ],
+    "additionalProperties": false,
+    "title": "WorldAim"
+  },
+  "default": null
+}

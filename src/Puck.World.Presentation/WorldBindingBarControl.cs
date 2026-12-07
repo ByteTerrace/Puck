@@ -119,24 +119,6 @@ public sealed class WorldBindingBarControl {
 
         return -1;
     }
-    private static bool HasBank(WorldBindingBarAuthoring authoring, string pageId) {
-        foreach (var bank in authoring.Banks) {
-            if (string.Equals(a: bank.PageId, b: pageId, comparisonType: StringComparison.Ordinal)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-    private static bool SharesBank(WorldBindingBarAuthoring authoring, WorldBindingBarAuthoring other) {
-        foreach (var bank in other.Banks) {
-            if (HasBank(authoring: authoring, pageId: bank.PageId)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     /// <summary>Gets one seat's resolved policy and current visibility.</summary>
     /// <param name="slot">The 0-based local seat.</param>
@@ -160,17 +142,6 @@ public sealed class WorldBindingBarControl {
             source: out var source,
             world: routed
         );
-
-        // A building seat shows what every build control does: its own bar when that places a bank for a page the
-        // world's editor bar shows, else the editor bar.
-        if (
-            m_bindings.IsBuilding(slot: slot) &&
-            (routed.EditorRaw?.Bar is { } editorBar) &&
-            !SharesBank(authoring: authoring, other: editorBar)
-        ) {
-            authoring = editorBar;
-            source = "editor";
-        }
         var liveOverride = m_visibility.Override(slot: slot);
         bool hidden;
         string reason;

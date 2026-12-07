@@ -70,7 +70,7 @@ public sealed class WorldInspector(WorldEditorSeats seats, WorldCursorFeed curso
             Slot = slot,
             Pick = pick,
             Camera = (pick?.Sample?.Camera ?? viewports.Seat(slot: slot).Camera),
-            Selection = seats.CurrentOf(slot: slot, world: (route?.Endpoint.Identity ?? WorldDefinitionLoader.BootInstanceName)),
+            Selection = seats.MarkedPlacement(slot: slot),
             SimulationTick = mirror.Tick,
             PresentationTick = mirror.EngineTick,
             Settings = probe.Settings,

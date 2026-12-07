@@ -223,6 +223,13 @@ public static partial class SdfWorldPackage {
     /// <summary>The pass-group value holding the grid cursor's color, display-referred linear, and in <c>w</c> how far it
     /// covers the pixel under it (<c>float4</c>).</summary>
     public const string GridCursorColor = "gridCursorColor";
+    /// <summary>The pass-group value holding the grid mark, a second ring that stays on what the view's seat selected:
+    /// its centre in the view's world space and in <c>w</c> the radius of its ring in world units, zero drawing none
+    /// (<c>float4</c>).</summary>
+    public const string GridMark = "gridMark";
+    /// <summary>The pass-group value holding the grid mark's color, display-referred linear, and in <c>w</c> how far it
+    /// covers the pixel under it (<c>float4</c>).</summary>
+    public const string GridMarkColor = "gridMarkColor";
     /// <summary>The pass-group value holding the world grid's pitch on its own X, Y and Z, in world units, zero disabling an axis
     /// (<c>float3</c>).</summary>
     public const string GridWorldPitch = "gridWorldPitch";
@@ -502,6 +509,8 @@ public static partial class SdfWorldPackage {
         Value(name: GridObjectColor, type: ShaderValueType.Float4),
         Value(name: GridCursor, type: ShaderValueType.Float4),
         Value(name: GridCursorColor, type: ShaderValueType.Float4),
+        Value(name: GridMark, type: ShaderValueType.Float4),
+        Value(name: GridMarkColor, type: ShaderValueType.Float4),
         Value(name: FieldPlane, type: ShaderValueType.Float4),
         Value(name: FieldStyle, type: ShaderValueType.Float4),
         Value(name: FieldScope, type: ShaderValueType.Float4),

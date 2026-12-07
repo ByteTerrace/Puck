@@ -362,9 +362,13 @@ public sealed partial class SdfProgramBuilder {
         m_objectEpoch++;
         return this;
     }
-    // An instance's part key: its object's key mixed with its place among the object's instances, through the SplitMix64
-    // finalizer (a bijection, so distinct places of one object never share a key); zero outside a keyed object.
-    private static ulong PartKey(ulong objectKey, int ordinal) =>
+    /// <summary>Returns the part key (<see cref="SdfInstanceRange.Part"/>) of an instance: its object's key mixed with
+    /// its place among the object's instances, through the SplitMix64 finalizer (a bijection, so distinct places of one
+    /// object never share a key). An emitter that keyed an object names its instances in a built program by it.</summary>
+    /// <param name="objectKey">The key the object was opened with (<see cref="BeginObject(ulong)"/>).</param>
+    /// <param name="ordinal">The instance's place among the object's instances, from zero.</param>
+    /// <returns>The key; zero for an object keyed nothing or a negative place.</returns>
+    public static ulong PartKey(ulong objectKey, int ordinal) =>
         (((objectKey == 0UL) || (ordinal < 0)) ? 0UL : Puck.Maths.InvertibleBitMix.Mix64(value: unchecked(objectKey + (((ulong)(ordinal + 1)) * Puck.Maths.SplitMix64.GoldenGamma))));
     /// <summary>Closes the object <see cref="BeginObject"/> opened.</summary>
     /// <returns>This builder.</returns>

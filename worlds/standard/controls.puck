@@ -29,7 +29,9 @@ let mono = "jetbrains-mono-regular"
 // The cursor and the bar stay up while the seat is playing and fade a second after six seconds without input. Both
 // step aside while the seat's view frames an engaged screen, so the framed screen shows its picture alone (the held view
 // of a carried screen shows the bar, whose Frame control switches to the picture), and the bar steps aside
-// while a wheel is open, whose hold page is no page of the bar's.
+// while a wheel is open, whose hold page is no page of the bar's. The bar is no part of a screenshot: it steps aside
+// while a capture of the frame is armed (the cursor stays, since a hidden cursor casts no pointer).
+let notInPictures = { $type: "not", predicate { $type: "now", fact: FrameCapture } }
 let shownWhilePlaying = {
   $type: "all"
   predicates [
@@ -41,6 +43,7 @@ let shownWhilePlaying = {
     }
     { $type: "not", predicate { $type: "now", fact: ScreenFramed } }
     { $type: "not", predicate { $type: "now", fact: WheelOpen } }
+    notInPictures
   ]
 }
 
@@ -153,7 +156,7 @@ icons {
     { name: "dbg.stop", label: "ST" }
   ]
 
-  // Which cap each physical control wears on the bar, its modifier row and the build bar.
+  // Which cap each physical control wears on the bar, its modifier row and its chord hints.
   badges [
     { source: "keyboard.w", icon: "key.w" }
     { source: "keyboard.a", icon: "key.a" }

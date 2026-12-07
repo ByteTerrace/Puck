@@ -168,8 +168,7 @@ public sealed partial class WorldEditorCommandModule {
             Verb: verb
         );
     }
-    // Carries out what an offer admitted: a claimed submission goes to its link, and the placement becomes the seat's
-    // current one there, or stops being it when the edit removes it.
+    // Carries out what an offer admitted: a claimed submission goes to its link.
     private CommandResult Admit(CommandContext context, EditWorld world, EditTarget target, WorldEditorEditQueue.Admission admission, int slot) {
         if (admission.Admitted is not { } edit) {
             return admission.Refusal;
@@ -177,12 +176,6 @@ public sealed partial class WorldEditorCommandModule {
 
         if ((admission.Claimed is { } claimed) && (Send(submission: claimed, target: target) is { IsError: true } sent)) {
             return sent;
-        }
-
-        if (!edit.Removes) {
-            seats.SetCurrent(placement: edit.Row.Id, slot: slot, world: world.Name);
-        } else if (string.Equals(a: seats.CurrentOf(slot: slot, world: world.Name), b: edit.Row.Id, comparisonType: StringComparison.Ordinal)) {
-            seats.SetCurrent(placement: null, slot: slot, world: world.Name);
         }
 
         return Echo(context: context, pending: (admission.Queued ? "queued" : "submitted"), placement: edit.Row, slot: slot, verb: edit.Verb, world: world);

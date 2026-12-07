@@ -27,8 +27,8 @@ namespace Puck.World;
 public sealed class WorldEditorPointer(WorldSeatViewports viewports, WorldClient client, WorldPointer? pointer = null, Func<WorldFramePresenter>? presenter = null, WorldContinuum? continuum = null) {
     private static readonly Vector2 Middle = new(value: 0.5f);
 
-    // How many of a seat's latest casts are remembered: a landing takes two a frame (its aim and the drop beneath its
-    // column, WorldEditorPlacing.Land) and a following grid's pointer one more.
+    // How many of a seat's latest casts are remembered: an aim's landing takes two a frame (its aim and the drop beneath
+    // its column, WorldAimEvaluation.Solve) and a wall's clearance one more.
     private const int RememberedCasts = 4;
 
     // Each seat's latest casts through a static field and what they met. A published field never changes
@@ -118,7 +118,10 @@ public sealed class WorldEditorPointer(WorldSeatViewports viewports, WorldClient
                 ),
                 view: view
             )
-                ? new WorldEditorPointerHit(Normal: normal, Point: point.ToVector3())
+                ? new WorldEditorPointerHit(
+                    Normal: normal,
+                    Placement: ((scene.QueryField() is { } routed) ? OwnerOf(direction: ray.Direction, field: routed, normal: normal, point: point.ToVector3()) : null),
+                    Point: point.ToVector3())
                 : null);
         }
 
@@ -179,7 +182,6 @@ public sealed class WorldEditorPointer(WorldSeatViewports viewports, WorldClient
         ArgumentNullException.ThrowIfNull(argument: seats);
 
         seats.AimProbe = Aim;
-        seats.PointerProbe = Probe;
         seats.SurfaceProbe = Surface;
 
         return seats;
@@ -226,6 +228,8 @@ public sealed class WorldEditorPointer(WorldSeatViewports viewports, WorldClient
             slot: slot
         );
 
+        // A hit across an adjacency names no placement: the field that answered presents the frame the seat is drawn in,
+        // whose placements are not the edited world's.
         return ((presented is { } hit)
             ? new WorldEditorPointerHit(
                 Normal: WorldAdjacencyPath.MapVectorIntoNeighbour(path: path, value: FixedVector3.FromVector3(value: hit.Normal)).ToVector3(),
@@ -252,9 +256,21 @@ public sealed class WorldEditorPointer(WorldSeatViewports viewports, WorldClient
             return null;
         }
 
-        return new WorldEditorPointerHit(
-            Normal: WorldFieldSurface.NormalAt(field: field, point: hit.Point),
-            Point: hit.Point.ToRenderRelative(origin: FixedPosition.Zero)
-        );
+        var normal = WorldFieldSurface.NormalAt(field: field, point: hit.Point);
+        var point = hit.Point.ToRenderRelative(origin: FixedPosition.Zero);
+
+        return new WorldEditorPointerHit(Normal: normal, Placement: OwnerOf(direction: direction, field: field, normal: normal, point: point), Point: point);
+    }
+
+    // How far inside the surface a ray met the point that names the surface's placement lies, in world units: a hit lies
+    // on the surface to within the field's march tolerance.
+    private const float OwnerInset = 0.01f;
+
+    // The placement whose solid a surface point belongs to: the field's answer just inside the surface, along the
+    // normal, or along the ray where the field gives no normal.
+    private static string? OwnerOf(WorldQueryField field, Vector3 point, Vector3 normal, Vector3 direction) {
+        var inward = ((normal.LengthSquared() > 0f) ? -Vector3.Normalize(value: normal) : Vector3.Normalize(value: direction));
+
+        return field.PlacementAt(position: FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: (point + (inward * OwnerInset)))));
     }
 }

@@ -118,8 +118,8 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
     // the reveal's carrier: a gated overlay's chords/pages appear only once the fact it names is set. Absence always
     // composes (today's behavior). Unfilled trailing slots stay null, which WorldBindingComposer.Compose already
     // skips (profile/session are routinely null too), so no second pass to re-size the array is needed.
-    // The engine's editor layer (WorldEditorBindings.Layer) composes beneath all of them, from the world's layers as they
-    // compose this call, so it follows the same gates.
+    // The entries every resting page carries (WorldBindingEveryGroup.Lift) compose beneath all of them, from the world's
+    // layers as they compose this call, so they follow the same gates.
     private BindingProfileDocument?[] BaseLayers(IReadOnlyList<WorldBindingOverlay> overlays, WorldDefinition definition, ulong tick, ulong engineTick, BindingProfileDocument? profile, BindingProfileDocument? session) {
         var layers = new BindingProfileDocument?[(overlays.Count + 3)];
         var index = 1;
@@ -142,7 +142,7 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
         layers[index++] = profile;
         // Live session rebinds compose LAST — the freshest authoring wins within every group.
         layers[index] = session;
-        layers[0] = WorldEditorBindings.Layer(toggle: definition.EditorRaw?.Toggle, worldLayers: layers.AsSpan(start: 1));
+        layers[0] = WorldBindingEveryGroup.Lift(layers: layers.AsSpan(start: 1));
 
         return layers;
     }
@@ -1135,15 +1135,19 @@ public sealed class WorldSeatBindings : IInputBindings, IChordEdgeSource, IInput
         )
         );
     }
-    /// <summary>Returns whether the seat is in build mode.</summary>
+    /// <summary>Returns whether a seat's active page binds a command: a seat holds the tool a page's verbs work while
+    /// that page is the one it acts through.</summary>
     /// <param name="slot">The local seat slot.</param>
-    /// <returns>Whether the editor mode is active.</returns>
-    public bool IsBuilding(int slot) => EditorMode(slot) is { } mode && ModeState(slot, mode.Family) == mode.ActiveState;
+    /// <param name="command">The command name.</param>
+    /// <returns><see langword="true"/> when an entry of the seat's page activates it.</returns>
+    public bool PageBinds(int slot, string command) {
+        var buttons = PageView(slot: slot).Buttons;
 
-    /// <summary>Returns the editor mode declared by this seat's routed world.</summary>
-    /// <param name="slot">The local seat slot.</param>
-    /// <returns>The editor mode, or null when omitted.</returns>
-    public WorldEditorMode? EditorMode(int slot) => (uint)slot < SeatCount ? m_definitions[slot].EditorRaw?.Mode : null;
+        for (var index = 0; (index < buttons.Count); index++) {
+            if (string.Equals(a: buttons[index].Action, b: command, comparisonType: StringComparison.Ordinal)) { return true; }
+        }
+        return false;
+    }
 
     /// <summary>Returns the view program named by the seat's published mode.</summary>
     /// <param name="slot">The local seat slot.</param>

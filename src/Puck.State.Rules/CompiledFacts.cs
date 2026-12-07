@@ -1,5 +1,13 @@
 namespace Puck.State.Rules;
 
+/// <summary>A host operand that answers text: a text copy writes its answer into a kind=Text cell
+/// (<c>row[key] = operand</c>), such as a name the host derives. A numeric expression never reads one.</summary>
+public interface ITextOperand : IRuleOperand {
+    /// <summary>Reads the operand's text.</summary>
+    /// <param name="reader">The reader the firing reads through, which is the host that compiled the operand.</param>
+    /// <returns>The text, nothing when the host answers none, or a fault.</returns>
+    Resolved<string> ReadText(IStateReader reader);
+}
 /// <summary>One resolved read operand of a compiled rule, whatever declares it: the library's own cases, or a
 /// document project's case on <see cref="OperandFact{TFacet}"/>. The evaluator holds operands through this
 /// interface.</summary>

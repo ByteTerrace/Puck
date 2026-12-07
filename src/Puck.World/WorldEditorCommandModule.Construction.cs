@@ -239,8 +239,8 @@ public sealed partial class WorldEditorCommandModule {
         }
 
         var id = module.Id.Value;
-        // A module stands as solid as the creation's first placement in the document does, the template world.place
-        // copies, else as the stock solid of margin 0.
+        // A module stands as solid as the creation's first placement in the document does, the template an aim's rest
+        // stands a creation like (WorldAimEvaluation.TemplateOf), else as the stock solid of margin 0.
         var template = definition.Placements.FirstOrDefault(predicate: placement => string.Equals(a: placement?.PrototypeId, b: id, comparisonType: StringComparison.Ordinal));
         var row = WorldBuildTargets.RowOf(
             id: WorldDefinitionRows.FirstFreeId(prefix: id, taken: candidate => (WorldDefinitionRows.FindPlacement(id: candidate, placements: definition.Placements) is not null)),

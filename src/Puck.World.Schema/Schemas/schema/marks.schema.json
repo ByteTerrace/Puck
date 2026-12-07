@@ -1,0 +1,197 @@
+{
+  "description": "What a seat\u0027s view draws over the world for its own body (WorldMarks).",
+  "type": [
+    "array",
+    "null"
+  ],
+  "items": {
+    "description": "One row of marks: what a seat\u0027s view draws over the world for its own body while a condition holds, in that seat\u0027s view alone: a lattice, a cursor ring and a mark ring on the surfaces, and a ghost of an aim\u0027s creation where it would rest. Every member is read for the seat\u0027s own body (a binding keyed $body), and an aim named here is solved every frame along the seat\u0027s live aim (WorldAim). A seat draws the first row whose condition holds. Presentation only.",
+    "type": [
+      "object",
+      "null"
+    ],
+    "properties": {
+      "id": {
+        "description": "The row\u0027s id, unique within the section.",
+        "type": "string"
+      },
+      "when": {
+        "$ref": "./common.schema.json#/$defs/BindableScalar",
+        "description": "The row draws while this reads positive for the seat\u0027s body."
+      },
+      "lattice": {
+        "description": "The lattice, or null for none.",
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "shown": {
+            "$ref": "./common.schema.json#/$defs/BindableScalar",
+            "description": "The lattice draws while this reads positive."
+          },
+          "mode": {
+            "$ref": "./common.schema.json#/$defs/BindableScalar",
+            "description": "Where it draws: 0 on the surfaces, 1 on a plane following its aim\u0027s surface, 2 on a fixed plane (WorldMarksLatticeMode)."
+          },
+          "pitch": {
+            "description": "The pitch on X, Y and Z, in metres; a component at or below zero draws no lines across that axis.",
+            "type": "array",
+            "items": {
+              "$ref": "./common.schema.json#/$defs/BindableScalar"
+            }
+          },
+          "planeY": {
+            "$ref": "./common.schema.json#/$defs/BindableScalar",
+            "description": "The fixed plane\u0027s height, in metres.",
+            "default": null
+          },
+          "aim": {
+            "description": "The aim whose surface a following plane rides.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "reference": {
+            "description": "A placement (an id or a Text cell binding) whose own lattice of the same pitch draws about it in the reference look.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "referenceReach": {
+            "description": "How far the reference\u0027s lattice reaches about it, in multiples of its largest half extent, plus two pitches; positive.",
+            "type": "number",
+            "default": 1
+          },
+          "lineWidth": {
+            "description": "The line\u0027s width, in output pixels; positive.",
+            "type": "number",
+            "default": 1.5
+          },
+          "look": {
+            "description": "How the lines look; none draws white lines at half cover, every line alike, to any distance.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "color": {
+                "$ref": "./common.schema.json#/$defs/DocumentVector3",
+                "description": "The lattice\u0027s line colour."
+              },
+              "opacity": {
+                "description": "The lattice\u0027s line opacity.",
+                "type": "number"
+              },
+              "referenceColor": {
+                "$ref": "./common.schema.json#/$defs/DocumentVector3",
+                "description": "The reference lattice\u0027s line colour."
+              },
+              "referenceOpacity": {
+                "description": "The reference lattice\u0027s line opacity.",
+                "type": "number"
+              },
+              "majorEvery": {
+                "description": "How many minor lines lie between major lines, which draw wider and at full strength while minor lines draw at half; zero or one draws every line alike.",
+                "type": "integer"
+              },
+              "reach": {
+                "description": "The distance from the view the lattice fades out at, in metres; zero never fades.",
+                "type": "number"
+              }
+            },
+            "required": [
+              "color",
+              "opacity",
+              "referenceColor",
+              "referenceOpacity",
+              "majorEvery",
+              "reach"
+            ],
+            "additionalProperties": false,
+            "default": null,
+            "title": "WorldMarksLatticeLook"
+          }
+        },
+        "required": [
+          "shown",
+          "mode",
+          "pitch"
+        ],
+        "additionalProperties": false,
+        "default": null,
+        "title": "WorldMarksLattice"
+      },
+      "cursor": {
+        "$ref": "./common.schema.json#/$defs/WorldMarksRing",
+        "description": "The cursor ring, drawn with a dot at its centre, or null for none.",
+        "default": null
+      },
+      "mark": {
+        "$ref": "./common.schema.json#/$defs/WorldMarksRing",
+        "description": "The mark ring, drawn under the cursor, or null for none.",
+        "default": null
+      },
+      "ghost": {
+        "description": "The ghost of an aim\u0027s creation, or null for none.",
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "aim": {
+            "description": "The aim whose landing the ghost shows.",
+            "type": "string"
+          },
+          "opacity": {
+            "description": "The ghost\u0027s screen coverage, in (0, 1]; below one it draws through a screen-door.",
+            "type": "number",
+            "default": 1
+          },
+          "color": {
+            "$ref": "./common.schema.json#/$defs/DocumentVector3",
+            "description": "The colour the ghost is tinted toward; none keeps the creation\u0027s own.",
+            "default": null
+          },
+          "tint": {
+            "description": "How far that colour replaces the creation\u0027s own, from zero to one.",
+            "type": "number",
+            "default": 0
+          },
+          "refusedColor": {
+            "$ref": "./common.schema.json#/$defs/DocumentVector3",
+            "description": "The colour a refused ghost is tinted toward: one the seat may not place, or while Refused reads positive.",
+            "default": null
+          },
+          "refusedTint": {
+            "description": "How far the refused colour replaces the creation\u0027s own, from zero to one.",
+            "type": "number",
+            "default": 0
+          },
+          "refused": {
+            "$ref": "./common.schema.json#/$defs/BindableScalar",
+            "description": "The ghost reads refused while this reads positive.",
+            "default": null
+          }
+        },
+        "required": [
+          "aim"
+        ],
+        "additionalProperties": false,
+        "default": null,
+        "title": "WorldMarksGhost"
+      }
+    },
+    "required": [
+      "id",
+      "when"
+    ],
+    "additionalProperties": false,
+    "title": "WorldMarks"
+  },
+  "default": null
+}
