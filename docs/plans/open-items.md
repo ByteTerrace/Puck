@@ -3801,21 +3801,6 @@ rigid solver's interface in `Puck.Physics`, and D12 is the physics lane's.
 Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 `roles` module re-check.
 
-- [high] Rule locals written in place at lowering (`InlinableLocals`,
-  `CollectWrittenRows` and `OperandBinder.InlinedLocal` in
-  `WorldDocumentEmitter.Rules.cs`) compile wrongly in seven cases a
-  cross-family review proved with probe documents:
-  - a transaction's `onFailure` writes are missed;
-  - writes through family selectors and derived boards are missed;
-  - absence and faults move from local setup to the use site;
-  - an enclosing binder captures the reprinted syntax;
-  - an inherited gate keeps a deleted local;
-  - locals are dropped before validation;
-  - a `let` over a quoted row lowers differently from its print.
-
-  No shipped world hits them. Lane lang-inplace-3 takes the inlining out of
-  lowering first, then rebuilds substitution in the rule compiler from compiled
-  write sets, arena dependencies and absence policy.
 - [high] Persisted kept evaluations (`lane/lang-persist`) are held until two
   conditions hold:
   - every external read a kept door makes is a recorded fact. Lane lang-facts
