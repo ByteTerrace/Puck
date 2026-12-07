@@ -241,8 +241,10 @@ public static partial class WorldDocumentEmitter {
         // `let … in` over the value it holds, with every compile-time key written as its literal and every computed name
         // as the name, and that print is lowered here again; so the test must answer the same for an authored value and
         // for its print, or a printed document recompiles to another program (ProjectionLawTests).
+        // A backquoted name is the name it spells, and the printer drops the quotes from a bare one (`` `cells`.a ``
+        // prints as `cells.a`), so a name is a cell's root however it is quoted.
         private bool IsCellAddress(Syntax.SyntaxNode node) => Syntax.Ungrouped(node: node) switch {
-            Syntax.SourceName { Quoted: false } or Syntax.SourceAtom => true,
+            Syntax.SourceName or Syntax.SourceAtom => true,
             Syntax.SourceAccess access => IsCellAddress(access.Target),
             Syntax.SourceIndex index => IsCellAddress(index.Target) &&
                 (Syntax.Ungrouped(node: index.Index) is Syntax.SourceName { Quoted: false } || IsCompileTime(index.Index)),
