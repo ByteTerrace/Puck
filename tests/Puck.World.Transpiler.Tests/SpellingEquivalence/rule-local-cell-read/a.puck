@@ -1,0 +1,42 @@
+// A rule `local` holding one cell's read compiles as that read written where the local is read, when the read
+// answers the same there and costs no more: a literal key of a fixed row however often it is read, and the binding's
+// own key when read once. A local whose cell an effect writes keeps its value from before the write, and a keyed
+// local read in every member of a fold keeps its one read.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  world {
+    table stations { near = 0, far = 0 }
+    table box {
+      near = 3
+      far = 5
+    }
+    table items { a = 1, b = 2, c = 3 }
+    slot total = 0
+  }
+}
+
+rule "planned" {
+  local c = box.near
+  when c > 1
+  total = c * c + c
+}
+
+rule "written" {
+  local c = box.near
+  box.far = c + 1
+  total = c
+}
+
+rule "each-once" {
+  forEach: stations
+  local m = box[$each]
+  stations[$each] = m + 1
+}
+
+rule "each-folded" {
+  forEach: stations
+  local m = box[$each]
+  stations[$each] = sum(items, item => m * item)
+}

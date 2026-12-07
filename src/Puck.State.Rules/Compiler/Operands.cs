@@ -43,11 +43,19 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
         UnheldAbsent = true;
     }
 
-    // What Read looks up before it reads the cell's value: a member of a live row is selected from its family or
-    // table (one lookup), and a key resolved as it runs is found through the key table and the row's slot map (two),
-    // where a lattice or ring position is its own slot and a literal key of a fixed row reads a slot planned once.
-    private static int Lookups(LiveRow? rowFrom, CompiledCellRef? keyFrom, bool readsByPosition) =>
-        (((rowFrom is null) ? 0 : 1) + ((readsByPosition || ((rowFrom is null) && (keyFrom is null))) ? 0 : 2));
+    // What Read looks up before it reads the cell's value, following its path: a live row resolves its index as an
+    // integer and then picks the member (one), a lattice or ring position resolves its address as an integer and is
+    // its own slot, a literal key of a fixed row reads a slot planned once, and any other cell resolves its key and
+    // then finds it through the key table and the row's slot map (two).
+    private static int Lookups(LiveRow? rowFrom, CompiledCellRef? keyFrom, bool readsByPosition) {
+        var select = ((rowFrom is { } live) ? (1 + live.Index.Lookups(use: AddressUse.Index)) : 0);
+
+        if (readsByPosition) {
+            return (select + keyFrom!.Value.Lookups(use: AddressUse.Index));
+        }
+
+        return (((rowFrom is null) && (keyFrom is null)) ? 0 : (select + 2 + (keyFrom?.Lookups(use: AddressUse.Key) ?? 0)));
+    }
 
     /// <summary>Returns this read with a cell the row does not hold reading as the absent fact rather than zero, for a
     /// read whose consumer answers absence (the left side of <c>??</c>, or <c>isAbsent</c>).</summary>
@@ -76,8 +84,9 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
     /// <summary>Gets a value indicating whether a cell the row does not hold reads as the absent fact rather than zero
     /// (<see cref="AnsweringAbsence"/>).</summary>
     public bool UnheldAbsent { get; }
-    /// <summary>Gets the table lookups one read makes before it reads the value: one to select a live row's member, and
-    /// two to resolve a key that is not a lattice or ring position (the key table, then the row's slot map). Zero for a
+    /// <summary>Gets the table lookups one read makes before it reads the value, derived from its compiled address path:
+    /// a live row's index (<see cref="CompiledCellRef.Lookups"/>) and its member pick, the key's own resolution, and
+    /// two to find a key that is not a lattice or ring position (the key table, then the row's slot map). Zero for a
     /// literal key of a fixed row, whose slot is planned once.</summary>
     public int AddressLookups { get; }
 

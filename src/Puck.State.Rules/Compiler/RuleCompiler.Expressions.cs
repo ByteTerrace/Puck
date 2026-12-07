@@ -599,7 +599,8 @@ public static partial class RuleCompiler {
                 } else if (!answered && lexical.Refusal is { } refused) {
                     throw refused;
                 }
-            } else if (tokens[read].Operand is StateCellOperand cell) {
+            } else if ((tokens[read].Operand is StateCellOperand cell) && !context.SubstitutedReads.Contains(item: cell)) {
+                // A read standing for a local written in place answers absence as the local did, whatever reads it.
                 RuleException? refusal = null;
                 _ = undeclared?.TryGetValue(read, out refusal);
                 if (answered) {

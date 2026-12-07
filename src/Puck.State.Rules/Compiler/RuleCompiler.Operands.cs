@@ -618,7 +618,10 @@ public static partial class RuleCompiler {
     private static string Describe(string name, string? key) => $"{name}{((key is { } spelled)
         ? $".{spelled}"
         : string.Empty)}";
-    private static ResolvedOperand ResolveLocalOperand(string name, StateChannelRef? key, string ruleName, string keyFieldLabel, RuleCompileContext context) {
+    // The one door every `$local:` spelling resolves through. A value read of a local the compile writes in place is
+    // that local's own compiled cell read (RuleCompiler.SubstitutableLocals); a read through the slot (a key binding,
+    // throughSlot) marks the local as one that keeps it.
+    private static ResolvedOperand ResolveLocalOperand(string name, StateChannelRef? key, string ruleName, string keyFieldLabel, RuleCompileContext context, bool throughSlot = false) {
         RefuseKeyOnReservedChannel(
             key: key,
             keyFieldLabel: keyFieldLabel,
@@ -637,11 +640,25 @@ public static partial class RuleCompiler {
         var bound = name[RuleFacts.LocalPrefix.Length..];
         if (context.LocalOrdinals.TryGetValue(bound, out var ordinal)) {
             _ = context.LocalReads?.Add(item: ordinal);
+            if (throughSlot) {
+                _ = context.SlotReads.Add(item: ordinal);
+            }
             var local = context.RuleLocals![ordinal];
 
             return new ResolvedOperand(
                 describe: name,
                 operand: new LocalOperand(name: bound, ordinal: ordinal, source: local, valueKind: local.Kind)
+            );
+        }
+        if (context.Substituted.TryGetValue(bound, out var substituted)) {
+            if (throughSlot) {
+                throw new InvalidOperationException(message: $"Local '{bound}' is written in place, but a reference reads it through its slot.");
+            }
+
+            return new ResolvedOperand(
+                Describe: name,
+                Operand: substituted.Expression.Tokens[0].Operand!,
+                ValueKind: substituted.Kind
             );
         }
 

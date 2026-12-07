@@ -2287,11 +2287,19 @@ public static partial class ExpressionSpelling {
                             m_position = (selected + 1);
                             Advance();
                         }
+                        Prime();
+
+                        var open = m_start;
+
                         if (Accept(punctuation: "[")) {
                             if (typedName is not null) {
                                 throw Fail(message: $"'{name}' already names a lexical pool field and does not also take '[...]'");
                             }
                             key = ParseKey();
+                            Prime();
+
+                            var close = m_start;
+
                             Expect(punctuation: "]");
                             if (Accept(punctuation: ".")) {
                                 Prime();
@@ -2308,8 +2316,12 @@ public static partial class ExpressionSpelling {
                                     key = null;
                                 } else {
                                     // A family member chosen live, then its literal cell: `move[$member].from` reads
-                                    // `move[$member]["from"]`, as `pile[$member][card]` reads a computed one.
-                                    stateName = $"{stateName}[{key}]";
+                                    // `move[$member]["from"]`, as `pile[$member][card]` reads a computed one. A
+                                    // computed index stays as the brackets spell it, as the second form keeps it, since
+                                    // a row's brackets already hold an expression.
+                                    stateName = (key.StartsWith(value: RuleFacts.ExpressionKeyPrefix, comparisonType: StringComparison.Ordinal)
+                                        ? $"{stateName}[{text[(open + 1)..close].Trim()}]"
+                                        : $"{stateName}[{key}]");
                                     key = m_value;
                                 }
                                 Advance();

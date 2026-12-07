@@ -463,7 +463,8 @@ public static partial class RuleCompiler {
                     key: null,
                     keyFieldLabel: keyFieldLabel,
                     name: key!,
-                    ruleName: ruleName
+                    ruleName: ruleName,
+                    throughSlot: true
                 );
 
                 if (binding.ValueKind != CellKind.Int) {

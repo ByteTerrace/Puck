@@ -1,0 +1,36 @@
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  world {
+    table stations { near = 0, far = 0 }
+    table box {
+      near = 3
+      far = 5
+    }
+    table items { a = 1, b = 2, c = 3 }
+    slot total = 0
+  }
+}
+
+rule "planned" {
+  when box.near > 1
+  total = let c = box.near in c * c + c
+}
+
+rule "written" {
+  local c = box.near
+  box.far = c + 1
+  total = c
+}
+
+rule "each-once" {
+  forEach: stations
+  stations[$each] = box[$each] + 1
+}
+
+rule "each-folded" {
+  forEach: stations
+  local m = box[$each]
+  stations[$each] = sum(items, item => m * item)
+}

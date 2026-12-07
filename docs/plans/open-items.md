@@ -3808,15 +3808,15 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
   for any `e` but a whole-number literal) need a cost corpus over bake groups
   and the work sheet.
-- [low] A rule `local` bound to one cell's read (`local c = box.size`) costs a setup
-  read every evaluation plus a slot read per use, so `local c = box.size` and
-  `when c > 1` price above `when box.size > 1`. Lowering cannot judge when the read
-  may move: it lacks the compiled effects' write sets (transaction arms included),
-  the rows an arena rebuilds from a written one, family selectors, and each read's
-  absence and fault policy, and reprinted syntax is captured by an enclosing binder.
-  Substitute the local's compiled program for its reads in the rule compiler, after
-  composition and validation, only where no effect ahead of a read can write what
-  it depends on and the read cannot be absent or fault differently at its use.
+- [low] The rule compiler writes a local in place (`RuleCompiler.SubstitutableLocals`)
+  only over a fixed row's literal or own-binding key, judged against every write of
+  the rule whatever its order, and chooses between all candidates and the planned
+  ones alone. A local whose cell is written only after its last read, or whose key
+  is a pointer or program nothing writes and that cannot be absent, keeps its slot,
+  and a rule with one costly and one cheap keyed candidate keeps both. Judge writes
+  in execution order (the gate, then each effect's arms before the next effect),
+  prove a key never absent from its declarations, and price each candidate apart
+  (its uses' runs against its setup) so the choice is per local.
 - [low] A repeated read that looks its key up is reused only within one evaluation
   region (`ProgramReuse.Plan`): a read on the left of `and`, `or` or `??` and again in
   its right side, or before a choice and again in a branch, is looked up twice, where a

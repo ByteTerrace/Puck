@@ -111,6 +111,7 @@ public sealed class StateCatalog {
     private readonly int[][] m_containingZones;
     private readonly int[][] m_dependentRows;
     private readonly int[][] m_nestedClocks;
+    private readonly int[][] m_derivedRows;
     private readonly EffectiveBehavior[] m_defaultBehaviors;
     private readonly Dictionary<CellName, EffectiveBehavior>?[] m_cellBehaviors;
 
@@ -196,6 +197,22 @@ public sealed class StateCatalog {
         m_nestedClocks = new int[rows.Length][];
         for (var ordinal = 0; ordinal < rows.Length; ordinal++) {
             m_nestedClocks[ordinal] = (nestedByParent.TryGetValue(key: ordinal, value: out var children) ? children.ToArray() : []);
+        }
+        var derivedBySource = new Dictionary<int, List<int>>();
+        for (var ordinal = 0; ordinal < rows.Length; ordinal++) {
+            if (rows[ordinal].Inverse is not { } inverse) { continue; }
+            foreach (var source in (ReadOnlySpan<CellName>)[inverse.Tokens, inverse.Codes]) {
+                if (!TryResolve(lane: StateLane.Document, name: source.Value, handle: out var sourceHandle)) { continue; }
+                if (!derivedBySource.TryGetValue(key: sourceHandle.Ordinal, value: out var derived)) {
+                    derived = [];
+                    derivedBySource.Add(key: sourceHandle.Ordinal, value: derived);
+                }
+                if (!derived.Contains(item: ordinal)) { derived.Add(item: ordinal); }
+            }
+        }
+        m_derivedRows = new int[rows.Length][];
+        for (var ordinal = 0; ordinal < rows.Length; ordinal++) {
+            m_derivedRows[ordinal] = (derivedBySource.TryGetValue(key: ordinal, value: out var derived) ? derived.ToArray() : []);
         }
         m_pools = Array.AsReadOnly(array: pools);
         m_poolsByName = pools.ToDictionary(keySelector: static pool => pool.Name.Value, comparer: StringComparer.Ordinal);
@@ -289,6 +306,13 @@ public sealed class StateCatalog {
     /// <param name="rowOrdinal">The parent row's catalog ordinal.</param>
     /// <returns>The nested rows in declaration order, or an empty list.</returns>
     public ReadOnlySpan<int> NestedClocks(int rowOrdinal) => RowsOf(table: m_nestedClocks, rowOrdinal: rowOrdinal);
+    /// <summary>Gets the ordinals of every row the arena recomputes when the supplied row changes: each board derived
+    /// from it as its token or code row (<see cref="StateRowShape.Inverse"/>). A write to the row can change a cell of
+    /// each, so they belong to the write's footprint wherever a reader asks what a write can move. Declarations alone
+    /// decide.</summary>
+    /// <param name="rowOrdinal">The source row's catalog ordinal.</param>
+    /// <returns>The derived rows in declaration order, or an empty list.</returns>
+    public ReadOnlySpan<int> DerivedRows(int rowOrdinal) => RowsOf(table: m_derivedRows, rowOrdinal: rowOrdinal);
     // One row's entry in a per-row table of row ordinals, empty past the table.
     private static ReadOnlySpan<int> RowsOf(int[][] table, int rowOrdinal) => (((uint)rowOrdinal < (uint)table.Length) ? table[rowOrdinal] : []);
     /// <summary>Gets the compiled pools in declaration order.</summary>
