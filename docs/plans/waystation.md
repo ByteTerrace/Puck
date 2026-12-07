@@ -305,7 +305,12 @@ before the next.
      ground to land on ([P24](rendering.md#p24-rain-shelter-along-the-way-the-rain-falls)).
    - The masonry reads as cut blocks rather than rubble, and the cel band hides its relief; the hillside up close is
      one slab with a value breakup.
-   - A lantern's pool on the cobbles is small beside its reflection.
+   - A lantern's pool on the cobbles is small beside its reflection. The engine does what wet ground does: with the
+     film dried and the standing water left in place, the lamp lights the cobbles widely, and what takes its pool is
+     the runoff standing round each lantern's base, a mirror that returns almost no diffuse at a low view, with the
+     film's darkening round it. Its power does not limit it (more than doubling it moved the pool barely), and the cel
+     band's edge lies about nine metres out at the lab's threshold. What is left is the lab's: where the yard's
+     hollows lie against the lanterns, read from captures of the lantern and cobbles views.
 9. The frame bar. The lab's route (`waystation-walk`) misses the Steam Machine's 16.7 ms bar: at the lantern view
    the frame's `views` pass alone takes about 9.5 ms, of which the shade programs' path is about 4.8 ms (every
    program-specialized views kernel compiles to the 256-register ceiling and runs at four waves a SIMD, where the
