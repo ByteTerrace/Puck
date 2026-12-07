@@ -248,10 +248,16 @@ public class RuleCompileContext : IRuleCostContext {
     /// <param name="name">The authored binding name.</param>
     /// <param name="pool">The pool the binding belongs to.</param>
     /// <returns>The binding.</returns>
+    /// <exception cref="InvalidOperationException">The rule already binds the most instances it may, a binding of the
+    /// same name is live, or a declared state row has the name: <c>name.field</c> reads a binding's field or a row's
+    /// cell, so the two never share a name.</exception>
     public RuleInstanceBinding PushInstanceBinding(CellName name, StatePoolDescriptor pool) {
         ArgumentNullException.ThrowIfNull(argument: pool);
         if (m_instanceBindings.Count >= StateCapacity.MaxInstanceBindings) {
             throw new InvalidOperationException(message: $"a rule may bind at most {StateCapacity.MaxInstanceBindings} pool instances");
+        }
+        if (FindRow(name: name.Value) is not null) {
+            throw new InvalidOperationException(message: $"instance binding '{name}' takes the name of a declared state row; '{name}.<name>' reads a row's cell or a binding's field, so rename the binding");
         }
         foreach (var existing in m_instanceBindings) {
             if (string.Equals(a: existing.Name, b: name.Value, comparisonType: StringComparison.Ordinal)) {

@@ -63,9 +63,10 @@ public sealed record StateChannelRef {
             poolField: null
         );
     }
-    /// <summary>Wraps a lexical pool binding's field.</summary>
-    /// <param name="binding">The lexical binding.</param>
-    /// <param name="field">The record field.</param>
+    /// <summary>Wraps a dotted reference, <c>binding.field</c>: the rule compiler reads the field of a pool binding of
+    /// that name live where it is used, and otherwise the cell of the declared state row of that name.</summary>
+    /// <param name="binding">The name before the dot: a lexical binding or a state row.</param>
+    /// <param name="field">The name after the dot: the record field or the cell key.</param>
     /// <returns>The typed reference.</returns>
     public static StateChannelRef OfBindingField(string binding, string field) => new(name: null, call: null, poolField: new StatePoolFieldRef(Binding: binding, Field: field));
     /// <summary>Wraps a statically addressed pool slot's field.</summary>
