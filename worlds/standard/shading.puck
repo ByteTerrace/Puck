@@ -118,14 +118,14 @@ function shadeRamp(t, stops) = reduce(
   )
 )
 // The blocks in block units: `joint` is the mortar's width in each axis's units and `ramp` the edge's width as a share
-// of the mortar's. A block's value is one hash of its cell and the seed, a whole number, not a noise lattice.
+// of the mortar's. A block's value is one hash of its cell mixed with the seed, not a noise lattice.
 function shadeBrickAt(q, joint, seed, ramp = 0.5) = [
   1 - shadeStep(
     min(min(fraction(q.x), 1 - fraction(q.x)) / joint.x, min(fraction(q.y), 1 - fraction(q.y)) / joint.y),
     0.5,
     ramp
   ),
-  unit(hash(quantize([floor(q.x), floor(q.y), seed])).x)
+  unit(xor(hash(quantize([floor(q.x), floor(q.y), 0])).x, seed))
 ]
 // Coursed blocks on the plane of `p`'s x and y: blocks about `size` [length, height] with `mortar` joints, all in `p`'s
 // units. At a `rubble` of 0 they are running-bond bricks, every other course offset by half a brick; toward 1 they are
@@ -135,11 +135,12 @@ function shadeBrickAt(q, joint, seed, ramp = 0.5) = [
 // 1 at its middle, 0 at its joints]. A joint's edge ramps over `bevel` times its width, at least the pixel floor of
 // shadeBevel.
 function shadeCourses(p, size, mortar, seed, rubble = 0, bevel = 0.5, pixel = surface.footprint) = let v = p.y / size.y in
-let y = v + ((0.3 * rubble) * sin(v * 1.7)) in
+let y = 0 < rubble ? v + ((0.3 * rubble) * sin(v * 1.7)) : v in
 let row = floor(y) in
-let h = hash(quantize([row, seed, 1])) in
-let blockLength = size.x * (1 + (rubble * ((0.6 * unit(h.y)) - 0.3))) in
-let x = (p.x / blockLength) + mix(fraction(row * 0.5), unit(h.x), rubble) in
+let h = hash(quantize([row, 0, 1])) in
+let blockLength = 0 < rubble ? size.x * (1 + (rubble * ((0.6 * unit(xor(h.y, seed))) - 0.3))) : size.x in
+let x = (p.x / blockLength) +
+  (0 < rubble ? mix(fraction(row * 0.5), unit(xor(h.x, seed)), rubble) : fraction(row * 0.5)) in
 let block = shadeBrickAt(
   [x, y],
   [mortar / blockLength, mortar / size.y],
