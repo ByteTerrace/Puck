@@ -111,12 +111,6 @@ public static partial class WorldDocumentEmitter {
     private static IReadOnlySet<string>? RuleLocalsOf(DocumentScope scope) =>
         scope.Annotations.GetValueOrDefault(RuleLocalsAnnotation) as IReadOnlySet<string>;
 
-    private const string InlinedRuleLocalsAnnotation = "InlinedRuleLocals";
-    // The rule locals the rule being lowered writes in place, each with the syntax of the read it stands for
-    // (InlinableLocals decides which).
-    private static IReadOnlyDictionary<string, Syntax.SyntaxNode>? InlinedRuleLocalsOf(DocumentScope scope) =>
-        scope.Annotations.GetValueOrDefault(InlinedRuleLocalsAnnotation) as IReadOnlyDictionary<string, Syntax.SyntaxNode>;
-
     internal static IDisposable BindRuleLocals(DocumentScope scope, IReadOnlySet<string> names) {
         var previous = RuleLocalsOf(scope);
         scope.Annotations[RuleLocalsAnnotation] = names;
@@ -458,13 +452,13 @@ public static partial class WorldDocumentEmitter {
         private Syntax.SyntaxNode Write(Syntax.SyntaxNode node, DocumentValueForm form, OperandExpressionNode operand) {
             if ((node is Syntax.SourceAccess) && !HasRuntimeRoot(node: node) && (QualifiedName.From(syntax: node)?.ToString() is { } qualified) &&
                 scope.TryLowerBinding(qualified, out var qualifiedValue)) {
-                return WriteValue(form: form, value: qualifiedValue, operand: operand);
+                return WriteValue(form: form, value: qualifiedValue, span: operand.Span);
             }
             if ((form != DocumentValueForm.Key) && (InstanceName(node: node) is { } instanceName)) {
                 return new Syntax.SourceName(instanceName, Quoted: true);
             }
             if ((node is Syntax.SourceAccess or Syntax.SourceIndex) && HasBoundRoot(node: node)) {
-                return WriteValue(DocumentLowering.LowerValue(ToCompileTime(node: node, operand: operand), scope), form, operand);
+                return WriteValue(DocumentLowering.LowerValue(ToCompileTime(node: node, operand: operand), scope), form, operand.Span);
             }
             switch (node) {
                 case Syntax.SourceName name:
@@ -474,7 +468,7 @@ public static partial class WorldDocumentEmitter {
                 case Syntax.SourceIndex index:
                     return WriteIndex(index, operand);
                 case Syntax.SourceAtom atom:
-                    return WriteValue(DocumentLowering.LowerValue(AtomAt(atom.Index, operand), scope), form, operand);
+                    return WriteValue(DocumentLowering.LowerValue(AtomAt(atom.Index, operand), scope), form, operand.Span);
                 case Syntax.SourceCall call:
                     return WriteCall(call, operand);
                 case Syntax.Binary binary:
@@ -516,9 +510,6 @@ public static partial class WorldDocumentEmitter {
             return bound;
         }
         private Syntax.SyntaxNode WriteName(Syntax.SourceName name, DocumentValueForm form, OperandExpressionNode operand) {
-            if ((form != DocumentValueForm.Name) && (InlinedLocal(name: name) is { } inlined)) {
-                return Write(inlined, form, operand);
-            }
             if (name.Quoted) {
                 return form == DocumentValueForm.Expression && !Syntax.IsBareName(name.Name) ? LocalRead(name) : name;
             }
@@ -553,15 +544,10 @@ public static partial class WorldDocumentEmitter {
             }))) {
                 return scope.TryRefuseRead(name: name.Name, span: operand.Span)
                     ? new Syntax.Literal(0m)
-                    : WriteValue(form: form, value: bound, operand: operand);
+                    : WriteValue(form: form, value: bound, span: operand.Span);
             }
             return form == DocumentValueForm.Expression ? LocalRead(name) : name;
         }
-        // The read a rule local stands for where the rule writes it in place (InlinedRuleLocals), or null: the local's
-        // own syntax, written wherever the local's name is read as if the author had spelled the read there.
-        private Syntax.SyntaxNode? InlinedLocal(Syntax.SourceName name) =>
-            (!name.Quoted && (name.Name != m_binder) && IsRuleLocal(name: name.Name, scope: scope) &&
-                (InlinedRuleLocalsOf(scope)?.TryGetValue(name.Name, out var inlined) == true)) ? inlined : null;
         private Syntax.SyntaxNode LocalRead(Syntax.SourceName name) =>
             name.Name != m_binder && IsRuleLocal(name: name.Name, scope: scope)
                 ? new Syntax.SourceName($"{Puck.State.RuleFacts.LocalPrefix}{name.Name}")
@@ -618,15 +604,12 @@ public static partial class WorldDocumentEmitter {
             }
         }
         private Syntax.SyntaxNode WriteIndexKey(Syntax.SyntaxNode key, OperandExpressionNode operand) {
-            if ((key is Syntax.SourceName local) && (InlinedLocal(name: local) is { } inlined)) {
-                return WriteIndexKey(inlined, operand);
-            }
             if (key is Syntax.SourceName { Quoted: false } name && !IsRuntimeName(name.Name)) {
                 if (BoundLocalArgument(name.Name, scope) is { } argument) {
                     return argument is Syntax.SourceName { Quoted: false, Name: ['$', ..] } ? argument : new Syntax.SourceGroup(argument);
                 }
                 if (scope.TryReadBinding(name.Name, out var bound)) {
-                    return WriteValue(bound, DocumentValueForm.Key, operand);
+                    return WriteValue(bound, DocumentValueForm.Key, operand.Span);
                 }
             }
             if (key is Syntax.SourceAccess or Syntax.SourceIndex or Syntax.SourceCall) {
@@ -676,8 +659,7 @@ public static partial class WorldDocumentEmitter {
             }
             return call with { Arguments = arguments };
         }
-        private Syntax.SyntaxNode WriteValue(JsonNode? value, DocumentValueForm form, OperandExpressionNode operand) {
-            var span = operand.Span;
+        private Syntax.SyntaxNode WriteValue(JsonNode? value, DocumentValueForm form, SourceSpan span) {
             if (DocumentLowering.IsRefusedRead(value)) { return new Syntax.Literal(0m); }
             if (value is JsonValue scalar) {
                 if (scalar.TryGetValue<string>(out var text)) {
@@ -685,9 +667,7 @@ public static partial class WorldDocumentEmitter {
                         return new Syntax.Literal(number);
                     }
                     if (form == DocumentValueForm.Expression && RuleLocalsOf(scope)?.Contains(text) == true) {
-                        return ((InlinedLocal(name: new Syntax.SourceName(text)) is { } inlined)
-                            ? Write(inlined, form, operand)
-                            : new Syntax.SourceName($"{Puck.State.RuleFacts.LocalPrefix}{text}"));
+                        return new Syntax.SourceName($"{Puck.State.RuleFacts.LocalPrefix}{text}");
                     }
                     if (Syntax.IsSpelledName(text)) { return new Syntax.SourceName(text, Quoted: true); }
                     Refuse(message: DiagnosticText.Compose(fix: "Compute a name of one or more characters with no backquote", problem: "A computed operand name is empty or contains a backquote"), span: span);

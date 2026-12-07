@@ -3808,6 +3808,15 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
   for any `e` but a whole-number literal) need a cost corpus over bake groups
   and the work sheet.
+- [low] A rule `local` bound to one cell's read (`local c = box.size`) costs a setup
+  read every evaluation plus a slot read per use, so `local c = box.size` and
+  `when c > 1` price above `when box.size > 1`. Lowering cannot judge when the read
+  may move: it lacks the compiled effects' write sets (transaction arms included),
+  the rows an arena rebuilds from a written one, family selectors, and each read's
+  absence and fault policy, and reprinted syntax is captured by an enclosing binder.
+  Substitute the local's compiled program for its reads in the rule compiler, after
+  composition and validation, only where no effect ahead of a read can write what
+  it depends on and the read cannot be absent or fault differently at its use.
 - [low] A repeated read that looks its key up is reused only within one evaluation
   region (`ProgramReuse.Plan`): a read on the left of `and`, `or` or `??` and again in
   its right side, or before a choice and again in a branch, is looked up twice, where a
