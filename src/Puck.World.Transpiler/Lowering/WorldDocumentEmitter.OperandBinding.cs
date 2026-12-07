@@ -572,7 +572,7 @@ public static partial class WorldDocumentEmitter {
                 for (var index = 0; index < definition.Members.Count; index++) {
                     if (definition.Members[index] == access.Member) { return new Syntax.Literal(index); }
                 }
-                Refuse(message: $"{DiagnosticText.Compose(problem: $"The enum '{enumName.Name}' has no member '{access.Member}'")}{DocumentNearestNames.Suggestion(candidates: definition.Members, name: access.Member)} {DiagnosticText.Compose(problem: $"Its members are {DiagnosticText.List(items: [.. definition.Members])}")}", span: operand.Span);
+                Refuse(message: $"{DiagnosticText.Compose(problem: $"The enum '{enumName.Name}' has no member '{access.Member}'")}{DocumentNearestNames.Suggestion(candidates: definition.Members, name: access.Member)} {DiagnosticText.Compose(problem: $"Its members are {DiagnosticText.List(items: [.. definition.Members])}")}", span: PuckParser.OperandNameSpan(operand, access));
                 return new Syntax.Literal(0m);
             }
             var target = Write(access.Target, DocumentValueForm.Name, operand);

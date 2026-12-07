@@ -3818,14 +3818,6 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   name check and ordered traversal in their `CompileAll`
   (`RuleCompiler.CompileAll`, `WorldFactsCompiler.CompileAll`). Make them one,
   keeping the world's policy compilation and context construction.
-- [medium] A rule operand's names carry no source position (`ExpressionSpelling.SourceName`,
-  `SourceCall` and `SourceAccess` hold the name alone), so a use inside an operand is located
-  only by the operand's whole span (`DocumentSymbols.VisitReferences`). The editor's rename
-  therefore finds the name inside that span as a whole word, and refuses a use in an operand
-  that spells the name more often than it uses the declaration
-  (`PuckLanguageServer.References.cs`, `Sites`: `when size > 0 and box.size > 1` refuses to
-  rename the `let size`). Give operand names their positions, so every use has its own
-  span, and delete the in-span search and the refusal.
 - [low] A rule operand's syntax tree (`ExpressionSpelling`) is binary: a run of
   one operator level is a left spine that the printer and the program emitter
   walk in a loop and the parser counts as one level, but the binder's walks
