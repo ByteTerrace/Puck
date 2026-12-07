@@ -955,13 +955,15 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
             );
         }
     }
-    /// <summary>Drains the queue, a removed device counting as drained (<see cref="DirectXCommandCalls.Drain"/>), then
-    /// releases the command queue and the owned device, once every creation holding it (<see cref="HoldDevice"/>) has
-    /// finished; a hold asked for after the drain is refused. With the debug layer on, every object the device still
-    /// holds once the context has released its own is written as a <c>[d3d12-debug] live</c> line before the device is
-    /// released. Safe to call more than once.</summary>
+    /// <summary>Drains the queue, a removed device counting as drained (<see cref="DirectXCommandCalls.Drain"/>), disposes
+    /// every object owners retired to the device (<see cref="GpuDeviceRetirement.Drain"/>), then releases the command
+    /// queue and the owned device, once every creation holding it (<see cref="HoldDevice"/>) has finished; a hold asked
+    /// for after the drain is refused. With the debug layer on, every object the device still holds once the context has
+    /// released its own is written as a <c>[d3d12-debug] live</c> line before the device is released. Safe to call more
+    /// than once.</summary>
     /// <exception cref="InvalidOperationException">An allocation counted in <see cref="Memory"/>, device-local or host-visible, was still held on
     /// the device; the message names each one, and the device is released regardless.</exception>
+    /// <exception cref="AggregateException">A retired object's disposal threw; the device is released regardless.</exception>
     public void Dispose() {
         // A bring-up under way on another thread (Open) finishes first, and its device is released here; a bring-up that
         // takes the gate after this finds the context disposed.
@@ -973,23 +975,28 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         }
     }
     // Disposal's work, under m_createGate.
+    // The objects owners retired to the device are disposed once the queue is idle and before the device is released, so
+    // no owner's teardown order can leave a retired object holding the device's memory past it.
     private void DisposeDevice() {
-        if (
-            (0 != m_commandQueue) &&
-            (0 != m_idleFence)
-        ) {
-            _ = DirectXCommandCalls.Drain(
-                calls: new DirectXDeviceCommandCalls(device: ((ID3D12Device*)m_device!.Handle)),
-                fence: ((ID3D12Fence*)m_idleFence),
-                fenceEvent: m_idleFenceEvent,
-                fenceValue: ref m_idleFenceValue,
-                queue: ((ID3D12CommandQueue*)m_commandQueue)
-            );
-            DrainDebugMessages();
+        try {
+            if (
+                (0 != m_commandQueue) &&
+                (0 != m_idleFence)
+            ) {
+                _ = DirectXCommandCalls.Drain(
+                    calls: new DirectXDeviceCommandCalls(device: ((ID3D12Device*)m_device!.Handle)),
+                    fence: ((ID3D12Fence*)m_idleFence),
+                    fenceEvent: m_idleFenceEvent,
+                    fenceValue: ref m_idleFenceValue,
+                    queue: ((ID3D12CommandQueue*)m_commandQueue)
+                );
+                Services.Retirement.Drain();
+                DrainDebugMessages();
+            }
+        } finally {
+            ReportRemoval();
+            m_disposed = true;
+            ReleaseDeviceObjects(reportLive: true);
         }
-
-        ReportRemoval();
-        m_disposed = true;
-        ReleaseDeviceObjects(reportLive: true);
     }
 }

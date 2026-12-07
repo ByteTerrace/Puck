@@ -76,18 +76,15 @@ public enum WorldAimTarget : byte {
     /// <summary>The aim's current placement (<see cref="WorldAimRest.Current"/>).</summary>
     Current,
 }
-/// <summary>A number one aim answers for one body (<see cref="WorldAim"/>), solved along the aim the body's seat sent
-/// with that tick's input.</summary>
-public sealed class WorldAimOperand : WorldFactOperand {
-    /// <summary>Initializes a new instance of the <see cref="WorldAimOperand"/> class.</summary>
+/// <summary>The payload of an aim's number read (<see cref="WorldAimOperand"/>): the aim, the body and the number.</summary>
+public sealed class AimOperand : WorldOperandFact {
+    /// <summary>Initializes a new instance of the <see cref="AimOperand"/> class.</summary>
     /// <param name="aim">The aim's index in the document's <c>aims</c>.</param>
     /// <param name="body">The body reference.</param>
     /// <param name="field">The number read.</param>
-    /// <param name="describe">The authored channel, for the read-back.</param>
-    public WorldAimOperand(int aim, CompiledBodyRef body, WorldAimField field, string describe) : base(valueKind: CellKind.Fixed, reach: (WorldDisclosureReach.Bodies | WorldDisclosureReach.Fields)) {
+    public AimOperand(int aim, CompiledBodyRef body, WorldAimField field) : base(CellKind.Fixed) {
         Aim = aim;
         Body = body;
-        Describe = describe;
         Field = field;
     }
 
@@ -95,10 +92,51 @@ public sealed class WorldAimOperand : WorldFactOperand {
     public int Aim { get; }
     /// <summary>Gets the body reference.</summary>
     public CompiledBodyRef Body { get; }
+    /// <summary>Gets the number read.</summary>
+    public WorldAimField Field { get; }
+}
+/// <summary>The payload of an aim's name read (<see cref="WorldAimNameOperand"/>): the aim, the body and the name.</summary>
+public sealed class AimNameOperand : WorldOperandFact {
+    /// <summary>Initializes a new instance of the <see cref="AimNameOperand"/> class.</summary>
+    /// <param name="aim">The aim's index in the document's <c>aims</c>.</param>
+    /// <param name="body">The body reference.</param>
+    /// <param name="name">The name read.</param>
+    public AimNameOperand(int aim, CompiledBodyRef body, WorldAimName name) : base(CellKind.Text) {
+        Aim = aim;
+        Body = body;
+        Name = name;
+    }
+
+    /// <summary>Gets the aim's index in the document's <c>aims</c>.</summary>
+    public int Aim { get; }
+    /// <summary>Gets the body reference.</summary>
+    public CompiledBodyRef Body { get; }
+    /// <summary>Gets the name read.</summary>
+    public WorldAimName Name { get; }
+}
+/// <summary>A number one aim answers for one body (<see cref="WorldAim"/>), solved along the aim the body's seat sent
+/// with that tick's input.</summary>
+public sealed class WorldAimOperand : WorldFactOperand {
+    private readonly AimOperand m_operand;
+
+    /// <summary>Initializes a new instance of the <see cref="WorldAimOperand"/> class.</summary>
+    /// <param name="aim">The aim's index in the document's <c>aims</c>.</param>
+    /// <param name="body">The body reference.</param>
+    /// <param name="field">The number read.</param>
+    /// <param name="describe">The authored channel, for the read-back.</param>
+    public WorldAimOperand(int aim, CompiledBodyRef body, WorldAimField field, string describe) : base(valueKind: CellKind.Fixed, reach: (WorldDisclosureReach.Bodies | WorldDisclosureReach.Fields)) {
+        Describe = describe;
+        m_operand = new AimOperand(aim: aim, body: body, field: field);
+    }
+
+    /// <summary>Gets the aim's index in the document's <c>aims</c>.</summary>
+    public int Aim => m_operand.Aim;
+    /// <summary>Gets the body reference.</summary>
+    public CompiledBodyRef Body => m_operand.Body;
     /// <summary>Gets the authored channel.</summary>
     public string Describe { get; }
     /// <summary>Gets the number read.</summary>
-    public WorldAimField Field { get; }
+    public WorldAimField Field => m_operand.Field;
 
     /// <inheritdoc/>
     public override void CollectReads(List<CellAccess> into) => ArgumentNullException.ThrowIfNull(argument: into);
@@ -108,7 +146,7 @@ public sealed class WorldAimOperand : WorldFactOperand {
     public override Fact Read(IStateReader reader, IWorldFacts facet) {
         ArgumentNullException.ThrowIfNull(argument: facet);
 
-        return facet.Read(operand: this);
+        return facet.Read(operand: m_operand);
     }
     /// <inheritdoc/>
     public override string ToString() => Describe;
@@ -116,26 +154,26 @@ public sealed class WorldAimOperand : WorldFactOperand {
 /// <summary>A name one aim answers for one body, read by a text copy (<see cref="ITextOperand"/>); a numeric
 /// expression never reads one.</summary>
 public sealed class WorldAimNameOperand : WorldFactOperand, ITextOperand {
+    private readonly AimNameOperand m_operand;
+
     /// <summary>Initializes a new instance of the <see cref="WorldAimNameOperand"/> class.</summary>
     /// <param name="aim">The aim's index in the document's <c>aims</c>.</param>
     /// <param name="body">The body reference.</param>
     /// <param name="name">The name read.</param>
     /// <param name="describe">The authored channel, for the read-back.</param>
     public WorldAimNameOperand(int aim, CompiledBodyRef body, WorldAimName name, string describe) : base(valueKind: CellKind.Text, reach: (WorldDisclosureReach.Bodies | WorldDisclosureReach.Fields)) {
-        Aim = aim;
-        Body = body;
         Describe = describe;
-        Name = name;
+        m_operand = new AimNameOperand(aim: aim, body: body, name: name);
     }
 
     /// <summary>Gets the aim's index in the document's <c>aims</c>.</summary>
-    public int Aim { get; }
+    public int Aim => m_operand.Aim;
     /// <summary>Gets the body reference.</summary>
-    public CompiledBodyRef Body { get; }
+    public CompiledBodyRef Body => m_operand.Body;
     /// <summary>Gets the authored channel.</summary>
     public string Describe { get; }
     /// <summary>Gets the name read.</summary>
-    public WorldAimName Name { get; }
+    public WorldAimName Name => m_operand.Name;
 
     /// <inheritdoc/>
     public override void CollectReads(List<CellAccess> into) => ArgumentNullException.ThrowIfNull(argument: into);
@@ -144,7 +182,7 @@ public sealed class WorldAimNameOperand : WorldFactOperand, ITextOperand {
     /// <inheritdoc/>
     public override Fact Read(IStateReader reader, IWorldFacts facet) => Fact.Absent(kind: CellKind.Text);
     /// <inheritdoc/>
-    public Resolved<string> ReadText(IStateReader reader) => ((reader is IWorldFacts facet) ? facet.ReadName(operand: this) : Resolved<string>.Nothing);
+    public Resolved<string> ReadText(IStateReader reader) => ((reader is IWorldFacts facet) ? facet.ReadName(operand: m_operand) : Resolved<string>.Nothing);
     /// <inheritdoc/>
     public override string ToString() => Describe;
 }

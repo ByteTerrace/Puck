@@ -9,7 +9,7 @@ namespace Puck.SdfVm.Tests;
 
 public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase {
     /// <summary>A lighting-converged frame waits for its scene and window's trace and relights the window from no bounce until it
-    /// converges, in one staging, including a cold scene and a replacement: the probes its view reads are a function of the
+    /// converges, writing its table once, including a cold scene and a replacement: the probes its view reads are a function of the
     /// scene, lighting and window alone, the same on a fresh volume as on one whose asynchronous frames left other bounce.
     /// A slot no view reads may still hold what earlier frames relit there (a fresh volume never relights it), so the law
     /// compares the slots the view's gathers name (<see cref="AssertReadAlike"/>), not the whole table.</summary>
@@ -18,13 +18,13 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
         var frame = (Frame() with { ConvergesLighting = true });
         var fresh = Volume();
         var landed = Array.Empty<uint>();
-        var freshParameters = fresh.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.High, write: memory => landed = memory.ToArray());
+        var freshParameters = Converge(frame: frame, tier: SdfIndirectTier.High, volume: fresh, write: memory => landed = memory.ToArray());
         var locked = Volume();
         var writes = 0;
         var words = Array.Empty<uint>();
 
         _ = Trace(frame: (frame with { ConvergesLighting = false }), volume: locked);
-        var lockedParameters = locked.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.High, write: memory => {
+        var lockedParameters = Converge(frame: frame, tier: SdfIndirectTier.High, volume: locked, write: memory => {
             writes++;
             words = memory.ToArray();
         });
@@ -36,10 +36,10 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
         var replaced = Volume();
         var replacement = Array.Empty<uint>();
 
-        var replacedParameters = replaced.Stage(bakePending: false, frame: changed, tier: SdfIndirectTier.High, write: memory => replacement = memory.ToArray());
+        var replacedParameters = Converge(frame: changed, tier: SdfIndirectTier.High, volume: replaced, write: memory => replacement = memory.ToArray());
         var tracedBefore = locked.Counters.Read(kind: SdfMeshIrradiance.Traced);
 
-        lockedParameters = locked.Stage(bakePending: false, frame: changed, tier: SdfIndirectTier.High, write: memory => {
+        lockedParameters = Converge(frame: changed, tier: SdfIndirectTier.High, volume: locked, write: memory => {
             writes++;
             words = memory.ToArray();
         });

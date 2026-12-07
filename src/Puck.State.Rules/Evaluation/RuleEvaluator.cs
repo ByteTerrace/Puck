@@ -829,7 +829,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     // read set, the versions a verdict captures and the latch bookkeeping are those of a judged closed verdict. A guard
     // that faults or reads open leaves the binding to its gate, which reports the fault as it always does.
     private bool GuardCloses(CompiledRule rule) {
-        if (!TakesGuard(rule: rule, guard: out var guard)) {
+        if (RuleSweepGuard.ForRule(rule) is not { } guard) {
             return false;
         }
 
@@ -888,7 +888,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     // GuardCloses still spares the gate. The guard is read once with $member bound and no $each, and a run of one
     // key judges its own gate instead.
     private bool ClosesRun(CompiledRule rule, RuleLatch latch, int member, int length) {
-        if ((length < 2) || !latch.Fresh || SchedulingEnabled || !TakesGuard(rule: rule, guard: out var guard)) {
+        if ((length < 2) || !latch.Fresh || SchedulingEnabled || RuleSweepGuard.ForRule(rule) is not { } guard) {
             return false;
         }
 
@@ -915,25 +915,6 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             _ => throw new System.Diagnostics.UnreachableException(),
         });
     }
-    // Whether a rule's gate lowers to a sweep guard a binding may stand on: its gate runs first, so no local or live
-    // row is judged before it.
-    private static bool TakesGuard(CompiledRule rule, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out CompiledGate? guard) {
-        guard = null;
-
-        if (rule.EvaluatesOnce || (rule.Zones is { References.Count: > 0 })) {
-            return false;
-        }
-        for (var ordinal = 0; (ordinal < (rule.Locals?.Length ?? 0)); ordinal++) {
-            if (!rule.IsDeferred(ordinal: ordinal)) {
-                return false;
-            }
-        }
-
-        guard = rule.Gate.SweepGuard();
-
-        return (guard is not null);
-    }
-
     // What judging one binding decided: the gate's verdict, or that its bindings could not evaluate, and whether a fault
     // decided nothing.
     private readonly record struct Judgement(bool Open, bool Decided, bool Faulted, ulong WakeTick);
@@ -1414,6 +1395,25 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         return (((judged != BindingsResult.Bound) || (rule.Deferred is null))
             ? judged
             : EvaluateBindings(deferred: true, rule: rule, memos: null, localSchedules: [], tick: m_host.Tick, trace: null));
+    }
+
+    /// <summary>Populates one phase for a host-owned evaluation. Checked bindings also select the rule's live zones.</summary>
+    /// <param name="rule">The compiled rule under the current binding.</param>
+    /// <param name="deferred">Whether this is the firing phase.</param>
+    /// <returns>Whether the phase bound successfully.</returns>
+    public BindingsResult EvaluateBindings(CompiledRule rule, bool deferred) {
+        ArgumentNullException.ThrowIfNull(rule);
+        if (deferred && rule.Deferred is null) { return BindingsResult.Bound; }
+
+        var result = EvaluateBindings(rule, deferred, memos: null, localSchedules: [], tick: m_host.Tick, trace: null);
+        if (deferred || result != BindingsResult.Bound) { return result; }
+
+        return RowsSelected(rule, trace: null) switch {
+            Verdict.Open => BindingsResult.Bound,
+            Verdict.Closed => BindingsResult.Absent,
+            Verdict.Faulted => BindingsResult.Faulted,
+            _ => throw new System.Diagnostics.UnreachableException(),
+        };
     }
 
     // One binding's memo array, sized to the rule's current local count; a stale array (a recompile changed the

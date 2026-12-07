@@ -2,20 +2,18 @@ using System.Collections;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 using Puck.State.Rules;
 
 namespace Puck.World.Transpiler.Tests;
 
-/// <summary>Prints everything a compiled rule executes, by structure and never by authored spelling: every public
-/// property of the rule, its locals, gate, effects and their arms, and of every program, operand, address, live row
-/// selection, decision and continuation body they hold, walked to the leaves. Names a person reads and nothing evaluates
-/// (a rule's read-back, a local's or a binding's name, a selection's spelling) are left out, so two rules print alike
-/// exactly when they read, compute and write the same cells in the same order.</summary>
+/// <summary>Prints the semantic operands of a compiled rule, including private operands read by a fact, key,
+/// effect, or live row. Read-back labels and mutable evaluator caches have no place in the comparison.</summary>
 internal static class CompiledRuleText {
     // What the walk leaves out: read-back text, and what a compile derives from the structure it prints (the needs a
     // rule's facts fold to, a fact's facet) or that no evaluation reads.
     private static readonly HashSet<string> Unprinted = new(comparer: StringComparer.Ordinal) {
-        nameof(CompiledRule.Describe), nameof(CompiledRule.Needs), nameof(CompiledRuleLocal.Name), "Spelling", "RequiredFacet",
+        nameof(CompiledRule.Describe), nameof(CompiledRule.Needs), "Spelling", "RequiredFacet",
     };
 
     /// <summary>Prints a compiled rule.</summary>
@@ -25,17 +23,21 @@ internal static class CompiledRuleText {
         var text = new StringBuilder();
         var path = new HashSet<object>(comparer: ReferenceEqualityComparer.Instance);
 
-        Walk(depth: 0, value: rule);
+        Walk(rule);
 
         return text.ToString();
 
-        void Walk(object? value, int depth) {
+        void Walk(object? value) {
             switch (value) {
                 case null:
                     text.Append(value: "null");
 
                     return;
-                case string or Enum or bool or char:
+                case string spelling:
+                    text.Append(JsonSerializer.Serialize(spelling));
+
+                    return;
+                case Enum or bool or char:
                     text.Append(value: value);
 
                     return;
@@ -51,8 +53,12 @@ internal static class CompiledRuleText {
                     text.Append(value: type.Name);
 
                     return;
-                case Delegate or MemberInfo:
-                    text.Append(value: value.GetType().Name);
+                case Delegate call:
+                    text.Append(call.Method.DeclaringType?.FullName).Append('.').Append(call.Method.Name);
+
+                    return;
+                case MemberInfo member:
+                    text.Append(member.DeclaringType?.FullName).Append('.').Append(member.Name);
 
                     return;
             }
@@ -65,19 +71,19 @@ internal static class CompiledRuleText {
                 return;
             }
             try {
-                Print(value: value, depth: depth);
+                Print(value);
             } finally {
                 _ = path.Remove(item: value);
             }
         }
 
-        void Print(object value, int depth) {
+        void Print(object value) {
             var shape = value.GetType();
 
             if (value is CompiledProgram program) {
                 text.Append(value: "program[");
                 foreach (var token in program.Tokens) {
-                    Walk(depth: (depth + 1), value: token);
+                    Walk(token);
                     text.Append(value: ' ');
                 }
                 text.Append(value: ']');
@@ -87,7 +93,7 @@ internal static class CompiledRuleText {
             if ((value is IEnumerable sequence) && (value is not IDictionary)) {
                 text.Append(value: '[');
                 foreach (var item in sequence) {
-                    Walk(depth: (depth + 1), value: item);
+                    Walk(item);
                     text.Append(value: ", ");
                 }
                 text.Append(value: ']');
@@ -96,18 +102,38 @@ internal static class CompiledRuleText {
             }
 
             text.Append(value: shape.Name).Append(value: '{');
-            foreach (var property in shape.GetProperties(bindingAttr: (BindingFlags.Instance | BindingFlags.Public)).OrderBy(keySelector: static property => property.Name, comparer: StringComparer.Ordinal)) {
+            var properties = shape.GetProperties(BindingFlags.Instance | BindingFlags.Public);
+            foreach (var property in properties.OrderBy(keySelector: static property => property.Name, comparer: StringComparer.Ordinal)) {
                 // A span-valued view (an operand's addresses) restates what the properties beside it hold.
                 if (Unprinted.Contains(item: property.Name) || (property.GetIndexParameters().Length > 0) || property.PropertyType.IsByRefLike || (property.DeclaringType == typeof(object))) {
                     continue;
                 }
-                if ((value is LocalOperand) && (property.Name == nameof(LocalOperand.Source))) {
+                if ((value is LocalOperand && property.Name is nameof(LocalOperand.Source) or nameof(LocalOperand.Name)) ||
+                    (value is CompiledRuleLocal or CompiledSubprogram && property.Name == nameof(CompiledRuleLocal.Name)) ||
+                    (value is CompiledWorldFactsDecision && property.Name == nameof(CompiledWorldFactsDecision.PolicyIdentity))) {
                     continue;
                 }
 
                 text.Append(value: property.Name).Append(value: '=');
-                Walk(depth: (depth + 1), value: property.GetValue(obj: value));
+                Walk(property.GetValue(obj: value));
                 text.Append(value: "; ");
+            }
+            if (value is ICompiledFact or IRuleKey or LiveRow or ZoneTable) {
+                for (var type = shape; type is not null; type = type.BaseType) {
+                    foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
+                        .Where(field => !field.Name.EndsWith("k__BackingField", StringComparison.Ordinal) &&
+                            (field.IsInitOnly || field.Name.EndsWith(">P", StringComparison.Ordinal)) &&
+                            !(value is WorldPlacementInfluenceOperand && field.Name == "m_resolved"))
+                        .OrderBy(field => field.Name, StringComparer.Ordinal)) {
+                        var name = field.Name.StartsWith("m_", StringComparison.Ordinal) ? field.Name[2..] : field.Name;
+                        if (properties.Any(property => string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))) {
+                            continue;
+                        }
+                        text.Append(field.Name).Append('=');
+                        Walk(field.GetValue(value));
+                        text.Append("; ");
+                    }
+                }
             }
             text.Append(value: '}');
         }
