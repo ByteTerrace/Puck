@@ -23,11 +23,20 @@ public enum DocumentAnnotationKind : byte {
 /// (<see cref="DocumentAnnotations"/>). The key's kind says how a kept evaluation proves a read of it, so a new reader
 /// cannot read past the proof.</summary>
 public abstract class DocumentAnnotation {
+    // Every key made in this process, by name, so a persisted fact names its key.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DocumentAnnotation> Keys = new(comparer: StringComparer.Ordinal);
+
     private protected DocumentAnnotation(string name, DocumentAnnotationKind kind, bool position) {
         ArgumentException.ThrowIfNullOrEmpty(argument: name);
         (Name, Kind, IsPosition) = (name, kind, position);
         Fact = new AnnotationFact(key: this);
+        if (!Keys.TryAdd(key: name, value: this)) { throw new InvalidOperationException(message: $"An annotation named '{name}' already exists; each key's name is its own."); }
     }
+
+    // The key made in this process under `name`, whose read a persisted fact names.
+    internal static DocumentAnnotation? Named(string name) => Keys.GetValueOrDefault(key: name);
+    // The key a fact asks about, when the fact is a read of an annotation.
+    internal static DocumentAnnotation? Asked(IDocumentFact fact) => ((fact as AnnotationFact)?.Key);
 
     /// <summary>Gets the key's name, unique among the keys a lowering reads; a persisted fact names its key by it.</summary>
     public string Name { get; }
@@ -61,6 +70,7 @@ public abstract class DocumentAnnotation {
     }
 
     private sealed class AnnotationFact(DocumentAnnotation key) : IDocumentFact {
+        public DocumentAnnotation Key => key;
         public UInt128 Ask(DocumentScope scope) => (key.DigestOf(value: scope.Annotations.SlotOf(key: key).Value) ?? UInt128.MaxValue);
         public void NoteProved(DocumentScope scope) => key.NoteRead(scope: scope, slot: scope.Annotations.SlotOf(key: key));
         public override string ToString() => key.Name;
