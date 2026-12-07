@@ -441,14 +441,19 @@ element word enters an engine contract.
   cleared. Grounded bodies stamp tracks in stable order, and depth slows travel
   through an authored resistance, with no snow or sand branch in the body
   integrator.
-- **Particles are shared presentation state.** Region-owned GPU pools step once
-  per presentation step for every view, are sized by machine byte and work
-  budgets rather than fixed caps, and reset by explicit emitter generation,
-  never by a view's history. They draw as instanced analytic streaks and
-  sprites after the opaque resolve, outside the opaque history, and compose by
-  depth with glass (behind the pane refracted, in front after its reflection)
-  and with regional media through shared depth segments. Exposure applies once
-  at the viewing camera and bloom once at each direct endpoint.
+- **Particles are shared presentation state.** A particle whose motion has a
+  closed form (a steady drift, a ballistic arc) is generated, never stored: its
+  place is a function of its emitter's seed, its index and the presented tick,
+  so any number of views draw it for no bytes and no step, and every machine
+  draws the same one. Only motion that integrates a sampled field or answers a
+  collision keeps a region-owned GPU pool, stepped once per presentation step
+  for every view, sized by machine byte and work budgets rather than fixed
+  caps, and reset by explicit emitter generation, never by a view's history.
+  Both draw as analytic streaks and points after the opaque resolve, outside
+  the opaque history, into one particle light the composite adds, and compose
+  by depth with glass (behind the pane refracted, in front after its
+  reflection) and with regional media through shared depth segments. Exposure
+  applies once at the viewing camera and bloom once at each direct endpoint.
 - **Shelter from above is a directional blocker map** built from baked meshes
   and the shadow machinery along the region's transport direction, glass
   included, invalidated by changed geometry and moving bounds. Detail and

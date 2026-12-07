@@ -17,6 +17,9 @@ namespace Puck.SdfVm;
 /// <c>sdfMeshDisplaced</c>. Each form band (<c>SdfFormBand</c>) is <see cref="BandWords"/> words, the bands keyed by slots first, in the order of their first
 /// slots, then those keyed by a displacement (<see cref="BandDisplacedFlag"/>), which <c>frame/sdf-form-band.hlsli</c> reads: the run, the side and seed, the sweep, the edge, the motes and the
 /// draw rows the motes take their surface points from (<see cref="BandRowsWord"/>, at most <see cref="BandRowCapacity"/>).
+/// Each particle emitter (<c>SdfParticleEmitter</c>) is <see cref="EmitterWords"/> words, which
+/// <c>frame/sdf-particle-emitter.hlsli</c> reads; the drift that moves every frame is no part of the table, so a still
+/// table stays still while particles fly (<see cref="SdfWorldPackage.ParticleDrift"/>).
 /// <see cref="SdfIsaHlsl"/> writes every constant into the kernels.
 /// </summary>
 public static class SdfFrameSampled {
@@ -33,7 +36,50 @@ public static class SdfFrameSampled {
     /// (<see cref="SdfHeightField.ReferenceCells"/>).</summary>
     public const int ReferenceCells = SdfHeightField.ReferenceCells;
     /// <summary>The words the table opens with, before its handle words.</summary>
-    public const int TableHeaderWords = 4;
+    public const int TableHeaderWords = 7;
+    /// <summary>The header word holding the frame's particle emitter count (<see cref="MaxEmitters"/> at most).</summary>
+    public const int TableEmitterCountWord = 4;
+    /// <summary>The header word holding the word the first particle emitter starts at.</summary>
+    public const int TableEmitterBaseWord = 5;
+    /// <summary>The header word holding the particles every emitter generates together.</summary>
+    public const int TableParticleTotalWord = 6;
+    /// <summary>The most particle emitters one frame's table holds.</summary>
+    public const int MaxEmitters = SdfParticles.MaxEmitters;
+    /// <summary>The most particles one frame's emitters generate together in a view.</summary>
+    public const int MaxParticles = (1 << 18);
+    /// <summary>The words of one particle emitter.</summary>
+    public const int EmitterWords = 28;
+    /// <summary>An emitter's particle count.</summary>
+    public const int EmitterCountWord = 0;
+    /// <summary>An emitter's first particle among the frame's.</summary>
+    public const int EmitterFirstWord = 1;
+    /// <summary>An emitter's seed.</summary>
+    public const int EmitterSeedWord = 2;
+    /// <summary>The axis (0, 1 or 2) an emitter's particles cross its cell fastest along: a particle takes new places on
+    /// the other two each time it crosses the cell along this one.</summary>
+    public const int EmitterAxisWord = 3;
+    /// <summary>The steps of <see cref="EmitterSpeedSteps"/> an emitter's particles' speeds spread either side of
+    /// one.</summary>
+    public const int EmitterSpreadWord = 4;
+    /// <summary>The half extents of an emitter's cell, three floats of metres, then the seconds a particle's streak
+    /// covers.</summary>
+    public const int EmitterExtentWord = 8;
+    /// <summary>An emitter's velocity, three floats of metres a second, then a particle's width in metres.</summary>
+    public const int EmitterVelocityWord = 12;
+    /// <summary>The share of the light reaching a particle that it returns toward the eye, three floats, then the share
+    /// of the cell's half extent its light fades to nothing over at the cell's faces.</summary>
+    public const int EmitterScatterWord = 16;
+    /// <summary>The light a particle emits, three floats of nits, then the Henyey-Greenstein anisotropy it returns each
+    /// light's by.</summary>
+    public const int EmitterEmissionWord = 20;
+    /// <summary>The steps a particle's speed is quantized to: its speed is the emitter's times one plus a whole number
+    /// of steps over this, so its place is an exact closed form of the emitter's drift
+    /// (<see cref="EmitterWrapPeriod"/>).</summary>
+    public const int EmitterSpeedSteps = 256;
+    /// <summary>The period an emitter's whole cell crossings are counted modulo: the square of
+    /// <see cref="EmitterSpeedSteps"/>, the least period at which a particle of any speed step finds both its place in
+    /// the cell and how many times it has crossed it, modulo the steps.</summary>
+    public const int EmitterWrapPeriod = (EmitterSpeedSteps * EmitterSpeedSteps);
     /// <summary>The header word holding the frame's form band count.</summary>
     public const int TableBandCountWord = 0;
     /// <summary>The header word holding the word the first form band starts at.</summary>

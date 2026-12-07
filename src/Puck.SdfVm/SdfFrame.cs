@@ -525,6 +525,11 @@ public sealed record SdfFrame(
         get => m_content.FormBands;
         init => m_content = (m_content with { FormBands = value });
     }
+    /// <inheritdoc cref="SdfFrameContent.Particles"/>
+    public IReadOnlyList<SdfParticleEmitter> Particles {
+        get => m_content.Particles;
+        init => m_content = (m_content with { Particles = value });
+    }
     /// <inheritdoc cref="SdfFrameContent.DynamicTransforms"/>
     public IReadOnlyList<DynamicTransform> DynamicTransforms {
         get => m_content.DynamicTransforms;

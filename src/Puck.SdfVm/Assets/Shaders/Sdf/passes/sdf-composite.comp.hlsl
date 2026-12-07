@@ -212,9 +212,10 @@ bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float cov
             if (geometryOnly) { color *= coverage; }
             else if (fidelity > 0.0) { color = lerp(color, (surface + sky), fidelity); }
         }
-        // The motes the mote pass found in front of the surface here add their light, over the air and the media, as a
-        // light source the bloom spreads (frame/sdf-mote-light.hlsli); none while the frame's form bands fly none.
-        if (!geometryOnly && (sdfFormBandCount() != 0u) && (sdfFrameSampled[SDF_FRAME_SAMPLED_MOTE_TOTAL_WORD] != 0u) && sdfMoteLightBound()) {
+        // The motes and the particles their passes found in front of the surface here add their light, over the air and the
+        // media, as a light source the bloom spreads (frame/sdf-mote-light.hlsli); the recorder binds the light only while
+        // the frame flies any.
+        if (!geometryOnly && sdfMoteLightBound()) {
             color += sdfMoteLightOf(id.xy);
         }
         if (passGroup.debugMode == SDF_DEBUG_VIEW_SKY_COST) {

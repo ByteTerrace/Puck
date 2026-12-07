@@ -2504,6 +2504,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 Clock = m_client.StateMirror.Presented,
                 // render.lanes at the presented tick, resolved with the sky through the state mirror.
                 WorldLanes = lighting.Lanes,
+                Particles = lighting.Particles,
             },
             // Off the live definition: a world.row.set render lands on the next frame, like the lighting.
             settings: WorldRenderSettings.FrameSettingsOf(definition: m_client.Definition, environment: in lighting, indirectTier: m_settings.IndirectTier, levers: m_settings,

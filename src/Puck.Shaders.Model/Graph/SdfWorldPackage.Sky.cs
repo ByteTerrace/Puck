@@ -36,6 +36,16 @@ public static partial class SdfWorldPackage {
     public const float MoteLightScale = 256f;
     /// <summary>The words a texel of the motes' light holds: red, green and blue.</summary>
     public const int MoteLightTexelWords = 3;
+    /// <summary>The particle emitters whose drift one pass block carries, matching
+    /// <c>Puck.SignedDistance.SdfParticles.MaxEmitters</c>.</summary>
+    public const int ParticleEmitterCount = 8;
+    /// <summary>The frame's particle emitters' drift, two <c>float4</c> an emitter in the order of the frame's sampled
+    /// table: how far its particles have drifted across its cell along each axis, as the share of a crossing in
+    /// <c>[0, 1)</c>, then the whole crossings before it modulo
+    /// <c>Puck.SdfVm.SdfFrameSampled.EmitterWrapPeriod</c>, whole numbers a float holds exactly. The composite's
+    /// recorder writes it each recording, so the particles move while the sampled table stands
+    /// (<c>float4[16]</c>).</summary>
+    public const string ParticleDrift = "particleDrift";
     /// <summary>The lit image the sky and composite passes read: views' color at the render extent for the sky, and the
     /// lit image at the output extent for the composite.</summary>
     public const string LitImage = "lit";
@@ -78,6 +88,7 @@ public static partial class SdfWorldPackage {
             Value(name: SkyFieldExtent, type: ShaderValueType.Uint2),
             Value(name: ExposureCenter, type: ShaderValueType.Float),
             ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: (SkyViewCount * SkyViewRows), name: SkyViews, type: ShaderValueType.Float4),
+            ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: (ParticleEmitterCount * 2), name: ParticleDrift, type: ShaderValueType.Float4),
             ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, length: SkyViewCount, name: SkyViewImages, type: ShaderValueType.Float4),
             ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: LitImage, type: ShaderValueType.Float4),
             Read(element: ShaderValueType.Uint, name: VisibilityRecords),

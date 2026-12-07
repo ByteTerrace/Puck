@@ -81,6 +81,11 @@ public readonly record struct SdfFrameContent(SdfProgram Program, bool ProgramCh
     /// The producer publishes a new list whenever a band changes and never rewrites one it published. Empty when no form
     /// is changing.</summary>
     public IReadOnlyList<SdfFormBand> FormBands { get; init; } = [];
+    /// <summary>Gets the particle emitters this frame draws (<see cref="SdfParticleEmitter"/>), at most
+    /// <see cref="SdfParticleEmitter.MaxEmitters"/>; a residency's tables pack them into the frame's sampled table. The
+    /// producer publishes a new list whenever an emitter changes and never rewrites one it published. Empty draws
+    /// none.</summary>
+    public IReadOnlyList<SdfParticleEmitter> Particles { get; init; } = [];
     /// <summary>The lit path's lights table, its shadow slots and its curvature shading, or <see langword="null"/>, the
     /// default, for the pinned sun an unauthored world renders (<see cref="SdfFrame.Lights"/>).</summary>
     public SdfLights? Lights { get; init; }

@@ -790,6 +790,92 @@
       },
       "default": null
     },
+    "particles": {
+      "description": "The world\u0027s particle emitters (WorldRenderParticles), at most MaxEmitters, each a field of generated particles drawn about every view. Rows merge across imports by name. Absent draws none.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "description": "One of the world\u0027s particle emitters: a field of particles that fills a cell about each view and drifts through it at one velocity, each drawn as a streak the length it travels in Exposure. Presentation only: no particle is stored and nothing in simulation state reads one. The field stands in the world and repeats every cell, so a view draws the copy of each particle nearest its camera, and a particle\u0027s place is a closed form of the emitter\u0027s Seed, the particle\u0027s index and the presented tick (Puck.SdfVm.SdfParticleEmitter).",
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "name": {
+            "description": "The emitter\u0027s name, unique among the composed document\u0027s emitters. Rows merge across imports by name.",
+            "type": "string"
+          },
+          "extent": {
+            "$ref": "./common.schema.json#/$defs/DocumentVector3",
+            "description": "The half extents of the cell the field fills about each view, positive on every axis. The cell shrinks, holding the density, where the particles it would hold pass the frame\u0027s share of SdfParticleEmitter.MaxParticles."
+          },
+          "width": {
+            "description": "A particle\u0027s width, positive.",
+            "type": "number"
+          },
+          "velocity": {
+            "$ref": "./common.schema.json#/$defs/DocumentVector3",
+            "description": "The velocity the field drifts at, in world space. Absent is still.",
+            "default": null
+          },
+          "density": {
+            "$ref": "./common.schema.json#/$defs/BindableScalar",
+            "description": "The particles in each cubic metre of the cell. Bindable, so a world keys it on a clock or binds it to a state row. Absent is zero, which draws none.",
+            "default": null
+          },
+          "speedSpread": {
+            "description": "The share of the emitter\u0027s speed a particle\u0027s own may exceed it by, in [0, 1], so the field shears as it drifts instead of moving as one. Absent is zero.",
+            "type": "number",
+            "default": 0
+          },
+          "exposure": {
+            "description": "The seconds of travel a particle\u0027s streak covers, in [0, 1]. Absent is zero, a point.",
+            "type": "number",
+            "default": 0
+          },
+          "scatter": {
+            "$ref": "./common.schema.json#/$defs/BindableColor",
+            "description": "BindableColor\u0027s grammar: the share of the light reaching a particle that it returns toward the eye: the sky\u0027s about it, each directional light\u0027s and each point light\u0027s that reaches it, none of them shadowed. Absent returns none.",
+            "default": null
+          },
+          "emission": {
+            "$ref": "./common.schema.json#/$defs/BindableColor",
+            "description": "BindableColor\u0027s grammar: the colour a particle emits, at Luminance. Absent is white at the supplied luminance.",
+            "default": null
+          },
+          "luminance": {
+            "$ref": "./common.schema.json#/$defs/BindableScalar",
+            "description": "The luminance, in nits, a particle emits an Emission of one at. Absent is zero, which emits none.",
+            "default": null
+          },
+          "fade": {
+            "description": "The share of the cell\u0027s half extent a particle\u0027s light fades to nothing over at the cell\u0027s faces, in (0, 1], so none appears at full strength where the field repeats. Absent is a quarter.",
+            "type": "number",
+            "default": 0.25
+          },
+          "phase": {
+            "description": "The anisotropy a particle returns a light\u0027s by, strictly between \u22121 and 1 (the Henyey-Greenstein parameter): zero returns it alike every way, a positive value mostly onward, so a particle between the eye and a light is the brightest. Absent is zero.",
+            "type": "number",
+            "default": 0
+          },
+          "seed": {
+            "description": "The seed every particle\u0027s place is hashed with. Absent is zero.",
+            "type": "integer",
+            "default": 0
+          }
+        },
+        "required": [
+          "name",
+          "extent",
+          "width"
+        ],
+        "additionalProperties": false,
+        "title": "WorldRenderParticles"
+      },
+      "default": null
+    },
     "shade": {
       "$ref": "./common.schema.json#/$defs/ShadeReference",
       "description": "The default shading program inherited by materials without their own.",

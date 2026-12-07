@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
@@ -30,6 +31,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     private static readonly int SkyFieldExtentOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.SkyFieldExtent));
     private static readonly int SkyViewsOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.SkyViews));
     private static readonly int ExposureCenterOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ExposureCenter));
+    private static readonly int ParticleDriftOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ParticleDrift));
     private const ulong MeterBytes = (SdfExposure.MeterWords * sizeof(uint));
     // The interface's image members a port reads through, and those a port writes through.
     private static readonly string[] SampledMembers = [SdfWorldPackage.LitImage, SdfWorldPackage.SkyBaseImage, .. SdfWorldPackage.SkyUpperImages];
@@ -171,6 +173,11 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
 
         hash.Add(value: value);
         hash.AddBits(value: snapshot.Quality.SkyFieldFraction);
+        // Particles drift with the presented tick, so a composite that draws any differs every frame the tick moves.
+        if ((m_kernel == SdfKernel.Composite) && (m_view.Residency.Frame is { Particles.Count: > 0 } drifting)) {
+            hash.Add(value: drifting.Clock.Whole);
+            hash.Add(value: BitConverter.DoubleToUInt64Bits(value: drifting.Clock.Fraction));
+        }
         foreach (var binding in (snapshot.SkyViews ?? [])) {
             var parameters = binding.Parameters;
 
@@ -195,6 +202,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[SkyFieldExtentOffset..], value: fieldWidth);
         BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[(SkyFieldExtentOffset + sizeof(uint))..], value: fieldHeight);
         BinaryPrimitives.WriteSingleLittleEndian(destination: recording.PassBlock[ExposureCenterOffset..], value: Math.Clamp(value: frame.Exposure.Center, min: 0f, max: 1f));
+        WriteParticleDrift(block: recording.PassBlock.Slice(start: ParticleDriftOffset, length: (SdfWorldPackage.ParticleEmitterCount * 2 * 16)), clock: frame.Clock, emitters: tables.ParticleEmitters);
         var set = m_sets.PassSet(slot: recording.Slot);
 
         m_work.Write(passSet: set, recording: recording);
@@ -217,10 +225,15 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
 
             // The mote pass reads the same pass and World sets as the composite, so its motes see the frame the
             // composite composes; its writes reach the composite through the barrier after it.
-            var motePipeline = tables.Pipeline(kernel: SdfKernel.Motes);
-
-            BindCompute(pipeline: motePipeline, recording: in recording, tables: tables, sets: m_sets);
-            recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: ((uint)tables.FormMoteTotal).CeilingDivide(divisor: 64u), groupCountY: 1, groupCountZ: 1);
+            if (tables.FormMoteTotal > 0) {
+                BindCompute(pipeline: tables.Pipeline(kernel: SdfKernel.Motes), recording: in recording, tables: tables, sets: m_sets);
+                recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: ((uint)tables.FormMoteTotal).CeilingDivide(divisor: 64u), groupCountY: 1, groupCountZ: 1);
+            }
+            // The particle pass adds into the same light, in the same sets; its adds and the motes' commute.
+            if (tables.ParticleTotal > 0) {
+                BindCompute(pipeline: tables.Pipeline(kernel: SdfKernel.Particles), recording: in recording, tables: tables, sets: m_sets);
+                recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: ((uint)tables.ParticleTotal).CeilingDivide(divisor: 64u), groupCountY: 1, groupCountZ: 1);
+            }
             recording.Recorder.TransitionBuffer(bufferHandle: motes.BufferHandle, commandBufferHandle: recording.CommandBuffer,
                 destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: GpuStage.ComputeShader,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader);
@@ -262,6 +275,19 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         recorder.TransitionBuffer(bufferHandle: buffer.BufferHandle, commandBufferHandle: commandBuffer,
             destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: GpuStage.ComputeShader,
             sourceAccessMask: source, sourceStageMask: GpuStage.Transfer);
+    // Writes each emitter's drift at the frame's presented tick (SdfWorldPackage.ParticleDrift): the share of a crossing
+    // along each axis, then the whole crossings, in the order the frame's sampled table holds the emitters.
+    private static void WriteParticleDrift(Span<byte> block, PresentedTick clock, IReadOnlyList<SdfParticleEmitter> emitters) {
+        var rows = MemoryMarshal.Cast<byte, Vector4>(span: block);
+
+        rows.Clear();
+        for (var index = 0; (index < Math.Min(val1: emitters.Count, val2: SdfWorldPackage.ParticleEmitterCount)); index++) {
+            var (share, whole) = emitters[index].DriftOf(clock: clock);
+
+            rows[(2 * index)] = new Vector4(value: share, w: 0f);
+            rows[((2 * index) + 1)] = new Vector4(value: whole, w: 0f);
+        }
+    }
     // The bytes of the mote light at half an output extent, rounded up: the grid the mote pass and the composite agree on
     // (sdfMoteGrid).
     private static ulong MoteLightBytes(uint width, uint height) =>
@@ -274,7 +300,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         var bound = tables.DummyBuffer;
         IGpuBuffer? light = null;
 
-        if (tables.FormMoteTotal > 0) {
+        if ((tables.FormMoteTotal > 0) || (tables.ParticleTotal > 0)) {
             var bytes = MoteLightBytes(width: recording.Width, height: recording.Height);
 
             m_moteIdle = 0;

@@ -19,6 +19,7 @@ public static partial class WorldDefinitionValidator {
         }
         ValidateIndirect(definition: definition, errors: errors);
         ValidateRenderLanes(definition: definition, errors: errors);
+        ValidateRenderParticles(definition: definition, errors: errors);
         ValidateSkyFieldScale(definition.Render.SkyFieldScale, "render.skyFieldScale", errors);
         RequireRange(definition.Render.RenderScale, 0.125f, 1f, "render.renderScale", errors);
         if (definition.Render.DistantShadows?.Refusal(path: "render.distantShadows") is { } distant) { errors.Add(item: distant); }
@@ -116,6 +117,51 @@ public static partial class WorldDefinitionValidator {
         }
         for (var index = 0; (index < lanes.Count); index++) {
             JudgeScalar(WorldValueFields.RenderLane, lanes[index].Value, definition, $"render.lanes[{index}].value", errors);
+        }
+    }
+    private static void ValidateRenderParticles(WorldDefinition definition, List<string> errors) {
+        if (definition.Render.Particles is not { } emitters) { return; }
+        if (emitters.Count > WorldRenderParticles.MaxEmitters) {
+            errors.Add(item: DiagnosticText.Capacity(
+                capacity: WorldRenderParticles.MaxEmitters,
+                fix: $"Remove {(emitters.Count - WorldRenderParticles.MaxEmitters)} of them, or let two fields that drift alike share one emitter",
+                noun: "emitters",
+                used: [.. emitters.Select(selector: static emitter => emitter.Name)],
+                what: "render.particles"
+            ));
+        }
+
+        var names = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+        for (var index = 0; (index < emitters.Count); index++) {
+            var emitter = emitters[index];
+            var path = $"render.particles[{index}]";
+
+            if (string.IsNullOrWhiteSpace(value: emitter.Name)) {
+                errors.Add(item: $"{path}.name is empty.");
+            } else if (!names.Add(item: emitter.Name)) {
+                errors.Add(item: $"{path}.name '{emitter.Name}' names two emitters.");
+            }
+
+            var extent = emitter.Extent.Value;
+
+            if (!float.IsFinite(f: (extent.X + extent.Y + extent.Z)) || !(MathF.Min(x: extent.X, y: MathF.Min(x: extent.Y, y: extent.Z)) > 0f)) {
+                errors.Add(item: $"{path}.extent ({extent.X}, {extent.Y}, {extent.Z}) must be finite and positive on every axis.");
+            }
+            if ((emitter.Velocity is { } velocity) && !float.IsFinite(f: velocity.Value.LengthSquared())) {
+                errors.Add(item: $"{path}.velocity must be finite.");
+            }
+            RequireRange(value: emitter.Width, min: 0f, max: 16f, name: $"{path}.width", errors: errors, minExclusive: true);
+            RequireRange(value: emitter.SpeedSpread, min: 0f, max: 1f, name: $"{path}.speedSpread", errors: errors);
+            RequireRange(value: emitter.Exposure, min: 0f, max: 1f, name: $"{path}.exposure", errors: errors);
+            RequireRange(value: emitter.Fade, min: 0f, max: 1f, name: $"{path}.fade", errors: errors, minExclusive: true);
+            if (!(MathF.Abs(x: emitter.Phase) < 1f)) {
+                errors.Add(item: $"{path}.phase {emitter.Phase} must lie strictly between -1 and 1.");
+            }
+            JudgeScalar(WorldValueFields.ParticleDensity, emitter.Density, definition, $"{path}.density", errors);
+            JudgeScalar(WorldValueFields.ParticleLuminance, emitter.Luminance, definition, $"{path}.luminance", errors);
+            JudgeColor(emitter.Scatter, definition, $"{path}.scatter", errors);
+            JudgeColor(emitter.Emission, definition, $"{path}.emission", errors);
         }
     }
     private static void ValidateShadowCoverage(WorldRenderShadowCoverage? coverage, List<string> errors) {

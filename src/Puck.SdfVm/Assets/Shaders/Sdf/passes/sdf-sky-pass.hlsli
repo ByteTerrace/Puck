@@ -65,6 +65,19 @@ void sdfSkyPassSurface(uint2 pixel, float coverage, float3 origin, float3 direct
     weights = clamp(surface.xzw, 0.0, coverage);
     distance = (sample ? ((surface.y > 0.0) ? t : 0.0) : sdfTransportDistance(coverage, surface));
 }
+// The ray distance of the surface a pixel shows, zero where it shows none: the distance sdfSkyPassSurface returns,
+// without the transport's weights.
+float sdfSkyPassSurfaceDistance(uint2 pixel) {
+    if (passGroup.resolvedSurface != 0u) {
+        uint2 word = transport[((pixel.y * passGroup.extent.x) + pixel.x)];
+
+        return (sdfTransportIsSample(word) ? sdfTransportSampleDistance(word) : sdfTransportDistance(sdfSkyPassLit(int2(pixel)).a, sdfUnpackTransport(word)));
+    }
+
+    SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord(pixel, 0u, passGroup.imageExtent));
+
+    return (sdfVisibilityHit(visibility) ? visibility.t : 0.0);
+}
 // The pixel's view without the sample's jitter.
 ViewportData sdfSkyPassView() {
     ViewportData view = worldView();

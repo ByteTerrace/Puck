@@ -633,6 +633,19 @@ but a disc.
   media integrate last, over each share of the pixel separately: the surface
   share up to the surface transport's distance, and the sky share up to the far
   distance.
+- The composite's recorder first dispatches the particle kernel
+  (`passes/sdf-particles.comp.hlsl`) while the frame carries a live emitter
+  (`render.particles`, `SdfParticleEmitter`). A particle is generated, never
+  stored: its place is a closed form of its emitter's seed, its index and the
+  emitter's drift at the presented tick, which the recorder writes into the
+  pass block (`SdfWorldPackage.ParticleDrift`), so the frame's sampled table
+  stands while the particles move. Each invocation places one particle about
+  the view, lights it (the sky's radiance overhead, the air's directional
+  lights and the point lights of its light-grid cell, none shadowed), walks its
+  streak a texel at a time, drops the steps behind the composed surface, and
+  adds the rest to the particle light: a fixed-point buffer at half the
+  output's size, which the composite adds before the exposure. The form
+  bands' motes write the same buffer.
 
 With no authored sky layers, the sky supplies zero radiance. Import
 `worlds/standard/skies.puck` for a gradient backdrop or a more detailed sky.

@@ -451,6 +451,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                 // The destination's own presented tick, never the viewer's, so its sky and media show its authority's time.
                 Clock = m_mirror.FollowState().Presented,
                 WorldLanes = environment.Lanes,
+                Particles = environment.Particles,
                 DynamicTransforms = transforms,
                 MovedTransforms = moved,
                 Lights = environment.Lights,

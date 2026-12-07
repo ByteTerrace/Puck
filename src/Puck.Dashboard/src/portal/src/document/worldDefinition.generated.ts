@@ -13942,6 +13942,10 @@ export type WorldRenderDefaults = {
    */
   lanes?: (WorldRenderLane | null)[] | null;
   /**
+   * The world's particle emitters (WorldRenderParticles), at most MaxEmitters, each a field of generated particles drawn about every view. Rows merge across imports by name. Absent draws none.
+   */
+  particles?: (WorldRenderParticles | null)[] | null;
+  /**
    * The default shading program inherited by materials without their own.
    */
   shade?: ShadeReference;
@@ -14621,6 +14625,61 @@ export type WorldRenderMedium = {
    * The linear RGB in-scatter in nits. Supply this or the colour and luminance.
    */
   radiance?: DocumentVector3;
+};
+
+export type WorldRenderParticles = {
+  /**
+   * The emitter's name, unique among the composed document's emitters. Rows merge across imports by name.
+   */
+  name: string;
+  /**
+   * The half extents of the cell the field fills about each view, positive on every axis. The cell shrinks, holding the density, where the particles it would hold pass the frame's share of SdfParticleEmitter.MaxParticles.
+   */
+  extent: DocumentVector3;
+  /**
+   * A particle's width, positive.
+   */
+  width: number;
+  /**
+   * The velocity the field drifts at, in world space. Absent is still.
+   */
+  velocity?: DocumentVector3;
+  /**
+   * The particles in each cubic metre of the cell. Bindable, so a world keys it on a clock or binds it to a state row. Absent is zero, which draws none.
+   */
+  density?: BindableScalar;
+  /**
+   * The share of the emitter's speed a particle's own may exceed it by, in [0, 1], so the field shears as it drifts instead of moving as one. Absent is zero.
+   */
+  speedSpread?: number;
+  /**
+   * The seconds of travel a particle's streak covers, in [0, 1]. Absent is zero, a point.
+   */
+  exposure?: number;
+  /**
+   * BindableColor's grammar: the share of the light reaching a particle that it returns toward the eye: the sky's about it, each directional light's and each point light's that reaches it, none of them shadowed. Absent returns none.
+   */
+  scatter?: BindableColor;
+  /**
+   * BindableColor's grammar: the colour a particle emits, at Luminance. Absent is white at the supplied luminance.
+   */
+  emission?: BindableColor;
+  /**
+   * The luminance, in nits, a particle emits an Emission of one at. Absent is zero, which emits none.
+   */
+  luminance?: BindableScalar;
+  /**
+   * The share of the cell's half extent a particle's light fades to nothing over at the cell's faces, in (0, 1], so none appears at full strength where the field repeats. Absent is a quarter.
+   */
+  fade?: number;
+  /**
+   * The anisotropy a particle returns a light's by, strictly between −1 and 1 (the Henyey-Greenstein parameter): zero returns it alike every way, a positive value mostly onward, so a particle between the eye and a light is the brightest. Absent is zero.
+   */
+  phase?: number;
+  /**
+   * The seed every particle's place is hashed with. Absent is zero.
+   */
+  seed?: number;
 };
 
 /**

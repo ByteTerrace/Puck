@@ -541,6 +541,11 @@ glacier's meltwater, a lake at its sill, falls, a river and an aquifer that leve
 world space over the meadow's grass. `kits.puck`'s `swimHold` is the hold a kit leads its list with to swim where a world has a medium. The
 prior-art debug world's [water](../../experimental/debug-world/debug.md#water) is the worked example.
 
+`rainfall.puck` is a library: `rainfall(...)` authors how hard it rains as one state row, `rainfall`, from 0 (dry) to 1
+(a downpour), the `rainfall.set` command that writes it, and the falling streaks as a `render.particles` emitter whose
+density a rule derives from the row. A world imports it and calls it once; the
+[waystation lab](../debug/labs/README.md#waystation) is the worked example.
+
 `camera.puck` is a library. `cameraFeel()` authors the shared input feel (pointer, stick and gyro), the `camera-boom`
 response, the zoom bounds/step in `views.seatControl.boom` and the `views.builtinTransition` envelope (seconds and render-scale dip) of the built-in seat ladder; `chaseCamera(rig, ...)` authors a seated body's whole
 chase camera (seat control, clearance mode with each treatment's rise ceiling and close target, the eye's radius and

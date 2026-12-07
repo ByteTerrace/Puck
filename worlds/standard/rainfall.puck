@@ -1,0 +1,67 @@
+// Rainfall: how hard it rains, as one state row, and the pieces of a rain shower that read it. A world imports this and
+// calls `rainfall(...)` once.
+//
+// `rainfall` runs from 0 (dry) to 1 (a downpour). Each piece of the shower reads a row of its own that a rule derives
+// from it, so a world that wants a piece to follow something else writes that piece's row instead:
+//   rainfallStreaks  the falling streaks in each cubic metre of air.
+//
+// From the console: `rainfall.set <0..1>`.
+
+// The falling rain: streaks filling a cell about each view, falling at a large drop's terminal speed and leaning with
+// the wind. `downpour` is the streaks in a cubic metre at a `rainfall` of one. A streak is as long as a drop travels
+// in `exposure` seconds and returns `scatter` of the light that reaches it, so it shows against what is darker than
+// the sky and glows where a lamp lights it. A drop throws most of a lamp's light onward (`phase`), so the rain between
+// the viewer and a lamp is the brightest.
+template rainfall(
+  start = 1,
+  downpour = 3,
+  velocity = [-1.4, -9.5, 0.8],
+  extent = [16, 10, 16],
+  width = 0.006,
+  exposure = 0.035,
+  scatter = "#DDE6F2",
+  phase = 0.6,
+  seed = 7411
+) {
+  state {
+    world {
+      slot rainfall = start bounds(0.0..1.0)
+      slot rainfallStreaks = (start * downpour) bounds(0.0..64.0)
+    }
+  }
+
+  rule "rainfall-streaks" {
+    local target = rainfall * downpour
+    when rainfallStreaks != target
+    mode: Level
+    rainfallStreaks = target
+  }
+
+  render {
+    particles [
+      {
+        name: "rainfall"
+        extent: extent
+        velocity: velocity
+        speedSpread: 0.25
+        width: width
+        exposure: exposure
+        density: "state.rainfallStreaks"
+        scatter: scatter
+        phase: phase
+        seed: seed
+      }
+    ]
+  }
+
+  commands [
+    {
+      name: "rainfall.set"
+      help: "Sets how hard it rains, from 0 (dry) to 1 (a downpour)."
+      parameters [{ name: "amount", kind: Number }]
+      lines [
+        "world.state.cell.set rainfall $value {amount}"
+      ]
+    }
+  ]
+}

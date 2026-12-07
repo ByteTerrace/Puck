@@ -162,6 +162,56 @@ public sealed record WorldRenderLane(
     [property: DocumentText("a render lane's name, which a creation's lane members write")] string Name,
     BindableScalar Value
 );
+/// <summary>One of the world's particle emitters: a field of particles that fills a cell about each view and drifts
+/// through it at one velocity, each drawn as a streak the length it travels in <paramref name="Exposure"/>.
+/// Presentation only: no particle is stored and nothing in simulation state reads one. The field stands in the world and
+/// repeats every cell, so a view draws the copy of each particle nearest its camera, and a particle's place is a closed
+/// form of the emitter's <paramref name="Seed"/>, the particle's index and the presented tick
+/// (<c>Puck.SdfVm.SdfParticleEmitter</c>).</summary>
+/// <param name="Name">The emitter's name, unique among the composed document's emitters. Rows merge across imports by
+/// name.</param>
+/// <param name="Extent">The half extents of the cell the field fills about each view, positive on every axis. The cell
+/// shrinks, holding the density, where the particles it would hold pass the frame's share of
+/// <c>SdfParticleEmitter.MaxParticles</c>.</param>
+/// <param name="Velocity">The velocity the field drifts at, in world space. Absent is still.</param>
+/// <param name="Density">The particles in each cubic metre of the cell. Bindable, so a world keys it on a clock or binds
+/// it to a state row. Absent is zero, which draws none.</param>
+/// <param name="SpeedSpread">The share of the emitter's speed a particle's own may exceed it by, in <c>[0, 1]</c>, so
+/// the field shears as it drifts instead of moving as one. Absent is zero.</param>
+/// <param name="Exposure">The seconds of travel a particle's streak covers, in <c>[0, 1]</c>. Absent is zero, a
+/// point.</param>
+/// <param name="Width">A particle's width, positive.</param>
+/// <param name="Scatter"><see cref="BindableColor"/>'s grammar: the share of the light reaching a particle that it
+/// returns toward the eye: the sky's about it, each directional light's and each point light's that reaches it, none
+/// of them shadowed. Absent returns none.</param>
+/// <param name="Phase">The anisotropy a particle returns a light's by, strictly between −1 and 1 (the
+/// Henyey-Greenstein parameter): zero returns it alike every way, a positive value mostly onward, so a particle
+/// between the eye and a light is the brightest. Absent is zero.</param>
+/// <param name="Emission"><see cref="BindableColor"/>'s grammar: the colour a particle emits, at
+/// <paramref name="Luminance"/>. Absent is white at the supplied luminance.</param>
+/// <param name="Luminance">The luminance, in nits, a particle emits an <paramref name="Emission"/> of one at. Absent is
+/// zero, which emits none.</param>
+/// <param name="Fade">The share of the cell's half extent a particle's light fades to nothing over at the cell's faces,
+/// in <c>(0, 1]</c>, so none appears at full strength where the field repeats. Absent is a quarter.</param>
+/// <param name="Seed">The seed every particle's place is hashed with. Absent is zero.</param>
+public sealed record WorldRenderParticles(
+    [property: DocumentText("a particle emitter's name")] string Name,
+    [property: DocumentUnit("m")] DocumentVector3 Extent,
+    [property: DocumentUnit("m")] float Width,
+    [property: DocumentUnit("m/s")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Velocity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Density = null,
+    [property: DocumentUnit("%")] float SpeedSpread = 0f,
+    [property: DocumentUnit("s")] float Exposure = 0f,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableColor? Scatter = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableColor? Emission = null,
+    [property: DocumentUnit("nit")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableScalar? Luminance = null,
+    float Fade = 0.25f,
+    float Phase = 0f,
+    uint Seed = 0u
+) {
+    /// <summary>The most emitters the composed document holds (<see cref="SdfParticles.MaxEmitters"/>).</summary>
+    public const int MaxEmitters = SdfParticles.MaxEmitters;
+}
 
 /// <summary>The world's render-lever defaults — the boot values <c>Puck.World.WorldRenderSettings</c> wakes on and the
 /// <c>world.quality</c> preset table. Session state, not identity: these are engine-wide levers (shadows, AO, render
@@ -221,6 +271,9 @@ public sealed record WorldRenderLane(
 /// (<c>SdfLanes</c>) in the order the composed document holds them, so a static placement sharing one baked mesh
 /// follows world state without a slot. Rows merge across imports by name. Absent or a missing entry reads zero;
 /// <c>world.lighting</c> echoes them as authored.</param>
+/// <param name="Particles">The world's particle emitters (<see cref="WorldRenderParticles"/>), at most
+/// <see cref="WorldRenderParticles.MaxEmitters"/>, each a field of generated particles drawn about every view. Rows merge
+/// across imports by name. Absent draws none.</param>
 /// <param name="Nested">What a nested view gives up at each presented size (<see cref="WorldNestedViewQuality"/>). Absent
 /// gives up nothing.</param>
 /// <param name="RayQueries">Whether the indirect volume's background rays (its probe trace, the relight's shadow rays
@@ -279,6 +332,7 @@ public sealed record WorldRenderDefaults(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Puck.Hosting.CameraBloom? Bloom = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderShadowCoverage? ShadowCoverage = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldRenderLane>? Lanes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldRenderParticles>? Particles = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Puck.World.Authoring.ShadeReference? Shade = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldDeviceProfile>? Devices = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldNestedViewQuality>? Nested = null,

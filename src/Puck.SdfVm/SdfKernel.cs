@@ -91,6 +91,10 @@ public enum SdfKernel {
     /// real surface and its path closed forms of its seed and the band's time, added into the motes' light the composite
     /// reads. Run by the composite's recorder before the composite, only while a mote flies.</summary>
     Motes,
+    /// <summary>The particle pass: every particle the frame's emitters generate in the view, one invocation each, its
+    /// place a closed form of its emitter's seed and drift, drawn as a streak into the light the composite adds. Run by
+    /// the composite's recorder before the composite, only while the frame carries a live emitter.</summary>
+    Particles,
     /// <summary>The glass shading pass: the lit image written again with each glass pixel shaded over the opaque image
     /// behind it, run between views and the sky only by a view of a program that holds glass.</summary>
     Glass,
