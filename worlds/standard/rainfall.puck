@@ -629,7 +629,9 @@ template rainfallRunoff(
             flow(
               field: runoffWater,
               rate: flow,
-              over: [runoffFallX, runoffFallZ, runoffRelief, runoffChannel, runoffCover],
+              over: ((coverTop == null)
+                ? [runoffFallX, runoffFallZ, runoffRelief, runoffChannel]
+                : [runoffFallX, runoffFallZ, runoffRelief, runoffChannel, runoffCover]),
               flux: [runoffFluxX, runoffFluxZ]
             )
             decay(field: runoffWater, rate: { row: "runoffSoak" })
