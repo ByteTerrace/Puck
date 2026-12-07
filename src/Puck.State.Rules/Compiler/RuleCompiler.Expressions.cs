@@ -27,7 +27,7 @@ public static partial class RuleCompiler {
         public RuleException? Refusal;
     }
 
-    internal sealed record LexicalVariant(CompiledProgram Program, LetResult Shape, bool[] FixedArguments);
+    internal sealed record LexicalVariant(CompiledProgram Program, LetResult Shape, bool[] FixedArguments, HashSet<int> Locals);
 
     internal sealed class LexicalBinding {
         private readonly int m_index;
@@ -52,6 +52,10 @@ public static partial class RuleCompiler {
                 if (wanted == scope.m_index) { return scope; }
             }
             return null;
+        }
+
+        internal IEnumerable<int> Enclosing() {
+            for (var scope = this; scope is not null; scope = scope.m_parent) { yield return scope.m_index; }
         }
 
         internal LexicalVariant In(bool readFixed) {
@@ -319,7 +323,7 @@ public static partial class RuleCompiler {
             );
         }
 
-        expression = PlaceLets(context: context, expression: expression);
+        expression = PlaceLets(expression);
 
         return CompileInstructions(
             argumentKinds: [],
@@ -601,6 +605,22 @@ public static partial class RuleCompiler {
                 } else if (!answered && lexical.Refusal is { } refused) {
                     throw refused;
                 }
+                if (tokens[read] is { Operation: ExpressionOp.LetRead, Call.Body.Tokens: [{ Operation: ExpressionOp.Operand, Operand: var initializer }] }) {
+                    var replacement = initializer switch {
+                        LocalOperand => initializer,
+                        StateCellOperand cell when !answered && lexical.Refusal is null && !context.Extending &&
+                            (context.Placement is null || TryBound(context, cell.AnsweringAbsence(false), context.Placement.Footprint, out _))
+                            => cell.AnsweringAbsence(false),
+                        _ => null,
+                    };
+                    // The discovery compile keeps the lexical layout it is pricing. A trial can eliminate
+                    // this capture because a bound read has the same value at the declaration and the use.
+                    if (replacement is not null && context.Placement is not null) {
+                        tokens[read] = new CompiledExpressionToken(ExpressionOp.Operand, Operand: replacement, CarrierKind: tokens[read].CarrierKind);
+                    } else if (replacement is StateCellOperand discovery) {
+                        _ = PlaceRead(discovery, context);
+                    }
+                }
             } else if ((tokens[read].Operand is StateCellOperand cell) && !context.SubstitutedReads.Contains(item: cell)) {
                 // A read standing for a local written in place answers absence as the local did, whatever reads it.
                 RuleException? refusal = null;
@@ -617,14 +637,30 @@ public static partial class RuleCompiler {
             } else if (!answered && undeclared?.TryGetValue(read, out var refused) == true) {
                 throw refused;
             }
+            if (tokens[read].Operand is { } operand) {
+                tokens[read] = tokens[read] with { Operand = PlaceRead(operand, context) };
+            }
         }
 
         result = kinds[0];
 
-        return FoldConstants(
+        var lowered = FoldConstants(
             kind: kind,
             tokens: ShortCircuit(tokens: WithPromotions(), context: context, kind: kind)
         );
+        if (context.Placement is null || !lowered.Any(EmptyScope)) { return lowered; }
+
+        var flattened = new List<CompiledExpressionToken>(lowered.Length);
+        foreach (var token in lowered) {
+            if (EmptyScope(token)) { flattened.AddRange(token.Call!.Body.Tokens); }
+            else { flattened.Add(token); }
+        }
+        return [.. flattened];
+
+        // A scope whose reads were substituted has no activation to create. An Int/Fixed body
+        // that can propagate an unheld cell still needs the scope's absence boundary.
+        static bool EmptyScope(CompiledExpressionToken token) =>
+            token is { Operation: ExpressionOp.Let, PreservesAbsence: true, Call: CompiledLet { Slots.Length: 0 } };
 
         CompiledExpressionToken[] WithPromotions() {
             var count = promotions.Count(static promotion => promotion.HasValue);
@@ -832,7 +868,8 @@ public static partial class RuleCompiler {
             var declaringMember = context.FoldMember;
             var binding = shared.Bind(authored, current, outer, kind, memberKind, declaringMember, argumentKinds,
                 inferLiterals, let, CompileLexical);
-            var (body, bodyShape, fixedArguments) = binding.Body(fixedAt[current]);
+            var (body, bodyShape, fixedArguments, locals) = binding.Body(fixedAt[current]);
+            context.LocalReads?.UnionWith(locals);
             (lexicalReads ??= [])[current] = bodyShape;
 
             var initializers = shared.UsedInitializers(body, let.Index);
@@ -848,8 +885,11 @@ public static partial class RuleCompiler {
             LexicalVariant CompileLexical(int subprogram, LexicalBinding? scope, bool fixedRead) {
                 var previous = context.LexicalBinding;
                 var previousMember = context.FoldMember;
+                var previousReads = context.LocalReads;
+                var localReads = new HashSet<int>();
                 context.LexicalBinding = scope;
                 context.FoldMember = declaringMember;
+                context.LocalReads = localReads;
                 var shape = new LetResult();
                 var arguments = new bool[argumentKinds.Count];
                 try {
@@ -857,17 +897,19 @@ public static partial class RuleCompiler {
                         kind, fixedRead ? CellKind.Fixed : null, memberKind, argumentKinds, Entering(subprogram), ruleName, verb,
                         context, shared, out var result, arguments, inferLiterals, shape);
                     shape.Kind = result;
-                    return new(context.Programs.Intern(compiled, kind, result), shape, arguments);
+                    return new(context.Programs.Intern(compiled, kind, result), shape, arguments, localReads);
                 } finally {
                     context.LexicalBinding = previous;
                     context.FoldMember = previousMember;
+                    context.LocalReads = previousReads;
                 }
             }
         }
         CompiledExpressionToken ResolveLetRead(InstructionPayload.LetRead read) {
             var binding = context.LexicalBinding?.Find(read.Index) ??
                 throw Malformed(detail: $"reads lexical binding {read.Index} outside its scope");
-            var (initializer, shape, _) = binding.In(readFixed: fixedAt[current]);
+            var (initializer, shape, _, locals) = binding.In(readFixed: fixedAt[current]);
+            context.LocalReads?.UnionWith(locals);
             (lexicalReads ??= [])[current] = shape;
             return Push(new CompiledExpressionToken(ExpressionOp.LetRead, Constant: read.Index,
                 Call: new CompiledSubprogram(string.Empty, 0, initializer, 0L)), shape.Kind);
@@ -1146,7 +1188,7 @@ public static partial class RuleCompiler {
             ResolvedOperand resolved;
 
             try {
-                resolved = ResolveOperand(
+                resolved = ResolveRead(
                     context: context,
                     cell: state.Key,
                     operand: state.Name,
@@ -1155,7 +1197,7 @@ public static partial class RuleCompiler {
             } catch (RuleException refused) when (refused.Refusal is RuleRefusal.StateCellUndeclared) {
                 // Only the finished walk knows the read's consumer, so the read compiles as one that stays absent until
                 // a write mints its cell, and the refusal stands unless that consumer answers the absence.
-                resolved = ResolveOperand(
+                resolved = ResolveRead(
                     context: context,
                     cell: state.Key,
                     operand: state.Name,

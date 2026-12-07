@@ -66,10 +66,6 @@ public sealed record CompiledWorldFactsRule : CompiledRule {
     public CompiledWorldFactsRule(CompiledRule original, CompiledWorldFactsDecision? decision, CompiledInteraction? interaction = null) : base(original: original) {
         Decision = decision;
         Interaction = interaction;
-        // A decision binds every local before its interrupt, gate and scores read them, so none waits for a firing.
-        if (decision is not null) {
-            Deferred = null;
-        }
     }
 
     /// <summary>Gets the compiled choice policy, or <see langword="null"/>.</summary>
@@ -122,19 +118,15 @@ public sealed record CompiledWorldFactsRule : CompiledRule {
         }
     }
     /// <inheritdoc/>
-    public override void CollectWrites(List<CellAccess> into) {
-        base.CollectWrites(into: into);
+    public override IEnumerable<IRuleEffect> EffectArms() {
+        foreach (var effect in Effects) { yield return effect; }
         if (Decision is not { } decision) {
-            return;
+            yield break;
         }
 
-        foreach (var effect in decision.OnNoChoice) {
-            effect.CollectWrites(into: into);
-        }
+        foreach (var effect in decision.OnNoChoice) { yield return effect; }
         foreach (var option in decision.Options) {
-            foreach (var effect in option.Effects) {
-                effect.CollectWrites(into: into);
-            }
+            foreach (var effect in option.Effects) { yield return effect; }
         }
     }
     /// <summary>Prices what only a world evaluates beside the library's rule: an interaction's carrier sweep as

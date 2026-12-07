@@ -40,7 +40,7 @@ public static partial class RuleCompiler {
     }
     // One compile of a rule under one placement (null: as written), with `finish` run on the compiled rule while the
     // rule's scope is still open.
-    private static CompiledRule CompileOnce(Rule rule, RuleCompileContext context, bool requireEffects, RulePlacement? placement, Func<CompiledRule, CompiledRule>? finish) {
+    private static CompiledRule CompileOnce(RuleCompileContext context, Rule rule, bool requireEffects, RulePlacement? placement, Func<CompiledRule, CompiledRule>? finish) {
         BeginScope(
             context: context,
             rule: rule
@@ -334,26 +334,25 @@ public static partial class RuleCompiler {
         var compiled = new List<CompiledRuleLocal>(capacity: authored.Count);
 
         context.RuleLocals = compiled;
-        // The slots a placement gives bound reads come first: each reads one cell and no local, and the authored locals
-        // after them may read them.
-        foreach (var slot in (context.Placement?.Slots ?? [])) {
-            context.LocalOrdinals.Add(slot.Key, compiled.Count);
-            compiled.Add(item: CompileSlot(context: context, rule: rule, slot: slot));
-            reads?.Add(item: []);
-        }
+        var pinned = context.Placement?.PinnedLocals ?? 0;
         for (var index = 0; (index < authored.Count); index++) {
+            if (index == pinned) { CompileSlots(); }
             var own = new HashSet<int>();
             var placed = ((authored[index] is { } declared) && (context.Placement?.InPlace.Contains(item: declared.Name.Value) == true));
             CompiledRuleLocal local;
 
             context.LocalReads = own;
+            context.SkipReadDiscovery = placed;
             try {
                 local = CompileLocal(
                     context: context,
-                    local: (placed ? PlacedSource(context: context, local: authored[index]) : authored[index]),
+                    local: authored[index],
                     rule: rule
                 );
-            } catch (RuleException error) { throw error.Within(segment: $"locals[{index}]"); } finally { context.LocalReads = null; }
+            } catch (RuleException error) { throw error.Within(segment: $"locals[{index}]"); } finally {
+                context.LocalReads = null;
+                context.SkipReadDiscovery = false;
+            }
             // A local written in place is compiled and checked like any other, and holds no slot: each read of it is
             // its one read, or the slot that read shares (ResolveLocalOperand).
             if (placed) {
@@ -365,8 +364,17 @@ public static partial class RuleCompiler {
             compiled.Add(item: local);
             reads?.Add(item: own);
         }
+        if (authored.Count == pinned) { CompileSlots(); }
 
         return [.. compiled];
+
+        void CompileSlots() {
+            foreach (var slot in context.Placement?.Slots ?? []) {
+                context.LocalOrdinals.Add(slot.SlotName, compiled.Count);
+                compiled.Add(CompileSlot(slot, context));
+                reads?.Add([]);
+            }
+        }
     }
     /// <summary>Returns which locals a rule evaluates only when it fires: every local its gate does not read, directly
     /// or through another local. A local's expression reads only earlier locals, so one walk from the last local back

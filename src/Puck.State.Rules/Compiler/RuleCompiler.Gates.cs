@@ -415,6 +415,7 @@ public static partial class RuleCompiler {
                 var last = (parts[2] == "last");
 
                 if (TryResolveLiveRow(
+                    argument: call.Arguments[0],
                     context: context,
                     name: parts[1],
                     ruleName: ruleName,
@@ -544,7 +545,17 @@ public static partial class RuleCompiler {
     /// <returns><see langword="true"/> when the spelling selects a row live.</returns>
     /// <exception cref="RuleException">The spelling is malformed, the index is not live, or the rule declares no
     /// zone table.</exception>
-    public static bool TryResolveLiveRow(string name, string ruleName, RuleCompileContext context, string where, out LiveRow? row) {
+    public static bool TryResolveLiveRow(string name, string ruleName, RuleCompileContext context, string where, out LiveRow? row) =>
+        TryResolveLiveRow(name, ruleName, context, where, out row, zoneProgram: null);
+
+    private static bool TryResolveLiveRow(StateChannelRef reference, string ruleName, RuleCompileContext context, string where, out LiveRow? row) =>
+        TryResolveLiveRow(reference.Spelling, ruleName, context, where, out row,
+            reference.Call is { Channel: "zones", Arguments: [ChannelArgument.Zone zone] } ? zone.Program : null);
+
+    private static bool TryResolveLiveRow(ChannelArgument argument, string name, string ruleName, RuleCompileContext context, string where, out LiveRow? row) =>
+        TryResolveLiveRow(name, ruleName, context, where, out row, (argument as ChannelArgument.Zone)?.Program);
+
+    private static bool TryResolveLiveRow(string name, string ruleName, RuleCompileContext context, string where, out LiveRow? row, ExpressionProgram? zoneProgram) {
         ArgumentNullException.ThrowIfNull(argument: context);
         ArgumentNullException.ThrowIfNull(argument: name);
 
@@ -600,9 +611,10 @@ public static partial class RuleCompiler {
         )) {
             throw Malformed(detail: $"spells its index with '{RuleFacts.ExpressionKeyPrefix}' — the brackets already hold an expression, so write it bare");
         }
-        if (!ExpressionSpelling.TryParseKey(
+        var key = string.Empty;
+        if (zoneProgram is null && !ExpressionSpelling.TryParseKey(
             error: out var error,
-            key: out var key,
+            key: out key,
             text: inner
         )) {
             throw Malformed(detail: $"index '{inner}' does not parse: {error}");
@@ -618,7 +630,9 @@ public static partial class RuleCompiler {
             // An entry of a family table is live at any index, a literal one included: `$zones[2]` is entry 2's member
             // at the binding's own key, which differs per binding, so a fixed index there still selects a row live; a
             // literal family index (`pile[2]`, read as `pile[2][card]`) selects its one member.
-            if ((!overZones || (context.Zones is { PerBinding: true })) && long.TryParse(s: inner, style: System.Globalization.NumberStyles.None, provider: System.Globalization.CultureInfo.InvariantCulture, result: out var literal)) {
+            if (zoneProgram is not null) {
+                index = CompileZoneIndex(zoneProgram, context, ruleName, where);
+            } else if ((!overZones || (context.Zones is { PerBinding: true })) && long.TryParse(s: inner, style: System.Globalization.NumberStyles.None, provider: System.Globalization.CultureInfo.InvariantCulture, result: out var literal)) {
                 index = CompileKeyExpression(
                     context: context,
                     expression: new ExpressionProgram([Instruction.Constant(literal)]),
@@ -654,11 +668,15 @@ public static partial class RuleCompiler {
         if (overZones) {
             var table = (context.Zones ?? throw Malformed(detail: "selects a zone live, but the rule declares no 'zones' table"));
 
-            row = table.Reference(
-                index: index,
-                locals: indexReads,
-                spelling: name
-            );
+            var selector = index.Program is { } program ? CloseZoneIndex(program, context) : null;
+            if (index.Program is null || ReferenceEquals(index.Program, selector)) {
+                row = table.Reference(index, indexReads, name);
+            } else {
+                if (selector is not null) {
+                    _ = table.Reference(index with { Program = selector }, indexReads, name);
+                }
+                row = LiveRow.OverZones(table, index, name);
+            }
 
             return true;
         }
@@ -671,6 +689,46 @@ public static partial class RuleCompiler {
         );
 
         return true;
+    }
+
+    private static CompiledCellRef CompileZoneIndex(ExpressionProgram program, RuleCompileContext context, string ruleName, string where) {
+        if (program.Instructions is [{ Payload: InstructionPayload.State state }]) {
+            if (state.Key is null && state.Name.Call is not null &&
+                TryResolveDynamicKey(state.Name, ruleName, context, where, "index", out var binding)) {
+                return binding;
+            }
+            if (state.Name.Name is { } row && state.Key is { } key &&
+                (key.Name is not null || RuleBindingTokens.OfKeyToken(key.Spelling) != BoundKey.None)) {
+                return ResolveCellRef(row, key.Spelling, ruleName, context, where);
+            }
+        }
+        return CompileKeyExpression(program, ruleName, context, where);
+    }
+
+    // The pre-gate copy has its own frame. Close over the typed initializers the in-expression
+    // selector would find in its surrounding scopes. A selector that needs a fold member or a
+    // function argument can only run at its occurrence, where that value is bound.
+    private static CompiledProgram? CloseZoneIndex(CompiledProgram index, RuleCompileContext context) {
+        LexicalBinding.Bodies? bodies = null;
+        foreach (var binding in context.LexicalBinding?.Enclosing() ?? []) {
+            bodies ??= new LexicalBinding.Bodies();
+            var slots = bodies.UsedInitializers(index, binding);
+            if (slots.Length == 0) { continue; }
+
+            var work = RuleWorkBudget.Steps(index);
+            foreach (var slot in slots) {
+                if (NeedsInvocation(slot.Initializer)) { return null; }
+                work = Puck.Maths.BinaryIntegerFunctions.AddSaturating(work, RuleWorkBudget.Steps(slot.Initializer));
+            }
+            index = context.Programs.Intern([new CompiledExpressionToken(ExpressionOp.Let, Constant: binding, CarrierKind: CellKind.Int,
+                Call: new CompiledLet(index, work, slots)) { PreservesAbsence = true }], CellKind.Int, CellKind.Int);
+        }
+        return NeedsInvocation(index) ? null : index;
+
+        static bool NeedsInvocation(CompiledProgram program) => program.Tokens.Any(token =>
+            token.Operation is ExpressionOp.Member or ExpressionOp.Argument ||
+            (token.Call is { } call && (token.Operation is ExpressionOp.Let or ExpressionOp.LetRead || Deferred(token.Operation)) &&
+                (NeedsInvocation(call.Body) || (call.Alternative is { } alternative && NeedsInvocation(alternative)))));
     }
 
     private static CompiledExpressionToken Literal(long raw) => new(

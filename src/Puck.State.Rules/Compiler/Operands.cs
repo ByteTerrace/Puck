@@ -6,6 +6,8 @@ namespace Puck.State.Rules;
 /// this evaluation (the absent fact when it selects none).</summary>
 public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
     private readonly OperandAddress[] m_addresses;
+    private readonly bool m_planned;
+    private readonly bool m_slot;
     // The arena's cached slot for a literal key of a fixed row; only the arena's planned read makes or reads it.
     private CellReadPlan? m_plan;
 
@@ -21,13 +23,16 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
     /// <param name="planned">Whether a literal key of the fixed row reads through a slot the arena plans once
     /// (<see cref="StateCatalog.PlansReads"/>); a row with value-over-time traits, a row of another lane and a text or
     /// vector row resolve the key on every read.</param>
-    public StateCellOperand(int rowOrdinal, CellKey key, CompiledCellRef? keyFrom, CellKind valueKind, LiveRow? rowFrom = null, bool positional = false, bool planned = false) : base(valueKind: valueKind) {
+    /// <param name="slot">Whether the literal key names the sole cell of a stored slot row.</param>
+    public StateCellOperand(int rowOrdinal, CellKey key, CompiledCellRef? keyFrom, CellKind valueKind, LiveRow? rowFrom = null, bool positional = false, bool planned = false, bool slot = false) : base(valueKind: valueKind) {
         Key = key;
         KeyFrom = keyFrom;
         RowFrom = rowFrom;
         RowOrdinal = rowOrdinal;
+        m_planned = planned && rowFrom is null && keyFrom is null;
+        m_slot = slot && m_planned;
         ReadsByPosition = (positional && (keyFrom is { } reference) && SpellsPosition(reference: in reference));
-        AddressLookups = Lookups(rowFrom: rowFrom, keyFrom: keyFrom, readsByPosition: ReadsByPosition, positional: positional, planned: planned);
+        AddressLookups = m_slot ? 0 : Lookups(rowFrom: rowFrom, keyFrom: keyFrom, readsByPosition: ReadsByPosition, positional: positional);
         m_addresses = OperandAddress.List(
             first: rowFrom?.Index,
             second: keyFrom,
@@ -35,7 +40,7 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
             use: AddressUse.Index
         );
     }
-    private StateCellOperand(StateCellOperand read) : base(valueKind: read.ValueKind) {
+    private StateCellOperand(StateCellOperand read, bool absent) : base(valueKind: read.ValueKind) {
         Key = read.Key;
         KeyFrom = read.KeyFrom;
         RowFrom = read.RowFrom;
@@ -43,32 +48,32 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
         ReadsByPosition = read.ReadsByPosition;
         AddressLookups = read.AddressLookups;
         m_addresses = read.m_addresses;
-        UnheldAbsent = true;
+        m_planned = read.m_planned;
+        m_slot = read.m_slot;
+        UnheldAbsent = absent;
     }
 
     // What Read looks up before it reads the cell's value, following its path: a live row resolves its index as an
     // integer and then picks the member (one), a lattice or ring position resolves its address as an integer and is
-    // its own slot, a literal key of a fixed row reads a slot planned once (StateArena.TryReadPlannedNumber) where the
-    // arena plans it, and any other cell finds its key through the key table and the row's slot map (two), and then,
-    // in a row stored by position, which the map does not hold, decodes the key's integer (StateArena.TryCellSlot,
-    // one). A key fact's own path is priced apart (Cost), since it needs the cost context.
-    private static int Lookups(LiveRow? rowFrom, CompiledCellRef? keyFrom, bool readsByPosition, bool positional, bool planned) {
+    // its own slot, and any other cell finds its key through the key table and the row's slot map (two).
+    // A literal read with a cached slot pays the same bound because a cold or invalid plan resolves the slot again.
+    // A positional row also decodes the key's integer on a map miss (StateArena.TryCellSlot, one).
+    // A key fact's own path is priced apart (Cost), since it needs the cost context.
+    private static int Lookups(LiveRow? rowFrom, CompiledCellRef? keyFrom, bool readsByPosition, bool positional) {
         var select = ((rowFrom is { } live) ? (1 + live.Index.Lookups(use: AddressUse.Index)) : 0);
 
         if (readsByPosition) {
             return (select + keyFrom!.Value.Lookups(use: AddressUse.Index));
         }
-        if ((rowFrom is null) && (keyFrom is null) && planned) {
-            return 0;
-        }
-
         return (select + 2 + (keyFrom?.Lookups(use: AddressUse.Key) ?? 0) + (positional ? 1 : 0));
     }
 
     /// <summary>Returns this read with a cell the row does not hold reading as the absent fact rather than zero, for a
     /// read whose consumer answers absence (the left side of <c>??</c>, or <c>isAbsent</c>).</summary>
     /// <returns>The read.</returns>
-    public StateCellOperand AnsweringAbsence() => (UnheldAbsent ? this : new StateCellOperand(read: this));
+    public StateCellOperand AnsweringAbsence() => AnsweringAbsence(true);
+
+    internal StateCellOperand AnsweringAbsence(bool absent) => UnheldAbsent == absent ? this : new StateCellOperand(this, absent);
 
     // An address whose key is an integer it computes or a pointer cell carries: resolved as that integer, it names
     // nothing exactly when resolved as a key it does, so reading the integer's position answers what reading the key
@@ -90,12 +95,12 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
     /// <inheritdoc/>
     public int RowOrdinal { get; }
     /// <summary>Gets a value indicating whether a cell the row does not hold reads as the absent fact rather than zero
-    /// (<see cref="AnsweringAbsence"/>).</summary>
+    /// (<see cref="AnsweringAbsence()"/>).</summary>
     public bool UnheldAbsent { get; }
     /// <summary>Gets the table lookups one read makes before it reads the value, derived from its compiled address path:
     /// a live row's index (<see cref="CompiledCellRef.Lookups"/>) and its member pick, the key's own resolution, and
-    /// two to find a key that is not a lattice or ring position (the key table, then the row's slot map). Zero for a
-    /// literal key of a fixed row, whose slot is planned once.</summary>
+    /// two to find a key that is not a lattice or ring position (the key table, then the row's slot map), including
+    /// a literal key whose cached plan needs refreshing.</summary>
     public int AddressLookups { get; }
 
     /// <inheritdoc/>
@@ -145,10 +150,13 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
                 unheldAbsent: UnheldAbsent
             );
         }
-        if ((RowFrom is null) && (KeyFrom is null) && Key.IsValid && (ordinal >= 0)) {
+        if (m_planned && Key.IsValid && ordinal >= 0) {
             var time = frame.Time;
+            var held = m_slot
+                ? frame.Arena.TryReadLiveNumberAt(rowOrdinal: ordinal, position: 0, time: in time, value: out var value)
+                : frame.Arena.TryReadPlannedNumber(key: Key, plan: ref m_plan, rowOrdinal: ordinal, time: in time, value: out value);
 
-            return (frame.Arena.TryReadPlannedNumber(key: Key, plan: ref m_plan, rowOrdinal: ordinal, time: in time, value: out var value)
+            return (held
                 ? Fact.Finite(kind: ValueKind, value: value)
                 : RuleReads.Unheld(absent: UnheldAbsent, kind: ValueKind));
         }

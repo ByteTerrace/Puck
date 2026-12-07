@@ -94,12 +94,13 @@ public static partial class WorldFactsCompiler {
         ArgumentNullException.ThrowIfNull(argument: context);
         ArgumentNullException.ThrowIfNull(argument: rule);
 
-        return RuleCompiler.Compile(
+        var compiled = RuleCompiler.Compile(
             context: context,
-            extension: new DecisionExtension(world: context, rule: rule),
+            extension: rule.Decision is null ? null : new DecisionExtension(world: context, rule: rule),
             requireEffects: (rule.Decision is null),
             rule: rule
         );
+        return rule.Decision is null ? new CompiledWorldFactsRule(compiled, decision: null) : compiled;
     }
     // The choice policy only a world evaluates, compiled beside the library's rule: a decision's options and onNoChoice
     // fire effects of their own and read the rule's locals on the decision's schedule, so they are declared before the
@@ -112,6 +113,7 @@ public static partial class WorldFactsCompiler {
                 return;
             }
 
+            needs.CheckAllLocals = true;
             needs.AddEffects(effects: decision.OnNoChoice);
             foreach (var option in decision.Options) {
                 needs.AddEffects(effects: option.Effects);

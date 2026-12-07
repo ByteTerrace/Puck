@@ -193,6 +193,11 @@ public static partial class RuleCompiler {
     /// <param name="context">The compile context.</param>
     /// <returns>The resolved operand.</returns>
     public static ResolvedOperand ResolveOperand(StateChannelRef operand, StateChannelRef? cell, in OperandSite site, RuleCompileContext context) {
+        var resolved = ResolveRead(operand, cell, in site, context);
+        return resolved with { Operand = PlaceRead(resolved.Operand, context) };
+    }
+
+    private static ResolvedOperand ResolveRead(StateChannelRef operand, StateChannelRef? cell, in OperandSite site, RuleCompileContext context) {
         ArgumentNullException.ThrowIfNull(argument: context);
         ArgumentNullException.ThrowIfNull(argument: operand);
 
@@ -461,7 +466,7 @@ public static partial class RuleCompiler {
         }
         if (TryResolveLiveRow(
             context: context,
-            name: name,
+            reference: operand,
             row: out var live,
             ruleName: ruleName,
             where: $"'{site.Verb}' {site.FieldLabel}"
@@ -1114,6 +1119,7 @@ public static partial class RuleCompiler {
         var rowOrdinal = -1;
 
         if (TryResolveLiveRow(
+            argument: call.Arguments[1],
             context: context,
             name: rowName,
             row: out var live,
@@ -1275,6 +1281,7 @@ public static partial class RuleCompiler {
         ) {
             rowOrdinal = pool.DomainRowOrdinal;
         } else if (!TryResolveLiveRow(
+            argument: call.Arguments[1],
             context: context,
             name: rowName,
             row: out live,

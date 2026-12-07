@@ -196,8 +196,7 @@ public class RuleCompileContext : IRuleCostContext {
     /// adds to it, so the set is complete for whatever compiled while it was installed (<see cref="CompiledRule.Deferred"/>
     /// is derived from it).</summary>
     public HashSet<int>? LocalReads { get; set; }
-    // Where the compile places the rule's bound reads (RuleCompiler.Placement.cs): the locals written in place, the
-    // slots their reads and the lets' reads share, and each let's choice. Null compiles the rule as written.
+    // Null compiles the rule as written and records where reads can become placement candidates.
     internal RuleCompiler.RulePlacement? Placement { get; set; }
     internal Dictionary<string, CompiledRuleLocal> Substituted { get; } = new(StringComparer.Ordinal);
     // The cell reads standing for those locals, by identity: each answers absence as its local did, whatever reads it.
@@ -205,9 +204,8 @@ public class RuleCompileContext : IRuleCostContext {
     // The ordinals of the locals a reference reads through their slot rather than their value (a key binding), which
     // keep it.
     internal HashSet<int> SlotReads { get; } = [];
-    // The value instruction of every `let` whose initializer is one operand read, met while the rule compiled as
-    // written: the lets RuleCompiler.Placement may write in place or read from a slot.
-    internal HashSet<Instruction> BoundLets { get; } = [];
+    internal Dictionary<RuleCompiler.BoundRead, RuleCompiler.ReadOccurrence> ReadOccurrences { get; } = [];
+    internal bool SkipReadDiscovery { get; set; }
     // Whether a document project's own compile is running in the rule's scope (RuleExtension): its reads keep their
     // own schedule, so no let of it is placed and no local it did not declare may be read.
     internal bool Extending { get; set; }
@@ -314,7 +312,8 @@ public class RuleCompileContext : IRuleCostContext {
         Substituted.Clear();
         SubstitutedReads.Clear();
         SlotReads.Clear();
-        BoundLets.Clear();
+        ReadOccurrences.Clear();
+        SkipReadDiscovery = false;
         Extending = false;
         Zones = null;
 
@@ -426,6 +425,7 @@ public class RuleCompileContext : IRuleCostContext {
             planned: Catalog.PlansReads(rowOrdinal: rowOrdinal),
             positional: (!row.HostOwned && (row.EffectiveDomain is StateDomain.CellsOf or StateDomain.Ring)),
             rowOrdinal: rowOrdinal,
+            slot: row.IsSlot && key.IsValid && Catalog.Keys[key] == StateRow.SlotKey,
             valueKind: row.Kind
         );
     }

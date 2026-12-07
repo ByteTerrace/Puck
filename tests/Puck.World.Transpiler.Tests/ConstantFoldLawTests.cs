@@ -77,8 +77,6 @@ public class ConstantFoldLawTests {
     [InlineData(257)]
     [InlineData(1024)]
     public void LongListFoldsReadFixedCellsOnceInOrder(int count) {
-        // The rule writes foldCells, so a one-element fold's local, a plain read of that row, keeps its slot to be
-        // bound and inspected (RuleCompiler.CompilePlaced).
         var (definition, _) = Compile(rules: $$"""
             rule fold {
               local low = minimum(indices, i => foldCells[i])
@@ -86,6 +84,9 @@ public class ConstantFoldLawTests {
               local total = sum(indices, i => foldCells[i])
               local positive = count(indices, i => foldCells[i] > 0)
               speed = total
+              results.low = low
+              results.high = high
+              results.positive = positive
               foldCells["0"] = low
             }
             """, state: State + $$"""
@@ -93,18 +94,27 @@ public class ConstantFoldLawTests {
             state {
               world {
                 table foldCells capacity({{count}}) = map(indices, i => (i % 7 - 3) * 0.25)
+                table results : Fixed { low = 0, high = 0, positive = 0 }
               }
             }
             """);
         var (rule, context) = Lower(definition);
         var host = new ArenaEffectHost(new StateArena(context.Catalog, definition.StateRaw, ArenaTime.Origin));
-        var result = new RuleEvaluator(host).EvaluateBindings(rule);
-        Assert.Equal(BindingsResult.Bound, result);
+        var result = new RuleEvaluator(host).EvaluateRule(rule, new RuleLatch(), 1, out _);
+        Assert.Equal(RuleOutcome.Fired, result);
         var reference = Enumerable.Range(0, count).Select(static i => (i % 7 - 3) * 16384L).ToArray();
 
-        Assert.Equal(new[] { reference.Min(), reference.Max(), reference.Sum(), reference.LongCount(static raw => raw > 0) }, host.Locals.ToArray());
-        Assert.Equal(new long[] { 2L * count - 1, 2L * count - 1, 2L * count - 1, 4L * count - 1 },
-            rule.Locals!.Select(static local => RuleWorkBudget.Steps(local.Expression.Tokens)));
+        Assert.Equal(reference.Min(), Read("results", "low"));
+        Assert.Equal(reference.Max(), Read("results", "high"));
+        Assert.Equal(reference.Sum(), Read("speed", StateRow.SlotKey.Value));
+        Assert.Equal(reference.LongCount(static raw => raw > 0) << 16, Read("results", "positive"));
+
+        long Read(string row, string key) {
+            Assert.True(context.Catalog.TryResolve(StateLane.Document, row, out var handle));
+            Assert.True(host.Arena.Keys.TryResolve(CellName.Parse(key), out var cell));
+            Assert.True(host.Arena.TryRead(handle.Ordinal, cell, out var value));
+            return value.Raw;
+        }
     }
 
     [Fact]

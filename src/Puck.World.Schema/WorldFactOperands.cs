@@ -625,8 +625,8 @@ public static class WorldBodyRefReads {
             into.Add(item: new CellAccess(Key: default, RowOrdinal: body.Handle.Ordinal));
         }
     }
-    /// <summary>Returns the work one resolution of a body reference makes, along the host's path: a literal or a
-    /// binding is a register, a placement or a chair one lookup, a cell its keyed read (the key table, the row's slot map
+    /// <summary>Returns the work one resolution of a body reference makes. The sweep key decodes its candidate index,
+    /// while the two interaction participants are held as indices. A placement or a chair takes a lookup, a cell its keyed read (the key table, the row's slot map
     /// and the value), and an extremum a scan of every cell its keyed row can hold.</summary>
     /// <param name="body">The compiled reference.</param>
     /// <param name="context">The context the reference is priced against.</param>
@@ -635,6 +635,7 @@ public static class WorldBodyRefReads {
         ArgumentNullException.ThrowIfNull(argument: context);
 
         return (body.Kind switch {
+            CompiledBodyRefKind.Binding when (BoundKey)body.Index == BoundKey.Each => 1L,
             CompiledBodyRefKind.Literal or CompiledBodyRefKind.Binding => RuleWork.Zero,
             CompiledBodyRefKind.Placement or CompiledBodyRefKind.Chair => 1L,
             CompiledBodyRefKind.Cell => 3L,

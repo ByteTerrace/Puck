@@ -98,7 +98,7 @@ public static partial class RuleCompiler {
 
         if (groups is not { Count: > 0 }) {
             foreach (var rule in rules) {
-                if (RuleEffects.ContainsRewind(effects: rule.Effects)) {
+                if (RuleEffects.ContainsRewind(effects: rule.EffectArms())) {
                     throw new RuleException(detail: "rewindGroup names no declared undo-enabled group", refusal: RuleRefusal.RuleGroupMalformed, ruleName: rule.Name);
                 }
             }
@@ -147,7 +147,7 @@ public static partial class RuleCompiler {
         var undoNames = compiled.Where(predicate: group => (group.Undo is not null)).Select(selector: group => group.Name).ToHashSet(comparer: StringComparer.Ordinal);
 
         foreach (var rule in rules) {
-            var rewinds = RuleEffects.Rewinds(effects: rule.Effects).ToArray();
+            var rewinds = RuleEffects.Rewinds(effects: rule.EffectArms()).ToArray();
 
             if (rewinds.Length == 0) {
                 continue;
@@ -173,7 +173,7 @@ public static partial class RuleCompiler {
                     throw new InvalidOperationException(message: $"undo groups exceed the {ArenaCapacity.MaxJournalBytes}-byte journal ceiling at their declared depths");
                 }
                 foreach (var rule in rules) {
-                    foreach (var rewind in RuleEffects.Rewinds(effects: rule.Effects)) {
+                    foreach (var rewind in RuleEffects.Rewinds(effects: rule.EffectArms())) {
                         var plan = plans.Single(predicate: plan => (plan.Name == rewind.Group));
 
                         rewind.Work = RuleWork.Known(units: StateArena.EstimateRewindWork(catalog: context.Catalog, layout: layout, plan: plan, plans: plans, room: context));
@@ -296,7 +296,7 @@ public static partial class RuleCompiler {
             }
             foreach (var member in members) {
                 ValidateUndoEffects(rules[member].Effects, context, name);
-                if (RuleEffects.ContainsRewind(effects: rules[member].Effects)) {
+                if (RuleEffects.ContainsRewind(effects: rules[member].EffectArms())) {
                     throw Malformed(detail: $"contains rewindGroup in member '{rules[member].Name}' — rewind is fired by a standalone authorizing rule");
                 }
             }

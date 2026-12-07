@@ -44,7 +44,8 @@ public sealed partial class StateArena {
 
         ref readonly var layout = ref m_layout[rowOrdinal];
 
-        if (!layout.IsStored || layout.HasTraits || (layout.Kind is (CellKind.Text or CellKind.Vector))) {
+        if (!layout.IsStored || layout.HasTraits || (layout.Kind is CellKind.Text or CellKind.Vector) ||
+            layout.Shape is not (RowShape.Slot or RowShape.Keyed or RowShape.Ordered)) {
             return TryReadLiveNumber(key: key, rowOrdinal: rowOrdinal, time: in time, value: out value);
         }
 
@@ -59,8 +60,12 @@ public sealed partial class StateArena {
             !ReferenceEquals(objA: held.Map, objB: map) ||
             (held.Version != map.Version)
         ) {
-            if (!m_keys.IsSeed(key: key) || !map.TryGetValue(key: key.Ordinal, value: out var slot)) {
+            if (!m_keys.IsSeed(key: key)) {
                 return TryReadLiveNumber(key: key, rowOrdinal: rowOrdinal, time: in time, value: out value);
+            }
+            if (!TryCellSlot(rowOrdinal: rowOrdinal, key: key, slot: out var slot)) {
+                value = 0L;
+                return false;
             }
             if ((held is null) || !ReferenceEquals(objA: held.Arena, objB: this)) {
                 held = new CellReadPlan(arena: this);

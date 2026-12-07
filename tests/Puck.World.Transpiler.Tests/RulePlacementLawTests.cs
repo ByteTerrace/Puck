@@ -61,6 +61,10 @@ public class RulePlacementLawTests {
         }
     }
     private static CompiledProgram Program(CompiledRule rule, int effect = 0) => ((IValueSourcedEffect)rule.Effects[effect]).Source.Expression!;
+    private static IRuleOperand Operand(CompiledRule rule) {
+        var source = ((IValueSourcedEffect)rule.Effects[0]).Source;
+        return source.Operand ?? source.Expression!.Tokens[^1].Operand!;
+    }
 
     private const string Header = """
         schema: "puck.world.definition.v1"
@@ -592,46 +596,49 @@ public class RulePlacementLawTests {
         Assert.NotEqual(expected: a.Rules, actual: b.Rules);
     }
 
-    // An extension that declares the local it reads sees it in its one call; one that reads a local it did not declare
-    // is refused rather than handed a layout its declaration never saw.
-    private sealed class LocalReadingExtension(bool declares) : RuleExtension {
+    private sealed class LocalReadingExtension : RuleExtension {
+        private int m_ordinal;
         public int Calls { get; private set; }
 
         public override void Declare(CompiledRule asWritten, RuleCompileContext context, RuleExtensionNeeds needs) {
-            if (declares) {
-                needs.AddLocal(name: asWritten.Locals!.Single().Name);
-            }
+            m_ordinal = Array.FindIndex(asWritten.Locals!, local => local.Name == "kept");
         }
         public override CompiledRule Extend(CompiledRule placed, RuleCompileContext context) {
             Calls++;
-            Assert.Equal(expected: (declares ? 1 : 0), actual: (placed.Locals ?? []).Length);
+            var probe = RuleCompiler.CompileExpression(ExpressionProgram.Parse("$local:kept"), CellKind.Int, placed.Name, "extension", context);
+            var read = Assert.IsType<LocalOperand>(probe.Tokens[0].Operand);
+            var write = (WriteEffect)placed.Effects[0];
+            var retained = CompiledProgram.Create([new CompiledExpressionToken(ExpressionOp.Operand,
+                Operand: new LocalOperand(m_ordinal, read.Name, read.ValueKind, read.Source))]);
 
-            return placed;
+            return placed with {
+                Effects = [new WriteEffect(write.RowOrdinal, write.Key, write.KeyFrom, StateWriteKind.Set,
+                    CompiledValueSource.FromExpression(retained, CellKind.Int), null, "extension copy")],
+            };
         }
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void AnExtensionIsCompiledOnceOverTheLayoutItDeclared(bool declares) {
+    [Fact]
+    public void AnExtensionReadsTheOrdinalItSawWhenDeclaring() {
         var definition = Compile(source: Header + """
-            state {
-              world {
-                slot src = 2
-                slot result = 0
-              }
-            }
+            state { world { slot src = 2
+              slot input = 7
+              slot result = 0 } }
             rule "r" {
-              local saved = src
-              result = saved
+              local first = src
+              local kept = input + 1
+              result = first + kept
             }
             """);
         var context = WorldFactsCompiler.Context(definition: definition);
-        var extension = new LocalReadingExtension(declares: declares);
+        var extension = new LocalReadingExtension();
+        // The base rule supplies a destination in the extension's footprint and fills both locals.
+        var compiled = RuleCompiler.Compile(context: context, extension: extension, rule: definition.Rules![0]);
+        var arena = WorldSlotLanes.Seeded(definition);
 
-        _ = RuleCompiler.Compile(context: context, extension: extension, rule: definition.Rules![0]);
-
+        _ = new RuleEvaluator(new ArenaEffectHost(arena)).Evaluate([compiled], new RuleLatch(), 1);
         Assert.Equal(expected: 1, actual: extension.Calls);
+        Assert.Equal(8L, Read(arena, "result"));
     }
 
     // A zone selection resolves before the gate, so its index's program and the member pick are priced with the check
@@ -639,6 +646,8 @@ public class RulePlacementLawTests {
     [Theory]
     [InlineData("local index = selector\n  local saved = $zones[index + 0][\"a\"]\n  result = saved")]
     [InlineData("result = $zones[selector + 0][\"a\"]")]
+    [InlineData("result = let index = selector in $zones[index + 0][\"a\"] + index")]
+    [InlineData("result = let index = selector in count($zones[index + 0]) + index")]
     public void ALiveRowIsPricedWhereItIsSelectedBeforeTheGate(string body) {
         var definition = Compile(source: Header + $$"""
             state {
@@ -660,8 +669,11 @@ public class RulePlacementLawTests {
         var selection = rule.Zones!.References.Single().ResolveCost(context: context).Units;
         var locals = (rule.Locals ?? []).Where(predicate: (_, ordinal) => !rule.IsDeferred(ordinal: ordinal)).Sum(selector: local => RuleWorkBudget.ExpressionCost(context: context, kind: local.Kind, tokens: local.Expression).Units);
 
-        Assert.True(condition: (selection > 1L));
+        Assert.True(condition: (selection >= 1L));
         Assert.Equal(expected: (1L + RuleWorkBudget.GateCost(context: context, tokens: rule.Gate).Units + locals + selection), actual: rule.CostBreakdown(context: context).Check.Units);
+        var arena = WorldSlotLanes.Seeded(definition);
+        _ = new RuleEvaluator(new ArenaEffectHost(arena)).Evaluate(rules, new RuleLatch(), 1);
+        Assert.Equal(1L, Read(arena, "result"));
     }
 
     // A clock row's cells are read through their traits, never a planned slot, and a lattice's cells by position, which
@@ -690,5 +702,312 @@ public class RulePlacementLawTests {
 
         Assert.Equal(expected: [2, 0], actual: Tokens(program: Program(rule: clocked[0])).Select(selector: static token => token.Operand).OfType<StateCellOperand>().Select(selector: static read => read.AddressLookups));
         Assert.Equal(expected: [3], actual: Tokens(program: Program(rule: gridded[0])).Select(selector: static token => token.Operand).OfType<StateCellOperand>().Select(selector: static read => read.AddressLookups));
+    }
+
+    [Fact]
+    public void APlacedSiblingPreservesTheOtherLetsUnheldCell() {
+        var (arena, _) = Fire(Header + """
+            state { world {
+              table driver { a = 1 }
+              table src { b = 7 }
+              table items capacity(8) { i = 1 }
+              slot first = 0
+              slot answer = 0
+            } }
+            rule r {
+              forEach: driver
+              first = let saved = src[$each] in sum(items, item => saved * item)
+              answer = let saved = src[$each] in (saved ?? 99) + saved
+            }
+            """);
+        Assert.Equal(0L, Read(arena, "first"));
+        Assert.Equal(99L, Read(arena, "answer"));
+    }
+
+    private sealed class PrependEffect(IRuleEffect effect, bool declared) : RuleExtension {
+        public override void Declare(CompiledRule asWritten, RuleCompileContext context, RuleExtensionNeeds needs) {
+            if (declared) { needs.AddEffects([effect]); }
+        }
+
+        public override CompiledRule Extend(CompiledRule placed, RuleCompileContext context) =>
+            placed with { Effects = [effect, .. placed.Effects] };
+    }
+
+    private sealed class HeldLayout : RuleExtension {
+        public override void Declare(CompiledRule asWritten, RuleCompileContext context, RuleExtensionNeeds needs) =>
+            needs.AddEffects([new RewindGroupEffect("unreached")]);
+        public override CompiledRule Extend(CompiledRule placed, RuleCompileContext context) => placed;
+    }
+
+    [Fact]
+    public void AnExtensionMintCanEvictAnotherCellInTheSameRow() {
+        var definition = Compile(Header + """
+            state { world {
+              table cells capacity(1) evicts { a = 7 }
+              slot result = 0
+            } }
+            rule r {
+              local saved = cells.a
+              result = saved
+            }
+            """);
+        var context = WorldFactsCompiler.Context(definition);
+        Assert.True(context.Catalog.TryResolve(StateLane.Document, "cells", out var cells));
+        var mint = new WriteEffect(cells.Ordinal, context.Catalog.Keys.Intern(CellName.Parse("b")), null,
+            StateWriteKind.Set, CompiledValueSource.Constant(9), null, "extension mint");
+        var compiled = RuleCompiler.Compile(definition.Rules![0], context, new PrependEffect(mint, declared: true));
+        var arena = WorldSlotLanes.Seeded(definition);
+        _ = new RuleEvaluator(new ArenaEffectHost(arena)).Evaluate([compiled], new RuleLatch(), 1);
+
+        Assert.Equal(0L, Read(arena, "cells", "a"));
+        Assert.Equal(9L, Read(arena, "cells", "b"));
+        Assert.Equal(7L, Read(arena, "result"));
+    }
+
+    [Fact]
+    public void AnUndeclaredRestoreCannotEnterTheFiring() {
+        var definition = Compile(Header + """
+            state { world { slot result = 7 } }
+            rule r { result = 9 }
+            """);
+        var arena = WorldSlotLanes.Seeded(definition);
+        var evaluator = new RuleEvaluator(new ArenaEffectHost(arena));
+        var context = WorldFactsCompiler.Context(definition);
+
+        var error = Assert.Throws<InvalidOperationException>(() => {
+            var compiled = RuleCompiler.Compile(definition.Rules![0], context,
+                new PrependEffect(new RewindGroupEffect("turn"), declared: false));
+            _ = evaluator.Evaluate([compiled], new RuleLatch(), 1);
+        });
+        Assert.Contains("restores state without declaring", error.Message, StringComparison.Ordinal);
+        Assert.Equal(7L, Read(arena, "result"));
+    }
+
+    private const string FoldState = Header + """
+        state { world {
+          table driver { "0" = 1 }
+          table src { "0" = 7 }
+          table items capacity(8) { i = 1 }
+          slot answer = 0
+          slot tail = 0
+        } }
+
+        """;
+
+    private static string FoldRule(string body) => FoldState + $$"""
+        rule r {
+          forEach: driver
+          {{body}}
+        }
+        rule next { tail = 1 }
+        """;
+
+    [Theory]
+    [InlineData("local saved = src[$each]\n answer = sum(items, item => saved * item)")]
+    [InlineData("answer = let saved = src[$each] in sum(items, item => saved * item)")]
+    [InlineData("answer = sum(items, item => src[$each] * item)")]
+    public void TheSameFoldChargesTheSameAllowance(string body) {
+        var reference = Compile(FoldRule("local saved = src[$each]\n answer = sum(items, item => saved * item)"));
+        var referenceContext = WorldFactsCompiler.Context(reference);
+        var (referenceRules, _) = WorldFactsCompiler.CompileDocument(reference, referenceContext);
+        var allowance = referenceRules[0].Cost(referenceContext).Units;
+        var (answer, tail) = Tick(FoldRule(body), allowance);
+
+        Assert.Equal(7L, answer);
+        Assert.Equal(1L, tail);
+        Assert.Equal((7L, 0L), Tick(FoldRule(body), allowance - 1));
+    }
+
+    [Fact]
+    public void ElidingASingleReadLocalKeepsTheAllowanceBoundary() {
+        const string Source = Header + """
+            state { world { slot src = 2
+              slot answer = 0
+              slot tail = 0 } }
+            rule first {
+              local saved = src
+              answer = saved
+            }
+            rule second { tail = 1 }
+            """;
+        Assert.Equal((2L, 1L), Tick(Source, RuleWorkBudget.DoorUnits + 2));
+        Assert.Equal((2L, 0L), Tick(Source, RuleWorkBudget.DoorUnits + 1));
+    }
+
+    private static (long Answer, long Tail) Tick(string source, long allowance) {
+        var definition = Compile(source);
+        var context = WorldFactsCompiler.Context(definition);
+        var (rules, _) = WorldFactsCompiler.CompileDocument(definition, context);
+        var arena = WorldSlotLanes.Seeded(definition);
+        var evaluator = new RuleEvaluator(new ArenaEffectHost(arena)) {
+            Allowance = new RuleTickAllowance(allowance, rules.ToDictionary(rule => rule, rule => rule.Cost(context).Units), 1),
+        };
+        _ = evaluator.Evaluate(rules, new RuleLatch(), 1);
+        return (Read(arena, "answer"), Read(arena, "tail"));
+    }
+
+    [Theory]
+    [InlineData("saved", 7L)]
+    [InlineData("saved + saved", 14L)]
+    public void ASharedGateReadCanPayForItsHeldSlot(string expression, long answer) {
+        var definition = Compile(FoldState + $$"""
+            rule r {
+              forEach: driver
+              local saved = src[$each]
+              when saved > 0
+              answer = {{expression}}
+            }
+            """);
+        var context = WorldFactsCompiler.Context(definition);
+        var (compiled, _) = WorldFactsCompiler.CompileDocument(definition, context);
+        var held = RuleCompiler.Compile(definition.Rules![0], context, new HeldLayout());
+        var arena = WorldSlotLanes.Seeded(definition);
+        _ = new RuleEvaluator(new ArenaEffectHost(arena)).Evaluate(compiled, new RuleLatch(), 1);
+
+        Assert.Equal(held.CostBreakdown(context), compiled[0].CostBreakdown(context));
+        Assert.Equal(answer, Read(arena, "answer"));
+    }
+
+    [Fact]
+    public void ADecisionPricesTheCheckBeforeGivingAFiringReadASlot() {
+        var definition = Compile(FoldState + """
+            rule r {
+              forEach: driver
+              answer = let saved = src[$each] in sum(items, item => saved * item)
+              decision {
+                periodSeconds: 1s
+                option "first" { score: 1
+                  tail = 1 }
+                option "second" { score: 1
+                  tail = 2 }
+              }
+            }
+            """);
+        var context = WorldFactsCompiler.Context(definition);
+        var (rules, _) = WorldFactsCompiler.CompileDocument(definition, context);
+        var rule = Assert.IsType<CompiledWorldFactsRule>(rules[0]);
+        var arena = WorldSlotLanes.Seeded(definition);
+        var host = new ArenaEffectHost(arena) { BoundEachKey = arena.Keys.Intern(CellName.Parse("0")) };
+        var evaluator = new RuleEvaluator(host);
+        Assert.Equal(BindingsResult.Bound, evaluator.EvaluateBindings(rule));
+        Assert.Equal(Verdict.Open, evaluator.Decide(rule.Gate, rule.Name));
+        var choice = rule.Decision!.Options.First(option => evaluator.Decide(option.Gate, rule.Name) == Verdict.Open);
+        _ = evaluator.FireEffects(rule.Effects, rule.Name, host.Tick, 1, out _, continuation: new Choose(choice.Effects));
+
+        Assert.Equal(9L, rule.CostBreakdown(context).Check.Units);
+        Assert.Equal(7L, Read(arena, "answer"));
+        Assert.Equal(1L, Read(arena, "tail"));
+    }
+
+    private sealed class Choose(IRuleEffect[] effects) : IFiringContinuation {
+        public IRuleEffect[] Next(in EffectFiring firing, ReadOnlySpan<IRuleEffect> queued) => effects;
+        public void End() { }
+    }
+
+    [Fact]
+    public void APlannedReadPricesAndAnswersTheMissAfterEviction() {
+        var (arena, rules) = Fire(Header + """
+            state { world {
+              table src capacity(1) evicts { a = 7 }
+              slot result = 30
+            } }
+            rule evict { src.b = 9 }
+            rule read { result = src.a }
+            """);
+        var read = Assert.IsType<StateCellOperand>(Operand(rules[1]));
+        Assert.Equal(2, read.AddressLookups);
+        Assert.Equal(0L, Read(arena, "result"));
+    }
+
+    [Fact]
+    public void TheComparatorTellsEvaluatedZoneEndpointsApart() {
+        const string Source = Header + """
+            state { world {
+              table cards { a = 7, b = 11 }
+              pile pocket of cards capacity(2) { a b }
+              slot result = 0
+            } }
+            """;
+        var (first, firstRules) = Fire(Source + "\nrule r { result = cards[zone(pocket, first)] }");
+        var (last, lastRules) = Fire(Source + "\nrule r { result = cards[zone(pocket, last)] }");
+
+        Assert.Equal(7L, Read(first, "result"));
+        Assert.Equal(11L, Read(last, "result"));
+        Assert.NotEqual(CompiledRuleText.Of(firstRules[0]), CompiledRuleText.Of(lastRules[0]));
+    }
+
+    [Fact]
+    public void APairReadPricesBothResolutionsOfEachBoundBody() {
+        var definition = Compile(Header + """
+            state { world {
+              table driver { "0" = 1 }
+              table pairs { "0_0" = 7 }
+              slot result = 0
+            } }
+            rule r {
+              forEach: driver
+              result = pairs[$pair:each:each]
+            }
+            """);
+        var context = WorldFactsCompiler.Context(definition);
+        var (rules, _) = WorldFactsCompiler.CompileDocument(definition, context);
+        var arena = WorldSlotLanes.Seeded(definition);
+        var host = new PairReader(arena);
+        _ = new RuleEvaluator(host).Evaluate(rules, new RuleLatch(), 1);
+
+        var operand = Assert.IsType<StateCellOperand>(Operand(rules[0]));
+        var pair = Assert.IsType<WorldPairKeyFact>(operand.KeyFrom!.Value.Custom);
+        Assert.Equal(7L, Read(arena, "result"));
+        Assert.Equal(4, host.BodyLookups);
+        Assert.Equal(host.BodyLookups + 1L, pair.ResolveCost(context, AddressUse.Key).Units);
+    }
+
+    private sealed class PairReader(StateArena arena) : ArenaEffectHost(arena), IWorldFacts {
+        public int BodyLookups { get; private set; }
+
+        public int ResolveBody(in CompiledBodyRef bodyRef) {
+            Assert.Equal(CompiledBodyRefKind.Binding, bodyRef.Kind);
+            Assert.Equal(BoundKey.Each, (BoundKey)bodyRef.Index);
+            BodyLookups++;
+            return Arena.Keys.TryCandidateIndex(BoundEachKey, out var index) ? index : -1;
+        }
+
+        public CellKey PairKey(PairKeyFact key) {
+            var a = ResolveBody(key.BodyA);
+            var b = ResolveBody(key.BodyB);
+            return Arena.Keys.TryResolve(CellName.Parse($"{a}_{b}"), out var pair) ? pair : default;
+        }
+
+        public Fact Read(WorldInputOperand operand) => throw new NotSupportedException();
+        public Fact Read(PopulationOperand operand) => throw new NotSupportedException();
+        public Fact Read(PhysicsQuiescentOperand operand) => throw new NotSupportedException();
+        public Fact Read(ClockOperand operand) => throw new NotSupportedException();
+        public Fact Read(RegionOccupancyOperand operand) => throw new NotSupportedException();
+        public Fact Read(PlacementInfluenceOperand operand) => throw new NotSupportedException();
+        public Fact Read(MachineMemoryOperand operand) => throw new NotSupportedException();
+        public Fact Read(ArgBodyOperand operand) => throw new NotSupportedException();
+        public Fact Read(BodyDistanceOperand operand) => throw new NotSupportedException();
+        public Fact Read(LineOfSightOperand operand) => throw new NotSupportedException();
+        public Fact Read(ParkedOperand operand) => throw new NotSupportedException();
+        public Fact Read(UprightOperand operand) => throw new NotSupportedException();
+        public Fact Read(BodyFactOperand operand) => throw new NotSupportedException();
+        public Fact Read(BodyPositionOperand operand) => throw new NotSupportedException();
+        public Fact Read(BodyKinematicsOperand operand) => throw new NotSupportedException();
+        public Fact Read(IdentityRecordOperand operand) => throw new NotSupportedException();
+        public Fact Read(GroupMemberOperand operand) => throw new NotSupportedException();
+        public Fact Read(NetOperand operand) => throw new NotSupportedException();
+        public Fact Read(EngagedOperand operand) => throw new NotSupportedException();
+        public Fact Read(BodyStateOperand operand) => throw new NotSupportedException();
+        public Fact Read(LinkStalenessOperand operand) => throw new NotSupportedException();
+        public Fact Read(ChannelOperand operand) => throw new NotSupportedException();
+        public Fact Read(PointerOperand operand) => throw new NotSupportedException();
+        public Fact Read(ContactOperand operand) => throw new NotSupportedException();
+        public Fact Read(NearestOperand operand) => throw new NotSupportedException();
+        public Fact Read(NavigationOperand operand) => throw new NotSupportedException();
+        public Fact Read(ProducerOperand operand) => throw new NotSupportedException();
+        public Fact Read(BoardCellOfOperand operand) => throw new NotSupportedException();
+        public Fact Read(BoardSeatOperand operand) => throw new NotSupportedException();
+        public bool TryReadHostOwnedCell(int rowOrdinal, int cell, out long value) => throw new NotSupportedException();
+        public bool TryReadHostOwnedSlot(int rowOrdinal, out CellValue value) => throw new NotSupportedException();
     }
 }

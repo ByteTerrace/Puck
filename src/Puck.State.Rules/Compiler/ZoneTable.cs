@@ -44,7 +44,7 @@ public sealed class ZoneTable {
     public IReadOnlyList<string> Names { get; }
     /// <summary>Gets the catalog ordinals of every entry, in index order; <c>-1</c> at a gap.</summary>
     public IReadOnlyList<int> Ordinals => m_ordinals;
-    /// <summary>Gets every live reference the rule spells against this table, one per distinct spelling, in the
+    /// <summary>Gets every pre-gate reference to this table, one per distinct compiled index, in the
     /// order they were compiled. An evaluation applies only when every one of them selects a row.</summary>
     public IReadOnlyList<LiveRow> References => m_references;
     /// <summary>Gets the token domain every zone in the table is ordered over.</summary>
@@ -80,8 +80,7 @@ public sealed class ZoneTable {
     /// the gate rather than deferred to the firing (<see cref="CompiledRule.Deferred"/>).</summary>
     public IReadOnlySet<int> SelectionLocals => m_selectionLocals;
 
-    /// <summary>Returns the live reference a spelling names, minting it on first use — the same spelling in two
-    /// places is one reference, resolved once per evaluation.</summary>
+    /// <summary>Returns a pre-gate reference, minting it on first use of this compiled index.</summary>
     /// <param name="index">The compiled index indirection.</param>
     /// <param name="locals">The ordinals of the rule locals <paramref name="index"/> reads.</param>
     /// <param name="spelling">The authored spelling.</param>
@@ -91,11 +90,7 @@ public sealed class ZoneTable {
 
         m_selectionLocals.UnionWith(other: locals);
         foreach (var existing in m_references) {
-            if (string.Equals(
-                a: existing.Spelling,
-                b: spelling,
-                comparisonType: StringComparison.Ordinal
-            )) {
+            if (existing.Index == index) {
                 return existing;
             }
         }
