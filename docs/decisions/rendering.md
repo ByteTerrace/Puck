@@ -1394,7 +1394,8 @@ room reading as a garden rather than white, and a night field seen from a lit
 room as night rather than black; every level of windows within windows carries
 the same share, so the result is the same whatever the nesting. A display shows
 its picture, decoded from its working image, at its peak luminance; terms that are display-referred by design
-(the editor grid, an unbound screen's glass) are divided by the exposure. The
+(a seat's preview tint, an unbound screen's glass) are divided by the exposure;
+the editor grid is drawn by the composite over the exposed picture. The
 stylized curvature terms (the ridge light, the cavity and the ink line) apply
 to the exposed colour at the strength of the surface's own exposed
 illumination against the white the meter aims for (`SdfExposure.ReferenceWhiteOf`),

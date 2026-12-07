@@ -254,7 +254,9 @@ public static partial class SdfWorldPackage {
                     : pass)),
                 Pass(inputs: ResolveInputs, name: Resolve, outputs: ResolveOutputs) with { Members = ResolveMembers },
                 Pass(inputs: SkyInputs, name: Parts.Sky, outputs: SkyRuns) with { Members = SkyMembers },
-                Pass(inputs: [Parts.Lit, Parts.Transport, .. SkyRuns], name: Parts.Composite, outputs: [Color]) with { Members = SkyMembers },
+                // The composite reads the render grid's visibility records for what it draws on surfaces after the
+                // picture is made (the editor grid), beside the transport the resolve wrote at the output extent.
+                Pass(inputs: [Parts.Lit, Parts.Transport, Parts.Visibility, .. SkyRuns], name: Parts.Composite, outputs: [Color]) with { Members = SkyMembers },
             ]
         );
 

@@ -123,6 +123,11 @@ public sealed class SdfMeshInstance(int AssetSlot, object Identity, DynamicTrans
     /// (<see cref="SdfFarProduct"/>) leaves every incidental copy out: it is named by the world's own document alone, a
     /// far viewer stands beyond any stream's reach, and a neighbour shows its own product.</summary>
     public bool Incidental { get; init; }
+    /// <summary>Gets whether the copy is a preview: something one seat is about to place, which no world holds. Only a
+    /// view whose preview range (<see cref="SdfViewSnapshot.Preview"/>) holds the copy's <see cref="FrameSlot"/> draws
+    /// it, at that view's opacity and tint; it casts no shadow, and no other view, mirror or portal shows it. A preview
+    /// copy is dynamic (<see cref="IsDynamic"/>).</summary>
+    public bool Preview { get; init; }
     /// <summary>Gets whether material layers use the copy root rather than the world frame. Geometry and static
     /// lighting membership are independent of this material-coordinate choice.</summary>
     public bool UsesRootMaterialFrame { get => m_usesRootMaterialFrame; init => m_usesRootMaterialFrame = value; }

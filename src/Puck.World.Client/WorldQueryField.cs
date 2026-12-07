@@ -36,11 +36,17 @@ public sealed class WorldQueryField {
     /// <param name="fixedPart">The part that changes only with a definition delivery.</param>
     /// <param name="responding">The part a response sweep moves, or <see langword="null"/> when no responding solid row
     /// stands in the field.</param>
+    /// <param name="fixedOwners">The placement each keyed instance of the fixed part stands for, by the instance's part key
+    /// (<see cref="Puck.SignedDistance.SdfInstanceRange.Part"/>), or <see langword="null"/> when its instances are keyed
+    /// to none.</param>
+    /// <param name="respondingOwners">The same for the responding part.</param>
     /// <exception cref="ArgumentNullException"><paramref name="fixedPart"/> is <see langword="null"/>.</exception>
-    public WorldQueryField(SdfFieldEvaluator fixedPart, SdfFieldEvaluator? responding = null) {
+    public WorldQueryField(SdfFieldEvaluator fixedPart, SdfFieldEvaluator? responding = null, IReadOnlyDictionary<ulong, string>? fixedOwners = null, IReadOnlyDictionary<ulong, string>? respondingOwners = null) {
         ArgumentNullException.ThrowIfNull(argument: fixedPart);
         Fixed = fixedPart;
         Responding = responding;
+        FixedOwners = fixedOwners;
+        RespondingOwners = respondingOwners;
     }
 
     /// <summary>Converts one evaluator into a field with no responding part.</summary>
@@ -53,6 +59,37 @@ public sealed class WorldQueryField {
     public SdfFieldEvaluator Fixed { get; }
     /// <summary>Gets the part a response sweep moves, or <see langword="null"/>.</summary>
     public SdfFieldEvaluator? Responding { get; }
+    /// <summary>Gets the placement each keyed instance of <see cref="Fixed"/> stands for, by the instance's part key, or
+    /// <see langword="null"/>.</summary>
+    public IReadOnlyDictionary<ulong, string>? FixedOwners { get; }
+    /// <summary>Gets the placement each keyed instance of <see cref="Responding"/> stands for, by the instance's part
+    /// key, or <see langword="null"/>.</summary>
+    public IReadOnlyDictionary<ulong, string>? RespondingOwners { get; }
+
+    // How far above the union's own distance an instance's may stand and the surface there still be that instance's,
+    // in metres: the rounding of two walks of one hard union.
+    private static readonly FixedQ4816 OwnerTolerance = FixedQ4816.FromDouble(value: 0.001);
+
+    /// <summary>Names the placement whose solid holds, or lies nearest, a point of the field: the instance whose own
+    /// distance there is least (<see cref="SdfFieldEvaluator.TryNearestInstance"/>), when that distance is the union's
+    /// own, so the surface a query met at the point is that instance's and not a screen's, a neighbour's strip's or an
+    /// unbounded creation's.</summary>
+    /// <param name="position">The point.</param>
+    /// <returns>The placement's id, or <see langword="null"/> when no instance reaches the point, the nearest stands
+    /// for no placement, or something outside every instance is nearer.</returns>
+    public string? PlacementAt(FixedPosition position) {
+        var owners = FixedOwners;
+        var found = Fixed.TryNearestInstance(distance: out var nearest, instance: out var instance, position: position);
+
+        if ((Responding is { } responding) && responding.TryNearestInstance(distance: out var other, instance: out var moved, position: position) && (!found || (other < nearest))) {
+            (found, nearest, instance, owners) = (true, other, moved, RespondingOwners);
+        }
+
+        return ((found && (owners is not null) && TryDistance(distance: out var union, position: position) && (nearest <= (union + OwnerTolerance)) &&
+            owners.TryGetValue(key: instance.Part, value: out var placement))
+                ? placement
+                : null);
+    }
 
     /// <summary>Casts a ray against the union (<see cref="IWorldQuery.Raycast"/>): the nearer of the parts' hits.</summary>
     /// <param name="origin">The ray's origin.</param>

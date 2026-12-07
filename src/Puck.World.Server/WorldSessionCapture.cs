@@ -92,7 +92,6 @@ public static class WorldSessionCapture {
             ("audio", !Equals(objA: snapshot.AudioRaw, objB: definition.AudioRaw)),
             ("host", !Equals(objA: snapshot.HostRaw, objB: definition.HostRaw)),
             ("bindings", !Equals(objA: snapshot.BindingOverlaysRaw, objB: definition.BindingOverlaysRaw)),
-            ("editor", !Equals(objA: snapshot.EditorRaw, objB: definition.EditorRaw)),
         ];
         var drifted = dimensions.Where(predicate: static dimension => dimension.Drifted).Select(selector: static dimension => dimension.Name).ToArray();
 

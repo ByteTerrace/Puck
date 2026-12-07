@@ -203,9 +203,33 @@ public static partial class SdfWorldPackage {
     /// <summary>The pass-group value holding the working plane's height the world grid draws on, in world units
     /// (<c>float</c>).</summary>
     public const string GridPlaneY = "gridPlaneY";
-    /// <summary>The pass-group value holding the grid's line width in pixels at the surface, which the on-plane band
-    /// scales with (<c>float</c>).</summary>
+    /// <summary>The pass-group value holding the grid's line width in output pixels (<c>float</c>).</summary>
     public const string GridLineWidth = "gridLineWidth";
+    /// <summary>The pass-group value holding how many minor lines lie between the grid's major lines, at most one drawing
+    /// every line alike (<c>float</c>).</summary>
+    public const string GridMajorEvery = "gridMajorEvery";
+    /// <summary>The pass-group value holding the distance from the view the world grid fades out at, in world units, zero
+    /// for no fade (<c>float</c>).</summary>
+    public const string GridReach = "gridReach";
+    /// <summary>The pass-group value holding the world grid's line color, display-referred linear, and in <c>w</c> how far a
+    /// line covers the pixel under it (<c>float4</c>).</summary>
+    public const string GridWorldColor = "gridWorldColor";
+    /// <summary>The pass-group value holding the object grid's line color, display-referred linear, and in <c>w</c> how far a
+    /// line covers the pixel under it (<c>float4</c>).</summary>
+    public const string GridObjectColor = "gridObjectColor";
+    /// <summary>The pass-group value holding the grid cursor: its centre in the view's world space and in <c>w</c> the
+    /// radius of its ring in world units, zero drawing none (<c>float4</c>).</summary>
+    public const string GridCursor = "gridCursor";
+    /// <summary>The pass-group value holding the grid cursor's color, display-referred linear, and in <c>w</c> how far it
+    /// covers the pixel under it (<c>float4</c>).</summary>
+    public const string GridCursorColor = "gridCursorColor";
+    /// <summary>The pass-group value holding the grid mark, a second ring that stays on what the view's seat selected:
+    /// its centre in the view's world space and in <c>w</c> the radius of its ring in world units, zero drawing none
+    /// (<c>float4</c>).</summary>
+    public const string GridMark = "gridMark";
+    /// <summary>The pass-group value holding the grid mark's color, display-referred linear, and in <c>w</c> how far it
+    /// covers the pixel under it (<c>float4</c>).</summary>
+    public const string GridMarkColor = "gridMarkColor";
     /// <summary>The pass-group value holding the world grid's pitch on its own X, Y and Z, in world units, zero disabling an axis
     /// (<c>float3</c>).</summary>
     public const string GridWorldPitch = "gridWorldPitch";
@@ -268,6 +292,12 @@ public static partial class SdfWorldPackage {
     public const string ScreenWindows = "screenWindows";
     /// <summary>The view-local stamp fade: first transform slot, slot count and opacity.</summary>
     public const string StampFade = "stampFade";
+    /// <summary>The view-local preview (<c>SdfPreview</c>): the first transform slot and slot count of the preview draws
+    /// this view shows, their opacity, and how far their color is replaced by <see cref="PreviewTint"/>
+    /// (<c>float4</c>).</summary>
+    public const string Preview = "preview";
+    /// <summary>The color the view's preview draws are tinted toward, display-referred linear (<c>float3</c>).</summary>
+    public const string PreviewTint = "previewTint";
     /// <summary>The view-local pose overlay: first transform slot, slot count and first overlay row, each a whole number
     /// (<c>SdfPoseOverlay</c>), then the first vertex of the pose set posed through it in the posed vertices
     /// (<see cref="MeshPosed"/>).</summary>
@@ -473,6 +503,14 @@ public static partial class SdfWorldPackage {
         Value(name: GridObjectPitch, type: ShaderValueType.Float3),
         Value(name: GridObjectFrame, type: ShaderValueType.Float4),
         Value(name: GridObjectPatchRadius, type: ShaderValueType.Float),
+        Value(name: GridMajorEvery, type: ShaderValueType.Float),
+        Value(name: GridReach, type: ShaderValueType.Float),
+        Value(name: GridWorldColor, type: ShaderValueType.Float4),
+        Value(name: GridObjectColor, type: ShaderValueType.Float4),
+        Value(name: GridCursor, type: ShaderValueType.Float4),
+        Value(name: GridCursorColor, type: ShaderValueType.Float4),
+        Value(name: GridMark, type: ShaderValueType.Float4),
+        Value(name: GridMarkColor, type: ShaderValueType.Float4),
         Value(name: FieldPlane, type: ShaderValueType.Float4),
         Value(name: FieldStyle, type: ShaderValueType.Float4),
         Value(name: FieldScope, type: ShaderValueType.Float4),
@@ -487,6 +525,8 @@ public static partial class SdfWorldPackage {
         Value(name: ScreenFidelity, type: ShaderValueType.Float),
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: ScreenSourceCount, name: ScreenWindows, type: ShaderValueType.Float4),
         Value(name: StampFade, type: ShaderValueType.Float3),
+        Value(name: Preview, type: ShaderValueType.Float4),
+        Value(name: PreviewTint, type: ShaderValueType.Float3),
         Value(name: PoseOverlay, type: ShaderValueType.Uint4),
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: (MeshShadowEntries * MeshShadowCascadeRows), name: MeshShadowCascades, type: ShaderValueType.Float4),
         Value(name: MeshShadowCount, type: ShaderValueType.Uint),

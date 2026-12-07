@@ -685,8 +685,10 @@ view, publishes its luminance raised by its own exposure to the authored window 
 (`SdfViewSnapshot.Unexposed`, the pass block's `exposeShare`,
 `SdfViewSnapshot.WindowAdaptation`, neutral 0, standard 0.75 on `screens[].source.windowAdaptation`), and the view looking through it applies the
 rest of its own to the opening, so the window shows the world beyond at an
-exposure between the two. The editor grid and an unbound screen's glass are
-display-referred: they apply to the exposed colour. The curvature terms apply
+exposure between the two. A seat's preview tint and an unbound screen's glass
+are display-referred: they apply to the exposed colour. The editor grid is
+display-referred too, drawn by the composite once the picture is exposed
+(`sdfGridOver`). The curvature terms apply
 to the exposed colour too, at the strength of the surface's exposed
 illumination against a white surface lit as the meter aims for
 (`SdfExposure.ReferenceWhiteOf(localReflectance)` from `render.exposure.localReflectance`,

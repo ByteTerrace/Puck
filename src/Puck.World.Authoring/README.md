@@ -5,10 +5,7 @@ The authored-content document families `Puck.World` embeds inline:
 `puck.music.v1` (`MusicDocument`), both
 riding the shared `DocumentCanonicalizer` core in `Puck.Assets`—which also
 owns the `puck.tune.v1`/`puck.synthesizer-patch.v1` families (`Puck.Assets.Documents`),
-so the ROM forges can consume them without a world assembly. `GridSnap` lives
-here too. Host-side float on purpose—
-authoring/presentation math, outside the simulation-state determinism
-contract.
+so the ROM forges can consume them without a world assembly.
 
 The SM83 ROM forge is `Puck.HumbleGamingBrick.Forge` (see the `rom-forge`
 skill); the AGB forge is `Puck.AdvancedGamingBrick.Forge`.

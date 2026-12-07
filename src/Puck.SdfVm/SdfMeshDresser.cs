@@ -610,7 +610,8 @@ public sealed class SdfMeshDresser : IDisposable {
                     MaterialIndices = materialIndices,
                     FrameSlot = copy.FrameSlot,
                     Glass = (m_group?.Glass ?? false),
-                    CastsNoShadow = (m_group?.CastsNoShadow ?? false),
+                    CastsNoShadow = (copy.Preview || (m_group?.CastsNoShadow ?? false)),
+                    Preview = copy.Preview,
                     IsDynamic = copy.IsDynamic,
                     MotionIdentity = m_motionIdentity,
                     // Every group and piece of one placed copy is one object.

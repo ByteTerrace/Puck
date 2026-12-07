@@ -73,6 +73,9 @@ public static class SdfMeshRecord {
     /// drawing (each cascade's layers, the distant map, the glass extinction) leaves it out, so a body standing between
     /// the surfaces and its own light (a star's ball, a lamp's bulb) shadows nothing.</summary>
     public const uint NoShadowFlag = 64u;
+    /// <summary>The selection flag for a preview draw (<c>SdfMeshDraw.Preview</c>): the mesh raster discards it in every
+    /// view whose preview range (<c>SdfWorldPackage.Preview</c>) does not hold its frame slot.</summary>
+    public const uint PreviewFlag = 128u;
     /// <summary>The bit of the selection flags word (<see cref="SelectionWord"/> + 3) the draw's audience tag starts at
     /// (<see cref="SdfMeshAudience"/>, eight bits): the views that may select the draw.</summary>
     public const int AudienceShift = 8;

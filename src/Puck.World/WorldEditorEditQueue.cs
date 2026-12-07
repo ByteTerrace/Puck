@@ -6,7 +6,8 @@ namespace Puck.World;
 /// <summary>
 /// The editor's edits to the placements of one world activation, one line per placement, each line a small state
 /// machine: at most one edit in flight, the edits queued behind it in order, and the last value the world confirmed
-/// while no delivered document reflects it yet. Order is per world; the link and the principal are per edit, so seats
+/// while no delivered document reflects it yet. An edit writes a placement's row or removes the placement, and a
+/// removal leaves its line's value at no placement, so an edit composed behind it finds none to act on. Order is per world; the link and the principal are per edit, so seats
 /// reaching one world through different endpoints share its lines, and each edit goes out through its own endpoint
 /// (<see cref="Source"/>) under its own principal.
 /// <para>Every transition (offer, settle, dispatch, delivery, abandonment, retirement) happens under the queue's lock,
@@ -38,12 +39,16 @@ public sealed class WorldEditorEditQueue(Guid activation) {
     /// <param name="Delivered">Reads the document the endpoint delivers now, with its version.</param>
     public sealed record Source(string World, IServerLink Link, Func<WorldDeliveredDocument> Delivered);
     /// <summary>One edit, validated and composed before it enters a line.</summary>
-    /// <param name="Row">The placement row the edit writes.</param>
-    /// <param name="Mutation">The upsert, composed under the principal that issued the edit.</param>
+    /// <param name="Row">The placement row the edit writes, or the row it removes as its base held it.</param>
+    /// <param name="Mutation">The upsert or removal, composed under the principal that issued the edit.</param>
     /// <param name="Verb">The verb that issued it, which names its verdict.</param>
     /// <param name="Source">Where it comes from and goes out through.</param>
     /// <param name="Sent">Run once the edit is handed to its link, or <see langword="null"/>.</param>
-    public sealed record Edit(WorldPlacement Row, WorldMutation Mutation, string Verb, Source Source, Action? Sent = null);
+    /// <param name="Removes">Whether the edit removes the placement: its line's value is then no placement.</param>
+    public sealed record Edit(WorldPlacement Row, WorldMutation Mutation, string Verb, Source Source, Action? Sent = null, bool Removes = false) {
+        /// <summary>Gets the value the edit leaves its placement at: its row, or <see langword="null"/> for a removal.</summary>
+        public WorldPlacement? Value => (Removes ? null : Row);
+    }
     /// <summary>An edit claimed in flight, for its caller to hand to its link.</summary>
     /// <param name="Token">The submission's own token, which its verdict names.</param>
     /// <param name="Edit">The edit.</param>
@@ -174,8 +179,8 @@ public sealed class WorldEditorEditQueue(Guid activation) {
 
         return (m_lines.GetValueOrDefault(key: id) switch {
             null => delivered,
-            { Queued.Count: > 0 } line => line.Queued[^1].Row,
-            { InFlight: { } inFlight } => inFlight.Edit.Row,
+            { Queued.Count: > 0 } line => line.Queued[^1].Value,
+            { InFlight: { } inFlight } => inFlight.Edit.Value,
             { HasConfirmed: true } line => line.Confirmed,
             _ => delivered,
         });
@@ -404,7 +409,7 @@ public sealed class WorldEditorEditQueue(Guid activation) {
                 return new Settlement(Abandoned: None, Answered: true, Dropped: dropped, Next: null, RolledBack: true, RolledBackTo: rolledBackTo);
             }
 
-            line.Confirmed = settled.Edit.Row;
+            line.Confirmed = settled.Edit.Value;
             line.ConfirmedAt = version.Sequence;
             line.HasConfirmed = !(Valid(version: version) && (version.Activation == activation) && (version.Sequence <= m_delivered));
             line.InFlight = null;

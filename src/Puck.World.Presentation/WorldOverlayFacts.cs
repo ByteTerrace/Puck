@@ -29,6 +29,8 @@ public sealed class WorldOverlayFacts : IOverlayPredicateEvaluator {
     private readonly Func<InputRouter> m_router;
     private readonly WorldSeatBindings m_seatBindings;
     private readonly PresentationReadings? m_readings;
+    // Answers whether a frame capture is armed; none on a host that composes no renderer, where the fact reads false.
+    private readonly IWorldEngineReadiness? m_captures;
     private readonly WorldSpeechClock m_speech;
     private readonly WorldCreationInstances m_stamps;
     private readonly Func<WorldWheelFeed?> m_wheel;
@@ -42,7 +44,7 @@ public sealed class WorldOverlayFacts : IOverlayPredicateEvaluator {
 
     /// <summary>Initializes the evaluator over the fact owners. Presentation-only owners are optional: a headless
     /// composition has no pointer, wheel, or console, and their facts read false there.</summary>
-    public WorldOverlayFacts(WorldClient client, PlayerRoster roster, WorldSeatBindings seatBindings, WorldPerceptionAnchor perception, WorldCreationInstances stamps, WorldSpeechClock speech, Func<InputRouter> router, Func<WorldWheelFeed?> wheel, WorldPointer? pointer, IConsoleSessions? consoles, PresentationReadings? readings = null) {
+    public WorldOverlayFacts(WorldClient client, PlayerRoster roster, WorldSeatBindings seatBindings, WorldPerceptionAnchor perception, WorldCreationInstances stamps, WorldSpeechClock speech, Func<InputRouter> router, Func<WorldWheelFeed?> wheel, WorldPointer? pointer, IConsoleSessions? consoles, PresentationReadings? readings = null, IWorldEngineReadiness? captures = null) {
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(roster);
         ArgumentNullException.ThrowIfNull(seatBindings);
@@ -63,6 +65,7 @@ public sealed class WorldOverlayFacts : IOverlayPredicateEvaluator {
         m_pointer = pointer;
         m_consoles = consoles;
         m_readings = readings;
+        m_captures = captures;
     }
 
     // Distance between two subjects off the presentation poses; an unresolvable subject is infinitely far. An AnySeat
@@ -233,6 +236,7 @@ public sealed class WorldOverlayFacts : IOverlayPredicateEvaluator {
     ) && visible),
         OverlayFact.SeatCameraApplication => m_seatBindings.IsCameraModeActive(slot: slot),
         OverlayFact.ScreenFramed => m_perception.ScreenFramed(slot: slot),
+        OverlayFact.FrameCapture => (m_captures is { CapturesSettled: false }),
         _ => false,
     };
     // A subject's speaking presence: the speech clock's last stamp for its body, through the same window/fade curve

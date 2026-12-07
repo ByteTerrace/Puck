@@ -179,8 +179,10 @@ public enum WorldDocumentInput : byte {
     RuleGroups,
     /// <summary>The <c>sets</c> member.</summary>
     Sets,
-    /// <summary>The <c>editor</c> member.</summary>
-    Editor,
+    /// <summary>The <c>aims</c> member.</summary>
+    Aims,
+    /// <summary>The <c>marks</c> member.</summary>
+    Marks,
     /// <summary>The <c>timeline</c> member.</summary>
     Timeline,
     /// <summary>The <c>commands</c> member.</summary>
@@ -625,7 +627,8 @@ internal static class WorldDocumentInputTable {
         (WorldDocumentInput.Machines, static d => d.MachinesRaw),
         (WorldDocumentInput.RuleGroups, static d => d.RuleGroupsRaw),
         (WorldDocumentInput.Sets, static d => d.SetsRaw),
-        (WorldDocumentInput.Editor, static d => d.EditorRaw),
+        (WorldDocumentInput.Aims, static d => d.AimsRaw),
+        (WorldDocumentInput.Marks, static d => d.MarksRaw),
         (WorldDocumentInput.Timeline, static d => d.TimelineRaw),
         (WorldDocumentInput.Commands, static d => d.CommandsRaw),
         (WorldDocumentInput.Replays, static d => d.ReplaysRaw),
@@ -734,7 +737,8 @@ internal static class WorldDocumentInputTable {
         WorldDocumentInput.Machines => new WorldDefinition { MachinesRaw = d.MachinesRaw },
         WorldDocumentInput.RuleGroups => new WorldDefinition { RuleGroupsRaw = d.RuleGroupsRaw },
         WorldDocumentInput.Sets => new WorldDefinition { SetsRaw = d.SetsRaw },
-        WorldDocumentInput.Editor => new WorldDefinition { EditorRaw = d.EditorRaw },
+        WorldDocumentInput.Aims => new WorldDefinition { AimsRaw = d.AimsRaw },
+        WorldDocumentInput.Marks => new WorldDefinition { MarksRaw = d.MarksRaw },
         WorldDocumentInput.Timeline => new WorldDefinition { TimelineRaw = d.TimelineRaw },
         WorldDocumentInput.Commands => new WorldDefinition { CommandsRaw = d.CommandsRaw },
         WorldDocumentInput.Replays => new WorldDefinition { ReplaysRaw = d.ReplaysRaw },

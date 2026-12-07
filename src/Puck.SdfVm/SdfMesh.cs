@@ -497,7 +497,7 @@ public readonly record struct SdfMeshDraw {
     public bool Equals(SdfMeshDraw other) =>
         ReferenceEquals(objA: Mesh, objB: other.Mesh) && (Material == other.Material) && Equals(objA: Identity, objB: other.Identity) &&
         Equals(objA: MotionIdentity, objB: other.MotionIdentity) && (IsDynamic == other.IsDynamic) && (Tier == other.Tier) &&
-        ReferenceEquals(objA: Trace, objB: other.Trace) && (Piece == other.Piece) && (Glass == other.Glass) && (CastsNoShadow == other.CastsNoShadow) && (FrameSlot == other.FrameSlot) &&
+        ReferenceEquals(objA: Trace, objB: other.Trace) && (Piece == other.Piece) && (Glass == other.Glass) && (CastsNoShadow == other.CastsNoShadow) && (Preview == other.Preview) && (FrameSlot == other.FrameSlot) &&
         (UsesRootMaterialFrame == other.UsesRootMaterialFrame) && (ObjectKey == other.ObjectKey) && (EdgeKey == other.EdgeKey) && CarryRotation.Equals(other: other.CarryRotation) &&
         CarryTranslation.Equals(other: other.CarryTranslation) && CarryScale.Equals(obj: other.CarryScale) && ClipPlane.Equals(other: other.ClipPlane) &&
         (Displacement == other.Displacement) && (Bend == other.Bend) && (Thin == other.Thin) && (Band == other.Band) && (Audience == other.Audience) && (Incidental == other.Incidental) && (PlacedBySlot ? SlotScale.Equals(obj: other.SlotScale) : Matrix.Equals(other: other.Matrix));
@@ -568,6 +568,10 @@ public readonly record struct SdfMeshDraw {
     /// view still draws it. A static one stays in the irradiance volume's static scene, so it still bounces light and
     /// still hides a traced light from the probes behind it.</summary>
     public bool CastsNoShadow { get; init; }
+    /// <summary>Gets whether the draw is a preview (<see cref="SdfMeshInstance.Preview"/>): only a view whose preview
+    /// range holds its frame slot draws it (<see cref="SdfMeshRecord.PreviewFlag"/>, <see cref="SdfPreview"/>). A
+    /// preview draw is dynamic and casts no shadow.</summary>
+    public bool Preview { get; init; }
     /// <summary>Gets the dynamic-transform slot whose frame the mesh's object space is, or <see langword="null"/> for a
     /// mesh in no slot's frame: the shading places a material's layers in that frame and reads its lanes, as it does for
     /// a field hit of a shape riding the slot. A draw with a frame slot rides it (<see cref="RidesSlot"/>): it is placed
@@ -654,6 +658,7 @@ public readonly record struct SdfMeshDraw {
             (!ReferenceEquals(objA: Mesh, objB: other.Mesh) && !((Trace is { } trace) && ReferenceEquals(objA: trace, objB: other.Trace))) ||
             (Glass != other.Glass) ||
             (CastsNoShadow != other.CastsNoShadow) ||
+            (Preview != other.Preview) ||
             (IsDynamic != other.IsDynamic) ||
             (Audience != other.Audience) ||
             (Displacement != other.Displacement) ||
@@ -724,6 +729,7 @@ public readonly record struct SdfMeshDraw {
             (this.Material != other.Material) ||
             (this.Glass != other.Glass) ||
             (this.CastsNoShadow != other.CastsNoShadow) ||
+            (this.Preview != other.Preview) ||
             (this.IsDynamic != other.IsDynamic) ||
             (this.FrameSlot != other.FrameSlot) ||
             (this.UsesRootMaterialFrame != other.UsesRootMaterialFrame) ||
@@ -1315,7 +1321,7 @@ public static class SdfMeshRegion {
         var slotBox = (rides && boxed && draw.Mesh.Members.IsEmpty);
 
         writer[(SdfMeshRecord.SelectionWord + 3)] = (boxed ? 0u : 1u) | (draw.Glass ? 2u : 0u) | (enclosed ? SdfMeshRecord.EnclosedFlag : 0u) |
-            (draw.IsStatic ? 0u : SdfMeshRecord.DynamicFlag) | (slotBox ? SdfMeshRecord.SlotBoxFlag : 0u) | (draw.CastsNoShadow ? SdfMeshRecord.NoShadowFlag : 0u) |
+            (draw.IsStatic ? 0u : SdfMeshRecord.DynamicFlag) | (slotBox ? SdfMeshRecord.SlotBoxFlag : 0u) | (draw.CastsNoShadow ? SdfMeshRecord.NoShadowFlag : 0u) | (draw.Preview ? SdfMeshRecord.PreviewFlag : 0u) |
             (((uint)draw.Audience) << SdfMeshRecord.AudienceShift);
 
         return boxChanged;
