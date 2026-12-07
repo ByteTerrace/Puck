@@ -181,19 +181,24 @@ void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width,
     light *= saturate(((0.5 * (headDepth + tailDepth)) - near) / (SDF_PARTICLE_NEAR_FADE * near));
     if (!any(light > 0.0)) { return; }
 
-    // The streak in texels of the light's grid, half the output's: its length, and its width at its middle's depth. A
-    // step adds the texels it covers, its width by its share of the length, each at most the two texels a splat spreads
-    // over, so a point or a streak nearer than that draws as wholly covering its splat. Only the part on the image is
-    // walked (sdfParticleOnImage), so a streak passing beside the eye spends its steps where it shows.
-    float lengthTexels = (0.5 * length(tailPixel - headPixel));
-    float widthTexels = (0.5 * ((width / (max((0.5 * (headDepth + tailDepth)), near) * view.right.w)) * (0.5 * extent.y)));
+    // The streak in texels of the light's grid: its length, and its width at its middle's depth. A step adds the texels
+    // it covers, its width by its share of the length, each at most the two texels a splat spreads over, so a point or a
+    // streak nearer than that draws as wholly covering its splat. A streak is one particle's path over the exposure, so
+    // each texel along it holds the particle for its width's share of the path (the drop's width over the streak's
+    // length, Garg and Nayar's streak opacity): the streak's whole light is its particle's, however long the exposure
+    // draws it, and one seen end-on gathers it into a point. Only the part on the image is walked (sdfParticleOnImage),
+    // so a streak passing beside the eye spends its steps where it shows.
+    float texel = sdfParticleLightTexelPixels();
+    float lengthTexels = (length(tailPixel - headPixel) / texel);
+    float widthTexels = (((width / (max((0.5 * (headDepth + tailDepth)), near) * view.right.w)) * (0.5 * extent.y)) / texel);
     float spread = min(widthTexels, 2.0);
     float2 shown = sdfParticleOnImage(headPixel, tailPixel, extent);
 
     if (!(shown.y > shown.x)) { return; }
 
     uint steps = clamp(uint(ceil(lengthTexels * (shown.y - shown.x))), 1u, SDF_PARTICLE_MAX_STEPS);
-    float3 share = (light * (((spread * max(lengthTexels, spread)) * (shown.y - shown.x)) / float(steps)));
+    float held = (widthTexels / max(lengthTexels, widthTexels));
+    float3 share = (light * ((((spread * max(lengthTexels, spread)) * held) * (shown.y - shown.x)) / float(steps)));
     float headDistance = length(head);
     float tailDistance = length(tail);
 

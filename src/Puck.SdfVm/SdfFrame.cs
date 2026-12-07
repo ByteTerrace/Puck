@@ -301,6 +301,16 @@ public readonly record struct SdfViewQuality {
         .5f => .5f,
         _ => throw new ArgumentOutOfRangeException(paramName: nameof(SkyFieldScale)),
     };
+    /// <summary>Gets the output pixels a texel of the particles' light spans along each side: one draws a particle as thin
+    /// as a pixel at four times the buffer and its atomics, two draws it at least two pixels wide; zero reads as two.</summary>
+    public int ParticleLightTexel { get; init; }
+    /// <summary>Gets the validated particle light texel, with the default zero reading as two.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The texel is neither zero, one nor two.</exception>
+    public int ParticleLightTexelPixels => ParticleLightTexel switch {
+        0 or 2 => 2,
+        1 => 1,
+        _ => throw new ArgumentOutOfRangeException(paramName: nameof(ParticleLightTexel)),
+    };
     /// <summary>Publishes only geometry, with premultiplied color and its coverage in alpha, for a far sky layer.
     /// The composite omits background sky and air on uncovered rays. Restrictions retain the consumer's output form.</summary>
     public bool GeometryOnly { get; init; }
@@ -327,6 +337,7 @@ public readonly record struct SdfViewQuality {
     /// <returns>The restricted quality.</returns>
     public SdfViewQuality Restrict(in SdfViewQuality other) => new() {
         SkyFieldScale = MathF.Min(x: SkyFieldFraction, y: other.SkyFieldFraction),
+        ParticleLightTexel = Math.Max(val1: ParticleLightTexelPixels, val2: other.ParticleLightTexelPixels),
         GeometryOnly = GeometryOnly,
         DisableAmbientOcclusion = (DisableAmbientOcclusion || other.DisableAmbientOcclusion),
         DisableSoftShadows = (DisableSoftShadows || other.DisableSoftShadows),

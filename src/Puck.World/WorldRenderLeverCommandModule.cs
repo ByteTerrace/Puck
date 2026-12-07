@@ -63,7 +63,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             ? "on"
             : "off")} dynamic-resolution={(settings.DynamicResolution
             ? "on"
-            : "off")} render-scale={RenderScaleName(scale: settings.RenderScale)} upscale={UpscaleSharpnessName(sharpness: settings.UpscaleSharpness)} sky={SkyQualityName(tier: settings.SkyQuality)} sky-field-scale={settings.SkyFieldScale.ToString(format: "0.###", provider: CultureInfo.InvariantCulture)} indirect={settings.IndirectTier.ToString().ToLowerInvariant()} distant-shadows={DistantShadowsName(map: settings.DistantShadows)} far-shadows={FarShadowsName(rate: settings.FarShadows)} shadow-texels={WorldRenderSettings.ResolveShadowTexels(row: settings.ShadowTexels)} indirect-budget={IndirectBudgetName(budget: settings.IndirectBudget)} views-rate={(settings.ViewsRate ?? SdfViewsRate.Full).MaxRate} reflections={ReflectionsName(reflections: settings.Reflections)}]";
+            : "off")} render-scale={RenderScaleName(scale: settings.RenderScale)} upscale={UpscaleSharpnessName(sharpness: settings.UpscaleSharpness)} sky={SkyQualityName(tier: settings.SkyQuality)} sky-field-scale={settings.SkyFieldScale.ToString(format: "0.###", provider: CultureInfo.InvariantCulture)} indirect={settings.IndirectTier.ToString().ToLowerInvariant()} distant-shadows={DistantShadowsName(map: settings.DistantShadows)} far-shadows={FarShadowsName(rate: settings.FarShadows)} shadow-texels={WorldRenderSettings.ResolveShadowTexels(row: settings.ShadowTexels)} indirect-budget={IndirectBudgetName(budget: settings.IndirectBudget)} views-rate={(settings.ViewsRate ?? SdfViewsRate.Full).MaxRate} reflections={ReflectionsName(reflections: settings.Reflections)} particles={(settings.ParticleQuality ?? SdfParticleQuality.Default).Budget}/{(settings.ParticleQuality ?? SdfParticleQuality.Default).LightTexel}px]";
     }
     // The screen-space reflections' spelling in an echo: off, or the cell's name and the step budget.
     private static string ReflectionsName(SdfScreenReflections? reflections) => ((reflections is { } value)
@@ -376,6 +376,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         link.SubmitSessionLever(lever: WorldSessionLevers.ReflectionsPolicy(reflections: preset.Reflections), principal: principal);
         link.SubmitSessionLever(lever: WorldSessionLevers.SurfaceQualityPolicy(surface: preset.Surface), principal: principal);
         link.SubmitSessionLever(lever: WorldSessionLevers.ParkingPolicy(parking: preset.Parking), principal: principal);
+        link.SubmitSessionLever(lever: WorldSessionLevers.ParticleQualityPolicy(particles: preset.Particles), principal: principal);
         link.SubmitSessionLever(lever: WorldSessionLevers.IndirectBudgetPolicy(preset: preset), principal: principal);
         link.SubmitSessionLever(lever: new WorldSessionLever(Section: WorldSection.Render, Name: WorldSessionLevers.NestedTable, A: 0d, View: table), principal: principal);
         SubmitLever(

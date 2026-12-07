@@ -110,6 +110,9 @@ public static class WorldApplicationDefaults {
 /// device. Absent keeps the engine's 2048.</param>
 /// <param name="Parking">The residency-parking timings on this device (<see cref="SdfResidencyParking"/>): pressed/let-go
 /// wait, idle wait, parked-lighting lifetime and wake hold, in seconds. Absent runs <see cref="SdfResidencyParking.None"/>.</param>
+/// <param name="Particles">The particles a view draws on this device (<see cref="SdfParticleQuality"/>): how many its
+/// emitters generate together and the output pixels a texel of their light spans. Absent runs
+/// <see cref="SdfParticleQuality.Default"/>.</param>
 [method: JsonConstructor]
 public readonly record struct WorldQualityPreset(
     ShadowTier Shadows,
@@ -135,7 +138,8 @@ public readonly record struct WorldQualityPreset(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ShadowTexels = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfScreenReflections? Reflections = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSurfaceQuality? Surface = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfResidencyParking? Parking = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfResidencyParking? Parking = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfParticleQuality? Particles = null
 ) {
     /// <summary>The fewest texels a side <see cref="ShadowTexels"/> takes.</summary>
     public const int MinShadowTexels = 256;
@@ -207,6 +211,9 @@ public sealed record WorldRenderLane(
 /// <param name="Accelerates">Whether a particle starts each crossing of the cell's fastest axis at rest and gathers
 /// speed steadily, crossing in the time <paramref name="Velocity"/> gives, as a thing let fall does: its speed there
 /// runs from nothing to twice the velocity's. Absent is false, a steady drift.</param>
+/// <param name="Yaw">The turn of the cell about the world's up, degrees, so its axes lie along an edge that runs across
+/// the world's (a drip line under a diagonal eave). <paramref name="Extent"/> and the fastest axis are the turned cell's;
+/// <paramref name="Velocity"/> stays in world axes. Absent is zero.</param>
 public sealed record WorldRenderParticles(
     [property: DocumentText("a particle emitter's name")] string Name,
     [property: DocumentUnit("m")] DocumentVector3 Extent,
@@ -224,7 +231,8 @@ public sealed record WorldRenderParticles(
     bool Lands = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderParticleBurst? Burst = null,
     [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? At = null,
-    bool Accelerates = false
+    bool Accelerates = false,
+    [property: DocumentUnit("deg")] float Yaw = 0f
 ) {
     /// <summary>The most emitters the composed document holds (<see cref="SdfParticles.MaxEmitters"/>).</summary>
     public const int MaxEmitters = SdfParticles.MaxEmitters;

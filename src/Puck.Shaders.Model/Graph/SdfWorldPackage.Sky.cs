@@ -26,11 +26,15 @@ public static partial class SdfWorldPackage {
     /// the output pixels whose exposed luminance falls in its log bin, which the composite adds to and its recorder reads
     /// back (<c>uint</c>).</summary>
     public const string ExposureMeterWritten = "exposureMeterRW";
-    /// <summary>The particles' light at half the output extent, <see cref="ParticleLightTexelWords"/> words a texel (fixed
-    /// point, <c>SDF_PARTICLE_LIGHT_SCALE</c> a nit), which the particle pass adds every visible particle into and the
-    /// composite adds to its pixel before the exposure (<c>uint</c>). The composite's recorder owns it and clears it before
-    /// the particle pass; a buffer shorter than the grid (the tables' dummy, bound while no particle flies) holds none.</summary>
+    /// <summary>The particles' light over the output extent, a texel spanning <see cref="ParticleLightTexel"/> output pixels
+    /// a side, <see cref="ParticleLightTexelWords"/> words a texel (fixed point, <c>SDF_PARTICLE_LIGHT_SCALE</c> a nit),
+    /// which the particle pass adds every visible particle into and the composite adds to its pixel before the exposure
+    /// (<c>uint</c>). The composite's recorder owns it and clears it before the particle pass; a buffer shorter than the
+    /// grid (the tables' dummy, bound while no particle flies) holds none.</summary>
     public const string ParticleLightWritten = "particleLightRW";
+    /// <summary>The output pixels a texel of the particles' light spans along each axis, one or two: the view's quality
+    /// (<c>uint</c>).</summary>
+    public const string ParticleLightTexel = "particleLightTexel";
     /// <summary>The fixed-point steps a nit of the particles' light (<see cref="ParticleLightWritten"/>) holds: a word
     /// reaches about sixteen million nits, and a particle adds no less than a step's share.</summary>
     public const float ParticleLightScale = 256f;
@@ -88,6 +92,7 @@ public static partial class SdfWorldPackage {
             Value(name: ResolvedSurface, type: ShaderValueType.Uint),
             Value(name: SkyFieldExtent, type: ShaderValueType.Uint2),
             Value(name: ExposureCenter, type: ShaderValueType.Float),
+            Value(name: ParticleLightTexel, type: ShaderValueType.Uint),
             ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: (SkyViewCount * SkyViewRows), name: SkyViews, type: ShaderValueType.Float4),
             ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: (ParticleEmitterCount * 2), name: ParticleDrift, type: ShaderValueType.Float4),
             ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, length: SkyViewCount, name: SkyViewImages, type: ShaderValueType.Float4),

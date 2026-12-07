@@ -1053,6 +1053,11 @@
                 "description": "Whether a particle starts each crossing of the cell\u0027s fastest axis at rest and gathers speed steadily, crossing in the time Velocity gives, as a thing let fall does: its speed there runs from nothing to twice the velocity\u0027s. Absent is false, a steady drift.",
                 "type": "boolean",
                 "default": false
+              },
+              "yaw": {
+                "description": "The turn of the cell about the world\u0027s up, degrees, so its axes lie along an edge that runs across the world\u0027s (a drip line under a diagonal eave). Extent and the fastest axis are the turned cell\u0027s; Velocity stays in world axes. Absent is zero.",
+                "type": "number",
+                "default": 0
               }
             },
             "required": [
@@ -10958,6 +10963,27 @@
       "additionalProperties": false,
       "title": "SdfResidencyParking"
     },
+    "SdfParticleQuality": {
+      "description": "The particles one view draws on a device: how many its emitters may generate together, and how fine the light they add is.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "budget": {
+          "description": "The most particles the view\u0027s emitters generate together, shared out by need, from MinBudget through MaxParticles.",
+          "type": "integer",
+          "default": 262144
+        },
+        "lightTexel": {
+          "description": "The output pixels a texel of the particles\u0027 light spans along each side: 1 draws a particle as thin as a pixel at four times the buffer and its atomics, 2 draws it at least two pixels wide.",
+          "type": "integer",
+          "default": 2
+        }
+      },
+      "additionalProperties": false,
+      "title": "SdfParticleQuality"
+    },
     "WorldQualityPreset": {
       "type": [
         "object",
@@ -11096,6 +11122,11 @@
         "parking": {
           "$ref": "#/$defs/SdfResidencyParking",
           "description": "The residency-parking timings on this device (SdfResidencyParking): pressed/let-go wait, idle wait, parked-lighting lifetime and wake hold, in seconds. Absent runs None.",
+          "default": null
+        },
+        "particles": {
+          "$ref": "#/$defs/SdfParticleQuality",
+          "description": "The particles a view draws on this device (SdfParticleQuality): how many its emitters generate together and the output pixels a texel of their light spans. Absent runs Default.",
           "default": null
         }
       },

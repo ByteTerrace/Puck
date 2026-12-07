@@ -134,9 +134,11 @@ kernels already share. Three kinds of birth:
 
 Particles are drawn by a compute kernel (`passes/sdf-particles.comp.hlsl`), one invocation a particle, the emitters'
 first and the motes after, which the composite's recorder dispatches before the composite. A particle is a streak
-along the path it covers in the emitter's exposure time, or a point. The kernel walks the streak a texel at a time and
-adds its light to the composite's particle light (`frame/sdf-particle-light.hlsli`), a half-resolution fixed-point
-buffer the composite adds before the exposure, outside the temporal history, so the bloom spreads it. Each particle is
+along the path it covers in the emitter's exposure time, or a point; each texel along it holds the particle for its
+width's share of the path, so a streak carries its particle's light however long the exposure draws it. The kernel
+walks the streak a texel at a time and adds its light to the composite's particle light
+(`frame/sdf-particle-light.hlsli`), a fixed-point buffer of one or two output pixels a texel by the view's quality,
+which the composite adds before the exposure, outside the temporal history, so the bloom spreads it. Each particle is
 lit by the sky's radiance overhead, by the air's directional lights and by the point lights of the light grid's cell
 that holds it, by an authored share and phase. A step behind the surface the composite composes at its pixel is
 dropped.
@@ -165,8 +167,9 @@ as [the weather decision](../decisions/engine-design.md#weather-is-a-regions-com
 
 **Authored surface.** `render.particles[]` (`WorldRenderParticles`) carries `name`, `extent`, `velocity`, `density`
 (bindable to state), `speedSpread`, `exposure`, `width`, `scatter`, `phase`, `emission` and `luminance`, `fade` and
-`seed`, `lands` (false), `burst { count, life, speed, lift, gravity }` (none), `at` (absent: about each view) and
-`accelerates` (false). A frame draws at most `SdfParticleEmitter.MaxParticles` particles a view, shared out by need:
+`seed`, `lands` (false), `burst { count, life, speed, lift, gravity }` (none), `at` (absent: about each view),
+`accelerates` (false) and `yaw` (0: the cell's turn about the world's up). A view draws at most its quality tier's
+particle budget (`particles { budget, lightTexel }`, up to `SdfParticles.MaxParticles`), shared out by need:
 an emitter that wants no more than an even share of what is left takes what it wants and the rest split the
 remainder. One held to less keeps its density in a smaller cell, or, anchored, keeps its cell at a lower density.
 
@@ -178,7 +181,8 @@ distance, and the glass pass's own refraction where a pane stands in front of it
 **Why compute, not a blended draw.** A graphics pass can only replace its target (`ShaderPipelineBlend.Additive` is
 refused, and neither backend's pipeline description carries a blend). The motes already added light through a
 fixed-point buffer with `InterlockedAdd`, so a second route to the same sum would have been a second system. The price is
-the buffer's grid: half the output's, so a streak is at least two output pixels wide and soft.
+the buffer's grid: at two output pixels a texel a streak is at least two pixels wide and soft, and at one the buffer and
+its atomics are four times as many, which each tier chooses.
 
 ### The ground window
 
@@ -294,12 +298,11 @@ before the next.
    deck's light; a mid-dark wet yard whose pools ring with drops and throw crown splashes; dry, matte ground under the
    porch; beads that glint on the glass; coursed masonry darkening at its foot, slated roofs, and the toon treatment
    on every row. What still falls short, most severe first:
-   - The rain is a dense curtain everywhere the moon lights it, so a streak by a lantern stands out less than the
-     place asks. Its causes are engine gaps: a streak is lit as a rod rather than a drop, and nothing in the air is
-     shadowed ([rendering's P23 and P22](rendering.md#p23-generated-particles)).
-   - The porch's drips scatter in a wide cloud rather than falling from its edge: a drip line cannot turn along its
-     edge or land under its cover ([P23](rendering.md#p23-generated-particles),
-     [P24](rendering.md#p24-rain-shelter-along-the-way-the-rain-falls)).
+   - The rain reads as thin pale streaks at a slant, faint against the dark and brightest against the fogged sky, and
+     the porch's drips hang in a line under its edge; but nothing in the air is shadowed, so a lantern behind the hut
+     still lights the rain in front of it and the moon lights the drips under the porch
+     ([rendering's P22](rendering.md#p22-light-arriving-at-a-point-in-the-air)), and a drip born under a cover has no
+     ground to land on ([P24](rendering.md#p24-rain-shelter-along-the-way-the-rain-falls)).
    - The masonry reads as cut blocks rather than rubble, and the cel band hides its relief; the hillside up close is
      one slab with a value breakup.
    - A lantern's pool on the cobbles is small beside its reflection.
@@ -317,8 +320,8 @@ Each gap the lab met lives with the area that owns it, with its design:
   rate survey judge a surface's gloss from its palette row, not its program.
 - [P22](rendering.md#p22-light-arriving-at-a-point-in-the-air): particles are not shadowed, and a bounded medium
   takes one light sample at its centre.
-- [P23](rendering.md#p23-generated-particles): a streak is lit as a rod of water; the particle light's grid is half
-  the output's; the quality tiers set no particle budget; a drip line is an axis-aligned box culled under any cover.
+- [P23](rendering.md#p23-generated-particles-what-is-left): a full-scale particle light and a diagonal drip line, both
+  to read.
 - [P24](rendering.md#p24-rain-shelter-along-the-way-the-rain-falls): the ground window holds one static height a
   column about the first view, walks a landing back eight columns and throws a burst as if the surface faced up, and
   no speaker can read the cover over its listener.

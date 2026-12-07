@@ -32,6 +32,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     private static readonly int SkyViewsOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.SkyViews));
     private static readonly int ExposureCenterOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ExposureCenter));
     private static readonly int ParticleDriftOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ParticleDrift));
+    private static readonly int ParticleLightTexelOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ParticleLightTexel));
     private const ulong MeterBytes = (SdfExposure.MeterWords * sizeof(uint));
     // The interface's image members a port reads through, and those a port writes through.
     private static readonly string[] SampledMembers = [SdfWorldPackage.LitImage, SdfWorldPackage.SkyBaseImage, .. SdfWorldPackage.SkyUpperImages];
@@ -77,8 +78,8 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     // The composite's image meter, one slot each; empty for the sky.
     private readonly MeterSlot[] m_meters;
     private readonly RenderGraphSlotResults<MeterSlot>? m_meterCopies;
-    // The composite's particle light, one buffer a frame slot, made when a frame first carries particles and sized to half
-    // the output extent (ParticleLightBytes); the buffer each slot's pass set binds at the particle light member (the
+    // The composite's particle light, one buffer a frame slot, made when a frame first carries particles and sized to the
+    // output extent over the view's particle light texel (ParticleLightBytes); the buffer each slot's pass set binds at the particle light member (the
     // tables' dummy until a particle flies); and the composite's recordings since the last that carried one. Like the
     // meter, each slot's buffer is touched only by that slot's recordings, which the slot's fence orders, so one is
     // replaced or given back only as its slot records again.
@@ -203,6 +204,9 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[(SkyFieldExtentOffset + sizeof(uint))..], value: fieldHeight);
         BinaryPrimitives.WriteSingleLittleEndian(destination: recording.PassBlock[ExposureCenterOffset..], value: Math.Clamp(value: frame.Exposure.Center, min: 0f, max: 1f));
         WriteParticleDrift(block: recording.PassBlock.Slice(start: ParticleDriftOffset, length: (SdfWorldPackage.ParticleEmitterCount * 2 * 16)), clock: frame.Clock, emitters: tables.ParticleEmitters);
+        var particleTexel = (uint)frame.Views[index].Quality.ParticleLightTexelPixels;
+
+        BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[ParticleLightTexelOffset..], value: particleTexel);
         var set = m_sets.PassSet(slot: recording.Slot);
 
         m_work.Write(passSet: set, recording: recording);
@@ -211,7 +215,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         BindInfinityViews(sky: frame.Sky, view: frame.Views[index], recording: in recording, set: set, tables: tables);
         var pipeline = tables.Pipeline(kernel: m_kernel);
         var meter = ((m_kernel == SdfKernel.Composite) ? m_meters[recording.Slot] : null);
-        var particles = ((m_kernel == SdfKernel.Composite) ? BindParticleLight(recording: in recording, set: set, tables: tables) : null);
+        var particles = ((m_kernel == SdfKernel.Composite) ? BindParticleLight(recording: in recording, set: set, tables: tables, texel: particleTexel) : null);
 
         // The clears precede the bindings, as a Direct3D 12 clear sets descriptor heaps of its own. The slot's histogram
         // and particle light rest shader-readable between recordings, and their previous use completed with the slot's fence.
@@ -220,7 +224,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
             ToShader(buffer: meter.Histogram, recorder: recording.Recorder, commandBuffer: recording.CommandBuffer, source: GpuAccess.TransferWrite);
         }
         if (particles is not null) {
-            recording.Recorder.ClearStorageBuffer(bufferHandle: particles.BufferHandle, commandBufferHandle: recording.CommandBuffer, sizeBytes: ParticleLightBytes(width: recording.Width, height: recording.Height));
+            recording.Recorder.ClearStorageBuffer(bufferHandle: particles.BufferHandle, commandBufferHandle: recording.CommandBuffer, sizeBytes: ParticleLightBytes(width: recording.Width, height: recording.Height, texel: particleTexel));
             ToShader(buffer: particles, recorder: recording.Recorder, commandBuffer: recording.CommandBuffer, source: GpuAccess.TransferWrite);
 
             // The particle pass reads the same pass and World sets as the composite, so its particles see the frame the
@@ -282,20 +286,21 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
             rows[((2 * index) + 1)] = new Vector4(value: whole, w: 0f);
         }
     }
-    // The bytes of the particle light at half an output extent, rounded up: the grid the particle pass and the composite
-    // agree on (sdfParticleLightGrid).
-    private static ulong ParticleLightBytes(uint width, uint height) =>
-        ((ulong)(((width + 1u) / 2u) * ((height + 1u) / 2u)) * (ulong)(SdfWorldPackage.ParticleLightTexelWords * sizeof(uint)));
+    // The bytes of the particle light over an output extent, a texel `texel` pixels a side, rounded up: the grid the
+    // particle pass and the composite agree on (sdfParticleLightGrid).
+    private static ulong ParticleLightBytes(uint width, uint height, uint texel) =>
+        ((ulong)(((width + (texel - 1u)) / texel) * ((height + (texel - 1u)) / texel)) * (ulong)(SdfWorldPackage.ParticleLightTexelWords * sizeof(uint)));
     // Binds the slot's particle light while the frame's emitters or form bands generate particles, made or grown to the
-    // output's half extent, and returns it; binds the tables' dummy otherwise, which the kernels read as no particles, and
-    // returns null. A slot's buffer is replaced or given back only as that slot records, after its previous use completed.
-    private IGpuBuffer? BindParticleLight(in RenderGraphPackageRecording recording, nint set, SdfWorldTables tables) {
+    // output's grid at `texel` pixels a texel, and returns it; binds the tables' dummy otherwise, which the kernels read as
+    // no particles, and returns null. A slot's buffer is replaced or given back only as that slot records, after its
+    // previous use completed.
+    private IGpuBuffer? BindParticleLight(in RenderGraphPackageRecording recording, nint set, SdfWorldTables tables, uint texel) {
         var slot = recording.Slot;
         var bound = tables.DummyBuffer;
         IGpuBuffer? light = null;
 
         if ((tables.FormMoteTotal > 0) || (tables.ParticleTotal > 0)) {
-            var bytes = ParticleLightBytes(width: recording.Width, height: recording.Height);
+            var bytes = ParticleLightBytes(width: recording.Width, height: recording.Height, texel: texel);
 
             m_particleIdle = 0;
             if ((m_particleLight[slot] is not { } held) || (held.SizeBytes < bytes)) {

@@ -63,6 +63,8 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
     private WorldRenderSky? m_sky;
     private WorldSkyAudition? m_layers;
     private int m_layersRevision;
+    // The particles the last full resolution shared out among the emitters (SdfParticleQuality.Budget).
+    private int m_particleBudget = SdfParticles.MaxParticles;
 
     // Each expanded layer's label (WorldSkyLayers.LabelsOf), and where the last resolution wrote it in the stack.
     private string?[] m_skyLabels = [];
@@ -99,10 +101,12 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
     /// <param name="skyQuality">The sky's quality tier (<c>world.sky-quality</c>), or <see langword="null"/> for the
     /// definition's boot tier (<c>render.skyQuality</c>).</param>
     /// <param name="layers">Session-only solo and mute controls for the authored sky rows. Atmosphere remains separate.</param>
+    /// <param name="particleBudget">The most particles the frame's emitters generate together in a view (the device's
+    /// <see cref="SdfParticleQuality.Budget"/>), or <see langword="null"/> for <see cref="SdfParticles.MaxParticles"/>.</param>
     /// <returns>The lights, sky and immutable indirect controls.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="definition"/> or <paramref name="mirror"/> is
     /// <see langword="null"/>.</exception>
-    public WorldResolvedEnvironment Resolve(WorldDefinition definition, int revision, WorldStateMirror mirror, Func<WorldAnchor, SdfAnchor?>? resolveLightAnchor = null, WorldShadowSettings? shadows = null, WorldShadowSelection? shadowSelection = null, SdfSkyTier? skyQuality = null, WorldSkyAudition? layers = null) {
+    public WorldResolvedEnvironment Resolve(WorldDefinition definition, int revision, WorldStateMirror mirror, Func<WorldAnchor, SdfAnchor?>? resolveLightAnchor = null, WorldShadowSettings? shadows = null, WorldShadowSelection? shadowSelection = null, SdfSkyTier? skyQuality = null, WorldSkyAudition? layers = null, int? particleBudget = null) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: mirror);
 
@@ -134,8 +138,10 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
             m_revision = revision;
         }
 
+        var budget = Math.Clamp(value: (particleBudget ?? SdfParticles.MaxParticles), min: SdfParticleQuality.MinBudget, max: SdfParticles.MaxParticles);
+
         if (
-            moved || !ReferenceEquals(objA: layers, objB: m_layers) || ((layers?.Revision ?? 0) != m_layersRevision) ||
+            moved || (budget != m_particleBudget) || !ReferenceEquals(objA: layers, objB: m_layers) || ((layers?.Revision ?? 0) != m_layersRevision) ||
             !ReferenceEquals(
             objA: mirror,
             objB: m_mirror
@@ -144,6 +150,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
             m_clocks.Moved(mirror: mirror) ||
             BoundSlotMoved(mirror: mirror)
         ) {
+            m_particleBudget = budget;
             ResolveAgain(definition: definition, layers: layers, mirror: mirror);
         } else if ((m_integrals.Count > 0) && (mirror.Presented != m_tick)) {
             AdvanceIntegrals(mirror: mirror);
@@ -276,7 +283,8 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
     }
 
     // The world's particle emitters (render.particles), each bindable resolved through the one binding path. The frame's
-    // particles are shared out by need: an emitter that wants no more than an even share of what is left takes what it
+    // particles, the device's budget (m_particleBudget), are shared out by need: an emitter that wants no more than an
+    // even share of what is left takes what it
     // wants, and the rest split what remains. One held to less keeps its density in a smaller cell about each view, or,
     // anchored, keeps its cell at a lower density. The list the last resolution published is kept while every emitter
     // resolves as it did, so the frame's sampled table stands.
@@ -294,7 +302,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
             grants[index] = -1d;
         }
 
-        var left = ((double)SdfParticleEmitter.MaxParticles);
+        var left = ((double)m_particleBudget);
         var open = resolved.Length;
 
         // Each round grants every emitter that fits an even share of what is left; a round that grants none leaves only
@@ -335,6 +343,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
                 Phase = emitter.Phase,
                 Scatter = Rgb(color: emitter.Scatter, fallback: Vector3.Zero, mirror: mirror),
                 Seed = emitter.Seed,
+                Yaw = (float.IsFinite(f: emitter.Yaw) ? (emitter.Yaw * (MathF.PI / 180f)) : 0f),
                 SpeedSpread = emitter.SpeedSpread,
                 Velocity = (emitter.Velocity?.Value ?? Vector3.Zero),
                 Width = emitter.Width,

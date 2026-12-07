@@ -34,6 +34,11 @@ public sealed partial class WorldRenderSettings {
     /// <see langword="null"/> for <see cref="SdfResidencyParking.None"/>. Boots at <c>render.parking</c>; a quality
     /// preset's row (the device table) moves it live.</summary>
     public SdfResidencyParking? Parking { get => m_parking; set { m_parking = value; m_revision++; } }
+    private SdfParticleQuality? m_particleQuality;
+    /// <summary>The particles a view draws (<see cref="SdfParticleQuality"/>), or <see langword="null"/> for
+    /// <see cref="SdfParticleQuality.Default"/>. A quality preset's <c>particles</c> row writes it through the
+    /// <c>particle-quality</c> lever.</summary>
+    public SdfParticleQuality? ParticleQuality { get => m_particleQuality; set { m_particleQuality = value; m_revision++; } }
     private WorldFarShadows? m_farShadows;
     private WorldRenderIndirectBudget? m_indirectBudget;
     private bool m_cadenceGate;

@@ -98,7 +98,7 @@ public static class SdfFrameSampled {
     /// <summary>The most particle emitters one frame's table holds.</summary>
     public const int MaxEmitters = SdfParticles.MaxEmitters;
     /// <summary>The most particles one frame's emitters generate together in a view.</summary>
-    public const int MaxParticles = (1 << 18);
+    public const int MaxParticles = SdfParticles.MaxParticles;
     /// <summary>The words of one particle emitter.</summary>
     public const int EmitterWords = 32;
     /// <summary>An emitter's particle count.</summary>
@@ -130,6 +130,9 @@ public static class SdfFrameSampled {
     public const uint EmitterAcceleratesFlag = 4u;
     /// <summary>The centre of an anchored emitter's cell, three floats of world metres.</summary>
     public const int EmitterAnchorWord = 28;
+    /// <summary>The turn of an emitter's cell about the world's up, a float of radians; the extent and velocity words are
+    /// the turned cell's.</summary>
+    public const int EmitterYawWord = 7;
     /// <summary>The most particles one landing throws.</summary>
     public const int MaxBurst = SdfParticles.MaxBurst;
     /// <summary>What a landing throws, four floats: the seconds each thrown particle flies, the speed it leaves at in

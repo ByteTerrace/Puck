@@ -26,7 +26,7 @@ Measure the prewarmed player build on the RTX 2060 at 1920×1080 (`table=rtx2060
 - **P20 — Visibility observations:** isolate the 1-code lit difference between frustum and occlusion culling; observe VRR at 60+ Hz (`world.target vrr`, `world.rates`); make `WorldViewGraphHost.Rates` rate camera views filmed onto in-world screens by their glass size as session views already do.
 - **P21 — A program's gloss before views:** the reflection pass and the rate survey read a material's glossiest envelope, bounded over its program, instead of its row ([the design](#p21-a-programs-gloss-reaches-the-passes-before-views)).
 - **P22 — Light in the air:** one function lights a point in the air through its lights' shadows, for particles and every sample of a bounded medium ([the design](#p22-light-arriving-at-a-point-in-the-air)).
-- **P23 — Generated particles:** a streak spreads a drop's light over its path; the tiers set the particle budget and the particle light's scale; a drip line turns and lands under its cover ([the design](#p23-generated-particles)).
+- **P23 — Generated particles:** a full-scale particle light on the high tier, and a diagonal drip line, both to read ([what is left](#p23-generated-particles-what-is-left)).
 - **P24 — Rain shelter:** a depth entry along the rain's way replaces the ground window for landing, a surface's shelter, drips and the listener ([the design](#p24-rain-shelter-along-the-way-the-rain-falls)).
 ## P14: bake quality
 
@@ -632,53 +632,17 @@ medium: its steps times the lights of its cells; the lab's lantern glow volumes 
 the drips under the porch are dark where the porch hides the moon, and a lantern's glow falls off from the lamp
 outward (`world.view.pick` reads its luminance at two radii); `world.gpu-timing` reads `composite` before and after.
 
-## P23: generated particles
+## P23: generated particles, what is left
 
-**The gaps.**
+A streak spreads its particle's light over its path, the quality tiers set the particle budget and the particle light's
+texel (`particles { budget, lightTexel }`), and an emitter's cell turns (`yaw`). Two readings are left:
 
-- *A streak is lit as a rod of water.* Each texel a streak covers adds its emitter's whole scatter of the light there,
-  weighted by its width's share of the texel, so a streak's light grows with its length (its speed times the
-  exposure). A drop's fixed light spreads over the path it covers: a texel holds it for the drop's width over the
-  path's length of the exposure (Garg and Nayar's streak opacity, about 2 % for the standard's rain). The rain's
-  brightness is therefore set by `scatter` alone, at about fifty times what its drops return.
-- *The particle light's grid is half the output's* (`frame/sdf-particle-light.hlsli`), so a streak is at least two
-  output pixels wide.
-- *The quality tiers set no particle budget.* Every view takes up to `SdfParticleEmitter.MaxParticles`
-  (`WorldEnvironmentResolve` shares it out), whatever its device.
-- *A drip line is an axis-aligned box in an open ground column.* An anchored emitter's cell does not turn, so an edge
-  across the axes takes a box as wide as its diagonal; and a particle born under the highest surface of its column is
-  culled (`sdfParticleEmitted`'s `world.y < over` test runs for anchored emitters too), so a drip closer to its lip
-  than a column is never drawn.
-
-**The questions.** How much of a drop's light does a texel it crosses hold? How fine is the particle light, and how
-many particles may a view draw, on each device? Which way does a drip line run, and where does a drop born under a
-cover land?
-
-**What answers them today.** The streak walk (`sdfParticleStreak`) sets the share; `SdfSkyRecorder.ParticleLightBytes`
-fixes the grid at half; the quality tiers (`WorldQualityPreset`, the tables in `worlds/standard/quality.puck`) set every
-other per-device cost; the anchored cell is the emitter's `extent` about `at`, in world axes.
-
-**The design.**
-- The streak walk spreads the drop's light over its path: each step adds the light times the drop's projected width
-  over the streak's projected length, so a streak's whole light is a disc of its width, and a streak seen end-on
-  (looking up into the rain) is a bright point. `scatter` becomes what a drop returns of the light that reaches it,
-  and the standard authors its rain again by it, its density and its phase.
-- The tiers carry a particle budget (the share-out's total) and the particle light's scale (one texel an output pixel,
-  or one a 2×2 block), as `WorldQualityPreset` fields the standard's tables set and `world.quality` writes; the 2^18
-  ceiling stays the kernel's.
-- An anchored emitter takes a turn (`yaw`, degrees about the world's up), so its cell lies along its edge, and lands
-  on whatever its view shows below its lip ([P24](#p24-rain-shelter-along-the-way-the-rain-falls)'s landing).
-
-**Neutral defaults and authored surface.** An emitter's defaults stay a white unlit disc of one unit, and `yaw`
-defaults to 0. A tier that names no particle fields draws at the kernel's ceiling at half scale.
-
-**Budget.** The drop's share costs one multiply a step. A full-scale grid is four times the buffer (about 50 MiB at
-1920×1080) and its atomics; the high tier on the 4070 and the Steam Machine is measured before it takes it.
-
-**Done when.** The waystation's streaks read as faint lines away from the lanterns and bright beside them at the
-standard's retuned values (captures of the lantern and overview views); `world.quality low` draws the low tier's
-budget (the particle total in `world.counters`); a drip line along a diagonal edge drops from the whole lip and not
-beside it.
+- *A full-scale particle light on the high tier.* Every tier draws two output pixels a texel. One a pixel is four times
+  the buffer (about 50 MiB at 1920×1080) and its atomics: read `composite` under the quiet lease at the waystation's
+  lantern view on the RTX 4070 and the Steam Machine with a table of `lightTexel: 1`, and give it to the device whose
+  bar holds it. *Check:* the reading names its window, and captures show streaks a pixel wide.
+- *A drip line along a diagonal edge.* The waystation's drip lines lie along the world's axes. *Check:* a lab drip line
+  across them drops from the whole lip and not beside it.
 
 ## P24: rain shelter along the way the rain falls
 

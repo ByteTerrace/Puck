@@ -642,9 +642,12 @@ but a disc.
   stands while the particles move. Each invocation places one particle about
   the view, lights it (the sky's radiance overhead, the air's directional
   lights and the point lights of its light-grid cell, none shadowed), walks its
-  streak a texel at a time, drops the steps behind the composed surface, and
-  adds the rest to the particle light: a fixed-point buffer at half the
-  output's size, which the composite adds before the exposure. The form
+  streak a texel at a time, each texel holding the particle for its width's
+  share of the streak's length, drops the steps behind the composed surface,
+  and adds the rest to the particle light: a fixed-point buffer of one or two
+  output pixels a texel (the view's quality tier, `particles.lightTexel`),
+  which the composite adds before the exposure. The tier's budget
+  (`particles.budget`) bounds the particles a view's emitters share out. The form
   bands' motes write the same buffer. An anchored emitter's cell stands at
   its own world position instead of about the view, and one that accelerates
   moves each particle across the cell from rest, as a thing let fall. An

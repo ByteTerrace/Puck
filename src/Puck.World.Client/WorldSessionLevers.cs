@@ -74,6 +74,9 @@ public static partial class WorldSessionLevers {
     /// <summary>The residency-parking timings: pressed seconds in lane A (negative restores unauthored default), idle
     /// seconds in lane B, parked-lighting lifetime in lane C and wake hold seconds in lane D.</summary>
     public const string Parking = "parking";
+    /// <summary>The particles a view draws: the budget in lane A (zero or less restores the engine default) and the particle
+    /// light's texel in pixels in lane B.</summary>
+    public const string ParticleQuality = "particle-quality";
     /// <summary>The quality table whose nested-view table the presentation runs, named in
     /// <see cref="WorldSessionLever.View"/> (<see cref="WorldRenderSettings.NestedTable"/>); no name runs the world's.</summary>
     public const string NestedTable = "nested-table";
@@ -166,6 +169,13 @@ public static partial class WorldSessionLevers {
             C: row.ForgetLightingSeconds,
             D: row.WakeHoldSeconds)
         : new(Section: WorldSection.Render, Name: Parking, A: -1d);
+    /// <summary>Creates the one lever that installs a preset's particle budget and light texel, or restores the engine's
+    /// default for a preset that authors none.</summary>
+    /// <param name="particles">The particle row, or <see langword="null"/> for none.</param>
+    /// <returns>The budget and texel in one accepted settings write.</returns>
+    public static WorldSessionLever ParticleQualityPolicy(SdfParticleQuality? particles) => (particles is { } row)
+        ? new(Section: WorldSection.Render, Name: ParticleQuality, A: row.Budget, B: row.LightTexel)
+        : new(Section: WorldSection.Render, Name: ParticleQuality, A: 0d);
     /// <summary>Creates the one lever that installs a preset's irradiance budget, or hands the volume back to each world's own
     /// for a preset that authors none.</summary>
     /// <param name="preset">The authored quality row.</param>
@@ -423,6 +433,19 @@ public static partial class WorldSessionLevers {
                 return;
             }
             settings.Parking = parking;
+        });
+        sink.Register(name: ParticleQuality, setter: lever => {
+            if (lever.A <= 0d) {
+                settings.ParticleQuality = null;
+                return;
+            }
+            var particles = new SdfParticleQuality(Budget: (int)lever.A, LightTexel: (int)lever.B);
+
+            if (particles.Refusal(path: ParticleQuality) is { } refusal) {
+                WorldClientDiagnostics.Report(channel: "world.quality", text: $"{refusal} — lever dropped");
+                return;
+            }
+            settings.ParticleQuality = particles;
         });
         return sink;
     }

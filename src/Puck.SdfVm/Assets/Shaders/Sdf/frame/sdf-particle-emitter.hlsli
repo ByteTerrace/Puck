@@ -14,7 +14,9 @@
 //
 // An anchored emitter's cell stands at its own anchor and every view draws that one copy. An emitter that accelerates
 // moves each particle along the fastest axis as a thing let fall: from rest at the face it enters by, across in the
-// time a steady one takes.
+// time a steady one takes. A cell may be turned about the world's up (the emitter's yaw), so an anchored cell lies along
+// an edge across the world's axes: the field is laid out, and its extent, velocity and fastest axis read, in the turned
+// cell's axes.
 // Requires sdfFrameSampled and passGroup.particleDrift from the including interface.
 #ifndef SDF_PARTICLE_EMITTER_HLSLI
 #define SDF_PARTICLE_EMITTER_HLSLI
@@ -77,6 +79,16 @@ float sdfParticleNearest(float along, uint crossings, float about, float halfExt
     return (offset - (copies * cell));
 }
 
+// Turns a vector of an emitter's turned cell into world axes: the cell's yaw about the world's up, right-handed
+// (SdfParticleEmitter.Yaw), undoing the turn the host gave the emitter's velocity (SdfParticleEmitter.CellVelocity).
+float3 sdfParticleTurn(float3 v, float sine, float cosine) {
+    return float3(((cosine * v.x) + (sine * v.z)), v.y, ((cosine * v.z) - (sine * v.x)));
+}
+// The same turn undone: a world vector in the cell's axes.
+float3 sdfParticleUnturn(float3 v, float sine, float cosine) {
+    return float3(((cosine * v.x) - (sine * v.z)), v.y, ((sine * v.x) + (cosine * v.z)));
+}
+
 struct SdfParticle {
     // The point the field is drawn about: the one the caller named, or an anchored emitter's own centre.
     float3 about;
@@ -103,6 +115,15 @@ SdfParticle sdfParticleAt(uint emitter, uint word, uint particle, float3 about) 
     uint seed = sdfFrameSampled[word + SDF_PARTICLE_EMITTER_SEED_WORD];
 
     if ((flags & SDF_PARTICLE_EMITTER_ANCHORED_FLAG) != 0u) { about = sdfParticleEmitterFloats(word + SDF_PARTICLE_EMITTER_ANCHOR_WORD).xyz; }
+    // The field is laid out in the turned cell's axes, so the point it is drawn about is taken into them, and the
+    // particle's offset and velocity are turned back into the world's at the end.
+    float sine;
+    float cosine;
+
+    sincos(asfloat(sdfFrameSampled[word + SDF_PARTICLE_EMITTER_YAW_WORD]), sine, cosine);
+    float3 world = about;
+
+    about = sdfParticleUnturn(world, sine, cosine);
     uint axis = min(sdfFrameSampled[word + SDF_PARTICLE_EMITTER_AXIS_WORD], 2u);
     uint spread = min(sdfFrameSampled[word + SDF_PARTICLE_EMITTER_SPREAD_WORD], SDF_PARTICLE_SPEED_STEPS);
     float4 extent = sdfParticleEmitterFloats(word + SDF_PARTICLE_EMITTER_EXTENT_WORD);
@@ -160,9 +181,9 @@ SdfParticle sdfParticleAt(uint emitter, uint word, uint particle, float3 about) 
 
     float3 inside = saturate((1.0 - (abs(offset) / halfExtent)) / fadeShare);
 
-    result.about = about;
-    result.offset = offset;
-    result.velocity = own;
+    result.about = world;
+    result.offset = sdfParticleTurn(offset, sine, cosine);
+    result.velocity = sdfParticleTurn(own, sine, cosine);
     result.fade = ((inside.x * inside.y) * inside.z);
     result.crossing = crossing;
     return result;

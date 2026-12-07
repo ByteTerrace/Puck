@@ -2446,7 +2446,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             shadows: m_settings.ShadowSlots,
             layers: m_settings.SkyLayers,
             shadowSelection: m_deliveredShadows,
-            skyQuality: WorldSkyLayers.TierOf(tier: m_settings.SkyQuality)
+            skyQuality: WorldSkyLayers.TierOf(tier: m_settings.SkyQuality),
+            particleBudget: m_settings.ParticleQuality?.Budget
         );
 
         // The creations' occluders join the authored ones, posed as the frame draws their placements and bodies.

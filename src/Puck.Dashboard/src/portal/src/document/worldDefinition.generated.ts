@@ -3824,6 +3824,20 @@ export type SdfNoiseFlavor = "White" | "Blue" | "Gaussian";
 export type SdfOccluderFit = "Auto" | "Sphere" | "Capsule" | "Box";
 
 /**
+ * The particles one view draws on a device: how many its emitters may generate together, and how fine the light they add is.
+ */
+export type SdfParticleQuality = {
+  /**
+   * The most particles the view's emitters generate together, shared out by need, from MinBudget through MaxParticles.
+   */
+  budget?: number;
+  /**
+   * The output pixels a texel of the particles' light spans along each side: 1 draws a particle as thin as a pixel at four times the buffer and its atomics, 2 draws it at least two pixels wide.
+   */
+  lightTexel?: number;
+};
+
+/**
  * A continuous contour. Filled contours close implicitly; stroked contours remain open unless Closed.
  */
 export type SdfPathContour = {
@@ -13791,6 +13805,10 @@ export type WorldQualityPreset = {
    * The residency-parking timings on this device (SdfResidencyParking): pressed/let-go wait, idle wait, parked-lighting lifetime and wake hold, in seconds. Absent runs None.
    */
   parking?: SdfResidencyParking | null;
+  /**
+   * The particles a view draws on this device (SdfParticleQuality): how many its emitters generate together and the output pixels a texel of their light spans. Absent runs Default.
+   */
+  particles?: SdfParticleQuality | null;
 };
 
 export type WorldReaction = WorldReactionDiffuse | WorldReactionDecay | WorldReactionTransform | WorldReactionEmit | WorldReactionExpose | WorldReactionFlow | null;
@@ -14901,6 +14919,10 @@ export type WorldRenderParticles = {
    * Whether a particle starts each crossing of the cell's fastest axis at rest and gathers speed steadily, crossing in the time Velocity gives, as a thing let fall does: its speed there runs from nothing to twice the velocity's. Absent is false, a steady drift.
    */
   accelerates?: boolean;
+  /**
+   * The turn of the cell about the world's up, degrees, so its axes lie along an edge that runs across the world's (a drip line under a diagonal eave). Extent and the fastest axis are the turned cell's; Velocity stays in world axes. Absent is zero.
+   */
+  yaw?: number;
 };
 
 /**

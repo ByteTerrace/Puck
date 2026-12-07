@@ -918,6 +918,11 @@
             "description": "Whether a particle starts each crossing of the cell\u0027s fastest axis at rest and gathers speed steadily, crossing in the time Velocity gives, as a thing let fall does: its speed there runs from nothing to twice the velocity\u0027s. Absent is false, a steady drift.",
             "type": "boolean",
             "default": false
+          },
+          "yaw": {
+            "description": "The turn of the cell about the world\u0027s up, degrees, so its axes lie along an edge that runs across the world\u0027s (a drip line under a diagonal eave). Extent and the fastest axis are the turned cell\u0027s; Velocity stays in world axes. Absent is zero.",
+            "type": "number",
+            "default": 0
           }
         },
         "required": [

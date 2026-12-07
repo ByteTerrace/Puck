@@ -265,9 +265,10 @@ function rainBeaded(base, look = rainBeads, wetLane = "rainfallWet") = base with
 
 // The falling rain: streaks filling a cell about each view, falling at a large drop's terminal speed and leaning with
 // the wind. `downpour` is the streaks in a cubic metre at a `rainfall` of one. A streak is as long as a drop travels
-// in `exposure` seconds and returns `scatter` of the light that reaches it, so it shows against what is darker than
-// the sky and glows where a lamp lights it. A drop throws most of a lamp's light onward (`phase`), so the rain between
-// the viewer and a lamp is the brightest.
+// in `exposure` seconds, the shutter the rain is seen through: its drop returns `scatter` of the light that reaches
+// it, spread along the streak, so a shorter shutter draws shorter, brighter streaks, and the rain shows against what
+// is darker than the sky and glows where a lamp lights it. A drop throws most of a lamp's light onward (`phase`), so
+// the rain between the viewer and a lamp is the brightest.
 //
 // A drop lands: none falls under a roof or through the ground, which the render's ground window tells it (`reach`
 // metres round the eye, a column every `cell`). Where it lands it throws `splash` droplets up and outward for
@@ -279,9 +280,9 @@ template rainfall(
   velocity = [-1.4, -9.5, 0.8],
   extent = [16, 10, 16],
   width = 0.006,
-  exposure = 0.035,
+  exposure = 0.012,
   scatter = "#DDE6F2",
-  phase = 0.6,
+  phase = 0.8,
   seed = 7411,
   reach = 16,
   cell = 0.25,
@@ -460,9 +461,9 @@ template rainfallPatter(name, center, radius, inner = 0) {
 // The drips off one edge: an eave's lip, a sill, a beam. `from` and `to` are the edge's ends in the world, and a drop
 // lets go anywhere along it and falls to `floor` under `gravity`, landing on whatever stands under it with a splash
 // of `splash` droplets. How many are in the air is the world's `rainfallDrips` row. The drops fill a box `depth` deep
-// under the edge, which lies along world X or Z; the box must stand in the open, a ground column clear of the roof it
-// drips from, since a drop under cover has no ground to land on. A world calls it once an edge, each with its own
-// `name`.
+// under the edge, turned to lie along it whichever way it runs; the box must stand in the open, a ground column clear
+// of the roof it drips from, since a drop under cover has no ground to land on. A world calls it once an edge, each
+// with its own `name`.
 template rainfallDrips(
   name,
   from,
@@ -481,16 +482,19 @@ template rainfallDrips(
 ) {
   let top = minimum(from[1], to[1])
   let fall = top - floor
+  let run = [(to[0] - from[0]), (to[2] - from[2])]
 
   render {
     particles [
       {
         name: name
         at [((from[0] + to[0]) / 2), ((top + floor) / 2), ((from[2] + to[2]) / 2)]
+        // The box's own X runs along the edge: a turn about the world's up whose quarter lays X along -Z.
+        yaw: (arcTangent2((0 - run[1]), run[0]) * (180 / pi))
         extent [
-          maximum((absolute(to[0] - from[0]) / 2), (depth / 2))
+          maximum((hypotenuse(run[0], run[1]) / 2), (depth / 2))
           (fall / 2)
-          maximum((absolute(to[2] - from[2]) / 2), (depth / 2))
+          (depth / 2)
         ]
         // A drop let fall crosses `fall` in the time its mean speed gives: the square root of half of gravity times
         // the fall.

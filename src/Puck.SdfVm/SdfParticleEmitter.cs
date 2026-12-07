@@ -94,6 +94,19 @@ public readonly record struct SdfParticleEmitter {
     /// steadily, crossing in the time a steady one takes: its speed there runs from nothing to twice the emitter's, as
     /// a thing let fall does.</summary>
     public bool Accelerates { get; init; }
+    /// <summary>Gets the turn of the emitter's cell about the world's up, radians, right-handed (a cell turned a quarter
+    /// turn lays its X axis along the world's -Z): <see cref="HalfExtent"/> and <see cref="FastestAxis"/> are the turned
+    /// cell's, and <see cref="Velocity"/> stays in world space. The particle pass turns each particle back
+    /// (<c>sdfParticleTurn</c> in frame/sdf-particle-emitter.hlsli).</summary>
+    public float Yaw { get; init; }
+    /// <summary>Gets <see cref="Velocity"/> in the turned cell's axes, which the field's closed form drifts along.</summary>
+    public Vector3 CellVelocity {
+        get {
+            var (sin, cos) = MathF.SinCos(x: Yaw);
+
+            return new Vector3(x: ((cos * Velocity.X) - (sin * Velocity.Z)), y: Velocity.Y, z: ((sin * Velocity.X) + (cos * Velocity.Z)));
+        }
+    }
 
     /// <summary>Gets whether the emitter draws anything: it holds a particle, its cell has a volume, and its particles
     /// return or emit light.</summary>
@@ -105,7 +118,7 @@ public readonly record struct SdfParticleEmitter {
     /// largest share of its cell's extent.</summary>
     public int FastestAxis {
         get {
-            var rate = (Vector3.Abs(value: Velocity) / Vector3.Max(value1: HalfExtent, value2: new Vector3(value: 1e-6f)));
+            var rate = (Vector3.Abs(value: CellVelocity) / Vector3.Max(value1: HalfExtent, value2: new Vector3(value: 1e-6f)));
 
             return (((rate.X >= rate.Y) && (rate.X >= rate.Z)) ? 0 : ((rate.Y >= rate.Z) ? 1 : 2));
         }
@@ -120,10 +133,11 @@ public readonly record struct SdfParticleEmitter {
     public (Vector3 Share, Vector3 Whole) DriftOf(PresentedTick clock) {
         Span<float> share = stackalloc float[3];
         Span<float> whole = stackalloc float[3];
+        var drift = CellVelocity;
 
         for (var axis = 0; (axis < 3); axis++) {
             var cell = (2d * HalfExtent[axis]);
-            var velocity = ((double)Velocity[axis]);
+            var velocity = ((double)drift[axis]);
 
             if (!(cell > 0d) || (velocity == 0d) || !double.IsFinite(d: velocity)) { continue; }
 
@@ -151,7 +165,8 @@ public readonly record struct SdfParticleEmitter {
         words[SdfFrameSampled.EmitterSpreadWord] = (uint)MathF.Round(x: (Math.Clamp(value: SpeedSpread, min: 0f, max: 0.5f) * SdfFrameSampled.EmitterSpeedSteps));
         HalfExtent.CopyTo(destination: floats.Slice(start: SdfFrameSampled.EmitterExtentWord, length: 3));
         floats[(SdfFrameSampled.EmitterExtentWord + 3)] = Math.Max(val1: Exposure, val2: 0f);
-        Velocity.CopyTo(destination: floats.Slice(start: SdfFrameSampled.EmitterVelocityWord, length: 3));
+        CellVelocity.CopyTo(destination: floats.Slice(start: SdfFrameSampled.EmitterVelocityWord, length: 3));
+        floats[SdfFrameSampled.EmitterYawWord] = (float.IsFinite(f: Yaw) ? Yaw : 0f);
         floats[(SdfFrameSampled.EmitterVelocityWord + 3)] = Math.Max(val1: Width, val2: 0f);
         Vector3.Max(value1: Scatter, value2: Vector3.Zero).CopyTo(destination: floats.Slice(start: SdfFrameSampled.EmitterScatterWord, length: 3));
         floats[(SdfFrameSampled.EmitterScatterWord + 3)] = Math.Clamp(value: Fade, min: 1e-3f, max: 1f);
