@@ -44,6 +44,17 @@ public abstract class SdfMeshIrradianceTestBase : IDisposable {
         _ = sky.Add(label: "uniform", parameters: gradient, visibility: SdfSkyVisibility.Both);
         return sky;
     }
+    // The device's reading of a frame's sky, made from the CPU reference's map (SdfSkyEnvironment.Render), as a residency's
+    // tables make one from the map their environment producer copies back; a law hands it to the volume's staging, the
+    // same reading for as long as the sky is the same.
+    protected static SdfSkyReading SkyReadingOf(SdfFrame frame) {
+        var layers = new SdfSkyLayer[SdfSky.MaxLayers];
+        var map = new Vector3[SdfSkyEnvironment.Texels];
+
+        frame.Sky.Pack(lights: frame.Lights, farDistance: frame.FarDistance, details: new SdfSkyDetails(), block: out var block, layers: layers);
+        SdfSkyEnvironment.Render(block: in block, layers: layers, map: map);
+        return SdfSkyReading.FromMap(map: map, label: DeliveryLabel.ForSource(source: DeliveryPublicSource.Host), publication: new Puck.Abstractions.Collections.ReferenceRevision(Owner: frame.Sky, Revision: 0));
+    }
 
 
     // A long sunlit floor under a camera at its west end, beyond the finest window's reach.
@@ -135,8 +146,9 @@ public abstract class SdfMeshIrradianceTestBase : IDisposable {
     // The standard's indirect window: the finest window leads its view's gaze by a quarter of its width, and the middle
     // level spaces its probes 2 m apart vertically and 4 m across.
     protected static readonly SdfIndirectWindow StandardWindow = new(LookAhead: 0.25f, MiddleSpacing: new Vector3(x: 4f, y: 2f, z: 4f));
-    // Stages the volume until its trace lands, returning the parameters and the last words it wrote.
-    protected static (SdfMeshIrradianceParameters Parameters, uint[] Words) Trace(SdfMeshIrradiance volume, SdfFrame frame, SdfIndirectTier tier = SdfIndirectTier.High) {
+    // Stages the volume until its trace lands, returning the parameters and the last words it wrote; `sky` is the reading
+    // of the frame's sky the staging lights by (SkyReadingOf), none by default.
+    protected static (SdfMeshIrradianceParameters Parameters, uint[] Words) Trace(SdfMeshIrradiance volume, SdfFrame frame, SdfIndirectTier tier = SdfIndirectTier.High, SdfSkyReading? sky = null) {
         var words = Array.Empty<uint>();
         var parameters = default(SdfMeshIrradianceParameters);
 
@@ -146,7 +158,7 @@ public abstract class SdfMeshIrradianceTestBase : IDisposable {
             Step(volume: volume);
             parameters = volume.Stage(bakePending: false, frame: frame, tier: tier, write: memory => {
                 words = memory.ToArray();
-            });
+            }, sky: sky);
             // At rest for measurement, not only unsettled: a lighting change relights without holding the volume settling,
             // and the volume converges once its relight has closed a cycle under the new lighting.
             return volume.Readiness.Settled;

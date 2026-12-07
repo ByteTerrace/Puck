@@ -220,11 +220,13 @@ public sealed partial class SdfIrradianceRelightLawTests : SdfMeshIrradianceTest
         var layout = layoutType.GetMethod("Of", BindingFlags.Static | BindingFlags.Public)!.Invoke(null, [SdfIndirectTier.Medium, 0, frame.FarDistance, frame.IndirectLevels, frame.IndirectWindow]);
         var refresh = typeof(SdfMeshIrradiance).GetMethod("RefreshLighting", Private)!;
         var version = typeof(SdfMeshIrradiance).GetField("m_lightingVersion", Private)!;
-        refresh.Invoke(volume, [frame, layout, frame.Lights]);
+        // The device projects no camera-only layer, so the twinkling sky's map, and its reading, stay the same.
+        var input = Activator.CreateInstance(typeof(SdfMeshIrradiance).GetNestedType("SkyInput", BindingFlags.NonPublic)!, [SkyReadingOf(frame: frame), false]);
+        refresh.Invoke(volume, [frame, layout, frame.Lights, input]);
         var initialVersion = version.GetValue(volume);
         for (var tick = 1; tick <= 8; tick++) {
             sky.First<SdfSkyStars>().TwinklePhase = tick * 0.1f;
-            refresh.Invoke(volume, [frame, layout, frame.Lights]);
+            refresh.Invoke(volume, [frame, layout, frame.Lights, input]);
         }
         Assert.Equal(1, volume.Counters.Read(SdfMeshIrradiance.SkyCaptures));
         Assert.Equal(initialVersion, version.GetValue(volume));
@@ -240,10 +242,11 @@ public sealed partial class SdfIrradianceRelightLawTests : SdfMeshIrradianceTest
         var red = Frame() with { IndirectGains = gains, IndirectSources = gains.Sources, Lights = new SdfLights(), Sky = UniformSky(color: new Vector3(x: 1000f, y: 0f, z: 0f)) };
         var blue = red with { Sky = UniformSky(color: new Vector3(x: 1000f, y: 0f, z: 0.5f)) };
         var volume = Volume();
+        var blueSky = SkyReadingOf(frame: blue);
 
-        _ = Trace(frame: red, tier: SdfIndirectTier.Medium, volume: volume);
-        var (parameters, changed) = Trace(frame: blue, tier: SdfIndirectTier.Medium, volume: volume);
-        var (_, fresh) = Trace(frame: blue, tier: SdfIndirectTier.Medium, volume: Volume());
+        _ = Trace(frame: red, tier: SdfIndirectTier.Medium, volume: volume, sky: SkyReadingOf(frame: red));
+        var (parameters, changed) = Trace(frame: blue, tier: SdfIndirectTier.Medium, volume: volume, sky: blueSky);
+        var (_, fresh) = Trace(frame: blue, tier: SdfIndirectTier.Medium, volume: Volume(), sky: blueSky);
         var after = Cube(probe: Probe(parameters: in parameters, words: changed, x: 0, y: 2, z: 0));
         var clean = Cube(probe: Probe(parameters: in parameters, words: fresh, x: 0, y: 2, z: 0));
 

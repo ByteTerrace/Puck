@@ -29,6 +29,7 @@ public sealed partial class SdfMeshIrradiance {
     private ulong m_motionDirectionals;
     private SdfSkyBlock m_motionSky;
     private readonly SdfSkyLayer[] m_motionSkyLayers = new SdfSkyLayer[SdfSky.MaxLayers];
+    private SdfSkyReading? m_motionSkyReading;
     // When the lighting last moved and when it moved before that, as timestamps of Time; zero for never.
     private long m_movedAt;
     private long m_movedBefore;
@@ -62,13 +63,18 @@ public sealed partial class SdfMeshIrradiance {
     private TimeSpan MotionSpan => TimeSpan.FromSeconds(value: Math.Max(val1: m_budget.Age, val2: LightingInterval.TotalSeconds));
 
     // Records the lighting a staged frame hands the volume: the digest of its directionals' relit part as the frame gives
-    // them (DirectionalsDigest), and its packed sky map where the sky lights the volume.
-    private void ObserveMotion(PresentedTick clock, ulong directionals, bool skyLit, in SdfSkyBlock sky, ReadOnlySpan<SdfSkyLayer> layers) {
+    // them (DirectionalsDigest), and, where the sky lights the volume, its packed sky map. The pack never sees a panorama's
+    // image, so a sky with a lit panorama is read by the device's reading of its map instead, which moves once for each
+    // projection, an edit's included: reading both would count one edit twice, once as packed and once as read back.
+    private void ObserveMotion(PresentedTick clock, ulong directionals, bool skyLit, in SdfSkyBlock sky, ReadOnlySpan<SdfSkyLayer> layers, SdfSkyReading? reading) {
         var changed = (directionals != m_motionDirectionals);
 
         if (skyLit) {
-            changed |= !SdfSkyEnvironment.SameMap(block: in sky, layers: layers, otherBlock: in m_motionSky, otherLayers: m_motionSkyLayers);
+            changed |= (SdfSkyEnvironmentRefresh.HasImages(block: in sky, layers: layers)
+                ? !ReferenceEquals(objA: reading, objB: m_motionSkyReading)
+                : !SdfSkyEnvironment.SameMap(block: in sky, layers: layers, otherBlock: in m_motionSky, otherLayers: m_motionSkyLayers));
             m_motionSky = sky;
+            m_motionSkyReading = reading;
             layers[..Math.Min(val1: (int)sky.LayerCount, val2: layers.Length)].CopyTo(destination: m_motionSkyLayers);
         }
         if (m_motionObserved && changed && (clock != m_motionClock)) {

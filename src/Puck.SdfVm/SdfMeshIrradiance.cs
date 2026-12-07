@@ -772,9 +772,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     private bool m_captureWaiting;
     // The geometry the latest capture was taken under (m_geometry at its capture); under the gate.
     private int m_capturedGeometry;
-    private SdfSkyBlock m_lightingSky;
-
-    private readonly SdfSkyLayer[] m_lightingSkyLayers = new SdfSkyLayer[SdfSky.MaxLayers];
+    // The sky reading the latest capture was taken under (SdfWorldTables.SkyReading), null for none: a staging handed
+    // another reading captures again. Under the gate.
+    private SdfSkyReading? m_lightingSkyReading;
+    // Whether the latest staging found the sky lighting the volume and its latest projection's map still owed from the
+    // device: the sky the probes are relit under may not be the one shown, so the volume is not at rest (SettlingTerms)
+    // and a converging frame waits for it. Under the gate.
+    private bool m_skyReadingOwed;
 
     private ulong m_localKey;
     private int m_localVersion;
@@ -957,6 +961,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         Term(holds: Dirty, term: SdfMeshSettling.Unpublished, name: ((m_shown != m_generation) ? "publishing" : "unpublished"));
         Term(holds: m_wrote, term: SdfMeshSettling.Wrote, name: "wrote");
         Term(holds: m_captureWaiting, term: SdfMeshSettling.Capture, name: "capture-waiting");
+        Term(holds: m_skyReadingOwed, term: SdfMeshSettling.SkyReading, name: "sky-reading-owed");
         return settling;
 
         // A task's term, naming its fault where it faulted; only a description asks.
@@ -1095,9 +1100,11 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         using (EnterStaging()) { SettleLight(latch: tables.SettledLatch); }
         m_openingTables = tables;
         SdfMeshIrradianceParameters parameters;
+        // The sky the device last projected and copied back, read after the settle that judged its label.
+        var skyReading = tables.SkyReading(owed: out var skyOwed);
 
         try {
-            parameters = Stage(bakePending: bakePending, frame: frame, demand: demand, levels: heldLevels, lights: tables.Lights, tier: heldTier, write: m_write);
+            parameters = Stage(bakePending: bakePending, frame: frame, demand: demand, levels: heldLevels, lights: tables.Lights, tier: heldTier, write: m_write, sky: new SkyInput(Owed: skyOwed, Reading: skyReading));
         } finally {
             m_openingTables = null;
         }
@@ -1140,19 +1147,26 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <param name="lights">The lights the volume traces and bounces: a residency's shaded lights
     /// (<see cref="SdfWorldTables.Lights"/>, the frame's and its screens' face lights), or <see langword="null"/> for the
     /// frame's own.</param>
+    /// <param name="sky">The sky the probes' open rays carry where the sky is one of the frame's indirect sources: a map
+    /// of the frame's sky (<see cref="SdfSkyReading.FromMap"/>), the same reading for as long as the sky is the same; or
+    /// <see langword="null"/> for none. A residency's staging reads its tables' instead.</param>
     /// <returns>The parameters the views pass reads.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> or <paramref name="write"/> is
     /// <see langword="null"/>.</exception>
-    public SdfMeshIrradianceParameters Stage(SdfFrame frame, SdfIndirectTier tier, bool bakePending, Action<ReadOnlyMemory<uint>> write, SdfLights? lights = null) {
+    public SdfMeshIrradianceParameters Stage(SdfFrame frame, SdfIndirectTier tier, bool bakePending, Action<ReadOnlyMemory<uint>> write, SdfLights? lights = null, SdfSkyReading? sky = null) {
         ArgumentNullException.ThrowIfNull(argument: frame);
         ArgumentNullException.ThrowIfNull(argument: write);
 
         return Stage(bakePending: bakePending, frame: frame, demand: frame.CaptureDemandIfNeeded(height: 1, previous: m_demand),
-            levels: frame.IndirectLevels, lights: lights, tier: tier, write: write);
+            levels: frame.IndirectLevels, lights: lights, tier: tier, write: write, sky: new SkyInput(Owed: false, Reading: sky));
     }
+    // The sky a staging lights the open rays by: the reading, null for none, and whether a newer one is owed
+    // (SdfWorldTables.SkyReading).
+    private readonly record struct SkyInput(SdfSkyReading? Reading, bool Owed);
+
     // Stages at the levels the residency's lighting reservation holds (Reserve), which may be fewer than the frame's views
     // read where the pool had no room for them; a direct caller reads the frame's own.
-    private SdfMeshIrradianceParameters Stage(SdfFrame frame, SdfDisplayDemand demand, SdfIndirectTier tier, int levels, bool bakePending, Action<ReadOnlyMemory<uint>> write, SdfLights? lights) {
+    private SdfMeshIrradianceParameters Stage(SdfFrame frame, SdfDisplayDemand demand, SdfIndirectTier tier, int levels, bool bakePending, Action<ReadOnlyMemory<uint>> write, SdfLights? lights, SkyInput sky) {
 
         RayQueries = frame.RayQueries;
         using (EnterStaging()) {
@@ -1189,6 +1203,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         var layout = Layout.Of(tier: tier, bounces: frame.IndirectBounces, levels: levels, reach: MathF.Max(x: 1f, y: frame.FarDistance), window: frame.IndirectWindow);
         bool drain;
+        bool skyOwed;
 
         // Its volume too: a replacement is prepared on the pool (TryReplaceVolume), which the frame waits for here.
         if (converging && !AwaitVolume(deadline: deadline, layout: layout)) {
@@ -1210,7 +1225,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 if (m_preparedVolume is not null && m_volumeBuild is null or { IsCompleted: true }) { m_volumeBuild = Task.Run(action: PrepareVolume); }
             }
             if (ScenePendingDue(bakePending: bakePending, frame: frame)) { _ = RefreshScene(bakePending: bakePending, frame: frame); }
-            RefreshLighting(frame: frame, layout: layout, lights: (lights ?? frame.Lights));
+            RefreshLighting(frame: frame, layout: layout, lights: (lights ?? frame.Lights), sky: sky);
             // A capture that started an era (StartEra) leaves words of the last one, which stage nothing more: the next
             // staging lays the era's own out (VolumeChangeOf), and until then the views read nothing.
             if (m_volume.Era != m_era) { return Converging(stage: converging ? SdfMeshConvergenceStage.Refill : SdfMeshConvergenceStage.None); }
@@ -1284,7 +1299,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (followed) { NoteWindowsMoved(); }
             // A retention asked or a cache cleared above runs on the caches' upkeep.
             OweUpkeep();
-            drain = (converging && (m_scene is not null) && (m_lighting is not null) && (m_owed || (m_drained != DrainKey())));
+            // A drain waits for the sky it relights under: one started while the sky's map is owed would only be drained
+            // again once it lands.
+            skyOwed = m_skyReadingOwed;
+            drain = (converging && !skyOwed && (m_scene is not null) && (m_lighting is not null) && (m_owed || (m_drained != DrainKey())));
         }
 
         // A lighting-converged frame renders the window refilled, then traced and relit to the end, so its indirect light
@@ -1294,6 +1312,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var stage = SdfMeshConvergenceStage.None;
 
         if (converging && !AwaitRefill(deadline: deadline)) { stage = SdfMeshConvergenceStage.Refill; }
+        if (converging && skyOwed && (stage == SdfMeshConvergenceStage.None)) { stage = SdfMeshConvergenceStage.SkyReading; }
         if (drain && (stage == SdfMeshConvergenceStage.None) && !AwaitYield(deadline: deadline)) { stage = SdfMeshConvergenceStage.Yield; }
 
         Task? draining = null;
@@ -2679,7 +2698,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         return hash.Value;
     }
 
-    private void RefreshLighting(SdfFrame frame, Layout layout, SdfLights lights) {
+    private void RefreshLighting(SdfFrame frame, Layout layout, SdfLights lights, SkyInput sky) {
         var grid = frame.IndirectLightingGrid;
 
         grid.Validate();
@@ -2757,13 +2776,22 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         var key = whole.Value;
         var skyLit = ((frame.IndirectSources & SdfIndirectSources.Sky) != 0);
+        SdfSkyReading? skyReading = null;
 
+        m_skyReadingOwed = false;
         if (skyLit) {
+            // The pack names what the sky draws, which tells whether it moves (ObserveMotion) and whether its map has any
+            // light at all; its radiance is the device's map alone (SkyInput), never rendered here. A sky whose map draws
+            // no layer is black, so it owes no reading.
             frame.Sky.Pack(captureLights, frame.FarDistance, m_skyDetails, out skyBlock, m_skyLayers);
-            sameSky = SdfSkyEnvironment.SameMap(block: skyBlock, layers: m_skyLayers, otherBlock: m_lightingSky, otherLayers: m_lightingSkyLayers);
+            if (SdfSkyEnvironment.DrawsAny(block: in skyBlock, layers: m_skyLayers)) {
+                skyReading = sky.Reading;
+                m_skyReadingOwed = sky.Owed;
+            }
+            sameSky = ReferenceEquals(objA: skyReading, objB: m_lightingSkyReading);
         }
         // Every frame, whatever the capture below decides.
-        ObserveMotion(clock: frame.Clock, directionals: given, layers: m_skyLayers, sky: in skyBlock, skyLit: skyLit);
+        ObserveMotion(clock: frame.Clock, directionals: given, layers: m_skyLayers, reading: skyReading, sky: in skyBlock, skyLit: skyLit);
         // A withdrawal's capture is taken at once, whatever the keys and the interval say (Withdraw).
         if ((key == m_lightingKey) && sameSky && (m_lighting is not null) && !m_withdrawOwed) {
             m_captureWaiting = false;
@@ -2789,7 +2817,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             m_lightsVersion++;
         }
 
-        var captured = Lighting.Capture(roles: roles, captureLights: captureLights, frame: frame, lightsVersion: m_lightsVersion, localVersion: m_localVersion, previous: m_lighting, scratch: m_captureScratch, capturedAt: Time.GetTimestamp(), version: (m_lightingVersion + 1), patches: (m_scene?.Emitters ?? []), openings: CollectionsMarshal.AsSpan(list: m_openingEmitters), skyBlock: in skyBlock, skyLayers: m_skyLayers);
+        var captured = Lighting.Capture(roles: roles, captureLights: captureLights, frame: frame, lightsVersion: m_lightsVersion, localVersion: m_localVersion, previous: m_lighting, scratch: m_captureScratch, capturedAt: Time.GetTimestamp(), version: (m_lightingVersion + 1), patches: (m_scene?.Emitters ?? []), openings: CollectionsMarshal.AsSpan(list: m_openingEmitters), sky: skyReading);
 
         if ((frame.IndirectSources & SdfIndirectSources.Sky) != 0) { Counters.Count(kind: SkyCaptures); }
         // Exposure reads the current capture's bound even when its irradiance stays in the same grid cell.
@@ -2798,8 +2826,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         m_lightingCheckedAt = Time.GetTimestamp();
         m_capturedGeometry = m_geometry;
         m_lightingKey = key;
-        m_lightingSky = skyBlock;
-        m_skyLayers.CopyTo(array: m_lightingSkyLayers, index: 0);
+        m_lightingSkyReading = skyReading;
         Interlocked.Increment(location: ref m_lightingMatches);
         if (skyOnly && captured.SkyMatches(other: m_lighting!, exact: (frame.ConvergesLighting || grid.Enabled))) { return; }
         Volatile.Write(location: ref m_lightingVersion, value: (m_lightingVersion + 1));
@@ -5476,13 +5503,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <see cref="SdfMeshIrradianceProbe.Levels"/>, reads every level.</param>
     /// <returns>The finest level measured, zero (the finest of all) for every level.</returns>
     public static int FinestOf(int levels) => (((levels <= 0) || (levels >= SdfMeshIrradianceProbe.Levels)) ? 0 : (SdfMeshIrradianceProbe.Levels - levels));
-    // Lighting.Capture's workspace: the frame thread's lists, sky map and sky layer table, which every capture refills.
+    // Lighting.Capture's workspace: the frame thread's lists, which every capture refills.
     private sealed class CaptureScratch {
         public List<SdfLight> Lights { get; } = [];
         public List<int> Indices { get; } = [];
         public List<TracedLight> Points { get; } = [];
         public List<TracedEmitter> Emitters { get; } = [];
-        public Vector3[] Map { get; } = new Vector3[SdfSkyEnvironment.Texels];
     }
 
     private readonly CaptureScratch m_captureScratch = new();
@@ -5533,6 +5559,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // meter reads, so it is also the capture's identity (SkyMatches).
         public Vector3[] SkyTexels => Inputs.Sky;
         public float SkyPeak { get; init; }
+        // The label of the sources the sky reading the capture holds was projected from; public for a capture holding none.
+        public DeliveryLabel SkyLabel { get; init; } = DeliveryLabel.ForSource(source: DeliveryPublicSource.Host);
 
         public SdfMaterial MaterialAt(int index) =>
             (((index >= 0) && (index < Materials.Length)) ? Materials[index] : new SdfMaterial(Albedo: new Vector3(value: 0.5f)));
@@ -5575,10 +5603,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // Captures a frame's lighting; the materials are the previous capture's while the program is the same one.
         // The workspace is the caller's, refilled by every capture; a capture keeps only copies of what it holds. `openings`
         // are the openings' patches as RefreshLighting keyed them (OpeningEmitters).
-        // `skyBlock` and `skyLayers` are the frame's sky as the staging packed it (RefreshLighting), read when the sky lights the
-        // volume.
+        // `sky` is the device's map of the frame's sky as the staging read it (RefreshLighting), null for none, read when the
+        // sky lights the volume.
         public static Lighting Capture(MultisetDigest roles, SdfFrame frame, SdfLights captureLights, Lighting? previous, int version, int localVersion, int lightsVersion, CaptureScratch scratch, long capturedAt, SdfMeshEmitter[] patches, ReadOnlySpan<TracedEmitter> openings,
-            in SdfSkyBlock skyBlock, SdfSkyLayer[] skyLayers) {
+            SdfSkyReading? sky) {
             var lights = scratch.Lights;
             var indices = scratch.Indices;
             var points = scratch.Points;
@@ -5615,17 +5643,12 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             var sources = frame.IndirectSources;
             var skyPeak = 0f;
 
-            if ((sources & SdfIndirectSources.Sky) != 0) {
-                var map = scratch.Map;
+            if (((sources & SdfIndirectSources.Sky) != 0) && (sky is not null)) {
+                var radiance = sky.Radiance;
 
-                SdfSkyEnvironment.Render(block: in skyBlock, layers: skyLayers, map: map);
-                SdfMeshProbeDepth.SkyRadiance(map: map, texels: skyTexels);
-                for (var texel = 0; (texel < skyTexels.Length); texel++) { skyTexels[texel] *= frame.IndirectGains.Sky; }
-                foreach (var texel in map) {
-                    skyPeak = MathF.Max(x: skyPeak, y: SdfPhotometry.LuminanceOf(color: texel));
-                }
+                for (var texel = 0; (texel < skyTexels.Length); texel++) { skyTexels[texel] = (radiance[texel] * frame.IndirectGains.Sky); }
                 frame.IndirectLightingGrid.SnapRadiance(values: skyTexels);
-                skyPeak = frame.IndirectLightingGrid.SnapScalar(value: skyPeak);
+                skyPeak = frame.IndirectLightingGrid.SnapScalar(value: sky.PeakLuminance);
             }
 
             var materials = (ReferenceEquals(objA: previous?.Appearance, objB: frame.Program.Appearance) ? previous!.Materials : [.. frame.Program.Appearance.Materials]);
@@ -5660,8 +5683,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             }
 
             var inputs = new LightInputs([.. lights], roles, skyTexels, frame.IndirectLightingGrid);
-            var (directionals, sky) = ((previous is not null) ? Jumps(after: inputs, before: previous.Inputs) : (Directionals: false, Sky: false));
-            var jumps = ((previous is not null) && (directionals || sky || (localVersion != previous.LocalVersion)));
+            var (directionals, skyJumps) = ((previous is not null) ? Jumps(after: inputs, before: previous.Inputs) : (Directionals: false, Sky: false));
+            var jumps = ((previous is not null) && (directionals || skyJumps || (localVersion != previous.LocalVersion)));
             var lightJumps = ((previous is not null) && (directionals || (lightsVersion != previous.LightsVersion)));
 
             return new Lighting {
@@ -5685,6 +5708,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
                 MaterialEmitters = emitters,
                 EmitterInputs = emitted,
                 Sky = ((sources & SdfIndirectSources.Sky) != 0),
+                SkyLabel = ((((sources & SdfIndirectSources.Sky) != 0) && (sky is not null)) ? sky.Label : DeliveryLabel.ForSource(source: DeliveryPublicSource.Host)),
             };
         }
     }

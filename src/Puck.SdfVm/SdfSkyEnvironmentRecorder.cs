@@ -22,6 +22,9 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
     // The screen reduction's copy back to the tables whose openings light the room through the irradiance volume
     // (SdfWorldTables.ReadScreenMeans); null for the sky passes.
     private readonly RenderGraphSlotReadback<SdfWorldTables.ScreenMeansReading>? m_means;
+    // The reduction's copy of the map it reads back to the tables, whose irradiance volume lights its probes' open rays
+    // by it (SdfWorldTables.ReadSkyEnvironment, SkyReading); null for the other passes.
+    private readonly RenderGraphSlotReadback<SdfWorldTables.SkyMapReading>? m_map;
 
     public SdfSkyEnvironmentRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups,
         SdfSkyEnvironmentPasses.Built built, SdfWorldPasses views) {
@@ -31,19 +34,24 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
         if (Screens) {
             m_means = new RenderGraphSlotReadback<SdfWorldTables.ScreenMeansReading>(context: context, sizeBytes: SdfScreenEmission.Bytes, detail: "screen-means",
                 complete: static (bytes, reading) => reading.Tables.ReadScreenMeans(bytes: bytes, label: reading.Label));
+        } else if (Reduces) {
+            m_map = new RenderGraphSlotReadback<SdfWorldTables.SkyMapReading>(context: context, sizeBytes: SdfWorldTables.SkyReadingBytes, detail: "sky-map",
+                complete: static (bytes, reading) => reading.Tables.ReadSkyEnvironment(bytes: bytes, label: reading.Label, sequence: reading.Sequence));
         }
         m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: built.Tables.Pipeline(kernel: Kernel).GroupLayoutHandles);
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
         m_publications = new RenderGraphSlotResults<long>(slots: context.InFlightFrames, generation: context.Generation, abandon: Withdraw, complete: sequence => {
             if (Screens) { m_built.Tables.CompleteScreenEmission(sequence: sequence); } else { m_built.Tables.CompleteSkyEnvironment(sequence: sequence); }
         });
+        // Last, so a construction that throws leaves no recorder counted (Dispose detaches it).
+        if (m_map is not null) { built.Tables.AttachSkyReadback(); }
     }
 
     private SdfKernel Kernel => (Screens ? SdfKernel.ScreenEmission : (Reduces ? SdfKernel.SkyEnvironmentReduce : SdfKernel.SkyEnvironment));
     private bool Reduces => (m_context.Part == SdfSkyEnvironmentGraph.Coefficients);
     private bool Screens => (m_context.Part == SdfSkyEnvironmentGraph.Screens);
 
-    public ulong ReadbackBytes => (m_means?.ReadbackBytes ?? 0UL);
+    public ulong ReadbackBytes => ((m_means?.ReadbackBytes ?? 0UL) + (m_map?.ReadbackBytes ?? 0UL));
 
     public IReadOnlyList<string> WorkDetails(in FrameContext context) => (Screens ? ScreenWorkDetails : (Reduces ? [] : m_built.Residency.SkyDetails.Labels));
     // The residency is the state every recording of it shares (IRenderGraphPackageRecorder.RecordingDomain).
@@ -115,18 +123,29 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
                 }
             }
         } else if (Reduces) {
-            tables.RecordSkyEnvironment(frame: m_built.Residency.PackageFrame);
+            var sequence = tables.RecordSkyEnvironment(frame: m_built.Residency.PackageFrame);
+
+            // The reduction reads the map the projection just wrote, so the copy is of exactly the submission it publishes.
+            foreach (var input in recording.Inputs) {
+                if ((input.Buffer is { } buffer) && (buffer.BufferHandle == tables.SkyEnvironmentMap.BufferHandle)) {
+                    m_map!.Prepare(slot: recording.Slot, version: input.Version, sourceOffsetBytes: 0UL,
+                        state: new SdfWorldTables.SkyMapReading(Label: tables.SkyEnvironmentLabel, Sequence: sequence, Tables: tables));
+                    break;
+                }
+            }
         }
         return RenderGraphPackageOutcome.Drew;
     }
     public bool TryReadback(int slot, int index, out RenderGraphBufferReadback readback) {
         if ((index == 0) && (m_means is not null)) { return m_means.Take(readback: out readback, slot: slot); }
+        if ((index == 0) && (m_map is not null)) { return m_map.Take(readback: out readback, slot: slot); }
         readback = default;
         return false;
     }
     // Called only after this frame's recording drew (ShaderPipelineRenderNode.SubmitPackageReadbacks).
     public void Submitted(int slot) {
         m_means?.Submitted(slot: slot);
+        m_map?.Submitted(slot: slot);
         if (!Reduces && !Screens) { return; }
         var sequence = (Screens ? m_built.Tables.SubmitScreenEmission() : m_built.Tables.SubmitSkyEnvironment());
         m_publications.Record(slot: slot, result: sequence);
@@ -135,10 +154,12 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
     public void Completed(int slot) {
         m_publications.Completed(slot: slot);
         m_means?.Completed(slot: slot);
+        m_map?.Completed(slot: slot);
     }
     public void Abandoned(int slot) {
         m_publications.Abandoned(slot: slot);
         m_means?.Abandoned(slot: slot);
+        m_map?.Abandoned(slot: slot);
     }
     private void Withdraw(long sequence) {
         if (Screens) { m_built.Tables.WithdrawScreenEmission(sequence: sequence); } else { m_built.Tables.WithdrawSkyEnvironment(sequence: sequence); }
@@ -146,6 +167,10 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
     public void Dispose() {
         m_publications.Release(unproven: Withdraw);
         m_means?.Dispose();
+        if (m_map is not null) {
+            m_map.Dispose();
+            m_built.Tables.DetachSkyReadback();
+        }
         m_built.Dispose();
     }
 }

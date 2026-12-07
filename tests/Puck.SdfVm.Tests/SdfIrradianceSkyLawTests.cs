@@ -50,7 +50,7 @@ public sealed class SdfIrradianceSkyLawTests : SdfMeshIrradianceTestBase {
         };
         var volume = Volume();
 
-        _ = volume.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.Medium, write: _ => { });
+        _ = volume.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.Medium, write: _ => { }, sky: SkyReadingOf(frame: frame));
 
         const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
         var point = new Vector3(x: 0f, y: 1.6f, z: 0.1f);
@@ -120,10 +120,11 @@ public sealed class SdfIrradianceSkyLawTests : SdfMeshIrradianceTestBase {
         var history = Volume();
         var relit = Array.Empty<uint>();
         var fresh = Array.Empty<uint>();
+        var secondSky = SkyReadingOf(frame: second);
 
-        _ = history.Stage(bakePending: false, frame: first, tier: SdfIndirectTier.Medium, write: _ => { });
-        _ = history.Stage(bakePending: false, frame: second, tier: SdfIndirectTier.Medium, write: memory => relit = memory.ToArray());
-        _ = Volume().Stage(bakePending: false, frame: second, tier: SdfIndirectTier.Medium, write: memory => fresh = memory.ToArray());
+        _ = history.Stage(bakePending: false, frame: first, tier: SdfIndirectTier.Medium, write: _ => { }, sky: SkyReadingOf(frame: first));
+        _ = history.Stage(bakePending: false, frame: second, tier: SdfIndirectTier.Medium, write: memory => relit = memory.ToArray(), sky: secondSky);
+        _ = Volume().Stage(bakePending: false, frame: second, tier: SdfIndirectTier.Medium, write: memory => fresh = memory.ToArray(), sky: secondSky);
 
         Assert.NotEmpty(collection: fresh);
         Assert.Equal(expected: fresh, actual: relit);

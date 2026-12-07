@@ -4,10 +4,11 @@ using Puck.Abstractions.Presentation;
 namespace Puck.SdfVm;
 
 // The volume's light is made of what it was relit under, and an opening (SdfWorldTables.OpeningLights) lights it with the
-// picture of a screen that a viewer may lose the right to see. The bounce carries that light from the probes in the
-// opening's range to every probe about their hits, relight after relight, so it is no one probe's: the volume carries the
-// union of the labels of every opening any capture since its last withdrawal held (m_lightLabel), and a frame whose latch
-// refuses that label withdraws the volume's light before anything of the frame reads it.
+// picture of a screen that a viewer may lose the right to see, as a lit panorama layer does through the sky's map
+// (SdfWorldTables.SkyReading). The bounce carries that light from the probes in the source's reach to every probe about
+// their hits, relight after relight, so it is no one probe's: the volume carries the union of the labels of every opening
+// and sky reading any capture since its last withdrawal held (m_lightLabel), and a frame whose latch refuses that label
+// withdraws the volume's light before anything of the frame reads it.
 //
 // Invariant: no view, glass pass, camera sample or relight bounce reads light a probe blended under a capture made before
 // a withdrawal. Enforced by the lighting epoch the probe's key word carries (SdfMeshIrradianceProbe.EpochMask): the
@@ -33,7 +34,8 @@ namespace Puck.SdfVm;
 //   camera sample (ReadCameraSample), and a record reading by its geometry, which StartEra advances (ReadCpuQuery);
 //   and StartEra drops the camera samples the volume holds and every reader holds (CameraSampleReach).
 public sealed partial class SdfMeshIrradiance {
-    // The union of the labels of the openings the captures since the latest withdrawal lit from; public while none did.
+    // The union of the labels of the openings and sky readings the captures since the latest withdrawal lit from; public
+    // while none did.
     private readonly DeliveryLabelUnion m_lightLabel = new();
     // The label of the openings the latest refresh keyed (OpeningEmitters), which a capture holding them adds to
     // m_lightLabel.
@@ -104,6 +106,7 @@ public sealed partial class SdfMeshIrradiance {
     // capture is no longer owed. A capture of a new epoch era starts it (StartEra).
     private void NoteCapture(Lighting captured) {
         if (captured.Emitters.Length > captured.MaterialEmitters.Length) { m_lightLabel.Add(label: in m_openingLabel); }
+        m_lightLabel.Add(label: captured.SkyLabel);
         m_withdrawOwed = false;
 
         var era = EraOf(epoch: captured.Epoch);

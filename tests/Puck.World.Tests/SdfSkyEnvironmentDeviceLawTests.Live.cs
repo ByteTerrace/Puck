@@ -109,12 +109,24 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
         TestLiveness.Within(frames: 16, step: () => { Produce(); return (residency.Tables?.CompletedSkyEnvironment.IsPublished() == true); },
             building: Building, reason: Status);
         var tables = residency.Tables!;
+        // The settle of the frame after a first submission binds it into the views' set, which records the projection
+        // once more (SdfWorldTables.BindingSignature); from then the projection stands until its sources change.
+        stage = "standing panorama publication";
+        TestLiveness.Within(frames: 16, step: () => {
+            var before = tables.CompletedSkyEnvironment;
+
+            Produce();
+            return ((tables.CompletedSkyEnvironment == before) && (tables.SubmittedSkyEnvironment?.Publication == before));
+        }, building: Building, reason: Status);
         var initial = tables.CompletedSkyEnvironment;
 
         Assert.True(condition: tables.SubmittedSkyEnvironment!.Value.Tainted);
         AssertPanorama(red: true);
+        AssertReading(red: true, publication: initial);
         for (var held = 0; (held < 8); held++) { Produce(); }
         Assert.Equal(initial, tables.CompletedSkyEnvironment);
+        Assert.Same(tables.SkyReading(owed: out var heldOwed), tables.SkyReading(owed: out _));
+        Assert.False(condition: heldOwed);
         var input = converter.Publication;
 
         source.Red = false;
@@ -130,8 +142,29 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
         AssertPanorama(red: false);
         var updated = tables.CompletedSkyEnvironment;
 
+        AssertReading(red: false, publication: updated);
         for (var held = 0; (held < 8); held++) { Produce(); }
         Assert.Equal(updated, tables.CompletedSkyEnvironment);
+
+        // The irradiance volume's sky is the device's own map of the projection, copied back: the reading of the completed
+        // submission, owing nothing more, and the panorama's colour in every hit texel.
+        void AssertReading(bool red, ReferenceRevision publication) {
+            stage = $"sky reading of projection {publication.Revision}";
+            TestLiveness.Within(frames: 16, step: () => {
+                if ((tables.SkyReading(owed: out var owed) is { } current) && !owed && (current.Publication == publication)) { return true; }
+                Produce();
+                return false;
+            }, building: Building, reason: Status);
+            var reading = tables.SkyReading(owed: out _)!;
+
+            Assert.Equal(expected: SdfMeshProbeDepth.HitCount, actual: reading.Radiance.Length);
+            foreach (var texel in reading.Radiance) {
+                Assert.Equal(expected: (red ? 1f : 0f), actual: texel.X, tolerance: 0.001f);
+                Assert.Equal(expected: 0f, actual: texel.Y, tolerance: 0.001f);
+                Assert.Equal(expected: (red ? 0f : 1f), actual: texel.Z, tolerance: 0.001f);
+            }
+            Assert.Equal(expected: SdfPhotometry.LuminanceOf(color: (red ? Vector3.UnitX : Vector3.UnitZ)), actual: reading.PeakLuminance, tolerance: 0.001f);
+        }
 
         void AssertPanorama(bool red) {
             var map = ReadEnvironmentBuffer(services: device.Services, source: tables.SkyEnvironmentMap);
