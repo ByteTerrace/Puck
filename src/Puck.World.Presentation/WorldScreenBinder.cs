@@ -512,7 +512,6 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
         DisposeCamera();
         ReleaseProbeFeeds();
         DisposeViewExports();
-        DisposeFrameCaptures();
         DisposeParkedCaptures();
         RetireCameraTargetDevice();
         ReleaseViewResidencies();
@@ -538,7 +537,6 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
         RetireCameraTargetDevice();
         m_renderAdapterLuid = null;
 
-        NotifyFrameCapturesDeviceLost();
         DisposeParkedCaptures();
     }
     /// <summary>Reconciles the binder's runtime source machinery to a mutated screen list — the live-application half of

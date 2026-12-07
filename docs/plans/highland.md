@@ -57,8 +57,8 @@ spirit of Mega Man Legends' bright ruins, Firefall's thumper drills and Horizon 
 ## What remains
 
 The terrain, the ground cover in the wind, the outpost and the ruins, the determinism test and the map product
-(`puck map`, `world.map`, and the `worldMap` producer on the outpost's survey screen) stand; the scatter lab is
-retired.
+(`puck map`, `world.map`, and the `worldMap` producer on the outpost's survey screen and the player's minimap panel)
+stand; the scatter lab is retired.
 
 1. The look, which three critic rounds failed. The third rated the meadow, the cel band, the far rim, the pinnacles,
    the boulders' variety, the stream, the ruins, the drill and the value masses better than the second, and the cliff,
@@ -91,8 +91,7 @@ retired.
      water; the terrace's pad rolls off at its shoulders; the drill's string runs into its pit; the flowers keep off
      the terrace and stand on ground of their rosettes' green. The lab's close cameras (`highland-track`,
      `highland-ramp`, `highland-pool`, `highland-stream`, `highland-rig`) hold these details for `puck look`.
-2. The player's minimap as a HUD panel, which waits on HUD frames showing uploaded producers (the open items).
-3. The frame bar on the Steam Machine with every cover in the wind, read under the quiet lease on a benchmark route
+2. The frame bar on the Steam Machine with every cover in the wind, read under the quiet lease on a benchmark route
    of the lab's own.
 
 ## Engine gaps it meets

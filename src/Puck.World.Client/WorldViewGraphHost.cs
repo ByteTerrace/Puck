@@ -192,6 +192,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             var previous = m_clockSeconds;
 
             var available = (Owner?.ViewScenes?.AccessOf(view: Name).Available ?? true);
+
             ApplyPause(node: Node, entry: this, available: available);
             if (
                 !m_clockAnchored ||
@@ -268,15 +269,19 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     private readonly List<RenderGraphFootprint> m_footprints = [];
     private readonly List<string> m_named = [];
     private readonly Dictionary<string, RenderGraphPlacement> m_placements = new(comparer: StringComparer.Ordinal);
+
     // Ordinal side tables for BindAccess, rebuilt only when the instance set or m_entries changes so steady frames
     // index by ordinal and never hash instance names.
     private RenderGraphInstanceSet? m_accessSet;
+
     private WorldViewAccess[] m_accessScratch = [];
     private Entry?[] m_entriesByIndex = [];
-    private int m_entriesVersion;
-    private int m_accessEntriesVersion = -1;
-    private int m_portalsVersion;
 
+    private int m_entriesVersion;
+
+    private int m_accessEntriesVersion = -1;
+
+    private int m_portalsVersion;
     // Whether this frame's lone whole-display view is shown only so its place pass applies its matte: the
     // display shows the world itself, as it does when the root stands for the view, so no pane is published for it.
     private bool m_loneThroughItsPass;
@@ -323,7 +328,8 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     /// authored root) reads every source and every view a screen shows, so its screens sample them.</summary>
     /// <param name="views">The document's <c>views</c> section.</param>
     /// <param name="synthesized">The default graph, or <see langword="null"/> when the section names its own root.</param>
-    /// <param name="sources">The source instances the world's screens read (<see cref="WorldScreenMappingSet.Sources"/>).</param>
+    /// <param name="sourceSet">The source instances the world's screens and HUD frames read
+    /// (<see cref="WorldScreenMappingSet.Sources"/>); the overlay reads the frames' (<see cref="WorldSourceInstances.Frames"/>).</param>
     /// <param name="rendered">The views the world renders beside its own (<see cref="WorldScreenMappingSet.Views"/>).</param>
     /// <param name="passes">The passes one render of a row's graph records.</param>
     /// <param name="comparison">The editor's held frames, whose active comparisons are composed over the scene
@@ -337,16 +343,17 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     /// hold or measurement captures.</param>
     /// <param name="reason">Why the instances were refused.</param>
     /// <returns><see langword="true"/> when the instances form a valid set.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="views"/>, <paramref name="sources"/>,
+    /// <exception cref="ArgumentNullException"><paramref name="views"/>, <paramref name="sourceSet"/>,
     /// <paramref name="rendered"/> or <paramref name="passes"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="synthesized"/> is <see langword="null"/> and the section names
     /// no root.</exception>
-    public static bool TryCompose(WorldViewDefaults views, WorldRootGraph? synthesized, IReadOnlyList<RenderGraphInstance> sources, WorldViewInstances rendered, Func<WorldViewGraph, int> passes, WorldFrameComparison? comparison, [NotNullWhen(returnValue: true)] out RenderGraphInstanceSet? set, out IReadOnlyList<RenderGraphRuntimeGraph?> graphs, out string root, out string scene, out string reason) {
+    public static bool TryCompose(WorldViewDefaults views, WorldRootGraph? synthesized, WorldSourceInstances sourceSet, WorldViewInstances rendered, Func<WorldViewGraph, int> passes, WorldFrameComparison? comparison, [NotNullWhen(returnValue: true)] out RenderGraphInstanceSet? set, out IReadOnlyList<RenderGraphRuntimeGraph?> graphs, out string root, out string scene, out string reason) {
         ArgumentNullException.ThrowIfNull(argument: views);
-        ArgumentNullException.ThrowIfNull(argument: sources);
+        ArgumentNullException.ThrowIfNull(argument: sourceSet);
         ArgumentNullException.ThrowIfNull(argument: rendered);
         ArgumentNullException.ThrowIfNull(argument: passes);
 
+        var sources = sourceSet.Instances;
         var rows = WorldViewGraphs.Instances(
             graphs: (views.Graphs ?? []),
             passes: passes
@@ -427,6 +434,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
                 );
             }
             synthesized?.AppendOverlay(
+                frames: sourceSet.Frames,
                 views: rendered.Views,
                 graphs: ref graphs,
                 root: ref root,
@@ -649,6 +657,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         m_framing.Clear();
         m_cameras.Clear();
     }
+
     // Rebuilds BindAccess's ordinal side tables when the instance set or m_entries changed.
     private void EnsureAccessTables(RenderGraphInstanceSet set) {
         var count = set.Instances.Count;
@@ -687,7 +696,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
 
         EnsureAccessTables(set: set);
 
-        var access = m_accessScratch.AsSpan(start: 0, length: count);
+        var access = m_accessScratch.AsSpan(length: count, start: 0);
 
         if (ViewScenes is { } scenes) {
             scenes.ReadAccess(access: access, set: set);
@@ -708,7 +717,8 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         }
     }
     private static void ApplyPause(ShaderPipelineRenderNode node, Entry? entry, bool available) =>
-        node.Paused = (!available || (entry is not null && (entry.ClockPaused || entry.ClockScale == 0f)));
+        node.Paused = (!available || ((entry is not null) && (entry.ClockPaused || (entry.ClockScale == 0f))));
+
     /// <summary>Places a pane this frame: the synthesized root shows the instance inside a normalized rect of the display,
     /// renders it at its allocation envelope, and reconstructs it at the given sharpness. An instance the root does not place
     /// is ignored, and so is a refused one (<see cref="Entry.Refusal"/>): the root draws the world beneath its slot, and
@@ -1285,7 +1295,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             root: out var root,
             scene: out var scene,
             set: out var set,
-            sources: (sources?.Instances ?? []),
+            sourceSet: (sources ?? WorldSourceInstances.Empty),
             synthesized: synthesized,
             views: views
         )) {
@@ -1358,10 +1368,11 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         );
         m_screenFootprints.AddRange(collection: DisplayFootprints(scene: scene));
         if (synthesized is { Overlays: true }) {
-            var beneath = Comparison is { Active: true } ? WorldComparisonGraph.Root : scene;
+            var beneath = ((Comparison is { Active: true }) ? WorldComparisonGraph.Root : scene);
+
             foreach (var view in rendered.Views) {
-                if (view.Demand.HasFlag(WorldViewDemand.Overlay) && (view.Name != beneath)) {
-                    m_screenFootprints.Add(new RenderGraphFootprint(Consumer: WorldRootGraph.OverlayInstance,
+                if (view.Demand.HasFlag(flag: WorldViewDemand.Overlay) && (view.Name != beneath)) {
+                    m_screenFootprints.Add(item: new RenderGraphFootprint(Consumer: WorldRootGraph.OverlayInstance,
                         Height: view.Height, Producer: view.Name, Width: view.Width));
                 }
             }
@@ -1664,7 +1675,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             }
 
             var (width, height) = node.Extent;
-            var large = ((((long)width * height) >= ParkedShrinkPixels) && ((width > leastWidth) || (height > leastHeight)));
+            var large = (((((long)width) * height) >= ParkedShrinkPixels) && ((width > leastWidth) || (height > leastHeight)));
 
             if (m_shrinking.TryGetValue(key: portal, value: out var frames)) {
                 if (!large) {
@@ -1685,10 +1696,9 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
                 continue;
             }
 
-            for (var kept = topology.IdOf(name: portal); (kept >= 0) && m_shrinkKept.Add(index: kept); kept = topology.ConsumingPortal[kept]) { }
+            for (var kept = topology.IdOf(name: portal); ((kept >= 0) && m_shrinkKept.Add(index: kept)); kept = topology.ConsumingPortal[kept]) { }
         }
     }
-
     // Chooses the windows that render at the least share this frame so the worlds behind them show an image of their own
     // as they become resident (SdfWorldResidency.MeshesFirstArriving). Their bake and landing do not wait on it: the
     // presentation stages every residency whose meshes are arriving whether or not a view renders it
@@ -1735,7 +1745,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         m_arrivalReached.Set(index: producer, value: consumer);
         _ = m_arrivalNext.Add(index: producer);
         if ((scenes.ArrivingWorld(consumer: topology.Names[consumer], view: topology.Names[producer]) is not { } world) || !m_arrivingWorlds.Add(item: world)) { return; }
-        for (var kept = producer; (kept >= 0) && m_arrivalKept.Add(index: kept); kept = (m_arrivalReached.TryGetValue(index: kept, value: out var from) ? from : -1)) { }
+        for (var kept = producer; ((kept >= 0) && m_arrivalKept.Add(index: kept)); kept = (m_arrivalReached.TryGetValue(index: kept, value: out var from) ? from : -1)) { }
     }
 
     private WorldPortalReach m_portalReach = new(senses: null);
@@ -1759,6 +1769,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     private static void AddSeed(string name, FootprintTopology topology, MarkedIndexSet views) {
         if (topology.IdOf(name: name) is >= 0 and var id) { _ = views.Add(index: id); }
     }
+
     // The consumers whose image this frame renders, as WantSightedWorlds walks them, and its frontier.
     private readonly MarkedIndexSet m_sightRendering = new();
     private MarkedIndexSet m_sightFrontier = new();
@@ -1823,7 +1834,8 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             scenes.Want(consumer: consumer, metres: float.NaN, view: producer, why: "rendered");
             return true;
         }
-        var coverage = frame.PortalCoverage(edge, out _, out _);
+        var coverage = frame.PortalCoverage(coverage: out _, edge: edge, glass: out _);
+
         switch (m_edgeSights[edge].PresentedSight ?? coverage) {
             case PortalSight.Seen:
                 scenes.Want(consumer: consumer, metres: float.NaN, view: producer, why: "seen");
@@ -1848,6 +1860,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     // root, can request the same producer for display. Subtract those before counting the completed schedule.
     private readonly MarkedIndexSet m_maintenanceRequests = new();
     private readonly MarkedIndexSet m_displayRequests = new();
+
     private FootprintTopology? m_requestTopology;
 
     // Finish only after this frame's cameras and placements have been composed. First form the visible graph without
@@ -1855,16 +1868,17 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     // graph would delay wake-up when a consumer grows or a portal becomes visible again.
     private void CompleteFootprints() {
         var topology = Topology;
-        var frame = new FootprintFrame(this);
+        var frame = new FootprintFrame(host: this);
+
         ReserveArrivals(frame: in frame, topology: topology);
         // Preserve the seats, panes and explicit roots before provisional screen edges are added.
         m_sightRendering.Clear();
-        AddRenderingSeeds(topology, m_sightRendering);
+        AddRenderingSeeds(topology: topology, views: m_sightRendering);
         ReserveShrinks(topology: topology);
         m_requestTopology = topology;
         m_maintenanceRequests.Clear();
         m_displayRequests.Clear();
-        AddRenderingSeeds(topology, m_displayRequests);
+        AddRenderingSeeds(topology: topology, views: m_displayRequests);
         RootFilmedViews(frame: in frame, topology: topology);
         var firstScreen = m_footprints.Count;
 
@@ -1880,9 +1894,9 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             }
 
             switch (frame.PortalCoverage(
-                glass: out _,
+                coverage: out var coverage,
                 edge: edge,
-                coverage: out var coverage
+                glass: out _
             )) {
                 case PortalSight.Unknown:
                     m_footprints.Add(item: footprint);
@@ -2022,10 +2036,10 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         }
 
         var pixels = (m_displayShares.TryGetValue(key: footprint.Consumer, value: out var share)
-            ? (Width: share.Width * m_displayWidth, Height: share.Height * m_displayHeight)
+            ? (Width: (share.Width * m_displayWidth), Height: (share.Height * m_displayHeight))
             : (Width: double.PositiveInfinity, Height: double.PositiveInfinity));
 
-        switch (PortalSightOf(edge: edge, pixels: pixels, coverage: out var coverage, glass: out var glass, frame: in frame)) {
+        switch (PortalSightOf(coverage: out var coverage, edge: edge, frame: in frame, glass: out var glass, pixels: pixels)) {
             case PortalSight.Small or PortalSight.Hidden when RendersAtLeastShare(view: producer):
                 _ = m_maintenanceRequests.Add(index: producer);
                 footprint = footprint with { Width = WorldPortalVisibility.ArrivalShare, Height = WorldPortalVisibility.ArrivalShare };
@@ -2063,6 +2077,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         for (var filmedIndex = 0; (filmedIndex < m_filmedViews.Count); filmedIndex++) {
             var (camera, filmed) = m_filmedViews[filmedIndex];
             var edge = (topology.ScreenCount + filmedIndex);
+
             var (width, height) = (filmed.Width, filmed.Height);
 
             if (topology.Portal[topology.Producer[edge]]) {
@@ -2071,7 +2086,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
                     glass: out _,
                     edge: edge,
                     coverage: out var coverage,
-                    pixels: (camera.Width * m_displayWidth, camera.Height * m_displayHeight)
+                    pixels: ((camera.Width * m_displayWidth), (camera.Height * m_displayHeight))
                 )) {
                     case PortalSight.Seen:
                         _ = m_displayRequests.Add(index: topology.Producer[edge]);
@@ -2094,6 +2109,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             }
 
             var root = FilmedRoot(camera: in camera, filmed: in filmed, height: height, width: width);
+
             m_roots.Add(item: ((m_portalsRendered.Contains(item: filmed.Name) && !m_visiblePortals.Contains(item: filmed.Name))
                 ? root with { Refresh = RenderGraphRefresh.EveryFrame }
                 : root));
@@ -2104,23 +2120,24 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     // takes its demand from here. The occlusion answer is read once an edge a frame.
     private PortalSight PortalSightOf(int edge, (double Width, double Height) pixels, out (double Width, double Height) coverage, out int glass, in FootprintFrame frame) {
         var sight = frame.PortalCoverage(
-            glass: out glass,
+            coverage: out coverage,
             edge: edge,
-            coverage: out coverage
+            glass: out glass
         );
         var topology = frame.Topology;
         var consumer = topology.Names[topology.Consumer[edge]];
         var producer = topology.Names[topology.Producer[edge]];
 
-        if (sight == PortalSight.Seen && m_runtime?.SettledCapturePath is null &&
-            RenderSettings is { Cull: SdfMeshCullLevel.Occlusion or SdfMeshCullLevel.Camera } && Pickers is { } passes && ViewScenes is { } scenes) {
+        if ((sight == PortalSight.Seen) && (m_runtime?.SettledCapturePath is null) &&
+            (RenderSettings is { Cull: SdfMeshCullLevel.Occlusion or SdfMeshCullLevel.Camera }) && (Pickers is { } passes) && (ViewScenes is { } scenes)) {
             ref var reading = ref m_edgeSights[edge];
 
             if (reading.Occlusion == 0) {
                 reading.Occlusion = 1;
-                if (scenes.PortalGlass(consumer, producer, out var screen) == WorldPortalGlass.Found &&
-                    (m_cameras.TryGetValue(consumer, out var camera) || scenes.TryVisibilityCamera(consumer, out camera))) {
-                    var slab = WorldPortalVisibility.Slab(screen!);
+                if ((scenes.PortalGlass(consumer: consumer, glass: out var screen, producer: producer) == WorldPortalGlass.Found) &&
+                    (m_cameras.TryGetValue(key: consumer, value: out var camera) || scenes.TryVisibilityCamera(camera: out camera, view: consumer))) {
+                    var slab = WorldPortalVisibility.Slab(glass: screen!);
+
                     if (passes.PortalOccluded(consumer, screen!.Index, in camera, slab.Origin, slab.Right, slab.Up, slab.Thickness)) {
                         reading.Occlusion = 2;
                     }
@@ -2132,9 +2149,10 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             }
         }
 
-        var result = (((sight == PortalSight.Seen) && HoldsGlass(rates: frame.Rates, pixels: Math.Max(pixels.Width * coverage.Width, pixels.Height * coverage.Height), producer: producer))
+        var result = (((sight == PortalSight.Seen) && HoldsGlass(rates: frame.Rates, pixels: Math.Max(val1: (pixels.Width * coverage.Width), val2: (pixels.Height * coverage.Height)), producer: producer))
             ? PortalSight.Small
             : sight);
+
         m_edgeSights[edge].PresentedSight = result;
         return result;
     }

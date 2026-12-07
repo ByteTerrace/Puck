@@ -216,7 +216,7 @@ public static class WorldPlayerCommand {
 
             Publish(agility: agility, output: output, repository: repository);
             WorldPrepareCommand.PrepareShading(output: output, sets: composed.ShadeSets);
-            PlayerDerivedProducts.Prepare(output: output, agbBios: composed.Needs.AgbBios, guests: [.. composed.Needs.Guests]);
+            PlayerDerivedProducts.Prepare(output: output, agbBios: composed.Needs.AgbBios, guests: [.. composed.Needs.Guests], maps: composed.Needs.Maps);
             PrepareCartridges(cache: Path.Combine(path1: output, path2: CacheName, path3: "derived"), composed: composed);
 
             // A package folder boots through its manifest's entry; a source or document inside one boots as its document.

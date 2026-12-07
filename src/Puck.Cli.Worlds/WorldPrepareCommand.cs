@@ -21,7 +21,7 @@ public static class WorldPrepareCommand {
         var composed = Compose(primary: entry);
 
         WriteDocuments(composed: composed, output: output);
-        PlayerDerivedProducts.Prepare(output: output, agbBios: composed.Needs.AgbBios, guests: [.. composed.Needs.Guests]);
+        PlayerDerivedProducts.Prepare(output: output, agbBios: composed.Needs.AgbBios, guests: [.. composed.Needs.Guests], maps: composed.Needs.Maps);
         PrepareShading(output: output, sets: composed.ShadeSets);
         Console.WriteLine(value: $"Prepared {composed.Worlds.Count} hosted world definitions, with {composed.PrimaryName} as the primary world.");
         return 0;

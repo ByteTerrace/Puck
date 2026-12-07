@@ -1,14 +1,16 @@
+using Puck.Hosting;
 using Puck.World.Client;
 
 namespace Puck.World;
 
 public sealed partial class WorldScreenBinder {
-    // Standalone capture producer sources declared through DeclareFrameSource, keyed by the source record itself
-    // (a producer source is equal to another naming the same id and settings — a camera, a view and a probe already
-    // have a stable identity elsewhere: EnsureCameraFeed keys by sensor, RegisterCameraView by camera name,
-    // GetOrAddProbeFeed by probe id; a capture carries no such name, so the record is its own key). A valid declaration
-    // retains a feed even when platform capture is unavailable, so its capture fill remains renderable.
-    private readonly Dictionary<WorldFrameSource, CaptureFeed> m_frameCaptures = new();
+    // The source instance each (source, enclosing seat) a HUD frame names reads, while the HUD's structure names it: a
+    // producer or probe source reads the instance a screen showing it reads (WorldSourceInstances.InstanceOf), which the
+    // render graph runs and the overlay samples by name. A view has none; it is a view instance of its own.
+    private readonly Dictionary<(WorldFrameSource Source, int Seat), (RenderGraphInstance Instance, int Names)> m_frameInstances = new();
+    // How many named (source, seat) pairs read each frame instance, by name, and the instances in the order first named.
+    private readonly Dictionary<string, int> m_frameInstanceNames = new(comparer: StringComparer.Ordinal);
+    private readonly List<RenderGraphInstance> m_frameInstanceOrder = [];
     // HUD frame sources are generation-owned. Exact (source, enclosing-seat) references preserve the seat fallback
     // identity, while resource-specific release below folds aliases that resolve the same capture, camera, or view.
     // Counts make the binder safe for more than one overlay owner without coupling either owner to the other's
@@ -18,60 +20,40 @@ public sealed partial class WorldScreenBinder {
     // contribution without weakening a kernel graph that still consumes the same sensor.
     private readonly Dictionary<(int Seat, WorldCameraSensor Sensor), List<WorldFeedProfile>> m_probeCameraDemand = new();
 
-    /// <summary>Declares that a <see cref="WorldFrameSource"/> is consumed outside any declared <c>screens</c> row (a
-    /// HUD/overlay <c>Frame</c> element) and opens its feed through the same shared machinery a screen row would —
-    /// idempotent, safe to call at boot or on every definition/identity revision. A camera source declares nothing
-    /// here — its demand is a live set recomputed every publish from actual consumers (<see cref="ReconcileCameraDemand"/>),
-    /// including <see cref="RetainFrameSource"/>'s reference table); a view
-    /// camera registers a view the display shows directly while a retained HUD frame names it
-    /// (<see cref="WorldViewDemand.Root"/>); a probe reads whatever its own
-    /// kernel publishes; a capture opens through <see cref="TryCreateCaptureFeed"/>, the same ladder a declared
-    /// screen's capture source uses.</summary>
-    /// <param name="source">The frame source a HUD element (or any other non-screen consumer) names.</param>
-    /// <param name="seat">The 1-based enclosing seat scope a camera source with no authored <c>Seat</c> resolves
-    /// against.</param>
+    /// <summary>Names a <see cref="WorldFrameSource"/> a HUD <c>Frame</c> element's structure holds. A producer or probe
+    /// source joins the source instances the render graph runs (<see cref="WorldScreenMappingSet.ReconcileFrames"/>):
+    /// the same instance a screen showing that source reads, so the two show one image, opened by the same producers
+    /// (a capture's window, a probe's kernel, an uploaded image), and sampled by the overlay by its name. A camera source
+    /// whose seat is unnamed films the enclosing seat's device. A view source is a view instance of its own, registered
+    /// while a visible panel retains it (<see cref="RetainFrameSource"/>). Each name is paired with one
+    /// <see cref="ForgetFrameSource"/>.</summary>
+    /// <param name="source">The frame source a HUD element names.</param>
+    /// <param name="seat">The 1-based enclosing seat scope a camera source with no authored seat resolves against.</param>
     /// <exception cref="ArgumentNullException"><paramref name="source"/> is <see langword="null"/>.</exception>
-    public void DeclareFrameSource(WorldFrameSource source, int seat) {
+    public void NameFrameSource(WorldFrameSource source, int seat) {
         ArgumentNullException.ThrowIfNull(argument: source);
 
         if (m_disposed) {
             return;
         }
+        if (m_frameInstances.TryGetValue(key: (source, seat), value: out var named)) {
+            m_frameInstances[(source, seat)] = (named.Instance, (named.Names + 1));
 
-        switch (source) {
-            case WorldScreenSource.Producer { Id: WorldImageProducerSettings.CameraId }:
-                // ReconcileCameraDemand derives demand straight from live consumer state every publish — nothing to
-                // declare imperatively here.
-                break;
-            case WorldScreenSource.View view:
-                if (ResolveCamera(name: view.CameraName) is { } resolvedCamera) {
-                    RegisterCameraView(
-                        camera: resolvedCamera,
-                        seat: seat
-                    );
-                }
-
-                break;
-            case WorldScreenSource.Probe probe:
-                _ = GetOrAddProbeFeed(id: probe.Id);
-
-                break;
-            case WorldScreenSource.Producer { Id: WorldImageProducerSettings.CaptureId } when WorldImageProducerSettings.TryCapture(
-                capture: out var capture,
-                source: source
-            ):
-                if (
-                    !m_frameCaptures.ContainsKey(key: source) &&
-                    (TryCreateCaptureFeed(
-                    capture: capture,
-                    fault: out _
-                ) is { } feed)
-                ) {
-                    m_frameCaptures[source] = feed;
-                }
-
-                break;
+            return;
         }
+        if (WorldSourceInstances.InstanceOf(source: WorldSourceInstances.InSeat(seat: seat, source: source), world: Mappings.World) is not { } instance) {
+            return;
+        }
+
+        m_frameInstances[(source, seat)] = (instance, 1);
+        if (m_frameInstanceNames.TryGetValue(key: instance.Name, value: out var names)) {
+            m_frameInstanceNames[instance.Name] = (names + 1);
+
+            return;
+        }
+        m_frameInstanceNames[instance.Name] = 1;
+        m_frameInstanceOrder.Add(item: instance);
+        Mappings.ReconcileFrames(frames: [.. m_frameInstanceOrder]);
     }
     /// <summary>Retains one non-screen consumer's use of a frame source. The first reference starts or registers its
     /// producer; later references share it.</summary>
@@ -97,18 +79,14 @@ public sealed partial class WorldScreenBinder {
 
         m_frameSourceReferences[key] = 1;
 
-        switch (source) {
-            case WorldScreenSource.Producer { Id: WorldImageProducerSettings.CameraId }:
-                // This table's membership feeds ReconcileCameraDemand directly at the next publish — nothing to
-                // open imperatively here.
-                break;
-            default:
-                DeclareFrameSource(
-                    seat: seat,
-                    source: source
-                );
-
-                break;
+        // A camera's demand is this table's membership, which ReconcileCameraDemand reads at the next publish; a producer
+        // or probe source runs as its source instance from the moment it is named. A view registers the view a visible
+        // panel shows.
+        if ((source is WorldScreenSource.View view) && (ResolveCamera(name: view.CameraName) is { } camera)) {
+            RegisterCameraView(
+                camera: camera,
+                seat: seat
+            );
         }
     }
     /// <summary>Releases one retained non-screen source. Its producer is torn down when this was the final reference
@@ -151,40 +129,42 @@ public sealed partial class WorldScreenBinder {
                 break;
         }
     }
-    /// <summary>Forgets one source the HUD structure no longer names at all (a document change), tearing down the
-    /// producer a release only parked — the seat's camera view, a capture feed.</summary>
+    /// <summary>Forgets one source the HUD structure no longer names (<see cref="NameFrameSource"/>): its source instance
+    /// leaves the set once no other name reads it, and a view a release only parked is released once no panel retains
+    /// it.</summary>
     /// <param name="source">The source.</param>
-    /// <param name="seat">The enclosing 1-based seat it was retained for.</param>
+    /// <param name="seat">The enclosing 1-based seat it was named for.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="source"/> is <see langword="null"/>.</exception>
     public void ForgetFrameSource(WorldFrameSource source, int seat) {
         ArgumentNullException.ThrowIfNull(argument: source);
 
-        if (m_frameSourceReferences.ContainsKey(key: (source, seat))) {
-            return;
+        if (m_frameInstances.TryGetValue(key: (source, seat), value: out var named) && (named.Names > 1)) {
+            m_frameInstances[(source, seat)] = (named.Instance, (named.Names - 1));
+        } else if (m_frameInstances.Remove(key: (source, seat), value: out var removed)) {
+            var instance = removed.Instance;
+            var names = (m_frameInstanceNames[instance.Name] - 1);
+
+            if (names > 0) {
+                m_frameInstanceNames[instance.Name] = names;
+            } else {
+                _ = m_frameInstanceNames.Remove(key: instance.Name);
+                _ = m_frameInstanceOrder.RemoveAll(match: held => string.Equals(a: held.Name, b: instance.Name, comparisonType: StringComparison.Ordinal));
+                Mappings.ReconcileFrames(frames: [.. m_frameInstanceOrder]);
+            }
         }
 
-        switch (source) {
-            case WorldScreenSource.View view:
-                ReleaseOrphanedCameraView(name: ViewRegistrationName(
-                    cameraName: view.CameraName,
-                    seat: seat
-                ));
-
-                break;
-            case WorldScreenSource.Producer { Id: WorldImageProducerSettings.CaptureId }:
-                if (
-                    !HasRetainedCapture(source: source) &&
-                    m_frameCaptures.Remove(
-                    key: source,
-                    value: out var capture
-                )
-                ) {
-                    capture.Dispose();
-                }
-
-                break;
+        if ((source is WorldScreenSource.View view) && !m_frameSourceReferences.ContainsKey(key: (source, seat))) {
+            ReleaseOrphanedCameraView(name: ViewRegistrationName(
+                cameraName: view.CameraName,
+                seat: seat
+            ));
         }
     }
 
+    // The name of the source instance a named HUD frame source reads, or null for a view or a source not named.
+    private string? FrameInstanceOf(WorldFrameSource source, int seat) => (m_frameInstances.TryGetValue(key: (source, seat), value: out var named)
+        ? named.Instance.Name
+        : null);
     // Parks a camera view no frame source retains: it keeps its instance and its last image, and renders only while a
     // screen or export still shows it.
     private void ParkCameraView(string name) {
@@ -262,10 +242,6 @@ public sealed partial class WorldScreenBinder {
             _ = m_probeCameraDemand.Remove(key: key);
         }
     }
-    private bool HasRetainedCapture(WorldFrameSource source) => m_frameSourceReferences.Keys.Any(predicate: entry => Equals(
-        objA: entry.Source,
-        objB: source
-    ));
     // Whether any retained HUD source names this view registration — a seat-relative camera's retains count only
     // for the seat whose registration is asked about.
     private bool HasRetainedView(string registrationName) {
@@ -396,19 +372,6 @@ public sealed partial class WorldScreenBinder {
                 seat: seat,
                 sensor: sensor
             );
-        }
-    }
-
-    private void DisposeFrameCaptures() {
-        foreach (var feed in m_frameCaptures.Values) {
-            feed.Dispose();
-        }
-
-        m_frameCaptures.Clear();
-    }
-    private void NotifyFrameCapturesDeviceLost() {
-        foreach (var feed in m_frameCaptures.Values) {
-            feed.NotifyDeviceLost();
         }
     }
 }

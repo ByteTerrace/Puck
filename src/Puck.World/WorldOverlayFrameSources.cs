@@ -7,9 +7,10 @@ namespace Puck.World;
 
 /// <summary>
 /// The unified overlay's <see cref="IOverlayFrameSources"/> implementation for Puck.World — adapts the binder's
-/// <see cref="WorldFrameSource"/> vocabulary (camera/view/probe/capture) to the opaque integer keys a HUD
+/// <see cref="WorldFrameSource"/> vocabulary (a view, a probe, an image producer) to the opaque integer keys a HUD
 /// <c>Frame</c> element's overlay slot addresses its source by. <see cref="WorldHudFeed"/> assigns a key to every
-/// declared <c>Frame</c> element's source through <see cref="KeyFor"/> on the structure rebuild; the compositor's
+/// declared <c>Frame</c> element's source through <see cref="KeyFor"/> on the structure rebuild, which names the source
+/// to the binder (<see cref="WorldScreenBinder.NameFrameSource"/>) until the key is recycled; the compositor's
 /// per-produced-frame slot table calls <see cref="TryAcquire"/> to resolve that key's live lease. A single-threaded
 /// class: both calls run on the render thread, the same discipline every other binder-owned feed already keeps.
 /// </summary>
@@ -103,6 +104,11 @@ internal sealed class WorldOverlayFrameSources : IOverlayFrameSources {
         var key = (m_freeKeys.TryPop(result: out var recycled)
             ? recycled
             : m_sources.Count
+        );
+
+        m_binder.NameFrameSource(
+            seat: seat,
+            source: source
         );
         var sourceEntry = new SourceEntry(
             binder: m_binder,

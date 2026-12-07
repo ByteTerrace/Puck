@@ -1132,25 +1132,16 @@ measured.**
 Unranked work beside the queue; the windowed checks owed are
 [the verification debts](#verification-debts).
 
-**A HUD frame cannot show an uploaded image producer**, so the player's
-minimap (the `worldMap` producer, the one map product) shows only on a screen,
-such as the highland's survey screen on its outpost cabin. A HUD `Frame`
-element resolves camera, view, probe and capture sources
-(`WorldScreenBinder.TryAcquireFrame`); an uploaded producer (`testPattern`,
-`qr`, `color`, `worldMap`) becomes a render-graph source instance only when a
-screen shows it (`WorldSourceInstances.Of` over the screen rows), and nothing
-samples it for the overlay. The fix gives a retained HUD producer source its
-source instance (joined to `WorldScreenMappingSet.Sources` as routed sources
-are), schedules it as a root the overlay reads, and samples it by its instance
-name (`WorldViewNames.Source`) in `TryAcquireFrame`; then the standard gains a
-minimap panel over `worldMap`.
-
-**The map product is drawn every time it is asked for.** `puck map`, `world.map`
-and the `worldMap` producer each sample the ground a probe a pixel
-(`IWorldQuery.TryGroundHeight`), which the highland's relief makes about a
-millisecond a probe; a minimap waits minutes for its first image beside a
-running World. A derived product's cache (keyed by the field's inputs and the
-request) and starting each probe near its neighbour's height close it.
+**The ground heights' probes still converge slowly on steep ground.** Each
+column of `WorldGroundHeights` starts its probe within a column's edge of its
+block's highest ground. On the highland it still takes about fifteen field
+samples to converge, since a vertical probe beside a slope steps by its
+distance to the slope rather than to the ground. That is about three quarters
+of the derivation. A probe that brackets the surface and closes the bracket by
+secant steps, with a box bound proving the air above the root empty, would cut
+it to a few. So would starting from a neighbouring column's height, proved the
+same way. Failing case: `puck map worlds/debug/labs/highland.puck --pixels 400
+--no-scatter` reports 14.9 samples a probe.
 
 **An authored smooth radius past half a metre is clamped without a word.**
 `ShapeDocument.SmoothRadius` clamps to `ShapeDocument.MaxSmooth` (0.5 m),

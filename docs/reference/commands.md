@@ -984,8 +984,8 @@ revisions and causal findings are not recipient observations.
 
 `world.map [<file.png>] [pixels:<n>] [field:<row>] [bounds:<minX,minZ,maxX,maxZ>] [scatter:off]`
 draws the running world from above, the map `puck map` draws from the
-documents, with every live body over it. It draws on two workers beside the
-frame and answers at once; `world.map status` reads the last map's size, the
+documents, with every live body over it, from the same cached ground heights. It
+draws on two workers beside the frame and answers at once; `world.map status` reads the last map's size, the
 seconds it took and its legend. `world.map trail on` samples each live body's
 drawn position four times a second, so the next map draws the trail each has
 walked; `trail off` stops and forgets.
