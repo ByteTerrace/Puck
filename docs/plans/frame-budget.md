@@ -8,11 +8,11 @@ Target on the RTX 4070 at 2560×1440: keep the per-pixel pipeline well inside th
    1920×1080, high) the program path cost about 4.8 of `views`' 9.5 ms (`world.shade layers` against `programs`),
    with three quarters of the tiles on it. The cause was the boot unit, which held every program as an arm of one
    kernel at 256 registers and four waves a SIMD where each program alone takes 168 and six; it now stands in only
-   until each program's own unit replaces it (`SdfWorldResidency.FollowStandIns`). What is left: read the change under
-   the quiet lease (an unquiet reading put `views` at 7.3 ms), on the gallery too, and on Direct3D 12, then attribute
-   the program path's remaining cost (about 2.6 ms in that reading) to its programs' own operations. *Check:*
-   `views` at `waystation-lantern`, quiet, falls by at least two milliseconds, and the gallery's spawn reads its
-   programs' units at the plain kernel's occupancy (`world.shaders.status`).
+   until each program's own unit replaces it (`SdfWorldResidency.FollowStandIns`). Settled and quiet on that device,
+   the program path now costs about 3.2 ms (`views` 8.5 ms against 5.3 with `world.shade layers`). What is left: read
+   it on the gallery and on Direct3D 12, and attribute the program path's cost to its programs' own operations.
+   *Check:* the program path at `waystation-lantern` costs no more than the operations its programs add, and the
+   gallery's spawn reads its programs' units at the plain kernel's occupancy (`world.shaders.status`).
 1. **Windows allocate by octave:** record native session windows at their render grid into a corner of an octave-sized allocation (`SdfViewSnapshot.ImageWindow`) so resizing a window does not allocate a second graph beside the first; update screen emission, picking and capture readers to map that sub-rect. *Check:* `session` family `allocated` stays within twice `peak` over the route.
 2. **A prefiltered environment, if its share is the environment's.** The environment node writes the reflected sky, its panels included, at a few roughness levels, and views takes one lookup. Read first what `SDF_VIEWS_OMIT_REFLECTION` removes, since the switch also compiles out the slots' reflection read (`sdfViewsReflectionShare`) and the lobe's directional albedo. The planes are a second output of the reduction pass (`sdf-sky-environment-reduce`), bound as a World table beside the map; a sky that authors panels keeps the exact panel loop for a mirror. *Check:* `SDF_VIEWS_OMIT_REFLECTION` removes under 0.4 ms.
 3. **Coarse-pyramid skipping in reflections:** `views-reflections` currently takes ~28 march steps on floors because near pixels fill coarse nearest-depth cells. Track farthest depth beside nearest (or test coarse levels against the ray's receiver) so `views-reflections` stays under 0.5 ms.

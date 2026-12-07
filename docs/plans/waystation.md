@@ -309,12 +309,13 @@ before the next.
      film's darkening round it. Its power does not limit it (more than doubling it moved the pool barely), and the cel
      band's edge lies about nine metres out at the lab's threshold. What is left is the lab's: where the yard's
      hollows lie against the lanterns, read from captures of the lantern and cobbles views.
-9. The frame bar. The lab's route (`waystation-walk`) misses the Steam Machine's 16.7 ms bar: at the lantern view
-   the frame's `views` pass took about 9.5 ms, of which the shade programs' path was about 4.8 ms, because the boot
-   unit held every program in one kernel at the 256-register ceiling. Each program now gets its own kernel at the plain
-   kernel's 168 registers ([the frame budget](frame-budget.md)'s step 0), and an unquiet reading put `views` at
-   7.3 ms; the quiet route reading is owed. The rest is the per-pixel pipeline the frame budget works on: `surface`
-   3.0, `resolve` 2.65, `views-filter` 2.1 and the screen reflections 1.7 ms at that view.
+9. The frame bar. The lab's route (`waystation-walk`) misses the Steam Machine's 16.7 ms bar on the GPU; the frame
+   thread is well inside it. Each shade program has its own kernel at the plain kernel's registers
+   ([the frame budget](frame-budget.md)'s step 0), so what is left is the per-pixel pipeline the frame budget works
+   on: `views` first, then `surface`, `views-filter`, the screen reflections, `resolve` and `composite`. The route's
+   reading carries no verdict yet: its close is unsettled because the probe lighting falls behind its age bound while
+   the viewer walks (`moving-geometry-behind`) and has not caught up three seconds after the walk ends. *Check:* a
+   quiet route reading settled at both ends, its frames inside the bar.
 
 ## Engine gaps it meets
 
