@@ -318,7 +318,7 @@ public static partial class RuleCompiler {
             throw new RuleException(
                 detail: (context.TryInstanceBinding(binding: out _, name: bindingName)
                     ? $"pool binding '{bindingName}' has no field '{bindingField.Field}'"
-                    : $"'{name}' reads neither a field of a pool binding '{bindingName}' live at this use nor a cell of a declared state row '{bindingName}'{RowSuggestion(context: context, name: bindingName)}"),
+                    : $"'{name}' reads neither a pool binding's field nor a row's cell: pool binding '{bindingName}' is not live at this use, and no state row is declared '{bindingName}'{RowSuggestion(context: context, name: bindingName)}"),
                 refusal: RuleRefusal.StateRowUnknown,
                 ruleName: site.RuleName
             );
