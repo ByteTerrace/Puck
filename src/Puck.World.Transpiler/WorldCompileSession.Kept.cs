@@ -212,7 +212,8 @@ public sealed partial class WorldCompileSession {
                 var (key, encode) = offers[cursor];
                 record.Clear();
                 if (!EncodeKept(encode: encode, stream: record)) { continue; }
-                if ((output.Position + record.Length + ((index.Count + 1L) * KeptEntry.Size) + 1024) > MaxKeptPackBytes) { break; }
+                var manifestRoom = (((index.Count + 1L) * KeptEntry.Size) + 1024);
+                if ((manifestRoom > MaxKeptRecordBytes) || ((output.Position + record.Length + manifestRoom) > MaxKeptPackBytes)) { break; }
                 var bytes = record.Written;
                 var digest = IdentityKeyBuilder.Of(content: bytes);
                 if (!seen.Add(item: (key, digest))) { continue; }
