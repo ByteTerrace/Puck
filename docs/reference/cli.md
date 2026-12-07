@@ -2044,6 +2044,7 @@ puck test <path> --record <dir>        keep each world's hashes, snapshots, expo
                                        under <dir>/<world> (lane scratch, never committed)
 puck test <path> --compare <dir>       require each world to match its recording under <dir>
 puck test <path> --cache-dir <dir>     share this device-cache root across workers and runs
+puck test <path> --measure             report compile work and allocation for preparation and kept publication at exit
 puck test <path> --json                one JSON object per world, then one of totals, on standard
                                        output; every text line goes to standard error
 puck test -h / --help                  this text
@@ -4739,9 +4740,10 @@ it, so a destination that would refuse is refused here; a reached document that 
 than the root itself, is refused by the reference that reaches it and the chain of documents from the root); a world
 source has no committed document beside it. With source paths, it
 may report elapsed time, peak process working set, managed allocation and live
-managed bytes with `--measure`, then the five sources that charged the most evaluation work units (the
-`DocumentEvaluationBudget` count that PUCK047 refuses past its 16 million limit), each with its share of that limit;
-these measurements are observations, not gates. With `--validate --budget <lines>` it prints each composed world's
+managed bytes with `--measure`, then the five sources that charged the most evaluation work units, each with its share
+of `DocumentEvaluationBudget.WorkLimit`. The last measure line reports bytes of kept evaluations published and the
+time spent encoding and writing them. The command waits for those writes before it returns. With
+`--validate --budget <lines>` it prints each composed world's
 rule price sheet, the one `world.budget.rules` reads in a running World: the tick's work units, the worst tick in
 time on every device the world authors against the rules' budget (`WorldRuleTimePricing`), each module instance's
 summed lines, and the costliest `<lines>` lines, ordered by their time on the device admission holds to the budget,

@@ -1,13 +1,10 @@
 using Puck.Abstractions;
 using Puck.Abstractions.Memory;
 using Puck.Confinement;
-using Puck.Hosting.Jobs;
 using Puck.Maths;
 using Puck.Transpiler.Lowering;
 using Puck.World.Transpiler.Lowering;
 using System.Buffers.Binary;
-using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Text;
 
 namespace Puck.World.Transpiler;
@@ -20,16 +17,6 @@ public sealed partial class WorldCompileSession {
     private const long MaxKeptStoreBytes = (2L << 30);
     private const string KeptExtension = ".kept";
     private static ReadOnlySpan<byte> KeptMagic => "PUCKKEP2"u8;
-    private static readonly BoundedWorkQueue<Action> KeptWrites = new(concurrency: 1, run: static write => write());
-    private static readonly ConcurrentQueue<KeptPublication> PendingKept = new();
-    private static readonly Stopwatch KeptEncoding = new();
-    private static long PendingKeptBytes;
-    private static long KeptBytesPublished;
-
-    /// <summary>Gets the time the process has spent encoding kept records.</summary>
-    public static TimeSpan KeptEncodingTime {
-        get { lock (KeptEncoding) { return KeptEncoding.Elapsed; } }
-    }
 
     /// <summary>Opens the compile session's kept records for a world lowering budget.</summary>
     /// <param name="vocabulary">The vocabulary that lowers the source.</param>
@@ -48,7 +35,7 @@ public sealed partial class WorldCompileSession {
                 }
             }
         }
-        return new KeptBatch(directory: index, publishInBackground: Volatile.Read(location: ref m_state.DeferWrites));
+        return new KeptBatch(directory: index);
     }
 
     private sealed class KeptDirectory {
@@ -85,7 +72,7 @@ public sealed partial class WorldCompileSession {
 
     // The compiler owns this batch until Complete gives its offers to the writer. A read borrows one pack handle and
     // one record buffer until the compile ends. Eviction can unlink a pack with those reads in progress.
-    private sealed class KeptBatch(KeptDirectory directory, bool publishInBackground) : IDocumentKeptPersistence {
+    private sealed class KeptBatch(KeptDirectory directory) : IDocumentKeptPersistence {
         static KeptBatch() {
             // These types own the world compiler's annotation facts. A proof can decode one before the first
             // evaluation visits the member that reads it.
@@ -162,91 +149,70 @@ public sealed partial class WorldCompileSession {
 
         public void Write(UInt128 key, long weight, Func<Stream, bool> encode) {
             if ((weight > MaxKeptRecordBytes) || !Current) { return; }
-            if (Interlocked.Add(location1: ref PendingKeptBytes, value: weight) > DocumentKeptEvaluations.DefaultWeightCapacity) {
-                _ = Interlocked.Add(location1: ref PendingKeptBytes, value: -weight);
-                return;
-            }
-            m_weight += weight;
             (m_offers ??= []).Add(item: new KeptOffer(Key: key, Encode: encode));
+            m_weight += weight;
+            _ = Interlocked.Add(location1: ref PendingKeptBytes, value: weight);
         }
 
         public void Complete() {
             if ((m_offers is not { } offers) || !Current) { return; }
             var publication = new KeptPublication(directory: directory, offers: offers, weight: m_weight);
-            if (publishInBackground) {
-                KeptWrites.Enqueue(item: () => publication.Publish());
-            } else {
-                PendingKept.Enqueue(item: publication);
-            }
             m_offers = null;
             m_weight = 0;
+            QueueKept(publication: publication);
         }
 
         public void Dispose() {
             m_file?.Dispose();
             (m_bytes as IDisposable)?.Dispose();
             m_offers = null;
-            _ = Interlocked.Add(location1: ref PendingKeptBytes, value: -m_weight);
+            if (m_weight != 0) { AbandonKept(weight: m_weight); }
             m_weight = 0;
         }
     }
 
     private readonly record struct KeptOffer(UInt128 Key, Func<Stream, bool> Encode);
 
-    /// <summary>Offers the process's pending kept evaluations for publication after its compile work is complete.
-    /// Waits up to <paramref name="timeout"/>. This is optional since an unpublished evaluation can be derived again.</summary>
-    /// <param name="timeout">The time available to publish.</param>
-    /// <returns>Whether the writer and pending queue are empty.</returns>
-    public static bool PublishKeptEvaluations(TimeSpan timeout) =>
-        PublishKeptEvaluations(clock: Stopwatch.StartNew(), until: timeout, encodeUntil: timeout);
-
-    private static bool PublishKeptEvaluations(Stopwatch clock, TimeSpan until, TimeSpan encodeUntil) {
-        if (!PendingKept.IsEmpty && (clock.Elapsed < encodeUntil)) {
-            KeptWrites.Enqueue(item: () => {
-                bool CanEncode() => (clock.Elapsed < encodeUntil);
-                while (CanEncode() && PendingKept.TryDequeue(result: out var publication)) {
-                    publication.Publish(canEncode: CanEncode);
-                }
-            });
-        }
-        return KeptWrites.WaitIdle(timeout: (until - clock.Elapsed)) && PendingKept.IsEmpty;
-    }
-
     private sealed class KeptPublication(KeptDirectory directory, List<KeptOffer> offers, long weight) {
+        public long Weight { get; } = weight;
         private bool Current => (CodeRevision.Current == directory.Revision);
-        public void Publish(Func<bool>? canEncode = null) {
+        public long Publish() {
+            var published = 0L;
             try {
-                if (!Current) { return; }
-                var path = Path.Combine(path1: directory.SetPath, path2: (Guid.NewGuid().ToString(format: "N") + KeptExtension));
+                if (!Current) { return 0; }
+                string path;
                 using (var hold = CacheRetention.HoldSet(setDirectory: directory.SetPath)) {
-                    if (hold is null) { return; }
-                    long bytes = 0;
-                    AtomicFile.WriteVerifiedCache(path: path, state: (Publication: this, canEncode), write: (stream, state) => {
-                        state.Publication.WritePack(output: stream, canEncode: state.canEncode);
-                        bytes = stream.Position;
-                    });
-                    _ = Interlocked.Add(location1: ref KeptBytesPublished, value: bytes);
-                    _ = CacheRetention.EnforceOnWrite(directory: directory.SetPath, bound: CacheBound.Entries(maxEntries: MaxKeptIdentityPacks),
-                        isEntry: IsKeptEntry, inUse: path);
+                    if (hold is null) { return 0; }
+                    var cursor = 0;
+                    do {
+                        path = Path.Combine(path1: directory.SetPath, path2: (Guid.NewGuid().ToString(format: "N") + KeptExtension));
+                        var bytes = 0L;
+                        AtomicFile.WriteVerifiedCache(path: path, state: this, write: (stream, publication) => {
+                            publication.WritePack(output: stream, cursor: ref cursor);
+                            bytes = stream.Position;
+                        });
+                        published += bytes;
+                        _ = CacheRetention.EnforceOnWrite(directory: directory.SetPath, bound: CacheBound.Entries(maxEntries: MaxKeptIdentityPacks),
+                            isEntry: IsKeptEntry, inUse: path);
+                    } while (cursor < offers.Count);
                 }
                 _ = CacheRetention.EnforceSetsOnWrite(directory: directory.Root, bound: new CacheBound(MaxEntries: MaxKeptIdentities, MaxBytes: MaxKeptStoreBytes),
                     isEntry: IsKeptEntry, inUse: path);
             } catch (Exception exception) when (CanDiscardKeptWrite(exception: exception)) {
                 // Refused or empty publications have no entry to retain.
-            } finally {
-                _ = Interlocked.Add(location1: ref PendingKeptBytes, value: -weight);
             }
+            return published;
         }
 
-        private void WritePack(Stream output, Func<bool>? canEncode) {
-            var index = new List<KeptEntry>(capacity: offers.Count);
+        private void WritePack(Stream output, ref int cursor) {
+            var index = new List<KeptEntry>();
             var seen = new HashSet<(UInt128 Key, UInt128 Digest)>();
             using var record = new RentedMemoryStream(maximumLength: MaxKeptRecordBytes);
-            foreach (var (key, encode) in offers) {
-                if (canEncode?.Invoke() is false) { break; }
+            for (; cursor < offers.Count; cursor++) {
+                var (key, encode) = offers[cursor];
                 record.Clear();
                 if (!EncodeKept(encode: encode, stream: record)) { continue; }
-                if ((output.Position + record.Length) > (MaxKeptPackBytes - (offers.Count * (long)KeptEntry.Size) - 1024)) { break; }
+                if ((output.Position + record.Length + ((index.Count + 1L) * KeptEntry.Size) + 1024) > MaxKeptPackBytes) { break; }
                 var bytes = record.Written;
                 var digest = IdentityKeyBuilder.Of(content: bytes);
                 if (!seen.Add(item: (key, digest))) { continue; }
@@ -276,13 +242,10 @@ public sealed partial class WorldCompileSession {
     private sealed class EmptyKeptPack : Exception;
 
     private static bool EncodeKept(Func<Stream, bool> encode, Stream stream) {
-        lock (KeptEncoding) { KeptEncoding.Start(); }
         try {
             return encode(stream);
         } catch (Exception exception) when (CanDiscardKeptWrite(exception: exception)) {
             return false;
-        } finally {
-            lock (KeptEncoding) { KeptEncoding.Stop(); }
         }
     }
 
