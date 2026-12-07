@@ -204,7 +204,7 @@ public sealed partial class SdfMeshIrradiance {
         var names = new List<string>();
         // One read of the terms and of the deadline: a task that completes, or a deadline that passes, between two reads
         // would give a verdict whose lit and pending disagree.
-        var terms = SettlingTerms(names: names);
+        var terms = SettlingTerms(names: names, verdict: true);
         var deadline = RelightDeadline();
         var relightBehind = IsDue(deadline, Time.GetTimestamp());
         var lit = AtRestUnder(movingLighting: movingLighting, movingWindows: movingWindows, terms: terms, relightBehind: relightBehind);

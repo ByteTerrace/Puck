@@ -121,20 +121,26 @@ public sealed class SdfReactivityDeviceLawTests {
         private readonly IRenderGraphPackageRecorder m_inner;
         private readonly ProbeFactory m_owner;
         private readonly IGpuReadbackBuffer[] m_copies;
+        // The reactivity's position among the resolve's inputs, found by its port's name, which the pass prefixes with
+        // the instance's path to the resolve.
+        private readonly int m_reactivityInput;
 
         private string m_version = string.Empty;
         private ulong m_offset;
 
         public Probe(IRenderGraphPackageRecorder inner, ProbeFactory owner, RenderGraphPackageRecorderContext context) {
+            var prefix = context.Pass[..^SdfWorldPackage.Resolve.Length];
+
             m_inner = inner;
             m_owner = owner;
             m_copies = [.. Enumerable.Range(start: 0, count: ((int)context.InFlightFrames)).Select(selector: _ =>
                 context.Services.BufferFactory.CreateReadback(name: default, sizeBytes: sizeof(float)))];
+            m_reactivityInput = context.Inputs.ToList().FindIndex(match: port => (port.Name == (prefix + SdfWorldPackage.Parts.Reactivity)));
+            Assert.True(condition: (m_reactivityInput >= 0), userMessage: "The temporal resolve reads the reactivity.");
         }
 
         public RenderGraphPackageOutcome Record(in RenderGraphPackageRecording recording) {
-            // The resolve reads the render-grid color, the visibility records, then the reactivity.
-            m_version = recording.Inputs[2].Version;
+            m_version = recording.Inputs[m_reactivityInput].Version;
             m_offset = (sizeof(float) * (((recording.RenderHeight / 2) * recording.RenderWidth) + (recording.RenderWidth / 2)));
             return m_inner.Record(recording: in recording);
         }

@@ -153,8 +153,12 @@ public sealed class WorldValueDomainLawTests {
         [WorldValueFields.AirFalloff] = Air(author: s => new WorldRenderAtmosphere(Fog: new WorldRenderFog(Height: new WorldRenderAirHeight(Falloff: s))), present: static e => e.Sky.Atmosphere.FogFalloff, member: "fog.height.falloff"),
         [WorldValueFields.HazeAmount] = Air(author: s => new WorldRenderAtmosphere(Haze: new WorldRenderHaze(Amount: s)), present: static e => e.Sky.Atmosphere.HazeAmount, member: "haze.amount"),
         [WorldValueFields.FogAnisotropy] = Air(author: s => new WorldRenderAtmosphere(Fog: new WorldRenderFog(Anisotropy: s)), present: static e => e.Sky.Atmosphere.FogAnisotropy, member: "fog.anisotropy"),
-        [WorldValueFields.HazeAnisotropy] =Air(author: s => new WorldRenderAtmosphere(Haze: new WorldRenderHaze(Anisotropy: s)), present: static e => e.Sky.Atmosphere.HazeAnisotropy, member: "haze.anisotropy"),
+        [WorldValueFields.HazeAnisotropy] = Air(author: s => new WorldRenderAtmosphere(Haze: new WorldRenderHaze(Anisotropy: s)), present: static e => e.Sky.Atmosphere.HazeAnisotropy, member: "haze.anisotropy"),
         [WorldValueFields.MediumExtinction] = Air(author: s => new WorldRenderAtmosphere(Medium: new WorldRenderMedium(Extinction: s)), present: static e => e.Sky.Atmosphere.MediumExtinction, member: "medium.extinction"),
+        // A density reaches the frame as a particle count, rounded and shared out under the frame's particle ceiling, so
+        // the presentation reads no density back exactly; the validator's judgement is the law for it.
+        [WorldValueFields.ParticleDensity] = Particles(author: s => Emitter with { Density = s }, present: null, member: "density"),
+        [WorldValueFields.ParticleLuminance] = Particles(author: s => Emitter with { Emission = new BindableColor(Raw: "#FFFFFF"), Luminance = s }, present: static emitter => emitter.Emission.X, member: "luminance"),
         [WorldValueFields.ScrimAlpha] = new Case(
             Author: s => Fixtures.BuildDocument() with {
                 ThemeRaw = WorldThemeSection.Default with {
@@ -387,6 +391,16 @@ public sealed class WorldValueDomainLawTests {
         Present: ((present is null)
             ? null
             : (definition, mirror, domains) => present(arg: Environment(definition: definition, domains: domains, mirror: mirror)))
+    );
+    // One emitter a cubic metre in size, so every number a law authors is the only thing that varies.
+    private static WorldRenderParticles Emitter => new(Name: "field", Extent: new DocumentVector3(x: 0.5f, y: 0.5f, z: 0.5f), Width: 0.01f);
+
+    private static Case Particles(Func<BindableScalar, WorldRenderParticles> author, Func<SdfParticleEmitter, float>? present, string member) => new(
+        Author: s => Fixtures.BuildDocument() with { RenderRaw = WorldRenderDefaults.Absent with { Particles = [author(arg: s)] } },
+        Path: $"render.particles[0].{member}",
+        Present: ((present is null)
+            ? null
+            : (definition, mirror, domains) => present(arg: Environment(definition: definition, domains: domains, mirror: mirror).Particles[0]))
     );
     private static Case Glow(string field, Func<WorldThemeGlowStyle, BindableScalar, WorldThemeGlowStyle> author, Func<OverlayThemeValues.GlowStyle, float> present) => new(
         Author: s => Fixtures.BuildDocument() with {

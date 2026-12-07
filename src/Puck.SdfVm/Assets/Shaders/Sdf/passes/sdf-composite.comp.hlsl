@@ -190,8 +190,8 @@ bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float cov
         skyAir.transmittance = 1.0;
         skyAir.weights = float3(0.0, 0.0, 0.0);
         sdfSkyPassSurface(id.xy, coverage, origin, direction, weights, t);
-        if (!geometryOnly && (coverage < 1.0) && sdfAirBeforeSky()) {
-            skyAir = sdfAirAlong(origin, direction, worldFarDistance(view), false);
+        if (!geometryOnly && (coverage < 1.0) && sdfAirBeforeSky(direction)) {
+            skyAir = sdfAirBeforeSkyAlong(origin, direction, worldFarDistance(view));
         }
 
         // The view's screen fidelity clears the atmosphere's in-scatter and the bounded volumes by its share, as the
@@ -204,12 +204,14 @@ bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float cov
         // The sky and the bodies light the air only as far as the air about the camera sees them open (airLight): a
         // closed room's air is not lit by the sky outside it, and a view whose camera sample is unknown lights none.
         float airLight = saturate(passGroup.airLight);
-        float3 ambient = (sdfAirInScatterReadsSky(kinds) ? (sdfSkyPassEnvironment(direction) * airLight) : float3(0.0, 0.0, 0.0));
+        float3 ambient = (sdfAirInScatterReadsSky(kinds) ? (sdfSkyPassEnvironment(sdfAirSkyDirection(direction)) * airLight) : float3(0.0, 0.0, 0.0));
+        float3 fogColor = float3(0.0, 0.0, 0.0);
         float3 hazeColor = float3(0.0, 0.0, 0.0);
 
         if (kinds.x > 0.0) {
             sdfCountSky(SDF_SKY_DETAIL_ATMOSPHERE, 0u, 0u, 1u, 0u, 0u);
-            surface += (sdfAirFogColor(ambient, direction, airLight) * weights.x);
+            fogColor = sdfAirFogColor(ambient, direction, airLight);
+            surface += (fogColor * weights.x);
         }
         if (kinds.y > 0.0) {
             sdfCountSky(SDF_SKY_DETAIL_ATMOSPHERE, 0u, 0u, 1u, 0u, 0u);
@@ -227,8 +229,8 @@ bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float cov
             bool summarized = sdfSkyPassRuns(id.xy, base, scales, offsets);
 
             sky = (sdfSkyCompose(direction, summarized, base, scales, offsets) * sdfSkyPeakGain());
-            if (sdfAirBeforeSky()) {
-                sky = ((skyAir.transmittance * sky) + (skyAir.weights.y * hazeColor) + (skyAir.weights.z * sdfSky[0].MediumColor));
+            if (sdfAirBeforeSky(direction)) {
+                sky = ((skyAir.transmittance * sky) + (skyAir.weights.x * fogColor) + (skyAir.weights.y * hazeColor) + (skyAir.weights.z * sdfSky[0].MediumColor));
             }
             sky = (((1.0 - coverage) * sky) * sdfCompositeGlassTint(id.xy));
         }

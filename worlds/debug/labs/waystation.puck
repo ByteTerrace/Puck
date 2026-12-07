@@ -22,7 +22,7 @@ import "lab-kit"
 
 // The rain raises a mist: the far hillside goes into it in a downpour and stands clear when the rain stops.
 // It has a voice: a hiss and a low roar everywhere, and a drumming on the porch's glass heard under it.
-rainfall(scatter: "#A9B4C4", mist: { clear: 0.003, downpour: 0.012 }, sound: { hiss: 0.3, body: 0.6, patter: 0.2 })
+rainfall(scatter: "#6E7888", mist: { clear: 0.002, downpour: 0.008 }, sound: { hiss: 0.3, body: 0.6, patter: 0.2 })
 rainfallPatter("waystation-porch-patter", [-5, 1.6, -1.1], 5, inner: 2.2)
 
 audio {
@@ -75,13 +75,14 @@ metadata {
 // ---- The treatment ----
 
 // The cel style every waystation material wears: the standard's band with a deep blue shade, so a wall's far side and a
-// roof's underside hold a colour a step below the lit paint instead of going black under the dusk.
+// roof's underside hold a colour a step below the lit paint instead of going black under the night. Most of the light's
+// cosine stays in the lit band, so a lantern pools on the cobbles under it and the low moon models the hillside.
 let waystationStyle = celStyle with {
   threshold: 0.28
   softness: 0.08
   shadowTint [0.42, 0.5, 0.72]
   restore: 0.6
-  form: 0.25
+  form: 0.7
 }
 
 // The yard's stone, the hut's masonry, its slate, its timber and its iron, each a plain dielectric the rain wets: dark
@@ -94,12 +95,34 @@ let waystationCobble = celPaint(
   ),
   waystationStyle
 )
-let waystationMasonry = celPaint(rainWetted({ color: "#8A8378", roughness: 0.9, specular: 0.03 }), waystationStyle)
-let waystationSlate = celPaint(rainWetted({ color: "#3E4854", roughness: 0.6, specular: 0.05 }), waystationStyle)
+// The masonry is coursed blocks a hand high whose joints are raked back, darkening toward each wall's foot.
+let waystationMasonry = celPaint(
+  rainWetted(
+    {
+      color: "#767880"
+      roughness: 0.9
+      specular: 0.03
+      shade: masonry([0.56, 0.26], 0.016, 0.016, 3301, variation: 0.34)
+    }
+  ),
+  waystationStyle
+)
+// The slate is laid in courses along the ridge, each slate a hand and a half wide, with no damp at its foot.
+let waystationSlate = celPaint(
+  rainWetted(
+    {
+      color: "#3E4854"
+      roughness: 0.6
+      specular: 0.05
+      shade: masonry([0.34, 0.2], 0.012, 0.008, 3302, variation: 0.22, footDarken: 1)
+    }
+  ),
+  waystationStyle
+)
 let waystationTimber = celPaint(rainWetted({ color: "#5A4636", roughness: 0.85, specular: 0.03 }), waystationStyle)
 let waystationIron = celPaint(rainWetted({ color: "#23282E", roughness: 0.5, specular: 0.06 }), waystationStyle)
 // The hillside's paint by slope: turf on what lies near level, bare rock on what stands steep. Turf soaks without
-// pooling.
+// pooling, and its wet film stays too rough to mirror a lamp across the valley.
 let waystationTurf = "#46584A"
 let waystationHillRow = celPaint(
   rainWetted(
@@ -112,7 +135,7 @@ let waystationHillRow = celPaint(
       breakup: { scale: 0.05, jitter [3, 0.5, 0.02], variation: 0.18, seed: 4107 },
       world: 1
     ),
-    rainWet with { roughness: 0.5 }
+    rainWet with { roughness: 0.62 }
   ),
   waystationStyle
 )
@@ -126,6 +149,19 @@ let waystationYard = { centre [0, 0, 1], half [19, 9.5] }
 let waystationHillTurn = (24 * 1deg)
 let waystationFallTurn = (26 * 1deg)
 function turnAboutX(angle) = [sine(angle / 2), 0, 0, cosine(angle / 2)]
+// The hillside's crest knolls, west to east.
+let waystationKnolls = [
+  { x: -200, rise: 14, across: 40 }
+  { x: -150, rise: 8, across: 30 }
+  { x: -110, rise: 18, across: 45 }
+  { x: -62, rise: 10, across: 34 }
+  { x: -24, rise: 6, across: 24 }
+  { x: 14, rise: 12, across: 30 }
+  { x: 55, rise: 16, across: 40 }
+  { x: 100, rise: 9, across: 30 }
+  { x: 142, rise: 20, across: 45 }
+  { x: 192, rise: 12, across: 40 }
+]
 // The rise over the run of a slope at `angle`.
 function slopeOf(angle) = (sine(angle) / cosine(angle))
 
@@ -156,17 +192,51 @@ prototypes {
           }
         ]
       }
+      // Both slopes run on far past the yard to either side, so their ends stand in the mist rather than against the
+      // sky.
       shape Box "hillside" {
         material: 0
         position [0, 6.72, -37.85]
         rotation: turnAboutX(waystationHillTurn)
-        scale [80, 6, 30]
+        scale [220, 6, 30]
       }
       shape Box "fall" {
         material: 0
         position [0, -23.4, 44.1]
         rotation: turnAboutX(waystationFallTurn)
-        scale [80, 6, 40]
+        scale [220, 6, 40]
+      }
+      // Knolls along the hillside's crest, so its skyline rolls rather than running as the slab's straight edge: each
+      // an ellipsoid sunk into the crest, `rise` metres above it and `across` to either side.
+      for (knoll, i) in waystationKnolls {
+        shape Superellipsoid $"knoll-{i}" {
+          material: 0
+          exponent: 2
+          position [knoll.x, 23, -62]
+          scale [knoll.across, knoll.rise, 22]
+        }
+      }
+      // The road on either side of the yard, between the hillside's foot and the fall's lip, out into the mist.
+      for side in [-1, 1] {
+        shape Box $"road-{side}" {
+          material: 0
+          position [(side * 120), -3, waystationYard.centre[2]]
+          scale [101, 3, waystationYard.half[1]]
+        }
+      }
+      // The valley floor the fall runs down to and the range across it, so every ray below the horizon meets ground in
+      // the mist inside the render's far distance: the sky the engine draws below the horizon is the night's ground
+      // dark, and the fog does not lie before the sky.
+      shape Box "valley" {
+        material: 0
+        position [0, -45, 160]
+        scale [250, 3, 100]
+      }
+      shape Box "valley-range" {
+        material: 0
+        position [0, -12, 228]
+        rotation: turnAboutX(0 - waystationHillTurn)
+        scale [250, 6, 30]
       }
       shape Box "shelf" {
         material: 1
@@ -213,6 +283,43 @@ prototypes {
   }
 }
 
+// The far ridges north of the hillside's crest: peaks and saddles the mist takes, so the horizon is a run of
+// silhouettes that fade as the rain thickens. Each stands on the yard's plane, `peak` metres high, its flanks meeting
+// near a point (`taper`). All stand inside the render's far distance.
+let waystationRidges = [
+  { x: -170, z: -150, peak: 105, across: 70, radial: 30, taper: 0.12 }
+  { x: -90, z: -200, peak: 150, across: 85, radial: 35, taper: 0.08 }
+  { x: -10, z: -165, peak: 100, across: 60, radial: 30, taper: 0.2 }
+  { x: 80, z: -195, peak: 140, across: 80, radial: 35, taper: 0.1 }
+  { x: 165, z: -150, peak: 110, across: 70, radial: 30, taper: 0.15 }
+]
+
+prototypes {
+  prototype "waystation-ridges" {
+    document {
+      name: "waystation-ridges"
+      schema: "puck.creation.v2"
+      palette [waystationHillRow]
+      noise {
+        frequency: 0.02
+        amplitude: 4
+        octaves: 4
+        gain: 0.5
+        lacunarity: 2
+        seed: 2209
+      }
+      for (ridge, i) in waystationRidges {
+        shape Prism $"ridge-{i}" {
+          material: 0
+          position [ridge.x, ((ridge.peak / 2) - 3), ridge.z]
+          scale [ridge.across, ((ridge.peak / 2) + 3), ridge.radial]
+          taper: ridge.taper
+        }
+      }
+    }
+  }
+}
+
 // ---- The station ----
 
 // The hut: a stone room 6.4 m by 4.4 m under a slate roof pitched 32 degrees, its ridge along X and its eaves 0.7 m
@@ -238,8 +345,10 @@ let hutPalette = [
   waystationSlate
   waystationTimber
   hutGlass
-  celPaint({ color: "#F2D9A6", roughness: 0.6, emissive: 260 }, waystationStyle)
+  celPaint({ color: "#F2D9A6", roughness: 0.6, emissive: 260, bleed: "#000000" }, waystationStyle)
   waystationIron
+  // The window's pane, near clear, so the lit room shows through it in its own warm light.
+  { color: "#F4F2EC", roughness: 0.02, specular: 0.5, glass { depth: 0.006, ior: 1.5 } }
 ]
 
 prototypes {
@@ -259,7 +368,7 @@ prototypes {
           position [(side * (hutHalf[0] - 0.15)), (hutWall + ((hutRidge - hutWall) / 2)), 0]
           rotation [0, 0.7071, 0, 0.7071]
           scale [hutHalf[1], ((hutRidge - hutWall) / 2), 0.15]
-          taper: 1
+          taper: 0
         }
       }
       shape Box "room" {
@@ -287,7 +396,7 @@ prototypes {
         scale [hutDoor.half[0], hutDoor.half[1], 0.04]
       }
       shape Box "window-pane" {
-        material: 3
+        material: 6
         position [hutWindow.centre[0], hutWindow.centre[1], (hutHalf[1] - 0.16)]
         scale [hutWindow.half[0], hutWindow.half[1], 0.012]
       }
@@ -302,7 +411,8 @@ prototypes {
         position [hutWindow.centre[0], (hutWindow.centre[1] - hutWindow.half[1] - 0.05), (hutHalf[1] + 0.06)]
         scale [(hutWindow.half[0] + 0.12), 0.05, 0.12]
       }
-      // The lamp inside, a warm shade on the back wall the window looks at.
+      // The lamp inside, a warm shade on the back wall the window looks at: the face of the room's light, so it sends
+      // nothing into the indirect light.
       shape Box "lamp-shade" {
         material: 4
         rounding: 0.05
@@ -331,7 +441,7 @@ prototypes {
       }
     }
     lights [
-      point(name: "room", position: [0.6, 1.9, 0], color: "#FFC98A", power: 2600)
+      point(name: "room", position: [0.6, 1.9, 0], color: "#FFC98A", power: 5200)
     ]
   }
   // The porch: four posts, a beam, rafters, and the glass roof they carry, its high edge under the hut's eave.
@@ -395,14 +505,15 @@ prototypes {
       }
     }
   }
-  // A lantern on a post: an iron post with an arm, and a glazed lamp hanging from it.
+  // A lantern on a post: an iron post with an arm, and a glazed lamp hanging from it. The lamp's glow is the face of the
+  // flame's light, so it sends nothing into the indirect light (a black `bleed`): the light counts once.
   prototype "waystation-lantern" {
     document {
       name: "waystation-lantern"
       schema: "puck.creation.v2"
       palette [
         waystationIron
-        { color: "#FFB45A", roughness: 0.4, emissive: 2600 }
+        { color: "#FFB45A", roughness: 0.4, emissive: 2600, bleed: "#000000" }
       ]
       shape Cylinder "foot" {
         material: 0
@@ -441,7 +552,7 @@ prototypes {
       }
     }
     lights [
-      point(name: "flame", position: [0.5, 2.6, 0], color: "#FFC784", power: 3000)
+      point(name: "flame", position: [0.5, 2.6, 0], color: "#FFC784", power: 3200)
     ]
   }
   // The trough by the wall: a stone basin, its water a glass slab a hand below the rim.
@@ -495,6 +606,10 @@ placements {
     grip {
       holdable: true
     }
+  }
+  placement "waystation-ridges" {
+    prototype: "waystation-ridges"
+    position [0, 0, 0]
   }
   placement "waystation-hut" {
     prototype: "waystation-hut"

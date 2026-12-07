@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Numerics;
 using Puck.Abstractions.Gpu;
+using Puck.SdfVm;
 using Puck.SignedDistance;
 using Puck.Testing;
 using Xunit;
@@ -40,12 +41,14 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
         var layers = new SdfSkyLayer[SdfSky.MaxLayers];
 
         sky.Pack(new SdfLights(), 40f, new SdfSkyDetails(), out var block, layers);
+        // The law dispatches a group for every screen slot (Run), and each group writes its slot's record once.
+        const long Writes = SdfWorldTables.MaxScreenSurfaces;
         var first = Run(services, extension, block, layers, pixels, screenWidth: 9, screenHeight: 7);
         var repeat = Run(services, extension, block, layers, pixels, screenWidth: 9, screenHeight: 7);
 
         Assert.Equal(actual: repeat.Screens, expected: first.Screens);
         Assert.Equal(actual: first.ScreenLoads, expected: 63L);
-        Assert.Equal(actual: first.ScreenWrites, expected: 32L);
+        Assert.Equal(actual: first.ScreenWrites, expected: Writes);
         Near(new Vector4(w: 1f, x: (1f / 9f), y: 1f, z: (1f / 7f)), Read(bytes: first.Screens, row: 0));
         Assert.All(first.Screens.Skip(count: 16), value => Assert.Equal(actual: value, expected: ((byte)0)));
 
@@ -55,7 +58,7 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
 
         Near(new Vector4(w: 1f, x: 1f, y: 0f, z: 1f), Read(bytes: fill.Screens, row: 0));
         Assert.Equal(actual: fill.ScreenLoads, expected: 1L);
-        Assert.Equal(actual: fill.ScreenWrites, expected: 32L);
+        Assert.Equal(actual: fill.ScreenWrites, expected: Writes);
 
         // A genuinely dark acquired image writes a valid terminal rather than retaining the glow already in the buffer.
         var seed = new byte[SdfScreenEmission.Bytes];
@@ -67,7 +70,7 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
 
         Near(new Vector4(w: 1f, x: 0f, y: 0f, z: 0f), Read(bytes: dark.Screens, row: 0));
         Assert.Equal(actual: dark.ScreenLoads, expected: 1L);
-        Assert.Equal(actual: dark.ScreenWrites, expected: 32L);
+        Assert.Equal(actual: dark.ScreenWrites, expected: Writes);
 
         static Vector4 Read(byte[] bytes, int row) => new(
             BinaryPrimitives.ReadSingleLittleEndian(source: bytes.AsSpan(start: (row * 16))),

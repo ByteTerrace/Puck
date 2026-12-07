@@ -83,7 +83,7 @@ public sealed partial class WorldRuleHost {
     }
 
     /// <inheritdoc/>
-    public Fact Read(WorldAimOperand operand) {
+    public Fact Read(AimOperand operand) {
         ArgumentNullException.ThrowIfNull(argument: operand);
 
         var body = ResolveBodyRef(bodyRef: operand.Body);
@@ -155,7 +155,7 @@ public sealed partial class WorldRuleHost {
     private List<FixedOrientedBox>? m_aimBoxes;
 
     /// <inheritdoc/>
-    public Resolved<string> ReadName(WorldAimNameOperand operand) {
+    public Resolved<string> ReadName(AimNameOperand operand) {
         ArgumentNullException.ThrowIfNull(argument: operand);
 
         var body = ResolveBodyRef(bodyRef: operand.Body);

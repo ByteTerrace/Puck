@@ -332,7 +332,9 @@ a library of sky and air presets (`clearDay`, `overcast`, `starryNight`, `polarN
 `overcastAir`) a world expands inside its `render.sky` and `render.atmosphere` blocks, and the day cycle
 (`dayCycle`), which a world expands at the top of a fragment of its own: a state clock whose row holds the day's phase,
 and on it the `key` light's direction, colour and illuminance and a clear sky that turns to night
-(`worlds/gallery/day.puck` is the worked example).
+(`worlds/gallery/day.puck` is the worked example). Its clouds are drawn for the camera alone unless the world passes
+`cloudVisibility: both`, which lets the deck light the place and colour the fog that reads the sky; the volume relights
+for the deck's light, never for its drift (`worlds/debug/labs/waystation-sky.puck` is the worked example).
 
 `editor.puck` authors build mode whole, as rules over each seat's cells keyed by its body: the `build` channel and its
 toggle on every resting page, the tool's channels and rules (grid, snapping, holding, placing, picking, taking,

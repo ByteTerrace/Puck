@@ -455,13 +455,11 @@ To run a release:
 Every test project passes its non-GPU laws in a whole-solution Release run.
 What remains:
 
-- **GPU device laws in `Puck.World.Tests`: 24 of 73 fail, on both
+- **GPU device laws in `Puck.World.Tests`: 17 of 73 fail, on both
   backends.** By class:
-  - `SurfaceEncoderUploadDeviceLawTests` (6): a null reference in
-    `DirectXGpuRecorder.TransitionImageLayout` reached from
-    `SurfaceEncoder.ReadSdr`;
-  - `SdfSkyEnvironmentDeviceLawTests` (6): a binding key (134) the run's
-    table lacks;
+  - `SdfSkyEnvironmentDeviceLawTests` (5): values against the CPU reference.
+    A clouds-map texel is about 9% off, and the screen reduction counts 128
+    where 32 is expected;
   - `SdfReactivityDeviceLawTests` (2): a history value of 4e17, which may be an
     unwritten read;
   - `SdfCompositeAtmosphereDeviceLawTests` (2): far coverage reads 65000
@@ -485,6 +483,22 @@ What remains:
 
   A law whose verdict depends on load is made deterministic: bounded by
   frames or a virtual clock, never by wall time or a worker's pace.
+- **The build-mode editor's behaviour has no laws.** The editor moved from
+  C# to a Puck program (`aimMove`, `aimPlace` and the aim facts), and the 22
+  laws that pinned the C# editor went with it. Owner: the RTX 2060. Re-cover
+  what running the editor cannot show, against the program:
+  - a nudge moves exactly one pitch, lands on the lattice only while snapping
+    is on, and undo takes it back;
+  - a parented nudge writes back a local translation in the captured world
+    frame;
+  - a turn turns by exactly one angle step;
+  - edits faster than verdicts all land, and a refused one rolls back by name;
+  - after a crossing, an edit goes to the world the seat is in, never the one
+    it left;
+  - each queued edit goes out under the principal that issued it;
+  - places made before any verdict mint distinct ids;
+  - an undone edit is never restored by the next nudge;
+  - a stopped world answers its edits, and its successor takes edits at once.
 
 ### Verification debts
 

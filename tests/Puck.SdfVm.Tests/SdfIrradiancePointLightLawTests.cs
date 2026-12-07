@@ -76,7 +76,7 @@ public sealed class SdfIrradiancePointLightLawTests : SdfMeshIrradianceTestBase 
         };
         var volume = Volume();
 
-        _ = volume.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.High, write: _ => { });
+        _ = Converge(frame: frame, tier: SdfIndirectTier.High, volume: volume, write: static _ => { });
         Assert.True(condition: volume.SampleLuminance(position: frame.Views[0].Camera.Position, forward: Vector3.UnitX,
             luminance: out var lit, skyVisibility: out var sky, source: out var source));
         Assert.Equal(actual: source, expected: SdfCameraSampleSource.CameraTrace);
@@ -98,7 +98,7 @@ public sealed class SdfIrradiancePointLightLawTests : SdfMeshIrradianceTestBase 
         Assert.Equal(actual: source, expected: SdfCameraSampleSource.None);
 
         frame = frame with { Lights = new SdfLights() };
-        _ = volume.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.High, write: _ => { });
+        _ = Converge(frame: frame, tier: SdfIndirectTier.High, volume: volume, write: static _ => { });
         Assert.True(condition: volume.SampleLuminance(position: frame.Views[0].Camera.Position, forward: Vector3.UnitX,
             luminance: out var unlit, skyVisibility: out _, source: out source));
         Assert.Equal(actual: source, expected: SdfCameraSampleSource.CameraTrace);

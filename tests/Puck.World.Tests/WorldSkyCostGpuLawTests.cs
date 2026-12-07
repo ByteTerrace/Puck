@@ -67,7 +67,18 @@ public sealed class WorldSkyCostGpuLawTests {
     private sealed class Source : ISdfFrameSource {
         private readonly SdfProgram m_program = new SdfProgramBuilder().Build();
 
-        public SdfSky Sky { get; } = new();
+        public SdfSky Sky { get; } = Gradient();
+
+        // A sky starts with no layers, so the active scene authors the gradient whose evaluation the muted one loses.
+        private static SdfSky Gradient() {
+            var sky = new SdfSky();
+            var gradient = new SdfSkyGradient { Count = 2u };
+
+            gradient.SetStop(color: new Vector3(x: 0.2f, y: 0.3f, z: 0.5f), elevation: -1f, index: 0);
+            gradient.SetStop(color: new Vector3(x: 0.4f, y: 0.6f, z: 1f), elevation: 1f, index: 1);
+            _ = sky.Add(label: "gradient", parameters: gradient);
+            return sky;
+        }
 
         public SdfFrame CaptureFrame(uint width, uint height, float deltaSeconds, float interpolationAlpha) => new(
             Program: m_program, ProgramChanged: false, Time: 0f, Views: [new SdfViewSnapshot(

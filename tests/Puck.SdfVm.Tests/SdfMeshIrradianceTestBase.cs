@@ -135,6 +135,24 @@ public abstract class SdfMeshIrradianceTestBase : IDisposable {
     // The standard's indirect window: the finest window leads its view's gaze by a quarter of its width, and the middle
     // level spaces its probes 2 m apart vertically and 4 m across.
     protected static readonly SdfIndirectWindow StandardWindow = new(LookAhead: 0.25f, MiddleSpacing: new Vector3(x: 4f, y: 2f, z: 4f));
+    // Stages a lighting-converged frame until its convergence lands (SdfMeshIrradiance.Convergence), as a residency holds
+    // its tick while the frame answers waiting, handing each staging's table to `write`, and returns the parameters of the
+    // staging that converged. One staging may return before it converges: its scene or its volume's storage waits while
+    // the process's shared memory account finds no room on the machine, which a later staging retries once the volume's
+    // clock passes the retry, and its drain stops at the convergence's deadline. So how loaded the machine is decides how
+    // many stagings a law takes, never what they render.
+    protected static SdfMeshIrradianceParameters Converge(SdfMeshIrradiance volume, SdfFrame frame, SdfIndirectTier tier, Action<ReadOnlyMemory<uint>> write, bool bakePending = false) {
+        Assert.True(condition: frame.ConvergesLighting);
+
+        var parameters = default(SdfMeshIrradianceParameters);
+
+        TestLiveness.Until(reason: () => $"the lighting-converged frame never converged ({volume.Convergence}): {volume.Describe()}", step: () => {
+            Step(volume: volume);
+            parameters = volume.Stage(bakePending: bakePending, frame: frame, tier: tier, write: write);
+            return (volume.Convergence.Stage == SdfMeshConvergenceStage.None);
+        });
+        return parameters;
+    }
     // Stages the volume until its trace lands, returning the parameters and the last words it wrote.
     protected static (SdfMeshIrradianceParameters Parameters, uint[] Words) Trace(SdfMeshIrradiance volume, SdfFrame frame, SdfIndirectTier tier = SdfIndirectTier.High) {
         var words = Array.Empty<uint>();

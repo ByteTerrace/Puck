@@ -16,13 +16,13 @@ namespace Puck.World.Tests;
 [Trait("Category", "Gpu")]
 public sealed class WorldTimelineLeverGpuLawTests {
     [Fact]
-    public void HeldSkySubmitsOnlyItsFirstFrameOnVulkan() {
+    public void HeldSkySubmitsNothingOnceItsViewSettlesOnVulkan() {
         using var device = HeadlessVulkanDevice.Create(nameof(WorldTimelineLeverGpuLawTests));
 
         Verify(device: device, target: ShaderTarget.Spirv);
     }
     [Fact]
-    public void HeldSkySubmitsOnlyItsFirstFrameOnDirectX() {
+    public void HeldSkySubmitsNothingOnceItsViewSettlesOnDirectX() {
         using var device = DirectXTestDevices.Hardware();
 
         Verify(device: device, target: ShaderTarget.Dxil);
@@ -49,15 +49,23 @@ public sealed class WorldTimelineLeverGpuLawTests {
             return view.Runtime.Work(instance: 0).TryReadCompleted(sample: sample);
         }, reason: () => "the first sky submission has not completed");
         Assert.Equal(1L, sample.Submission);
+        // The view's second frame renders once more: its passes signed the first with no cull, having recorded none
+        // (SdfWorldPasses.MotionOf), and their scopes move as they take the cull the first recording drew under. A
+        // still view then stands.
+        _ = view.Produce(context: in context);
+        device.WaitIdle();
+        Assert.True(condition: view.Runtime.Work(instance: 0).TryReadCompleted(sample: sample));
+        var settled = sample.Submission;
         var environmentRenders = view.Residency.Tables!.SkyEnvironmentRenders;
 
+        Assert.InRange(actual: settled, low: 1L, high: 2L);
         for (var index = 1; (index <= 12); index++) {
             mirror.Advance(tick: ((ulong)index), engineTick: (((ulong)index) * Fixtures.StepTicks));
             mirror.Apply(fraction: 1f);
             _ = view.Produce(context: in context);
             device.WaitIdle();
             Assert.True(condition: view.Runtime.Work(instance: 0).TryReadCompleted(sample: sample));
-            Assert.True(condition: (sample.Submission == 1L), userMessage: "A held sky must render nothing new after its first frame.");
+            Assert.True(condition: (sample.Submission == settled), userMessage: "A held sky must render nothing new once its view has settled.");
             Assert.Equal(environmentRenders, view.Residency.Tables.SkyEnvironmentRenders);
         }
     }
