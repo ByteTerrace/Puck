@@ -44,7 +44,7 @@ public sealed class ZoneTable {
     public IReadOnlyList<string> Names { get; }
     /// <summary>Gets the catalog ordinals of every entry, in index order; <c>-1</c> at a gap.</summary>
     public IReadOnlyList<int> Ordinals => m_ordinals;
-    /// <summary>Gets every live reference the rule spells against this table, one per distinct spelling, in the
+    /// <summary>Gets every pre-gate reference to this table, one per distinct compiled index, in the
     /// order they were compiled. An evaluation applies only when every one of them selects a row.</summary>
     public IReadOnlyList<LiveRow> References => m_references;
     /// <summary>Gets the token domain every zone in the table is ordered over.</summary>
@@ -80,8 +80,7 @@ public sealed class ZoneTable {
     /// the gate rather than deferred to the firing (<see cref="CompiledRule.Deferred"/>).</summary>
     public IReadOnlySet<int> SelectionLocals => m_selectionLocals;
 
-    /// <summary>Returns the live reference a spelling names, minting it on first use — the same spelling in two
-    /// places is one reference, resolved once per evaluation.</summary>
+    /// <summary>Returns a pre-gate reference, minting it on first use of this compiled index.</summary>
     /// <param name="index">The compiled index indirection.</param>
     /// <param name="locals">The ordinals of the rule locals <paramref name="index"/> reads.</param>
     /// <param name="spelling">The authored spelling.</param>
@@ -91,11 +90,7 @@ public sealed class ZoneTable {
 
         m_selectionLocals.UnionWith(other: locals);
         foreach (var existing in m_references) {
-            if (string.Equals(
-                a: existing.Spelling,
-                b: spelling,
-                comparisonType: StringComparison.Ordinal
-            )) {
+            if (existing.Index == index) {
                 return existing;
             }
         }
@@ -141,7 +136,7 @@ public sealed class ZoneTable {
 /// <see cref="ZoneTable"/>, or <c>&lt;family&gt;[&lt;index&gt;]</c> against a declared <see cref="RowFamily"/>. The
 /// bracketed index resolves before each read or firing to an integer that selects a row; an index outside the table
 /// or family selects none, and the rule's evaluation is not for it.</summary>
-public sealed class LiveRow {
+public sealed class LiveRow : IEquatable<LiveRow> {
     private readonly RowFamily m_family;
 
     private LiveRow(ZoneTable? table, RowFamily family, CompiledCellRef index, string spelling, bool ownMember = false) {
@@ -159,6 +154,14 @@ public sealed class LiveRow {
     );
     /// <summary>Gets the live index indirection.</summary>
     public CompiledCellRef Index { get; }
+
+    /// <inheritdoc/>
+    public bool Equals(LiveRow? other) => other is not null && Table == other.Table &&
+        Family == other.Family && Index == other.Index && SelectsOwnMember == other.SelectsOwnMember;
+    /// <inheritdoc/>
+    public override bool Equals(object? obj) => obj is LiveRow other && Equals(other);
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(Table, Family, Index, SelectsOwnMember);
 
     /// <summary>Gets the widest row this reference can select, for pricing a live read.</summary>
     /// <param name="context">The admitted row reservations.</param>
@@ -435,7 +438,7 @@ public sealed class LiveRow {
     }
 }
 /// <summary>The key a declared local computed: the cell whose name is the local's integer.</summary>
-public sealed class LocalKeyFact : RuleKeyFact {
+public sealed class LocalKeyFact : RuleKeyFact, IEquatable<LocalKeyFact> {
     /// <summary>Initializes the fact.</summary>
     /// <param name="ordinal">The local's slot in the rule.</param>
     /// <param name="source">The local's compiled expression, whose reads this key rests on.</param>
@@ -448,6 +451,13 @@ public sealed class LocalKeyFact : RuleKeyFact {
     public int Ordinal { get; }
     /// <summary>Gets the local's compiled expression.</summary>
     public CompiledProgram? Source { get; }
+
+    /// <inheritdoc/>
+    public bool Equals(LocalKeyFact? other) => other is not null && Ordinal == other.Ordinal && Source == other.Source;
+    /// <inheritdoc/>
+    public override bool Equals(object? obj) => obj is LocalKeyFact other && Equals(other);
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(Ordinal, Source);
 
     /// <summary>Appends what the local's expression reads: a read addressed by this key moves whenever they do, so a
     /// schedule or a memo built over the read rests on them too.</summary>

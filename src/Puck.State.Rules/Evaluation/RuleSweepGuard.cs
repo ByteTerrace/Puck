@@ -10,6 +10,16 @@ namespace Puck.State.Rules;
 /// reading it cannot prove only costs a skipped saving. Every guard conjunct but the last stops its group when it
 /// reads false, so a binding's gate never reads a later conjunct, which could fault, once one of them is false.</remarks>
 internal static class RuleSweepGuard {
+    internal static CompiledGate? ForRule(CompiledRule rule) {
+        if (rule.EvaluatesOnce || rule.Zones is { References.Count: > 0 }) {
+            return null;
+        }
+        for (var ordinal = 0; ordinal < (rule.Locals?.Length ?? 0); ordinal++) {
+            if (!rule.IsDeferred(ordinal)) { return null; }
+        }
+        return rule.Gate.SweepGuard();
+    }
+
     /// <summary>Returns the guard of a gate, or <see langword="null"/> when its first conjunct already reads a binding
     /// or the gate is not a conjunction of comparisons a guard can lead.</summary>
     /// <param name="gate">The compiled gate.</param>

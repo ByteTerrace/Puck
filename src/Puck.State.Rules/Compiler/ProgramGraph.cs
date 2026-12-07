@@ -8,16 +8,11 @@ internal sealed class ProgramGraph {
     private readonly StructuralInterner<Node> m_nodes = new();
     private readonly Dictionary<object, uint> m_identities = new();
     private readonly Dictionary<CellIdentity, uint> m_cells = new();
-    private readonly Dictionary<(int Ordinal, string Name, CellKind Kind, CompiledRuleLocal? Source), uint> m_locals = new();
+    private readonly Dictionary<(int Ordinal, CellKind Kind, CompiledProgram? Source), uint> m_locals = new();
     private uint m_lastIdentity;
 
-    private readonly record struct CellIdentity(int Row, CellKey Key, CompiledCellRef? KeyFrom, LiveRowIdentity? RowFrom,
+    private readonly record struct CellIdentity(int Row, CellKey Key, CompiledCellRef? KeyFrom, LiveRow? RowFrom,
         CellKind Kind, bool UnheldAbsent, bool Positional);
-    // A live row compiles afresh at each read that spells it, so two reads of one member are one node only by what
-    // the selection is, never by the object.
-    private readonly record struct LiveRowIdentity(ZoneTable? Table, RowFamily? Family, CompiledCellRef Index, bool OwnMember) {
-        internal static LiveRowIdentity? Of(LiveRow? row) => (row is null) ? null : new(row.Table, row.Family, row.Index, row.SelectsOwnMember);
-    }
     private readonly ref struct NodeSource(CompiledExpressionToken token, ReadOnlySpan<Node> inputs) {
         private readonly CompiledExpressionToken m_token = token;
         private readonly ReadOnlySpan<Node> m_inputs = inputs;
@@ -91,9 +86,9 @@ internal sealed class ProgramGraph {
 
     // Built-in cells have an exact address. Host operands keep their own identity unless their type supplies equality.
     private uint OperandIdentity(IRuleOperand? operand) => operand switch {
-        StateCellOperand cell => Identity(m_cells, new CellIdentity(cell.RowOrdinal, cell.Key, cell.KeyFrom, LiveRowIdentity.Of(cell.RowFrom),
+        StateCellOperand cell => Identity(m_cells, new CellIdentity(cell.RowOrdinal, cell.Key, cell.KeyFrom, cell.RowFrom,
             cell.ValueKind, cell.UnheldAbsent, cell.ReadsByPosition)),
-        LocalOperand local => Identity(m_locals, (local.Ordinal, local.Name, local.ValueKind, local.Source)),
+        LocalOperand local => Identity(m_locals, (local.Ordinal, local.ValueKind, local.Source?.Expression)),
         _ => Identity(operand),
     };
 

@@ -2,7 +2,7 @@ namespace Puck.State.Rules;
 
 /// <summary>The first or last member's key in an ordered zone, read from the arena. An empty zone — or a live row
 /// whose index selects none — resolves to the invalid key, which reads absent and addresses no write.</summary>
-public sealed class ZoneEndKey : RuleKeyFact {
+public sealed class ZoneEndKey : RuleKeyFact, IEquatable<ZoneEndKey> {
     private readonly bool m_last;
     private readonly int m_rowOrdinal;
     private readonly LiveRow? m_rowFrom;
@@ -16,6 +16,14 @@ public sealed class ZoneEndKey : RuleKeyFact {
         m_rowFrom = rowFrom;
         m_rowOrdinal = rowOrdinal;
     }
+
+    /// <inheritdoc/>
+    public bool Equals(ZoneEndKey? other) => other is not null && m_last == other.m_last &&
+        m_rowOrdinal == other.m_rowOrdinal && Equals(m_rowFrom, other.m_rowFrom);
+    /// <inheritdoc/>
+    public override bool Equals(object? obj) => obj is ZoneEndKey other && Equals(other);
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(m_last, m_rowOrdinal, m_rowFrom);
 
     /// <inheritdoc/>
     public override void CollectReads(List<CellAccess> into) {

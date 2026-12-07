@@ -3,7 +3,8 @@ using Puck.Maths;
 namespace Puck.State;
 
 /// <summary>A cached address of one numeric cell under no value-over-time trait: the slot an arena's key-to-slot map
-/// gave a declared key, with the map and the map's version it was read under. Only <see cref="StateArena"/>
+/// gave a declared key, or the map's answer that it holds none, with the map and the map's version it was read under.
+/// Only <see cref="StateArena"/>
 /// constructs one and only its planned read
 /// (<see cref="StateArena.TryReadPlannedNumber"/>) reads one,
 /// after proving it still stands, so no caller can read the slot a plan cached without that proof.</summary>
@@ -17,6 +18,7 @@ public sealed class CellReadPlan {
     internal CellKey Key;
     internal ArenaSlotMap? Map;
     internal int RowOrdinal;
+    // The cell's slot, or -1 when the map held no cell for the key under this version.
     internal int Slot;
     internal ulong Version;
 }
@@ -28,14 +30,15 @@ public sealed partial class StateArena {
     /// <param name="time">The clocks the traits are evaluated against.</param>
     /// <param name="plan">The caller's plan for this read: <see langword="null"/>, or what an earlier call left. On
     /// return it holds a plan for this cell whenever the cell can be planned (a declared key of a stored, trait-free
-    /// numeric row the key-to-slot map holds), and is left as it was otherwise.</param>
+    /// numeric slot, keyed or ordered row), recording the slot or that the map holds no cell for the key, and is left
+    /// as it was otherwise.</param>
     /// <param name="value">The live raw value on success; otherwise zero.</param>
     /// <returns><see langword="true"/> when the row holds a numeric cell there.</returns>
     /// <remarks>A plan stands while it names this arena, this row and key, the row's current key-to-slot map, and the
     /// version that map stood at when the plan read it. The map's version moves on every change to the map (a member
-    /// joining, leaving or moving, a reindex after a rewind, a relayout's rebuilt map), so a standing plan's slot is
-    /// the slot <see cref="TryCellSlot"/> would resolve; presence, the row's kind and its traits are read live on
-    /// every call.</remarks>
+    /// joining, leaving or moving, a reindex after a rewind, a relayout's rebuilt map), so a standing plan's slot, or
+    /// its miss, is what <see cref="TryCellSlot"/> would resolve; presence, the row's kind and its traits are read live
+    /// on every call. A standing plan reads with no key or map lookup, held or not.</remarks>
     public bool TryReadPlannedNumber(int rowOrdinal, CellKey key, in ArenaTime time, ref CellReadPlan? plan, out long value) {
         if (((uint)rowOrdinal) >= ((uint)m_layout.RowCount)) {
             value = 0L;
@@ -44,7 +47,8 @@ public sealed partial class StateArena {
 
         ref readonly var layout = ref m_layout[rowOrdinal];
 
-        if (!layout.IsStored || layout.HasTraits || (layout.Kind is (CellKind.Text or CellKind.Vector))) {
+        if (!layout.IsStored || layout.HasTraits || (layout.Kind is CellKind.Text or CellKind.Vector) ||
+            layout.Shape is not (RowShape.Slot or RowShape.Keyed or RowShape.Ordered)) {
             return TryReadLiveNumber(key: key, rowOrdinal: rowOrdinal, time: in time, value: out value);
         }
 
@@ -59,8 +63,13 @@ public sealed partial class StateArena {
             !ReferenceEquals(objA: held.Map, objB: map) ||
             (held.Version != map.Version)
         ) {
-            if (!m_keys.IsSeed(key: key) || !map.TryGetValue(key: key.Ordinal, value: out var slot)) {
+            if (!m_keys.IsSeed(key: key)) {
                 return TryReadLiveNumber(key: key, rowOrdinal: rowOrdinal, time: in time, value: out value);
+            }
+            // A seed key the map does not hold stays unheld until the map changes, which moves its version, so the miss
+            // is planned like a slot.
+            if (!TryCellSlot(rowOrdinal: rowOrdinal, key: key, slot: out var slot)) {
+                slot = -1;
             }
             if ((held is null) || !ReferenceEquals(objA: held.Arena, objB: this)) {
                 held = new CellReadPlan(arena: this);
@@ -73,7 +82,7 @@ public sealed partial class StateArena {
             held.Slot = slot;
             held.Version = map.Version;
         }
-        if (!BitWords.Contains(index: held.Slot, words: m_presence)) {
+        if ((held.Slot < 0) || !BitWords.Contains(index: held.Slot, words: m_presence)) {
             value = 0L;
             return false;
         }
