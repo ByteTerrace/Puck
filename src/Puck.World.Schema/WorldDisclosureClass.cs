@@ -10,24 +10,29 @@ namespace Puck.World;
 /// permission: a stream that shares another's image asks its view again at every delivery.</remarks>
 public sealed class WorldDisclosureClass : IEquatable<WorldDisclosureClass> {
     private readonly WorldDisclosureImages m_store;
+    private readonly long m_policies;
     private readonly string m_audience;
     private readonly WorldSinkDisclosure m_bodies;
 
-    internal WorldDisclosureClass(WorldDisclosureImages store, string audience, WorldSinkDisclosure bodies) {
+    // The audience key spells one bit per policy the store holds, so it names an answer only within one generation of
+    // the store's policies (WorldDisclosureImages.PolicyGeneration): after a policy edit the same bits can answer other
+    // policies, and a class of the old generation is never equal to one of the new.
+    internal WorldDisclosureClass(WorldDisclosureImages store, long policies, string audience, WorldSinkDisclosure bodies) {
         m_store = store;
+        m_policies = policies;
         m_audience = audience;
         m_bodies = bodies;
     }
 
     // Whether this class is the one these answers make.
-    internal bool Holds(WorldDisclosureImages store, string audience, WorldSinkDisclosure bodies) => ReferenceEquals(objA: m_store, objB: store) &&
-        string.Equals(a: m_audience, b: audience, comparisonType: StringComparison.Ordinal) && (m_bodies == bodies);
+    internal bool Holds(WorldDisclosureImages store, long policies, string audience, WorldSinkDisclosure bodies) => ReferenceEquals(objA: m_store, objB: store) &&
+        (m_policies == policies) && string.Equals(a: m_audience, b: audience, comparisonType: StringComparison.Ordinal) && (m_bodies == bodies);
 
     /// <inheritdoc/>
-    public bool Equals(WorldDisclosureClass? other) => (other is not null) && other.Holds(store: m_store, audience: m_audience, bodies: m_bodies);
+    public bool Equals(WorldDisclosureClass? other) => (other is not null) && other.Holds(store: m_store, policies: m_policies, audience: m_audience, bodies: m_bodies);
     /// <inheritdoc/>
     public override bool Equals(object? obj) => Equals(other: (obj as WorldDisclosureClass));
     /// <inheritdoc/>
-    public override int GetHashCode() => HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o: m_store),
+    public override int GetHashCode() => HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o: m_store), m_policies,
         StringComparer.Ordinal.GetHashCode(obj: m_audience), m_bodies);
 }

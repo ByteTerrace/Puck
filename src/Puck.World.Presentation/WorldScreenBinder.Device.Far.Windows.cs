@@ -49,7 +49,7 @@ public sealed partial class WorldScreenBinder {
             feed.FarHeld = (span < (feed.FarHeld ? below : (below * FarReturnShare)));
         }
         if (!feed.FarHeld) { return FarWindow.Whole; }
-        if (FarProductOf(instance: feed.InstanceName) is not null) { return FarWindow.Product; }
+        if (FarProductOf(instance: feed.InstanceName, mirror: feed.Mirror) is not null) { return FarWindow.Product; }
 
         var version = feed.Mirror.Document.Version;
 
@@ -88,7 +88,7 @@ public sealed partial class WorldScreenBinder {
     private void WantWindowFarProducts() {
         EnsureFeeds();
         foreach (var feed in m_feeds) {
-            if (!feed.FarWants) { continue; }
+            if (!feed.FarWants || !SeesWhole(AccessOf(feed.Observation))) { continue; }
             if (feed.Route.Window is not null) {
                 m_farWanted[feed.InstanceName] = feed.Hosted;
             } else {

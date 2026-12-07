@@ -133,7 +133,7 @@ public sealed partial class WorldScreenBinder {
         }
         // A known but unavailable observation is not an unnamed host view: it must never expose the whole root. Nor is a
         // session view whose shared residency did not resolve this frame.
-        if (!Available(view: name) || (SessionFeedOf(name: name) is not null)) { return null; }
+        if (!Available(view: name) || m_infinityOutputs.ContainsKey(name) || (SessionFeedOf(name: name) is not null)) { return null; }
 
         return (TryResolveRoutedView(
             name: name,

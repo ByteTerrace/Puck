@@ -1731,6 +1731,13 @@ public sealed unsafe class GpuRegion : IDisposable {
     public bool OwesMoves => (m_moves?.Runs.Count > 0);
     /// <summary>Gets whether the region owes gathers its next copy records (<see cref="TryOweGather"/>).</summary>
     public bool OwesGathers => (m_gathers?.Runs.Count > 0);
+
+    /// <summary>Withdraws an upload's gathers when its command recording was abandoned.</summary>
+    public void CancelGathers(IGpuStorageBuffer source) {
+        if (m_gathers is not { } gathers || !ReferenceEquals(gathers.Source, source)) { return; }
+        gathers.Cancel();
+        m_stagedSlot = -1;
+    }
     /// <summary>Gets how many moves the region has recorded over its life (<see cref="TryOweMove"/>).</summary>
     public long MovesRecorded => (m_moves?.Recorded ?? 0L);
     /// <summary>Owes a move of <paramref name="length"/> bytes within the destination, from <paramref name="sourceOffset"/>

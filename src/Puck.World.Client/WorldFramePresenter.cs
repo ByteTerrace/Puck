@@ -2406,19 +2406,11 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // The camera views film this frame as views of it after its own, so they render from the world's residency.
         m_frameViews.Clear();
         m_frameViews.AddRange(collection: m_views);
+        var hostViewCount = m_frameViews.Count;
         m_binder.FilmViews(
             transforms: transforms,
             views: m_frameViews,
             worldSeconds: m_worldSeconds
-        );
-        // The next pack rates the bodies by the views this frame renders them through.
-        m_animator.RateBy(
-            codes: m_settings.RateTints,
-            counts: m_settings.RateCounts,
-            height: height,
-            intervals: m_settings.RateIntervals,
-            readings: m_settings.RateReadings,
-            views: m_frameViews
         );
 
         // Publish this frame's audio snapshot AFTER the transforms are packed and the view rigs resolved: emitter
@@ -2435,13 +2427,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // A view clock measures the frame's first view: one environment resolves the frame, so seats sharing a split
         // screen share it.
         m_client.StateMirror.ViewPoint = ((m_frameViews.Count > 0) ? m_frameViews[0].Camera.Position : null);
-        if (m_frameViews.Count > 0) {
-            // Scatter streams around every view, so a split screen's second seat stands among its own cells.
-            Span<Vector3> viewers = stackalloc Vector3[Math.Min(val1: m_frameViews.Count, val2: PlayerRoster.MaxSlots)];
-
-            for (var view = 0; (view < viewers.Length); view++) { viewers[view] = m_frameViews[view].Camera.Position; }
-            m_emitter.NoteScatterViewers(viewers: viewers);
-        }
 
         var lighting = m_environment.Resolve(
             definition: m_client.PresentationDefinition,
@@ -2483,7 +2468,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         }
 
         m_frameScreenRateCodes = null;
-        LatchHostDemand(height: height, views: m_frameViews);
         // The presentation's one frame, written again for each capture: a residency renders its own copy of it.
         m_dressedFrame = m_frameWriter.Write(
             content: new SdfFrameContent(
@@ -2495,8 +2479,6 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             ) {
                 DynamicTransforms = transforms,
                 MovedTransforms = moved,
-                // The world this frame draws, for the scenes that are second scenes of it (AttachSharedWindow).
-                DemandWorld = this,
                 AnticipatedViews = m_anticipatedViews,
                 TickLocked = TickLocked,
                 ConvergesLighting = (LightingConvergence?.Invoke() ?? false),
@@ -2543,6 +2525,17 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         );
 
         FitSkyViews?.Invoke(m_frameViews, lighting.Sky, width, height);
+        m_displayDemand = m_dressedFrame.CaptureDisplayDemand(height, m_displayDemand);
+        Span<Vector3> viewers = stackalloc Vector3[PlayerRoster.MaxSlots];
+        var viewerCount = 0;
+        foreach (var observer in m_displayDemand.Observers) {
+            if (observer.Kind != SdfDisplayDemandKind.Rendered || observer.View >= hostViewCount ||
+                viewerCount == viewers.Length) { break; }
+            viewers[viewerCount++] = observer.Camera.Position;
+        }
+        m_emitter.NoteScatterViewers(viewers: viewers[..viewerCount]);
+        m_animator.RateBy(counts: m_settings.RateCounts, intervals: m_settings.RateIntervals, demand: m_displayDemand,
+            readings: m_settings.RateReadings, codes: m_settings.RateTints);
         // The next pack holds no body a shadow of this frame's views and lights may show.
         m_animator.ShadowBy(frame: m_dressedFrame);
         m_dressedBeforeField = m_presentationField.Pending;

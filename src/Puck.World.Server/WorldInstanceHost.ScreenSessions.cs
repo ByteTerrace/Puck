@@ -47,7 +47,7 @@ public sealed class WorldObservationSession {
     internal WorldObservationSession(string owner, WorldObservationSite site, WorldScreenSource.Session source, bool unread) {
         Owner = owner;
         Site = site;
-        Source = source;
+        Source = RequestedSource = source;
         Mirror = new WorldSessionMirror(placeholder: WorldProjection.Undisclosed, unread: unread, shares: true);
     }
 
@@ -79,6 +79,7 @@ public sealed class WorldObservationSession {
     /// <summary>Gets the session source the surface declares, following an edit of its rendering members; an
     /// edit of its destination opens a new session instead.</summary>
     public WorldScreenSource.Session Source { get; internal set; }
+    internal WorldScreenSource.Session RequestedSource { get; set; }
 
     /// <summary>Gets how closely the declaring surface attends its destination, as the declaring world's last settle
     /// read it from its own population and the surface's authored reach (<see cref="WorldSessionAttention"/>). The
@@ -680,27 +681,25 @@ public sealed partial class WorldInstanceHost {
             var declared = DeclaredSessions(closures: closures, definition: definition, selves: selves);
 
             foreach (var screen in owned.Rows.Keys.ToList()) {
-                if (
-                    !declared.TryGetValue(
-                    key: screen,
-                    value: out var source
-                ) ||
-                    !string.Equals(
-                    a: source.Destination,
-                    b: owned.Rows[screen].Source.Destination,
-                    comparisonType: StringComparison.Ordinal
-                )
-                ) {
-                    CloseScreenSession(session: owned.Rows[screen]);
+                var session = owned.Rows[screen];
+                var requested = session.RequestedSource;
+                var stillDeclared = declared.TryGetValue(screen, out var source) && source.Destination == requested.Destination;
+                var fallback = session.Declined is not null;
+                var retry = fallback
+                    ? admissions != owned.Admissions || (session.Waiting && running != owned.Running) || !selves.ContainsKey(screen)
+                    : session.Refusal is not null && (!ReferenceEquals(definition, owned.Reconciled) ||
+                        admissions != owned.Admissions || (session.Waiting && running != owned.Running) || source != requested);
+                if (!stillDeclared || retry) {
+                    CloseScreenSession(session: session);
                     _ = owned.Rows.Remove(key: screen);
                     changed = true;
-                } else if (owned.Rows[screen].Refusal is not null &&
-                    (!ReferenceEquals(definition, owned.Reconciled) || (admissions != owned.Admissions) || (owned.Rows[screen].Waiting && (running != owned.Running)) || source != owned.Rows[screen].Source)) {
-                    CloseScreenSession(session: owned.Rows[screen]);
-                    _ = owned.Rows.Remove(key: screen);
-                    changed = true;
-                } else if (source != owned.Rows[screen].Source) {
-                    owned.Rows[screen].Source = source;
+                } else {
+                    session.RequestedSource = source!;
+                    var shown = fallback ? selves[screen] : source!;
+                    if (session.Source != shown) {
+                        session.Source = shown;
+                        changed = true;
+                    }
                 }
             }
 
@@ -718,6 +717,8 @@ public sealed partial class WorldInstanceHost {
                             (OpenScreenSession(owner: instance, site: screen, source: self) is { Observation: not null } mirror)
                         ) {
                             mirror.Declined = opened.Refusal;
+                            mirror.RequestedSource = source;
+                            mirror.Waiting = opened.Waiting;
                             CloseScreenSession(session: opened);
                             opened = mirror;
                         }

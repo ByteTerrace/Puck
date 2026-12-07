@@ -96,7 +96,7 @@ public sealed partial class WorldScreenBinder {
             }
         }
         foreach (var entry in InfinityEntries()) {
-            var access = LayerAccessOf(hosted: entry.Hosted);
+            var access = entry.AccessLevel;
 
             _ = entry.Access.Settle(admission: entry.Hosted?.Observation?.Token, level: access);
             if (entry.Content.Settle(access: access, delivered: entry.Mirror, holdsSource: (entry.Residency is not null))) {
@@ -136,13 +136,13 @@ public sealed partial class WorldScreenBinder {
 
             feed.FarWants = ((joins is not null) && (feed.FarBelow is not null));
             if (far != FarWindow.Whole) { joins = null; }
-            SettleFar(draw: far, far: ((far == FarWindow.Product) ? FarProductOf(instance: feed.InstanceName) : null), feed: feed);
+            SettleFar(draw: far, far: ((far == FarWindow.Product) ? FarProductOf(instance: feed.InstanceName, mirror: feed.Mirror) : null), feed: feed);
 
             var shared = ((home || (joins is not null) || (far != FarWindow.Whole)) ? null : SharedSceneOf(feed: feed));
 
             feed.Home = home;
             feed.Audience = audience;
-            feed.SharedLead = ((shared is not null) ? m_sharedLeads[feed] : null);
+            feed.SharedLead = shared is not null ? m_sharedLeads[feed].Lead : null;
             feed.Route.Settle(
                 endpoint: joins,
                 presenter: presenter,

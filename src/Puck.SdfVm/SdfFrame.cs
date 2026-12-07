@@ -28,6 +28,9 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
     /// those tagged for its audience alone.</summary>
     public byte Audience { get; init; }
 
+    /// <summary>The screen bindings selected for this view at capture.</summary>
+    public ISdfViewScreens? ScreenBindings { get; init; }
+
     /// <summary>The infinity layers fitted to this consumer's camera, identified by their authored names.
     /// Their producer names identify existing render-graph outputs; the sky recorder binds them under the frame's
     /// graph-read leases. Empty means no fitted infinity image. The residency's authored sky remains shared.</summary>
@@ -57,6 +60,9 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
     public bool HasDisplayDemand => !Elsewhere && Region.Height > 0f && DisplayHeight is not <= 0f;
     /// <summary>Whether this view can read the world's shadow cascades at its selected quality.</summary>
     public bool ReadsShadows => HasDisplayDemand && !Quality.DisableSoftShadows;
+    /// <summary>The view's far distance. Zero uses the scene's distance.</summary>
+    public float FarDistance { get; init; }
+    public float FarDistanceOf(float sceneDistance) => FarDistance > 0f ? FarDistance : sceneDistance;
 
     /// <summary>Returns the height at which an image can show detail, bounded by its render resolution and its readers.</summary>
     public float DetailHeight(uint height) {
@@ -369,6 +375,22 @@ public sealed record SdfFrame(
 
     /// <summary>Gets the frame's per-frame content, which a producer writes whole each frame.</summary>
     public SdfFrameContent Content => m_content;
+
+    /// <summary>Copies the content for a new set of fitted views, which will publish its own demand.</summary>
+    public SdfFrameContent WithViews(IReadOnlyList<SdfViewSnapshot> views) => m_content with { Views = views, DisplayDemand = null };
+
+    /// <summary>Returns the demand of this frame's fitted cameras.</summary>
+    public SdfDisplayDemand DisplayDemand => m_content.DisplayDemand ?? SdfDisplayDemand.Capture(this, 1, SdfDisplayDemand.Empty);
+
+    /// <summary>Publishes demand after the producer fits the views and before giving the frame to its readers.</summary>
+    public SdfDisplayDemand CaptureDisplayDemand(uint height, SdfDisplayDemand previous) {
+        var demand = SdfDisplayDemand.Capture(this, height, previous);
+        m_content = m_content with { DisplayDemand = demand };
+        return demand;
+    }
+
+    internal SdfDisplayDemand CaptureDemandIfNeeded(uint height, SdfDisplayDemand previous) =>
+        m_content.DisplayDemand ?? CaptureDisplayDemand(height, previous);
     /// <summary>Gets the frame's slow-changing settings, which a producer carries from frame to frame.</summary>
     public SdfFrameSettings Settings {
         get => m_settings;
@@ -388,7 +410,7 @@ public sealed record SdfFrame(
     /// <inheritdoc cref="SdfFrameContent.Views"/>
     public IReadOnlyList<SdfViewSnapshot> Views {
         get => m_content.Views;
-        init => m_content = (m_content with { Views = value });
+        init => m_content = (m_content with { Views = value, DisplayDemand = null });
     }
     /// <inheritdoc cref="SdfFrameContent.Time"/>
     public float Time {

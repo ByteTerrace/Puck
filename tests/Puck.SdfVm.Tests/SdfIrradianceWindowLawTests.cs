@@ -45,8 +45,7 @@ public sealed class SdfIrradianceWindowLawTests : SdfMeshIrradianceTestBase {
         var volume = Volume();
         var layout = typeof(SdfMeshIrradiance).GetNestedType(name: "Layout", bindingAttr: BindingFlags.NonPublic)!.GetMethod(name: "Of", bindingAttr: (BindingFlags.Static | BindingFlags.Public))!.Invoke(obj: null, parameters: [tier, 0, 60f, Frame().IndirectLevels, Frame().IndirectWindow]);
         var windowLow = typeof(SdfMeshIrradiance).GetMethod(name: "WindowLow", bindingAttr: Private)!;
-        var camera = typeof(SdfMeshIrradiance).GetField(name: "m_camera", bindingAttr: Private)!;
-        var cameras = typeof(SdfMeshIrradiance).GetField(name: "m_viewCameras", bindingAttr: Private)!;
+        var demand = typeof(SdfMeshIrradiance).GetField(name: "m_demand", bindingAttr: Private)!;
         var low = default((int X, int Y, int Z));
         var moves = 0;
 
@@ -54,8 +53,8 @@ public sealed class SdfIrradianceWindowLawTests : SdfMeshIrradianceTestBase {
         typeof(SdfMeshIrradiance).GetField(name: "m_lookAhead", bindingAttr: Private)!.SetValue(obj: volume, value: Frame().IndirectWindow.LookAhead);
 
         void Step(Vector3 position, Vector3 forward, bool resizing) {
-            camera.SetValue(obj: volume, value: position);
-            cameras.SetValue(obj: volume, value: new[] { CameraSnapshot.LookAt(fieldOfViewRadians: 1f, position: position, target: (position + forward), viewportHeight: 4u, viewportWidth: 4u) });
+            var camera = CameraSnapshot.LookAt(fieldOfViewRadians: 1f, position: position, target: position + forward, viewportHeight: 4u, viewportWidth: 4u);
+            demand.SetValue(volume, SdfDisplayDemand.Capture([Frame().Views[0] with { Camera = camera }], height: 4));
 
             var next = ((int X, int Y, int Z))windowLow.Invoke(obj: volume, parameters: [0, layout, low, resizing])!;
 

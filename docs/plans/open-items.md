@@ -2027,7 +2027,7 @@ says how one is reproduced and profiled.
   so authors split objects into prototypes; every text run bakes as its own
   group; one non-union blend makes the whole creation one scope; folds are
   cheaper than copies but cannot swing, slide, carry panels or always collide.
-- [medium · unconfirmed] `SdfWorldResidency.ReconcileGlyphAtlas` swaps the
+- [medium · unconfirmed] `SdfWorldTables.ReconcileGlyphAtlas` swaps the
   atlas texture apart from the program naming its identity
   (`SdfProgram.GlyphAtlas`), so a bake between could store old pixels under the
   new key. Confirm the order inside `SdfWorldResidency.Prepare`, else bind both
@@ -2467,8 +2467,9 @@ The volume's cost and convergence:
   Vulkan keeps its high-water mark; reclaim it safely, and unify the arena
   with `SdfMeshRegionArena`'s keyed placement over shared free ranges.
 - [medium] A world's session copy shares few trace geometries with the world
-  (328 of 1,954 on the 2060's route): find why its scene names other meshes
-  (`SdfMeshLibrary.TiersOf`) and make one world's scenes name one set.
+  (328 of 1,954 on the 2060's route). Compare the trace geometry keys after
+  both scenes take demand from `SdfDisplayDemand` and find what still
+  separates meshes of equal content.
 - [low] `SdfMeshProbeScenes.RecordOwed` and `SdfMeshRegionStore.RecordOwed`
   each keep an upload slot ring: one type both record through.
 - [medium] Full relight, selection, metering and hit-cache paths need CPU and

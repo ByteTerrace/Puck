@@ -23,7 +23,10 @@ namespace Puck.SdfVm;
 /// the drawn one; a group that draws nothing yet relieves nothing. The bias rises only while some fresh report is not
 /// floored, so a demand past the budget at every floor rests over it rather than raising a bias that coarsens nothing.
 /// <see langword="false"/> where the residency does not know.</param>
-public readonly record struct SdfDetailReport(bool Over, bool AnySpare, bool CanLower, int Elapsed, bool Floored = false);
+/// <param name="DemandRevision">The revision of the demand points the residency's tiers were decided against
+/// (<see cref="SdfMeshDemand.Revision"/>), which stands while no reader moves: a bias step that bounced keeps the bias
+/// from that step again until some fresh report's demand has moved.</param>
+public readonly record struct SdfDetailReport(bool Over, bool AnySpare, bool CanLower, int Elapsed, bool Floored = false, long DemandRevision = 0L);
 /// <summary>
 /// A presentation's selector: the one place the residencies of a device share its memory and its background GPU time,
 /// in place of a share each. It holds the one detail bias every residency's bake coarsens its demand by
@@ -96,8 +99,20 @@ public sealed class SdfResidencySelector {
     private int m_biasPressed;
     private int m_biasQuiet;
 
-    private int m_biasWait = SdfMeshTier.BiasQuietFrames;
-    private int m_biasSinceLowered = int.MaxValue;
+    private long m_bounceLimit;
+    private int m_fallLevel = -1;
+    // The bias a fall reached and pressure subsequently raised, under each residency's demand revision at the fall.
+    // While every residency's demand stands, the
+    // bias never falls to that level again, since the same demand at the same bias names the same bytes and would press
+    // again. Report age changes how much budget a view can ask for. Its demand stands until a new report, a park, or
+    // release changes it. Enforced in Decide, the only place the bias falls
+    // (DemandStands). The withheld decisions are counted.
+    private int m_bounceLevel = -1;
+    private long m_fallsWithheld;
+    // Whether the latest decision left a fall of the bias pending: some bias, nothing pressing, every fresh residency able
+    // to lower, and no bounce withholding it, so the bias falls once its quiet wait has passed. Read by the bakes' settle
+    // (SdfResidencyGrant.FallPending), which a pending fall holds, since it re-plans every tier it reaches.
+    private volatile bool m_fallPending;
 
     private long m_growthRefusals;
     // The device bytes held for mapped chunks that no chunk is mapped to, as a mapped region last reported them.
@@ -259,7 +274,7 @@ public sealed class SdfResidencySelector {
 
                 _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" {MemoryClasses.NameOf(memoryClass: ((MemoryClass)index))}={bytes}B");
             }
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" elastic-budget={Bytes(bytes: usable)} detail-bias={m_bias} bias-raised={m_biasRaised} bias-lowered={m_biasLowered} growth-refusals={m_growthRefusals}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" elastic-budget={Bytes(bytes: usable)} detail-bias={m_bias} bias-raised={m_biasRaised} bias-lowered={m_biasLowered} bias-falls-withheld={m_fallsWithheld} bias-fall-pending={(m_fallPending ? 1 : 0)} growth-refusals={m_growthRefusals}");
 
             var granted = 0L;
 
@@ -304,9 +319,17 @@ public sealed class SdfResidencySelector {
     internal void Release(SdfResidencyGrant grant) {
         lock (m_gate) {
             _ = m_grants.Remove(item: grant);
+            if (grant.BounceRevision >= 0) { m_fallLevel = m_bounceLevel = -1; }
             if (ReferenceEquals(objA: m_region, objB: grant)) { m_region = null; m_regionNamed = 0L; }
         }
         PublishFloors();
+    }
+
+    internal void ForgetDemand(SdfResidencyGrant grant) {
+        lock (m_gate) {
+            grant.ReportedAt = 0;
+            if (grant.BounceRevision >= 0) { m_fallLevel = m_bounceLevel = -1; }
+        }
     }
     internal void NoteRegionNamed(SdfResidencyGrant grant, long bytes) {
         lock (m_gate) { if (ReferenceEquals(objA: m_region, objB: grant)) { m_regionNamed = bytes; } }
@@ -416,9 +439,7 @@ public sealed class SdfResidencySelector {
     // residencies together name more than the budget holds or any fresh report presses (its draws past its own budget,
     // or a mesh its region refuses), rises half a rung once the budget has pressed for the hold with no residency holding
     // detail it can give up and some residency's demand still moving under another half rung (SdfDetailReport.Floored),
-    // and falls half a rung once every residency has fit a half rung finer for the quiet wait,
-    // which doubles when a rise follows a fall closely and halves again, down to SdfMeshTier.BiasQuietFrames, at each
-    // fall that follows a fall with no rise between.
+    // and falls half a rung once every residency has fit a half rung finer for the quiet wait.
     internal int Decide(SdfResidencyGrant grant, in SdfDetailReport report) {
         var now = Time.GetTimestamp();
         var fresh = ((long)(FreshSeconds * Time.TimestampFrequency));
@@ -462,6 +483,9 @@ public sealed class SdfResidencySelector {
 
             var elapsed = report.Elapsed;
             var bias = m_bias;
+            var fallPending = false;
+            if ((m_fallLevel >= 0 || m_bounceLevel >= 0) && !DemandStands()) { m_fallLevel = m_bounceLevel = -1; }
+            if (limitNow > m_bounceLimit) { m_bounceLevel = -1; }
 
             if (over) {
                 m_biasQuiet = 0;
@@ -469,31 +493,39 @@ public sealed class SdfResidencySelector {
                 // not taken: the demand rests over the budget at its floors.
                 if (anySpare || !coarsens) {
                     m_biasPressed = 0;
-                } else if (((m_biasPressed += elapsed) >= SdfMeshTier.HoldFrames) && (bias < SdfMeshTier.MaxBias)) {
+                } else if (m_biasPressed >= SdfMeshTier.HoldFrames && bias < SdfMeshTier.MaxBias) {
                     Volatile.Write(location: ref m_bias, value: (bias + 1));
                     m_biasRaised++;
                     m_biasPressed = 0;
-                    // A step up soon after a step down is a bounce: the next step down waits twice as long.
-                    if (m_biasSinceLowered < m_biasWait) { m_biasWait = ((int)Math.Min(val1: (2L * m_biasWait), val2: (1L << 20))); }
-                    m_biasSinceLowered = int.MaxValue;
+                    // Pressure can arrive long after the fall, while the meshes it asked for bake and land.
+                    if (bias == m_fallLevel) {
+                        m_bounceLevel = bias;
+                        m_bounceLimit = limitNow;
+                        m_fallLevel = -1;
+                    }
+                } else {
+                    m_biasPressed = Math.Min(SdfMeshTier.HoldFrames, m_biasPressed + elapsed);
                 }
             } else {
                 m_biasPressed = 0;
-                if ((bias > 0) && canLower) {
-                    if ((m_biasQuiet += elapsed) >= m_biasWait) {
+                var withheld = bias > 0 && (bias - 1) <= m_bounceLevel;
+
+                if (withheld && (bias > 0) && canLower) { m_fallsWithheld++; }
+                if ((bias > 0) && canLower && !withheld) {
+                    fallPending = true;
+                    if ((m_biasQuiet += elapsed) >= SdfMeshTier.BiasQuietFrames) {
+                        fallPending = false;
                         Volatile.Write(location: ref m_bias, value: (bias - 1));
                         m_biasLowered++;
                         m_biasQuiet = 0;
-                        // A step down that follows a step down held: no rise came after it, so the room has returned and
-                        // the wait a bounce doubled halves back toward the quiet wait.
-                        if (m_biasSinceLowered != int.MaxValue) { m_biasWait = Math.Max(val1: SdfMeshTier.BiasQuietFrames, val2: (m_biasWait / 2)); }
-                        m_biasSinceLowered = 0;
+                        m_fallLevel = bias - 1;
+                        foreach (var other in m_grants) { other.BounceRevision = DemandRevisionOf(other); }
                     }
                 } else {
                     m_biasQuiet = 0;
                 }
             }
-            if (m_biasSinceLowered < int.MaxValue) { m_biasSinceLowered = ((int)Math.Min(val1: (((long)m_biasSinceLowered) + elapsed), val2: (int.MaxValue - 1L))); }
+            m_fallPending = fallPending;
 
             return m_bias;
         }
@@ -505,6 +537,17 @@ public sealed class SdfResidencySelector {
             lock (m_gate) { return (m_biasRaised, m_biasLowered); }
         }
     }
+    private static long DemandRevisionOf(SdfResidencyGrant grant) => grant.ReportedAt != 0 ? grant.Report.DemandRevision : -1L;
+
+    private bool DemandStands() {
+        foreach (var grant in m_grants) {
+            if (DemandRevisionOf(grant) != grant.BounceRevision) { return false; }
+        }
+        return true;
+    }
+    /// <summary>Gets whether the latest decision left a fall of the bias pending, which re-plans every tier it reaches
+    /// once the quiet wait has passed: no residency's detail is settled meanwhile.</summary>
+    internal bool FallPending => m_fallPending;
 }
 /// <summary>
 /// One residency's part of its presentation's selector (<see cref="SdfResidencySelector.Register"/>): the reservation
@@ -567,6 +610,9 @@ public sealed class SdfResidencyGrant : IDisposable {
     // The report's serial among the selector's reports, and the pool limit it was made under (long.MaxValue unbounded).
     internal long ReportSerial;
     internal long ReportLimit;
+    // The demand revision the residency's fresh report carried when the bias last bounced, or -1 when it was not fresh
+    // then (SdfResidencySelector.DemandStands).
+    internal long BounceRevision = -1L;
 
     /// <summary>Records the bytes the region's first buffer holds and reserves them with its staging as the
     /// reservation's floor: storage a residency cannot draw without, reserved whatever the pool holds.</summary>

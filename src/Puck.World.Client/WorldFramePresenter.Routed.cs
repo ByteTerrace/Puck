@@ -20,21 +20,9 @@ public sealed partial class WorldFramePresenter {
 
     private SdfFrame? m_dressedFrame;
     private readonly SdfFrame.Writer m_frameWriter = new();
-    // The dressed frame's views as demand points for a second scene of the same world: every view this presentation
-    // renders here, each with the height its sizes are measured in, since its region places it in this frame's output.
-    private readonly List<SdfViewSnapshot> m_hostDemandViews = [];
-    private Func<IReadOnlyList<SdfViewSnapshot>>? m_hostDemand;
-    private Func<IReadOnlyList<SdfViewSnapshot>> HostDemand => (m_hostDemand ??= () => m_hostDemandViews);
-
-    // Latches the dressed frame's views as demand points (m_hostDemandViews), at the output height the frame is dressed
-    // for.
-    private void LatchHostDemand(IReadOnlyList<SdfViewSnapshot> views, uint height) {
-        m_hostDemandViews.Clear();
-        foreach (var view in views) {
-            if (!view.HasDisplayDemand) { continue; }
-            m_hostDemandViews.Add(item: ((view.DemandHeight > 0f) ? view : (view with { DemandHeight = MathF.Max(x: 1f, y: (view.Region.Height * height)) })));
-        }
-    }
+    private SdfDisplayDemand m_displayDemand = SdfDisplayDemand.Empty;
+    private Func<SdfDisplayDemand>? m_hostDemand;
+    private Func<SdfDisplayDemand> HostDemand => m_hostDemand ??= () => m_displayDemand;
 
     /// <summary>Returns the scene of the world a seat was presented in as the last Dress latched it, and its view's index
     /// among that scene's views, so a query through the seat's view (a surface under its pointer) reads the world the
@@ -132,15 +120,18 @@ public sealed partial class WorldFramePresenter {
     /// <returns>The window, which its holder frames each frame and disposes when it closes.</returns>
     /// <remarks>Call it on the frame thread. It enters the next presenter latch; until then its index is -1.</remarks>
     /// <exception cref="ArgumentNullException"><paramref name="mirror"/> is <see langword="null"/>.</exception>
-    public WorldRoutedWindow AttachSharedWindow(WorldSessionMirror mirror, string authority, string name, bool presented = false) {
+    /// <param name="key">The disclosure class's stable identity. When absent, the mirror identifies the scene.</param>
+    public WorldRoutedWindow AttachSharedWindow(WorldSessionMirror mirror, string authority, string name, bool presented = false, object? key = null) {
         ArgumentNullException.ThrowIfNull(argument: mirror);
 
-        if (!m_routedScenes.TryGetValue(key: mirror, value: out var scene)) {
-            scene = NewScene(authority: authority, endpoint: null, key: mirror, mirror: mirror, name: name);
-            m_routedScenes.Add(key: mirror, value: scene);
+        key ??= mirror;
+        if (!m_routedScenes.TryGetValue(key: key, value: out var scene)) {
+            scene = NewScene(authority: authority, endpoint: null, key: key, mirror: mirror, name: name);
+            m_routedScenes.Add(key: key, value: scene);
+        } else {
+            scene.FollowMirror(mirror);
         }
         scene.HostDemand = (presented ? HostDemand : null);
-        scene.HostWorld = (presented ? this : null);
 
         return scene.Attach();
     }
