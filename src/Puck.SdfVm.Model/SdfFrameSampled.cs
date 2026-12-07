@@ -113,7 +113,8 @@ public static class SdfFrameSampled {
     /// the turned cell's.</summary>
     public const int EmitterYawWord = 7;
     /// <summary>The vector, in the program's words, of the binding of the shade program an emitter's particles shade with
-    /// (two vectors: its range and its readiness), or zero for the engine's response.</summary>
+    /// (its range first), or zero for the engine's response. Which kernel draws them the recorder decides on the host, so
+    /// the binding carries no readiness.</summary>
     public const int EmitterShadeWord = 31;
     /// <summary>The most particles one landing throws.</summary>
     public const int MaxBurst = SdfParticles.MaxBurst;

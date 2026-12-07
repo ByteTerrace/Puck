@@ -5,9 +5,13 @@
 // motes of its form bands (frame/sdf-form-band.hlsli), the two births this pass draws.
 // - An emitter's particle stands at a closed form of its emitter's seed, its index and the emitter's drift, and is drawn
 //   as a streak from where it stands back along its own velocity over the emitter's exposure, the path it covers while a
-//   shutter that long is open; an exposure of zero draws a point. It returns the light that reaches it by the emitter's
-//   scatter (the sky's about it and each point light's whose cell of the light grid holds it, sdfParticleIncident) and
-//   adds the emitter's emission, less what the air takes on the way to the eye.
+//   shutter that long is open; an exposure of zero draws a point. What it returns is its emitter's program's particle
+//   phase where the emitter names one, else the engine's response: its emitter's scatter of the light that reaches it (the
+//   sky's about it and each point light's whose cell of the light grid holds it, sdfParticleIncident) and its emission,
+//   spread over its streak by the share of the exposure each texel holds it for (sdfParticleLight); then less what the
+//   air takes on the way to the eye. The recorder dispatches each emitter's particles as one run, its first particle
+//   pushed: this kernel interprets a program, a program's unit specializes it, and the plain kernel
+//   (sdf-particles-plain.comp.hlsl) draws the engine's response and the motes.
 // - A particle of an emitter that lands and stands behind the surface its pixel shows walks its path back across the
 //   view's depth to where it crossed in front of that surface (sdfParticleLanded): that is where it landed and how long
 //   ago, and its streak ends there. For the life of the emitter's burst it draws instead as the burst's particles leaving
@@ -25,6 +29,16 @@
 //   other into the light seen directly.
 // The composite adds the light before the exposure, outside the temporal history, so the bloom spreads it.
 #include "sdf-sky-pass.hlsli"
+// What a program's ops read (its shapes, patterns, lines and layers), as the views and glass stages include it.
+#include "../field/sdf-program.hlsli"
+#include "../shade/sdf-material.hlsli"
+#include "../shade/sdf-style.hlsli"
+#include "../shade/sdf-sky-lighting.hlsli"
+#include "../shade/sdf-light.hlsli"
+#include "../field/sdf-point.hlsli"
+#include "../field/sdf-shapes.hlsli"
+#include "../shade/shade-layers.hlsli"
+#include "../isa/sdf-shade.hlsli"
 #include "../frame/sdf-lights.hlsli"
 #include "../frame/sdf-mesh.hlsli"
 #include "../frame/sdf-form-band.hlsli"
@@ -217,14 +231,17 @@ float2 sdfParticleOnImage(float2 from, float2 to, float2 extent) {
 // whole length. The part in front of the near plane is walked a texel of the light's grid at a time; a step more than
 // `slack` metres behind the surface its pixel shows is hidden, and one behind the glass its pixel shows adds into the
 // light behind the glass. `glass` is whether the frame's glass tiles list any tile.
-void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width, float3 light, float slack, bool glass) {
+// A streak from `head` to `tail`, view-relative, cut to the part in front of the near plane and projected: its ends'
+// depths along the view's forward axis and places in output pixels. False where none of it lies in front of the plane.
+bool sdfParticleProject(ViewportData view, inout float3 head, inout float3 tail, out float headDepth, out float tailDepth,
+    out float2 headPixel, out float2 tailPixel) {
     float near = worldNearDistance(view);
-    float headDepth = dot(head, view.forward.xyz);
-    float tailDepth = dot(tail, view.forward.xyz);
 
-    if (max(headDepth, tailDepth) <= near) { return; }
-
-    // The part of the streak in front of the near plane.
+    headDepth = dot(head, view.forward.xyz);
+    tailDepth = dot(tail, view.forward.xyz);
+    headPixel = float2(0.0, 0.0);
+    tailPixel = float2(0.0, 0.0);
+    if (max(headDepth, tailDepth) <= near) { return false; }
     if (headDepth < near) {
         head = lerp(head, tail, ((near - headDepth) / (tailDepth - headDepth)));
         headDepth = near;
@@ -232,9 +249,45 @@ void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width,
         tail = lerp(tail, head, ((near - tailDepth) / (headDepth - tailDepth)));
         tailDepth = near;
     }
+    headPixel = sdfParticlePixel(view, head, headDepth);
+    tailPixel = sdfParticlePixel(view, tail, tailDepth);
+    return true;
+}
+// A projected streak in texels of the light's grid: its length, and its width (`width` metres) at its middle's depth.
+void sdfParticleTexels(ViewportData view, float headDepth, float tailDepth, float2 headPixel, float2 tailPixel, float width,
+    out float lengthTexels, out float widthTexels) {
+    float texel = sdfParticleLightTexelPixels();
 
-    float2 headPixel = sdfParticlePixel(view, head, headDepth);
-    float2 tailPixel = sdfParticlePixel(view, tail, tailDepth);
+    lengthTexels = (length(tailPixel - headPixel) / texel);
+    widthTexels = (((width / (max((0.5 * (headDepth + tailDepth)), worldNearDistance(view)) * view.right.w)) * (0.5 * float(passGroup.extent.y))) / texel);
+}
+// The share of its exposure a streak holds its particle in each texel it covers: the particle's width over the
+// streak's length as the light's grid sees them (Garg and Nayar's streak opacity), so a streak's whole light is its
+// particle's however long the exposure draws it, and one seen end-on, or a point, holds it whole. A particle's program
+// reads it as `particle.share`; the engine's response spreads the particle's light by it (sdfParticleLight).
+float sdfParticleShare(ViewportData view, float3 head, float3 tail, float width) {
+    float headDepth;
+    float tailDepth;
+    float2 headPixel;
+    float2 tailPixel;
+
+    if (!sdfParticleProject(view, head, tail, headDepth, tailDepth, headPixel, tailPixel)) { return 1.0; }
+
+    float lengthTexels;
+    float widthTexels;
+
+    sdfParticleTexels(view, headDepth, tailDepth, headPixel, tailPixel, width, lengthTexels, widthTexels);
+    return saturate(widthTexels / max(lengthTexels, widthTexels));
+}
+void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width, float3 light, float slack, bool glass) {
+    float near = worldNearDistance(view);
+    float headDepth;
+    float tailDepth;
+    float2 headPixel;
+    float2 tailPixel;
+
+    if (!sdfParticleProject(view, head, tail, headDepth, tailDepth, headPixel, tailPixel)) { return; }
+
     float2 low = min(headPixel, tailPixel);
     float2 high = max(headPixel, tailPixel);
     float2 extent = float2(passGroup.extent);
@@ -244,24 +297,23 @@ void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width,
     light *= saturate(((0.5 * (headDepth + tailDepth)) - near) / (SDF_PARTICLE_NEAR_FADE * near));
     if (!any(light > 0.0)) { return; }
 
-    // The streak in texels of the light's grid: its length, and its width at its middle's depth. A step adds the texels
-    // it covers, its width by its share of the length, each at most the two texels a splat spreads over, so a point or a
-    // streak nearer than that draws as wholly covering its splat. A streak is one particle's path over the exposure, so
-    // each texel along it holds the particle for its width's share of the path (the drop's width over the streak's
-    // length, Garg and Nayar's streak opacity): the streak's whole light is its particle's, however long the exposure
-    // draws it, and one seen end-on gathers it into a point. Only the part on the image is walked (sdfParticleOnImage),
-    // so a streak passing beside the eye spends its steps where it shows.
-    float texel = sdfParticleLightTexelPixels();
-    float lengthTexels = (length(tailPixel - headPixel) / texel);
-    float widthTexels = (((width / (max((0.5 * (headDepth + tailDepth)), near) * view.right.w)) * (0.5 * extent.y)) / texel);
+    // The streak in texels of the light's grid (sdfParticleTexels). A step adds `light`, what every texel the streak covers
+    // holds at full coverage (sdfParticleLight), times the texels it covers: its width by its share of the length, each
+    // at most the two texels a splat spreads over, so a point or a streak nearer than that draws as wholly covering its
+    // splat. Only the part on the image is walked (sdfParticleOnImage), so a streak passing beside the eye spends its
+    // steps where it shows.
+    float lengthTexels;
+    float widthTexels;
+
+    sdfParticleTexels(view, headDepth, tailDepth, headPixel, tailPixel, width, lengthTexels, widthTexels);
+
     float spread = min(widthTexels, 2.0);
     float2 shown = sdfParticleOnImage(headPixel, tailPixel, extent);
 
     if (!(shown.y > shown.x)) { return; }
 
     uint steps = clamp(uint(ceil(lengthTexels * (shown.y - shown.x))), 1u, SDF_PARTICLE_MAX_STEPS);
-    float held = (widthTexels / max(lengthTexels, widthTexels));
-    float3 share = (light * ((((spread * max(lengthTexels, spread)) * held) * (shown.y - shown.x)) / float(steps)));
+    float3 share = (light * (((spread * max(lengthTexels, spread)) * (shown.y - shown.x)) / float(steps)));
     float headDistance = length(head);
     float tailDistance = length(tail);
 
@@ -282,6 +334,71 @@ void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width,
 
         sdfParticleLightSplat(pixel, share, (((front > 0.0) && (distance > front)) ? SdfParticleLightBehind : SdfParticleLightDirect));
     }
+}
+// One piece of a particle (its own streak, or a piece its landing threw) as its emitter's program reads it, its
+// particle.* inputs (SdfShadeOps.Inputs): the light arriving at it toward the eye per unit of scatter, the share of the
+// exposure each texel of its streak holds it for, its velocity, its place in the world and distance from the eye, the
+// seconds since it landed (negative while it falls), which piece it is, a hash of it in [0, 1), and its emitter's
+// scatter and emission.
+struct SdfParticlePiece {
+    float3 incident;
+    float share;
+    float3 velocity;
+    float3 position;
+    float distance;
+    float landed;
+    float piece;
+    float random;
+    float3 scatter;
+    float3 emission;
+};
+// The light a piece returns at full coverage, which every texel of its streak adds by the share of the texel it covers
+// (sdfParticleStreak): its emitter's program's particle phase where the emitter names one (its binding at the vector
+// `shade` of the program's words, SdfFrameSampled.EmitterShadeWord), else the engine's response, the piece's emission
+// and its scatter of the light arriving at it, each spread over its streak by its share. The plain kernel holds the
+// engine's response alone; the recorder dispatches an emitter that names a program on its unit's specialization or the
+// interpreter (SdfSkyRecorder.DispatchParticles), and an output the program leaves unwritten keeps the engine's.
+float3 sdfParticleLight(uint shade, SdfParticlePiece piece) {
+    float3 engine = ((piece.emission + (piece.scatter * piece.incident)) * piece.share);
+#if defined(SDF_SHADE_EMPTY)
+    return engine;
+#else
+    if (shade == 0u) { return engine; }
+
+    SdfShadeBinding binding = (SdfShadeBinding)0;
+
+    binding.range = sdfWords[shade];
+    if (binding.range.y == 0u) { return engine; }
+    binding.arm = sdfShadeArm(binding.range.xy);
+    if ((SDF_SHADE_ARMS != 0u) && (binding.arm == 0u)) { return engine; }
+
+    SdfShadeStamp stamp = (SdfShadeStamp)0;
+
+    sdfShadeSet_particle_incident(stamp, piece.incident);
+    sdfShadeSet_particle_share(stamp, piece.share);
+    sdfShadeSet_particle_speed(stamp, length(piece.velocity));
+    sdfShadeSet_particle_velocity(stamp, piece.velocity);
+    sdfShadeSet_particle_position(stamp, piece.position);
+    sdfShadeSet_particle_distance(stamp, piece.distance);
+    sdfShadeSet_particle_landed(stamp, piece.landed);
+    sdfShadeSet_particle_piece(stamp, piece.piece);
+    sdfShadeSet_particle_random(stamp, piece.random);
+    sdfShadeSet_particle_scatter(stamp, piece.scatter);
+    sdfShadeSet_particle_emission(stamp, piece.emission);
+    sdfShadeSet_clock(stamp, passGroup.flowClock);
+    sdfShadeSet_lanes_world0(stamp, passGroup.worldLanes.x);
+    sdfShadeSet_lanes_world1(stamp, passGroup.worldLanes.y);
+    sdfShadeSet_lanes_world2(stamp, passGroup.worldLanes.z);
+    sdfShadeSet_lanes_world3(stamp, passGroup.worldLanes.w);
+
+    SdfShadeOutputs outputs;
+
+    sdfShadeExecute4(binding, stamp, (SdfShadeCarry)0, outputs);
+
+    float3 written = asfloat(outputs.o0.xyz);
+
+    return ((((outputs.assigned & 1u) != 0u) && all(isfinite(written))) ? max(written, 0.0) : engine);
+#endif
 }
 // Draws an emitter's particle, `index` among the frame's emitters' particles.
 void sdfParticleEmitted(uint index, uint emitters, ViewportData view, bool glass) {
@@ -360,14 +477,28 @@ void sdfParticleEmitted(uint index, uint emitters, ViewportData view, bool glass
 
     float3 scatter = sdfParticleEmitterFloats(word + SDF_PARTICLE_EMITTER_SCATTER_WORD).xyz;
     float4 emission = sdfParticleEmitterFloats(word + SDF_PARTICLE_EMITTER_EMISSION_WORD);
-    // Lit once, at the streak's middle, or at the place a landed particle met the surface.
+    uint shade = sdfFrameSampled[word + SDF_PARTICLE_EMITTER_SHADE_WORD];
+    // Lit once, at the streak's middle, or at the place a landed particle met the surface: the light arriving there, which
+    // a program may read whatever the emitter's scatter, and what the cell's edge, the shelter and the air between it and
+    // the eye leave of what it returns.
     float3 middle = ((landed >= 0.0) ? landing : (0.5 * (head + tail)));
     float middleDistance = length(middle);
     float3 ray = (middle / max(middleDistance, 1.0e-6));
-    float3 light = (emission.xyz + (any(scatter > 0.0) ? (scatter * sdfParticleIncident((view.position.xyz + middle), ray, emission.w)) : float3(0.0, 0.0, 0.0)));
+    float3 incident = ((any(scatter > 0.0) || (shade != 0u)) ? sdfParticleIncident((view.position.xyz + middle), ray, emission.w) : float3(0.0, 0.0, 0.0));
+    float3 transmitted = ((placed.fade * open) * sdfAirTransmittance(view.position.xyz, ray, middleDistance));
 
-    light *= ((placed.fade * open) * sdfAirTransmittance(view.position.xyz, ray, middleDistance));
-    if (!any(light > 0.0)) { return; }
+    if (!any(transmitted > 0.0)) { return; }
+
+    SdfParticlePiece inputs = (SdfParticlePiece)0;
+
+    inputs.incident = incident;
+    inputs.velocity = placed.velocity;
+    inputs.position = (view.position.xyz + middle);
+    inputs.distance = middleDistance;
+    inputs.landed = landed;
+    inputs.random = (float(sdfPcg3d(uint3((sdfFrameSampled[word + SDF_PARTICLE_EMITTER_SEED_WORD] ^ 0x72616E64u), particle, placed.crossing)).x) * SDF_INV_2POW32);
+    inputs.scatter = scatter;
+    inputs.emission = emission.xyz;
 
     // The particle's own streak first, then each particle its landing threw: one walk, so the streak's loop is compiled
     // once. The thrown particles leave along the surface's normal, outward across the plane its tangents span.
@@ -381,8 +512,9 @@ void sdfParticleEmitted(uint index, uint emitters, ViewportData view, bool glass
     for (uint piece = 0u; (piece <= thrown); piece++) {
         float3 from = head;
         float3 to = tail;
-        float3 lit = light;
+        float age = 1.0;
 
+        inputs.velocity = placed.velocity;
         if (piece == 0u) {
             if ((landed >= 0.0) && (landed >= exposure)) { continue; }
         } else {
@@ -402,9 +534,15 @@ void sdfParticleEmitted(uint index, uint emitters, ViewportData view, bool glass
             if (dot(at, normal) < 0.0) { continue; }
             from = (landing + at);
             to = (landing + (was - (normal * min(dot(was, normal), 0.0))));
-            lit = (light * saturate(1.0 - (landed / burst.x)));
+            age = saturate(1.0 - (landed / burst.x));
+            inputs.velocity = ((way + (normal * up)) + ((2.0 * sag) * landed));
         }
-        sdfParticleStreak(view, from, to, width, lit, 0.0, glass);
+        inputs.share = sdfParticleShare(view, from, to, width);
+        inputs.piece = float(piece);
+
+        float3 lit = ((sdfParticleLight(shade, inputs) * transmitted) * age);
+
+        if (any(lit > 0.0)) { sdfParticleStreak(view, from, to, width, lit, 0.0, glass); }
     }
 }
 // The band whose motes hold the frame's mote `index`: the last band whose first mote is at or before it, in the order the
@@ -543,10 +681,15 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     uint particles = ((emitters == 0u) ? 0u : min(sdfFrameSampled[SDF_FRAME_SAMPLED_PARTICLE_TOTAL_WORD], SDF_PARTICLE_MAX_PARTICLES));
     ViewportData view = sdfSkyPassView();
     bool glass = sdfGlassTilesListAny(sdfGlassTiles);
+    // A dispatch draws one run (SdfSkyRecorder.DispatchParticles), its first particle pushed: one emitter's particles,
+    // each the run's own emitter's, or every mote.
+    uint first = pushedIndex.index;
+    uint index = (first + id.x);
 
-    if (id.x < particles) {
-        sdfParticleEmitted(id.x, emitters, view, glass);
+    if (first < particles) {
+        if ((index >= particles) || (sdfParticleEmitterOf(index, emitters) != sdfParticleEmitterOf(first, emitters))) { return; }
+        sdfParticleEmitted(index, emitters, view, glass);
     } else {
-        sdfParticleMote((id.x - particles), view, glass);
+        sdfParticleMote((index - particles), view, glass);
     }
 }

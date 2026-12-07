@@ -641,9 +641,11 @@ but a disc.
   pass block (`SdfWorldPackage.ParticleDrift`), so the frame's sampled table
   stands while the particles move. Each invocation places one particle about
   the view, lights it (the sky's radiance overhead, the air's directional
-  lights and the point lights of its light-grid cell, none shadowed), walks its
-  streak a texel at a time, each texel holding the particle for its width's
-  share of the streak's length, drops the steps behind the composed surface,
+  lights and the point lights of its light-grid cell, none shadowed), takes
+  the light it returns from its emitter's program's `particle` phase where the
+  emitter names one (`sdfParticleLight`), else from the engine's response, each
+  texel holding the particle for its width's share of the streak's length;
+  walks its streak a texel at a time, drops the steps behind the composed surface,
   and adds the rest to the particle light: a fixed-point buffer of one or two
   output pixels a texel (the view's quality tier, `particles.lightTexel`),
   which the composite adds before the exposure. The tier's budget

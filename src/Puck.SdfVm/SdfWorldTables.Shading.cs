@@ -231,12 +231,6 @@ public sealed partial class SdfWorldTables {
                 _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(span: flag), offset: checked(((((((int)first) + (2 * i)) + 1) * 16) + 8)));
             }
         }
-        // So does each particle program's binding, which the particle pass reads to tell a program its unit's kernel draws
-        // from one its interpreter draws.
-        foreach (var (program, at) in m_particleShadeBindings) {
-            flag[0] = ReadyOf(identity: program.Identity);
-            _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(span: flag), offset: checked(((((int)at) + 1) * 16) + 8));
-        }
     }
     // The same host bounds used to stage and cull meshes determine which programs the first compile wave serves.
     internal HashSet<string> VisibleShadePrograms(SdfFrame frame) {

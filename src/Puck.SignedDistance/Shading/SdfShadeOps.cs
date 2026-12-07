@@ -174,9 +174,10 @@ public static class SdfShadeOps {
         I("particle.random", phase: SdfShadePhase.Particle), I("particle.scatter", SdfShadeType.Float3, SdfShadePhase.Particle),
         I("particle.emission", SdfShadeType.Float3, SdfShadePhase.Particle),
     });
-    /// <summary>The inputs every phase reads alike, the particle phase included: the shading clock and the world's and
-    /// slot's render lanes. Every other phase-free input describes a surface, which a particle has none of.</summary>
-    public static bool ReadsAnywhere(string name) => (name == "clock") || name.StartsWith(value: "lanes.", comparisonType: StringComparison.Ordinal);
+    /// <summary>The inputs every phase reads alike, the particle phase included: the shading clock and the world's render
+    /// lanes. Every other phase-free input describes a surface or the draw that shows it (a slot lane among them), which a
+    /// particle has none of.</summary>
+    public static bool ReadsAnywhere(string name) => (name == "clock") || name.StartsWith(value: "lanes.world", comparisonType: StringComparison.Ordinal);
     /// <summary>The stamp's edge distances, in the order the view's edge search packs them: the display pixels from the
     /// pixel to the nearest edge of each class on its own surface, <see cref="EdgeFar"/> where none lies within the
     /// search's reach.</summary>

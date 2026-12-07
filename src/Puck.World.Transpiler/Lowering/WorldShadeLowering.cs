@@ -1080,7 +1080,7 @@ internal sealed class WorldShadeLowering {
         // A particle has no surface: its phase reads its own particle.* members, the clock and the render lanes.
         if ((m_phase == SdfShadePhase.Particle) && (input.Phase is null) && !SdfShadeOps.ReadsAnywhere(name: name)) {
             throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(
-                fix: "Read a particle.* member, the clock or a render lane",
+                fix: "Read a particle.* member, the clock or a world render lane (lanes.world0 to lanes.world3, or lane(name))",
                 problem: $"'{name}'{where} describes a surface, and the particle phase shades a particle, which has none"));
         }
         return new("input", Name: name);

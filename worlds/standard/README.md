@@ -547,7 +547,11 @@ prior-art debug world's [water](../../experimental/debug-world/debug.md#water) i
 `rainfall.puck` is a library: `rainfall(...)` authors how hard it rains as one state row, `rainfall`, from 0 (dry) to 1
 (a downpour), the `rainfall.set` command that writes it, and the falling streaks as a `render.particles` emitter whose
 density a rule derives from the row. The streaks land (`lands { texels: shelter }`) on whatever their view shows and
-throw a splash where they do, and none falls in the world's shelter from the way the rain leans. `rainfallWet` is how wet the open surfaces are, eased toward the
+throw a splash where they do, and none falls in the world's shelter from the way the rain leans. A drop's light is
+physical by default: each texel of its streak holds it only for its width's share of the exposure, so fast rain reads as
+a faint veil. `rainfall(drop: streaked(hold))` names a particle shade program instead; `streaked` mixes that share
+toward one by `hold`, so 1 draws every streak at its full brightness, the bright rain of a stylized look, at the same
+cost. `rainfallWet` is how wet the open surfaces are, eased toward the
 rainfall and carried by the render lane of the same name; `rainWetted(row)` wraps a palette row with the `wetted`
 shade program, which darkens and glosses it where it is wet and leaves it dry where the rain cannot reach
 (`surface.sheltered`), and with `pooled`, which

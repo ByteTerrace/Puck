@@ -346,7 +346,9 @@ public sealed partial class SdfWorldResidency {
             var need = (glass.Contains(identity) ? (views | SdfShadeKernels.ReadyOf(kernel: SdfKernel.Glass)) : views);
 
             for (var index = 0; (index < particles.Length); index++) {
-                if (string.Equals(a: particles[index].Identity, b: identity, comparisonType: StringComparison.Ordinal)) { return (need | SdfShadeKernels.ReadyOf(kernel: SdfKernel.Particles)); }
+                if (!string.Equals(a: particles[index].Identity, b: identity, comparisonType: StringComparison.Ordinal)) { continue; }
+                // A program that shades no pixel (it authors a particle phase alone) needs no views or glass kernel.
+                return ((ShadesPixels(program: particles[index]) ? need : 0u) | SdfShadeKernels.ReadyOf(kernel: SdfKernel.Particles));
             }
             return need;
         };
@@ -371,6 +373,11 @@ public sealed partial class SdfWorldResidency {
         return false;
     }
 
+    // Whether a program authors a phase a pixel runs (its surface, light, compose or ink), which only the views and glass
+    // kernels execute.
+    private static bool ShadesPixels(SdfShadeProgram program) =>
+        program.Authors(phase: SdfShadePhase.Surface) || program.Authors(phase: SdfShadePhase.Light) ||
+        program.Authors(phase: SdfShadePhase.Compose) || program.Authors(phase: SdfShadePhase.Ink);
     // The readiness bits a unit's programs' uses need together.
     private static uint NeedOf(IReadOnlyList<SdfShadeProgram> programs, Func<string, uint> needs) {
         var need = 0u;

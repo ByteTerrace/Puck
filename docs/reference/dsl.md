@@ -898,6 +898,33 @@ world gave that name: the frame's sampled table names each world lane by a key h
 declares. A standard shade template takes the name as a structural parameter. `lanes.world0` to `lanes.world3` still
 read a world lane by its number.
 
+## A particle's light is a program
+
+A particle emitter's `shade` names a program whose `particle` phase writes `light`, the light each texel of a
+particle's streak adds at full coverage, once a piece (a particle's own streak, then each piece its landing throws):
+
+```text
+shade template streaked(hold) {
+  particle {
+    light: (particle.emission + (particle.scatter * particle.incident)) * mix(particle.share, 1, hold)
+  }
+}
+render {
+  particles [{ name: "rain", ..., shade [streaked(0.5)] }]
+}
+```
+
+The phase reads its particle's members: `particle.incident` (the light arriving at it toward the eye per unit of
+scatter), `particle.share` (the share of the exposure each texel of its streak holds it for, its width over its
+streak's length on the image, one for a point), `particle.speed`, `particle.velocity`, `particle.position`,
+`particle.distance`, `particle.landed` (seconds since it landed, negative while it falls), `particle.piece` (zero for
+its own streak), `particle.random` (a hash of it in [0, 1)), `particle.scatter` and `particle.emission`; and the
+phase-free `clock` and world lanes. A surface input is refused there. With no program the engine returns the emission
+and the scatter of the arriving light, each times the share, as a drop does; the cell's fade, the shelter and the air's
+transmittance apply after either. A shade list drops its nulls, so `shade [drop]` with a null `drop` names none. An
+emitter's program specializes the particle kernel in its own unit, as a material's program specializes the views
+kernels.
+
 A particle emitter that `lands { texels }` stops each particle on whatever its view shows where it falls behind it, and
 throws its `burst` off that surface. An emitter whose cell follows the views also draws the world's shelter: a depth
 layer of the world's shadows along the emitter's velocity, `texels` a side (512 when absent) over its cell about each
