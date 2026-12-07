@@ -235,7 +235,7 @@ public sealed partial class SdfShadeProgram {
                     SdfShadeOp.Parameter => $"p{m_slots[((int)node.Immediate)]}",
                     SdfShadeOp.Input => SdfShadeOps.Inputs[((int)node.Immediate)].Name,
                     SdfShadeOp.Component or SdfShadeOp.CellsGradient => node.Immediate.ToString(provider: CultureInfo.InvariantCulture),
-                    SdfShadeOp.Field or SdfShadeOp.Lane => m_fieldNames[node.Immediate],
+                    SdfShadeOp.Field or SdfShadeOp.FieldGradient or SdfShadeOp.Lane => m_fieldNames[node.Immediate],
                     _ => null,
                 }, ((node.Op == SdfShadeOp.Constant) ? node.Type : SdfShadeType.Float),
                 ((node.Op == SdfShadeOp.Constant) ? Array.AsReadOnly(array: node.Bits.ToArray()) : null),
@@ -468,8 +468,9 @@ public sealed partial class SdfShadeProgram {
                     }
                     type = (SdfShadeOps.IsUInt(type: args[0].Type) ? SdfShadeType.UInt : SdfShadeType.Float); break;
                 case SdfShadeOp.Field:
+                case SdfShadeOp.FieldGradient:
                 case SdfShadeOp.Lane:
-                    if (string.IsNullOrWhiteSpace(value: expression.Name)) { Fail(code: "PUCK127", message: ((info.Op == SdfShadeOp.Field) ? "A field read names its row." : "A lane read names its lane.")); }
+                    if (string.IsNullOrWhiteSpace(value: expression.Name)) { Fail(code: "PUCK127", message: ((info.Op == SdfShadeOp.Lane) ? "A lane read names its lane." : "A field read names its row.")); }
                     immediate = SdfShadeOps.NameKey(name: expression.Name!);
                     if (m_fieldNames.TryGetValue(key: immediate, value: out var named) && (named != expression.Name)) {
                         Fail(code: "PUCK127", message: $"The reads by name '{named}' and '{expression.Name}' share a key; rename one.");

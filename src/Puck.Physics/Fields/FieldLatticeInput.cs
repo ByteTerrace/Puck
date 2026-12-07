@@ -72,11 +72,14 @@ public abstract record FieldReactionInput {
     /// <param name="Over">The other fields forming the terrain basis a downhill direction is measured against.</param>
     /// <param name="SpillRow">The scalar state row an edge cell's outward share accumulates into, or the invalid
     /// handle to treat every lattice edge as a wall.</param>
-    public sealed record Flow(int Field, FieldScalarInput Rate, IReadOnlyList<int> Over, StateHandle SpillRow) : FieldReactionInput;
+    /// <param name="Flux">The optional rows recording signed +X and +Z transfers through each cell.</param>
+    public sealed record Flow(int Field, FieldScalarInput Rate, IReadOnlyList<int> Over, StateHandle SpillRow, (int X, int Z)? Flux = null) : FieldReactionInput;
 }
 /// <summary>One entry of a field's authored paint, in document order.</summary>
 /// <param name="Field">The field ordinal painted.</param>
 public abstract record FieldFillInput(int Field) {
+    /// <summary>Paints the relative height of the first solid above each column, up to world height <paramref name="Top"/>.</summary>
+    public sealed record Cover(int Field, FixedQ4816 Top) : FieldFillInput(Field);
     /// <summary>Every cell whose XZ centre lies in the rectangle takes <paramref name="Value"/>.</summary>
     public sealed record Rect(int Field, FixedQ4816 Value, FixedQ4816 MinX, FixedQ4816 MinZ, FixedQ4816 MaxX, FixedQ4816 MaxZ) : FieldFillInput(Field);
     /// <summary>Patchy fill: hash-lattice fBm over the cell index decides each cell.</summary>

@@ -1042,6 +1042,23 @@ public static partial class WorldDefinitionValidator {
                             }
                         }
 
+                        if (flow.Flux is { } flux) {
+                            if (flux.Count != 2) {
+                                errors.Add(item: $"{path}.flux must name two fields in X, Z order.");
+                            }
+
+                            var inputs = new HashSet<string>(collection: overNames, comparer: StringComparer.Ordinal) { flow.Field };
+
+                            for (var axis = 0; (axis < flux.Count); axis++) {
+                                var fluxPath = $"{path}.flux[{axis}]";
+                                var name = flux[axis];
+                                RequireField(name: name, path: fluxPath);
+                                if ((name is not null) && !inputs.Add(item: name)) {
+                                    errors.Add(item: $"{fluxPath} must name a distinct output field; '{name}' is already used by this flow.");
+                                }
+                            }
+                        }
+
                         if (flow.SpillRow is { } spillRow) {
                             RequireScalarRow(
                                 path: $"{path}.spillRow",
@@ -1077,6 +1094,13 @@ public static partial class WorldDefinitionValidator {
             );
 
             switch (row) {
+                case WorldLatticeFill.Cover cover:
+                    if (!TopologyCompilation.FitsFixed(value: cover.Top) ||
+                        (FixedQ4816.FromDouble(value: cover.Top) <= FixedQ4816.FromDouble(value: fields.Lattice.Origin.Y))) {
+                        errors.Add(item: $"{path}.top must be a finite world height above the lattice origin.");
+                    }
+
+                    break;
                 case WorldLatticeFill.Rect rect:
                     if (
                         !TopologyCompilation.FitsFixed(value: rect.Value) ||

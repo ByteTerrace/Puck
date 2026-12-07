@@ -11,7 +11,7 @@ public enum SdfShadeOp {
     Pow, Exp2, Log2, Sin, Cos, Tan, Asin, Acos, Atan, Sqrt,
     Dot, Cross, Normalize, Length, Rotate, InverseRotate, Quantize, Hash,
     Lattice, LatticeGradient, Lines, Reflect, Refract, Tilt, ToLayer, ToWorld, DrawDirection, Shape, Xor, Atan2, Cells, CellsGradient, CellBorder, CellBorderGradient, Round,
-    Unit, Field, Lane,
+    Unit, Field, Lane, FieldGradient,
 }
 /// <summary>The evaluators an op has an implementation in: the presentation stage (binary32 on the GPU, the shade
 /// program's interpreter and straight-line arms) and the spatial tier (Q48.16 on the CPU, <see cref="SdfSpatialProgram"/>,
@@ -108,6 +108,7 @@ public static class SdfShadeOps {
         // A world render lane read by its name (`lane("name")`), its operand the name's key (NameKey) as a constant: the
         // lane the frame's sampled table says carries that name, or zero where none does.
         D(SdfShadeOp.Lane, "lane", 1, 12, "sdfShadeLane(stamp, a)", evaluators: Gpu),
+        D(SdfShadeOp.FieldGradient, "fieldGradient", 1, 76, "sdfShadeFieldSample(immediate, a, true)", evaluators: Gpu),
     });
     /// <summary>The spatial tier's fixed inputs (<see cref="SdfSpatialProgram"/>): the candidate sample and the ground a
     /// placement projected it onto. Indices are generated from this table, never supplied as author addresses.</summary>
@@ -194,15 +195,17 @@ public static class SdfShadeOps {
     /// <param name="definition">The program.</param>
     /// <returns>The names, as <see cref="SdfShadeExpression.Name"/> holds them; empty for a program that reads none.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
-    public static IReadOnlyList<string> FieldsOf(SdfShadeDefinition definition) => NamesOf(definition: definition, op: "field");
+    public static IReadOnlyList<string> FieldsOf(SdfShadeDefinition definition) =>
+        NamesOf(definition: definition, matches: static op => op is "field" or "fieldGradient");
     /// <summary>Returns the world render lanes a shade program's <c>lane</c> reads name, each once, in the order they first
     /// appear.</summary>
     /// <param name="definition">The program.</param>
     /// <returns>The names; empty for a program that reads none.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
-    public static IReadOnlyList<string> LanesOf(SdfShadeDefinition definition) => NamesOf(definition: definition, op: "lane");
+    public static IReadOnlyList<string> LanesOf(SdfShadeDefinition definition) =>
+        NamesOf(definition: definition, matches: static op => op == "lane");
     // The names a program's reads of one op carry, each once, in the order they first appear.
-    private static List<string> NamesOf(SdfShadeDefinition definition, string op) {
+    private static List<string> NamesOf(SdfShadeDefinition definition, Func<string, bool> matches) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         var names = new List<string>();
         var pending = new Stack<SdfShadeExpression>();
@@ -210,7 +213,7 @@ public static class SdfShadeOps {
         foreach (var output in definition.Outputs) { pending.Push(item: output.Value); }
         foreach (var value in (definition.Values ?? [])) { pending.Push(item: value.Value); }
         while (pending.TryPop(result: out var expression)) {
-            if ((expression.Op == op) && (expression.Name is { Length: > 0 } name) && !names.Contains(item: name)) { names.Add(item: name); }
+            if (matches(expression.Op) && (expression.Name is { Length: > 0 } name) && !names.Contains(item: name)) { names.Add(item: name); }
             foreach (var argument in (expression.Arguments ?? [])) { pending.Push(item: argument); }
         }
         return names;

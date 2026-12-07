@@ -893,7 +893,7 @@ internal sealed class WorldShadeLowering {
                 : $"'{name}'{Where(expression: call)} is a placement operation; a shade program cannot read it."));
         }
         // `field(row, point)` or `field(region, row, point)`: the row is named where the program compiles, the point at run time.
-        if (info.Op == SdfShadeOp.Field) {
+        if (info.Op is SdfShadeOp.Field or SdfShadeOp.FieldGradient) {
             if (call.Arguments.Count is not (2 or 3)) {
                 throw new SdfShadeException(code: "PUCK127", message: DiagnosticText.Compose(example: "'field(\"moisture\", surface.position)'", fix: "Name the row (and optionally its region first), then the point", problem: $"A 'field' read{Where(expression: call)} takes two or three operands"));
             }
@@ -902,7 +902,7 @@ internal sealed class WorldShadeLowering {
                     ? named
                     : throw new SdfShadeException(code: "PUCK127", message: $"A 'field' read{Where(expression: call)} names its region and row with text known when the program compiles.")).ToArray();
 
-            return new("field", [Expression(call.Arguments[^1].Value, scope, SdfShadeType.Float3)], Name: string.Join(separator: '/', value: names));
+            return new(name, [Expression(call.Arguments[^1].Value, scope, SdfShadeType.Float3)], Name: string.Join(separator: '/', value: names));
         }
         // `lane(name)`: the world render lane is named where the program compiles; its key is the operand, the name kept
         // for the world's validation.

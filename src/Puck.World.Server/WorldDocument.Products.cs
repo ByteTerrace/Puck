@@ -64,9 +64,11 @@ public sealed partial class WorldDocument {
         m_solidInputs = null;
     }
 
-    // Whether a document needs the SDF solid field: for contact under the field provider, or for line of sight.
+    // The SDF solid field serves contact, line of sight, and geometry-dependent lattice paint.
     internal static bool RequiresSolidField(WorldDefinition definition) =>
-        (WorldContactSelection.RequiresField(collision: definition.Collision) || WorldTargetSelection.RequiresLineOfSight(definition: definition));
+        (WorldContactSelection.RequiresField(collision: definition.Collision) ||
+         WorldTargetSelection.RequiresLineOfSight(definition: definition) ||
+         definition.FieldRegions.Any(predicate: static region => region.Paint?.Any(predicate: static fill => fill is WorldLatticeFill.Cover) == true));
 
     // Builds the solid field an install's plan asks for, before install, so the warp-free evaluator's excluded-op
     // ceiling is a refusal rather than a constructor throw; a plan that keeps the field answers the live one. The
