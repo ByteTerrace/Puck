@@ -6,9 +6,10 @@ namespace Puck.SdfVm;
 
 // Whether the lighting the volume is given moves, read from that lighting each staged frame, never from how the volume's
 // own work goes. A frame moves the lighting when its presented clock (SdfFrame.Clock) moved since the frame before and
-// what a relight reads of its directionals, as the frame gives them before the capture grid snaps them, or its lit sky map
-// changed with it: a clock turned a sun, carried a star or keyed the sky, or the viewer moved against a body a light comes
-// from (a sourced light's direction runs from the viewer to the body). The grid is left out because a sun a clock turns
+// what a relight reads of its directionals, as the frame gives them before the capture grid snaps them, or its lit sky's
+// light changed with it (SdfSkyEnvironment.SameLight, which leaves a cloud layer's wind out): a clock turned a sun,
+// carried a star or keyed the sky, or the viewer moved against a body a light comes from (a sourced light's direction
+// runs from the viewer to the body). The grid is left out because a sun a clock turns
 // moves every frame but crosses one of the grid's lines only now and then. A change while the presented clock stands (an
 // edit landing in a paused world, a frame staged again) moves nothing. The lighting moves while it moved at two frames no
 // further apart than the span its light may trail it by (MotionSpan), the later within that span of now: a running clock
@@ -67,7 +68,7 @@ public sealed partial class SdfMeshIrradiance {
         var changed = (directionals != m_motionDirectionals);
 
         if (skyLit) {
-            changed |= !SdfSkyEnvironment.SameMap(block: in sky, layers: layers, otherBlock: in m_motionSky, otherLayers: m_motionSkyLayers);
+            changed |= !SdfSkyEnvironment.SameLight(block: in sky, layers: layers, otherBlock: in m_motionSky, otherLayers: m_motionSkyLayers);
             m_motionSky = sky;
             layers[..Math.Min(val1: (int)sky.LayerCount, val2: layers.Length)].CopyTo(destination: m_motionSkyLayers);
         }

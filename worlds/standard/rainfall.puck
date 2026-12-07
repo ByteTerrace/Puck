@@ -161,11 +161,11 @@ function rainWetted(base, wet = rainWet, lane = 4, rainLane = 5) = base with {
 
 // The look of rain on a pane: drops standing on the glass and runs sliding down it.
 //   beadSize, beads   a bead cell's size in metres, and the share of the cells that hold a bead.
-//   runWidth          the pitch of the runs across the pane's slope, metres; a run is a third of it wide.
+//   runWidth          the pitch of the runs across the pane's slope, metres; a run's head is two thirds of it wide.
 //   runLength         the distance between one run's head and the next down the same line.
 //   runSeconds        the seconds a run takes to slide that distance on an upright pane.
 //   runs              the share of the lines that carry a run on an upright pane; a level pane carries none.
-//   depth             how steep a drop's sides are.
+//   depth             how steep a drop's sides are: at one, a drop stands a quarter of its radius tall.
 //   cover             as `rainWet`'s.
 let rainBeads = {
   beadSize: 0.025
@@ -174,7 +174,7 @@ let rainBeads = {
   runLength: 0.9
   runSeconds: 2.5
   runs: 0.5
-  depth: 1.4
+  depth: 1
   cover: 0.5
   seed: 6131
 }
@@ -187,8 +187,8 @@ let t = c.x / radius in
 step(c.z, share) * max(1 - (t * t), 0)
 
 // One run sliding down a pane, as a height in [0, 1]: `across` and `along` are the point's metres across the pane's
-// slope and down it, `turn` the shading clock in slides. A share of the lines `width` apart carry a run: a head a
-// third of the line wide, a `length` apart down the line, and a tail thinning behind it over half that length.
+// slope and down it, `turn` the shading clock in slides. A share of the lines `width` apart carry a run: a head two
+// thirds of the line wide, a `length` apart down the line, and a tail thinning behind it over half that length.
 // A line's runs slide once or twice a `turn`, each line from its own start.
 function rainRun(across, along, turn, width, length, share, salt) = let line = floor(across / width) in
 let h = hash(quantize([line, salt, 0])) in
@@ -199,9 +199,11 @@ let tail = max(1 - (x * x * 4), 0) * max(1 - (behind / (length / 2)), 0) in
 step(unit(h.y), share) * max(head, 0.4 * tail)
 
 // The beading of a pane: placed after the pane's own program in its `shade` list, it tilts the glass's normal by the
-// drops standing on it and the runs sliding down it, so the pane bends what shows through it. It follows the world's
-// wetness (render lane `lane`) and the pane's openness to the sky (`surface.overhead`), and a drop under about two
-// pixels wide fades to flat.
+// drops standing on it and the runs sliding down it, so the pane bends what shows through it. A drop stands a quarter of
+// its radius tall and a run a quarter of its half-width, as water on glass does, so at a `depth` of one a drop's rim
+// leans about 27 degrees and its crown lies flat: the bead bends the sky behind it rather than mirroring what is under
+// the pane. It follows the world's wetness (render lane `lane`) and the pane's openness to the sky (`surface.overhead`),
+// and a drop under about two pixels wide fades to flat.
 shade template beaded(beadSize, beads, runWidth, runLength, runTurns, runs, depth, cover, seed, structural lane = 4) {
   surface {
     let amount = saturate(shadeLane(lane)) * rainOpen(surface.overhead, cover)
@@ -214,8 +216,8 @@ shade template beaded(beadSize, beads, runWidth, runLength, runTurns, runs, dept
     let slope = gradient(
       surface.position,
       q => max(
-        beadSize * rainBead(q / beadSize, seed, beads) * shadeFade(surface.footprint / beadSize),
-        (runWidth / 3) *
+        (0.105 * beadSize) * rainBead(q / beadSize, seed, beads) * shadeFade(surface.footprint / beadSize),
+        (runWidth / 12) *
           rainRun(dot(q, side), dot(q, down), turn, runWidth, runLength, runs * steep, 17) *
           shadeFade(surface.footprint / (runWidth / 3))
       )

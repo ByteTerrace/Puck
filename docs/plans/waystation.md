@@ -286,48 +286,48 @@ dry; the eaves drip; the porch's glass beads; the mist gathers with the rain; th
 under the porch. Several of them do not yet read to a viewer (step 8). Each step below is built through to working
 before the next.
 
-8. The place's look. The first look-critic round, on captures none of which was stamped settled (so an opinion,
-   not a verdict), failed every heading of the visual bar. What a viewer sees, most severe first:
-   - It reads as an overcast dusk, not a night: a bright lavender sky over large, warm, evenly lit masses (the hut,
-     the wall, the yard), where the place asks for cool masses with small warm accents. The lanterns throw no pool
-     of light on the cobbles at their feet.
-   - The rain falls and never lands: splashes, rings, drips and separate pools do not read, so the yard looks glossy
-     rather than rained on. Wet ground is not darker than dry, and the dry ground under the porch cannot be told
-     from the wet yard.
-   - The glass's beads read as dark spots, like grime or holes, and the slate eave seen from below shows faceted
-     planes and a spike. The fog meets the far ground in a hard horizontal edge.
-   - The masonry, the trough and the hillside are single flat values with no joints, wear or contact darkening, and
-     only the hero carries the toon treatment.
-   Streaks, the mist and the lanterns' long reflections read. One round is left before the approach changes.
-9. The frame bar. The lab's route (`waystation-walk`) runs about 21 to 27 ms a frame on the Steam Machine against a
+8. The place's look. The first look-critic round failed every heading on unsettled captures. The second round
+   was the lead's own, on settled captures of every fixed view (no second judge: the session dispatches no lanes),
+   and found the place reading as a rainy night: a cool dominant palette over which the lanterns, their pools, their
+   long reflections and the window are the warm accents; a dark hillside whose crest rolls into a mist that takes the
+   deck's light; a mid-dark wet yard whose pools ring with drops and throw crown splashes; dry, matte ground under the
+   porch; beads that glint on the glass; coursed masonry darkening at its foot, slated roofs, and the toon treatment
+   on every row. What still falls short, most severe first:
+   - The rain is a dense curtain everywhere the moon lights it, so a streak by a lantern stands out less than the
+     place asks; and the porch's drips scatter in a wide cloud rather than falling from its edge (the drip line's
+     gap below).
+   - The masonry reads as cut blocks rather than rubble, and the cel band hides its relief; the hillside up close is
+     one slab with a value breakup.
+   - A lantern's pool on the cobbles is small beside its reflection.
+9. The frame bar. The lab's route (`waystation-walk`) runs about 25 to 30 ms a frame on the Steam Machine against a
    16.7 ms bar; see the first gap below.
 
 ## Engine gaps it meets
 
 - **The base frame is over the bar before any rain.** On the Steam Machine (RADV, Vulkan, 1920×1080, highest
-  quality, in-process authority, quiet lease) the route's chapters run at a median of 26.3, 26.1, 24.9 and 21.3 ms
+  quality, in-process authority, quiet lease) the route's chapters run at a median of 27.5, 29.8, 28.7 and 24.9 ms
   a frame, stamped PARTIAL with no verdict: the lighting worker is still owed traces at the window's close
-  (`moving-geometry-behind`), which the walk keeps true on this device. By pass, a frame in the first chapter is
-  `views` 10.9, `surface` 3.0, `views-filter` 2.5, `resolve` 2.1, `views-reflections` 2.1, `composite` 1.7. With
+  (`moving-geometry-behind`), which the walk keeps true on this device, and the far terrain's finer tiers are still
+  baking as the walk asks for them. By pass, a frame in the first chapter is `views` 11.8, `surface` 3.1,
+  `views-filter` 2.5, `resolve` 2.2, `composite` 1.9, `views-reflections` 1.8; the look's second round (the masonry
+  and slate programs, the lit deck, the fogged sky under the horizon, the terrain to the horizon) put about a
+  millisecond on `views` and a fifth of one on `composite` in that window, not attributed further. With
   every wet program removed `views` is still about 8.8 ms and the queue busy 23.4 ms at
   the hero's spawn, so the wetting costs about 1.7 ms and the particles about 0.5 ms; the rest is the per-pixel
   pipeline [the frame budget](frame-budget.md) works on, here with a night of six lights, a glass roof and a yard
   that mirrors.
-- **The lighting never reads settled while a medium rides an animated shape.** The camera sample
-  (`SdfMeshIrradiance.CameraSample.cs`) compares each bounded medium's posed centre exactly, so the hero's four suit
-  volumes, which ride her idle motion, re-ask a sample about six times a second with no trace, relight or
-  publication owed, and `ReadinessOf` classes that neither moving nor at rest: the stamp reads
-  `partial(lighting: camera-sample)` for as long as she stands in the world. A capture is then never stamped
-  settled, and `puck benchmark` refuses to open when a sample is in flight at the window's opening
-  (`the route never started: the World was partial(lighting: camera-sample)`), which it was in one run of two here.
 - **A bounded medium takes one light sample, at its centre.** A cloud volume about a lamp draws as a uniformly lit
   ball with a hard rim, since nothing in the medium falls off from a light inside it. The mist's glow about a
   lantern has no surface to be authored on.
-- **A cloud layer lights nothing.** The sky's clouds are drawn for the camera only, so under a full deck the yard
-  takes the gradient's light behind it and the exposure sits at its floor; the lab raises the night gradient and
-  darkens the deck's colour by the same factor to stand in for the deck's light.
-- **A streak takes a directional light at full strength.** Every streak in the cell returns its `scatter` of a
-  moon's light, whatever its coverage of the pixel, so a moon bright enough to model the ground whitens the rain.
+- **A streak is lit as a rod of water, not a moving drop.** Each texel a streak covers returns the streak's whole
+  `scatter` of the light there, weighted by its width's share of the texel, so a streak's total light grows with its
+  length (its speed times the emitter's exposure), where a drop's fixed light should spread over the path it covers.
+  The rain's brightness is therefore set by `scatter` alone; the moon, the sky and the lanterns light a streak as
+  they light the ground, so the balance between them, not the streak, decides whether the rain whitens.
+- **The fog does not lie before the sky.** The sky draws unfogged (`sdfAirBeforeSky`), and below the horizon it is
+  the gradient's ground, near black at night, so a fogged place whose ground ends inside the far distance shows a
+  hard dark band where its rays leave the ground. The lab closes every ray below the horizon with terrain inside the
+  far distance (the road, the valley and the range across it).
 - **A shade program reads a world lane by its number.** `shadeLane(4)` is the first lane the composed world declares,
   so the standard's `wetted` and `beaded` read the right lanes only where `rainfall`'s two are the first two.
   Failing case: a world that imports two modules which each declare a lane and each read `lanes.world0`. A program

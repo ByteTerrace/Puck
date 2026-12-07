@@ -119,7 +119,7 @@ float3 sdfReflectInScatter(float4 transport, float3 direction) {
     }
 
     float airLight = saturate(passGroup.airLight);
-    float3 ambient = (sdfAirInScatterReadsSky(weights) ? (sdfSkyPhysicalRadiance(direction) * airLight) : float3(0.0, 0.0, 0.0));
+    float3 ambient = (sdfAirInScatterReadsSky(weights) ? (sdfSkyPhysicalRadiance(sdfAirSkyDirection(direction)) * airLight) : float3(0.0, 0.0, 0.0));
 
     return (((sdfAirFogColor(ambient, direction, airLight) * weights.x) + (sdfAirHazeColor(ambient, direction, airLight) * weights.y)) + (sdfSky[0].MediumColor * weights.z));
 }
