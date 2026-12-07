@@ -47,22 +47,45 @@ public static class WorldAdmission {
     /// <param name="document">The world a whole-world offline bake reads, whose runs are measured apart from every other
     /// document's and from a selection's (<see cref="HostStartProfile.Class"/>); <see langword="null"/> for a selection.</param>
     /// <param name="cancellationToken">Stops the wait.</param>
-    /// <returns>The hold, which the verb disposes when its work ends. Disposing it records what this process reached as an
+    /// <returns>The hold, which the verb disposes when its work ends. While it is held the process runs below normal
+    /// priority, so the work takes the cores other programs leave idle and never the ones they use, as the bake's own
+    /// workers and shader compiles do. Disposing it restores the priority and records what this process reached as an
     /// observation of the hold's profile (<see cref="Host.HostStartTracker.Finish(HostStartProfile, ValueTuple{int, long}, Host.HostPeaks)"/>),
     /// which no other process's tracker can, since it reads every hold but its own.</returns>
     /// <exception cref="HostAdmissionRefusedException">The machine had no headroom within the wait, or the work can never fit
     /// on it.</exception>
     /// <exception cref="TimeoutException">The lease stayed held exclusively or queued past the wait.</exception>
     public static IDisposable HoldHeavy(string verb, HostStartKind kind, int waitSeconds, string? document = null, CancellationToken cancellationToken = default) {
-        if ((Installed is not { } admit) || (Puck.RepositoryPaths.FindRoot() is not { } checkout) || !CliGit.TryResolveMainCheckout(mainCheckout: out _, repository: checkout)) { return HeavyLease.Unheld; }
+        var hold = HeavyLease.Unheld;
+        HostStartProfile? profile = null;
 
-        var profile = new HostStartProfile(Kind: kind, Document: HostStartProfile.DocumentOfWorld(world: document));
-        var hold = HeavyLease.Hold(admit: admit, cancellationToken: cancellationToken, clock: TimeProvider.System, profile: profile, repositoryRoot: checkout, verb: verb, wait: TimeSpan.FromSeconds(seconds: waitSeconds));
+        if ((Installed is { } admit) && (Puck.RepositoryPaths.FindRoot() is { } checkout) && CliGit.TryResolveMainCheckout(mainCheckout: out _, repository: checkout)) {
+            var held = new HostStartProfile(Kind: kind, Document: HostStartProfile.DocumentOfWorld(world: document));
 
-        return (ReferenceEquals(objA: hold, objB: HeavyLease.Unheld) ? hold : new FinishedHold(hold: hold, profile: profile));
+            hold = HeavyLease.Hold(admit: admit, cancellationToken: cancellationToken, clock: TimeProvider.System, profile: held, repositoryRoot: checkout, verb: verb, wait: TimeSpan.FromSeconds(seconds: waitSeconds));
+            if (!ReferenceEquals(objA: hold, objB: HeavyLease.Unheld)) { profile = held; }
+        }
+
+        return new HeavyHold(hold: hold, profile: profile, restore: LowerPriority());
     }
-    // A heavy hold that records this process's peaks as an observation of its profile when it ends.
-    private sealed class FinishedHold(IDisposable hold, HostStartProfile profile) : IDisposable {
+    // Puts this process below normal priority, returning the class to restore, or null when it already runs that low (an
+    // enclosing hold lowered it) or the host refuses the change.
+    private static System.Diagnostics.ProcessPriorityClass? LowerPriority() {
+        try {
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            var previous = process.PriorityClass;
+
+            if (previous is System.Diagnostics.ProcessPriorityClass.BelowNormal or System.Diagnostics.ProcessPriorityClass.Idle) { return null; }
+            process.PriorityClass = System.Diagnostics.ProcessPriorityClass.BelowNormal;
+
+            return previous;
+        } catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or PlatformNotSupportedException) {
+            return null;
+        }
+    }
+    // A heavy hold: the process's priority, given back when it ends, and the lease, whose profile records this process's
+    // peaks as an observation when it ends.
+    private sealed class HeavyHold(IDisposable hold, HostStartProfile? profile, System.Diagnostics.ProcessPriorityClass? restore) : IDisposable {
         private int m_disposed;
 
         public void Dispose() {
@@ -70,7 +93,12 @@ public static class WorldAdmission {
             try {
                 using var process = System.Diagnostics.Process.GetCurrentProcess();
 
-                Host.HostStartTracker.Session.Finish(peaks: Host.HostProbe.PeaksOf(process: process), process: (process.Id, Puck.Hosting.ProcessInspection.StartTicks(process: process)), profile: profile);
+                if (profile is { } observed) {
+                    Host.HostStartTracker.Session.Finish(peaks: Host.HostProbe.PeaksOf(process: process), process: (process.Id, Puck.Hosting.ProcessInspection.StartTicks(process: process)), profile: observed);
+                }
+                if (restore is { } priority) {
+                    try { process.PriorityClass = priority; } catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or PlatformNotSupportedException) { }
+                }
             } finally {
                 hold.Dispose();
             }

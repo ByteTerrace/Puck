@@ -85,6 +85,9 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
 
     // Derived from the same instructions the group's geometry keys. Replanning a tier keeps the separation geometry.
     internal List<(Vector3 Center, Vector3 Half, Quaternion Rotation, float Round)> Boxes { get; } = [];
+    // The boxes of the members that are parts an instance declares (SdfInstanceRange.Parts), in the group's frame: support
+    // each part's surface lies inside, which a coarse search keeps where its samples missed the part (SdfMeshPathBake.Refine).
+    internal List<(Vector3 Low, Vector3 High)> PartBoxes { get; } = [];
     internal SdfMeshBakeSurface? Surface { get; private set; }
     internal Vector3? ChartSphereCenter { get; private set; }
     internal (Vector3 Low, Vector3 High)? ClosingBox { get; private set; }
@@ -363,6 +366,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         replanned.DetailHigh = group.DetailHigh;
         replanned.Glyphs = group.Glyphs;
         replanned.Members.AddRange(collection: group.Members);
+        replanned.PartBoxes.AddRange(collection: group.PartBoxes);
         replanned.Boxes.AddRange(collection: group.Boxes);
         replanned.Surface = group.Surface;
         replanned.ChartSphereCenter = group.ChartSphereCenter;
@@ -651,6 +655,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
             var reach = (0.5f * (partHigh - partLow));
 
             group.Members.Add(item: ((partLow + reach), reach.Length(), part.Detail, partLow, partHigh));
+            group.PartBoxes.Add(item: (partLow, partHigh));
         }
     }
     // A dynamic instance's members of its group's union lattice, in the group's frame: each part it declares, its box
@@ -673,6 +678,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
             var reach = box.AxisHalf;
 
             group.Members.Add(item: (box.Center, reach.Length(), part.Detail, (box.Center - reach), (box.Center + reach)));
+            group.PartBoxes.Add(item: ((box.Center - reach), (box.Center + reach)));
         }
     }
     // Puts a whole plan's groups, listed at their first instances, in the order the bake takes them, and adds the world

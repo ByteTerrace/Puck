@@ -1835,7 +1835,9 @@ template lattice(
         position [x, middle, 0]
         scale [(net.strand / 2), ((grid.top - grid.foot) / 2), (net.strand / 2)]
         rounding: (net.strand * 0.45)
-        domain [repeat(spacing: [across, 1, 1], start: [fromColumn, 0, 0], stop: [toColumn, 0, 0], origin: [x, middle, 0])]
+        domain [
+          repeat(spacing: [across, 1, 1], start: [fromColumn, 0, 0], stop: [toColumn, 0, 0], origin: [x, middle, 0])
+        ]
         detail: true
       }
     }
@@ -1906,7 +1908,14 @@ template lattice(
       position [at, (height / 2), 0]
       rotation: rotate([0, 1, 0], 180)
       scale [(bar / 2), (height / 2), (bar / 2)]
-      domain [repeat(spacing: [pitch, 1, 1], start: [(1 - pivot), 0, 0], stop: [((cells - 1) - pivot), 0, 0], origin: [at, 0, 0])]
+      domain [
+        repeat(
+          spacing: [pitch, 1, 1],
+          start: [(1 - pivot), 0, 0],
+          stop: [((cells - 1) - pivot), 0, 0],
+          origin: [at, 0, 0]
+        )
+      ]
     }
   }
   if (net == null) and (rails > 1) {
@@ -1919,7 +1928,14 @@ template lattice(
       rotation: rotate([0, 1, 0], 180)
       scale [(length / 2), (rail / 2), (rail / 2)]
       rounding: (rail / 4)
-      domain [repeat(spacing: [1, rise, 1], start: [0, (1 - pivot), 0], stop: [0, ((rails - 1) - pivot), 0], origin: [0, at, 0])]
+      domain [
+        repeat(
+          spacing: [1, rise, 1],
+          start: [0, (1 - pivot), 0],
+          stop: [0, ((rails - 1) - pivot), 0],
+          origin: [0, at, 0]
+        )
+      ]
     }
   }
 }

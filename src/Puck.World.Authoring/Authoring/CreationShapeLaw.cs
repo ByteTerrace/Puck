@@ -138,7 +138,7 @@ public static partial class CreationShapeLaws {
 
     /// <summary>The refusals a solid placement owes a shape before any contact compiler sees it, as the clause that follows
     /// "whose shape N": a revolved lift on every solid row. A detail shape owes none, since it reaches no contact
-    /// compiler. Domain folds that cannot expand are refused through <see cref="ShapeDomainOps.TryExpand"/>, and a
+    /// compiler. Domain folds that cannot expand are refused through <see cref="ShapeDomainOps.TryExpand(IReadOnlyList{ShapeDomainOp}, System.Numerics.Vector3, out SdfRigidFrame[], out string)"/>, and a
     /// lowering the fixed-point field cannot interpret by the evaluator itself.</summary>
     /// <param name="shape">The authored shape.</param>
     /// <returns>The refusal clauses, in the order the validator reports them.</returns>

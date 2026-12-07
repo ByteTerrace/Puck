@@ -1188,12 +1188,25 @@ public static partial class CreationStampEmitter {
         ArgumentNullException.ThrowIfNull(document);
 
         var shape = document.Shapes![shapeIndex];
-        return shape.Domain is { Count: > 0 } ? null : ShapeSubjectStampBox(shape, transform);
-    }
 
-    /// <summary>Measures the unfurled subject's box. A caller placing a domain copy offsets this box by the copy's
-    /// translation in the stamp frame.</summary>
-    public static (Vector3 Low, Vector3 High)? ShapeSubjectStampBox(ShapeDocument shape, CreationStampTransform transform) {
+        return ((shape.Domain is { Count: > 0 }) ? null : ShapeSubjectStampBox(shape: shape, transform: transform));
+    }
+    /// <summary>Measures the unfurled subject's box: the shape as authored, with no domain copy applied.</summary>
+    /// <param name="shape">The shape, in creation units.</param>
+    /// <param name="transform">The stamp transform.</param>
+    /// <returns>The box's world-space corners; <see langword="null"/> for a shape the box does not hold: a warp, a twist,
+    /// a bend, an elongation, a sweep, or an unbounded primitive.</returns>
+    public static (Vector3 Low, Vector3 High)? ShapeSubjectStampBox(ShapeDocument shape, CreationStampTransform transform) =>
+        ShapeCopyStampBox(copy: SdfRigidFrame.Identity, shape: shape, transform: transform);
+    /// <summary>Measures one domain copy of the unfurled subject's box: the copy's frame
+    /// (<see cref="SdfDomainExpansion"/>) composed onto the shape's own placement, as contact places the copy
+    /// (<see cref="VisitFixedPrimitiveCopies"/>). A mirrored copy keeps the box, which is symmetric across local X.</summary>
+    /// <param name="shape">The shape, in creation units.</param>
+    /// <param name="transform">The stamp transform.</param>
+    /// <param name="copy">The copy's frame, in creation units; <see cref="SdfRigidFrame.Identity"/> for the subject.</param>
+    /// <returns>The box's world-space corners; <see langword="null"/> for a shape the box does not hold, as
+    /// <see cref="ShapeSubjectStampBox"/> names.</returns>
+    public static (Vector3 Low, Vector3 High)? ShapeCopyStampBox(ShapeDocument shape, CreationStampTransform transform, SdfRigidFrame copy) {
         if ((shape.Type == SdfSolidPrimitive.Sweep) || ShapePointOps.NeedsScope(shape: shape) || (shape.Elongate is not null)) {
             return null;
         }
@@ -1206,7 +1219,10 @@ public static partial class CreationStampEmitter {
 
         var frame = StampFrame.Of(transform: transform);
 
-        var (position, rotation) = ReflectedShapeTransformFixed(normal: frame.ReflectionNormal, shape: shape);
+        var (subjectPosition, subjectRotation) = ReflectedShapeTransformFixed(normal: frame.ReflectionNormal, shape: shape);
+        var placed = copy.Compose(inner: new SdfRigidFrame(Mirrored: false, Position: subjectPosition, Rotation: subjectRotation));
+
+        var (position, rotation) = (placed.Position, placed.Rotation);
         var turn = (frame.Rotation * rotation).Normalize().ToQuaternion();
         var axisX = Vector3.Transform(value: (Vector3.UnitX * transform.Scale), rotation: turn);
         var axisY = Vector3.Transform(value: (Vector3.UnitY * transform.Scale), rotation: turn);

@@ -1366,6 +1366,38 @@ public static partial class CreationCanonicalizer {
             ));
         }
     }
+    // A repeat reads each copy only inside its own cell: the slice of the subject past an interior cell wall is missing
+    // from the render's field, while contact holds every copy whole (SdfDomainExpansion). A subject whose box crosses an
+    // interior wall would draw every copy cut there, so it is refused. An axis of one cell clamps every point to that
+    // cell and cuts nothing. Naming the subject's own position as the origin centres the cells on it.
+    private static void ValidateRepeatCell(ShapeDocument shape, List<DocumentValidationError> errors, string path) {
+        if ((shape.Domain is not [ShapeDomainOp.Repeat { IsUnbounded: false }]) ||
+            (CreationStampEmitter.ShapeSubjectStampBox(shape: shape, transform: CreationFrame) is not { } box) ||
+            (ShapeDomainOps.ToDomainOps(domain: shape.Domain, subject: shape.Position) is not [SdfDomainOp.Repeat folded])) {
+            return;
+        }
+
+        var centre = SdfDomainOps.CentreOf(repeat: folded);
+        var half = (0.5f * SdfDerivedLanes.RepeatSpacing(spacing: folded.Spacing));
+
+        for (var axis = 0; (axis < 3); axis++) {
+            if (folded.Start[axis] == folded.Stop[axis]) { continue; }
+
+            var (wallLow, wallHigh) = ((centre[axis] - half[axis]), (centre[axis] + half[axis]));
+            var slack = (RepeatWallSlack * half[axis]);
+
+            if ((box.Low[axis] < (wallLow - slack)) || (box.High[axis] > (wallHigh + slack))) {
+                errors.Add(item: new(
+                    Message: $"the shape reaches {box.Low[axis]:0.####} to {box.High[axis]:0.####} along {"XYZ"[axis]}, past its cell's walls at {wallLow:0.####} and {wallHigh:0.####}, so every copy is cut where an inner wall crosses it; name the shape's position as the origin, or widen the spacing.",
+                    Path: path
+                ));
+            }
+        }
+    }
+    // The creation's own frame, in which a shape's domain folds act.
+    private static readonly CreationStampTransform CreationFrame = new(Origin: Vector3.Zero, Rotation: Quaternion.Identity, Scale: 1f, ReflectionNormal: null);
+    // The share of half a cell a shape's box may pass its cell's wall by: the box and the wall are both rounded floats.
+    private const float RepeatWallSlack = 1.0e-4f;
     // A NaN/infinite param, or a wallpaper group SdfProgram would refuse, would reach the builder's own guards at
     // emission, past the point an author could see why, so it is refused here. Range clamps (spacing floors, limits,
     // the polar axis and wallpaper plane fallbacks) are Normalize's; only what Normalize cannot repair is refused.
@@ -2833,6 +2865,7 @@ public static partial class CreationCanonicalizer {
                 errors: errors,
                 path: $"shapes[{i}].domain"
             );
+            ValidateRepeatCell(errors: errors, path: $"shapes[{i}].domain[0]", shape: shape);
             ValidateShapeAnimation(
                 document: document,
                 errors: errors,

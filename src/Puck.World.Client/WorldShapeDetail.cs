@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Maths;
 using Puck.SignedDistance;
 using Puck.SdfVm;
 using Puck.SignedDistance.Baking;
@@ -18,23 +19,98 @@ namespace Puck.World.Client;
 /// fillet refine.
 /// </summary>
 internal static class WorldShapeDetail {
-    // A repeat changes the area to sample, while every cell retains the subject's detail and size. Give the bake the
-    // rigid copy boxes it would see for separately stamped members while it still samples one folded field.
-    internal static SdfInstancePart[] StaticRepeatParts(ShapeDocument shape, CreationStampTransform transform, Vector3 margin, float detail) {
-        if (transform.ReflectionNormal is not null || shape.Displace is not null || shape.Cells is not null ||
-            shape.Domain is not [ShapeDomainOp.Repeat { IsUnbounded: false }] ||
-            CreationStampEmitter.ShapeSubjectStampBox(shape, transform) is not { } box ||
-            !ShapeDomainOps.TryExpand(shape.Domain, shape.Position, out var frames, out _)) {
+    // The most parts one shape's fold declares. Each part is a region the bake's refinement measures, and the refinement
+    // measures at most SdfSampledLattice.MaxFineSamples fine samples: past this many regions one averages fewer than a
+    // cube sixteen fine samples a side, so dividing the copies finer buys no resolution the bake can measure.
+    private const int FoldPartBudget = (SdfSampledLattice.MaxFineSamples / (16 * 16 * 16));
+
+    // A fold changes the area to sample, while every copy keeps the subject's detail and size. Each copy the rigid
+    // expansion names (SdfDomainExpansion) is a part, the box a separately stamped copy would declare, while the bake
+    // still samples one folded field: the part sizes a union's lattice by one copy, refines each copy over its own box,
+    // and holds the copy inside the box a coarse search narrows to. A copy's box grows by the shape's blend halo, as
+    // PartOf grows a shape's. Past FoldPartBudget copies a bounded repeat's neighbouring cells share a part, the box of
+    // their block; any other fold that expands past it declares none.
+    internal static SdfInstancePart[] StaticFoldParts(ShapeDocument shape, CreationStampTransform transform, float detail) {
+        if ((shape.Domain is not { Count: > 0 } domain) || (shape.Displace is not null) || (shape.Cells is not null) ||
+            (CreationStampEmitter.ShapeSubjectStampBox(shape: shape, transform: transform) is null)) {
             return [];
         }
 
-        var parts = new SdfInstancePart[frames.Length];
-        for (var index = 0; index < frames.Length; index++) {
-            var offset = Vector3.Transform(frames[index].Position.ToVector3() * transform.Scale, transform.Rotation);
-            parts[index] = new SdfInstancePart(Detail: detail, High: box.High + offset + margin, Low: box.Low + offset - margin, Slot: SdfInstancePart.StaticSlot);
+        var margin = new Vector3(value: (shape.SmoothRadius * transform.Scale));
+        if (ShapeDomainOps.TryExpand(copyBudget: FoldPartBudget, domain: domain, frames: out var frames, refusal: out _, subject: shape.Position)) {
+            var parts = new SdfInstancePart[frames.Length];
+
+            for (var index = 0; (index < frames.Length); index++) {
+                parts[index] = Part(box: CopyBox(copy: frames[index], shape: shape, transform: transform), detail: detail, margin: margin);
+            }
+
+            return parts;
         }
+
+        return ((domain is [ShapeDomainOp.Repeat { IsUnbounded: false } repeat])
+            ? RepeatBlockParts(detail: detail, margin: margin, repeat: repeat, shape: shape, transform: transform)
+            : []);
+    }
+    // A bounded repeat past the budget, as blocks of whole cells: each axis's block doubles, the axis with the most blocks
+    // first, until the blocks fit the budget. A copy's box moves with its cell, so a block's box is the hull of its corner
+    // cells' boxes.
+    private static SdfInstancePart[] RepeatBlockParts(ShapeDocument shape, CreationStampTransform transform, ShapeDomainOp.Repeat repeat, Vector3 margin, float detail) {
+        var start = repeat.Start!.Value;
+        var stop = repeat.Stop!.Value;
+        var spacing = FixedVector3.FromVector3(value: SdfDerivedLanes.RepeatSpacing(spacing: repeat.Spacing.Value));
+        Span<long> first = [(long)start.X, (long)start.Y, (long)start.Z];
+        Span<long> last = [(long)stop.X, (long)stop.Y, (long)stop.Z];
+        Span<long> size = [1L, 1L, 1L];
+        Span<long> blocks = [((last[0] - first[0]) + 1L), ((last[1] - first[1]) + 1L), ((last[2] - first[2]) + 1L)];
+
+        while (((blocks[0] * blocks[1]) * blocks[2]) > FoldPartBudget) {
+            var axis = ((blocks[0] >= blocks[1]) ? ((blocks[0] >= blocks[2]) ? 0 : 2) : ((blocks[1] >= blocks[2]) ? 1 : 2));
+
+            size[axis] *= 2L;
+            blocks[axis] = ((((last[axis] - first[axis]) + 1L) + (size[axis] - 1L)) / size[axis]);
+        }
+
+        var parts = new SdfInstancePart[(int)((blocks[0] * blocks[1]) * blocks[2])];
+        var written = 0;
+        Span<long> block = stackalloc long[3];
+        Span<long> low = stackalloc long[3];
+        Span<long> high = stackalloc long[3];
+
+        for (block[2] = 0L; (block[2] < blocks[2]); block[2]++) {
+            for (block[1] = 0L; (block[1] < blocks[1]); block[1]++) {
+                for (block[0] = 0L; (block[0] < blocks[0]); block[0]++) {
+                    for (var axis = 0; (axis < 3); axis++) {
+                        low[axis] = (first[axis] + (block[axis] * size[axis]));
+                        high[axis] = Math.Min(val1: last[axis], val2: ((low[axis] + size[axis]) - 1L));
+                    }
+
+                    var hullLow = new Vector3(value: float.PositiveInfinity);
+                    var hullHigh = new Vector3(value: float.NegativeInfinity);
+
+                    for (var corner = 0; (corner < 8); corner++) {
+                        var cell = new FixedVector3(
+                            X: (spacing.X * FixedQ4816.FromInteger(value: (((corner & 1) == 0) ? low[0] : high[0]))),
+                            Y: (spacing.Y * FixedQ4816.FromInteger(value: (((corner & 2) == 0) ? low[1] : high[1]))),
+                            Z: (spacing.Z * FixedQ4816.FromInteger(value: (((corner & 4) == 0) ? low[2] : high[2])))
+                        );
+                        var box = CopyBox(copy: (SdfRigidFrame.Identity with { Position = cell }), shape: shape, transform: transform);
+
+                        hullLow = Vector3.Min(value1: hullLow, value2: box.Low);
+                        hullHigh = Vector3.Max(value1: hullHigh, value2: box.High);
+                    }
+
+                    parts[written++] = Part(box: (hullLow, hullHigh), detail: detail, margin: margin);
+                }
+            }
+        }
+
         return parts;
     }
+    // A copy's box: StaticFoldParts has proved the subject's box exists, and a copy's frame keeps it.
+    private static (Vector3 Low, Vector3 High) CopyBox(ShapeDocument shape, CreationStampTransform transform, SdfRigidFrame copy) =>
+        CreationStampEmitter.ShapeCopyStampBox(copy: copy, shape: shape, transform: transform)!.Value;
+    private static SdfInstancePart Part((Vector3 Low, Vector3 High) box, Vector3 margin, float detail) =>
+        new(Detail: detail, High: (box.High + margin), Low: (box.Low - margin), Slot: SdfInstancePart.StaticSlot);
 
     /// <summary>The finest spacing, in metres, a shape declares: at the closest the chase and studio cameras come, about
     /// 0.4 m, a cell this size spans a pixel or two, so a finer request buys triangles no view resolves. A feature that

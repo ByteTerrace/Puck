@@ -582,19 +582,40 @@ prototypes {
         material: mothIvory
         position [0, 0.0275, (mothLaneFrom - (mothLaneLength / 2))]
         scale [(mothLaneHalf * 0.5), 0.0075, 0.03]
-        domain [repeat(spacing: [1, 1, 1], start: [0, 0, (0 - (mothLaneLength / 2))], stop: [0, 0, (mothLaneLength / 2)])]
+        domain [
+          repeat(
+            spacing: [1, 1, 1],
+            start: [0, 0, (0 - (mothLaneLength / 2))],
+            stop: [0, 0, (mothLaneLength / 2)],
+            origin: [0, 0, (mothLaneFrom - (mothLaneLength / 2))]
+          )
+        ]
       }
       shape Box "five-metres" {
         material: mothIvory
         position [0, 0.0275, (mothLaneFrom - (mothLaneLength / 2))]
         scale [(mothLaneHalf * 0.8), 0.0075, 0.07]
-        domain [repeat(spacing: [1, 1, 5], start: [0, 0, (0 - (mothLaneLength / 10))], stop: [0, 0, (mothLaneLength / 10)])]
+        domain [
+          repeat(
+            spacing: [1, 1, 5],
+            start: [0, 0, (0 - (mothLaneLength / 10))],
+            stop: [0, 0, (mothLaneLength / 10)],
+            origin: [0, 0, (mothLaneFrom - (mothLaneLength / 2))]
+          )
+        ]
       }
       shape Box "ten-metres" {
         material: mothIvory
         position [0, 0.0275, (mothLaneFrom - (mothLaneLength / 2))]
         scale [mothLaneHalf, 0.0075, 0.12]
-        domain [repeat(spacing: [1, 1, 10], start: [0, 0, (0 - (mothLaneLength / 20))], stop: [0, 0, (mothLaneLength / 20)])]
+        domain [
+          repeat(
+            spacing: [1, 1, 10],
+            start: [0, 0, (0 - (mothLaneLength / 20))],
+            stop: [0, 0, (mothLaneLength / 20)],
+            origin: [0, 0, (mothLaneFrom - (mothLaneLength / 2))]
+          )
+        ]
       }
     }
   }

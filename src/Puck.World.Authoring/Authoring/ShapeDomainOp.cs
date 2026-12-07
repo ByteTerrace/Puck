@@ -46,7 +46,7 @@ public abstract record ShapeDomainOp {
     /// spacings from the shape wherever the origin lies, in render as in contact.</param>
     public sealed record Repeat(DocumentVector3 Spacing, DocumentVector3? Start = null, DocumentVector3? Stop = null, DocumentVector3? Origin = null) : ShapeDomainOp {
         /// <summary>Whether the lattice is open on any side.</summary>
-        public bool IsUnbounded => SdfRepeatRange.IsOpen(Start?.Value ?? SdfRepeatRange.OpenStart, Stop?.Value ?? SdfRepeatRange.OpenStop);
+        public bool IsUnbounded => SdfRepeatRange.IsOpen(start: (Start?.Value ?? SdfRepeatRange.OpenStart), stop: (Stop?.Value ?? SdfRepeatRange.OpenStop));
     }
     /// <summary>Angular domain repeat — <see cref="SdfDomainOp.Polar"/>. Its sectors expand to one rigid copy each,
     /// so contact carries the full ring.</summary>
@@ -118,7 +118,7 @@ public abstract record ShapeDomainOp {
     /// lattice unbounded.</param>
     public sealed record Jitter(DocumentVector3 Spacing, float Amount, uint? Seed = null, float? Tumble = null, int? MaterialVariants = null, SdfNoiseFlavor? Flavor = null, DocumentVector3? Origin = null, DocumentVector3? Limit = null) : ShapeDomainOp {
         /// <summary>Whether the jitter lattice has no finite cell limit.</summary>
-        public bool IsUnbounded => Limit is null;
+        public bool IsUnbounded => (Limit is null);
     }
     /// <summary>Log-spherical shell fold — <see cref="SdfDomainOp.LogSphere"/>: space tiled into self-similar shells
     /// about the origin, each a scaled copy of the prototype shell, so one shape repeats outward and inward at every
@@ -243,7 +243,7 @@ public static class ShapeDomainOps {
                 ShapeDomainOp.Symmetry symmetry => (2f * MathF.Abs(x: (symmetry.Offset ?? 0f))),
                 ShapeDomainOp.Repeat repeat => (repeat.IsUnbounded
                     ? SdfBoundAlgebra.Unbounded
-                    : (SdfDerivedLanes.RepeatSpacing(repeat.Spacing.Value) * Vector3.Max(Vector3.Abs(repeat.Start!.Value), Vector3.Abs(repeat.Stop!.Value))).Length()),
+                    : (SdfDerivedLanes.RepeatSpacing(spacing: repeat.Spacing.Value) * Vector3.Max(value1: Vector3.Abs(value: repeat.Start!.Value), value2: Vector3.Abs(value: repeat.Stop!.Value))).Length()),
                 ShapeDomainOp.Polar polar => (2f * (polar.Origin?.Length() ?? 0f)),
                 ShapeDomainOp.Wallpaper wallpaper => WallpaperReach(wallpaper: wallpaper),
                 ShapeDomainOp.Jitter jitter => (jitter.IsUnbounded
@@ -303,7 +303,25 @@ public static class ShapeDomainOps {
     /// <param name="refusal">Empty on success; otherwise a noun phrase naming what could not expand.</param>
     /// <returns><see langword="true"/> when the chain expanded.</returns>
     public static bool TryExpand(IReadOnlyList<ShapeDomainOp>? domain, Vector3 subject, out SdfRigidFrame[] frames, out string refusal) =>
+        TryExpand(
+            copyBudget: SdfDomainExpansion.DefaultCopyBudget,
+            domain: domain,
+            frames: out frames,
+            refusal: out refusal,
+            subject: subject
+        );
+    /// <summary>Returns whether a shape's authored ops expand to at most <paramref name="copyBudget"/> copies, and that
+    /// set.</summary>
+    /// <param name="domain">The shape's domain ops, or null/empty for the identity copy.</param>
+    /// <param name="subject">The shape's own position, as <see cref="TryExpand(IReadOnlyList{ShapeDomainOp}, Vector3, out SdfRigidFrame[], out string)"/> takes it.</param>
+    /// <param name="copyBudget">The largest copy count to produce.</param>
+    /// <param name="frames">The copies; a single identity frame when there are no ops, and empty on refusal.</param>
+    /// <param name="refusal">Empty on success; otherwise a noun phrase naming what could not expand.</param>
+    /// <returns><see langword="true"/> when the chain expanded.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="copyBudget"/> is not positive.</exception>
+    public static bool TryExpand(IReadOnlyList<ShapeDomainOp>? domain, Vector3 subject, int copyBudget, out SdfRigidFrame[] frames, out string refusal) =>
         SdfDomainExpansion.TryExpand(
+            copyBudget: copyBudget,
             domain: ToDomainOps(domain: domain, subject: subject),
             frames: out frames,
             refusal: out refusal

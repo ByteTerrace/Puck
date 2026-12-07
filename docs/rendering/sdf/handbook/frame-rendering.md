@@ -1285,7 +1285,13 @@ most about a million samples (never coarser than the capped lattice over the
 union's box), and every shape whose own spacing (its bounding sphere's box at 65
 a side, no finer than 1.5 cm) stays finer than that by half again is a region the
 refinement measures at that spacing whatever its samples show
-(`SdfMeshPathBake.UnionFinal`, `SdfSampledLattice.Refine`'s regions). On the
+(`SdfMeshPathBake.UnionFinal`, `SdfSampledLattice.Refine`'s regions). A folded
+shape's copies are members of the union one by one, each with its own box, so a
+fold bakes as its copies stamped apart would (`WorldShapeDetail.StaticFoldParts`;
+past about a thousand copies a repeat's neighbouring cells share a member). The
+coarse search keeps every member's box whole, since a copy thin in two axes, a
+rope strand or a rail, can pass between its samples unseen
+(`SdfMeshPathBake.Refine`). On the
 debug world the room bakes at 5.5 cm with its smaller block refined to 2.7 cm,
 and the groups drop from 193 to 187. The samples are read
 back and contoured on the thread pool by `SdfSampledLattice`, manifold dual
