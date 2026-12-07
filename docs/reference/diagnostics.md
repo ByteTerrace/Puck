@@ -595,7 +595,8 @@ Fix: move the declaration under `state.world`. `state.body` and `state.identity`
 
 A row name is declared twice in `state.world`, or a cell key twice in one row. Every writing of `state.world` in a
 document composes, the array form (`world [ ]`) and declaration blocks (`world { }`) alike, so the name is unique across
-all of them.
+all of them. A pool binding (`claim`, `for each`, a rule's pool iteration) may not take a declared row's or pool's
+name either: `name.field` reads a binding's field or a row's cell, so the two never share a name.
 
 Fix: rename or delete one.
 
