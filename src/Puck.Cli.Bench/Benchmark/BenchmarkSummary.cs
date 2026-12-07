@@ -99,10 +99,13 @@ internal static class BenchmarkSummary {
         var iterations = Number(node: chapter["frameThread"]?["iterations"]);
 
         if (iterations > 0) {
-            foreach (var (label, member) in new[] { ("producing a frame", "producePartsMs"), ("stepping the worlds", "simulatePartsMs") }) {
+            // Producing a frame is the frame thread's own work, its parts and their remainder; stepping the worlds is the step
+            // thread's time with its parts summed over its workers, which parallel slots can carry past that time.
+            foreach (var (label, member, total) in new[] { ("Frame thread, producing a frame", "producePartsMs", (string?)null), ("Step thread and its workers, stepping the worlds", "simulatePartsMs", "stepMs") }) {
                 var parts = (chapter["frameThread"]?[member] as JsonObject ?? []).Select(selector: part => (Name: part.Key, Ms: (Number(node: part.Value) / iterations))).ToArray();
+                var sum = ((total is { } named && (chapter["frameThread"]?[named] is { } stated)) ? (Number(node: stated) / iterations) : parts.Sum(selector: static part => part.Ms));
 
-                _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"- Frame thread, {label}: {parts.Sum(selector: static part => part.Ms):0.00} ms an iteration").Append(value: string.Concat(values: parts
+                _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"- {label}: {sum:0.00} ms an iteration").Append(value: string.Concat(values: parts
                     .Where(predicate: static part => (part.Ms >= 0.05))
                     .OrderByDescending(keySelector: static part => part.Ms)
                     .Select(selector: static part => string.Create(provider: CultureInfo.InvariantCulture, handler: $", {part.Name} {part.Ms:0.00}")))).Append(value: '\n');

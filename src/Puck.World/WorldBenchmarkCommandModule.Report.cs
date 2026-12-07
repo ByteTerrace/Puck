@@ -435,7 +435,9 @@ public sealed partial class WorldBenchmarkCommandModule {
             }
         }
         var worldTimes = new JsonObject();
+        var stepTicks = 0L;
         foreach (var (name, world) in worlds) {
+            stepTicks += world.Ticks;
             worldTimes[name] = new JsonObject {
                 ["steps"] = world.Steps,
                 ["stepMs"] = HostFrameRecording.WorkMilliseconds(world.Ticks),
@@ -447,7 +449,12 @@ public sealed partial class WorldBenchmarkCommandModule {
             ["scheduledRenders"] = renders,
             ["produceFenceMs"] = recording.Milliseconds(blocked),
             ["producePartsMs"] = HostFrameRecording.DescribeParts(parts, HostFrameWorkPart.Pump, HostFrameWorkPart.TickIngress, recording.Milliseconds(produce - blocked)),
-            ["simulatePartsMs"] = HostFrameRecording.DescribeParts(parts, HostFrameWorkPart.TickIngress, HostFrameWorkPart.Count, recording.Milliseconds(simulate)),
+            // The tick's parts run on the step thread and its partition workers and are summed over them, so they are read
+            // against the step's own time, never against the frame thread's hand-off (the simulate phase), and carry no
+            // remainder: parallel slots can sum past the wall time the step took.
+            ["simulateMs"] = recording.Milliseconds(simulate),
+            ["stepMs"] = HostFrameRecording.WorkMilliseconds(stepTicks),
+            ["simulatePartsMs"] = HostFrameRecording.DescribeParts(parts, HostFrameWorkPart.TickIngress, HostFrameWorkPart.Count),
             ["partsBytes"] = PartBytes(bytes: bytes),
             ["worlds"] = worldTimes,
         };
@@ -487,6 +494,7 @@ public sealed partial class WorldBenchmarkCommandModule {
                 ["beginMs"] = recording.Milliseconds(ticks: sample.Begin),
                 ["produceMs"] = recording.Milliseconds(ticks: sample.Produce),
                 ["produceBlockedMs"] = recording.Milliseconds(ticks: sample.ProduceBlocked),
+                ["blockedMs"] = recording.Milliseconds(ticks: sample.Blocked),
                 ["presentMs"] = recording.Milliseconds(ticks: sample.Present),
                 ["waitMs"] = recording.Milliseconds(ticks: sample.Wait),
                 ["pauseMs"] = recording.Milliseconds(ticks: sample.Pause),
@@ -620,6 +628,7 @@ public sealed partial class WorldBenchmarkCommandModule {
             ("beginMs", static sample => sample.Begin),
             ("produceMs", static sample => sample.Produce),
             ("produceBlockedMs", static sample => sample.ProduceBlocked),
+            ("blockedMs", static sample => sample.Blocked),
             ("presentMs", static sample => sample.Present),
         ];
         var node = new JsonObject();
@@ -660,7 +669,7 @@ public sealed partial class WorldBenchmarkCommandModule {
 
         var parts = new StringBuilder();
 
-        writer.WriteLine(value: "iteration,loop,chapter,tick,startMs,intervalMs,workMs,inputMs,commandsMs,simulateMs,beginMs,produceMs,produceBlockedMs,presentMs,waitMs,lateMs,steps,gen0,gen1,gen2,pauseMs,allocatedBytes,frameThreadAllocatedBytes,flags,parts");
+        writer.WriteLine(value: "iteration,loop,chapter,tick,startMs,intervalMs,workMs,inputMs,commandsMs,simulateMs,beginMs,produceMs,produceBlockedMs,blockedMs,presentMs,waitMs,lateMs,steps,gen0,gen1,gen2,pauseMs,allocatedBytes,frameThreadAllocatedBytes,flags,parts");
         for (var index = 0; (index < samples.Length); index++) {
             ref readonly var sample = ref samples[index];
 
@@ -670,7 +679,7 @@ public sealed partial class WorldBenchmarkCommandModule {
 
             parts.Clear();
             _ = HostFrameRecording.AppendNamedParts(builder: parts, parts: in sample.Parts, separator: ";");
-            writer.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{index},{(inside ? m_chapters[chapter].Loop : -1)},{(inside ? chapter : -1)},{sample.Tick},{Ms(sample.Start):0.###},{Ms(sample.Interval):0.###},{Ms(sample.Work):0.###},{Ms(sample.Input):0.###},{Ms(sample.Commands):0.###},{Ms(sample.Simulate):0.###},{Ms(sample.Begin):0.###},{Ms(sample.Produce):0.###},{Ms(sample.ProduceBlocked):0.###},{Ms(sample.Present):0.###},{Ms(sample.Wait):0.###},{Ms(sample.Late):0.###},{sample.Steps},{sample.Gen0},{sample.Gen1},{sample.Gen2},{Ms(sample.Pause):0.###},{sample.Allocated},{sample.ThreadAllocated},{sample.Flags},{parts}"));
+            writer.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{index},{(inside ? m_chapters[chapter].Loop : -1)},{(inside ? chapter : -1)},{sample.Tick},{Ms(sample.Start):0.###},{Ms(sample.Interval):0.###},{Ms(sample.Work):0.###},{Ms(sample.Input):0.###},{Ms(sample.Commands):0.###},{Ms(sample.Simulate):0.###},{Ms(sample.Begin):0.###},{Ms(sample.Produce):0.###},{Ms(sample.ProduceBlocked):0.###},{Ms(sample.Blocked):0.###},{Ms(sample.Present):0.###},{Ms(sample.Wait):0.###},{Ms(sample.Late):0.###},{sample.Steps},{sample.Gen0},{sample.Gen1},{sample.Gen2},{Ms(sample.Pause):0.###},{sample.Allocated},{sample.ThreadAllocated},{sample.Flags},{parts}"));
         }
     }
 }

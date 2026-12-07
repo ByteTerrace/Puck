@@ -29,6 +29,9 @@ public struct HostFrameSample {
     public long Wait;
     /// <summary>The part of <see cref="Produce"/> the frame thread spent blocked on submission fences.</summary>
     public long ProduceBlocked;
+    /// <summary>The part of the iteration outside the pacer's wait that the frame thread spent blocked on submission
+    /// fences, <see cref="ProduceBlocked"/> included: a GPU-bound frame's wait, whichever phase it lands in.</summary>
+    public long Blocked;
     /// <summary>Exclusive work at the named render and tick boundaries, in stopwatch ticks.</summary>
     public HostFrameWorkTimes Parts;
     /// <summary>The bytes each named part allocated on the thread that ran it.</summary>
@@ -59,15 +62,17 @@ public struct HostFrameSample {
     /// answered, or zero when the recording reads none.</summary>
     public ulong Tick;
 
-    /// <summary>Gets the iteration's work: its interval less the pacer's wait.</summary>
-    public readonly long Work => (Interval - Wait);
+    /// <summary>Gets the iteration's work: its interval less the pacer's wait and the time it spent blocked on submission
+    /// fences (<see cref="Blocked"/>), so a GPU-bound frame reads the same on every backend whichever wait holds it.</summary>
+    public readonly long Work => (Interval - Wait - Blocked);
 }
 /// <summary>The statistics of a span of recorded iterations. Times are milliseconds. An iteration is the host loop's
 /// own interval, never the time a frame stood on the display.</summary>
 /// <param name="Frames">The iterations in the span.</param>
 /// <param name="Seconds">The sum of their intervals.</param>
 /// <param name="Interval">The interval's mean, median, 95th, 99th and 99.9th percentile and maximum.</param>
-/// <param name="Work">The same of the work, the interval less the pacer's wait.</param>
+/// <param name="Work">The same of the work, the interval less the pacer's wait and the fence waits
+/// (<see cref="HostFrameSample.Work"/>).</param>
 /// <param name="Over">Iterations whose work passed the budget.</param>
 /// <param name="OverTwice">Iterations whose work passed twice the budget.</param>
 /// <param name="Over50">Iterations whose work passed 50 ms.</param>

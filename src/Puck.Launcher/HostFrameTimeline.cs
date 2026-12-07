@@ -64,6 +64,8 @@ public sealed class HostFrameTimeline {
     private readonly long[] m_allocated = new long[Capacity];
     private readonly long[] m_threadAllocated = new long[Capacity];
     private readonly long[] m_produceBlocked = new long[Capacity];
+    // Every fence wait outside the pacer's wait (HostFrameSample.Blocked), which an iteration's work leaves out.
+    private readonly long[] m_blocked = new long[Capacity];
     // Where the iteration's longest fence wait of 20 ms or more blocked (GpuFenceBlocking.TakeLongest), or null.
     private readonly string?[] m_fenceSites = new string?[Capacity];
     // The memory service's parts each iteration's start ran (NoteMemoryService), in the timeline's ticks.
@@ -90,6 +92,7 @@ public sealed class HostFrameTimeline {
     private long m_threadAllocatedStart;
     private long m_blockedAtMark;
     private long m_openProduceBlocked;
+    private long m_openBlocked;
     private DeviceMemoryService m_openMemory;
     private int m_openSteps;
     private long m_openLate;
@@ -206,6 +209,7 @@ public sealed class HostFrameTimeline {
             m_allocated[slot] = (allocated - m_allocatedStart);
             m_threadAllocated[slot] = (threadAllocated - m_threadAllocatedStart);
             m_produceBlocked[slot] = m_openProduceBlocked;
+            m_blocked[slot] = m_openBlocked;
             m_fenceSites[slot] = GpuFenceBlocking.TakeLongest().Site;
             m_memory[slot] = m_openMemory;
             m_workParts[slot] = FrameWork.Times;
@@ -231,6 +235,7 @@ public sealed class HostFrameTimeline {
                 Present = m_open[((int)HostFramePhase.Present)],
                 Produce = m_open[((int)HostFramePhase.Produce)],
                 ProduceBlocked = m_openProduceBlocked,
+                Blocked = m_openBlocked,
                 Parts = m_workParts[slot],
                 PartBytes = FrameWork.Bytes,
                 ScheduledRenders = FrameWork.ScheduledRenders,
@@ -260,6 +265,7 @@ public sealed class HostFrameTimeline {
         m_openControlGap = 0L;
         m_openBesideStep = false;
         m_openProduceBlocked = 0L;
+        m_openBlocked = 0L;
         m_openMemory = default;
         m_iterationStart = now;
         m_phaseStart = now;
@@ -273,17 +279,22 @@ public sealed class HostFrameTimeline {
         _ = GpuFenceBlocking.TakeLongest();
         m_servicedStart = HostWaits.ServicedTicks;
     }
-    /// <summary>Charges the time since the previous mark to <paramref name="phase"/>, and, for
-    /// <see cref="HostFramePhase.Produce"/>, the part of it the thread spent blocked on submission fences
-    /// (<see cref="GpuFenceBlocking"/>). Marks run on the thread whose iteration this is.</summary>
+    /// <summary>Charges the time since the previous mark to <paramref name="phase"/>, and the part of it the thread spent
+    /// blocked on submission fences (<see cref="GpuFenceBlocking"/>) to the iteration's blocked time, outside the pacer's
+    /// wait, and to <see cref="HostFramePhase.Produce"/>'s own. Marks run on the thread whose iteration this is.</summary>
     /// <param name="phase">The phase that just ran.</param>
     public void Mark(HostFramePhase phase) {
         var now = Time.GetTimestamp();
         var blocked = GpuFenceBlocking.Blocked;
 
         m_open[((int)phase)] += (now - m_phaseStart);
-        if (phase == HostFramePhase.Produce) {
-            m_openProduceBlocked += ((long)((blocked - m_blockedAtMark) * ((double)m_frequency / Stopwatch.Frequency)));
+        if (phase != HostFramePhase.Wait) {
+            var fence = ((long)((blocked - m_blockedAtMark) * ((double)m_frequency / Stopwatch.Frequency)));
+
+            m_openBlocked += fence;
+            if (phase == HostFramePhase.Produce) {
+                m_openProduceBlocked += fence;
+            }
         }
         m_phaseStart = now;
         m_blockedAtMark = blocked;
@@ -376,7 +387,8 @@ public sealed class HostFrameTimeline {
     public long Recorded => m_count;
 
     /// <summary>Reads the iterations from one coordinate to another: how many did more work than a budget, and the
-    /// slowest. Work is an iteration's interval less the pacer's wait, so a late wake of the pacer is not a stall.</summary>
+    /// slowest. Work is an iteration's interval less the pacer's wait and its fence waits, so a late wake of the pacer is
+    /// not a stall and a GPU-bound frame is not the CPU's.</summary>
     /// <param name="from">The first iteration, a value of <see cref="Recorded"/> taken earlier; one the ring has since
     /// overwritten reads from the oldest it holds.</param>
     /// <param name="to">The end of the span, exclusive: a value of <see cref="Recorded"/>.</param>
@@ -419,9 +431,11 @@ public sealed class HostFrameTimeline {
 
         return (iterations, over, worstWork, worstInterval);
     }
-    // An iteration's work, in milliseconds: its interval less the pacer's wait. Every reading judges an iteration over
-    // its budget by this, so a vsync-paced interval a few hundredths past the period is not counted as a slow frame.
-    private double WorkOf(int slot) => (Milliseconds(ticks: m_intervals[slot]) - Milliseconds(ticks: m_phases[((slot * PhaseCount) + ((int)HostFramePhase.Wait))]));
+    // An iteration's work, in milliseconds, as HostFrameSample.Work defines it: its interval less the pacer's wait and
+    // its fence waits. Every reading judges an iteration over its budget by this, so a vsync-paced interval a few
+    // hundredths past the period is not counted as a slow frame, and a GPU-bound frame's wait is never the CPU's work on
+    // any backend.
+    private double WorkOf(int slot) => Milliseconds(ticks: (m_intervals[slot] - m_phases[((slot * PhaseCount) + ((int)HostFramePhase.Wait))] - m_blocked[slot]));
     // The milliseconds an iteration's pacer wait spent running the thread's registered services (HostWaits.ServicedTicks),
     // which the wait's phase includes: background GPU work answered and taken inside the wait.
     private double ServicedMilliseconds(int slot) => ((m_serviced[slot] * 1000.0) / Stopwatch.Frequency);
