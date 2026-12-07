@@ -23,6 +23,8 @@ public static partial class WorldDocumentEmitter {
             Syntax.SourceLet let => ExpandLet(let: let, operand: operand),
             Syntax.SourceCall call when (TryExpandFold(call: call, operand: operand) is { } unrolled) => unrolled,
             Syntax.SourceCall call when (TryExpandReduce(call: call, operand: operand) is { } reduced) => reduced,
+            Syntax.SourceCall call when IsDocumentOnlyBuiltin(name: call.Name) || IsListAggregate(call: call) =>
+                Syntax.MapSourceChildren(map: child => Expand(node: ChooseList(node: child, operand: operand), operand: operand), node: call),
             Syntax.SourceLambda lambda => ExpandLambda(lambda, operand),
             _ => Syntax.MapSourceChildren(map: child => Expand(node: child, operand: operand), node: node),
         };
@@ -168,9 +170,27 @@ public static partial class WorldDocumentEmitter {
         // a list, a collection builtin's result (range, map, concat and the rest), or a read of a list through a
         // compile-time record. Anything else (a row, a runtime name) is null.
         private JsonArray? CompileTimeList(Syntax.SyntaxNode node, OperandExpressionNode operand) {
-            node = Syntax.Ungrouped(node: node);
-
+            node = Syntax.Ungrouped(node: ChooseList(node: node, operand: operand));
             return (IsListShaped(node: node) ? (DocumentLowering.LowerValue(ToCompileTime(node: node, operand: operand), scope) as JsonArray) : null);
+        }
+        private Syntax.SyntaxNode ChooseList(Syntax.SyntaxNode node, OperandExpressionNode operand) {
+            while ((Syntax.Ungrouped(node: node) is Syntax.Ternary choice) && TryChooseArm(choice, operand, out var arm, out _)) {
+                node = arm ?? new Syntax.SourceList(Items: []);
+            }
+            return node;
+        }
+        // A list or name is a document value. Evaluate its selector before opening either arm and pass the
+        // chosen syntax back to the consumer, which lowers it in the same form as a value written directly there.
+        private bool TryChooseArm(Syntax.Ternary choice, OperandExpressionNode operand, out Syntax.SyntaxNode? arm, out JsonNode? refusal) {
+            arm = null;
+            refusal = null;
+            if (!IsCompileTime(node: choice.Condition)) { return false; }
+
+            var condition = DocumentLowering.LowerValue(expr: ToCompileTime(node: choice.Condition, operand: operand), scope: scope);
+
+            if (DocumentLowering.IsRefusedRead(value: condition)) { refusal = condition; }
+            else { arm = (DocumentLowering.IsTruthy(node: condition) ? choice.WhenTrue : choice.WhenFalse); }
+            return true;
         }
         // Whether a node, ungrouped, can only be a list the compiler knows: a literal list, a binding holding one, a
         // builtin's result, or a read through a compile-time value. A row name or a computed row name never is.
@@ -258,9 +278,9 @@ public static partial class WorldDocumentEmitter {
         private bool IsCompileTime(Syntax.SyntaxNode node) => node switch {
             Syntax.Literal or Syntax.SourceString or Syntax.SourceAtom => true,
             Syntax.SourceName { Quoted: true } => true,
-            Syntax.SourceName { Name: "true" or "false" } => true,
-            Syntax.SourceName name => ((m_lambdaBinders?.Contains(item: name.Name) == true) || (!name.Name.StartsWith(value: '$') && !IsRuntimeName(name: name.Name) &&
-                !GetOrCreateDerivedState(scope: scope).ContainsKey(key: name.Name) && scope.TryReadBinding(name.Name, out _))),
+            Syntax.SourceName { Name: "true" or "false" or "null" } => true,
+            Syntax.SourceName name => ((m_lambdaBinders?.Contains(item: name.Name) == true) ||
+                ((name.Name != m_binder) && TryReadCompileTimeName(name: name.Name, scope: scope, bound: out _))),
             Syntax.SourceAccess access => ((Constant(access: access) is not null) || HasBoundRoot(node: access)),
             Syntax.SourceIndex index => (HasBoundRoot(node: index) && IsCompileTime(node: index.Index)),
             Syntax.SourceGroup group => IsCompileTime(node: group.Value),

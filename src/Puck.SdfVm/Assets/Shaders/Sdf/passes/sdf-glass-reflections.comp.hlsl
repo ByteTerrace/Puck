@@ -57,7 +57,9 @@ uint4 sdfGlassReflectionTrace(uint2 pixel, uint slot, uint2 extent, inout uint r
 
     float3 surfacePoint = (view.position.xyz + (rayDirection * t));
     float3 face = sdfGlassFrontFaceAt(word);
-    SdfMaterialData material = sdfMaterialLoad(sdfMeshMaterial(hit));
+    int materialId = sdfMeshMaterial(hit);
+    SdfMaterialData material = sdfMaterialLoad(materialId);
+    sdfMaterialEnvelope(materialId, material);
     float ior = max(material.ior, 1.0);
     float ratio = ((ior - 1.0) / (ior + 1.0));
     float f0 = (ratio * ratio);

@@ -551,7 +551,8 @@ The two evaluators fold a name differently, on purpose:
   the table does not spell has no value and is refused.
 - A conditional, `condition ? whenTrue : whenFalse`, reads its condition first and lowers only the arm it
   takes—the other arm is never evaluated, which is what lets an untaken arm reference something the taken one does
-  not need. Either arm may hold any value: a number, a string, an array or an object.
+  not need. Either arm may hold any value: a number, a string, an array or an object. Where a member or a fold accepts
+  a list, a compile-time condition supplies the chosen list just as if it were written there directly.
 
 A vocabulary name the document language cannot fold this way is refused BY NAME (`the rule language evaluates
 '<name>'; the document language does not fold it`), never reported as unknown—today every declared function is
