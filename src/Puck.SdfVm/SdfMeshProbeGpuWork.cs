@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using Puck.Abstractions;
 using Puck.Abstractions.Counting;
@@ -322,30 +323,43 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // (`publication`, SdfMeshIrradiance.KeepsGpuCommit).
     internal CameraSampleAnswer CameraSample(SdfMeshIrradianceScene scene, Memory<Vector4> origins, ReadOnlyMemory<long> rays, Vector4[] lighting, int words, int publication, uint[] result) {
         var parts = new List<(int Start, int Count, Task<Memory<uint>> Answer)>();
-        var bound = m_rates[(int)JobKind.CameraSample].UnitsWithin(most: long.MaxValue, seconds: FrameAllowanceSeconds);
-        var predicted = rays.Span;
 
-        for (var start = 0; (start < origins.Length);) {
-            var end = (start + 1);
-            var taken = predicted[start];
+        try {
+            var bound = m_rates[(int)JobKind.CameraSample].UnitsWithin(most: long.MaxValue, seconds: FrameAllowanceSeconds);
+            var predicted = rays.Span;
 
-            for (; (end < origins.Length) && ((taken + predicted[end]) <= bound); end++) { taken += predicted[end]; }
-            var count = (end - start);
-            parts.Add(item: (start, count, SubmitAsync(job: new Job(scene.Acquire(), origins[start..end]) {
-                Input = new uint[] { (uint)start }, Lighting = lighting, CameraSample = true, VolumeWords = words, Publication = publication,
-                Rays = taken, Result = new uint[(count * SdfMeshProbeRelight.CameraSampleOutputWords) + 1],
-            })));
-            start = end;
+            for (var start = 0; (start < origins.Length);) {
+                var end = (start + 1);
+                var taken = predicted[start];
+
+                for (; (end < origins.Length) && ((taken + predicted[end]) <= bound); end++) { taken += predicted[end]; }
+                var count = (end - start);
+                var partResult = new uint[(count * SdfMeshProbeRelight.CameraSampleOutputWords) + 1];
+                parts.Add(item: (start, count, SubmitAsync(job: new Job(scene.Acquire(), origins[start..end]) {
+                    Input = new uint[] { (uint)start }, Lighting = lighting, CameraSample = true, VolumeWords = words, Publication = publication,
+                    Rays = taken, Result = partResult,
+                })));
+                start = end;
+            }
+        } catch (Exception error) {
+            // A part that could not be asked fails the sample through its completion, as a part's own failure does, and
+            // only once every part already asked has answered: those read the lighting rows the next sample rewrites.
+            return new CameraSampleAnswer(parts: [.. parts], result: result, unasked: ExceptionDispatchInfo.Capture(source: error));
         }
-        return new CameraSampleAnswer(parts: [.. parts], result: result);
+
+        return new CameraSampleAnswer(parts: [.. parts], result: result, unasked: null);
     }
     /// <summary>A camera sample asked of the device: one job's answer for each part of its origins, and the host's copy of
     /// their words into the sample's result once all have answered.</summary>
     internal sealed class CameraSampleAnswer {
-        private readonly (int Start, int Count, Task<Memory<uint>> Answer)[] m_parts;
+        // The parts asked, until the copy has used or abandoned their readbacks; then none, so an idle sample holds no
+        // part's words. Written on the pool by the copy and read under the volume's gate by HostWorking.
+        private (int Start, int Count, Task<Memory<uint>> Answer)[] m_parts;
+        private readonly ExceptionDispatchInfo? m_unasked;
 
-        internal CameraSampleAnswer((int Start, int Count, Task<Memory<uint>> Answer)[] parts, uint[] result) {
+        internal CameraSampleAnswer((int Start, int Count, Task<Memory<uint>> Answer)[] parts, uint[] result, ExceptionDispatchInfo? unasked) {
             m_parts = parts;
+            m_unasked = unasked;
             Completion = CopyAsync(result: result);
         }
 
@@ -355,21 +369,29 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         /// pool continuation between, where <see cref="Completion"/> waits for the host's copy.</summary>
         internal bool Answered {
             get {
-                foreach (var part in m_parts) {
+                foreach (var part in Volatile.Read(location: ref m_parts)) {
                     if (!part.Answer.IsCompleted) { return false; }
                 }
                 return true;
             }
         }
         /// <summary>Gets the task that ends once every part answered and the host copied its words into the result, or, once
-        /// every part answered, with the first part's failure or cancellation: no part is still in flight when it ends, so
-        /// the next sample may rewrite the lighting rows its jobs read.</summary>
+        /// every part asked answered, with the first part's failure or cancellation or with the failure that left a part
+        /// unasked: no part is still in flight when it ends, so the next sample may rewrite the lighting rows its jobs
+        /// read.</summary>
         internal Task Completion { get; }
 
         private async Task CopyAsync(uint[] result) {
-            await Task.WhenAll(tasks: m_parts.Select(selector: static part => part.Answer)).ConfigureAwait(false);
-            foreach (var (start, count, answer) in m_parts) {
-                answer.Result.Span[..(count * SdfMeshProbeRelight.CameraSampleOutputWords)].CopyTo(destination: result.AsSpan(start: (start * SdfMeshProbeRelight.CameraSampleOutputWords)));
+            var parts = m_parts;
+
+            try {
+                await Task.WhenAll(tasks: parts.Select(selector: static part => part.Answer)).ConfigureAwait(false);
+                m_unasked?.Throw();
+                foreach (var (start, count, answer) in parts) {
+                    answer.Result.Span[..(count * SdfMeshProbeRelight.CameraSampleOutputWords)].CopyTo(destination: result.AsSpan(start: (start * SdfMeshProbeRelight.CameraSampleOutputWords)));
+                }
+            } finally {
+                Volatile.Write(location: ref m_parts, value: []);
             }
         }
     }
@@ -752,14 +774,19 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 m_feedbackClearOwed = true;
             }
             m_feedbackRefusedAt = null;
+            // What can throw (a ray pipeline's poll can report a lost device; admission grows the flying set) runs while
+            // the job is still queued, where a device loss's teardown finds and answers it.
+            var top = pending.RecordSlots is null ? TopFor(query: pending) : null;
+            var serial = Admit();
+
             m_takeRefusal = "taken";
             m_pending.Dequeue();
             m_inFlight++;
             pending.TakenAt = Stopwatch.GetTimestamp();
             pending.Price = price;
             pending.TakenFrame = m_tables.GpuWork.FramesPassed;
-            pending.Serial = Admit();
-            pending.Top = pending.RecordSlots is null ? TopFor(query: pending) : null;
+            pending.Serial = serial;
+            pending.Top = top;
             pending.Exclusive = exclusive;
             m_exclusive = exclusive;
             job = pending;
