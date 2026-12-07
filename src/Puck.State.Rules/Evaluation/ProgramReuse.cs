@@ -9,12 +9,14 @@ internal sealed class ProgramReuse {
 
     private ProgramReuse(Dictionary<ProgramGraph.Node, int>? slots) => m_slots = slots;
 
+    // A repeated subtree of three or more nodes, or a repeated read that probes the key table, is read once and its
+    // answer loaded at every later use: either costs more than the store and the loads that replace it.
     internal static ProgramReuse Plan(ProgramGraph.Node[] roots) {
-        if (roots is not [var root] || root.Length < 7) { return None; }
+        if (roots is not [_]) { return None; }
         var seen = new HashSet<ProgramGraph.Node>();
         Dictionary<ProgramGraph.Node, int>? slots = null;
         foreach (var node in ProgramGraph.Postfix(roots)) {
-            if (node.Length > 2 && node.CanReuse && !seen.Add(node)) {
+            if (node.CanReuse && Pays(node) && !seen.Add(node)) {
                 slots ??= [];
                 slots.TryAdd(node, slots.Count);
             }
@@ -26,7 +28,9 @@ internal sealed class ProgramReuse {
 
     internal static bool SameStableSource(CompiledProgram? first, CellKind firstKind, CompiledProgram? next, CellKind nextKind) =>
         ReferenceEquals(first, next) && firstKind == nextKind &&
-        first?.Nodes is [{ CanReuse: true, Length: > 2 }];
+        first?.Nodes is [{ CanReuse: true } node] && Pays(node);
+
+    private static bool Pays(ProgramGraph.Node node) => (node.Length > 2) || node.ProbesKey;
 
     internal IEnumerable<(ProgramGraph.Node Node, int Store, int Load)> Emit(ProgramGraph.Node[] roots) {
         if (m_slots is not { } slots) {
