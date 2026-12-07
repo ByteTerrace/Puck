@@ -388,16 +388,19 @@ public static partial class SdfSkyEnvironment {
 
         return true;
     }
-    /// <summary>Returns whether the environment map draws any layer of a packed sky: one it draws (<see cref="IsLit"/>)
-    /// at some opacity. A map that draws none is black in every texel.</summary>
+    /// <summary>Returns whether the environment map draws any layer of a packed sky, or any of one kind: one it draws
+    /// (<see cref="IsLit"/>) at some opacity. A map that draws none is black in every texel.</summary>
     /// <param name="block">The packed sky block.</param>
     /// <param name="layers">Its layer table.</param>
+    /// <param name="kind">The kind of layer asked about, or <see langword="null"/> for any kind.</param>
     /// <returns><see langword="true"/> when some layer within the block's count is drawn.</returns>
-    public static bool DrawsAny(in SdfSkyBlock block, ReadOnlySpan<SdfSkyLayer> layers) {
+    public static bool DrawsAny(in SdfSkyBlock block, ReadOnlySpan<SdfSkyLayer> layers, SdfSkyLayerKind? kind = null) {
         var count = Math.Min(val1: ((int)block.LayerCount), val2: layers.Length);
 
         for (var index = 0; (index < count); index++) {
-            if (IsLit(layer: in layers[index]) && (layers[index].Opacity > 0f)) { return true; }
+            ref readonly var layer = ref layers[index];
+
+            if (((kind is null) || (layer.Kind == kind)) && IsLit(layer: in layer) && (layer.Opacity > 0f)) { return true; }
         }
         return false;
     }

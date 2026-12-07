@@ -103,14 +103,8 @@ public sealed class SdfSkyEnvironmentRefresh {
     /// <param name="block">The packed sky block.</param>
     /// <param name="layers">The packed layer table.</param>
     /// <returns>Whether a panorama contributes to the lighting map.</returns>
-    public static bool HasImages(in SdfSkyBlock block, ReadOnlySpan<SdfSkyLayer> layers) {
-        var count = Math.Min(val1: ((int)block.LayerCount), val2: layers.Length);
-
-        for (var index = 0; (index < count); index++) {
-            if ((layers[index].Kind == SdfSkyLayerKind.Panorama) && (layers[index].Opacity > 0f) && SdfSkyEnvironment.IsLit(layer: in layers[index])) { return true; }
-        }
-        return false;
-    }
+    public static bool HasImages(in SdfSkyBlock block, ReadOnlySpan<SdfSkyLayer> layers) =>
+        SdfSkyEnvironment.DrawsAny(block: in block, kind: SdfSkyLayerKind.Panorama, layers: layers);
 
     private static float Brightest(Vector3 irradiance) => VectorFunctions.MaxComponent(value: irradiance);
 }
