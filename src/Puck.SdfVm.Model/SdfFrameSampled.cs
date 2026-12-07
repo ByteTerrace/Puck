@@ -133,6 +133,9 @@ public static class SdfFrameSampled {
     /// <summary>The turn of an emitter's cell about the world's up, a float of radians; the extent and velocity words are
     /// the turned cell's.</summary>
     public const int EmitterYawWord = 7;
+    /// <summary>The vector, in the program's words, of the binding of the shade program an emitter's particles shade with
+    /// (two vectors: its range and its readiness), or zero for the engine's response.</summary>
+    public const int EmitterShadeWord = 31;
     /// <summary>The most particles one landing throws.</summary>
     public const int MaxBurst = SdfParticles.MaxBurst;
     /// <summary>What a landing throws, four floats: the seconds each thrown particle flies, the speed it leaves at in

@@ -786,8 +786,9 @@ public sealed record SdfFrame(
         get => m_settings.ShadeDefault;
         init => m_settings = (m_settings with { ShadeDefault = value });
     }
-    /// <summary>All programs the frame's shading jobs may invoke: the palette's, the default, and each program a view of
-    /// the frame binds its materials to (<see cref="ShadeBindingsOf"/>).</summary>
+    /// <summary>All programs the frame's shading jobs may invoke: the palette's, the default, each program a view of the
+    /// frame binds its materials to (<see cref="ShadeBindingsOf"/>), and each live particle emitter's
+    /// (<see cref="SdfParticleEmitter.Program"/>).</summary>
     public IEnumerable<SdfShadeProgram> ShadingPrograms {
         get {
             var programs = ((ShadeDefault is { } fallback)
@@ -797,9 +798,12 @@ public sealed record SdfFrame(
                 if (ShadeBindingsOf(view: view) is { } bindings) { programs = programs.Concat(second: bindings.Programs); }
             }
 
-            return programs;
+            return programs.Concat(second: ParticlePrograms);
         }
     }
+    /// <summary>The programs the frame's live particle emitters shade their particles with, in emitter order, each once.</summary>
+    public IEnumerable<SdfShadeProgram> ParticlePrograms =>
+        Particles.Where(predicate: static emitter => emitter.IsLive).Select(selector: static emitter => emitter.Program).OfType<SdfShadeProgram>().Distinct();
     /// <summary>Returns the program each material wears in a view that carries its own (<see cref="SdfViewSnapshot.Shade"/>),
     /// or <see langword="null"/> for a view whose materials wear their own, and for every view while the frame shades
     /// without programs (<see cref="ShadePrograms"/>).</summary>

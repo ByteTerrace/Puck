@@ -585,6 +585,7 @@ public static class SdfIsaHlsl {
         declarations.Bits(name: "SDF_PARTICLE_EMITTER_ACCELERATES_FLAG", value: SdfFrameSampled.EmitterAcceleratesFlag);
         declarations.Count(name: "SDF_PARTICLE_EMITTER_ANCHOR_WORD", value: SdfFrameSampled.EmitterAnchorWord);
         declarations.Count(name: "SDF_PARTICLE_EMITTER_YAW_WORD", value: SdfFrameSampled.EmitterYawWord);
+        declarations.Count(name: "SDF_PARTICLE_EMITTER_SHADE_WORD", value: SdfFrameSampled.EmitterShadeWord);
         declarations.Count(name: "SDF_PARTICLE_MAX_BURST", value: SdfFrameSampled.MaxBurst);
         declarations.Count(name: "SDF_FRAME_SAMPLED_GROUND_BASE_WORD", value: SdfFrameSampled.TableGroundBaseWord);
         declarations.Count(name: "SDF_FRAME_SAMPLED_FIELD_BASE_WORD", value: SdfFrameSampled.TableFieldBaseWord);

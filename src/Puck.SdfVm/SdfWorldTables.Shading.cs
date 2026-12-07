@@ -14,6 +14,13 @@ public sealed partial class SdfWorldTables {
     private int m_shadeTailWords;
 
     private SdfViewShade.Bindings?[] m_shadeViewBindings = [];
+    // The particle emitters' programs the shading tail holds, in emitter order, and each one's binding (two vectors in the
+    // tail, SdfAppearance.WriteShadeBinding) by program, which an emitter's sampled words name
+    // (SdfFrameSampled.EmitterShadeWord); the revision moves whenever a binding's place may have, so the sampled table
+    // writes its emitters again.
+    private SdfShadeProgram[] m_shadeParticlePrograms = [];
+    private readonly Dictionary<SdfShadeProgram, uint> m_particleShadeBindings = new(comparer: ReferenceEqualityComparer.Instance);
+    private int m_particleShadeRevision;
     private uint[] m_shadeViewFirsts = [];
     // Each view's gloss table vector (zero for a view that reads its materials' row 23).
     private uint[] m_shadeGlossFirsts = [];
@@ -269,8 +276,26 @@ public sealed partial class SdfWorldTables {
     // material's envelope under the program it wears. This door is the only writer of the tail and of the views' table
     // vectors (ShadeViewOf and ShadeGlossOf read them), and it repacks whenever the program, the default or any view's
     // bindings changed, so a stale table is never named.
+    // Whether the frame's live emitters shade with the programs the tail holds, each once in first-use order as
+    // SdfFrame.ParticlePrograms lists them, read every frame without allocating.
+    private bool ParticleProgramsStand(SdfFrame frame) {
+        var particles = frame.Particles;
+        var held = 0;
+
+        for (var index = 0; (index < particles.Count); index++) {
+            if (!particles[index].IsLive || (particles[index].Program is not { } program)) { continue; }
+            if (Array.IndexOf(array: m_shadeParticlePrograms, value: program, startIndex: 0, count: held) >= 0) { continue; }
+            if ((held >= m_shadeParticlePrograms.Length) || !ReferenceEquals(objA: m_shadeParticlePrograms[held], objB: program)) { return false; }
+            held++;
+        }
+        return (held == m_shadeParticlePrograms.Length);
+    }
+    // The vector an emitter's program's binding stands at in the shading tail, or zero for an emitter that shades with
+    // the engine's response.
+    internal uint ParticleShadeBindingOf(SdfParticleEmitter emitter) =>
+        (((emitter.Program is { } program) && m_particleShadeBindings.TryGetValue(key: program, value: out var at)) ? at : 0u);
     private void PackShadePrograms(SdfFrame frame) {
-        if (ReferenceEquals(objA: m_shadeDefault, objB: frame.ShadeDefault) && ReferenceEquals(objA: m_shadeDefaultProgram, objB: frame.Program) && frame.ShadeBindingsStand(held: m_shadeViewBindings)) { return; }
+        if (ReferenceEquals(objA: m_shadeDefault, objB: frame.ShadeDefault) && ReferenceEquals(objA: m_shadeDefaultProgram, objB: frame.Program) && frame.ShadeBindingsStand(held: m_shadeViewBindings) && ParticleProgramsStand(frame: frame)) { return; }
 
         var views = frame.Views.Count;
         var held = frame.ShadeBindings();
@@ -285,6 +310,11 @@ public sealed partial class SdfWorldTables {
             foreach (var program in bindings.Programs) {
                 if (programFirsts.TryAdd(key: program, value: cursor)) { cursor = checked((cursor + ((uint)(ShadeWords(shade: program) / 4)))); }
             }
+        }
+        var particlePrograms = frame.ParticlePrograms.ToArray();
+
+        foreach (var program in particlePrograms) {
+            if (programFirsts.TryAdd(key: program, value: cursor)) { cursor = checked((cursor + ((uint)(ShadeWords(shade: program) / 4)))); }
         }
         for (var view = 0; (view < views); view++) {
             if (held[view] is not { } bindings) { continue; }
@@ -319,6 +349,12 @@ public sealed partial class SdfWorldTables {
         for (var view = 0; (view < views); view++) {
             glosses[view] = ((held[view] is { } bindings) ? glossTables.Find(match: t => ReferenceEquals(objA: t.Table, objB: bindings.Gloss)).First : worldGlossFirst);
         }
+        // Each particle program's binding, two vectors, which its emitters name.
+        m_particleShadeBindings.Clear();
+        foreach (var program in particlePrograms) {
+            m_particleShadeBindings[program] = cursor;
+            cursor = checked((cursor + ((uint)(SdfAppearance.ShadeBindingWords / 4))));
+        }
 
         var tailWords = checked((int)((cursor - first) * 4));
 
@@ -343,6 +379,16 @@ public sealed partial class SdfWorldTables {
             table.Write(destination: words);
             _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(span: words.AsSpan()), offset: checked((((int)at) * 16)));
         }
+        if (m_particleShadeBindings.Count > 0) {
+            var binding = new uint[SdfAppearance.ShadeBindingWords];
+
+            foreach (var (program, at) in m_particleShadeBindings) {
+                SdfAppearance.WriteShadeBinding(destination: binding, first: programFirsts[program], program: program, baseWrap: 0f);
+                _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(span: binding.AsSpan()), offset: checked((((int)at) * 16)));
+            }
+        }
+        m_shadeParticlePrograms = particlePrograms;
+        m_particleShadeRevision++;
         m_shadeDefault = frame.ShadeDefault;
         m_shadeDefaultProgram = frame.Program;
         m_shadeDefaultFirst = first;

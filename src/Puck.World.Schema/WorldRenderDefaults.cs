@@ -214,6 +214,11 @@ public sealed record WorldRenderLane(
 /// <param name="Yaw">The turn of the cell about the world's up, degrees, so its axes lie along an edge that runs across
 /// the world's (a drip line under a diagonal eave). <paramref name="Extent"/> and the fastest axis are the turned cell's;
 /// <paramref name="Velocity"/> stays in world axes. Absent is zero.</param>
+/// <param name="Shade">The shade program whose <c>particle</c> phase gives the light each particle returns, written once a
+/// particle (its <c>light</c>, what every texel of its streak adds at full coverage) from its <c>particle.*</c> members:
+/// the light arriving at it, the share of the exposure a texel holds it for, its speed, place, age and piece, and
+/// <paramref name="Scatter"/> and <paramref name="Emission"/>. Absent, a particle returns its emission and its scatter of
+/// the light arriving at it, each spread over its streak by that share, as a drop does.</param>
 public sealed record WorldRenderParticles(
     [property: DocumentText("a particle emitter's name")] string Name,
     [property: DocumentUnit("m")] DocumentVector3 Extent,
@@ -232,7 +237,8 @@ public sealed record WorldRenderParticles(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderParticleBurst? Burst = null,
     [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? At = null,
     bool Accelerates = false,
-    [property: DocumentUnit("deg")] float Yaw = 0f
+    [property: DocumentUnit("deg")] float Yaw = 0f,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Puck.World.Authoring.ShadeReference? Shade = null
 ) {
     /// <summary>The most emitters the composed document holds (<see cref="SdfParticles.MaxEmitters"/>).</summary>
     public const int MaxEmitters = SdfParticles.MaxEmitters;

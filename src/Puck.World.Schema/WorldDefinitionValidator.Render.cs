@@ -190,6 +190,14 @@ public static partial class WorldDefinitionValidator {
             JudgeScalar(WorldValueFields.ParticleLuminance, emitter.Luminance, definition, $"{path}.luminance", errors);
             JudgeColor(emitter.Scatter, definition, $"{path}.scatter", errors);
             JudgeColor(emitter.Emission, definition, $"{path}.emission", errors);
+            // A program that does not compile is the shades table row's refusal (ValidateRenderResolution).
+            if (emitter.Shade is { IsResolved: true } shade) {
+                try {
+                    if (!SdfShadeProgram.Compile(definition: shade.Definition).Authors(phase: SdfShadePhase.Particle)) {
+                        errors.Add(item: $"{path}.shade names a program with no particle phase: an emitter's program writes each particle's light in `particle {{ light: ... }}`.");
+                    }
+                } catch (SdfShadeException) { }
+            }
             if (emitter.Burst is { } burst) {
                 if (!emitter.Lands) { errors.Add(item: $"{path}.burst is thrown where a particle lands: set {path}.lands, or remove the burst."); }
                 if ((burst.Count < 1) || (burst.Count > WorldRenderParticleBurst.MaxCount)) {

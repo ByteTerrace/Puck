@@ -38,7 +38,7 @@ public sealed partial class SdfShadeProgram {
     /// <summary>The phases of a program (<see cref="SdfShadePhase"/>), each a header vector: the vector its instructions
     /// start at, their count, their work, and a word the stage reads before the phase runs (the surface phase's the
     /// program's reads, every other phase's its assigned outputs).</summary>
-    public const int PhaseCount = 4;
+    public const int PhaseCount = 5;
     /// <summary>The header vector holding the constant range and the parameter layout's range.</summary>
     public const int LayoutVector = PhaseCount;
 

@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Hosting;
+using Puck.SignedDistance;
 
 namespace Puck.SdfVm;
 
@@ -99,6 +100,10 @@ public readonly record struct SdfParticleEmitter {
     /// cell's, and <see cref="Velocity"/> stays in world space. The particle pass turns each particle back
     /// (<c>sdfParticleTurn</c> in frame/sdf-particle-emitter.hlsli).</summary>
     public float Yaw { get; init; }
+    /// <summary>Gets the shade program whose <see cref="SdfShadePhase.Particle"/> phase gives each particle's light, or
+    /// <see langword="null"/> for the engine's: its <see cref="Emission"/> and its <see cref="Scatter"/> of the light
+    /// arriving at it, each spread over its streak by the share of the exposure a texel holds it for.</summary>
+    public SdfShadeProgram? Program { get; init; }
     /// <summary>Gets <see cref="Velocity"/> in the turned cell's axes, which the field's closed form drifts along.</summary>
     public Vector3 CellVelocity {
         get {
@@ -154,12 +159,15 @@ public readonly record struct SdfParticleEmitter {
     /// <param name="words">The emitter's <see cref="SdfFrameSampled.EmitterWords"/> words.</param>
     /// <param name="count">The particles the emitter generates, at most <see cref="Count"/>.</param>
     /// <param name="first">The emitter's first particle among the frame's.</param>
-    public void Write(Span<uint> words, int count, int first) {
+    /// <param name="shade">The vector of its program's binding in the program's words, or zero for the engine's
+    /// response (<see cref="SdfFrameSampled.EmitterShadeWord"/>).</param>
+    public void Write(Span<uint> words, int count, int first, uint shade = 0u) {
         var floats = MemoryMarshal.Cast<uint, float>(span: words);
 
         words.Clear();
         words[SdfFrameSampled.EmitterCountWord] = (uint)count;
         words[SdfFrameSampled.EmitterFirstWord] = (uint)first;
+        words[SdfFrameSampled.EmitterShadeWord] = ((Program is null) ? 0u : shade);
         words[SdfFrameSampled.EmitterSeedWord] = Seed;
         words[SdfFrameSampled.EmitterAxisWord] = (uint)FastestAxis;
         words[SdfFrameSampled.EmitterSpreadWord] = (uint)MathF.Round(x: (Math.Clamp(value: SpeedSpread, min: 0f, max: 0.5f) * SdfFrameSampled.EmitterSpeedSteps));

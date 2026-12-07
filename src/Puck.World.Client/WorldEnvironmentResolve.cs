@@ -288,6 +288,11 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
     // wants, and the rest split what remains. One held to less keeps its density in a smaller cell about each view, or,
     // anchored, keeps its cell at a lower density. The list the last resolution published is kept while every emitter
     // resolves as it did, so the frame's sampled table stands.
+    // An emitter's particle program: the compiled program, which authors a particle phase, or none for the engine's
+    // response. The validator refuses a `shade` that does not compile or authors no particle phase
+    // (WorldDefinitionValidator's render particles), so a live world reaches neither.
+    private static SdfShadeProgram? ParticleProgram(Puck.World.Authoring.ShadeReference? shade) =>
+        ((WorldRenderSettings.CompileShade(shade: shade) is { } program) && program.Authors(phase: SdfShadePhase.Particle)) ? program : null;
     private IReadOnlyList<SdfParticleEmitter> Particles(WorldStateMirror mirror, IReadOnlyList<WorldRenderParticles>? emitters) {
         if (emitters is not { Count: > 0 }) { return []; }
 
@@ -344,6 +349,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
                 Scatter = Rgb(color: emitter.Scatter, fallback: Vector3.Zero, mirror: mirror),
                 Seed = emitter.Seed,
                 Yaw = (float.IsFinite(f: emitter.Yaw) ? (emitter.Yaw * (MathF.PI / 180f)) : 0f),
+                Program = ParticleProgram(shade: emitter.Shade),
                 SpeedSpread = emitter.SpeedSpread,
                 Velocity = (emitter.Velocity?.Value ?? Vector3.Zero),
                 Width = emitter.Width,

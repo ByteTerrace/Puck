@@ -459,6 +459,9 @@ public sealed partial class SdfShadeProgram {
                         Fail(code: "PUCK126", message: $"'{field.Name}' is available after the surface phase.{(SdfShadeOps.Inputs.Any(predicate: i => (i.Name == material)) ? $" Read '{material}' in the surface phase." : string.Empty)}");
                     }
                     if ((field.Phase is { } required) && (phase != required)) { Fail(code: "PUCK126", message: $"'{field.Name}' is available only in {required}."); }
+                    if ((phase == SdfShadePhase.Particle) && (field.Phase is null) && !SdfShadeOps.ReadsAnywhere(name: field.Name)) {
+                        Fail(code: "PUCK126", message: $"'{field.Name}' describes a surface, which a particle has none of.");
+                    }
                     type = field.Type; immediate = ((uint)input); break;
                 case SdfShadeOp.Component:
                     if (!uint.TryParse(expression.Name, NumberStyles.None, CultureInfo.InvariantCulture, out immediate) || (immediate >= SdfShadeOps.Width(type: args[0].Type))) {
@@ -536,7 +539,7 @@ public sealed partial class SdfShadeProgram {
 
     private static readonly string[][] OutputNames = [
         ["albedo", "roughness", "metal", "specular", "coat", "sheen", "wrap", "fill", "emissive", "normal", "reveal"],
-        ["diffuse", "rim", "specular", "attenuation", "line"], ["color", "line"], ["color", "coverage"],
+        ["diffuse", "rim", "specular", "attenuation", "line"], ["color", "line"], ["color", "coverage"], ["light"],
     ];
 
     /// <summary>The largest named output set of any phase, used by the shared generator.</summary>
@@ -546,7 +549,8 @@ public sealed partial class SdfShadeProgram {
     public static SdfShadeType OutputType(SdfShadePhase phase, string name) {
         _ = OutputIndex(name: name, phase: phase);
         return (((name is "albedo" or "fill" or "normal" or "diffuse" or "rim" or "color") ||
-            ((phase == SdfShadePhase.Light) && (name == "specular"))) ? SdfShadeType.Float3 : SdfShadeType.Float);
+            ((phase == SdfShadePhase.Light) && (name == "specular")) || ((phase == SdfShadePhase.Particle) && (name == "light")))
+            ? SdfShadeType.Float3 : SdfShadeType.Float);
     }
     /// <summary>Returns the outputs the program assigns in a phase, one bit an output in the phase's output order (a light
     /// phase's diffuse, rim, specular and attenuation): the default terms the stage leaves out because the phase

@@ -3128,12 +3128,13 @@
       "title": "SdfShadeParameter"
     },
     "SdfShadePhase": {
-      "description": "The entry points of a material\u0027s presentation program, in the order a pixel runs them: the surface, each light of its walk, the composition of the lit colour, then the ink drawn over it.",
+      "description": "The entry points of a presentation program: a material\u0027s, in the order a pixel runs them (the surface, each light of its walk, the composition of the lit colour, then the ink drawn over it), and a particle emitter\u0027s (the light one generated particle returns, which the particle pass spreads along its streak).",
       "enum": [
         "Surface",
         "Light",
         "Compose",
-        "Ink"
+        "Ink",
+        "Particle"
       ],
       "title": "SdfShadePhase"
     },

@@ -6695,6 +6695,7 @@ public static partial class WorldModelShape {
                 M("at", typeof(global::Puck.Assets.Documents.DocumentVector3), typeof(global::Puck.World.WorldRenderParticles), "At", Read | Write, static value => ((global::Puck.World.WorldRenderParticles)value).At, kind: WorldNameKind.State, role: WorldNameRole.Binding, facet: WorldExportFacet.Binding, unit: "m"),
                 M("accelerates", typeof(global::System.Boolean), typeof(global::Puck.World.WorldRenderParticles), "Accelerates", Read | Write, static value => ((global::Puck.World.WorldRenderParticles)value).Accelerates),
                 M("yaw", typeof(global::System.Single), typeof(global::Puck.World.WorldRenderParticles), "Yaw", Read | Write, static value => ((global::Puck.World.WorldRenderParticles)value).Yaw, unit: "deg"),
+                M("shade", typeof(global::Puck.World.Authoring.ShadeReference), typeof(global::Puck.World.WorldRenderParticles), "Shade", Read | Write, static value => ((global::Puck.World.WorldRenderParticles)value).Shade),
             ],
             []),
         T(typeof(global::Puck.World.WorldRenderShadowCoverage), true, JsonTypeInfoKind.Object, null,

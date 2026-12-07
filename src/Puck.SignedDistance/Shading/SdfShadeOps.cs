@@ -161,7 +161,22 @@ public static class SdfShadeOps {
         I("edge.creaseCosine", reads: SdfShadeReads.Edges), I("edge.depthGap", reads: SdfShadeReads.Edges),
         I("ink.under", SdfShadeType.Float3, SdfShadePhase.Ink), I("ink.line", phase: SdfShadePhase.Ink),
         I("ink.exposure", phase: SdfShadePhase.Ink),
+        // A generated particle (the particle pass, passes/sdf-particles.comp.hlsl): the light arriving at it toward the
+        // eye per unit of scatter (the sky about it and each light by the emitter's phase), the share of the exposure each
+        // texel of its streak holds it for (its width over its streak's length on the image; one for a point), its speed
+        // and velocity, its place and its distance from the eye, the seconds since it landed (negative while it falls),
+        // which piece it is (zero its own streak, n the nth its landing threw), a hash of it in [0, 1), and its emitter's
+        // scatter and emission.
+        I("particle.incident", SdfShadeType.Float3, SdfShadePhase.Particle), I("particle.share", phase: SdfShadePhase.Particle),
+        I("particle.speed", phase: SdfShadePhase.Particle), I("particle.velocity", SdfShadeType.Float3, SdfShadePhase.Particle),
+        I("particle.position", SdfShadeType.Float3, SdfShadePhase.Particle), I("particle.distance", phase: SdfShadePhase.Particle),
+        I("particle.landed", phase: SdfShadePhase.Particle), I("particle.piece", phase: SdfShadePhase.Particle),
+        I("particle.random", phase: SdfShadePhase.Particle), I("particle.scatter", SdfShadeType.Float3, SdfShadePhase.Particle),
+        I("particle.emission", SdfShadeType.Float3, SdfShadePhase.Particle),
     });
+    /// <summary>The inputs every phase reads alike, the particle phase included: the shading clock and the world's and
+    /// slot's render lanes. Every other phase-free input describes a surface, which a particle has none of.</summary>
+    public static bool ReadsAnywhere(string name) => (name == "clock") || name.StartsWith(value: "lanes.", comparisonType: StringComparison.Ordinal);
     /// <summary>The stamp's edge distances, in the order the view's edge search packs them: the display pixels from the
     /// pixel to the nearest edge of each class on its own surface, <see cref="EdgeFar"/> where none lies within the
     /// search's reach.</summary>

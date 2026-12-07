@@ -268,6 +268,16 @@ function rainBeaded(base, look = rainBeads, wetLane = "rainfallWet") = base with
   ]
 }
 
+// A streak that keeps more of its particle's light than a drop does: `hold` runs from 0, each texel holding the drop
+// for its share of the exposure (the engine's own response), to 1, every texel of the streak returning the particle's
+// whole light, the bright streak a long shutter draws of a lit drop. Pass it as `rainfall(drop: streaked(0.5))`, or as
+// any emitter's `shade`.
+shade template streaked(hold) {
+  particle {
+    light: (particle.emission + (particle.scatter * particle.incident)) * mix(particle.share, 1, hold)
+  }
+}
+
 // The falling rain: streaks filling a cell about each view, falling at a large drop's terminal speed and leaning with
 // the wind. `downpour` is the streaks in a cubic metre at a `rainfall` of one. A streak is as long as a drop travels
 // in `exposure` seconds, the shutter the rain is seen through: its drop returns `scatter` of the light that reaches
@@ -279,6 +289,9 @@ function rainBeaded(base, look = rainBeads, wetLane = "rainfallWet") = base with
 // metres round the eye, a column every `cell`). Where it lands it throws `splash` droplets up and outward for
 // `splashLife` seconds at up to `splashSpeed`. `drips` is the drops in a cubic metre under a dripping edge
 // (`rainfallDrips`) once the surfaces are wet through.
+//
+// `drop` is the shade program a streak's light is written by (its `particle` phase), or null for the engine's own: a
+// drop's emission and scatter, spread over its streak. `streaked(hold)` is the standard's other.
 template rainfall(
   start = 1,
   downpour = 3,
@@ -288,6 +301,7 @@ template rainfall(
   exposure = 0.012,
   scatter = "#DDE6F2",
   phase = 0.8,
+  drop = null,
   seed = 7411,
   reach = 16,
   cell = 0.25,
@@ -422,6 +436,7 @@ template rainfall(
         density: "state.rainfallStreaks"
         scatter: scatter
         phase: phase
+        shade [drop]
         seed: seed
         lands: true
         burst { count: splash, life: splashLife, speed: splashSpeed, lift: 0.75 }

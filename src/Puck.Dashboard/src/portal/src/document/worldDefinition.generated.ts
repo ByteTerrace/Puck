@@ -4154,9 +4154,9 @@ export type SdfShadeParameter = {
 };
 
 /**
- * The entry points of a material's presentation program, in the order a pixel runs them: the surface, each light of its walk, the composition of the lit colour, then the ink drawn over it.
+ * The entry points of a presentation program: a material's, in the order a pixel runs them (the surface, each light of its walk, the composition of the lit colour, then the ink drawn over it), and a particle emitter's (the light one generated particle returns, which the particle pass spreads along its streak).
  */
-export type SdfShadePhase = "Surface" | "Light" | "Compose" | "Ink";
+export type SdfShadePhase = "Surface" | "Light" | "Compose" | "Ink" | "Particle";
 
 /**
  * A structural shape descriptor. Compilation uses the existing solid/paint emission and admission.
@@ -14943,6 +14943,10 @@ export type WorldRenderParticles = {
    * The turn of the cell about the world's up, degrees, so its axes lie along an edge that runs across the world's (a drip line under a diagonal eave). Extent and the fastest axis are the turned cell's; Velocity stays in world axes. Absent is zero.
    */
   yaw?: number;
+  /**
+   * The shade program whose particle phase gives the light each particle returns, written once a particle (its light, what every texel of its streak adds at full coverage) from its particle.* members: the light arriving at it, the share of the exposure a texel holds it for, its speed, place, age and piece, and Scatter and Emission. Absent, a particle returns its emission and its scatter of the light arriving at it, each spread over its streak by that share, as a drop does.
+   */
+  shade?: ShadeReference;
 };
 
 /**

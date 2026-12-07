@@ -552,7 +552,7 @@ internal sealed class WorldShadeLowering {
         throw NotAProgram(expression: expression);
     }
     private static SdfShadeException NotAProgram(ExpressionNode expression) => new(code: "PUCK126",
-        message: DiagnosticText.Compose(example: "'shade: terrain(...)' or 'shade { surface { ... } }'", fix: "Write a call to a shade template, a block of 'surface', 'light' and 'compose' phases, an admitted program, or a list of them", problem: $"This 'shade' is {ExpressionDescription.Of(expression: expression)}{Where(expression: expression)}, which is none of the forms a shade takes"));
+        message: DiagnosticText.Compose(example: "'shade: terrain(...)' or 'shade { surface { ... } }'", fix: "Write a call to a shade template, a block of 'surface', 'light', 'compose', 'ink' or 'particle' phases, an admitted program, or a list of them (a list drops its nulls)", problem: $"This 'shade' is {ExpressionDescription.Of(expression: expression)}{Where(expression: expression)}, which is none of the forms a shade takes"));
     // Where an expression was written, for a refusal inside a template or function the use site does not show.
     private static string Where(ExpressionNode expression) => ((expression.Span is { Line: > 0, Length: > 0 }) ? $" at line {expression.Span.Line.ToString(provider: CultureInfo.InvariantCulture)}, column {expression.Span.Column.ToString(provider: CultureInfo.InvariantCulture)}" : string.Empty);
     // Composes a program held as a value: an admitted definition, the key of a program this compilation lowered, or a list of
@@ -1076,6 +1076,12 @@ internal sealed class WorldShadeLowering {
                     ? $"Read '{material}', the value the row and the earlier programs of its shade list wrote"
                     : $"Read '{name}' in the light, compose or ink phase"),
                 problem: $"'{name}'{where} is read in the surface phase, which is still writing the surface"));
+        }
+        // A particle has no surface: its phase reads its own particle.* members, the clock and the render lanes.
+        if ((m_phase == SdfShadePhase.Particle) && (input.Phase is null) && !SdfShadeOps.ReadsAnywhere(name: name)) {
+            throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(
+                fix: "Read a particle.* member, the clock or a render lane",
+                problem: $"'{name}'{where} describes a surface, and the particle phase shades a particle, which has none"));
         }
         return new("input", Name: name);
     }

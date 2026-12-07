@@ -6,10 +6,11 @@ namespace Puck.SignedDistance;
 /// <summary>The scalar kind and width of a shade register; there are no implicit integer conversions.</summary>
 [System.Text.Json.Serialization.JsonConverter(typeof(Puck.Abstractions.Documents.StrictEnumConverter<SdfShadeType>))]
 public enum SdfShadeType { Float = 1, Float2 = 2, Float3 = 3, Float4 = 4, UInt = 5, UInt3 = 7 }
-/// <summary>The entry points of a material's presentation program, in the order a pixel runs them: the surface, each
-/// light of its walk, the composition of the lit colour, then the ink drawn over it.</summary>
+/// <summary>The entry points of a presentation program: a material's, in the order a pixel runs them (the surface, each
+/// light of its walk, the composition of the lit colour, then the ink drawn over it), and a particle emitter's (the
+/// light one generated particle returns, which the particle pass spreads along its streak).</summary>
 [System.Text.Json.Serialization.JsonConverter(typeof(Puck.Abstractions.Documents.StrictEnumConverter<SdfShadePhase>))]
-public enum SdfShadePhase { Surface, Light, Compose, Ink }
+public enum SdfShadePhase { Surface, Light, Compose, Ink, Particle }
 /// <summary>Inputs whose reads affect frame uploads and cadence, derived only from live canonical ops.</summary>
 [Flags]
 public enum SdfShadeReads : uint {

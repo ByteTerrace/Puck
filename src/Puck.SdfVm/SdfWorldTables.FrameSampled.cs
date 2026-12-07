@@ -58,6 +58,8 @@ public sealed partial class SdfWorldTables {
     private readonly List<SdfParticleEmitter> m_particleEmitters = [];
 
     private int m_sampledEmitterBase;
+    // The shading tail's particle bindings the emitter section was written with (m_particleShadeRevision).
+    private int m_sampledParticleShadeRevision = -1;
     // The ground window the table was last packed from.
     private SdfGroundLattice? m_frameSampledGround;
     private int m_groundBase;
@@ -150,18 +152,20 @@ public sealed partial class SdfWorldTables {
             moved += WriteSampled(word: bandBase, words: scratch);
             m_formBandRowsOwed = (m_formBandCount > 0);
         }
-        if (particlesMoved || (emitterBase != m_sampledEmitterBase)) {
+        if (particlesMoved || (emitterBase != m_sampledEmitterBase) || (m_particleShadeRevision != m_sampledParticleShadeRevision)) {
             var scratch = SampledScratch(words: emitterWords);
 
             ParticleTotal = 0;
             for (var index = 0; (index < m_particleEmitters.Count); index++) {
-                var count = Math.Clamp(value: m_particleEmitters[index].Count, min: 0, max: (SdfParticleEmitter.MaxParticles - ParticleTotal));
+                var emitter = m_particleEmitters[index];
+                var count = Math.Clamp(value: emitter.Count, min: 0, max: (SdfParticleEmitter.MaxParticles - ParticleTotal));
 
-                m_particleEmitters[index].Write(words: scratch.Slice(length: SdfFrameSampled.EmitterWords, start: (index * SdfFrameSampled.EmitterWords)),
-                    count: count, first: ParticleTotal);
+                emitter.Write(words: scratch.Slice(length: SdfFrameSampled.EmitterWords, start: (index * SdfFrameSampled.EmitterWords)),
+                    count: count, first: ParticleTotal, shade: ParticleShadeBindingOf(emitter: emitter));
                 ParticleTotal += count;
             }
             moved += WriteSampled(word: emitterBase, words: scratch);
+            m_sampledParticleShadeRevision = m_particleShadeRevision;
         }
         if ((groundMoved || (groundBase != m_groundBase)) && (frame.Ground is { } ground)) {
             var scratch = SampledScratch(words: ground.Words);
