@@ -339,9 +339,37 @@ public static partial class SdfSkyEnvironment {
         (block.Quality == otherBlock.Quality) &&
         SameLitLayers(block: in block, kindsOnly: false, layers: layers, otherBlock: in otherBlock, otherLayers: otherLayers)
     );
-    // Pairs the layers the lighting sees in order and compares each pair: whole but its detail row and visibility, or only
-    // its kind, blend and mask kind.
-    private static bool SameLitLayers(in SdfSkyBlock block, ReadOnlySpan<SdfSkyLayer> layers, in SdfSkyBlock otherBlock, ReadOnlySpan<SdfSkyLayer> otherLayers, bool kindsOnly) {
+    /// <summary>Returns whether two packed skies send the same light, as the irradiance volume reads it: <see cref="SameMap"/>
+    /// with each cloud layer's wind left out (its drift, shear and spin, which the host integrates every frame). A deck
+    /// that slides is the same deck, and the hemisphere a probe integrates sees it so to within its noise, so a sky whose
+    /// clouds only move relights nothing, while the environment map, which the camera's reflections and fog read, follows
+    /// them (<see cref="SameMap"/>).</summary>
+    /// <param name="block">One sky block.</param>
+    /// <param name="layers">Its layer table.</param>
+    /// <param name="otherBlock">The other sky block.</param>
+    /// <param name="otherLayers">Its layer table.</param>
+    /// <returns><see langword="true"/> when the light of one stands for the other's.</returns>
+    public static bool SameLight(in SdfSkyBlock block, ReadOnlySpan<SdfSkyLayer> layers, in SdfSkyBlock otherBlock, ReadOnlySpan<SdfSkyLayer> otherLayers) => (
+        (block.FrameRight == otherBlock.FrameRight) &&
+        (block.FrameUp == otherBlock.FrameUp) &&
+        (block.FrameForward == otherBlock.FrameForward) &&
+        (block.Quality == otherBlock.Quality) &&
+        SameLitLayers(block: in block, kindsOnly: false, layers: layers, otherBlock: in otherBlock, otherLayers: otherLayers, still: true)
+    );
+    // A layer without its wind: a cloud layer's drift, shear and spin zeroed, any other layer as it is.
+    private static SdfSkyLayer Still(SdfSkyLayer layer) {
+        if (layer.Kind == SdfSkyLayerKind.Clouds) {
+            ref var clouds = ref SdfSky.PayloadOf<SdfSkyClouds>(layer: ref layer);
+
+            clouds.DriftOffset = Vector2.Zero;
+            clouds.ShearOffset = Vector2.Zero;
+            clouds.SpinAngle = 0f;
+        }
+        return layer;
+    }
+    // Pairs the layers the lighting sees in order and compares each pair: whole but its detail row and visibility (and,
+    // `still`, its wind), or only its kind, blend and mask kind.
+    private static bool SameLitLayers(in SdfSkyBlock block, ReadOnlySpan<SdfSkyLayer> layers, in SdfSkyBlock otherBlock, ReadOnlySpan<SdfSkyLayer> otherLayers, bool kindsOnly, bool still = false) {
         var count = Math.Min(val1: ((int)block.LayerCount), val2: layers.Length);
         var otherCount = Math.Min(val1: ((int)otherBlock.LayerCount), val2: otherLayers.Length);
         var other = 0;
@@ -359,7 +387,9 @@ public static partial class SdfSkyEnvironment {
             ref readonly var otherLayer = ref otherLayers[other];
             var same = (kindsOnly
                 ? ((layer.Kind == otherLayer.Kind) && (layer.Blend == otherLayer.Blend) && (layer.Mask == otherLayer.Mask))
-                : ((layer with { Detail = 0u, Visibility = SdfSkyVisibility.Lighting }) == (otherLayer with { Detail = 0u, Visibility = SdfSkyVisibility.Lighting })));
+                : still
+                    ? ((Still(layer: layer) with { Detail = 0u, Visibility = SdfSkyVisibility.Lighting }) == (Still(layer: otherLayer) with { Detail = 0u, Visibility = SdfSkyVisibility.Lighting }))
+                    : ((layer with { Detail = 0u, Visibility = SdfSkyVisibility.Lighting }) == (otherLayer with { Detail = 0u, Visibility = SdfSkyVisibility.Lighting })));
 
             if (!same) { return false; }
             other++;

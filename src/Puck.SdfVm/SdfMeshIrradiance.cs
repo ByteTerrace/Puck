@@ -938,8 +938,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         }
     }
     // The terms that keep the volume settling, naming each into `names` when given; under the gate. A faulted worker,
-    // camera sample or scene build settles nothing: the next Stage reports it.
-    private SdfMeshSettling SettlingTerms(List<string>? names) {
+    // camera sample or scene build settles nothing: the next Stage reports it. The readiness verdict passes `verdict`, which
+    // leaves out a steady camera sample (CameraSampleSteady); a converging frame still waits one out, so its light never
+    // depends on asynchronous progress.
+    private SdfMeshSettling SettlingTerms(List<string>? names, bool verdict = false) {
         var settling = SdfMeshSettling.None;
 
         void Term(bool holds, SdfMeshSettling term, string name) {
@@ -947,7 +949,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             settling |= term;
             names?.Add(item: name);
         }
-        Term(holds: (m_gpuCameraSampleTask is { IsCompleted: false } or { IsFaulted: true }), term: SdfMeshSettling.CameraSample, name: Named(task: m_gpuCameraSampleTask, name: "camera-sample"));
+        Term(holds: ((m_gpuCameraSampleTask is { IsFaulted: true }) || ((m_gpuCameraSampleTask is { IsCompleted: false }) && !(verdict && CameraSampleSteady))), term: SdfMeshSettling.CameraSample, name: Named(task: m_gpuCameraSampleTask, name: "camera-sample"));
         Term(holds: ((m_worker is { IsFaulted: true }) || ((m_worker is { IsCompleted: false }) && (m_owed || !m_filling))), term: SdfMeshSettling.Worker, name: Named(task: m_worker, name: ((names is not null) ? DescribeWorker() : "worker")));
         Term(holds: (m_build is { IsCompleted: false } or { IsFaulted: true }), term: SdfMeshSettling.Build, name: Named(task: m_build, name: "build"));
         Term(holds: RecoveringFromFault, term: SdfMeshSettling.Recovering, name: ((names is null) ? "recovering" : $"recovering-from-{m_fault}"));
@@ -974,6 +976,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         return ((m_gpuTrace?.DescribeWait() is { } wait) ? $"worker{owed}-{wait}" : $"worker{owed}");
     }
+    // Whether the camera sample in flight is the steady state of motion: asked only because what it samples moved (a
+    // camera, or a medium riding a moving shape) under the light, scene and client its standing answer read, which was
+    // asked within the motion span and an interval of now. A moving sampled position re-asks one each LightingInterval for
+    // as long as it moves, so the verdict reads it as recurring work within its bound, as a walking camera's owed probes
+    // are; an answer that falls further behind holds the verdict. Under the gate.
+    private bool CameraSampleSteady => m_gpuCameraSampleSteady && (m_gpuCameraSample is { } answered) &&
+        (Time.GetElapsedTime(startingTimestamp: answered.AskedAt) <= (MotionSpan + LightingInterval));
     // The settling terms that hold, by name, or none; under the gate.
     private string DescribeSettling() {
         var names = new List<string>();
@@ -2760,7 +2769,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
 
         if (skyLit) {
             frame.Sky.Pack(captureLights, frame.FarDistance, m_skyDetails, out skyBlock, m_skyLayers);
-            sameSky = SdfSkyEnvironment.SameMap(block: skyBlock, layers: m_skyLayers, otherBlock: m_lightingSky, otherLayers: m_lightingSkyLayers);
+            sameSky = SdfSkyEnvironment.SameLight(block: skyBlock, layers: m_skyLayers, otherBlock: m_lightingSky, otherLayers: m_lightingSkyLayers);
         }
         // Every frame, whatever the capture below decides.
         ObserveMotion(clock: frame.Clock, directionals: given, layers: m_skyLayers, sky: in skyBlock, skyLit: skyLit);
