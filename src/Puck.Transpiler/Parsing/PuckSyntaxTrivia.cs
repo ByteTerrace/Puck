@@ -83,8 +83,33 @@ public static class PuckSyntaxTrivia {
             _ => node.MapChildren(map: this),
         });
         private int ContentEnd(SyntaxNode node) {
+            if (node is ExpressionNode { Group: { } group }) { return group.Close + 1; }
+            return UngroupedEnd(node);
+        }
+
+        private int UngroupedEnd(SyntaxNode node) {
             var span = SourceLexemes.ContentSpan(m_source, node.Span, m_tokens);
             return span.Offset + span.Length;
+        }
+
+        private static int ContentStart(ExpressionNode expression, bool grouped = true) {
+            while (true) {
+                if (grouped && expression.Group is { } group) { return group.Open; }
+                var first = expression switch {
+                    BinaryExpressionNode binary => binary.Left,
+                    ChainExpressionNode chain => chain.Operands[0],
+                    ConditionalExpressionNode conditional => conditional.Condition,
+                    IndexExpressionNode index => index.Target,
+                    MemberAccessExpressionNode member => member.Target,
+                    RangeExpressionNode range => range.Start,
+                    UnitAnnotationNode annotated => annotated.Value,
+                    WithExpressionNode derived => derived.Base,
+                    _ => null,
+                };
+                if (first is null) { return expression.Offset; }
+                expression = first;
+                grouped = true;
+            }
         }
 
         private int FindNext(int from, char target, int limit = -1) =>
@@ -92,20 +117,41 @@ public static class PuckSyntaxTrivia {
 
         private int MatchDelimiter(int open) => m_tokens.Close(open);
 
-        private IReadOnlyList<TriviaPiece> Comments(int start, int end) =>
-            [.. m_tokens.QuotedAndComments(Math.Max(0, start), Math.Min(end, m_source.Length))
-                .Where(static token => token.IsComment)
-                .Select(token => new TriviaPiece(TriviaKind.Comment, m_source[token.Start..token.End].TrimEnd()))];
+        private IReadOnlyList<TriviaPiece> Comments(int start, int end) {
+            if (start >= end) { return []; }
+            List<TriviaPiece>? pieces = null;
+            var previous = Math.Max(0, start);
+            foreach (var token in m_tokens.QuotedAndComments(previous, Math.Min(end, m_source.Length))) {
+                if (token.IsComment) {
+                    (pieces ??= []).Add(new TriviaPiece(TriviaKind.Comment, m_source[token.Start..token.End].TrimEnd()) {
+                        OnNewLine = m_tokens.HasLineBreak(previous, token.Start),
+                    });
+                }
+                previous = token.End;
+            }
+            return pieces ?? (IReadOnlyList<TriviaPiece>)[];
+        }
 
         private SyntaxTrivia TokenGaps(SyntaxTrivia trivia, int left, int right, string? symbol = null) {
             var token = m_tokens.SkipTrivia(left);
-            if (token >= right || (symbol is not null && !m_source.AsSpan(token).StartsWith(symbol))) {
-                return trivia with { BeforeToken = Comments(left, right) };
-            }
-            return trivia with {
-                BeforeToken = Comments(left, token),
-                AfterToken = Comments(token + (symbol?.Length ?? 1), right),
-            };
+            var found = token < right && (symbol is null || m_source.AsSpan(token).StartsWith(symbol, StringComparison.Ordinal));
+            var before = Comments(left, found ? token : right);
+            var after = found ? Comments(token + (symbol?.Length ?? 1), right) : [];
+            return before.Count == 0 && after.Count == 0 ? trivia : trivia with { BeforeToken = before, AfterToken = after };
+        }
+
+        private SyntaxTrivia TokenGaps(SyntaxTrivia trivia, int left, ExpressionNode right, string? symbol = null) =>
+            TokenGaps(trivia, left, ContentStart(right), symbol);
+
+        private static void AddTokenLink(ref Dictionary<int, SyntaxTrivia>? links, int index, SyntaxTrivia link) {
+            if (!link.IsEmpty) { (links ??= [])[index] = link; }
+        }
+
+        private static SyntaxTrivia WithTokenLinks(SyntaxTrivia trivia, SyntaxTrivia first, SyntaxTrivia? second = null) {
+            Dictionary<int, SyntaxTrivia>? links = null;
+            AddTokenLink(ref links, 0, first);
+            if (second is not null) { AddTokenLink(ref links, 1, second); }
+            return links is null ? trivia : trivia with { TokenLinks = links };
         }
 
         private int NameEnd(int start) {
@@ -148,8 +194,8 @@ public static class PuckSyntaxTrivia {
                 var lexeme = token.End;
 
                 if (lexeme <= index) {
-                    separated = (separated || (character is ',' or ';'));
-                    content = true;
+                    separated |= character is ',' or ';';
+                    content |= character is not (',' or ';');
                     newlines = 0;
                     index++;
 
@@ -425,10 +471,18 @@ public static class PuckSyntaxTrivia {
         }
         public StatementNode VisitStatement(StatementNode statement) {
             switch (statement) {
+                case LetNode { Value: not FunctionExpressionNode } let: {
+                        var name = m_tokens.SkipTrivia(let.Offset + "let".Length);
+                        return let with {
+                            Value = VisitExpression(let.Value),
+                            Trivia = WithTokenLinks(let.Trivia with { AfterToken = Comments(let.Offset + "let".Length, name) },
+                                TokenGaps(SyntaxTrivia.None, NameEnd(name), let.Value)),
+                        };
+                    }
                 case PropertyNode property:
                     return property with {
                         Value = VisitExpression(property.Value),
-                        Trivia = TokenGaps(property.Trivia, NameEnd(property.Offset), property.Value.Offset),
+                        Trivia = TokenGaps(property.Trivia, NameEnd(property.Offset), property.Value),
                     };
                 case TemplateNode template: {
                         var open = FindNext(template.Offset, '(');
@@ -532,7 +586,7 @@ public static class PuckSyntaxTrivia {
             (modifier with { Arguments = VisitArguments(arguments: modifier.Arguments, limit: ContentEnd(node: modifier), openFrom: modifier.Offset) });
         private ArgumentNode VisitArgument(ArgumentNode argument) => argument with {
             Value = VisitExpression(argument.Value),
-            Trivia = argument.Name is null ? argument.Trivia : TokenGaps(argument.Trivia, NameEnd(argument.Offset), argument.Value.Offset, ":"),
+            Trivia = argument.Name is null ? argument.Trivia : TokenGaps(argument.Trivia, NameEnd(argument.Offset), argument.Value, ":"),
         };
 
         private TemplateParameterNode VisitParameter(TemplateParameterNode parameter) => parameter with {
@@ -578,7 +632,14 @@ public static class PuckSyntaxTrivia {
             }
             ++m_expressionDepth;
             try {
-                return VisitExpressionCore(expression: expression);
+                var visited = VisitExpressionCore(expression);
+                if (expression.Group is not { } group) { return visited; }
+                var opening = Comments(group.Open + 1, ContentStart(expression, grouped: false));
+                var closing = Comments(UngroupedEnd(expression), group.Close);
+                return opening.Count == 0 && closing.Count == 0 ? visited :
+                    (ExpressionNode)visited.WithTrivia(visited.Trivia with {
+                        Group = new SyntaxTrivia { BeforeToken = opening, AfterToken = closing },
+                    });
             } finally {
                 --m_expressionDepth;
             }
@@ -638,17 +699,21 @@ public static class PuckSyntaxTrivia {
                         var open = FindNext(NameEnd(name), '(', body.Offset);
                         var close = MatchDelimiter(open);
                         if (close < 0) { return function with { Body = body }; }
+                        var bodyStart = ContentStart(body);
+                        var equals = FindNext(close + 1, '=', bodyStart);
                         var (parameters, inner) = List(function.Parameters, open + 1, close, VisitParameter);
                         return function with {
                             Parameters = parameters,
                             Body = body,
-                            Trivia = function.Trivia with {
+                            Trivia = WithTokenLinks(function.Trivia with {
                                 Header = Comments(function.Offset, name),
                                 BeforeToken = Comments(NameEnd(name), open),
-                                AfterToken = Comments(close + 1, body.Offset),
                                 Inner = inner,
                                 Opening = m_opening,
-                            },
+                            }, new SyntaxTrivia {
+                                BeforeToken = Comments(close + 1, equals < 0 ? bodyStart : equals),
+                                AfterToken = equals < 0 ? [] : Comments(equals + 1, bodyStart),
+                            }),
                         };
                     }
                 case LambdaExpressionNode lambda: {
@@ -662,7 +727,7 @@ public static class PuckSyntaxTrivia {
                             Trivia = lambda.Trivia with {
                                 Header = close < 0 ? [] : Comments(open + 1, close),
                                 BeforeToken = Comments(headEnd, arrow),
-                                AfterToken = Comments(arrow + 2, body.Offset),
+                                AfterToken = Comments(arrow + 2, ContentStart(body)),
                             },
                         };
                     }
@@ -670,25 +735,90 @@ public static class PuckSyntaxTrivia {
                     return binary with {
                         Left = VisitExpression(binary.Left),
                         Right = VisitExpression(binary.Right),
-                        Trivia = TokenGaps(binary.Trivia, ContentEnd(binary.Left), binary.Right.Offset, binary.Operator),
+                        Trivia = TokenGaps(binary.Trivia, ContentEnd(binary.Left), binary.Right, binary.Operator),
+                    };
+                case LetExpressionNode let: {
+                        var name = m_tokens.SkipTrivia(let.Offset + "let".Length);
+                        return let with {
+                            Value = VisitExpression(let.Value),
+                            Body = VisitExpression(let.Body),
+                            Trivia = WithTokenLinks(let.Trivia with { AfterToken = Comments(let.Offset + "let".Length, name) },
+                                TokenGaps(SyntaxTrivia.None, NameEnd(name), let.Value, "="),
+                                TokenGaps(SyntaxTrivia.None, ContentEnd(let.Value), let.Body, "in")),
+                        };
+                    }
+                case ConditionalExpressionNode conditional:
+                    return conditional with {
+                        Condition = VisitExpression(conditional.Condition),
+                        WhenTrue = VisitExpression(conditional.WhenTrue),
+                        WhenFalse = VisitExpression(conditional.WhenFalse),
+                        Trivia = WithTokenLinks(conditional.Trivia,
+                            TokenGaps(SyntaxTrivia.None, ContentEnd(conditional.Condition), conditional.WhenTrue, "?"),
+                            TokenGaps(SyntaxTrivia.None, ContentEnd(conditional.WhenTrue), conditional.WhenFalse, ":")),
                     };
                 // A run's operands are its children at one depth, each operator's comments its own link.
                 case ChainExpressionNode chain: {
                         var operands = new ExpressionNode[chain.Operands.Count];
-                        var links = new SyntaxTrivia[chain.Operators.Count];
+                        Dictionary<int, SyntaxTrivia>? links = null;
 
                         for (var index = 0; (index < operands.Length); index++) {
                             operands[index] = VisitExpression(chain.Operands[index]);
                         }
-                        for (var index = 0; (index < links.Length); index++) {
-                            links[index] = TokenGaps(((index < chain.Links.Count) ? chain.Links[index] : SyntaxTrivia.None), ContentEnd(chain.Operands[index]), chain.Operands[index + 1].Offset, chain.Operators[index]);
+                        for (var index = 0; index < chain.Operators.Count; index++) {
+                            AddTokenLink(ref links, index, TokenGaps(chain.Trivia.TokenLink(index), ContentEnd(chain.Operands[index]), chain.Operands[index + 1], chain.Operators[index]));
                         }
-                        return chain with { Operands = operands, Links = links };
+                        return chain with { Operands = operands, Trivia = links is null ? chain.Trivia : chain.Trivia with { TokenLinks = links } };
                     }
                 case MemberAccessExpressionNode access:
                     return access with {
                         Target = VisitExpression(access.Target),
                         Trivia = TokenGaps(access.Trivia, ContentEnd(access.Target), ContentEnd(access), "."),
+                    };
+                case IndexExpressionNode index: {
+                        var open = ContentEnd(index.Target);
+                        return index with {
+                            Target = VisitExpression(index.Target),
+                            Index = VisitExpression(index.Index),
+                            Trivia = index.Trivia with {
+                                BeforeToken = Comments(open + 1, ContentStart(index.Index)),
+                                AfterToken = Comments(ContentEnd(index.Index), UngroupedEnd(index) - 1),
+                            },
+                        };
+                    }
+                case RangeExpressionNode range:
+                    return range with {
+                        Start = VisitOptional(range.Start),
+                        End = VisitOptional(range.End),
+                        Trivia = TokenGaps(range.Trivia, range.Start is { } start ? ContentEnd(start) : range.Offset,
+                            range.End is { } end ? ContentStart(end) : UngroupedEnd(range), ".."),
+                    };
+                case WithExpressionNode derived:
+                    return derived with {
+                        Base = VisitExpression(derived.Base),
+                        Overrides = VisitExpression(derived.Overrides),
+                        Trivia = TokenGaps(derived.Trivia, ContentEnd(derived.Base), derived.Overrides, "with"),
+                    };
+                case UnaryExpressionNode unary:
+                    return unary with {
+                        Operand = VisitExpression(unary.Operand),
+                        Trivia = unary.Trivia with {
+                            AfterToken = Comments(unary.Offset + unary.Operator.Length, ContentStart(unary.Operand)),
+                        },
+                    };
+                case PrefixChainExpressionNode prefixes: {
+                        Dictionary<int, SyntaxTrivia>? links = null;
+                        var start = prefixes.Offset;
+                        for (var index = 0; index < prefixes.Count; index++) {
+                            var end = start + prefixes.Operator.Length;
+                            start = m_tokens.SkipTrivia(end);
+                            var comments = Comments(end, start);
+                            if (comments.Count > 0) { AddTokenLink(ref links, index, new SyntaxTrivia { AfterToken = comments }); }
+                        }
+                        return prefixes with { Operand = VisitExpression(prefixes.Operand), Trivia = links is null ? prefixes.Trivia : prefixes.Trivia with { TokenLinks = links } };
+                    }
+                case AssetExpressionNode asset:
+                    return asset with {
+                        Trivia = asset.Trivia with { AfterToken = Comments(asset.Offset + "asset".Length, UngroupedEnd(asset)) },
                     };
                 case InterpolatedStringNode interpolated: {
                         var ranges = m_tokens.At(interpolated.Offset).Segments;
@@ -748,7 +878,7 @@ public static class PuckSyntaxTrivia {
         private ExpressionNode VisitHole(ExpressionNode expression, SourceLexemes.Segment range) {
             var visited = VisitExpression(expression);
             return (ExpressionNode)visited.WithTrivia(visited.Trivia with {
-                Leading = Comments(range.Start + 1, expression.Offset),
+                Leading = Comments(range.Start + 1, ContentStart(expression)),
                 Alternate = Comments(ContentEnd(expression), range.End - 1),
             });
         }

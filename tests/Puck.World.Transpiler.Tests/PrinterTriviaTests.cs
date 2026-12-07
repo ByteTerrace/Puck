@@ -1,3 +1,6 @@
+using Puck.Transpiler.Ast;
+using Puck.Transpiler.Formatting;
+using Puck.Transpiler.Parsing;
 using Xunit;
 
 namespace Puck.World.Transpiler.Tests;
@@ -101,6 +104,98 @@ public class PrinterTriviaTests {
             }
 
             """);
+    }
+    [Theory]
+    [InlineData("""
+        function slope(i) = let a = (i + 1) in // Keep the sampled height.
+        // Both endpoints contribute to the depth.
+        let depth = a * 2 in
+        // Read back the depth.
+        depth
+
+        """)]
+    [InlineData("""
+        let clamped = clamp(
+          // Sample to clamp.
+          1, // The current sample.
+          // Inclusive lower bound.
+          0,
+          2 // Inclusive upper bound.
+        )
+
+        """)]
+    [InlineData("""
+        let samples = [
+          // First sample.
+          1, // Measured at the start.
+          // Second sample.
+          2 // Measured at the end.
+        ]
+
+        """)]
+    [InlineData("""
+        let point = {
+          // Easting.
+          x: 1 // Local coordinates.
+          // Northing.
+          y: 2
+        }
+
+        """)]
+    [InlineData("""
+        let extent = true ? // Pick the authored extent.
+          // The selected arm.
+          1 : // The fallback follows.
+          // The inactive arm.
+          2
+
+        """)]
+    [InlineData("""
+        let total = (1 + // Start with the base.
+          // The first increment.
+          2 +
+          /* The second increment. */
+          3)
+
+        """)]
+    [InlineData("""
+        let total = ((1) +
+          // The increment.
+          (2))
+
+        """)]
+    [InlineData("""
+        function slope(i) =
+        // The first binding.
+        let a = i + 1 in a
+
+        """)]
+    [InlineData("""
+        let value = [1][
+          // Read the first element.
+          0 // The array is zero-based.
+        ]
+
+        """)]
+    [InlineData("""
+        let extent = false ? 1 :
+          // The second condition.
+          true ? 2 :
+          // The final arm.
+          3
+
+        """)]
+    public void AnExpressionCommentKeepsItsPart(string expected) {
+        var source = expected.Replace("\n  ", "\n       ", StringComparison.Ordinal);
+        Assert.Equal(expected, PuckFormat.Format(source));
+        RoundTrips(expected);
+    }
+    [Fact]
+    public void ExpressionSpellingForLoweringIgnoresComments() {
+        const string Source = "let value = let a = 1 in // Use the bound value.\na +\n// The offset.\n2\n";
+        var declaration = Assert.IsType<LetNode>(Assert.Single(PuckParser.ParseDocument(Source).Statements));
+
+        Assert.Equal("let a = 1 in a + 2", PuckPrinter.PrintExpression(declaration.Value));
     }
     [Fact]
     public void AnArrayKeepsTheRowsItsAuthorWrote() {
