@@ -72,7 +72,7 @@ public sealed partial class SdfShadeProgram {
                     regs.AsSpan(length: 4, start: at).Fill(value: FixedInterval.Entire);
                     break;
                 default:
-                    SdfShadeIntervals.Bound(evaluator: SdfShadeEvaluators.Presentation, index: index, registers: regs, step: StepOf(value: value));
+                    SdfShadeIntervals.Bound(index: index, registers: regs, step: StepOf(value: value));
                     break;
             }
         }

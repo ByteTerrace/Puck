@@ -46,14 +46,8 @@ public static class SdfShadeIntervals {
     /// <param name="step">The step, an op that is no leaf (<see cref="IsLeaf"/>).</param>
     /// <param name="index">The step's own register.</param>
     /// <param name="registers">The register file, four lanes a register.</param>
-    /// <param name="evaluator">The evaluator whose arithmetic the tape runs in, <see cref="SdfShadeEvaluators.Spatial"/> or
-    /// <see cref="SdfShadeEvaluators.Presentation"/>. The presentation takes two tighter rules: a binary32 <c>saturate</c>
-    /// lands every value, an infinity included, in <c>[0, 1]</c>, so its saturate of an unbounded operand is that range;
-    /// and a <c>mix</c> whose share lies in <c>[0, 1]</c> stays within the hull of its ends. Both hold for the placement
-    /// tier's arithmetic too, which keeps its rules as they stand so that its bounds, and the scatter caps read from them,
-    /// do not move.</param>
     /// <exception cref="ArgumentException"><paramref name="step"/> is a leaf.</exception>
-    public static void Bound(in SdfShadeStep step, int index, Span<FixedInterval> registers, SdfShadeEvaluators evaluator) {
+    public static void Bound(in SdfShadeStep step, int index, Span<FixedInterval> registers) {
         var regs = registers;
         var at = (index * 4);
 
@@ -167,25 +161,29 @@ public static class SdfShadeIntervals {
                 SdfShadeOp.Floor => FixedInterval.Floor(value: a),
                 SdfShadeOp.Ceil => -FixedInterval.Floor(value: -a),
                 SdfShadeOp.Round => FixedInterval.Round(value: a),
-                SdfShadeOp.Saturate => ((a.IsUnbounded && (evaluator == SdfShadeEvaluators.Presentation))
-                    ? UnitInterval
-                    : FixedInterval.Clamp(value: a, minimum: FixedQ4816.Zero, maximum: FixedQ4816.One)),
+                SdfShadeOp.Saturate => Saturate(value: a),
                 SdfShadeOp.Sqrt => FixedInterval.Sqrt(value: FixedInterval.Max(first: a, second: FixedInterval.FromPoint(value: FixedQ4816.Zero))),
                 SdfShadeOp.Sin => FixedInterval.Sin(angle: a),
                 SdfShadeOp.Cos => FixedInterval.Cos(angle: a),
-                SdfShadeOp.Mix => ((evaluator == SdfShadeEvaluators.Presentation) ? Blend(a: a, b: b, c: c) : (a + ((b - a) * c))),
+                SdfShadeOp.Mix => Blend(a: a, b: b, c: c),
                 _ => FixedInterval.Entire,
             };
         }
     }
 
-    // A blend a + (b - a)·c whose share c lies in [0, 1] lies between a and b, so the hull of the two holds it where the
-    // interval form, which reads a twice, widens past both: a film's gloss blended toward a pool's stays between them.
+    internal static FixedInterval Saturate(FixedInterval value) => (value.IsUnbounded
+        ? UnitInterval
+        : FixedInterval.Clamp(value: value, minimum: FixedQ4816.Zero, maximum: FixedQ4816.One));
+
+    // With a representable difference and a unit share, the product rounds between zero and the difference. Both
+    // endpoints are on the fixed grid, so the final sum stays between a and b even when interval addition widens it.
     private static FixedInterval Blend(FixedInterval a, FixedInterval b, FixedInterval c) {
-        var blended = (a + ((b - a) * c));
+        var difference = (b - a);
+        var blended = (a + (difference * c));
+
+        if (difference.IsUnbounded || !UnitInterval.Contains(other: c)) { return blended; }
         var hull = FixedInterval.Union(first: a, second: b);
 
-        if (hull.IsUnbounded || c.IsUnbounded || (c.Lower < FixedQ4816.Zero) || (c.Upper > FixedQ4816.One)) { return blended; }
         return (blended.IsUnbounded
             ? hull
             : new FixedInterval(lower: FixedQ4816.Max(x: blended.Lower, y: hull.Lower), upper: FixedQ4816.Min(x: blended.Upper, y: hull.Upper)));

@@ -389,7 +389,7 @@ public sealed class SdfSpatialProgram {
         Span<FixedInterval> density = stackalloc FixedInterval[3];
 
         if (!OutputBounds(fields: fields, kind: SdfSpatialOutputKind.Density, lanes: density, region: in region)) { return FixedInterval.FromPoint(value: FixedQ4816.One); }
-        return (density[0].IsUnbounded ? SdfShadeIntervals.UnitInterval : FixedInterval.Clamp(value: density[0], minimum: FixedQ4816.Zero, maximum: FixedQ4816.One));
+        return SdfShadeIntervals.Saturate(value: density[0]);
     }
     /// <summary>Bounds one output over a region of candidates, lane by lane: the interval lowering of the same tape.</summary>
     /// <param name="kind">The output.</param>
@@ -624,7 +624,7 @@ public sealed class SdfSpatialProgram {
                     return;
                 }
         }
-        SdfShadeIntervals.Bound(evaluator: SdfShadeEvaluators.Spatial, index: index, registers: regs, step: in step);
+        SdfShadeIntervals.Bound(index: index, registers: regs, step: in step);
     }
     // The box a field step's position register spans, from its three lanes' intervals; false when a lane is unbounded.
     private static bool TrySampledBox(FixedInterval[] regs, int position, out FixedAabb box) {
