@@ -1,5 +1,5 @@
 // A `let` or a function parameter holding one cell's read is that read written in place wherever the body reads it,
-// whether the cell is keyed by a member, a reserved binding or a key the compiler knows.
+// whether the cell is keyed by a member, a reserved binding or a key the compiler knows, and however its row is quoted.
 schema: "puck.world.definition.v1"
 documentId: "pair"
 
@@ -30,6 +30,10 @@ for seat in seats {
 
 rule "tick" {
   total = let c = box.near in c * c + c
+}
+
+rule "quoted" {
+  count = let c = `box`.far in c * c
 }
 
 rule "each" {

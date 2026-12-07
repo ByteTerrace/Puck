@@ -28,6 +28,10 @@ rule "tick" {
   total = box.near * box.near + box.near
 }
 
+rule "quoted" {
+  count = box.far * box.far
+}
+
 rule "each" {
   forEach: step
   step[$each] = box[$each] * 2 + box[$each]

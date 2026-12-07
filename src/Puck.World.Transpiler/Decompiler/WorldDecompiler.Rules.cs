@@ -575,7 +575,7 @@ public static partial class WorldDecompiler {
     }
     private static ExpressionProgram BindSourceOperand(string text, IReadOnlySet<string>? locals = null) {
         var scope = new DocumentScope(vocabulary: WorldDocumentVocabulary.Instance);
-        using var binding = locals is null ? null : WorldDocumentEmitter.BindRuleLocals(scope, locals);
+        using var binding = ((locals is null) ? default : WorldDocumentEmitter.BindRuleLocals(scope, locals));
         var program = WorldDocumentEmitter.BindOperand(PuckParser.CreateOperand(form: DocumentValueForm.Expression, text: text), scope);
         return scope.Diagnostics.HasErrors ? new ExpressionProgram([]) : program;
     }

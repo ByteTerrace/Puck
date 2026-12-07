@@ -165,7 +165,7 @@ public sealed class DocumentBindings<TValue> {
             throw new InvalidOperationException(message: "The empty bindings are shared and bind nothing.");
         }
         if (DocumentKeptEvaluations.Proving || DocumentKeptEvaluations.Recording) {
-            DocumentKeptEvaluations.NoteBindingWrite(serial: m_created);
+            DocumentKeptEvaluations.NoteMadeAt(serial: m_created);
         }
         if ((m_top is null) || m_top.Frozen) {
             m_top = new Frame(parent: (((m_top is not null) && (m_top.Depth >= FlattenDepth)) ? m_top.Flattened() : m_top));
