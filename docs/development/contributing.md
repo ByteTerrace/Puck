@@ -268,7 +268,10 @@ DXC compiles the HLSL sources to SPIR-V and, on Windows, DXIL during the build, 
 - The Codex Windows sandbox reads profile folders through an inherited `CodexSandboxUsers` grant. A folder with inheritance disabled (`%LOCALAPPDATA%/Microsoft SDKs`, `%APPDATA%/NuGet`) fails MSBuild with MSB4184 or NuGet with "unauthorized access"; re-enable inheritance or grant read and execute. A folder a sandboxed run created can end up owned by a `CodexSandbox*` account, failing every job with `helper_unknown_error`: recreate it as the user.
 - A sandbox can refuse the .NET SDK's telemetry registry read (`DeviceIdGetter.GetCachedDeviceId`, `SecurityException`); that is an environment block, not a compile failure.
 - A workspace-only sandbox cannot write the per-user caches. Shader builds accept `PuckShaderCacheDirectory`; `puck counters` needs `world-builds` and `puck laws prove` needs `law-trees`. Report these as setup blocks with no verdict.
-- A sandboxed build reporting CS0016 for an output in its own worktree needs `-p:UseSharedCompilation=false`.
+- A sandboxed build reporting CS0016 for an output in its own worktree needs `-p:UseSharedCompilation=false`. So does
+  any build on a machine where a sandboxed lane is building: the Roslyn compiler server is shared by user, and a build
+  that reuses one a sandboxed lane started writes through that lane's sandbox, failing with CS0016 "Read-only file
+  system" on its own `obj`.
 
 **GPUs and displays**
 
