@@ -81,7 +81,9 @@ icons {
     { name: "key.n", label: "N" }
     { name: "key.q", label: "Q" }
     { name: "key.r", label: "R" }
+    { name: "key.v", label: "V" }
     { name: "key.x", label: "X" }
+    { name: "key.y", label: "Y" }
     { name: "key.z", label: "Z" }
     { name: "key.minus", label: "-" }
     { name: "key.equals", label: "=" }
@@ -159,7 +161,9 @@ icons {
     { source: "keyboard.n", icon: "key.n" }
     { source: "keyboard.q", icon: "key.q" }
     { source: "keyboard.r", icon: "key.r" }
+    { source: "keyboard.v", icon: "key.v" }
     { source: "keyboard.x", icon: "key.x" }
+    { source: "keyboard.y", icon: "key.y" }
     { source: "keyboard.z", icon: "key.z" }
     { source: "keyboard.minus", icon: "key.minus" }
     { source: "keyboard.equals", icon: "key.equals" }

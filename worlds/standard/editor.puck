@@ -10,7 +10,7 @@
 let buildKeys = [
   "keyboard.w", "keyboard.a", "keyboard.s", "keyboard.d", "keyboard.r", "keyboard.f", "keyboard.q", "keyboard.e",
   "keyboard.g", "keyboard.h", "keyboard.minus", "keyboard.equals", "keyboard.n", "keyboard.c", "keyboard.altLeft",
-  "keyboard.z", "keyboard.x", "keyboard.enter"
+  "keyboard.x", "keyboard.v", "keyboard.enter", "keyboard.z"
 ]
 let buildPads = [
   "gamepad.back", "gamepad.buttonNorth", "gamepad.buttonWest", "gamepad.buttonSouth", "gamepad.buttonEast",
@@ -185,13 +185,27 @@ bindingOverlays [
                 id: "editor.hold.prev"
                 label: "Previous"
                 text: "prev"
-                sources ["keyboard.z"]
+                sources ["keyboard.v"]
               }
               {
                 command: "world.place"
                 id: "editor.place"
                 label: "Place"
                 sources ["keyboard.enter", "gamepad.buttonSouth"]
+              }
+              // The keys the construction tool undoes and redoes by. Redo and the pad's undo have no plate: the bar's
+              // slot set is at its ceiling.
+              {
+                command: "world.undo"
+                id: "editor.undo"
+                label: "Undo"
+                sources ["keyboard.z", "gamepad.rightStickPress"]
+              }
+              {
+                command: "world.redo"
+                id: "editor.redo"
+                label: "Redo"
+                sources ["keyboard.y"]
               }
               {
                 command: "world.nudge"

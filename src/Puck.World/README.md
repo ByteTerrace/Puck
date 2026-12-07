@@ -667,7 +667,8 @@ name at the tick boundary as they are from the console.
 | `world.snap on\|off\|toggle\|angle <deg>\|surface on\|off` | N, West | Moves snapping: whether positions snap, the turn step, and whether placing rests on the surface below. |
 | `world.snap reference [<placement>]\|clear` | C | Aligns to a placement's own lattice, drawn as the orange object grid. |
 | `world.snap.invert [on\|off]` | Left Alt, left stick press (held) | Snaps the opposite way while held: free placement with snapping on, the grid with it off. |
-| `world.hold [<creation>\|next\|prev\|none]` | X, Z, East | Sets the creation the seat holds; its view previews it where `world.place` would put it. |
+| `world.undo`, `world.redo` | Z, Y, right stick press (undo) | Takes back the seat's last edit, or puts it back: the keys the construction tool uses. |
+| `world.hold [<creation>\|next\|prev\|none]` | X, V, East | Sets the creation the seat holds; its view previews it where `world.place` would put it. |
 | `world.place [<creation>] [<id>]` | Enter, South | Puts down what the seat holds, where its preview stands. |
 | `world.aim [<creation>]` | | Echoes what `world.place` would put down now, and submits nothing. |
 | `world.nudge [<placement>] x\|y\|z <steps>` | WASD, R, F, d-pad | Moves a placement by whole grid steps. |
