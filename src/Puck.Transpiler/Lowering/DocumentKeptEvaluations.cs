@@ -24,8 +24,8 @@ internal enum DocumentBindingRole : byte {
     Local,
 }
 
-/// <summary>A question about a compilation's state outside its bindings (a catalog the vocabulary keeps in a scope's
-/// annotations) whose answer an evaluation depends on, which a kept evaluation's proof asks again
+/// <summary>A question about state outside a compilation's bindings (a catalog or another annotation a scope holds, a
+/// file the compile read) whose answer an evaluation depends on, which a kept evaluation's proof asks again
 /// (<see cref="DocumentKeptEvaluations.NoteFact"/>).</summary>
 /// <remarks>Two facts that are equal ask the same question. A fact holds nothing of the compilation that asked it, since
 /// a record outlives its compilation.</remarks>
@@ -34,6 +34,13 @@ public interface IDocumentFact {
     bool Shared => false;
     /// <summary>Gets whether the question reads the partially lowered output.</summary>
     bool ReadsOutput => false;
+    /// <summary>Gets whether the question reads the compilation it is asked in; one that reads only what lies outside
+    /// every compilation (the file system) is asked alike in any scope.</summary>
+    bool ReadsScope => true;
+    /// <summary>Notes the question as read again in <paramref name="scope"/> once a proof asked it there and found the
+    /// answer its record holds: every evaluation recorded around the proof rests on it too.</summary>
+    /// <param name="scope">The scope the proof asked in.</param>
+    void NoteProved(DocumentScope scope) => DocumentKeptEvaluations.NoteFact(fact: this, scope: scope);
     /// <summary>Returns the answer to the question in <paramref name="scope"/>, as a digest that is equal exactly when the
     /// answer is.</summary>
     /// <param name="scope">The scope the question is asked in; its annotations hold what is asked about.</param>
@@ -335,7 +342,9 @@ public sealed partial class DocumentKeptEvaluations {
         public int Excluded { get; set; }
         public bool Tainted { get; set; }
         // The annotations of the scope a kept evaluation's proof asks its facts in; null for a barrier.
-        public Dictionary<string, object?>? Annotations { get; private set; }
+        public DocumentAnnotations? Annotations { get; private set; }
+        // The position the kept evaluation's key was made at (DocumentLowering.MemberContext).
+        public object? Position { get; private set; }
         public Dictionary<string, TemplateNode>? Templates { get; private set; }
         public DocumentBindings<ExpressionNode>? DeclarationConstants { get; private set; }
         public DocumentEvaluationBudget? Budget { get; private set; }
@@ -362,7 +371,7 @@ public sealed partial class DocumentKeptEvaluations {
             Facts.Clear();
         }
 
-        public static Recorder Rent(Recorder? parent, bool barrier, long since, int work, long threshold = long.MinValue, long argumentsAt = long.MinValue, bool argumentsKeyed = false, DocumentScope? scope = null, DocumentScope? declaration = null, JsonObject? overlay = null, IReadOnlyDictionary<string, SourceOrigin>? entries = null) {
+        public static Recorder Rent(Recorder? parent, bool barrier, long since, int work, long threshold = long.MinValue, long argumentsAt = long.MinValue, bool argumentsKeyed = false, DocumentScope? scope = null, DocumentScope? declaration = null, JsonObject? overlay = null, IReadOnlyDictionary<string, SourceOrigin>? entries = null, object? position = null) {
             var recorder = (((Spare is { Count: > 0 } spare) ? spare.Pop() : null) ?? new Recorder());
 
             (recorder.Parent, recorder.Barrier, recorder.Since, recorder.Work, recorder.Excluded, recorder.Tainted, recorder.Annotations, recorder.Templates) =
@@ -370,6 +379,7 @@ public sealed partial class DocumentKeptEvaluations {
             (recorder.Id, recorder.Threshold, recorder.ArgumentsAt, recorder.ArgumentsKeyed) = (++NextId, threshold, argumentsAt, argumentsKeyed);
             (recorder.Overlay, recorder.Entries, recorder.InvocationFrame) = (overlay, entries, scope?.Constants.FrameSerial ?? long.MinValue);
             recorder.Budget = scope?.Budget;
+            recorder.Position = position;
             recorder.Scope = scope;
             recorder.Pointer = scope?.CurrentPointer;
             recorder.DeclarationConstants = declaration?.Constants;
@@ -379,6 +389,7 @@ public sealed partial class DocumentKeptEvaluations {
             recorder.Parent = null;
             recorder.Id = 0;
             recorder.Annotations = null;
+            recorder.Position = null;
             recorder.Templates = null;
             recorder.Budget = null;
             recorder.Scope = null;
@@ -498,7 +509,11 @@ public sealed partial class DocumentKeptEvaluations {
             frame.Tainted = true;
         }
     }
-    internal static void NoteBindingWrite(long serial) {
+    /// <summary>Notes a use of state made at <paramref name="serial"/> that no record can hold (a write to a binding frame,
+    /// a read of a cache entry derived from reads of its own): an evaluation being recorded that began after it is not
+    /// kept, since it did not make that state or see the reads that made it, and a proof that uses it fails.</summary>
+    /// <param name="serial">The serial taken on the thread's clock when the state was made (<see cref="MadeNow"/>).</param>
+    public static void NoteMadeAt(long serial) {
         if (Proving && !DocumentBindingSerials.MadeSince(serial: serial, since: ProofSince)) { throw new Unproven(); }
         var threshold = long.MaxValue;
 
@@ -506,6 +521,9 @@ public sealed partial class DocumentKeptEvaluations {
             if (!DocumentBindingSerials.MadeSince(serial: serial, since: frame.Since)) { frame.Tainted = true; }
         }
     }
+    /// <summary>Takes the serial state made now is stamped with, for <see cref="NoteMadeAt"/>.</summary>
+    /// <returns>The serial.</returns>
+    public static long MadeNow() => DocumentBindingSerials.Next();
     /// <summary>Notes a lookup of a name: what it found, or that it found nothing, in a frame each evaluation being
     /// recorded did not make, is one of its reads. The evaluation can prove the lookup only through its declaration's
     /// constants and the frames it made above them.</summary>
@@ -598,7 +616,7 @@ public sealed partial class DocumentKeptEvaluations {
         object? answer = null;
 
         for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
-            if (!(fact.Shared ? ReferenceEquals(objA: frame.Budget, objB: scope.Budget) : ReferenceEquals(objA: frame.Annotations, objB: scope.Annotations))) {
+            if (fact.ReadsScope && !(fact.Shared ? ReferenceEquals(objA: frame.Budget, objB: scope.Budget) : ReferenceEquals(objA: frame.Annotations, objB: scope.Annotations))) {
                 frame.Tainted = true;
                 continue;
             }
@@ -612,11 +630,60 @@ public sealed partial class DocumentKeptEvaluations {
             }
         }
     }
+    /// <summary>Notes a read of a position (<see cref="DocumentAnnotationKind.Context"/>) held at
+    /// <paramref name="serial"/>: nothing to an evaluation that held it itself, nor to one whose key holds it (the
+    /// position its key is made at); a fact to every other evaluation being recorded, which its proof asks again where
+    /// it is served, or, when the key cannot digest the value, a read it cannot hold.</summary>
+    internal static void NoteContext(DocumentAnnotation key, long serial, object? value) {
+        var threshold = long.MaxValue;
+        UInt128? answer = null;
+        var asked = false;
+
+        for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
+            if (DocumentBindingSerials.MadeSince(serial: serial, since: frame.Since) || (key.IsPosition && Equals(objA: value, objB: frame.Position))) { continue; }
+            if (!asked) { (answer, asked) = (key.DigestOf(value: value), true); }
+            if (answer is not { } digest) {
+                frame.Tainted = true;
+            } else if (frame.Facts.Add(item: key.Fact)) {
+                frame.Reads.Add(item: new Found(Field: null, Kind: ReadKind.Fact, Name: string.Empty, Node: digest, Position: key.Fact, State: default));
+            }
+        }
+    }
+    // A file the compile read, as a kept evaluation's proof asks it again: the current answer CompileInputs gives the
+    // same question, which proving records as the compile's read (CompileInputs.Answer).
+    internal sealed record InputFact(CompileInput Question) : IDocumentFact {
+        public bool ReadsScope => false;
+        public UInt128 Ask(DocumentScope scope) {
+            try {
+                return DigestOf(input: CompileInputs.Answer(question: Question));
+            } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+                return UInt128.MaxValue;
+            }
+        }
+        // The answer's digest: what was learned (a kind) and its content or listing hash.
+        public static UInt128 DigestOf(CompileInput input) => Texts(texts: [((int)input.Kind).ToString(provider: CultureInfo.InvariantCulture), input.ContentHash]);
+    }
+    // Tells every evaluation being recorded on this thread each file a read through CompileInputs learned, as a fact.
+    private sealed class InputObserver : ICompileInputObserver {
+        public static InputObserver Instance { get; } = new();
+        public void Read(CompileInput input) {
+            var threshold = long.MaxValue;
+            InputFact? fact = null;
+            var answer = UInt128.Zero;
+
+            for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
+                if (fact is null) { (fact, answer) = (new InputFact(Question: input.Question), InputFact.DigestOf(input: input)); }
+                if (frame.Facts.Add(item: fact)) {
+                    frame.Reads.Add(item: new Found(Field: null, Kind: ReadKind.Fact, Name: string.Empty, Node: answer, Position: fact, State: default));
+                }
+            }
+        }
+    }
     internal static void NoteWrite(DocumentCatalog catalog, DocumentCatalog.IWrite write) {
         var threshold = long.MaxValue;
 
         for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
-            var store = (catalog.Shared ? frame.Budget?.Catalogs : frame.Annotations);
+            var store = (catalog.Shared ? frame.Budget?.Catalogs : frame.Annotations?.Catalogs);
             if (!ReferenceEquals(objA: store?.GetValueOrDefault(key: catalog.Name), objB: catalog)) {
                 frame.Tainted = true;
             } else {
@@ -1104,7 +1171,7 @@ public sealed partial class DocumentKeptEvaluations {
                     if (fact.Ask(scope: scope, overlay: overlay) != read.Digest) {
                         return false;
                     }
-                    NoteFact(fact: fact, scope: scope);
+                    fact.NoteProved(scope: scope);
                     break;
                 case ReadKind.Write:
                     if (!((DocumentCatalog.IWrite)read.Position!).TryApply(scope: scope)) { return false; }
@@ -1151,19 +1218,23 @@ public sealed partial class DocumentKeptEvaluations {
         // for one made before it.
         var since = ((argumentsAt != long.MinValue) ? argumentsAt : DocumentBindingSerials.Next());
         var frame = Recorder.Rent(scope: scope, declaration: definition, argumentsAt: argumentsAt, argumentsKeyed: keyed, barrier: false, parent: Top, since: since, work: budget.Work,
-            overlay: overlay, entries: entries);
+            overlay: overlay, entries: entries, position: key.Position);
         using var depths = budget.MeasureHeight();
         frame.Depth = budget.Depth;
         JsonNode? value = null;
         var finished = false;
 
         Top = frame;
+        // Every file a read through CompileInputs learns while the evaluation runs is one of its facts (InputFact),
+        // whichever reader made the read.
+        var observing = CompileInputs.Observe(observer: InputObserver.Instance);
         // A failure is cleaned up in a finally, never caught and thrown again: each rethrow nests a dispatch of its own
         // on the stack, so a chain of recorded bindings failing deep down would overflow the stack it unwinds.
         try {
             value = evaluate(evaluation);
             finished = true;
         } finally {
+            observing.Dispose();
             if (!finished) {
                 Top = frame.Parent;
                 Recorder.Return(recorder: frame);

@@ -38,6 +38,19 @@ public sealed class EmbeddingLock {
     public int Format { get; } = SupportedFormat;
     /// <summary>Gets the spaces declared in this lock.</summary>
     public Dictionary<string, EmbeddingLockSpace> Spaces { get; } = new(comparer: StringComparer.Ordinal);
+    /// <summary>Gets the digest of what the lock holds now, equal exactly when two locks hold the same spaces, identities
+    /// and entries: the answer a kept evaluation that read the lock proves again
+    /// (<see cref="Puck.Transpiler.Lowering.DocumentAnnotationKind.Input"/>). It is computed from the entries on each
+    /// read.</summary>
+    public UInt128 Digest => Puck.Transpiler.Lowering.DocumentCatalogDigests.Texts(texts: Spaces.OrderBy(keySelector: static space => space.Key, comparer: StringComparer.Ordinal)
+        .SelectMany(selector: static space => new[] {
+            space.Key,
+            space.Value.Identity.Model,
+            space.Value.Identity.Revision,
+            space.Value.Identity.Dimensions.ToString(provider: System.Globalization.CultureInfo.InvariantCulture),
+            space.Value.Entries.Count.ToString(provider: System.Globalization.CultureInfo.InvariantCulture),
+        }.Concat(second: space.Value.Entries.OrderBy(keySelector: static entry => entry.Key, comparer: StringComparer.Ordinal)
+            .SelectMany(selector: static entry => new[] { entry.Key, entry.Value.Text, entry.Value.Vector }))));
 
     /// <summary>Derives the embedding lock file path for a source document path.</summary>
     /// <param name="sourcePath">The source .puck file path.</param>

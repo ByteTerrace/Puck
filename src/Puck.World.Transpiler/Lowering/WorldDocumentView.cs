@@ -13,8 +13,9 @@ namespace Puck.World.Transpiler.Lowering;
 /// expansion so its proof can ask the same question.</remarks>
 /// <param name="root">The object the document's root statements write into.</param>
 internal sealed class WorldDocumentView(JsonObject root) {
-    /// <summary>The annotation a lowering scope holds its view under.</summary>
-    public const string Key = "WorldDocumentView";
+    // The annotation a lowering scope holds its view under. A read of the view proves what it reads through the row
+    // facts below.
+    private static readonly DocumentAnnotation<WorldDocumentView> Key = DocumentAnnotation<WorldDocumentView>.Ledger(name: "WorldDocumentView");
 
     // The overlays being written, innermost last, each with the object its merge lands it in (the root, another overlay,
     // or a member's object): each holds what a template body wrote so far.
@@ -26,7 +27,7 @@ internal sealed class WorldDocumentView(JsonObject root) {
     /// <summary>Holds a view of <paramref name="root"/> in <paramref name="annotations"/>.</summary>
     /// <param name="annotations">The lowering scope's annotations.</param>
     /// <param name="root">The object the document's root statements write into.</param>
-    public static void Install(Dictionary<string, object?> annotations, JsonObject root) => annotations[Key] = new WorldDocumentView(root: root);
+    public static void Install(DocumentAnnotations annotations, JsonObject root) => Key.Set(annotations: annotations, value: new WorldDocumentView(root: root));
     /// <summary>Returns whether <paramref name="target"/> is the object the document's root statements write into, or
     /// an overlay standing for it, so a statement written there stands at the document's root.</summary>
     /// <param name="scope">The lowering scope.</param>
@@ -150,5 +151,5 @@ internal sealed class WorldDocumentView(JsonObject root) {
         public void Dispose() => view?.m_overlays.RemoveAt(index: (view.m_overlays.Count - 1));
     }
 
-    private static WorldDocumentView? Of(DocumentScope scope) => (scope.Annotations.GetValueOrDefault(key: Key) as WorldDocumentView);
+    private static WorldDocumentView? Of(DocumentScope scope) => Key.Read(scope: scope);
 }

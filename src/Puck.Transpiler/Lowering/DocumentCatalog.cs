@@ -58,10 +58,11 @@ public abstract class DocumentCatalog {
         ArgumentNullException.ThrowIfNull(argument: scope);
         ArgumentNullException.ThrowIfNull(argument: create);
         DocumentKeptEvaluations.NoteUnheld();
-        if (!scope.Annotations.TryGetValue(key: name, value: out var held)) {
+        var catalogs = scope.Annotations.Catalogs;
+        if (!catalogs.TryGetValue(key: name, value: out var held)) {
             var made = create();
 
-            scope.Annotations[name] = made;
+            catalogs[name] = made;
             return made;
         }
         return ((held as T) ?? throw new InvalidOperationException(message: $"The annotation '{name}' holds a {held?.GetType().Name ?? "null"}, not a {typeof(T).Name}."));
@@ -74,12 +75,12 @@ public abstract class DocumentCatalog {
     /// <returns>The state, or <see langword="null"/>.</returns>
     public static T? OpaqueOrNull<T>(DocumentScope scope, string name) where T : class {
         ArgumentNullException.ThrowIfNull(argument: scope);
-        if (scope.Annotations.GetValueOrDefault(key: name) is T held) {
+        if (scope.Annotations.Catalogs.GetValueOrDefault(key: name) is T held) {
             DocumentKeptEvaluations.NoteUnheld();
             return held;
         }
         if (DocumentKeptEvaluations.Recording) {
-            if (scope.Annotations.GetValueOrDefault(key: name) is null) {
+            if (scope.Annotations.Catalogs.GetValueOrDefault(key: name) is null) {
                 DocumentKeptEvaluations.NoteFact(fact: new AbsentAnnotation(Name: name), scope: scope);
             } else {
                 DocumentKeptEvaluations.NoteUnheld();
@@ -89,12 +90,12 @@ public abstract class DocumentCatalog {
     }
 
     internal sealed record AbsentAnnotation(string Name) : IDocumentFact {
-        public UInt128 Ask(DocumentScope scope) => (scope.Annotations.GetValueOrDefault(key: Name) is null ? UInt128.Zero : UInt128.One);
+        public UInt128 Ask(DocumentScope scope) => (scope.Annotations.Catalogs.GetValueOrDefault(key: Name) is null ? UInt128.Zero : UInt128.One);
     }
     // A fact about the catalog held under a name, asked of whatever catalog a scope holds under it.
     internal sealed record CatalogFact(string Name, CatalogQuestion Question, string? Key, bool Shared, string Type) : IDocumentFact {
         public UInt128 Ask(DocumentScope scope) =>
-            (Shared ? scope.Budget.Catalogs : scope.Annotations).GetValueOrDefault(key: Name) switch {
+            (Shared ? scope.Budget.Catalogs : scope.Annotations.Catalogs).GetValueOrDefault(key: Name) switch {
                 DocumentCatalog catalog when catalog.ValueType == Type => catalog.Answer(key: Key, question: Question),
                 null when Question is CatalogQuestion.Holds or CatalogQuestion.Count => UInt128.Zero,
                 null when Question == CatalogQuestion.Entries => XxHash128.HashToUInt128(source: []),
@@ -168,7 +169,7 @@ public sealed class DocumentCatalog<TValue> : DocumentCatalog {
         DocumentCatalogEncoding<TValue>? encoding = null) : base(name: name, shared: shared) =>
         (m_entries, m_digest, m_encoding) = (entries, digest, encoding);
 
-    private static Dictionary<string, object?> Store(DocumentScope scope, bool shared) => (shared ? scope.Budget.Catalogs : scope.Annotations);
+    private static Dictionary<string, object?> Store(DocumentScope scope, bool shared) => (shared ? scope.Budget.Catalogs : scope.Annotations.Catalogs);
 
     internal sealed record Write(string Name, string Key, TValue Value, Func<TValue, UInt128> Digest, bool? Added, bool Shared,
         DocumentCatalogEncoding<TValue>? Encoding = null) : IWrite {
@@ -262,17 +263,17 @@ public sealed class DocumentCatalog<TValue> : DocumentCatalog {
     /// <returns>The catalog.</returns>
     /// <exception cref="InvalidOperationException">The annotations hold no catalog of this kind under
     /// <paramref name="name"/>.</exception>
-    public static DocumentCatalog<TValue> In(Dictionary<string, object?> annotations, string name) {
+    public static DocumentCatalog<TValue> In(DocumentAnnotations annotations, string name) {
         ArgumentNullException.ThrowIfNull(argument: annotations);
-        return ((annotations.GetValueOrDefault(key: name) as DocumentCatalog<TValue>) ?? throw new InvalidOperationException(message: $"The annotations hold no catalog of {typeof(TValue).Name} named '{name}'."));
+        return ((annotations.Catalogs.GetValueOrDefault(key: name) as DocumentCatalog<TValue>) ?? throw new InvalidOperationException(message: $"The annotations hold no catalog of {typeof(TValue).Name} named '{name}'."));
     }
     /// <summary>Holds a copy of this catalog in <paramref name="annotations"/> under its name: a nested lowering's own
     /// catalog, which starts as this one and changes apart from it.</summary>
     /// <param name="annotations">The nested lowering's annotations.</param>
-    public void CopyInto(Dictionary<string, object?> annotations) {
+    public void CopyInto(DocumentAnnotations annotations) {
         ArgumentNullException.ThrowIfNull(argument: annotations);
         DocumentKeptEvaluations.NoteUnheld();
-        annotations[Name] = new DocumentCatalog<TValue>(digest: m_digest, entries: new(dictionary: m_entries, comparer: StringComparer.Ordinal), name: Name, encoding: m_encoding);
+        annotations.Catalogs[Name] = new DocumentCatalog<TValue>(digest: m_digest, entries: new(dictionary: m_entries, comparer: StringComparer.Ordinal), name: Name, encoding: m_encoding);
     }
 
     internal bool Holds(DocumentScope scope, string key) {

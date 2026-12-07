@@ -199,10 +199,11 @@ public static partial class WorldDocumentEmitter {
             var reads = 0;
             var crossesFold = false;
             Count(body, inFold: false);
-            // A cell address (IsCellAddress) answers the same at every read of one evaluation and costs one operand read,
-            // the price of the slot read that would replace it, so it is written in place however often the body reads
-            // it: `let c = box.size in c * c` is `box.size * box.size`, and the binding and its initializer are saved. Any
-            // other value keeps its slot. A read that crosses a fold keeps the slot, since a binder inside may hide its name.
+            // A cell address (IsCellAddress) answers the same at every read of one evaluation, and a repeated read that
+            // looks its key up is read once and reused within its evaluation region (ProgramReuse), so it is written in
+            // place however often the body reads it: `let c = box.size in c * c` is `box.size * box.size`, and the binding
+            // and its initializer are saved. Any other value keeps its slot. A read that crosses a fold keeps the slot,
+            // since a binder inside may hide its name.
             if ((!crossesFold && (reads <= 1 || IsCellAddress(value))) ||
                 value is Syntax.Literal or Syntax.BoundLetRead) {
                 return Replace(body);

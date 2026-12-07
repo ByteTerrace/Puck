@@ -189,7 +189,9 @@ public static partial class WorldDocumentEmitter {
     /// when it has any.</param>
     private sealed record TestTarget(string? World, string Document, JsonObject Json, DocumentScope Scope, JsonObject? InheritedState = null);
 
-    private const string InheritedStateAnnotation = "WorldInheritedState";
+    // The composed state section the document inherits through its imports: no fact asks it again, so an evaluation that
+    // reads one is not kept.
+    private static readonly DocumentAnnotation<JsonObject> InheritedStateAnnotation = DocumentAnnotation<JsonObject>.Input(name: "WorldInheritedState");
     private const string TestsAnnotation = "WorldTests";
 
     // The status cell of a generated verdict row: a reserved key the verdict row mints, so no value the expectation
@@ -222,7 +224,7 @@ public static partial class WorldDocumentEmitter {
     // of the same name takes an ordinal so each generated world keeps its own name.
     // A world declaration's own name already heads every world its tests generate, so it brings them unqualified.
     private static void HoistModuleTests(CallExpressionNode call, DocumentScope scope, DocumentScope? invocation, string instance, bool qualify = true) {
-        if (scope.Annotations.GetValueOrDefault(key: "IncludeTests") is false) { return; }
+        if (IncludeTestsAnnotation.Read(scope: scope) is false) { return; }
         if (invocation is null) {
             return;
         }
@@ -443,7 +445,7 @@ public static partial class WorldDocumentEmitter {
     );
 
     private static IReadOnlyList<WorldTestWorld> LowerTests(JsonObject? document, IReadOnlyList<TestWorldSubject>? composition, DocumentScope scope, string stem) {
-        if (scope.Annotations.GetValueOrDefault(key: "IncludeTests") is false) { return []; }
+        if (IncludeTestsAnnotation.Read(scope: scope) is false) { return []; }
         var tests = GetOrCreateTests(scope: scope);
 
         if (tests.Count == 0) {
@@ -556,7 +558,7 @@ public static partial class WorldDocumentEmitter {
             targets = [
                 new TestTarget(
                 Document: name,
-                InheritedState: (scope.Annotations.GetValueOrDefault(key: InheritedStateAnnotation) as JsonObject),
+                InheritedState: InheritedStateAnnotation.Read(scope: scope),
                 Json: ((JsonObject)enclosing.DeepClone()),
                 Scope: scope,
                 World: null

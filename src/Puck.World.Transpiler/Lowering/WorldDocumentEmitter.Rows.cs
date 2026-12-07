@@ -225,21 +225,18 @@ public static partial class WorldDocumentEmitter {
         );
     }
 
-    private const string PlacementRowKey = "WorldPlacementRow";
-
     private sealed class PlacementRowState {
         public bool SawBareSolid;
         public SourceSpan BareSolidSpan;
     }
+    // The placement row lowering here, which a bare `solid` its body writes marks: state no fact can ask about.
+    private static readonly DocumentAnnotation<PlacementRowState> PlacementRowAnnotation = DocumentAnnotation<PlacementRowState>.Context(name: "WorldPlacementRow");
 
     private static JsonObject LowerPlacementRow(BlockNode row, DocumentScope scope) {
-        var outer = scope.Annotations.GetValueOrDefault(key: PlacementRowKey);
         var state = new PlacementRowState();
-
-        scope.Annotations[PlacementRowKey] = state;
         JsonObject rowObj;
 
-        try {
+        using (PlacementRowAnnotation.Hold(scope: scope, value: state)) {
             rowObj = DocumentLowering.At(
                 context: WorldDocumentVocabulary.Relaxed(modelType: typeof(WorldPlacement)),
                 lower: () => LowerBlockToObject(
@@ -248,8 +245,6 @@ public static partial class WorldDocumentEmitter {
                 ),
                 scope: scope
             );
-        } finally {
-            scope.Annotations[PlacementRowKey] = outer;
         }
 
         // Deviates from the addon/shape precedent of mapping a block's quoted name to "name": WorldPlacement's
@@ -360,18 +355,16 @@ public static partial class WorldDocumentEmitter {
     }
 
     // Set while a prototype row lowers, so a construct of the creation document it holds (a shape group) is read as one.
-    private const string PrototypeRowKey = "WorldPrototypeRow";
+    private static readonly DocumentAnnotation<bool?> PrototypeRowAnnotation = DocumentAnnotation<bool?>.Context(name: "WorldPrototypeRow",
+        digest: static prototype => ((prototype == true) ? UInt128.One : (UInt128)2));
 
     // `WorldPrototype.Id` is the block's quoted name, the same way `WorldPlacement.Id` is; `document` is an
     // ordinary nested block reached through `LowerBlockToObject` -> `ProcessStatement` -> `LowerBlock`, so a `shape`
     // statement inside it hits `LowerShapeBlock` the same way one at document root does.
     private static JsonObject LowerPrototypeRow(BlockNode row, DocumentScope scope) {
-        var outer = scope.Annotations.GetValueOrDefault(key: PrototypeRowKey);
-
-        scope.Annotations[PrototypeRowKey] = true;
         JsonObject rowObj;
 
-        try {
+        using (PrototypeRowAnnotation.Hold(scope: scope, value: true)) {
             rowObj = DocumentLowering.At(
                 context: WorldDocumentVocabulary.Relaxed(modelType: typeof(WorldPrototype)),
                 lower: () => LowerBlockToObject(
@@ -380,8 +373,6 @@ public static partial class WorldDocumentEmitter {
                 ),
                 scope: scope
             );
-        } finally {
-            scope.Annotations[PrototypeRowKey] = outer;
         }
 
         if (

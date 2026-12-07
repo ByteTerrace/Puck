@@ -354,6 +354,15 @@ options weighed are in [costing](../../decisions/state-and-language.md#costing).
   room whatever cells the row holds, and it reads that one row for scheduling.
   A shared subprogram is priced once per numeric kind and reused at every call
   site.
+- A cell read costs one unit for the value and one for each table lookup it
+  makes first (`StateCellOperand.AddressLookups`): a literal key of a fixed row
+  reads a slot planned once and costs one, selecting a live row's member adds
+  one, and a key resolved as the rule runs adds two (the key table and the row's
+  slot map) unless it is a lattice or ring position. A repeated read that
+  resolves its key that way is read once and its answer loaded at each later use
+  in the same evaluation region (`ProgramReuse`), priced as a slot read. Each
+  side of a short-circuit operation and each branch of a choice is a region of
+  its own.
 - A transform is priced by the operands it addresses (`TransformWork`): a
   fixed door, then the scratch its kernel leases, the cells it visits, and the
   journal entries its writes record. Rows it never touches don't change its

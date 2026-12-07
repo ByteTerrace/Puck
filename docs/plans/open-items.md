@@ -452,6 +452,13 @@ To run a release:
 
 ### Failing tests to route
 
+Lane red-suites owns this list. Other red tests it confirms or fixes:
+- `Puck.State.Rules.Tests`: binding memo, transform disclosure and numeric
+  promotion;
+- `Puck.State.Tests`: constant-domain faults;
+- `Puck.World.Schema.Tests`: a `$expr:__puckLet0` key, and bard refused by the
+  facts compiler.
+
 Tests stay suspended (the owner's ruling, because agents take them as gospel
 and stop refactoring), so these failures gate nothing. Each is still a
 defect fixed at its cause under general health. Triage each failure by cause: update a test to
@@ -3794,6 +3801,30 @@ rigid solver's interface in `Puck.Physics`, and D12 is the physics lane's.
 Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 `roles` module re-check.
 
+- [high] Rule locals written in place at lowering (`InlinableLocals`,
+  `CollectWrittenRows` and `OperandBinder.InlinedLocal` in
+  `WorldDocumentEmitter.Rules.cs`) compile wrongly in seven cases a
+  cross-family review proved with probe documents:
+  - a transaction's `onFailure` writes are missed;
+  - writes through family selectors and derived boards are missed;
+  - absence and faults move from local setup to the use site;
+  - an enclosing binder captures the reprinted syntax;
+  - an inherited gate keeps a deleted local;
+  - locals are dropped before validation;
+  - a `let` over a quoted row lowers differently from its print.
+
+  No shipped world hits them. Lane lang-inplace-3 takes the inlining out of
+  lowering first, then rebuilds substitution in the rule compiler from compiled
+  write sets, arena dependencies and absence policy.
+- [high] Persisted kept evaluations (`lane/lang-persist`) are held until two
+  conditions hold:
+  - the persisted record encodes the two fact kinds every external read now
+    records: `DocumentKeptEvaluations.InputFact` (a `CompileInput` question: path,
+    kind and declarer prefix) and an annotation read (`DocumentAnnotation.Asked`
+    gives its key, `DocumentAnnotation.Named` finds it again by name);
+  - the empty-store compile's wall time is measured against base, since one
+    unquiet run read 32 s against 18.8 s.
+
 - [low] Toggling an earlier rule with a pool binding from `if 0` to `if 1` makes
   a later, unchanged template's proof miss. `RefusePoolBindingRowCollision` reads
   the catalog count for its write key (`src/Puck.World.Transpiler/Lowering/WorldDocumentEmitter.Rules.cs:1499`).
@@ -3808,15 +3839,12 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
   for any `e` but a whole-number literal) need a cost corpus over bake groups
   and the work sheet.
-- [low] A rule `local` bound to one cell's read (`local c = box.size`) costs a setup
-  read every evaluation plus a slot read per use, where the read written in place
-  costs one read per use, so `local c = box.size` and `when c > 1` price above
-  `when box.size > 1`. A `let … in` over such a read is already written in place
-  (`WorldDocumentEmitter.OperandExpansion.cs`, `IsCellAddress`); a local is not, because
-  its value is taken before the gate and an effect may write the cell before a later
-  effect reads the local (`RuleEvaluator.Effects.cs`, `ReadSources`). Write such a local
-  in place where no effect ahead of a read can write the cell it reads, judged from the
-  effects' write sets, and keep the slot elsewhere.
+- [low] A repeated read that looks its key up is reused only within one evaluation
+  region (`ProgramReuse.Plan`): a read on the left of `and`, `or` or `??` and again in
+  its right side, or before a choice and again in a branch, is looked up twice, where a
+  `let` slot would read it once. The right side runs only after the left, so the left's
+  answer dominates it; let a body's region load an answer its enclosing region stored,
+  so writing such a read in place never costs more than a slot.
 - [low] The core rule compiler and the world's facts compiler each run the same
   name check and ordered traversal in their `CompileAll`
   (`RuleCompiler.CompileAll`, `WorldFactsCompiler.CompileAll`). Make them one,

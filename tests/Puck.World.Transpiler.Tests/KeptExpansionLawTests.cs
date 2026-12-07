@@ -190,6 +190,89 @@ public sealed class KeptExpansionLawTests {
         }
     }
 
+    // A binding the session keeps, whose value carries a file path its module writes.
+    private const string BoardModule = """
+        let files = map(range(0, 16), index => "board.graph.json")
+
+        module board() {
+          views {
+            graph "board" {
+              source: files[3]
+            }
+          }
+        }
+        """;
+
+    private static JsonObject CompileRoot(WorldCompileSession session, string path, Action<WorldCompilation>? inspect = null) {
+        var source = File.ReadAllText(path: path);
+        var compilation = session.Compile(source: source, sourcePath: path, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(condition: compilation.Diagnostics.HasErrors, userMessage: compilation.Diagnostics.FormatReport(sourceText: source));
+        inspect?.Invoke(compilation);
+        return compilation.RequireJson();
+    }
+
+    // What a session kept while compiling a root beside a module reads no answer about that root: served to a root in
+    // another directory, the module's expansion re-expresses its file path for that root, as a compile from nothing does.
+    [Fact]
+    public void AnExpansionKeptBesideOneRootRelocatesItsPathsForARootElsewhere() {
+        using var directory = new TemporaryDirectory();
+        _ = directory.WriteText(name: "modules/board.puck", text: BoardModule);
+        var beside = directory.WriteText(name: "modules/world.puck", text: WorldSources.Header + "import \"board\"\nuse board()\n");
+        var far = directory.WriteText(name: "far/world.puck", text: WorldSources.Header + "import \"../modules/board\"\nuse board()\n");
+        var session = new WorldCompileSession();
+
+        Assert.Equal(expected: "board.graph.json", actual: CompileRoot(path: beside, session: session)["views"]!["graphs"]![0]!["source"]!.GetValue<string>());
+        var served = CompileRoot(path: far, session: session, inspect: static compilation => Assert.True(condition: (compilation.KeptServed > 0)));
+
+        Assert.Equal(expected: CompileRoot(path: far, session: new WorldCompileSession()).ToJsonString(), actual: served.ToJsonString());
+        Assert.Equal(expected: "../modules/board.graph.json", actual: served["views"]!["graphs"]![0]!["source"]!.GetValue<string>());
+    }
+
+    // A file a kept expansion read, by whichever reader (an addon's pin reads its module through CompileInputs), is a fact
+    // of its record: after an edit to the file the expansion runs again and writes what the file holds now; while the
+    // file is unchanged it is served.
+    [Fact]
+    public void AFileAKeptExpansionReadIsAFactOfItsRecord() {
+        using var directory = new TemporaryDirectory();
+        var store = new DocumentKeptEvaluations();
+        var module = directory.PathOf(name: "guest.wat");
+
+        foreach (var (text, served) in (ReadOnlySpan<(string, bool)>)[("(module)", false), ("(module)", true), ("(module (func))", false), ("(module)", true)]) {
+            var bytes = Encoding.UTF8.GetBytes(s: text);
+
+            _ = directory.WriteBytes(bytes: bytes, name: "guest.wat");
+            var scope = Scope(store: store);
+            var result = Expand(scope: scope, sink: (_, target, _) => target["hash"] = Puck.Assets.ContentPin.Compute(content: Puck.Assets.CompileInputs.ReadAllBytes(path: module)).ToString());
+
+            Assert.Equal(expected: Puck.Assets.ContentPin.Compute(content: bytes).ToString(), actual: result["hash"]!.GetValue<string>());
+            Assert.Equal(expected: served, actual: (scope.Budget.KeptServed > 0));
+        }
+    }
+
+    private static readonly DocumentAnnotation<string> LawInput = DocumentAnnotation<string>.Input(name: "KeptExpansionLawInput", digest: DocumentCatalogDigests.Text);
+    private static readonly DocumentAnnotation<string> LawPosition = DocumentAnnotation<string>.Context(name: "KeptExpansionLawPosition", digest: DocumentCatalogDigests.Text);
+
+    // An annotation a kept expansion read is a fact of its record, an input wherever it was set and a position held
+    // before the expansion began: served only where the annotation holds what it held.
+    [Fact]
+    public void AnAnnotationAKeptExpansionReadIsAFactOfItsRecord() {
+        foreach (var key in (ReadOnlySpan<DocumentAnnotation<string>>)[LawInput, LawPosition]) {
+            var store = new DocumentKeptEvaluations();
+
+            foreach (var (value, served) in (ReadOnlySpan<(string, bool)>)[("a", false), ("a", true), ("b", false), ("a", true)]) {
+                var scope = Scope(store: store);
+                using var held = ((key.Kind == DocumentAnnotationKind.Context) ? key.Hold(scope: scope, value: value) : default);
+
+                if (key.Kind == DocumentAnnotationKind.Input) { key.Set(scope: scope, value: value); }
+                var result = Expand(scope: scope, sink: (_, target, local) => target["read"] = key.Read(scope: local));
+
+                Assert.Equal(expected: value, actual: result["read"]!.GetValue<string>());
+                Assert.Equal(expected: served, actual: (scope.Budget.KeptServed > 0));
+            }
+        }
+    }
+
     private static JsonValue NonScalarElement(string spelling) {
         using var document = JsonDocument.Parse(json: spelling);
         // JsonValue.Create rejects containers directly. A vocabulary can still supply a wrapped element.

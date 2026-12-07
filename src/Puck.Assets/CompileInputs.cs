@@ -82,6 +82,13 @@ public sealed class CompileReadMeter(Action? countStamp = null, Action? countCon
         countContent?.Invoke();
     }
 }
+/// <summary>Learns each fact a read on its thread makes through <see cref="CompileInputs"/>
+/// (<see cref="CompileInputs.Observe"/>).</summary>
+public interface ICompileInputObserver {
+    /// <summary>Learns one fact a read made, on the reading thread, as the read makes it.</summary>
+    /// <param name="input">The fact.</param>
+    void Read(CompileInput input);
+}
 /// <summary>The facts one compile read, in first-read order, each recorded once.</summary>
 public sealed class CompileInputLog {
     private readonly List<CompileInput> m_inputs = [];
@@ -156,6 +163,9 @@ public static class CompileInputs {
     private static readonly AsyncLocal<PassMemo?> Passing = new();
     // The meters the calling flow is measured into, innermost first (Measure).
     private static readonly AmbientStack<CompileReadMeter> Metered = new();
+    // The observer every fact read on this thread is told (Observe).
+    [ThreadStatic]
+    private static ICompileInputObserver? Observer;
     private static long RecordedCount;
 
     /// <summary>Gets the meter of every read the door has made in this process, on any flow.</summary>
@@ -194,11 +204,15 @@ public static class CompileInputs {
         public ConcurrentDictionary<(string Declarer, string Directory), (string Hash, object Value)> Claims { get; } = new();
     }
 
+    // Each fact is told to the observer of the reading thread (Observe) and recorded in every log the flow records into.
     private static void Add(CompileInput input) {
+        Observer?.Read(input: input);
         for (var frame = Recording.Top; (frame is not null); frame = frame.Parent) {
             frame.Value.Add(input: input);
         }
     }
+    // Whether a fact read now reaches anyone: a log the flow records into, or the thread's observer.
+    private static bool Observed => ((Recording.Top is not null) || (Observer is not null));
     // One stat: a file's length, or zero for a directory, and the entry's last write and creation.
     private static Stamp StampOf(FileSystemInfo entry) {
         CountStamp();
@@ -597,8 +611,14 @@ public static class CompileInputs {
     private static T Unrecorded<T>(Func<T> read) => Unrecorded(read: static read => read(), state: read);
     private static T Unrecorded<TState, T>(TState state, Func<TState, T> read) {
         using var unrecorded = Recording.Clear();
+        var observer = Observer;
 
-        return read(arg: state);
+        Observer = null;
+        try {
+            return read(arg: state);
+        } finally {
+            Observer = observer;
+        }
     }
     /// <summary>Reads what the file at <paramref name="path"/> declares through <paramref name="learn"/>, recording
     /// the declaration (<see cref="CompileInputKind.Declaration"/>) under the registered declarer named
@@ -638,7 +658,7 @@ public static class CompileInputs {
             var value = learn(arg1: digest, arg2: reader.Read);
 
             // Only a recording keeps the fact: a source-watch poll proves the declaration again with nothing to record.
-            if (Recording.Top is not null) {
+            if (Observed) {
                 Add(input: new CompileInput(ContentHash: DeclaredHash(declare: declare.Declare, declarer: declarer, digest: digest, read: reader.Read), Kind: CompileInputKind.Declaration, Path: path));
             }
 
@@ -720,7 +740,7 @@ public static class CompileInputs {
     /// <param name="path">The path the bytes came from.</param>
     /// <param name="content">The bytes read, whole.</param>
     public static void Note(string path, ReadOnlySpan<byte> content) {
-        if (Recording.Top is null) {
+        if (!Observed) {
             return;
         }
 
@@ -753,7 +773,7 @@ public static class CompileInputs {
                 return false;
             }
         }
-        if (Recording.Top is not null) {
+        if (Observed) {
             foreach (var input in inputs) {
                 Add(input: input);
             }
@@ -837,6 +857,42 @@ public static class CompileInputs {
     /// <returns>The scope that ends the recording.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="log"/> is <see langword="null"/>.</exception>
     public static AmbientScope<AmbientStack<CompileInputLog>.Frame?> Record(CompileInputLog log) => Recording.Push(value: log);
+    /// <summary>Tells <paramref name="observer"/> every fact a read on the calling thread learns, as it is learned, until
+    /// the returned scope is disposed, in place of the observer the thread had: the one way an evaluation that keeps
+    /// what it read learns which files it read, whatever reader made the read. A read whose facts are not the
+    /// compile's (a declarer's own reads, <see cref="Claim{T}"/>) tells no observer.</summary>
+    /// <param name="observer">The observer, or <see langword="null"/> for none.</param>
+    /// <returns>The scope that restores the thread's previous observer.</returns>
+    public static ObserverScope Observe(ICompileInputObserver? observer) {
+        var previous = Observer;
+
+        Observer = observer;
+        return new ObserverScope(previous: previous);
+    }
+    /// <summary>Returns the current answer to <paramref name="question"/> (<see cref="Current"/>), recording it as a
+    /// fact of the compile in every log the flow records into and telling the thread's observer: what proving that a
+    /// kept evaluation's file read still stands reads, so a compile served the evaluation rests on the file as the
+    /// compile that read it did.</summary>
+    /// <param name="question">The fact whose path and kind name the question (<see cref="CompileInput.Question"/>).</param>
+    /// <returns>The current fact.</returns>
+    /// <exception cref="IOException">The file or directory cannot be read.</exception>
+    /// <exception cref="UnauthorizedAccessException">Access to the file or directory is refused.</exception>
+    public static CompileInput Answer(CompileInput question) {
+        var answer = Current(query: question.Question, read: out _);
+
+        Add(input: answer);
+        return answer;
+    }
+
+    /// <summary>Restores the observer a thread had before <see cref="Observe"/> when disposed.</summary>
+    public readonly struct ObserverScope : IDisposable {
+        private readonly ICompileInputObserver? m_previous;
+
+        internal ObserverScope(ICompileInputObserver? previous) => m_previous = previous;
+
+        /// <summary>Restores the thread's previous observer.</summary>
+        public void Dispose() => Observer = m_previous;
+    }
 
     /// <summary>Opens a pass on the calling flow, and every flow it starts, until the returned scope is disposed: within
     /// it each file's existence and digest and each directory's listing is read from the file system at most once, the

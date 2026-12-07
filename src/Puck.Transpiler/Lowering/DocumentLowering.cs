@@ -743,12 +743,18 @@ public static partial class DocumentLowering {
         }
         return ((IReadOnlyList<PropertyNode>?)kept ?? record.Properties);
     }
-    /// <summary>The annotation holding the position the value being lowered fills (<see cref="MemberContext"/>). A
-    /// scope that lowers with annotations of its own, as a module instance does, copies it from where it stands.</summary>
-    public const string MemberContextKey = "MemberContext";
+    /// <summary>Gets the annotation holding the position the value being lowered fills (<see cref="MemberContext"/>),
+    /// the position a kept evaluation's key is made at. A scope that lowers with annotations of its own, as a module
+    /// instance does, shares it from where it stands (<see cref="DocumentAnnotations.Share"/>).</summary>
+    public static DocumentAnnotation<object> MemberContextAnnotation { get; } = DocumentAnnotation<object>.Position(name: "MemberContext");
 
-    private const string CallingFunctionsKey = "CallingFunctions";
-    private const string MemberOriginsKey = "MemberOrigins";
+    // The functions being expanded where a scope is read now. A kept evaluation proves a read of it itself: it records
+    // what it expanded (NoteExpansion), and is served only where none of that is being expanded.
+    private static readonly DocumentAnnotation<HashSet<SyntaxNode>> CallingFunctions = DocumentAnnotation<HashSet<SyntaxNode>>.Ledger(name: "CallingFunctions");
+    // Which source wrote each member of an object the lowering built. A kept evaluation carries the origins its value's
+    // objects hold (NoteMemberOrigin and its record's marks).
+    private static readonly DocumentAnnotation<Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>>> MemberOriginsAnnotation =
+        DocumentAnnotation<Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>>>.Ledger(name: "MemberOrigins");
 
     /// <summary>Returns the value function a name calls in this scope.</summary>
     /// <param name="name">The called name.</param>
@@ -858,9 +864,9 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(argument: function);
         ArgumentNullException.ThrowIfNull(argument: scope);
         ArgumentNullException.ThrowIfNull(argument: expand);
-        if (scope.Annotations.GetValueOrDefault(key: CallingFunctionsKey) is not HashSet<SyntaxNode> calling) {
+        if (CallingFunctions.Read(scope: scope) is not { } calling) {
             calling = new HashSet<SyntaxNode>(comparer: ReferenceEqualityComparer.Instance);
-            scope.Annotations[CallingFunctionsKey] = calling;
+            CallingFunctions.Set(scope: scope, value: calling);
         }
         if (!calling.Add(item: function)) {
             scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: DiagnosticText.Compose(
@@ -882,7 +888,7 @@ public static partial class DocumentLowering {
     /// <returns>A copy of the declarations being expanded (<see cref="ExpandFunction"/>).</returns>
     public static SyntaxNode[] ExpandingFunctions(DocumentScope scope) {
         ArgumentNullException.ThrowIfNull(argument: scope);
-        return ((scope.Annotations.GetValueOrDefault(key: CallingFunctionsKey) is HashSet<SyntaxNode> calling) ? [.. calling] : []);
+        return ((CallingFunctions.Read(scope: scope) is { } calling) ? [.. calling] : []);
     }
     /// <summary>Lowers a lazily bound argument as if at its call site: the functions expanded since it was bound (the
     /// callee reading it, and anything the callee called) are set aside for the duration, so `f(f(x))` is two calls,
@@ -896,7 +902,7 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(argument: scope);
         ArgumentNullException.ThrowIfNull(argument: atBinding);
         ArgumentNullException.ThrowIfNull(argument: expand);
-        if ((scope.Annotations.GetValueOrDefault(key: CallingFunctionsKey) is not HashSet<SyntaxNode> calling) || (calling.Count == atBinding.Count)) { return expand(); }
+        if ((CallingFunctions.Read(scope: scope) is not { } calling) || (calling.Count == atBinding.Count)) { return expand(); }
         var since = calling.Where(predicate: name => !atBinding.Contains(value: name, comparer: ReferenceEqualityComparer.Instance)).ToArray();
 
         foreach (var name in since) { calling.Remove(item: name); }
@@ -933,7 +939,7 @@ public static partial class DocumentLowering {
     }
     // Whether `function` is being expanded where `scope` reads (ExpandFunction): a call of it there would recur.
     internal static bool IsExpanding(DocumentScope scope, SyntaxNode function) =>
-        ((scope.Annotations.GetValueOrDefault(key: CallingFunctionsKey) is HashSet<SyntaxNode> calling) && calling.Contains(item: function));
+        ((CallingFunctions.Read(scope: scope) is { } calling) && calling.Contains(item: function));
 
     /// <summary>Gets the position the value being lowered fills, in the vocabulary's own terms.</summary>
     /// <param name="scope">The lowering scope.</param>
@@ -941,7 +947,7 @@ public static partial class DocumentLowering {
     public static object? MemberContext(DocumentScope scope) {
         ArgumentNullException.ThrowIfNull(argument: scope);
 
-        return scope.Annotations.GetValueOrDefault(key: MemberContextKey);
+        return MemberContextAnnotation.Read(scope: scope);
     }
     /// <summary>Lowers one member of an object or a call in the member's one spelling: the vocabulary says what the
     /// member holds, a misspelling is refused, and the value is lowered at the member's own position.</summary>
@@ -1024,16 +1030,10 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(argument: lower);
         ArgumentNullException.ThrowIfNull(argument: scope);
 
-        var outer = MemberContext(scope: scope);
-
         // A position the vocabulary reads more than its identity at makes what lowers there no kept evaluation's.
-        scope.Annotations[MemberContextKey] = context;
+        using var held = MemberContextAnnotation.Hold(scope: scope, value: context);
 
-        try {
-            return lower(arg: state);
-        } finally {
-            scope.Annotations[MemberContextKey] = outer;
-        }
+        return lower(arg: state);
     }
     /// <summary>Evaluates an expression at no position, so what it holds is classified where it lands rather than where
     /// it is read: a binding's value, kept for every reading, or a file path re-expressed from the source that wrote
@@ -2002,12 +2002,11 @@ public static partial class DocumentLowering {
     }
     // Origins belong to the objects written by lowering. The kept door copies those reachable from its overlay.
     internal static Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> MemberOrigins(DocumentScope scope) {
-        if (scope.Annotations.GetValueOrDefault(key: MemberOriginsKey) is Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> origins) {
+        if (MemberOriginsAnnotation.Read(scope: scope) is { } origins) {
             return origins;
         }
         origins = new(comparer: ReferenceEqualityComparer.Instance);
-        if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofAssignment(table: scope.Annotations, key: MemberOriginsKey); }
-        scope.Annotations[MemberOriginsKey] = origins;
+        MemberOriginsAnnotation.Set(scope: scope, value: origins);
         return origins;
     }
 
@@ -2425,7 +2424,7 @@ public static partial class DocumentLowering {
         JsonObject target,
         DocumentScope scope,
         Action<StatementNode, JsonObject, DocumentScope> sink,
-        Dictionary<string, object?>? annotations = null,
+        DocumentAnnotations? annotations = null,
         Func<TemplateParameterNode, ExpressionNode, DocumentScope, ExpressionNode>? bindArgument = null,
         Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation = null,
         bool inRuleBody = false
@@ -2548,7 +2547,7 @@ public static partial class DocumentLowering {
     private static IEnumerable<(StatementNode Statement, DocumentScope Scope)> TemplateStatements(
         CallExpressionNode call,
         DocumentScope scope,
-        Dictionary<string, object?>? annotations,
+        DocumentAnnotations? annotations,
         Func<TemplateParameterNode, ExpressionNode, DocumentScope, ExpressionNode>? bindArgument,
         Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation,
         bool inRuleBody
@@ -2566,7 +2565,7 @@ public static partial class DocumentLowering {
     private static TemplateInvocation? BindTemplate(
         CallExpressionNode call,
         DocumentScope scope,
-        Dictionary<string, object?>? annotations,
+        DocumentAnnotations? annotations,
         Func<TemplateParameterNode, ExpressionNode, DocumentScope, ExpressionNode>? bindArgument,
         Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation,
         bool inRuleBody
@@ -2599,7 +2598,7 @@ public static partial class DocumentLowering {
     private static TemplateInvocation? BindTemplate(
         CallExpressionNode call,
         DocumentScope scope,
-        Dictionary<string, object?>? annotations,
+        DocumentAnnotations? annotations,
         Func<TemplateParameterNode, ExpressionNode, DocumentScope, ExpressionNode>? bindArgument,
         Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation,
         bool inRuleBody,
@@ -2664,7 +2663,7 @@ public static partial class DocumentLowering {
     private static TemplateInvocation? BindTemplateBody(
         CallExpressionNode call,
         DocumentScope scope,
-        Dictionary<string, object?>? annotations,
+        DocumentAnnotations? annotations,
         Func<TemplateParameterNode, ExpressionNode, DocumentScope, ExpressionNode>? bindArgument,
         Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation,
         TemplateNode template,

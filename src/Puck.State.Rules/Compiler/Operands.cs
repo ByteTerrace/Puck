@@ -24,6 +24,7 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
         RowFrom = rowFrom;
         RowOrdinal = rowOrdinal;
         ReadsByPosition = (positional && (keyFrom is { } reference) && SpellsPosition(reference: in reference));
+        AddressLookups = Lookups(rowFrom: rowFrom, keyFrom: keyFrom, readsByPosition: ReadsByPosition);
         m_addresses = OperandAddress.List(
             first: rowFrom?.Index,
             second: keyFrom,
@@ -37,9 +38,16 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
         RowFrom = read.RowFrom;
         RowOrdinal = read.RowOrdinal;
         ReadsByPosition = read.ReadsByPosition;
+        AddressLookups = read.AddressLookups;
         m_addresses = read.m_addresses;
         UnheldAbsent = true;
     }
+
+    // What Read looks up before it reads the cell's value: a member of a live row is selected from its family or
+    // table (one lookup), and a key resolved as it runs is found through the key table and the row's slot map (two),
+    // where a lattice or ring position is its own slot and a literal key of a fixed row reads a slot planned once.
+    private static int Lookups(LiveRow? rowFrom, CompiledCellRef? keyFrom, bool readsByPosition) =>
+        (((rowFrom is null) ? 0 : 1) + ((readsByPosition || ((rowFrom is null) && (keyFrom is null))) ? 0 : 2));
 
     /// <summary>Returns this read with a cell the row does not hold reading as the absent fact rather than zero, for a
     /// read whose consumer answers absence (the left side of <c>??</c>, or <c>isAbsent</c>).</summary>
@@ -68,6 +76,10 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
     /// <summary>Gets a value indicating whether a cell the row does not hold reads as the absent fact rather than zero
     /// (<see cref="AnsweringAbsence"/>).</summary>
     public bool UnheldAbsent { get; }
+    /// <summary>Gets the table lookups one read makes before it reads the value: one to select a live row's member, and
+    /// two to resolve a key that is not a lattice or ring position (the key table, then the row's slot map). Zero for a
+    /// literal key of a fixed row, whose slot is planned once.</summary>
+    public int AddressLookups { get; }
 
     /// <inheritdoc/>
     public override void CollectReads(List<CellAccess> into) {
@@ -91,7 +103,9 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
         );
     }
     /// <inheritdoc/>
-    public override RuleWork Cost(IRuleCostContext context) => 1L;
+    /// <remarks>One unit for the value and one for each of <see cref="AddressLookups"/>, so a keyed read prices above
+    /// a slot read, and a repeated one is read once and reused within its program (<c>ProgramReuse</c>).</remarks>
+    public override RuleWork Cost(IRuleCostContext context) => (1L + AddressLookups);
     /// <inheritdoc/>
     public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) {
         var next = 0;
