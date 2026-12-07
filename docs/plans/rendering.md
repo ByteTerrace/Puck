@@ -667,8 +667,7 @@ other per-device cost; the anchored cell is the emitter's `extent` about `at`, i
   or one a 2×2 block), as `WorldQualityPreset` fields the standard's tables set and `world.quality` writes; the 2^18
   ceiling stays the kernel's.
 - An anchored emitter takes a turn (`yaw`, degrees about the world's up), so its cell lies along its edge, and lands
-  on the first surface below its cell's top, which [P24](#p24-rain-shelter-along-the-way-the-rain-falls)'s entry for
-  the cell answers.
+  on whatever its view shows below its lip ([P24](#p24-rain-shelter-along-the-way-the-rain-falls)'s landing).
 
 **Neutral defaults and authored surface.** An emitter's defaults stay a white unlit disc of one unit, and `yaw`
 defaults to 0. A tier that names no particle fields draws at the kernel's ceiling at half scale.
@@ -697,37 +696,40 @@ what stands over a point for the rain, and its shape limits every reader:
 - A speaker cannot read the cover over the listener, so the rain's hiss is as loud under the porch as in the yard;
   only an authored bed at a typed centre and radius (`rainfallPatter`) knows where a roof is.
 
-**The question.** What stands between a point and the sky along the way the rain falls, and where does a falling
-thing first meet a surface?
+**The questions.** Two, which the ground window answered together. Is a point open to the sky along the way the rain
+falls? And where does a falling thing first meet a surface?
 
-**What answers it today.** The ground window, for the rain (static, one height, the first view). The world's shadow
-solution (`SdfWorldShadows`) answers the same question for each shadowing directional light: depth layers drawn along
-the light's way over a box about each view's anchor, from the meshes the frame draws, kept by rectangles where a
-caster moves, and read by every view. The map's top-down picture keeps `WorldGroundHeights`: a map asks for the
-ground's height, not for shelter.
+**What answers them today.** The ground window answers both, for the rain (static, one height, the first view). The
+world's shadow solution (`SdfWorldShadows`) answers the first for each shadowing directional light: depth layers drawn
+along the light's way over a box about each view's anchor, from the meshes the frame draws, kept by rectangles where a
+caster moves, and read by every view. Each view's own visibility records (the surface pass's ray distance and normal a
+pixel) answer the second for everything the view shows, which is every landing anyone can see. The map's top-down
+picture keeps `WorldGroundHeights`: a map asks for the ground's height, not for shelter.
 
-**The design.** Shelter is a depth entry drawn along the rain's way: an entry of the world's shadow solution whose
-direction is a landing emitter's transport direction rather than a light's, over a box about each view's anchor as
-wide as the emitter's cell. It holds everything the frame draws, moving casters included, and follows every view. Its
-readers:
-- A landing particle stops at the entry's depth along its path, so slanted rain reaches under an eave exactly as far
-  as it falls, and its burst leaves along the surface's normal, from the entry's depth gradient.
-- A shade program's `surface.overhead` becomes the surface's shelter along the rain's way (`surface.sheltered`, 0 open
-  to 1 covered), the entry's filtered visibility at the surface point.
-- An anchored emitter's entry is its own cell's: a depth entry whose near plane is the cell's top, along its fall, so a
-  drip lands on the first surface below its lip whatever stands over it.
-- The listener's shelter is the share of the entry's texels about the listener that are covered, read back once a
-  frame, which a speaker's gain binds as `listener.sheltered`.
+**The design.**
+- *Cover* is a depth entry of the world's shadow solution drawn along a landing emitter's transport direction rather
+  than a light's, over a box about each view's anchor as wide as the emitter's cell. It holds everything the frame
+  draws, moving casters included, and follows every view. A falling particle in its shadow is not drawn. A shade
+  program's `surface.overhead` becomes `surface.sheltered` (0 open to 1 covered), the entry's filtered visibility at
+  the surface point, so slanted rain wets under an eave exactly as far as it falls. The listener's shelter is the
+  share of the entry's texels about the listener that are covered, read back once a frame, which a speaker's gain binds
+  as `listener.sheltered`.
+- *Landing* reads the view's depth: a particle whose closed form stands behind the surface its pixel shows walks back
+  along its path in screen space to where it crossed in front of it, which gives the time since it landed (the burst's
+  age, as today's closed form) and the place; the burst leaves along that pixel's normal from its visibility record.
+  An anchored emitter (a drip) takes no cover test, since it comes from under its eave, and lands the same way on
+  whatever its view shows below its lip. A landing no view can see throws no burst anyone could see.
 
 The ground window and its sampled-table section are deleted with their last reader; the map producer keeps
 `WorldGroundHeights`.
 
-**Neutral default and authored surface.** No landing emitter, no entry: nothing is drawn, a particle lands on nothing
-and `surface.sheltered` reads open. `render.ground` gives way to the emitter's own `lands { texels }` (the entry's
-resolution over its cell).
+**Neutral default and authored surface.** No landing emitter, no entry: nothing is drawn and `surface.sheltered`
+reads open. `render.ground` gives way to the emitter's own `lands { texels }` (the cover entry's resolution over its
+cell).
 
-**Budget.** A still world draws an entry once; a walking body costs the rectangles its shelter sweeps, as a shadow
-does. One 512² depth layer a view's anchor (1 MiB). The readback is one value a frame.
+**Budget.** A still world draws a cover entry once; a walking body costs the rectangles its shelter sweeps, as a
+shadow does. One 512² depth layer a view's anchor (1 MiB). Landing costs a particle a few depth reads where today it
+reads up to eight ground columns. The readback is one value a frame.
 
 **Done when.** In the waystation, a leaning downpour wets a strip under the porch's open side and the floor deeper in
 stays dry (`world.view.pick` reads the wetness at both); a body standing in the open leaves a dry shadow at its feet;
