@@ -224,12 +224,16 @@ in the frame.
 - **Probes.** A probe sits at the centre of a world cell: 1 m apart in a
   48×16×48 window at High, 2 m apart in a
   32×12×32 window at Medium, each probe 144 rays. Two coarser levels nest
-  about it at every tier (`SdfMeshIrradiance.LevelsOf`): a storey level of
-  4 m × 2 m × 4 m cells over 32×24×32, a 128 m × 48 m × 128 m window whose 2 m
-  vertical spacing stands a probe plane in every storey 2.4 m or taller, and a
-  32×12×32 window of 32 m cells reaching 1,024 m. Each level's window centres on the cameras of every view
+  about it at every tier (`SdfMeshIrradiance.LevelsOf`): a middle level of
+  32×24×32 cells, spaced 4 m on every axis unless the world authors otherwise
+  (`render.indirect.window.middleSpacing`), and a 32×12×32 window of 32 m cells
+  reaching 1,024 m. The standard spaces the middle level 4 m × 2 m × 4 m, a
+  128 m × 48 m × 128 m window whose 2 m vertical spacing stands a probe plane in
+  every storey 2.4 m or taller. Each level's window centres on the cameras of every view
   the residency renders when they fit in its middle, and on the first view's
-  alone when they do not, and is toroidal: a cell's probe lives in the slot its
+  alone when they do not; the finest leads that view's gaze by the share of its
+  width the world authors (`render.indirect.window.lookAhead`, a quarter in the
+  standard, none by default). Every window is toroidal: a cell's probe lives in the slot its
   coordinates name modulo the window's size, keyed by the cell, so a camera move
   rewrites only the slots of the cells it brings in, and views reject a slot
   holding another cell's probe.
@@ -260,7 +264,9 @@ in the frame.
   apply as described above. A probe
   stands at its cell's centre unless that lies inside geometry or within
   `SdfMeshIrradianceProbe.Clearance` (0.1 m) of a surface: then the trace moves
-  it to the nearest point of its cell that stands clear, carries the offset in
+  it to the first clear point of a fixed set of trials in its cell, nearest the
+  centre first (`PlaceBatch`), so the point is a deterministic clear one, not
+  always the nearest. It carries the offset in
   its record, and every read (direction, distance, depth tests) uses where it
   stands while its trilinear share stays the cell's. A probe no point of its
   cell frees (its rays mostly meet back faces wherever they start) is invalid and
@@ -354,8 +360,10 @@ in the frame.
   view of another world read that world's own volume, at the tier its
   `render.indirect` authors, so its meter, fixtures and bounce are its own.
 - **What an edit costs.** Probes are cached by cell, so a static world traces
-  each cell once per lighting, and a camera returning to a place reads its
-  cached probes at once. The scene is two-level: each distinct geometry (a
+  each cell once per scene, and a lighting change relights the cached hits. A
+  camera returning to a place reads the probes still in its level's cache and
+  its device hit slots; one whose slot another cell took since, or whose hits
+  the device evicted, is traced again. The scene is two-level: each distinct geometry (a
   mesh's positions and indices) holds its own hierarchy in the mesh's frame,
   and a top hierarchy indexes each draw's subtrees of at most 1,024 triangles,
   carrying the draw's transform and material base. A change of the static
@@ -372,8 +380,8 @@ in the frame.
   (`render.indirect.budget`: probes relit and traced a frame, and the lighting
   age past which the volume prints `[sdf.mesh-gi] behind`), so a day's moving
   sun keeps the relight cycling over the window and overload lengthens the
-  lighting's age, never the frame. `world.budget` prints the age's median and
-  oldest. The part of each probe's light the point and spot lights and the
+  lighting's age, never the frame. `world.budget` prints each level's ages and
+  `debt-due=`, the time until the earliest owed relight leaves its bound. The part of each probe's light the point and spot lights and the
   emitting patches send is kept while they hold still, so a moving sun relights only the
   directional light and the bounce. `render.indirect.lightingGrid` optionally
   snaps indirect captures: `directionDegrees` steps directional azimuth and

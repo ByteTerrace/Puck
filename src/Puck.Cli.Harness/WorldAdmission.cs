@@ -89,8 +89,8 @@ public static class WorldAdmission {
     /// <param name="stage">Receives what the wait is on, or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Stops the wait.</param>
     /// <param name="checkout">The start's checkout, or null for the current checkout.</param>
-    /// <param name="reserved">Receives the reservation of a start that runs in a process that already stands
-    /// (<see cref="HostReservationSink"/>), or <see langword="null"/>.</param>
+    /// <param name="reserved">Receives the admitted start's reservation (<see cref="HostReservationSink"/>), or
+    /// <see langword="null"/> for a caller that owns none, which reserves nothing.</param>
     /// <returns><see langword="true"/> once admitted; <see langword="false"/> when the bound passed first.</returns>
     internal static Task<bool> TryAdmitAsync(string step, bool device, bool heavySuite, HostStartProfile kind, TimeSpan? bound, bool reserve, Action<string>? stage, CancellationToken cancellationToken, string? checkout = null, HostReservationSink? reserved = null) {
         if (Installed is not { } admit) { return Task.FromResult(result: true); }

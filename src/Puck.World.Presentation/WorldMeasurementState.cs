@@ -40,7 +40,7 @@ public readonly record struct WorldMeasurementReasons(string? Settling, string? 
 /// <summary>
 /// The World's one settled-state answer (<see cref="IMeasurementState"/>): computes whether the running World is at
 /// rest for measurement from the five conditions every reading requires — bakes done, every residency landed, shade
-/// programs specialized, lighting settled (<see cref="SdfMeshIrradiance.MeasurementPending()"/>: at rest with its
+/// programs specialized, lighting settled (<see cref="SdfProbeReadiness.Settled"/>: at rest with its
 /// history filled while nothing moves, its owed work within its bound while the lighting or the views move), and the GPU clock at
 /// speed — or names every condition that is still moving, by kind (<see cref="Reasons"/>). A headless host composes no
 /// renderer and is always settled.
@@ -96,8 +96,8 @@ public sealed class WorldMeasurementState(WorldScreenBinder binder, WorldGpuTimi
             if (node.ShadePendingSummary is { } shade) {
                 settling.Add(item: $"shaders: {prefix}{shade}");
             }
-            if (node.MeshIrradiance.MeasurementPending(behind: out var behind) is { } lighting) {
-                (behind ? device : settling).Add(item: $"lighting: {prefix}{lighting}");
+            if (node.MeshIrradiance.Readiness is { Pending: { } lighting } readiness) {
+                (readiness.Behind ? device : settling).Add(item: $"lighting: {prefix}{lighting}");
             }
         }
         return new WorldMeasurementReasons(Clock: gpuTiming.LowClockReason(), Device: Joined(parts: device), Settling: Joined(parts: settling));

@@ -10,13 +10,21 @@ namespace Puck.SdfVm;
 /// reverse map, and a probe lookup ORs its corners' masks and walks the set bits.
 /// <para>The buffer holds, in words: a header of <see cref="HeaderWords"/>, the slots it covers in
 /// <see cref="SlotsWord"/> and each level's <see cref="LevelWords"/> from <see cref="LevelWord"/>; then each level's table
-/// and reverse map (the keyed words, uploaded whole when a table changes); then each level's masks, a level's slots in
-/// slot order, <see cref="MaskWordsOf"/> its table's count words a slot. A buffer whose slots word is zero keys nothing,
-/// and every light reads visible.</para>
+/// and reverse map (the keyed words, uploaded whole when a table changes) in a keyed region of a power-of-two capacity;
+/// then the masks, a slot's at its slot times <see cref="MostMaskWords"/> past the region, <see cref="MaskWordsOf"/> its
+/// level's table count words of it used. A table holds at most <see cref="MostLights"/> lights, so the masks take the
+/// volume's slots times <see cref="MostMaskWords"/> words however many lights the frame holds, and a level's masks stand
+/// where they are while another level's table or the keyed words change within the region's capacity. A buffer whose
+/// slots word is zero keys nothing, and every light reads visible.</para>
 /// <para>Invariant: a mask is read only under the map it was written with. A table change (a window's move, a light added,
-/// removed or moved, a relayout) uploads the keyed words and rebuilds every mask from the device table's list plane
+/// removed or moved, a relayout) uploads the keyed words and rebuilds the masks of each level whose table changed, every
+/// level's where the masks moved (a relayout or the keyed region's growth), from the device table's list plane
 /// (<see cref="SdfMeshIrradianceProbe.ListPlaneWord"/>) in one submission, before any later reader runs.</para></summary>
 public static class SdfMeshProbeLightMasks {
+    /// <summary>The most lights one level's table holds.</summary>
+    public const int MostLights = 256;
+    /// <summary>The words each slot's mask is laid out at: <see cref="MaskWordsOf"/> of <see cref="MostLights"/>.</summary>
+    public const int MostMaskWords = ((MostLights / UnitBits) * (UnitBits / 32));
     /// <summary>The header word holding the slots the masks cover: the volume's slots under the layout they were keyed
     /// for, zero when nothing is keyed.</summary>
     public const int SlotsWord = 0;
