@@ -312,10 +312,11 @@ before the next.
      band's edge lies about nine metres out at the lab's threshold. What is left is the lab's: where the yard's
      hollows lie against the lanterns, read from captures of the lantern and cobbles views.
 9. The frame bar. The lab's route (`waystation-walk`) misses the Steam Machine's 16.7 ms bar: at the lantern view
-   the frame's `views` pass alone takes about 9.5 ms, of which the shade programs' path is about 4.8 ms (every
-   program-specialized views kernel compiles to the 256-register ceiling and runs at four waves a SIMD, where the
-   plain kernel takes 168 and six), and the screen reflections take 1.7 ms of their own. The program path is the
-   frame's first cut; the rest is the per-pixel pipeline [the frame budget](frame-budget.md) works on.
+   the frame's `views` pass took about 9.5 ms, of which the shade programs' path was about 4.8 ms, because the boot
+   unit held every program in one kernel at the 256-register ceiling. Each program now gets its own kernel at the plain
+   kernel's 168 registers ([the frame budget](frame-budget.md)'s step 0), and an unquiet reading put `views` at
+   7.3 ms; the quiet route reading is owed. The rest is the per-pixel pipeline the frame budget works on: `surface`
+   3.0, `resolve` 2.65, `views-filter` 2.1 and the screen reflections 1.7 ms at that view.
 
 ## Engine gaps it meets
 
