@@ -452,6 +452,13 @@ To run a release:
 
 ### Failing tests to route
 
+Lane red-suites owns this list. Other red tests it confirms or fixes:
+- `Puck.State.Rules.Tests`: binding memo, transform disclosure and numeric
+  promotion;
+- `Puck.State.Tests`: constant-domain faults;
+- `Puck.World.Schema.Tests`: a `$expr:__puckLet0` key, and bard refused by the
+  facts compiler.
+
 Tests stay suspended (the owner's ruling, because agents take them as gospel
 and stop refactoring), so these failures gate nothing. Each is still a
 defect fixed at its cause under general health. Triage each failure by cause: update a test to
@@ -3793,6 +3800,30 @@ rigid solver's interface in `Puck.Physics`, and D12 is the physics lane's.
 
 Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 `roles` module re-check.
+
+- [high] Rule locals written in place at lowering (`InlinableLocals`,
+  `CollectWrittenRows` and `OperandBinder.InlinedLocal` in
+  `WorldDocumentEmitter.Rules.cs`) compile wrongly in seven cases a
+  cross-family review proved with probe documents:
+  - a transaction's `onFailure` writes are missed;
+  - writes through family selectors and derived boards are missed;
+  - absence and faults move from local setup to the use site;
+  - an enclosing binder captures the reprinted syntax;
+  - an inherited gate keeps a deleted local;
+  - locals are dropped before validation;
+  - a `let` over a quoted row lowers differently from its print.
+
+  No shipped world hits them. Lane lang-inplace-3 takes the inlining out of
+  lowering first, then rebuilds substitution in the rule compiler from compiled
+  write sets, arena dependencies and absence policy.
+- [high] Persisted kept evaluations (`lane/lang-persist`) are held until two
+  conditions hold:
+  - every external read a kept door makes is a recorded fact. Lane lang-facts
+    fixes the document directory read in `NoteWrittenString` and the addon bytes
+    read in `ResolveAddonHash`; both already miss in one process that compiles
+    roots in different directories, or in a long-lived session;
+  - the empty-store compile's wall time is measured against base, since one
+    unquiet run read 32 s against 18.8 s.
 
 - [low] Toggling an earlier rule with a pool binding from `if 0` to `if 1` makes
   a later, unchanged template's proof miss. `RefusePoolBindingRowCollision` reads
