@@ -120,6 +120,11 @@ public static partial class SdfWorldPackage {
     /// and readiness), so every surface the view shows wears the program the view binds it to; zero for a view that wears
     /// its materials' own (<c>uint</c>).</summary>
     public const string ShadeView = "shadeView";
+    /// <summary>The first vector of the view's gloss table in the appearance words (<c>SdfShadeGlossTable</c>): one vector a
+    /// material, standing for the material's row 23 (the glossiest point its surface can take under the program it wears),
+    /// where the view binds its materials a program of its own or a world default shades a material without one; zero for
+    /// a view that reads each material's row (<c>uint</c>).</summary>
+    public const string ShadeGloss = "shadeGloss";
     /// <summary>The world default's canonical 256-bit identity, carried as two uint4 rows.</summary>
     public const string ShadeIdentity = "shadeIdentity";
     /// <summary>The default's conservative shadow demand, including unassigned base wrap.</summary>
@@ -466,8 +471,9 @@ public static partial class SdfWorldPackage {
         Value(name: ShadePrograms, type: ShaderValueType.Uint),
         Value(name: ShadeDefault, type: ShaderValueType.Uint4),
         Value(name: ShadeView, type: ShaderValueType.Uint),
+        Value(name: ShadeGloss, type: ShaderValueType.Uint),
         // A shade program's identity: one uint4 per 16 bytes of its identity key.
-        ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, name: ShadeIdentity, type: ShaderValueType.Uint4, length: (Puck.Maths.IdentityKeyBuilder.SizeInBytes / 16)),
+        ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: (Puck.Maths.IdentityKeyBuilder.SizeInBytes / 16), name: ShadeIdentity, type: ShaderValueType.Uint4),
         Value(name: ShadeDemand, type: ShaderValueType.Float4),
         Value(name: ShadeBinWidths, type: ShaderValueType.Uint4),
         Value(name: StyleMode, type: ShaderValueType.Float),
@@ -798,6 +804,7 @@ public static partial class SdfWorldPackage {
         OutputAccesses: [RenderGraphPortAccess.ColorAttachmentWrite, RenderGraphPortAccess.ColorAttachmentWrite],
         Outputs: [new ResourceReference(Name: target), new ResourceReference(Name: depth)]
     );
+
     /// <summary>The names of the fragment's passes and versions.</summary>
     public static partial class Parts {
         /// <summary>The mesh pass drawing the frame's mesh draws into the mesh visibility target.</summary>

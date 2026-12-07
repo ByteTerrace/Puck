@@ -78,6 +78,34 @@ uint sdfShadeBindingRow(int material, uint materialBase) {
     return (passGroup.shadeView != 0u) ? (passGroup.shadeView + (2u * (uint)material)) : (materialBase + 32u);
 }
 #endif
+
+// The glossiest point a material's surface can take before views runs its program (SdfShadeGloss), which the passes
+// that decide earlier how glossy a pixel is read in place of the row's own values: the least roughness and the greatest
+// specular, metal and coat its row and the program it wears can produce. The material's row 23 carries it under its own
+// program (SdfAppearance.Pack); a view whose materials wear other programs (its own bindings, or a world default over a
+// material without one) names a table of its own, one vector a material (passGroup.shadeGloss, SdfShadeGlossTable). With
+// the programs off no program runs, and the row's own values stand. The envelope is the program's, not the pixel's: a
+// row whose program can write a mirror anywhere reads as the mirror everywhere. The envelope as (roughness, specular,
+// metal, coat), or `row` with the programs off or for a material the table does not hold.
+#ifndef PUCK_SHADER_INTERFACE_SDF_SKY_ENVIRONMENT
+float4 sdfMaterialGloss(int material, float4 row) {
+    uint materialBase;
+
+    if ((passGroup.shadePrograms == 0u) || !sdfMaterialBase(material, materialBase)) {
+        return row;
+    }
+    return asfloat(sdfWords[(passGroup.shadeGloss != 0u) ? (passGroup.shadeGloss + (uint)material) : (materialBase + 23u)]);
+}
+// A loaded material (sdfMaterialLoad) with its envelope's gloss in place of its row's.
+void sdfMaterialEnvelope(int material, inout SdfMaterialData data) {
+    float4 gloss = sdfMaterialGloss(material, float4(data.roughness, data.specular, data.metal, data.coat));
+
+    data.roughness = gloss.x;
+    data.specular = gloss.y;
+    data.metal = gloss.z;
+    data.coat = gloss.w;
+}
+#endif
 // A material's wrap share alone (row 2's y), zero for a material the table does not hold: the surface pass reads it to
 // know how far past the terminator the material's diffuse response reaches.
 #ifdef SDF_SURFACE_PASS

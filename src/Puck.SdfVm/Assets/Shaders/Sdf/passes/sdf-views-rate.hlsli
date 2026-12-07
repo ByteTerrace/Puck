@@ -109,6 +109,8 @@ bool sdfViewsRateSurveyBegin(bool decides, uint2 local, bool active, bool hit, u
                 if (keys.y < SDF_SCREEN_MATERIAL) {
                     SdfMaterialData material = sdfMaterialLoad((int)keys.y);
 
+                    // The lobe the material's program can narrow to, which views writes after this survey.
+                    sdfMaterialEnvelope((int)keys.y, material);
                     word |= (((material.roughness < 0.2) && ((material.specular > 0.0) || (material.metal > 0.0) || (material.coat > 0.0)))
                         ? 0u : SdfViewsRateStill);
                 }

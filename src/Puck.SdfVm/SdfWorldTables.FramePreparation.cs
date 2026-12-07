@@ -13,18 +13,18 @@ public sealed partial class SdfWorldTables {
     private bool m_slotRateCodesPacked;
 
     private void EnsureDynamicTransformCapacity(int count) {
-        if (count > m_dynamicTransformCapacity) { GrowDynamicTransforms(count); }
+        if (count > m_dynamicTransformCapacity) { GrowDynamicTransforms(count: count); }
     }
     // Prepares both grown tables before publishing their capacity or retiring any buffer. A failed allocation leaves
     // the previous tables usable, so the next frame can retry the same growth.
     private void GrowDynamicTransforms(int count) {
         if (count > (SdfProgram.MaxDynamicTransformSlot + 1)) { throw new InvalidOperationException(message: $"The frame needs {count} transform slots, beyond the packed slot representation."); }
-        var capacity = (int)GpuCapacity.Grown(m_dynamicTransformCapacity, count, SdfProgram.MaxDynamicTransformSlot + 1, divisor: 1);
-        var bytes = (long)capacity * DynamicTransformByteLength;
+        var capacity = ((int)GpuCapacity.Grown(m_dynamicTransformCapacity, count, (SdfProgram.MaxDynamicTransformSlot + 1), divisor: 1));
+        var bytes = (((long)capacity) * DynamicTransformByteLength);
 
         // Neither retirement allocates after the region has grown.
         m_retired.Reserve(count: 2);
-        m_previousDynamicTransforms.Fit((ulong)bytes, previous => {
+        m_previousDynamicTransforms.Fit(bytes: ((ulong)bytes), retirePrevious: previous => {
             Retire(replaced: m_dynamicTransformRegion.Grow(byteCount: bytes), carryingRegion: m_dynamicTransformRegion);
             Retire(previous);
         });
@@ -48,7 +48,8 @@ public sealed partial class SdfWorldTables {
         var moved = frame.MovedTransforms;
 
         var count = transforms.Count;
-        EnsureDynamicTransformCapacity(count);
+
+        EnsureDynamicTransformCapacity(count: count);
         var everything = m_dynamicCursor.Collect(moved?.Changes, frame.MovedTransformsSerial, transforms, count, 0,
             m_owedTransforms, m_reseatedTransforms, force: !m_dynamicTransformsPacked);
 
@@ -172,6 +173,7 @@ public sealed partial class SdfWorldTables {
     /// <summary>Gets the revision of the bounded media's table, which moves whenever a pack changes a medium's words (its
     /// advection and pulse integrate from the frame's clock).</summary>
     public long VolumeContentRevision => m_volumeRegion.ContentRevision;
+
     // The volume table as the frame before packed it, which names the bounded media that moved (SdfCadenceMoves).
     private byte[] m_ledgerVolumes = [];
 
@@ -181,7 +183,7 @@ public sealed partial class SdfWorldTables {
             for (var index = 0; (index < count); index++) {
                 var entry = (index * VolumeByteLength);
 
-                if (!m_volumeScratch.AsSpan(start: entry, length: VolumeByteLength).SequenceEqual(other: m_ledgerVolumes.AsSpan(start: entry, length: VolumeByteLength))) {
+                if (!m_volumeScratch.AsSpan(length: VolumeByteLength, start: entry).SequenceEqual(other: m_ledgerVolumes.AsSpan(length: VolumeByteLength, start: entry))) {
                     m_cadenceMoves.Note(input: $"volume[{index}]");
                 }
             }
@@ -241,7 +243,7 @@ public sealed partial class SdfWorldTables {
             floats[(b + 44)] = volume.Spread; floats[(b + 45)] = volume.Fade; floats[(b + 46)] = volume.NoiseCell; floats[(b + 47)] = volume.NoiseDepth;
             // Rows 12 to 14: the scene's light about the medium (SdfVolumeLight.RowsOf), zero until it is sampled.
             if (VolumeLight is { } volumeLight) {
-                MemoryMarshal.Cast<Vector4, float>(span: volumeLight.RowsOf(index: index)).CopyTo(destination: floats.Slice(start: (b + 48), length: 12));
+                MemoryMarshal.Cast<Vector4, float>(span: volumeLight.RowsOf(index: index)).CopyTo(destination: floats.Slice(length: 12, start: (b + 48)));
             }
             for (var stop = 0; (stop < volume.Ramp.Count); stop++) {
                 var row = ((b + 24) + (stop * 4));
@@ -258,8 +260,10 @@ public sealed partial class SdfWorldTables {
     public SdfVolumeLight? VolumeLight { get; set; }
     /// <summary>Gets or sets the SDF debug view mode every pass block carries; 0 renders the final lit image.</summary>
     public int DebugMode { get; set; }
+
     /// <summary>Gets or sets what the debug view reads beside its mode, which every pass block carries.</summary>
     public DebugViewOptions DebugOptions { get; set; } = DebugViewOptions.Default;
+
     /// <summary>Gets or sets the exposures of the views of the latest packed frame, which their pass blocks carry; none
     /// exposes every view by one.</summary>
     public SdfViewExposures? ViewExposures { get; set; }
@@ -272,7 +276,7 @@ public sealed partial class SdfWorldTables {
         DebugOptions: DebugOptions,
         Exposures: ViewExposures,
         Field: m_fieldValues,
-        FrameLightCount: (uint)m_faceLightBase,
+        FrameLightCount: ((uint)m_faceLightBase),
         InstanceMaskWordCount: InstanceMaskWordCount,
         Lights: m_shadedLights,
         MeshDraws: (m_hitBoundForced ? 0u : MeshDrawCount),
@@ -280,7 +284,8 @@ public sealed partial class SdfWorldTables {
         ScreenCount: BoundScreenCount(),
         ShadeDefaultFirst: m_shadeDefaultFirst,
         ShadeDefaultReady: m_shadeDefaultReady,
-        ShadeViews: m_shadeViewFirsts
+        ShadeViews: m_shadeViewFirsts,
+        ShadeGlosses: m_shadeGlossFirsts
     );
 
     // Frames still to prepare with the hit door's bound forced to zero, and whether the frame being prepared is one.
@@ -344,7 +349,7 @@ public sealed partial class SdfWorldTables {
         }
         if (SdfPoseOverlay.SetCount(views: frame.Views) > MostPoseSets) {
             throw new ArgumentException(
-                message: $"A frame's views carry at most {MostPoseSets - 1} distinct pose overlays.",
+                message: $"A frame's views carry at most {(MostPoseSets - 1)} distinct pose overlays.",
                 paramName: nameof(frame)
             );
         }
@@ -371,7 +376,7 @@ public sealed partial class SdfWorldTables {
             );
         }
 
-        Span<long> marks = stackalloc long[PackSteps.Length + 1];
+        Span<long> marks = stackalloc long[(PackSteps.Length + 1)];
 
         marks[0] = Stopwatch.GetTimestamp();
         PackScreenReaches(frame: frame);
@@ -402,6 +407,7 @@ public sealed partial class SdfWorldTables {
         marks[6] = Stopwatch.GetTimestamp();
         LongSteps.Note(marks: marks, steps: PackSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long");
     }
+
     // The steps a pack's diagnostic line names, in the order Pack runs them.
     private static readonly string[] PackSteps = ["screens", "transforms", "lights", "sampled", "meshes", "forms"];
 }

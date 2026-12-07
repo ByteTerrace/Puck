@@ -236,6 +236,23 @@ SdfViewsScreenRead sdfViewsScreenRead(SdfPixel p, float3 surfacePoint, float3 no
 #endif
 
 #if !defined(SDF_VIEWS_REFLECTIONS_PASS) && !defined(SDF_GLASS_REFLECTIONS_PASS)
+// A views pixel's read at the roughness its program wrote (`roughness`), where the reflection pass traced its material
+// at its glossiest point's (`traced`, sdfMaterialEnvelope) and folded that lobe's share into the answer's (sdfReflectGlossy):
+// every share, and the colour under it, scale by the written lobe's share over the traced one's, which is at most one
+// since the envelope is the glossier. The volume's reflection takes what the screen's leaves.
+SdfViewsScreenRead sdfViewsScreenAt(SdfViewsScreenRead read, float roughness, float traced) {
+    if (roughness <= traced) {
+        return read;
+    }
+
+    float glossy = sdfReflectGlossy(traced);
+    float share = ((glossy > 0.0) ? min((sdfReflectGlossy(roughness) / glossy), 1.0) : 0.0);
+
+    read.hit *= share;
+    read.open *= share;
+    read.color *= share;
+    return read;
+}
 // Whether the reflection takes any of the sky: its open share, or the volume's share of it where the records leave the
 // volume a share. An exactly zero weight means the sky is not read at all, so the caller evaluates it only when this is
 // true.

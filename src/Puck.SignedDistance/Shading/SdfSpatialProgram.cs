@@ -115,9 +115,6 @@ public sealed class SdfSpatialProgram {
     /// <summary>The largest instruction count admitted.</summary>
     public const int MaxSteps = 2048;
 
-    // Words: the first operand holds integer words (UInt or UInt3), which the add, equality and conversions read as such.
-    [StructLayout(LayoutKind.Auto)]
-    private readonly record struct Step(SdfShadeOp Op, byte Width, int A, int B, int C, int D, byte AWidth, byte BWidth, byte CWidth, uint Immediate, bool Words);
     // The order of SdfShadeOps.SpatialInputs, which the static constructor checks.
     private enum SpatialInput {
         SamplePosition, SampleLocalPosition, SampleCellId, SampleRank, SampleSeed, SurfacePosition, SurfaceLayerPosition,
@@ -128,26 +125,26 @@ public sealed class SdfSpatialProgram {
         var names = Enum.GetNames<SpatialInput>();
 
         if ((names.Length != SdfShadeOps.SpatialInputs.Count) || names.Where(predicate: (name, i) =>
-            !string.Equals(a: name, b: SdfShadeOps.SpatialInputs[i].Name.Replace(oldValue: ".", newValue: string.Empty), comparisonType: StringComparison.OrdinalIgnoreCase)).Any()) {
+            !string.Equals(a: name, b: SdfShadeOps.SpatialInputs[i].Name.Replace(newValue: string.Empty, oldValue: "."), comparisonType: StringComparison.OrdinalIgnoreCase)).Any()) {
             throw new InvalidOperationException(message: "The spatial evaluator's inputs disagree with SdfShadeOps.SpatialInputs.");
         }
     }
+
     [StructLayout(LayoutKind.Auto)]
     private readonly record struct Key(SdfShadeOp Op, SdfShadeType Type, uint Immediate, int A, int B, int C, int D, ulong Bits0, ulong Bits1);
 
     private static readonly Puck.Abstractions.CodeDerivedTable<SdfSpatialDefinition, SdfSpatialProgram> Compiled = new();
-    private static readonly FixedInterval UnitInterval = new(lower: FixedQ4816.Zero, upper: FixedQ4816.One);
-    private static readonly FixedInterval SignedUnit = new(lower: -FixedQ4816.One, upper: FixedQ4816.One);
     private static readonly FixedQ4816 Half = FixedQ4816.FromDouble(value: 0.5);
+
     [ThreadStatic] private static long[]? Registers;
     [ThreadStatic] private static FixedInterval[]? IntervalRegisters;
 
-    private readonly Step[] m_steps;
+    private readonly SdfShadeStep[] m_steps;
     private readonly long[] m_constants;
     private readonly (SdfSpatialOutputKind Kind, int Register)[] m_outputs;
     private readonly int m_density;
 
-    private SdfSpatialProgram(string name, Step[] steps, long[] constants, (SdfSpatialOutputKind, int)[] outputs, string[] fields, bool readsSurface, bool readsCurvature, bool readsMaterial) {
+    private SdfSpatialProgram(string name, SdfShadeStep[] steps, long[] constants, (SdfSpatialOutputKind, int)[] outputs, string[] fields, bool readsSurface, bool readsCurvature, bool readsMaterial) {
         Name = name;
         m_steps = steps;
         m_constants = constants;
@@ -208,7 +205,7 @@ public sealed class SdfSpatialProgram {
             "variant" => (SdfSpatialOutputKind.Variant, SdfShadeType.Float),
             "materialOffset" => (SdfSpatialOutputKind.MaterialOffset, SdfShadeType.Float),
             "offset" => (SdfSpatialOutputKind.Offset, SdfShadeType.Float3),
-            _ => ((SdfSpatialOutputKind)(-1), (SdfShadeType)0),
+            _ => (((SdfSpatialOutputKind)(-1)), ((SdfShadeType)0)),
         };
         return (type != 0);
     }
@@ -217,7 +214,7 @@ public sealed class SdfSpatialProgram {
         if ((definition.Outputs is not { Count: > 0 } outputs) || (definition.Name is null)) {
             throw new SdfShadeException(code: "PUCK127", message: "A spatial program needs a name and at least one output, such as 'density'.");
         }
-        var steps = new List<Step>();
+        var steps = new List<SdfShadeStep>();
         var constants = new List<long>();
         var fields = new List<string>();
         var numbered = new Dictionary<Key, (int Register, SdfShadeType Type)>();
@@ -270,9 +267,9 @@ public sealed class SdfSpatialProgram {
                             if (!SdfShadeOps.IsUInt(type: type) && !float.IsFinite(f: BitConverter.UInt32BitsToSingle(value: words[i]))) {
                                 throw new SdfShadeException(code: "PUCK127", message: "A spatial constant must be finite.");
                             }
-                            if (i < 2) { bits0 |= ((ulong)words[i]) << (32 * i); } else { bits1 |= ((ulong)words[i]) << (32 * (i - 2)); }
+                            if (i < 2) { bits0 |= (((ulong)words[i]) << (32 * i)); } else { bits1 |= (((ulong)words[i]) << (32 * (i - 2))); }
                         }
-                        immediate = (uint)(constants.Count / 4);
+                        immediate = ((uint)(constants.Count / 4));
                         for (var lane = 0; (lane < 4); lane++) {
                             var word = ((lane < words.Count) ? words[lane] : 0u);
 
@@ -286,11 +283,11 @@ public sealed class SdfSpatialProgram {
                         if (index < 0) { throw new SdfShadeException(code: "PUCK126", message: $"Unknown spatial input '{expression.Name}'."); }
                         var name = SdfShadeOps.SpatialInputs[index].Name;
 
-                        readsSurface |= (name.StartsWith(value: "surface.", comparisonType: StringComparison.Ordinal) && (name != "surface.footprint"));
+                        readsSurface |= (name.StartsWith(comparisonType: StringComparison.Ordinal, value: "surface.") && (name != "surface.footprint"));
                         readsCurvature |= (name == "surface.curvature");
                         readsMaterial |= (name == "surface.material");
                         type = SdfShadeOps.SpatialInputs[index].Type;
-                        immediate = (uint)index;
+                        immediate = ((uint)index);
                         break;
                     }
                 case SdfShadeOp.Component:
@@ -304,7 +301,7 @@ public sealed class SdfSpatialProgram {
                     var field = fields.IndexOf(item: expression.Name);
 
                     if (field < 0) { field = fields.Count; fields.Add(item: expression.Name); }
-                    immediate = (uint)field;
+                    immediate = ((uint)field);
                     type = SdfShadeProgram.TypeOf(op: info.Op, args: [args[0].Type]);
                     break;
                 case SdfShadeOp.Parameter:
@@ -318,8 +315,8 @@ public sealed class SdfSpatialProgram {
                     }
             }
             var key = new Key(info.Op, type, ((info.Op == SdfShadeOp.Constant) ? 0u : immediate),
-                (info.Arity > 0) ? args[0].Register : -1, (info.Arity > 1) ? args[1].Register : -1,
-                (info.Arity > 2) ? args[2].Register : -1, (info.Arity > 3) ? args[3].Register : -1, bits0, bits1);
+                ((info.Arity > 0) ? args[0].Register : -1), ((info.Arity > 1) ? args[1].Register : -1),
+                ((info.Arity > 2) ? args[2].Register : -1), ((info.Arity > 3) ? args[3].Register : -1), bits0, bits1);
 
             if (numbered.TryGetValue(key: key, value: out var shared)) {
                 if (info.Op == SdfShadeOp.Constant) { constants.RemoveRange(index: (constants.Count - 4), count: 4); }
@@ -327,11 +324,11 @@ public sealed class SdfSpatialProgram {
                 return shared;
             }
             if (steps.Count >= MaxSteps) { throw new SdfShadeException(code: "PUCK129", message: $"A spatial program exceeds {MaxSteps} steps."); }
-            steps.Add(item: new Step(info.Op, (byte)SdfShadeOps.Width(type: type),
-                (info.Arity > 0) ? args[0].Register : 0, (info.Arity > 1) ? args[1].Register : 0,
-                (info.Arity > 2) ? args[2].Register : 0, (info.Arity > 3) ? args[3].Register : 0,
-                (byte)((info.Arity > 0) ? SdfShadeOps.Width(type: args[0].Type) : 0), (byte)((info.Arity > 1) ? SdfShadeOps.Width(type: args[1].Type) : 0),
-                (byte)((info.Arity > 2) ? SdfShadeOps.Width(type: args[2].Type) : 0), immediate,
+            steps.Add(item: new SdfShadeStep(info.Op, ((byte)SdfShadeOps.Width(type: type)),
+                ((info.Arity > 0) ? args[0].Register : 0), ((info.Arity > 1) ? args[1].Register : 0),
+                ((info.Arity > 2) ? args[2].Register : 0), ((info.Arity > 3) ? args[3].Register : 0),
+                ((byte)((info.Arity > 0) ? SdfShadeOps.Width(type: args[0].Type) : 0)), ((byte)((info.Arity > 1) ? SdfShadeOps.Width(type: args[1].Type) : 0)),
+                ((byte)((info.Arity > 2) ? SdfShadeOps.Width(type: args[2].Type) : 0)), immediate,
                 ((info.Arity > 0) && SdfShadeOps.IsUInt(type: args[0].Type))));
             var result = ((steps.Count - 1), type);
 
@@ -362,7 +359,7 @@ public sealed class SdfSpatialProgram {
         var hasOffset = false; var offset = FixedVector3.Zero;
 
         foreach (var (kind, register) in m_outputs) {
-            var x = Lane(regs: regs, register: register, lane: 0);
+            var x = Lane(lane: 0, register: register, regs: regs);
 
             switch (kind) {
                 case SdfSpatialOutputKind.Density: density = FixedQ4816.Clamp(value: x, minimum: FixedQ4816.Zero, maximum: FixedQ4816.One); break;
@@ -370,8 +367,8 @@ public sealed class SdfSpatialProgram {
                 case SdfSpatialOutputKind.Yaw: hasYaw = true; yaw = x; break;
                 case SdfSpatialOutputKind.Tilt: hasTilt = true; tilt = x; break;
                 case SdfSpatialOutputKind.Variant: hasVariant = true; variant = x; break;
-                case SdfSpatialOutputKind.MaterialOffset: hasMaterial = true; material = (int)((x + Half).Value >> FixedQ4816.FractionBitCount); break;
-                case SdfSpatialOutputKind.Offset: hasOffset = true; offset = Vector(regs: regs, register: register); break;
+                case SdfSpatialOutputKind.MaterialOffset: hasMaterial = true; material = ((int)((x + Half).Value >> FixedQ4816.FractionBitCount)); break;
+                case SdfSpatialOutputKind.Offset: hasOffset = true; offset = Vector(register: register, regs: regs); break;
             }
         }
         return new SdfSpatialResult(Density: density, HasMaterialOffset: hasMaterial, HasOffset: hasOffset, HasScale: hasScale, HasTilt: hasTilt,
@@ -392,7 +389,7 @@ public sealed class SdfSpatialProgram {
         Span<FixedInterval> density = stackalloc FixedInterval[3];
 
         if (!OutputBounds(fields: fields, kind: SdfSpatialOutputKind.Density, lanes: density, region: in region)) { return FixedInterval.FromPoint(value: FixedQ4816.One); }
-        return (density[0].IsUnbounded ? UnitInterval : FixedInterval.Clamp(value: density[0], minimum: FixedQ4816.Zero, maximum: FixedQ4816.One));
+        return (density[0].IsUnbounded ? SdfShadeIntervals.UnitInterval : FixedInterval.Clamp(value: density[0], minimum: FixedQ4816.Zero, maximum: FixedQ4816.One));
     }
     /// <summary>Bounds one output over a region of candidates, lane by lane: the interval lowering of the same tape.</summary>
     /// <param name="kind">The output.</param>
@@ -408,10 +405,10 @@ public sealed class SdfSpatialProgram {
             if (assigned == kind) { register = at; }
         }
         if (register < 0) { return false; }
-        var regs = (IntervalRegisters is { } held && (held.Length >= ((register + 1) * 4)) ? held : (IntervalRegisters = new FixedInterval[Math.Max(val1: ((register + 1) * 4), val2: 64)]));
+        var regs = (((IntervalRegisters is { } held) && (held.Length >= ((register + 1) * 4))) ? held : (IntervalRegisters = new FixedInterval[Math.Max(val1: ((register + 1) * 4), val2: 64)]));
 
         for (var i = 0; (i <= register); i++) { BoundStep(fields: fields, index: i, region: in region, regs: regs); }
-        for (var lane = 0; (lane < Math.Min(val1: lanes.Length, val2: 4)); lane++) { lanes[lane] = regs[(register * 4) + lane]; }
+        for (var lane = 0; (lane < Math.Min(val1: lanes.Length, val2: 4)); lane++) { lanes[lane] = regs[((register * 4) + lane)]; }
         return true;
     }
 
@@ -435,13 +432,13 @@ public sealed class SdfSpatialProgram {
         }
         boxes[..Fields.Count].Fill(value: FixedAabb.Empty);
         whole[..Fields.Count].Clear();
-        var regs = (IntervalRegisters is { } held && (held.Length >= (m_steps.Length * 4)) ? held : (IntervalRegisters = new FixedInterval[Math.Max(val1: (m_steps.Length * 4), val2: 64)]));
+        var regs = (((IntervalRegisters is { } held) && (held.Length >= (m_steps.Length * 4))) ? held : (IntervalRegisters = new FixedInterval[Math.Max(val1: (m_steps.Length * 4), val2: 64)]));
 
         for (var index = 0; (index < m_steps.Length); index++) {
             ref readonly var step = ref m_steps[index];
 
             if (step.Op == SdfShadeOp.Field) {
-                var field = (int)step.Immediate;
+                var field = ((int)step.Immediate);
 
                 if (TrySampledBox(box: out var box, position: step.A, regs: regs)) {
                     boxes[field] = boxes[field].Enclose(other: in box);
@@ -464,65 +461,64 @@ public sealed class SdfSpatialProgram {
     private long[] Run(in SdfSpatialContext context, ISpatialFieldReader? fields, int last = int.MaxValue) {
         // Through `last` inclusive; the default runs the whole tape (last + 1 would overflow there).
         var count = ((last < m_steps.Length) ? (last + 1) : m_steps.Length);
-        var regs = ((Registers is { } held) && (held.Length >= (m_steps.Length * 4)) ? held : (Registers = new long[Math.Max(val1: (m_steps.Length * 4), val2: 256)]));
+        var regs = (((Registers is { } held) && (held.Length >= (m_steps.Length * 4))) ? held : (Registers = new long[Math.Max(val1: (m_steps.Length * 4), val2: 256)]));
 
         for (var i = 0; (i < count); i++) { RunStep(context: in context, fields: fields, index: i, regs: regs); }
         return regs;
     }
-    private static FixedQ4816 Lane(long[] regs, int register, int lane) => FixedQ4816.FromRawBits(value: regs[(register * 4) + lane]);
-    private static FixedVector3 Vector(long[] regs, int register) => new(X: Lane(regs, register, 0), Y: Lane(regs, register, 1), Z: Lane(regs, register, 2));
+    private static FixedQ4816 Lane(long[] regs, int register, int lane) => FixedQ4816.FromRawBits(value: regs[((register * 4) + lane)]);
+    private static FixedVector3 Vector(long[] regs, int register) => new(X: Lane(lane: 0, register: register, regs: regs), Y: Lane(lane: 1, register: register, regs: regs), Z: Lane(lane: 2, register: register, regs: regs));
     // A scalar operand reads its one lane for every lane of a wider result, as the GPU's broadcast does.
-    private static FixedQ4816 Operand(long[] regs, int register, byte width, int lane) => Lane(regs: regs, register: register, lane: ((width == 1) ? 0 : lane));
+    private static FixedQ4816 Operand(long[] regs, int register, byte width, int lane) => Lane(lane: ((width == 1) ? 0 : lane), register: register, regs: regs);
     private static void Write(long[] regs, int register, FixedVector3 value) {
-        regs[register * 4] = value.X.Value; regs[(register * 4) + 1] = value.Y.Value; regs[(register * 4) + 2] = value.Z.Value;
+        regs[(register * 4)] = value.X.Value; regs[((register * 4) + 1)] = value.Y.Value; regs[((register * 4) + 2)] = value.Z.Value;
     }
-
     private void RunStep(in SdfSpatialContext context, ISpatialFieldReader? fields, int index, long[] regs) {
         ref readonly var step = ref m_steps[index];
         var at = (index * 4);
 
         switch (step.Op) {
             case SdfShadeOp.Constant:
-                Array.Copy(sourceArray: m_constants, sourceIndex: (int)(step.Immediate * 4), destinationArray: regs, destinationIndex: at, length: 4);
+                Array.Copy(sourceArray: m_constants, sourceIndex: ((int)(step.Immediate * 4)), destinationArray: regs, destinationIndex: at, length: 4);
                 return;
             case SdfShadeOp.Input:
-                ReadInput(context: in context, index: (int)step.Immediate, regs: regs, register: index);
+                ReadInput(context: in context, index: ((int)step.Immediate), regs: regs, register: index);
                 return;
             case SdfShadeOp.Component:
-                regs[at] = regs[(step.A * 4) + (int)step.Immediate];
+                regs[at] = regs[((step.A * 4) + ((int)step.Immediate))];
                 return;
             case SdfShadeOp.Vector2 or SdfShadeOp.Vector3 or SdfShadeOp.Vector4:
-                regs[at] = regs[step.A * 4]; regs[at + 1] = regs[step.B * 4];
-                regs[at + 2] = ((step.Width > 2) ? regs[step.C * 4] : 0L); regs[at + 3] = ((step.Width > 3) ? regs[step.D * 4] : 0L);
+                regs[at] = regs[(step.A * 4)]; regs[(at + 1)] = regs[(step.B * 4)];
+                regs[(at + 2)] = ((step.Width > 2) ? regs[(step.C * 4)] : 0L); regs[(at + 3)] = ((step.Width > 3) ? regs[(step.D * 4)] : 0L);
                 return;
             case SdfShadeOp.Xor:
-                for (var lane = 0; (lane < step.Width); lane++) { regs[at + lane] = (uint)(regs[(step.A * 4) + lane] ^ regs[(step.B * 4) + lane]); }
+                for (var lane = 0; (lane < step.Width); lane++) { regs[(at + lane)] = ((uint)(regs[((step.A * 4) + lane)] ^ regs[((step.B * 4) + lane)])); }
                 return;
             case SdfShadeOp.Add when step.Words:
-                regs[at] = unchecked((uint)(regs[step.A * 4] + regs[step.B * 4]));
+                regs[at] = unchecked((uint)(regs[(step.A * 4)] + regs[(step.B * 4)]));
                 return;
             case SdfShadeOp.Hash: {
-                    var (x, y, z) = Pcg3dLatticeNoise.Pcg3d(x: (uint)regs[step.A * 4], y: (uint)regs[(step.A * 4) + 1], z: (uint)regs[(step.A * 4) + 2]);
+                    var (x, y, z) = Pcg3dLatticeNoise.Pcg3d(x: ((uint)regs[(step.A * 4)]), y: ((uint)regs[((step.A * 4) + 1)]), z: ((uint)regs[((step.A * 4) + 2)]));
 
-                    regs[at] = x; regs[at + 1] = y; regs[at + 2] = z;
+                    regs[at] = x; regs[(at + 1)] = y; regs[(at + 2)] = z;
                     return;
                 }
             case SdfShadeOp.Quantize:
                 for (var lane = 0; (lane < step.Width); lane++) {
-                    regs[at + lane] = BitConverter.SingleToUInt32Bits(value: (float)(regs[(step.A * 4) + lane] >> FixedQ4816.FractionBitCount));
+                    regs[(at + lane)] = BitConverter.SingleToUInt32Bits(value: ((float)(regs[((step.A * 4) + lane)] >> FixedQ4816.FractionBitCount)));
                 }
                 return;
             case SdfShadeOp.Unit:
-                regs[at] = (long)((ulong)(uint)regs[step.A * 4] >> (32 - FixedQ4816.FractionBitCount));
+                regs[at] = ((long)(((ulong)((uint)regs[(step.A * 4)])) >> (32 - FixedQ4816.FractionBitCount)));
                 return;
             case SdfShadeOp.Lattice:
-                regs[at] = Pcg3dLatticeNoise.LatticeNoise3(point: Vector(regs, step.A), seed: (uint)regs[step.B * 4]).Value;
+                regs[at] = Pcg3dLatticeNoise.LatticeNoise3(point: Vector(regs, step.A), seed: ((uint)regs[(step.B * 4)])).Value;
                 return;
             case SdfShadeOp.Field:
-                regs[at] = (((fields is not null) && fields.TrySample(field: (int)step.Immediate, position: Vector(regs, step.A), value: out var sampled)) ? sampled.Value : 0L);
+                regs[at] = (((fields is not null) && fields.TrySample(field: ((int)step.Immediate), position: Vector(regs, step.A), value: out var sampled)) ? sampled.Value : 0L);
                 return;
             case SdfShadeOp.Equal when step.Words:
-                regs[at] = (((uint)regs[step.A * 4] == (uint)regs[step.B * 4]) ? FixedQ4816.One.Value : 0L);
+                regs[at] = ((((uint)regs[(step.A * 4)]) == ((uint)regs[(step.B * 4)])) ? FixedQ4816.One.Value : 0L);
                 return;
             case SdfShadeOp.Equal or SdfShadeOp.Less or SdfShadeOp.LessEqual: {
                     var a = Lane(regs, step.A, 0);
@@ -533,9 +529,9 @@ public sealed class SdfSpatialProgram {
                     return;
                 }
             case SdfShadeOp.Select: {
-                    var arm = ((regs[step.A * 4] != 0L) ? step.B : step.C);
+                    var arm = ((regs[(step.A * 4)] != 0L) ? step.B : step.C);
 
-                    Array.Copy(sourceArray: regs, sourceIndex: (arm * 4), destinationArray: regs, destinationIndex: at, length: 4);
+                    Array.Copy(destinationArray: regs, destinationIndex: at, length: 4, sourceArray: regs, sourceIndex: (arm * 4));
                     return;
                 }
             case SdfShadeOp.Dot: {
@@ -551,7 +547,7 @@ public sealed class SdfSpatialProgram {
             case SdfShadeOp.Normalize: {
                     var length = LengthOf(regs: regs, register: step.A, width: step.AWidth);
 
-                    for (var lane = 0; (lane < step.Width); lane++) { regs[at + lane] = ((length.Value == 0L) ? regs[(step.A * 4) + lane] : (Lane(regs, step.A, lane) / length).Value); }
+                    for (var lane = 0; (lane < step.Width); lane++) { regs[(at + lane)] = ((length.Value == 0L) ? regs[((step.A * 4) + lane)] : (Lane(regs, step.A, lane) / length).Value); }
                     return;
                 }
             case SdfShadeOp.Cross:
@@ -576,7 +572,7 @@ public sealed class SdfSpatialProgram {
             var b = ((step.BWidth > 0) ? Operand(regs, step.B, step.BWidth, lane) : FixedQ4816.Zero);
             var c = ((step.CWidth > 0) ? Operand(regs, step.C, step.CWidth, lane) : FixedQ4816.Zero);
 
-            regs[at + lane] = (step.Op switch {
+            regs[(at + lane)] = (step.Op switch {
                 SdfShadeOp.Add => (a + b),
                 SdfShadeOp.Subtract => (a - b),
                 SdfShadeOp.Multiply => (a * b),
@@ -585,7 +581,7 @@ public sealed class SdfSpatialProgram {
                 SdfShadeOp.Max => FixedQ4816.Max(x: a, y: b),
                 SdfShadeOp.Step => ((b >= a) ? FixedQ4816.One : FixedQ4816.Zero),
                 SdfShadeOp.Pow => FixedQ4816.Pow(x: a, y: b),
-                SdfShadeOp.Atan2 => FixedQ4816.Atan2(y: a, x: b),
+                SdfShadeOp.Atan2 => FixedQ4816.Atan2(x: b, y: a),
                 SdfShadeOp.Negate => -a,
                 SdfShadeOp.Abs => FixedQ4816.Abs(value: a),
                 SdfShadeOp.Floor => FixedQ4816.Floor(value: a),
@@ -608,164 +604,55 @@ public sealed class SdfSpatialProgram {
         }
     }
     // The interval lowering: each register's lanes as intervals holding every value a candidate of the region computes
-    // there. An integer word is a point interval of its raw bits when the region fixes it, the entire line otherwise.
+    // there. The leaves are the tape's own (its constants, the region's inputs, the bound fields); every other op takes
+    // its rule from the one table (SdfShadeIntervals).
     private void BoundStep(in SdfSpatialRegion region, ISpatialFieldReader? fields, int index, FixedInterval[] regs) {
         ref readonly var step = ref m_steps[index];
         var at = (index * 4);
 
         switch (step.Op) {
             case SdfShadeOp.Constant:
-                for (var lane = 0; (lane < 4); lane++) { regs[at + lane] = FixedInterval.FromPoint(value: FixedQ4816.FromRawBits(value: m_constants[(step.Immediate * 4) + lane])); }
+                for (var lane = 0; (lane < 4); lane++) { regs[(at + lane)] = FixedInterval.FromPoint(value: FixedQ4816.FromRawBits(value: m_constants[((step.Immediate * 4) + lane)])); }
                 return;
             case SdfShadeOp.Input:
-                BoundInput(index: (int)step.Immediate, region: in region, register: index, regs: regs);
-                return;
-            case SdfShadeOp.Component:
-                regs[at] = regs[(step.A * 4) + (int)step.Immediate];
-                return;
-            case SdfShadeOp.Vector2 or SdfShadeOp.Vector3 or SdfShadeOp.Vector4:
-                regs[at] = regs[step.A * 4]; regs[at + 1] = regs[step.B * 4];
-                regs[at + 2] = ((step.Width > 2) ? regs[step.C * 4] : FixedInterval.FromPoint(value: FixedQ4816.Zero));
-                regs[at + 3] = ((step.Width > 3) ? regs[step.D * 4] : FixedInterval.FromPoint(value: FixedQ4816.Zero));
-                return;
-            case SdfShadeOp.Unit:
-                regs[at] = (IsPoint(regs[step.A * 4], out var word)
-                    ? FixedInterval.FromPoint(value: FixedQ4816.FromRawBits(value: (long)((ulong)(uint)word.Value >> (32 - FixedQ4816.FractionBitCount))))
-                    : UnitInterval);
-                return;
-            case SdfShadeOp.Lattice:
-                regs[at] = SignedUnit;
+                BoundInput(index: ((int)step.Immediate), region: in region, register: index, regs: regs);
                 return;
             case SdfShadeOp.Field: {
                     var bounded = TrySampledBox(box: out var box, position: step.A, regs: regs);
 
-                    regs[at] = ((fields is null) ? FixedInterval.FromPoint(value: FixedQ4816.Zero) : (bounded ? fields.Bounds(field: (int)step.Immediate, region: in box) : FixedInterval.Entire));
+                    regs[at] = ((fields is null) ? FixedInterval.FromPoint(value: FixedQ4816.Zero) : (bounded ? fields.Bounds(field: ((int)step.Immediate), region: in box) : FixedInterval.Entire));
                     return;
                 }
-            case SdfShadeOp.Hash or SdfShadeOp.Xor or SdfShadeOp.Quantize or SdfShadeOp.Add when step.Words:
-                // Integer words are exact or unknown: the region rarely fixes a hash's key, so none is computed.
-                for (var lane = 0; (lane < 4); lane++) { regs[at + lane] = FixedInterval.Entire; }
-                return;
-            case SdfShadeOp.Equal:
-                regs[at] = ((IsPoint(regs[step.A * 4], out var left) && IsPoint(regs[step.B * 4], out var right))
-                    ? FixedInterval.FromPoint(value: ((left == right) ? FixedQ4816.One : FixedQ4816.Zero))
-                    : UnitInterval);
-                return;
-            // a < b, a <= b, and step(a, b), which holds where a <= b, lane by lane.
-            case SdfShadeOp.Less or SdfShadeOp.LessEqual or SdfShadeOp.Step:
-                for (var lane = 0; (lane < step.Width); lane++) {
-                    regs[at + lane] = Compare(below: regs[(step.A * 4) + ((step.AWidth == 1) ? 0 : lane)], above: regs[(step.B * 4) + ((step.BWidth == 1) ? 0 : lane)], strict: (step.Op == SdfShadeOp.Less));
-                }
-                return;
-            case SdfShadeOp.Select: {
-                    var condition = regs[step.A * 4];
-                    var decided = (!condition.IsUnbounded && ((condition.Lower > FixedQ4816.Zero) || (condition.Upper < FixedQ4816.Zero)))
-                        ? step.B
-                        : (IsPoint(condition, out var zero) && (zero == FixedQ4816.Zero)) ? step.C : -1;
-
-                    for (var lane = 0; (lane < 4); lane++) {
-                        regs[at + lane] = ((decided >= 0) ? regs[(decided * 4) + lane] : FixedInterval.Union(first: regs[(step.B * 4) + lane], second: regs[(step.C * 4) + lane]));
-                    }
-                    return;
-                }
-            case SdfShadeOp.Dot: {
-                    var sum = FixedInterval.FromPoint(value: FixedQ4816.Zero);
-
-                    for (var lane = 0; (lane < step.AWidth); lane++) { sum += (regs[(step.A * 4) + lane] * regs[(step.B * 4) + lane]); }
-                    regs[at] = sum;
-                    return;
-                }
-            case SdfShadeOp.Length: {
-                    var sum = FixedInterval.FromPoint(value: FixedQ4816.Zero);
-
-                    for (var lane = 0; (lane < step.AWidth); lane++) { sum += FixedInterval.Square(value: regs[(step.A * 4) + lane]); }
-                    regs[at] = FixedInterval.Sqrt(value: sum);
-                    return;
-                }
-            case SdfShadeOp.Normalize:
-                for (var lane = 0; (lane < 4); lane++) { regs[at + lane] = SignedUnit; }
-                return;
-            case SdfShadeOp.Smoothstep:
-                for (var lane = 0; (lane < step.Width); lane++) {
-                    var e0 = regs[(step.A * 4) + ((step.AWidth == 1) ? 0 : lane)];
-                    var e1 = regs[(step.B * 4) + ((step.BWidth == 1) ? 0 : lane)];
-                    var x = regs[(step.C * 4) + ((step.CWidth == 1) ? 0 : lane)];
-
-                    // With fixed edges in order the curve is monotone in x (FixedQ4816.Smoothstep holds it by construction).
-                    regs[at + lane] = (IsPoint(e0, out var lo) && IsPoint(e1, out var hi) && (lo < hi) && !x.IsUnbounded)
-                        ? new FixedInterval(lower: FixedQ4816.Smoothstep(edge0: lo, edge1: hi, value: x.Lower), upper: FixedQ4816.Smoothstep(edge0: lo, edge1: hi, value: x.Upper))
-                        : UnitInterval;
-                }
-                return;
-            case SdfShadeOp.Cross or SdfShadeOp.Reflect or SdfShadeOp.Rotate or SdfShadeOp.InverseRotate or SdfShadeOp.Exp2 or SdfShadeOp.Log2 or
-                SdfShadeOp.Tan or SdfShadeOp.Asin or SdfShadeOp.Acos or SdfShadeOp.Atan or SdfShadeOp.Atan2 or SdfShadeOp.Hash or SdfShadeOp.Xor or SdfShadeOp.Quantize:
-                for (var lane = 0; (lane < 4); lane++) { regs[at + lane] = FixedInterval.Entire; }
-                return;
         }
-        for (var lane = 0; (lane < step.Width); lane++) {
-            var a = regs[(step.A * 4) + ((step.AWidth == 1) ? 0 : lane)];
-            var b = ((step.BWidth > 0) ? regs[(step.B * 4) + ((step.BWidth == 1) ? 0 : lane)] : a);
-            var c = ((step.CWidth > 0) ? regs[(step.C * 4) + ((step.CWidth == 1) ? 0 : lane)] : a);
-
-            regs[at + lane] = step.Op switch {
-                SdfShadeOp.Add => (a + b),
-                SdfShadeOp.Subtract => (a - b),
-                SdfShadeOp.Multiply => (a * b),
-                SdfShadeOp.Divide => (a / b),
-                SdfShadeOp.Min => FixedInterval.Min(first: a, second: b),
-                SdfShadeOp.Max => FixedInterval.Max(first: a, second: b),
-                SdfShadeOp.Pow => FixedInterval.Pow(value: a, exponent: b),
-                SdfShadeOp.Negate => -a,
-                SdfShadeOp.Abs => FixedInterval.Abs(value: a),
-                SdfShadeOp.Floor => FixedInterval.Floor(value: a),
-                SdfShadeOp.Ceil => -FixedInterval.Floor(value: -a),
-                SdfShadeOp.Round => FixedInterval.Round(value: a),
-                SdfShadeOp.Saturate => FixedInterval.Clamp(value: a, minimum: FixedQ4816.Zero, maximum: FixedQ4816.One),
-                SdfShadeOp.Sqrt => FixedInterval.Sqrt(value: FixedInterval.Max(first: a, second: FixedInterval.FromPoint(value: FixedQ4816.Zero))),
-                SdfShadeOp.Sin => FixedInterval.Sin(angle: a),
-                SdfShadeOp.Cos => FixedInterval.Cos(angle: a),
-                SdfShadeOp.Mix => (a + ((b - a) * c)),
-                _ => FixedInterval.Entire,
-            };
-        }
-    }
-    // Whether below <= above (below < above when strict) for every pair the intervals hold: one or zero where the
-    // intervals decide it, [0, 1] where they overlap.
-    private static FixedInterval Compare(FixedInterval below, FixedInterval above, bool strict) {
-        if (below.IsUnbounded || above.IsUnbounded) { return UnitInterval; }
-        if (strict ? (below.Upper < above.Lower) : (below.Upper <= above.Lower)) { return FixedInterval.FromPoint(value: FixedQ4816.One); }
-        if (strict ? (below.Lower >= above.Upper) : (below.Lower > above.Upper)) { return FixedInterval.FromPoint(value: FixedQ4816.Zero); }
-        return UnitInterval;
+        SdfShadeIntervals.Bound(evaluator: SdfShadeEvaluators.Spatial, index: index, registers: regs, step: in step);
     }
     // The box a field step's position register spans, from its three lanes' intervals; false when a lane is unbounded.
     private static bool TrySampledBox(FixedInterval[] regs, int position, out FixedAabb box) {
-        var (x, y, z) = (regs[position * 4], regs[(position * 4) + 1], regs[(position * 4) + 2]);
+        var (x, y, z) = (regs[(position * 4)], regs[((position * 4) + 1)], regs[((position * 4) + 2)]);
 
         box = new FixedAabb(Maximum: new FixedVector3(X: x.Upper, Y: y.Upper, Z: z.Upper), Minimum: new FixedVector3(X: x.Lower, Y: y.Lower, Z: z.Lower));
         return !(x.IsUnbounded || y.IsUnbounded || z.IsUnbounded);
-    }
-    private static bool IsPoint(FixedInterval value, out FixedQ4816 point) {
-        point = value.Lower;
-        return (!value.IsUnbounded && (value.Lower == value.Upper));
     }
     private static void BoundInput(int index, in SdfSpatialRegion region, int register, FixedInterval[] regs) {
         var at = (register * 4);
 
         void Box(in FixedAabb box) {
             regs[at] = new FixedInterval(lower: box.Minimum.X, upper: box.Maximum.X);
-            regs[at + 1] = new FixedInterval(lower: box.Minimum.Y, upper: box.Maximum.Y);
-            regs[at + 2] = new FixedInterval(lower: box.Minimum.Z, upper: box.Maximum.Z);
+            regs[(at + 1)] = new FixedInterval(lower: box.Minimum.Y, upper: box.Maximum.Y);
+            regs[(at + 2)] = new FixedInterval(lower: box.Minimum.Z, upper: box.Maximum.Z);
         }
         switch ((SpatialInput)index) {
             case SpatialInput.SamplePosition or SpatialInput.SurfacePosition: Box(box: region.Box); break;
             case SpatialInput.SampleLocalPosition or SpatialInput.SurfaceLayerPosition: Box(box: region.LocalBox); break;
             case SpatialInput.SampleCellId:
-                regs[at] = FixedInterval.Entire; regs[at + 1] = FixedInterval.Entire;
-                regs[at + 2] = FixedInterval.FromPoint(value: FixedQ4816.FromRawBits(value: region.Seed));
+                regs[at] = FixedInterval.Entire; regs[(at + 1)] = FixedInterval.Entire;
+                regs[(at + 2)] = FixedInterval.FromPoint(value: FixedQ4816.FromRawBits(value: region.Seed));
                 break;
             case SpatialInput.SampleRank: regs[at] = region.Rank; break;
             case SpatialInput.SampleSeed: regs[at] = FixedInterval.FromPoint(value: FixedQ4816.FromRawBits(value: region.Seed)); break;
-            case SpatialInput.SurfaceNormal or SpatialInput.SurfaceUp: regs[at] = SignedUnit; regs[at + 1] = SignedUnit; regs[at + 2] = SignedUnit; break;
+            case SpatialInput.SurfaceNormal or SpatialInput.SurfaceUp:
+                regs[at] = SdfShadeIntervals.SignedUnit; regs[(at + 1)] = SdfShadeIntervals.SignedUnit; regs[(at + 2)] = SdfShadeIntervals.SignedUnit;
+                break;
             case SpatialInput.SurfaceSlope: regs[at] = region.Slope; break;
             case SpatialInput.SurfaceAltitude: regs[at] = region.Altitude; break;
             case SpatialInput.SurfaceFootprint: regs[at] = FixedInterval.FromPoint(value: FixedQ4816.Zero); break;
@@ -775,7 +662,7 @@ public sealed class SdfSpatialProgram {
     private static FixedQ4816 LengthOf(long[] regs, int register, byte width) {
         var sum = FixedQ4816.Zero;
 
-        for (var lane = 0; (lane < width); lane++) { var x = Lane(regs, register, lane); sum += (x * x); }
+        for (var lane = 0; (lane < width); lane++) { var x = Lane(lane: lane, register: register, regs: regs); sum += (x * x); }
         return FixedQ4816.Sqrt(value: sum);
     }
     private static void ReadInput(in SdfSpatialContext context, int index, long[] regs, int register) {
@@ -784,7 +671,7 @@ public sealed class SdfSpatialProgram {
         switch ((SpatialInput)index) {
             case SpatialInput.SamplePosition: Write(regs: regs, register: register, value: context.Position); break;
             case SpatialInput.SampleLocalPosition: Write(regs: regs, register: register, value: context.LocalPosition); break;
-            case SpatialInput.SampleCellId: regs[at] = (uint)context.CellId; regs[at + 1] = (uint)(context.CellId >> 32); regs[at + 2] = context.Seed; break;
+            case SpatialInput.SampleCellId: regs[at] = ((uint)context.CellId); regs[(at + 1)] = ((uint)(context.CellId >> 32)); regs[(at + 2)] = context.Seed; break;
             case SpatialInput.SampleRank: regs[at] = context.Rank.Value; break;
             case SpatialInput.SampleSeed: regs[at] = context.Seed; break;
             case SpatialInput.SurfacePosition: Write(regs: regs, register: register, value: (context.HasSurface ? context.Position : FixedVector3.Zero)); break;
