@@ -184,17 +184,20 @@ public sealed class SurfaceEncoder : IDisposable {
         recorder.BeginCommandBuffer(commandBufferHandle: command);
         // Every write the image may have had becomes visible to the draw's sampling, and an image published in another
         // layout moves into the one a sampled image is read in. The barrier names the image even when its layout stays
-        // ShaderReadOnly: an image's accesses never travel in a global barrier, which carries no layout.
-        recorder.TransitionImageLayout(
-            commandBufferHandle: command,
-            destinationAccessMask: GpuAccess.ShaderRead,
-            destinationStageMask: GpuStage.FragmentShader,
-            imageHandle: image,
-            newLayout: GpuImageLayout.ShaderReadOnly,
-            oldLayout: layout,
-            sourceAccessMask: SourceWrites,
-            sourceStageMask: SourceStages
-        );
+        // ShaderReadOnly: an image's accesses never travel in a global barrier, which carries no layout. An uploaded
+        // image (image zero) is already sampleable by work after its upload (IGpuSurfaceUpload.Upload), so it takes none.
+        if (image != 0) {
+            recorder.TransitionImageLayout(
+                commandBufferHandle: command,
+                destinationAccessMask: GpuAccess.ShaderRead,
+                destinationStageMask: GpuStage.FragmentShader,
+                imageHandle: image,
+                newLayout: GpuImageLayout.ShaderReadOnly,
+                oldLayout: layout,
+                sourceAccessMask: SourceWrites,
+                sourceStageMask: SourceStages
+            );
+        }
         recorder.TransitionImageLayout(
             command,
             target.ImageHandle,
@@ -230,7 +233,7 @@ public sealed class SurfaceEncoder : IDisposable {
         );
         recorder.EndRenderPass(commandBufferHandle: command);
         // The image goes back to the layout its producer left it in, which its next frame's barriers name.
-        if (layout != GpuImageLayout.ShaderReadOnly) {
+        if ((image != 0) && (layout != GpuImageLayout.ShaderReadOnly)) {
             recorder.TransitionImageLayout(
                 commandBufferHandle: command,
                 destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite,
