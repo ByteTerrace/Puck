@@ -87,8 +87,9 @@ public sealed class WorldRuleBindingLawTests {
         };
         var refusal = Assert.Throws<RuleException>(testCode: () => WorldFactsCompiler.CompileAll(definition: later));
 
+        Assert.Equal(RuleRefusal.StateCellUnaddressable, refusal.Refusal);
         Assert.Contains(
-            "$local:y",
+            "local 'y' is read before it is declared",
             refusal.Message,
             StringComparison.Ordinal
         );

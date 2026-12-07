@@ -72,17 +72,7 @@ public abstract record ChannelArgument {
     /// <param name="Program">The index program.</param>
     public sealed record Zone(ExpressionProgram Program) : ChannelArgument {
         /// <inheritdoc/>
-        public override string Spelling {
-            get {
-                var index = ExpressionSpelling.Print(Program);
-                // The live-row compiler also reads key spellings. Group a slot read so the key grammar reads it
-                // as an expression. A keyed cell and a reserved key already have their own spellings.
-                if (Program.Instructions is [{ Payload: InstructionPayload.State { Name.Name: not null, Key: null } }]) {
-                    index = $"({index})";
-                }
-                return $"{RuleFacts.LiveZonePrefix}{index}]";
-            }
-        }
+        public override string Spelling => $"{RuleFacts.LiveZonePrefix}{ExpressionSpelling.Print(Program)}]";
     }
     /// <summary>An expression evaluated per read.</summary>
     /// <param name="Program">The expression program.</param>
