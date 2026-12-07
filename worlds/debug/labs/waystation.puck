@@ -39,6 +39,34 @@ audio {
 rainfallDrips("waystation-porch-drips", [-8.3, 2.2, 0.31], [-1.7, 2.2, 0.31], seed: 5101)
 rainfallDrips("waystation-eave-drips", [-8.8, 2.25, -7.62], [-1.2, 2.25, -7.62], seed: 5102)
 
+// The rain's water on the yard: the yard falls four millimetres a metre north to the gutter along its foot, its settled
+// cobbles leave hollows the water stands in, and the gutter falls both ways to each of four grated drains along it, halfway
+// between which it runs shallowest. No rain falls under the hut's roof or the porch's glass.
+let waystationGutterZ = -8.15
+let waystationDrains = [-15, -5, 5, 15]
+// Each drain's reach of the gutter: from halfway to the drain or yard's end on either side.
+let waystationGutterEnds = [-18.6, -10, -10, 0, 0, 10, 10, 18.6]
+rainfallRunoff(
+  origin: [-19, -0.5, -8.5],
+  size: [38, 19],
+  fall: [0, 0.004],
+  channels: map(
+    range(0, 8),
+    i => {
+      from [waystationGutterEnds[i], waystationGutterZ]
+      to [waystationDrains[floor(i / 2)], waystationGutterZ]
+      width: 0.3
+      depth [0.04, 0.07]
+    }
+  ),
+  drains: map(
+    waystationDrains,
+    x => { minX: x - 0.3, minZ: waystationGutterZ - 0.3, maxX: x + 0.3, maxZ: waystationGutterZ + 0.3 }
+  ),
+  sheltered: [{ minX: -8.9, minZ: -7.5, maxX: -1.1, maxZ: -1.7 }, { minX: -8.4, minZ: -2.4, maxX: -1.6, maxZ: 0.3 }],
+  seed: 2207
+)
+
 metadata {
   title: "Waystation lab"
   description: "A way-keeper's station on a mountain road in the rain: a cobbled yard, a stone hut with a glass-roofed porch, and three lanterns."
@@ -57,29 +85,19 @@ let waystationStyle = celStyle with {
 }
 
 // The yard's stone, the hut's masonry, its slate, its timber and its iron, each a plain dielectric the rain wets: dark
-// and glossy in the open and dry under the roofs. The cobbles pool on the level; the rest shed their water, so their
-// rows carry the wet film alone.
-let waystationShed = rainWet with { pools: 0 }
+// and glossy in the open and dry under the roofs. The cobbles pool where the runoff stands; the rest shed their water,
+// so their rows carry the wet film alone.
 let waystationCobble = celPaint(
-  rainWetted({ color: "#6A6F78", roughness: 0.82, specular: 0.04, shade: domed(0.16, 0.04, 5231) }),
+  rainWetted(
+    { color: "#6A6F78", roughness: 0.82, specular: 0.04, shade: domed(0.16, 0.04, 5231) },
+    rainWet with { water: "runoffWater" }
+  ),
   waystationStyle
 )
-let waystationMasonry = celPaint(
-  rainWetted({ color: "#8A8378", roughness: 0.9, specular: 0.03 }, waystationShed),
-  waystationStyle
-)
-let waystationSlate = celPaint(
-  rainWetted({ color: "#3E4854", roughness: 0.6, specular: 0.05 }, waystationShed),
-  waystationStyle
-)
-let waystationTimber = celPaint(
-  rainWetted({ color: "#5A4636", roughness: 0.85, specular: 0.03 }, waystationShed),
-  waystationStyle
-)
-let waystationIron = celPaint(
-  rainWetted({ color: "#23282E", roughness: 0.5, specular: 0.06 }, waystationShed),
-  waystationStyle
-)
+let waystationMasonry = celPaint(rainWetted({ color: "#8A8378", roughness: 0.9, specular: 0.03 }), waystationStyle)
+let waystationSlate = celPaint(rainWetted({ color: "#3E4854", roughness: 0.6, specular: 0.05 }), waystationStyle)
+let waystationTimber = celPaint(rainWetted({ color: "#5A4636", roughness: 0.85, specular: 0.03 }), waystationStyle)
+let waystationIron = celPaint(rainWetted({ color: "#23282E", roughness: 0.5, specular: 0.06 }), waystationStyle)
 // The hillside's paint by slope: turf on what lies near level, bare rock on what stands steep. Turf soaks without
 // pooling.
 let waystationTurf = "#46584A"
@@ -94,7 +112,7 @@ let waystationHillRow = celPaint(
       breakup: { scale: 0.05, jitter [3, 0.5, 0.02], variation: 0.18, seed: 4107 },
       world: 1
     ),
-    waystationShed with { roughness: 0.5 }
+    rainWet with { roughness: 0.5 }
   ),
   waystationStyle
 )
@@ -116,7 +134,7 @@ prototypes {
     document {
       name: "waystation-ground"
       schema: "puck.creation.v2"
-      palette [waystationHillRow, waystationCobble, waystationMasonry]
+      palette [waystationHillRow, waystationCobble, waystationMasonry, waystationIron]
       noise {
         frequency: 0.07
         amplitude: 1.1
@@ -154,6 +172,29 @@ prototypes {
         material: 1
         position [waystationYard.centre[0], -3, waystationYard.centre[2]]
         scale [waystationYard.half[0], 3, waystationYard.half[1]]
+      }
+      // The gutter along the yard's foot, a hand wide and cut six centimetres into the cobbles, and the pits its drains'
+      // grates cover; the runoff's channels follow it (rainfallRunoff above).
+      shape Box "gutter" {
+        material: 1
+        blend: "Subtraction"
+        position [0, 0, waystationGutterZ]
+        scale [18.6, 0.06, 0.15]
+      }
+      for drain in waystationDrains {
+        shape Box $"drain-pit-{drain}" {
+          material: 1
+          blend: "Subtraction"
+          position [drain, 0, waystationGutterZ]
+          scale [0.3, 0.2, 0.3]
+        }
+        for bar in range(0, 5) {
+          shape Box $"drain-bar-{drain}-{bar}" {
+            material: 3
+            position [(drain - 0.2 + (bar * 0.1)), -0.025, waystationGutterZ]
+            scale [0.018, 0.02, 0.29]
+          }
+        }
       }
       // The parapet along the yard's downhill edge, capped a hand's width proud.
       shape Box "parapet" {

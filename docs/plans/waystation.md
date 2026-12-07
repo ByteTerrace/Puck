@@ -128,13 +128,25 @@ kernels already share. Three kinds of birth:
   box under an eave whose particles fall from the lip, land and splash. A particle from an anchored cell is hidden
   only below the surface under it, since it does not come from the sky.
 
-Particles are drawn by a compute kernel (`passes/sdf-particles.comp.hlsl`), one invocation a particle, which the
-composite's recorder dispatches beside the form bands' motes. A particle is a streak along the path it covers in the
-emitter's exposure time, or a point. The kernel walks the streak a texel at a time and adds its light to the
-composite's particle light, the half-resolution fixed-point buffer the motes already write, which the composite adds
-before the exposure, outside the temporal history, so the bloom spreads it. Each particle is lit by the sky's radiance
-overhead, by the air's directional lights and by the point lights of the light grid's cell that holds it, by an
-authored share and phase. A step behind the surface the composite composes at its pixel is dropped.
+- **A mote** of a form band is born on the band's real surface where its front reaches, and flies off it or onto it
+  (`sdfParticleMote`). It is the fourth birth: the form bands' motes had a pass of their own, and they now share this
+  kernel's walk, light and dispatch.
+
+Particles are drawn by a compute kernel (`passes/sdf-particles.comp.hlsl`), one invocation a particle, the emitters'
+first and the motes after, which the composite's recorder dispatches before the composite. A particle is a streak
+along the path it covers in the emitter's exposure time, or a point. The kernel walks the streak a texel at a time and
+adds its light to the composite's particle light (`frame/sdf-particle-light.hlsli`), a half-resolution fixed-point
+buffer the composite adds before the exposure, outside the temporal history, so the bloom spreads it. Each particle is
+lit by the sky's radiance overhead, by the air's directional lights and by the point lights of the light grid's cell
+that holds it, by an authored share and phase. A step behind the surface the composite composes at its pixel is
+dropped.
+
+**Behind glass.** The light has two layers a texel: what is seen directly, and what lies behind the glass the pixel
+shows. A step past the distance where the pixel's glass starts adds into the second. The glass pass writes, for every
+pixel it shades, where its glass starts along the ray, where its refraction sends the ray, how wide its frost blurs
+and what share it passes (`sdfGlassThroughPack`, two words a pixel of the glass image), and the composite reads the
+behind layer there, over the frost's disc, tinted by that share (`sdfCompositeParticlesBehind`). A streak behind a
+pane is refracted, frosted and tinted with what else shows through it, and stays out of the temporal history.
 
 **The closed form.** The field repeats every cell and stands in the world; a view draws the copy of each particle
 nearest its camera. A particle's speed is the emitter's plus one of 256 steps of its spread, so after `n` whole
@@ -159,15 +171,14 @@ an emitter that wants no more than an even share of what is left takes what it w
 remainder. One held to less keeps its density in a smaller cell, or, anchored, keeps its cell at a lower density.
 The quality tiers do not set that budget yet.
 
-**Reuses.** The form bands' motes are the same idea for a surface dissolving: this kernel writes their light buffer
-and takes their place in the composite's recorder, and they become a birth kind of it (step 7). The frame's sampled
-table carries the emitters; the sky interface's sets bind what the kernel reads; the light grid, the air's lights
-(`sdfAirBodies`) and the sky's environment light them with the air's own phase function (`sdfAirPhase`); the surface
-transport gives the opaque distance.
+**Reuses.** The frame's sampled table carries the emitters and the form bands; the sky interface's sets bind what the
+kernel reads, the glass image and tiles among them; the light grid, the air's lights (`sdfAirBodies`) and the sky's
+environment light them with the air's own phase function (`sdfAirPhase`); the surface transport gives the opaque
+distance, and the glass pass's own refraction where a pane stands in front of it.
 
 **Why compute, not a blended draw.** A graphics pass can only replace its target (`ShaderPipelineBlend.Additive` is
-refused, and neither backend's pipeline description carries a blend). The motes already add light through a
-fixed-point buffer with `InterlockedAdd`, so a second route to the same sum would be a second system. The price is
+refused, and neither backend's pipeline description carries a blend). The motes already added light through a
+fixed-point buffer with `InterlockedAdd`, so a second route to the same sum would have been a second system. The price is
 the buffer's grid: half the output's, so a streak is at least two output pixels wide and soft.
 
 ### The ground window
@@ -212,26 +223,31 @@ parameters. A program needs to know how wet the region is and whether its surfac
 - Cover is `surface.overhead`.
 - The standard's `wetted` shade template follows a row's own program in its `shade` list, so it reads what that
   program wrote (`material.*`) and the cel treatment after it lights the result. It darkens the colour and sets the
-  gloss between the row's dry values and a wet film's. `pooled` follows it on a row whose look has pools: a pool
-  lies flat, mirrors, and carries rings from a cell pattern on the shading clock. `rainWetted(base)` wraps a row
-  with both, or with the film alone where `pools` is 0.
+  gloss between the row's dry values and a wet film's. `pooled` follows it on a row whose look names the water it
+  stands in: a pool lies flat over the surface's relief, mirrors, and carries rings from a cell pattern on the
+  shading clock. `rainWetted(base)` wraps a row with both, or with the film alone where the look names no water.
+- The pools stand where the runoff does. `rainfallRunoff` is a ground lattice of standing water over a procedural
+  bed: the rain adds to every open cell, `flow` runs it down the bed's fall into hollows (basins sunk into a raised
+  ground where noise passes a threshold) and along channels to drains, and a decay soaks it away, slowly while it
+  rains and faster after. `pooled` reads the water with the shade language's `field`, which the renderer carries for
+  every row a shade program reads (the frame's sampled table, keyed by the name's hash). The lab's yard falls to a
+  gutter cut along its foot with four grated drains.
 - A pixel pays for a term only where it shows. A conditional in a shade phase computes its costly side under a
-  branch in the specialized program (`SdfShadeHlsl.LazySides`), so `pooled` puts the patch noise behind wet level
-  open ground and the rings behind a pool while it rains, and a `shade` list takes `condition ? program : null` so
-  a row that sheds its water carries no pool program at all.
+  branch in the specialized program (`SdfShadeHlsl.LazySides`), so `pooled` reads the water only on level open
+  ground and the rings only in a pool while it rains, and a `shade` list takes `condition ? program : null` so a row
+  that sheds its water carries no pool program at all.
 
 **Neutral default.** A row without the template is unchanged. A lane no world declares reads zero, which is dry. A
 select whose sides cost little stays a ternary; the interpreter computes both sides and gives the same values.
 
-**Authored surface.** `rainWet`, the record of the wet look (`roughness`, `specular`, `darken`, `pools`, `poolSize`,
-`poolRoughness`, `rings`, `ringSize`, `ringSeconds`, `cover`, `sides`, `seed`), overridden per row with `with`; and
-`rainfall`'s `wetSeconds` and `drySeconds`.
+**Authored surface.** `rainWet`, the record of the wet look (`roughness`, `specular`, `darken`, `water`, `standing`,
+`poolRoughness`, `rings`, `ringSize`, `ringSeconds`, `cover`, `sides`, `seed`), overridden per row with `with`;
+`rainfall`'s `wetSeconds` and `drySeconds`; and `rainfallRunoff`'s bed (`fall`, `relief`, `hollow`, `hollows`,
+`channels`), `drains`, `sheltered` rectangles and rates (`inflow`, `flow`, `wetSoak`, `drySoak`).
 
-**Reuses.** The shade program compiler and its composition, the world lanes, `cells` and `lattice`, `gradient` and
-`tilt`.
-
-**Pools from the drainage lattice.** The pools are a noise patch today. Step 3 replaces the patch with the standing
-water of the hydrology lattice, read through a field input the shade programs do not have yet.
+**Reuses.** The shade program compiler and its composition, the world lanes, `cells`, `gradient` and `tilt`; the field
+lattice's `flow`, `transform` and `decay` reactions and its paints; the `field` read the placement programs already
+had, now carried to the GPU; the presentation manifest and the state mirror, which deliver the row.
 
 **Glass.** The glass stage runs a pane's surface phase and refracts and reflects by the normal it writes, so rain on
 glass is the same mechanism: the standard's `beaded` template tilts the pane's normal by drops standing on it (a
@@ -263,14 +279,13 @@ each a train of short pulses rung through a band-pass, at rates that wander apar
 
 ## Steps
 
-The place stands and each mechanism runs. Streaks fall across the yard, take the lanterns' light, land and splash;
-nothing falls under the roofs; the open surfaces are wetted and pooled, and dry under cover; the eaves drip; the
-porch's glass beads; the mist gathers with the rain; the rain hisses everywhere and drums under the porch. Several
-of them do not yet read to a viewer (step 8). Each step below is built through to working before the next.
+The place stands and each mechanism runs. Streaks fall across the yard, take the lanterns' light, land and splash, and
+show through the porch's glass refracted and tinted; nothing falls under the roofs; the open surfaces are wetted, the
+runoff stands in the yard's hollows as pools and runs along the gutter to its drains, and the ground under cover stays
+dry; the eaves drip; the porch's glass beads; the mist gathers with the rain; the rain hisses everywhere and drums
+under the porch. Several of them do not yet read to a viewer (step 8). Each step below is built through to working
+before the next.
 
-3. The drainage lattice read by shade programs: the gutter runs and the pools stand where water gathers.
-4. Particles composed by depth with glass: a streak behind a pane refracted with what else shows through it.
-7. The motes become a birth kind of the particle kernel, and the mote pass is deleted.
 8. The place's look. The first look-critic round, on captures none of which was stamped settled (so an opinion,
    not a verdict), failed every heading of the visual bar. What a viewer sees, most severe first:
    - It reads as an overcast dusk, not a night: a bright lavender sky over large, warm, evenly lit masses (the hut,
@@ -341,6 +356,18 @@ of them do not yet read to a viewer (step 8). Each step below is built through t
   binds no shadow cascades.
 - **The particle light's grid is half the output's.** A streak thinner than two output pixels draws two wide.
 - **The quality tiers set no particle budget.**
+- **A running gutter shades as standing water.** A shade program reads the runoff's depth but not which way it
+  moves: `field` has no derivative, and the lattice carries no velocity. The gutter carries its water to the drains
+  in the simulation and shows still water ringed by the drops.
+- **The runoff's cover is authored twice.** The simulation cannot read the ground window, which is presentation, so
+  `rainfallRunoff` takes the roofs' footprints as `sheltered` rectangles beside the geometry that makes them, and the
+  rain off a roof's eave adds nothing to the ground under its drip line.
+- **The runoff row moves every lattice step.** The state mirror delivers its 8,128 cells whole whenever any moves,
+  and the frame's sampled table repacks them (about 7,000 words a step in the lab). Nothing narrows either to the
+  cells that moved or the window a view sees.
+- **A lattice's paint holds at most 256 fills.** A fall painted as bands a cell wide passed it, so `rainfallRunoff`
+  paints a fall as one stroke whose soft edge ramps across the lattice, and a channel in steps a metre and a half
+  long.
 
 ---
 

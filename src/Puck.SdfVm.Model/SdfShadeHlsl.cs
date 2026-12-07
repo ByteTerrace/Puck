@@ -543,6 +543,41 @@ precise float sdfShadeShape(uint2 slice, uint relative, float3 position, float f
     }
     return evaluateShape(header.x, rotatePointByInverseQuaternion(position / scale.xyz, rotation), data0, data1) * scale.w;
 }
+// A field read: the frame's copy of the lattice row whose key the read carries (SdfFrameSampled's shade fields), sampled
+// as the lattice samples it (FieldLattice.TrySampleBilinear): in the layer the point's height stands in, bilinear between
+// cell centres and held at the edge cells inside the lattice; zero outside it, and for a row the frame does not carry.
+precise float sdfShadeField(uint key, float3 position) {
+    uint words;
+    uint stride;
+    sdfFrameSampled.GetDimensions(words, stride);
+    uint base = sdfFrameSampled[SDF_FRAME_SAMPLED_FIELD_BASE_WORD];
+    if (base == 0u || base >= words) return 0.0;
+    uint count = min(min(sdfFrameSampled[base], SDF_SHADE_FIELD_MAX), (words - base - 1u) / SDF_SHADE_FIELD_HEADER_WORDS);
+    [loop] for (uint field = 0u; field < count; field++) {
+        uint header = base + 1u + field * SDF_SHADE_FIELD_HEADER_WORDS;
+        if (sdfFrameSampled[header + SDF_SHADE_FIELD_KEY_WORD] != key) continue;
+        uint columns = sdfFrameSampled[header + SDF_SHADE_FIELD_COLUMNS_WORD];
+        uint rows = sdfFrameSampled[header + SDF_SHADE_FIELD_ROWS_WORD];
+        uint layers = sdfFrameSampled[header + SDF_SHADE_FIELD_LAYERS_WORD];
+        uint values = sdfFrameSampled[header + SDF_SHADE_FIELD_VALUES_WORD];
+        precise float3 origin = asfloat(uint3(sdfFrameSampled[header + SDF_SHADE_FIELD_ORIGIN_WORD], sdfFrameSampled[header + SDF_SHADE_FIELD_ORIGIN_WORD + 1u], sdfFrameSampled[header + SDF_SHADE_FIELD_ORIGIN_WORD + 2u]));
+        precise float cell = asfloat(sdfFrameSampled[header + SDF_SHADE_FIELD_CELL_WORD]);
+        if (columns == 0u || rows == 0u || layers == 0u || !(cell > 0.0) || values >= words || (words - values) / columns / layers < rows) return 0.0;
+        precise float3 local = (position - origin) / cell;
+        if (local.x < 0.0 || local.z < 0.0 || local.x > float(columns) || local.z > float(rows)) return 0.0;
+        uint layer = (local.y > 0.0) ? min(uint(local.y), layers - 1u) : 0u;
+        precise float2 at = clamp(local.xz - 0.5, 0.0, float2(columns - 1u, rows - 1u));
+        uint2 low = uint2(at);
+        uint2 high = min(low + 1u, uint2(columns - 1u, rows - 1u));
+        precise float2 f = at - float2(low);
+        uint lowRow = values + ((low.y * layers) + layer) * columns;
+        uint highRow = values + ((high.y * layers) + layer) * columns;
+        precise float near = lerp(asfloat(sdfFrameSampled[lowRow + low.x]), asfloat(sdfFrameSampled[lowRow + high.x]), f.x);
+        precise float far = lerp(asfloat(sdfFrameSampled[highRow + low.x]), asfloat(sdfFrameSampled[highRow + high.x]), f.x);
+        return lerp(near, far, f.y);
+    }
+    return 0.0;
+}
 // Called by the stage for every assigned output, using its base/default value and declared domain.
 precise float4 sdfShadeSanitize(float4 value, float4 fallback, float4 low, float4 high) {
     value = float4(isfinite(value.x) ? value.x : fallback.x, isfinite(value.y) ? value.y : fallback.y,

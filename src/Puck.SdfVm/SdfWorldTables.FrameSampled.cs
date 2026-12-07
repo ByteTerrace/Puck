@@ -46,6 +46,7 @@ public sealed partial class SdfWorldTables {
     private readonly List<SdfParticleEmitter> m_particleEmitters = [];
     // The ground window the table was last packed from.
     private SdfGroundLattice? m_frameSampledGround;
+    private IReadOnlyList<SdfShadeField>? m_frameSampledFields;
 
     /// <summary>Gets the words of the frame's sampled table the latest frame's pack moved, which its upload owes each ring
     /// slot: the displacement values that moved, as this frame's and as the previous frame's. Zero for a frame whose
@@ -69,7 +70,7 @@ public sealed partial class SdfWorldTables {
     /// the latest pack's last).</summary>
     /// <returns>One line.</returns>
     public string DescribeFrameSampled() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-        handler: $"frame-sampled words={(m_frameSampledRegion.ShadowBytes / sizeof(uint))} displacements={m_frameSampledCurrent.Length} form-bands={m_formBandCount} motes={FormMoteTotal} emitters={m_particleEmitters.Count} particles={ParticleTotal} ground={(m_frameSampledGround?.Columns ?? 0)}x{(m_frameSampledGround?.Rows ?? 0)} moved-words={FrameSampledMoved.Words} moving-packs={FrameSampledMoved.Packs} last-moved={FrameSampledMovedWords}");
+        handler: $"frame-sampled words={(m_frameSampledRegion.ShadowBytes / sizeof(uint))} displacements={m_frameSampledCurrent.Length} form-bands={m_formBandCount} motes={FormMoteTotal} emitters={m_particleEmitters.Count} particles={ParticleTotal} ground={(m_frameSampledGround?.Columns ?? 0)}x{(m_frameSampledGround?.Rows ?? 0)} shade-fields={(m_frameSampledFields?.Count ?? 0)} moved-words={FrameSampledMoved.Words} moving-packs={FrameSampledMoved.Packs} last-moved={FrameSampledMovedWords}");
 
     // Packs the frame's sampled table: a word per handle of the frame's program, then each displacement's header and its
     // values this frame and the frame before. A pack whose program and set match the last and whose fields stood still
@@ -82,10 +83,12 @@ public sealed partial class SdfWorldTables {
         var bands = frame.FormBands;
         var particles = frame.Particles;
         var ground = frame.Ground;
+        var fields = frame.ShadeFields;
 
         FrameSampledMovedWords = 0;
         if (!programMoved && ReferenceEquals(objA: set, objB: m_frameSampledSet) && !m_frameSampledMoving && ReferenceEquals(objA: bands, objB: m_frameSampledBands) &&
-            ReferenceEquals(objA: particles, objB: m_frameSampledParticles) && ReferenceEquals(objA: ground, objB: m_frameSampledGround)) { return; }
+            ReferenceEquals(objA: particles, objB: m_frameSampledParticles) && ReferenceEquals(objA: ground, objB: m_frameSampledGround) &&
+            ReferenceEquals(objA: fields, objB: m_frameSampledFields)) { return; }
 
         var handles = program.SampledFields.Count;
         var words = (SdfFrameSampled.TableHeaderWords + handles);
@@ -117,6 +120,15 @@ public sealed partial class SdfWorldTables {
         var groundBase = words;
 
         words = checked(words + (ground?.Words ?? 0));
+
+        // The shade fields: their count, their headers, then each one's values.
+        var fieldCount = Math.Min(val1: fields.Count, val2: SdfFrameSampled.MaxFields);
+        var fieldBase = words;
+
+        if (fieldCount > 0) {
+            words = checked(words + 1 + (fieldCount * SdfFrameSampled.FieldHeaderWords));
+            for (var index = 0; (index < fieldCount); index++) { words = checked(words + fields[index].Values.Length); }
+        }
         if (programMoved || (m_frameSampledCurrent.Length != displacements.Count)) { m_frameSampledCurrent = new SdfSampledSnapshot?[displacements.Count]; }
         if (m_frameSampledWords.Length < words) { m_frameSampledWords = new uint[words]; }
 
@@ -143,6 +155,19 @@ public sealed partial class SdfWorldTables {
         span[SdfFrameSampled.TableParticleTotalWord] = (uint)ParticleTotal;
         span[SdfFrameSampled.TableGroundBaseWord] = ((ground is null) ? 0u : ((uint)groundBase));
         ground?.Write(words: span.Slice(start: groundBase, length: ground.Words));
+        span[SdfFrameSampled.TableFieldBaseWord] = ((fieldCount == 0) ? 0u : ((uint)fieldBase));
+        if (fieldCount > 0) {
+            var valuesWord = (fieldBase + 1 + (fieldCount * SdfFrameSampled.FieldHeaderWords));
+
+            span[fieldBase] = (uint)fieldCount;
+            for (var index = 0; (index < fieldCount); index++) {
+                var field = fields[index];
+
+                field.WriteHeader(header: span.Slice(start: (fieldBase + 1 + (index * SdfFrameSampled.FieldHeaderWords)), length: SdfFrameSampled.FieldHeaderWords), valuesWord: valuesWord);
+                field.Values.CopyTo(destination: floats.Slice(start: valuesWord, length: field.Values.Length));
+                valuesWord += field.Values.Length;
+            }
+        }
         nextHandle = 0;
         for (var index = 0; (index < displacements.Count); index++) {
             var binding = displacements[index];
@@ -186,6 +211,7 @@ public sealed partial class SdfWorldTables {
         m_frameSampledBands = bands;
         m_frameSampledParticles = particles;
         m_frameSampledGround = ground;
+        m_frameSampledFields = fields;
         m_formBandBase = bandBase;
         m_formBandCount = bandCount;
         m_formBandSlotCount = slotBands;

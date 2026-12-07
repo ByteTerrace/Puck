@@ -91,6 +91,11 @@ public readonly record struct SdfFrameContent(SdfProgram Program, bool ProgramCh
     /// reader then finds nothing over any point. The producer publishes a new instance whenever a height or the window
     /// changes.</summary>
     public SdfGroundLattice? Ground { get; init; }
+    /// <summary>Gets the lattice rows this frame's shade programs read with <c>field</c> (<see cref="SdfShadeField"/>), at
+    /// most <see cref="SdfFrameSampled.MaxFields"/>; a residency's tables pack them into the frame's sampled table. The
+    /// producer publishes a new list whenever a value moves and never rewrites one it published. Empty carries none, and
+    /// every read then finds zero.</summary>
+    public IReadOnlyList<SdfShadeField> ShadeFields { get; init; } = [];
     /// <summary>The lit path's lights table, its shadow slots and its curvature shading, or <see langword="null"/>, the
     /// default, for the pinned sun an unauthored world renders (<see cref="SdfFrame.Lights"/>).</summary>
     public SdfLights? Lights { get; init; }

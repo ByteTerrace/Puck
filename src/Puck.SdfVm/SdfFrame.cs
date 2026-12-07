@@ -535,6 +535,11 @@ public sealed record SdfFrame(
         get => m_content.Ground;
         init => m_content = (m_content with { Ground = value });
     }
+    /// <inheritdoc cref="SdfFrameContent.ShadeFields"/>
+    public IReadOnlyList<SdfShadeField> ShadeFields {
+        get => m_content.ShadeFields;
+        init => m_content = (m_content with { ShadeFields = value });
+    }
     /// <inheritdoc cref="SdfFrameContent.DynamicTransforms"/>
     public IReadOnlyList<DynamicTransform> DynamicTransforms {
         get => m_content.DynamicTransforms;

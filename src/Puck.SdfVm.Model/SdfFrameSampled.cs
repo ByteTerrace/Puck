@@ -19,7 +19,9 @@ namespace Puck.SdfVm;
 /// draw rows the motes take their surface points from (<see cref="BandRowsWord"/>, at most <see cref="BandRowCapacity"/>).
 /// Each particle emitter (<c>SdfParticleEmitter</c>) is <see cref="EmitterWords"/> words, which
 /// <c>frame/sdf-particle-emitter.hlsli</c> reads; the drift that moves every frame is no part of the table, so a still
-/// table stays still while particles fly (<see cref="SdfWorldPackage.ParticleDrift"/>).
+/// table stays still while particles fly (<see cref="SdfWorldPackage.ParticleDrift"/>). The shade fields
+/// (<see cref="TableFieldBaseWord"/>) are the lattice rows the frame's shade programs read, which their <c>field</c> op
+/// samples (<c>sdfShadeField</c>).
 /// <see cref="SdfIsaHlsl"/> writes every constant into the kernels.
 /// </summary>
 public static class SdfFrameSampled {
@@ -36,7 +38,29 @@ public static class SdfFrameSampled {
     /// (<see cref="SdfHeightField.ReferenceCells"/>).</summary>
     public const int ReferenceCells = SdfHeightField.ReferenceCells;
     /// <summary>The words the table opens with, before its handle words.</summary>
-    public const int TableHeaderWords = 8;
+    public const int TableHeaderWords = 9;
+    /// <summary>The header word holding the word the frame's shade fields start at, or zero for a frame that carries
+    /// none. The block opens with the field count, then <see cref="FieldHeaderWords"/> words a field, then each field's
+    /// values, one float a cell in its lattice's cell order (X fastest, then the layers, then Z).</summary>
+    public const int TableFieldBaseWord = 8;
+    /// <summary>The most shade fields one frame carries: the rows its shade programs read with <c>field</c>.</summary>
+    public const int MaxFields = SdfShadeOps.MaxFields;
+    /// <summary>The words of a shade field's header.</summary>
+    public const int FieldHeaderWords = 9;
+    /// <summary>A shade field's key (<c>SdfShadeOps.FieldKey</c> of the name its reads write).</summary>
+    public const int FieldKeyWord = 0;
+    /// <summary>The word a shade field's values start at, from the table's start.</summary>
+    public const int FieldValuesWord = 1;
+    /// <summary>A shade field's cells along X.</summary>
+    public const int FieldColumnsWord = 2;
+    /// <summary>A shade field's cells along Z.</summary>
+    public const int FieldRowsWord = 3;
+    /// <summary>A shade field's cells along Y, one for a ground lattice.</summary>
+    public const int FieldLayersWord = 4;
+    /// <summary>A shade field's lattice origin, three floats of metres from this word.</summary>
+    public const int FieldOriginWord = 5;
+    /// <summary>A shade field's cell edge, a float of metres.</summary>
+    public const int FieldCellWord = 8;
     /// <summary>The header word holding the word the frame's ground window starts at, or zero for a frame that carries
     /// none.</summary>
     public const int TableGroundBaseWord = 7;

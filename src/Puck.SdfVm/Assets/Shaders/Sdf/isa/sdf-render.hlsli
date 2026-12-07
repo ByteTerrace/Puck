@@ -259,7 +259,7 @@
 #define SDF_DISPLACEMENT_HEIGHT_FIELD          0x00000000u
 #define SDF_DISPLACEMENT_SHEET                 0x00000001u
 #define SDF_HEIGHT_FIELD_REFERENCE_CELLS       1u
-#define SDF_FRAME_SAMPLED_TABLE_HEADER_WORDS   8u
+#define SDF_FRAME_SAMPLED_TABLE_HEADER_WORDS   9u
 #define SDF_FRAME_SAMPLED_BAND_COUNT_WORD      0u
 #define SDF_FRAME_SAMPLED_BAND_BASE_WORD       1u
 #define SDF_FRAME_SAMPLED_MOTE_TOTAL_WORD      2u
@@ -310,6 +310,16 @@
 #define SDF_PARTICLE_EMITTER_ANCHOR_WORD       28u
 #define SDF_PARTICLE_MAX_BURST                 8u
 #define SDF_FRAME_SAMPLED_GROUND_BASE_WORD     7u
+#define SDF_FRAME_SAMPLED_FIELD_BASE_WORD      8u
+#define SDF_SHADE_FIELD_MAX                    16u
+#define SDF_SHADE_FIELD_HEADER_WORDS           9u
+#define SDF_SHADE_FIELD_KEY_WORD               0u
+#define SDF_SHADE_FIELD_VALUES_WORD            1u
+#define SDF_SHADE_FIELD_COLUMNS_WORD           2u
+#define SDF_SHADE_FIELD_ROWS_WORD              3u
+#define SDF_SHADE_FIELD_LAYERS_WORD            4u
+#define SDF_SHADE_FIELD_ORIGIN_WORD            5u
+#define SDF_SHADE_FIELD_CELL_WORD              8u
 #define SDF_GROUND_HEADER_WORDS                6u
 #define SDF_GROUND_MIN_X_WORD                  0u
 #define SDF_GROUND_MIN_Z_WORD                  1u

@@ -10,8 +10,8 @@ documentId: "waystation"
 import "waystation" defaults
 
 // Ten seconds after the rain stops the streaks and the hiss are gone, the surfaces have begun to dry (a
-// hundred-and-eightieth of the way a second), the eaves still drip, and the mist is clearing between its two
-// densities.
+// hundred-and-eightieth of the way a second), the eaves still drip, the mist is clearing between its two densities,
+// and the runoff takes no more rain and soaks away at its dry rate (halving in 40 s, about a thousandth a step).
 test "the rain stops: the streaks and the sound stop, and the wetness, the drips and the mist follow slowly" {
   when {
     ticks 10
@@ -27,6 +27,8 @@ test "the rain stops: the streaks and the sound stop, and the wetness, the drips
     rainfallDrips > 0
     rainfallFog < 0.012
     rainfallFog > 0.003
+    runoffInflow == 0
+    runoffSoak > 0.001
   }
 }
 
@@ -45,5 +47,7 @@ test "a lighter rain thins the shower, and the downpour's return soaks the surfa
     rainfallHiss > 0.29
     rainfallWet == 1
     rainfallDrips == 150
+    runoffInflow > 0
+    runoffSoak < 0.001
   }
 }

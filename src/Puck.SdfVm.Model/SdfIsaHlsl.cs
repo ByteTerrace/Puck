@@ -585,6 +585,16 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_PARTICLE_EMITTER_ANCHOR_WORD", value: SdfFrameSampled.EmitterAnchorWord);
         declarations.Count(name: "SDF_PARTICLE_MAX_BURST", value: SdfFrameSampled.MaxBurst);
         declarations.Count(name: "SDF_FRAME_SAMPLED_GROUND_BASE_WORD", value: SdfFrameSampled.TableGroundBaseWord);
+        declarations.Count(name: "SDF_FRAME_SAMPLED_FIELD_BASE_WORD", value: SdfFrameSampled.TableFieldBaseWord);
+        declarations.Count(name: "SDF_SHADE_FIELD_MAX", value: SdfFrameSampled.MaxFields);
+        declarations.Count(name: "SDF_SHADE_FIELD_HEADER_WORDS", value: SdfFrameSampled.FieldHeaderWords);
+        declarations.Count(name: "SDF_SHADE_FIELD_KEY_WORD", value: SdfFrameSampled.FieldKeyWord);
+        declarations.Count(name: "SDF_SHADE_FIELD_VALUES_WORD", value: SdfFrameSampled.FieldValuesWord);
+        declarations.Count(name: "SDF_SHADE_FIELD_COLUMNS_WORD", value: SdfFrameSampled.FieldColumnsWord);
+        declarations.Count(name: "SDF_SHADE_FIELD_ROWS_WORD", value: SdfFrameSampled.FieldRowsWord);
+        declarations.Count(name: "SDF_SHADE_FIELD_LAYERS_WORD", value: SdfFrameSampled.FieldLayersWord);
+        declarations.Count(name: "SDF_SHADE_FIELD_ORIGIN_WORD", value: SdfFrameSampled.FieldOriginWord);
+        declarations.Count(name: "SDF_SHADE_FIELD_CELL_WORD", value: SdfFrameSampled.FieldCellWord);
         declarations.Count(name: "SDF_GROUND_HEADER_WORDS", value: SdfFrameSampled.GroundHeaderWords);
         declarations.Count(name: "SDF_GROUND_MIN_X_WORD", value: SdfFrameSampled.GroundMinXWord);
         declarations.Count(name: "SDF_GROUND_MIN_Z_WORD", value: SdfFrameSampled.GroundMinZWord);

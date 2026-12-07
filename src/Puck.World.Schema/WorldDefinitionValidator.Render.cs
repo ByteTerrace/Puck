@@ -7,9 +7,24 @@ namespace Puck.World;
 public static partial class WorldDefinitionValidator {
     private static void ValidateRenderResolution(WorldDefinition definition, List<string> errors) {
         // Every program the world uses, once: its uses name these rows, so a program 135 creations share admits once.
+        var fields = new HashSet<string>(comparer: StringComparer.Ordinal);
+
         foreach (var (key, program) in (definition.ShadesRaw ?? new Dictionary<string, SdfShadeDefinition>())) {
             try { _ = SdfShadeProgram.Compile(program); }
             catch (SdfShadeException error) { errors.Add($"shades['{key}']: {error.Code}: {error.Message}"); }
+            // A field read names a row of a field region, which the renderer carries for it.
+            foreach (var field in SdfShadeOps.FieldsOf(definition: program)) {
+                var (region, row) = SdfSpatialProgram.SplitField(field: field);
+
+                if (!definition.FieldRegions.Any(predicate: lattice => (((region is null) || (lattice.Name == region)) && lattice.Fields.Any(predicate: f => (f.Name == row))))) {
+                    errors.Add(item: $"shades['{key}']: field('{field}') names no row of a field region{((region is null) ? string.Empty : $" '{region}'")}.");
+                } else {
+                    fields.Add(item: field);
+                }
+            }
+        }
+        if (fields.Count > SdfShadeOps.MaxFields) {
+            errors.Add(item: $"The world's shade programs read {fields.Count} field rows; a frame carries at most {SdfShadeOps.MaxFields}.");
         }
         ValidateShadowCoverage(definition.Render.ShadowCoverage, errors);
         ValidateNested(definition.Render.Nested, "render.nested", errors);

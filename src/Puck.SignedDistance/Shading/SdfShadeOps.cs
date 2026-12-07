@@ -102,8 +102,9 @@ public static class SdfShadeOps {
         D(SdfShadeOp.Round, "round", 1, 1, "round(a)"),
         // An unsigned word as a number in [0, 1): the one conversion from bits to a value, a hash to a chance.
         D(SdfShadeOp.Unit, "unit", 1, 2, "(float(a) * 2.3283064365386963e-10)"),
-        // A field-lattice row sampled at a point, the row named by the expression; the GPU stage binds no lattice.
-        D(SdfShadeOp.Field, "field", 1, 64, "0.0", evaluators: SdfShadeEvaluators.Spatial),
+        // A field-lattice row sampled at a point, the row named by the expression: the spatial tier reads the lattice, the
+        // GPU stage the frame's copy of the row, found by its name's key (FieldKey, the op's immediate).
+        D(SdfShadeOp.Field, "field", 1, 64, "sdfShadeField(immediate, a)"),
     });
     /// <summary>The spatial tier's fixed inputs (<see cref="SdfSpatialProgram"/>): the candidate sample and the ground a
     /// placement projected it onto. Indices are generated from this table, never supplied as author addresses.</summary>
@@ -169,6 +170,40 @@ public static class SdfShadeOps {
     /// from an <c>edge.*</c> distance is at most this wide on each side of its edge.</summary>
     public const int EdgeReach = 4;
 
+    /// <summary>The most lattice rows a world's shade programs read with <c>field</c>, all of which a frame carries.</summary>
+    public const int MaxFields = 16;
+    /// <summary>Returns the key a GPU <c>field</c> read finds its row by in the frame's sampled table: a hash of the name
+    /// the read wrote (<c>row</c>, or <c>region/row</c>), never zero, so the program's text and the frame's copy of the
+    /// row agree without either naming a slot.</summary>
+    /// <param name="name">The read's name, as <see cref="SdfShadeExpression.Name"/> holds it.</param>
+    /// <returns>The key.</returns>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is <see langword="null"/>, empty or white space.</exception>
+    public static uint FieldKey(string name) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(argument: name);
+        var hash = ProbeHash.Create();
+
+        hash.Add(value: name);
+        var folded = unchecked((uint)(hash.Value ^ (hash.Value >> 32)));
+
+        return ((folded == 0u) ? 1u : folded);
+    }
+    /// <summary>Returns the rows a shade program's <c>field</c> reads name, each once, in the order they first appear.</summary>
+    /// <param name="definition">The program.</param>
+    /// <returns>The names, as <see cref="SdfShadeExpression.Name"/> holds them; empty for a program that reads none.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
+    public static IReadOnlyList<string> FieldsOf(SdfShadeDefinition definition) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+        var names = new List<string>();
+        var pending = new Stack<SdfShadeExpression>();
+
+        foreach (var output in definition.Outputs) { pending.Push(item: output.Value); }
+        foreach (var value in (definition.Values ?? [])) { pending.Push(item: value.Value); }
+        while (pending.TryPop(result: out var expression)) {
+            if ((expression.Op == "field") && (expression.Name is { Length: > 0 } name) && !names.Contains(item: name)) { names.Add(item: name); }
+            foreach (var argument in (expression.Arguments ?? [])) { pending.Push(item: argument); }
+        }
+        return names;
+    }
     /// <summary>Gets an operation by its opcode; rejects undefined opcodes.</summary>
     public static SdfShadeOpInfo Get(SdfShadeOp op) => Table.Single(predicate: x => (x.Op == op));
     /// <summary>Returns the exact width of a supported type.</summary>

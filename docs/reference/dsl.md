@@ -979,6 +979,15 @@ term that shows on part of a surface goes behind the condition that shows it, as
 rings behind `0 < falling` and `domed` its stones behind `0 < near`, so a pixel elsewhere pays for neither. The
 condition goes outside a `gradient`, around the whole slope.
 
+A shade program reads a field lattice's row with `field("row", point)`, or `field("region", "row", point)` where two
+regions hold rows of one name: the row's value at the point in its own units, bilinear between cell centres in the
+layer the point's height stands in, and zero outside the lattice, as a placement program's read gives it. The renderer
+carries every row the world's shade programs read in the frame's sampled table (`SdfFrameSampled.TableFieldBaseWord`),
+at most `SdfShadeOps.MaxFields` of them, copied from the delivered state whenever a value moves, and a read finds its
+row by a key hashed from the name it writes (`SdfShadeOps.FieldKey`). Validation refuses a name no field region holds.
+A read has no derivative, so it stays outside a `gradient`. The standard's `pooled` stands its pools where
+`rainfallRunoff`'s water is deep.
+
 ## One function, a value and a shade program
 
 A `function` serves a document value and a shade program alike when its body uses only words both read. Neither
