@@ -131,6 +131,9 @@ public sealed partial class SdfCompositeAtmosphereDeviceLawTests {
         using var constants = services.BufferFactory.CreateHostVisible(data: padded, name: default, usage: GpuBufferUsage.Uniform);
         using var fillerBlock = services.BufferFactory.CreateHostVisible(data: new byte[padded.Length], name: default, usage: GpuBufferUsage.Uniform);
         using var fillerBuffer = services.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: 4096, usage: GpuBufferUsage.Storage);
+        // The image meter's bins, a buffer of their own: the composite adds to them while it reads the filler as the
+        // particles' light, which holds a whole grid, so bins written into the filler would light the pixels.
+        using var meter = services.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: 4096, usage: GpuBufferUsage.Storage);
         using var skyBuffer = services.BufferFactory.CreateHostVisible(data: skyBytes, name: default, usage: GpuBufferUsage.Storage);
         using var layerBuffer = services.BufferFactory.CreateHostVisible(data: MemoryMarshal.AsBytes(span: layers.AsSpan()), name: default, usage: GpuBufferUsage.Storage);
         using var transportBuffer = services.BufferFactory.CreateHostVisible(data: transport, name: default, usage: GpuBufferUsage.Storage);
@@ -171,6 +174,7 @@ public sealed partial class SdfCompositeAtmosphereDeviceLawTests {
             };
             var buffers = new Dictionary<(uint, uint), IGpuBuffer> {
                 [At(member: ShaderWorkCounters.Buffer)] = counters,
+                [At(member: SdfWorldPackage.ExposureMeterWritten)] = meter,
                 [At(member: SdfKernelInterfaces.Sky)] = skyBuffer,
                 [At(member: SdfKernelInterfaces.SkyLayers)] = layerBuffer,
                 [At(member: SdfWorldPackage.TransportRead)] = transportBuffer,
