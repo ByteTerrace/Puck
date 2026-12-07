@@ -19,46 +19,33 @@ public static partial class RuleCompiler {
     /// job, the one caller with a sibling list to check against. Sets and clears the context's per-compile scope.</summary>
     /// <param name="rule">The authored rule.</param>
     /// <param name="context">The compile context.</param>
-    /// <param name="extend">A document project's own compile, run inside the rule's scope on the library's compiled
-    /// rule; it returns the record the document project carries in its place. <see langword="null"/> leaves the
+    /// <param name="extension">A document project's own compile beside the rule, or <see langword="null"/> to leave the
     /// library's rule as the result.</param>
     /// <param name="requireEffects">Whether an empty effect list refuses. A document project whose rule carries its
     /// effects in a branch of its own passes <see langword="false"/> and refuses an empty rule itself.</param>
-    /// <returns>The compiled rule.</returns>
+    /// <returns>The compiled rule, its bound reads placed by price (a local written in place, a read given a slot), so
+    /// equivalent spellings compile to one program at one price.</returns>
     /// <exception cref="RuleException">The rule names something the section does not declare, or uses a
     /// predicate/effect kind rule scope has no meaning for.</exception>
-    public static CompiledRule Compile(Rule rule, RuleCompileContext context, Func<CompiledRule, CompiledRule>? extend = null, bool requireEffects = true) {
+    public static CompiledRule Compile(Rule rule, RuleCompileContext context, RuleExtension? extension = null, bool requireEffects = true) {
         ArgumentNullException.ThrowIfNull(argument: context);
         ArgumentNullException.ThrowIfNull(argument: rule);
 
-        var kept = Compile(
+        return CompilePlaced(
             context: context,
-            extend: extend,
+            extension: extension,
             requireEffects: requireEffects,
-            rule: rule,
-            substituting: null,
-            candidates: out var candidates
-        );
-
-        return ((candidates is null)
-            ? kept
-            : Substitute(
-                candidates: candidates,
-                context: context,
-                kept: kept,
-                compile: substituting => Compile(context: context, extend: extend, requireEffects: requireEffects, rule: rule, substituting: substituting, candidates: out _)
-            )
+            rule: rule
         );
     }
-    // One compile of a rule, writing the locals named by substituting in place. A compile that substitutes nothing
-    // also judges which locals may be (SubstitutableLocals), from the rule it compiled.
-    private static CompiledRule Compile(Rule rule, RuleCompileContext context, Func<CompiledRule, CompiledRule>? extend, bool requireEffects, IReadOnlySet<string>? substituting, out Candidate[]? candidates) {
-        candidates = null;
+    // One compile of a rule under one placement (null: as written), with `finish` run on the compiled rule while the
+    // rule's scope is still open.
+    private static CompiledRule CompileOnce(Rule rule, RuleCompileContext context, bool requireEffects, RulePlacement? placement, Func<CompiledRule, CompiledRule>? finish) {
         BeginScope(
             context: context,
             rule: rule
         );
-        context.Substituting = substituting;
+        context.Placement = placement;
 
         try {
             var localReads = new List<HashSet<int>>();
@@ -174,26 +161,7 @@ public static partial class RuleCompiler {
                 Zones: context.Zones
             ) { Deferred = DeferredLocals(gateReads: gateReads, localReads: localReads, count: compiledLocals.Length), ForEachFamily = context.ForEachFamily, Iteration = context.Iteration, MaxFirings = (rule.MaxFirings ?? 0) };
 
-            // What a document project compiles beside the rule may read its locals on its own schedule, so a local it
-            // reads keeps its slot.
-            var extendReads = new HashSet<int>();
-            CompiledRule extended;
-
-            context.LocalReads = extendReads;
-            try {
-                extended = ((extend is null) ? compiled : extend(arg: compiled));
-            } finally {
-                context.LocalReads = null;
-            }
-            if (substituting is null) {
-                candidates = SubstitutableLocals(
-                    context: context,
-                    keeps: extendReads,
-                    rule: extended
-                );
-            }
-
-            return extended;
+            return ((finish is null) ? compiled : finish(arg: compiled));
         } finally {
             context.ClearScope();
         }
@@ -358,27 +326,37 @@ public static partial class RuleCompiler {
         ArgumentNullException.ThrowIfNull(argument: context);
         ArgumentNullException.ThrowIfNull(argument: rule);
 
-        if (rule.Locals is not { Count: > 0 } authored) {
+        var authored = (rule.Locals ?? []);
+
+        if ((authored.Count == 0) && (context.Placement is not { Slots.Length: > 0 })) {
             return [];
         }
         var compiled = new List<CompiledRuleLocal>(capacity: authored.Count);
 
         context.RuleLocals = compiled;
+        // The slots a placement gives bound reads come first: each reads one cell and no local, and the authored locals
+        // after them may read them.
+        foreach (var slot in (context.Placement?.Slots ?? [])) {
+            context.LocalOrdinals.Add(slot.Key, compiled.Count);
+            compiled.Add(item: CompileSlot(context: context, rule: rule, slot: slot));
+            reads?.Add(item: []);
+        }
         for (var index = 0; (index < authored.Count); index++) {
             var own = new HashSet<int>();
+            var placed = ((authored[index] is { } declared) && (context.Placement?.InPlace.Contains(item: declared.Name.Value) == true));
             CompiledRuleLocal local;
 
             context.LocalReads = own;
             try {
                 local = CompileLocal(
                     context: context,
-                    local: authored[index],
+                    local: (placed ? PlacedSource(context: context, local: authored[index]) : authored[index]),
                     rule: rule
                 );
             } catch (RuleException error) { throw error.Within(segment: $"locals[{index}]"); } finally { context.LocalReads = null; }
             // A local written in place is compiled and checked like any other, and holds no slot: each read of it is
-            // its own cell read (ResolveLocalOperand).
-            if (context.Substituting?.Contains(item: local.Name) == true) {
+            // its one read, or the slot that read shares (ResolveLocalOperand).
+            if (placed) {
                 context.Substituted.Add(local.Name, local);
                 _ = context.SubstitutedReads.Add(item: local.Expression.Tokens[0].Operand!);
                 continue;
@@ -458,6 +436,12 @@ public static partial class RuleCompiler {
 
         context.Needs.Add(facet: FacetRef.Of<ILiveBodies>());
     }
+    /// <summary>Returns whether a local that declares no kind infers <see cref="CellKind.Fixed"/> from its expression
+    /// alone: it reads no state and spells a decimal literal. Any other undeclared local is compiled as Int first, so a
+    /// printer that drops a declared kind may do so only where this holds for a Fixed local.</summary>
+    /// <param name="expression">The local's expression, or <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> when the expression infers Fixed without a declared kind.</returns>
+    public static bool InfersFixed(ExpressionProgram? expression) => IsFixedConstantExpression(expression: expression);
     private static bool IsFixedConstantExpression(ExpressionProgram? expression) {
         if (expression is null) {
             return false;

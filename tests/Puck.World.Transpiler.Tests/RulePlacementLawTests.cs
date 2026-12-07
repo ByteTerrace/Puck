@@ -1,15 +1,17 @@
 using System.Text.Json;
 using Puck.State.Rules;
+using Puck.World.Transpiler.Decompiler;
 using Xunit;
 
 namespace Puck.World.Transpiler.Tests;
 
-/// <summary>A rule <c>local</c> keeps its slot unless the rule compiler proves its one cell read answers the same
-/// wherever the local is read (RuleCompiler.SubstitutableLocals) and costs no more there. Each law compiles a
-/// <c>.puck</c> source and fires its rules once against the document's seeded arena, so it judges evaluated state:
-/// a local's value is the one taken at its setup, through every arm an effect writes, and a local that cannot be
-/// read stops the rule before any effect.</summary>
-public class RuleLocalSubstitutionLawTests {
+/// <summary>The rule compiler places a rule's bound reads (RuleCompiler.Placement.cs): a <c>local</c> or a <c>let</c>
+/// over one read that answers the same wherever it is read is written in place, or read from one slot where that costs
+/// less, by one price, so the two spellings compile to one program. Each law compiles a <c>.puck</c> source and fires
+/// its rules once against the document's seeded arena, so it judges evaluated state: a local's value is the one taken
+/// at its setup, through every arm an effect writes, and a local that cannot be read stops the rule before any
+/// effect.</summary>
+public class RulePlacementLawTests {
     private static WorldDefinition Compile(string source) {
         var compiled = WorldCompileSession.Shared.Compile(cancellationToken: TestContext.Current.CancellationToken, source: source);
 
@@ -371,5 +373,302 @@ public class RuleLocalSubstitutionLawTests {
         var read = Tokens(program: Program(rule: rules[0])).Select(selector: static token => token.Operand).OfType<StateCellOperand>().Single(predicate: static cell => cell.RowFrom is not null);
 
         Assert.Equal(expected: 4, actual: read.AddressLookups);
+    }
+
+    // The document's rules as a running World compiles them, printed by structure (CompiledRuleText) and priced.
+    private static (string[] Rules, RuleCost[] Prices) Compiled(string source) {
+        var definition = Compile(source: source);
+        var context = WorldFactsCompiler.Context(definition: definition);
+        var (rules, _) = WorldFactsCompiler.CompileDocument(context: context, definition: definition);
+
+        return ([.. rules.Select(selector: CompiledRuleText.Of)], [.. rules.Select(selector: rule => rule.CostBreakdown(context: context))]);
+    }
+    // Two spellings of one meaning compile to one program at one price.
+    private static void CompileAlike(string left, string right) {
+        var a = Compiled(source: left);
+        var b = Compiled(source: right);
+
+        Assert.Equal(expected: a.Rules, actual: b.Rules);
+        Assert.Equal(expected: a.Prices, actual: b.Prices);
+    }
+
+    [Theory]
+    [InlineData("cells.b = 9")]
+    [InlineData("scheduleState(state: cells, key: b, delaySeconds: 1)")]
+    public void AWriteThatCanEvictTheSavedCellKeepsTheLocal(string write) {
+        var (arena, rules) = Fire(source: Header + $$"""
+            state {
+              world {
+                table cells capacity(1) evicts { a = 7 }
+                slot result = 0
+              }
+            }
+            rule "r" {
+              local saved = cells.a
+              {{write}}
+              result = saved
+            }
+            """);
+
+        Assert.Single(collection: rules[0].Locals!);
+        Assert.Equal(expected: 7L, actual: Read(arena: arena, row: "result"));
+    }
+
+    [Fact]
+    public void AnExplicitLocalKindSurvivesProjectionSoAFaultStaysAFault() {
+        const string Source = Header + """
+            state {
+              world {
+                slot src = 140737488355328
+                slot result = 0
+              }
+            }
+            rule "r" {
+              locals [
+                { name: "saved", kind: Fixed, expression: src }
+              ]
+              result = 1
+            }
+            """;
+        var compiled = WorldCompileSession.Shared.Compile(cancellationToken: TestContext.Current.CancellationToken, source: Source);
+
+        Assert.False(condition: compiled.Diagnostics.HasErrors, userMessage: compiled.Diagnostics.FormatReport(sourceText: Source));
+
+        var printed = WorldDecompiler.Decompile(root: compiled.Json!);
+        var (arena, rules) = Fire(source: printed);
+
+        Assert.Equal(expected: CellKind.Fixed, actual: rules[0].Locals!.Single().Kind);
+        Assert.Equal(expected: 0L, actual: Read(arena: arena, row: "result"));
+    }
+
+    [Fact]
+    public void AnAliasChainCompilesAsTheNestedLet() => CompileAlike(
+        left: Header + """
+            state { world { slot src = 2
+              slot result = 0 } }
+            rule "r" {
+              local first = src
+              local second = first
+              result = second
+            }
+            """,
+        right: Header + """
+            state { world { slot src = 2
+              slot result = 0 } }
+            rule "r" {
+              result = let first = src in let second = first in second
+            }
+            """);
+
+    [Fact]
+    public void EachBoundReadIsPlacedByItsOwnPrice() {
+        const string State = """
+            state {
+              world {
+                table driver { a = 1 }
+                table cheap { a = 2 }
+                table expensive { a = 3 }
+                table items capacity(32) { i = 5 }
+                table outputA { a = 0 }
+                table outputB { a = 0 }
+              }
+            }
+            """;
+
+        CompileAlike(
+            left: Header + State + """
+                rule "r" {
+                  forEach: driver
+                  local a = cheap[$each]
+                  local b = expensive[$each]
+                  outputA[$each] = a
+                  outputB[$each] = sum(items, item => b * item)
+                }
+                """,
+            right: Header + State + """
+                rule "r" {
+                  forEach: driver
+                  local b = expensive[$each]
+                  outputA[$each] = cheap[$each]
+                  outputB[$each] = sum(items, item => b * item)
+                }
+                """);
+    }
+
+    [Theory]
+    [InlineData("local m = box[$each]\n  stations[$each] = sum(items, item => m * item)", "stations[$each] = let m = box[$each] in sum(items, item => m * item)")]
+    [InlineData("local m = box[$each]\n  stations[$each] = m > 3 ? m : 1", "stations[$each] = let m = box[$each] in (m > 3 ? m : 1)")]
+    [InlineData("local m = box.near\n  stations[$each] = m * m + m", "stations[$each] = let m = box.near in m * m + m")]
+    public void ALocalAndALetOverOneReadCompileAlike(string local, string let) {
+        const string State = """
+            state {
+              world {
+                table stations { near = 0, far = 0 }
+                table box { near = 3, far = 5 }
+                table items { a = 1, b = 2, c = 3 }
+              }
+            }
+            """;
+
+        CompileAlike(
+            left: Header + State + $$"""
+                rule "r" {
+                  forEach: stations
+                  {{local}}
+                }
+                """,
+            right: Header + State + $$"""
+                rule "r" {
+                  forEach: stations
+                  {{let}}
+                }
+                """);
+    }
+
+    [Fact]
+    public void ALetReadInEveryFoldMemberIsReadOnceAndAnswersItsCell() {
+        var (arena, rules) = Fire(source: Header + """
+            state {
+              world {
+                table stations { near = 0, far = 0 }
+                table box { near = 3, far = 5 }
+                table items { a = 1, b = 2, c = 3 }
+              }
+            }
+            rule "r" {
+              forEach: stations
+              stations[$each] = let m = box[$each] in sum(items, item => m * item)
+            }
+            """);
+
+        Assert.Single(collection: rules[0].Locals!);
+        Assert.Equal(expected: 18L, actual: Read(arena: arena, row: "stations", key: "near"));
+        Assert.Equal(expected: 30L, actual: Read(arena: arena, row: "stations", key: "far"));
+    }
+
+    [Theory]
+    [InlineData("result = src > 0 ? 1 : 2", "result = src > 1 ? 1 : 2")]
+    [InlineData("if src > 0 {\n    result = 1\n  }", "if src > 1 {\n    result = 1\n  }")]
+    public void TheComparatorTellsConditionsApart(string left, string right) {
+        const string State = """
+            state {
+              world {
+                slot src = 1
+                slot result = 0
+              }
+            }
+            """;
+        var a = Compiled(source: Header + State + $$"""
+            rule "r" {
+              {{left}}
+            }
+            """);
+        var b = Compiled(source: Header + State + $$"""
+            rule "r" {
+              {{right}}
+            }
+            """);
+
+        Assert.NotEqual(expected: a.Rules, actual: b.Rules);
+    }
+
+    // An extension that declares the local it reads sees it in its one call; one that reads a local it did not declare
+    // is refused rather than handed a layout its declaration never saw.
+    private sealed class LocalReadingExtension(bool declares) : RuleExtension {
+        public int Calls { get; private set; }
+
+        public override void Declare(CompiledRule asWritten, RuleCompileContext context, RuleExtensionNeeds needs) {
+            if (declares) {
+                needs.AddLocal(name: asWritten.Locals!.Single().Name);
+            }
+        }
+        public override CompiledRule Extend(CompiledRule placed, RuleCompileContext context) {
+            Calls++;
+            Assert.Equal(expected: (declares ? 1 : 0), actual: (placed.Locals ?? []).Length);
+
+            return placed;
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnExtensionIsCompiledOnceOverTheLayoutItDeclared(bool declares) {
+        var definition = Compile(source: Header + """
+            state {
+              world {
+                slot src = 2
+                slot result = 0
+              }
+            }
+            rule "r" {
+              local saved = src
+              result = saved
+            }
+            """);
+        var context = WorldFactsCompiler.Context(definition: definition);
+        var extension = new LocalReadingExtension(declares: declares);
+
+        _ = RuleCompiler.Compile(context: context, extension: extension, rule: definition.Rules![0]);
+
+        Assert.Equal(expected: 1, actual: extension.Calls);
+    }
+
+    // A zone selection resolves before the gate, so its index's program and the member pick are priced with the check
+    // whether or not a local holds the index.
+    [Theory]
+    [InlineData("local index = selector\n  local saved = $zones[index + 0][\"a\"]\n  result = saved")]
+    [InlineData("result = $zones[selector + 0][\"a\"]")]
+    public void ALiveRowIsPricedWhereItIsSelectedBeforeTheGate(string body) {
+        var definition = Compile(source: Header + $$"""
+            state {
+              world {
+                table cards { a = 1 }
+                pile pocket of cards capacity(1) { a }
+                slot selector = 0
+                slot result = 0
+              }
+            }
+            rule "r" {
+              zones [pocket]
+              {{body}}
+            }
+            """);
+        var context = WorldFactsCompiler.Context(definition: definition);
+        var (rules, _) = WorldFactsCompiler.CompileDocument(context: context, definition: definition);
+        var rule = rules[0];
+        var selection = rule.Zones!.References.Single().ResolveCost(context: context).Units;
+        var locals = (rule.Locals ?? []).Where(predicate: (_, ordinal) => !rule.IsDeferred(ordinal: ordinal)).Sum(selector: local => RuleWorkBudget.ExpressionCost(context: context, kind: local.Kind, tokens: local.Expression).Units);
+
+        Assert.True(condition: (selection > 1L));
+        Assert.Equal(expected: (1L + RuleWorkBudget.GateCost(context: context, tokens: rule.Gate).Units + locals + selection), actual: rule.CostBreakdown(context: context).Check.Units);
+    }
+
+    // A clock row's cells are read through their traits, never a planned slot, and a lattice's cells by position, which
+    // the key-to-slot map does not hold; only a plain row's literal read is planned.
+    [Fact]
+    public void ALiteralReadIsPricedByThePathTheArenaTakes() {
+        var (_, clocked) = Fire(source: Header + """
+            state { world [
+              { name: "timer", kind: "Int", value: 2, advance { perSecondNumerator: 1, perSecondDenominator: 1 } }
+              { name: "plain", kind: "Int", value: 3 }
+              { name: "result", kind: "Int", value: 0 }
+            ] }
+            rule "r" {
+              result = timer + plain
+            }
+            """);
+        var (_, gridded) = Fire(source: Header + """
+            state { world {
+              grid board dimensions(width: 2, depth: 1) { "0" = 7 }
+              slot result = 0
+            } }
+            rule "r" {
+              result = board["0"] + 1
+            }
+            """);
+
+        Assert.Equal(expected: [2, 0], actual: Tokens(program: Program(rule: clocked[0])).Select(selector: static token => token.Operand).OfType<StateCellOperand>().Select(selector: static read => read.AddressLookups));
+        Assert.Equal(expected: [3], actual: Tokens(program: Program(rule: gridded[0])).Select(selector: static token => token.Operand).OfType<StateCellOperand>().Select(selector: static read => read.AddressLookups));
     }
 }

@@ -1,7 +1,7 @@
-// A rule `local` holding one cell's read compiles as that read written where the local is read, when the read
-// answers the same there and costs no more: a literal key of a fixed row however often it is read, and the binding's
-// own key when read once. A local whose cell an effect writes keeps its value from before the write, and a keyed
-// local read in every member of a fold keeps its one read.
+// A rule `local` holding one cell's read and a `let` over the same read compile alike: the read is written where it is
+// read when it answers the same there and costs no more (a literal key of a fixed row however often it is read, the
+// binding's own key when read once), and read from one slot where that costs less (a keyed read in every member of a
+// fold). A local whose cell an effect writes keeps its value from before the write.
 schema: "puck.world.definition.v1"
 documentId: "pair"
 

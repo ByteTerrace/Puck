@@ -281,10 +281,23 @@ public static partial class RuleCompiler {
                     ruleName: ruleName
                 );
             } catch (RuleException error) { throw error.Within(segment: $"{member}[{index}]"); }
+            MarkEvictingWrites(catalog: context.Catalog, effect: compiled[index]);
         }
 
         RequireTransformControlAudience(effects: compiled, controls: [], context: context, ruleName: ruleName);
         return compiled;
+    }
+    // Marks every addressed write, in every arm, whose fixed row evicts (RuleEffect.WritesEvictingRow), so its write
+    // footprint reaches the cells a mint there can drop.
+    private static void MarkEvictingWrites(IRuleEffect effect, StateCatalog catalog) {
+        if ((effect is RuleEffect owned and IStateAddressedEffect { RowFrom: null } addressed) && (((uint)addressed.RowOrdinal) < ((uint)catalog.Rows.Count))) {
+            owned.WritesEvictingRow = catalog.Rows[addressed.RowOrdinal].Evicts;
+        }
+        foreach (var arm in effect.Arms) {
+            foreach (var inner in arm) {
+                MarkEvictingWrites(catalog: catalog, effect: inner);
+            }
+        }
     }
 
     // Builds the refusal detail for a 'valueSeconds' that is not an exact whole engine-tick count — names the
