@@ -9,7 +9,7 @@ public sealed partial class SdfShadeProgram {
     /// <returns>A new array, four lanes an input in table order, for a caller to narrow (a material's own values,
     /// <see cref="SdfShadeGloss.Of"/>) before <see cref="Bound"/> reads it.</returns>
     public static FixedInterval[] InputDomains() {
-        var domains = new FixedInterval[SdfShadeOps.Inputs.Count * 4];
+        var domains = new FixedInterval[(SdfShadeOps.Inputs.Count * 4)];
 
         Array.Fill(array: domains, value: FixedInterval.Entire);
         for (var input = 0; (input < SdfShadeOps.Inputs.Count); input++) {
@@ -29,7 +29,6 @@ public sealed partial class SdfShadeProgram {
         }
         throw new ArgumentException(message: $"'{name}' is no shade input.", paramName: nameof(name));
     }
-
     /// <summary>Bounds every value one phase of the program computes over intervals: the interval lowering of its
     /// straight form (<see cref="Straight"/>), each op taking its rule from the one table (<see cref="SdfShadeIntervals"/>),
     /// a constant the exact value of its binary32 bits, a parameter the program's own value or the entire line, an input
@@ -48,8 +47,8 @@ public sealed partial class SdfShadeProgram {
         if (inputs.Length < (SdfShadeOps.Inputs.Count * 4)) {
             throw new ArgumentException(message: "The inputs hold four lanes an input of the stamp.", paramName: nameof(inputs));
         }
-        var values = Straight.Phases[(int)phase];
-        var regs = new FixedInterval[values.Count * 4];
+        var values = Straight.Phases[((int)phase)];
+        var regs = new FixedInterval[(values.Count * 4)];
 
         for (var index = 0; (index < values.Count); index++) {
             var value = values[index];
@@ -59,11 +58,11 @@ public sealed partial class SdfShadeProgram {
 
             switch (value.Op) {
                 case SdfShadeOp.Constant:
-                    for (var lane = 0; (lane < width); lane++) { regs[at + lane] = Leaf(word: m_words[(((int)value.Immediate) * 4) + lane], words: words); }
+                    for (var lane = 0; (lane < width); lane++) { regs[(at + lane)] = Leaf(word: m_words[((((int)value.Immediate) * 4) + lane)], words: words); }
                     break;
                 case SdfShadeOp.Parameter:
                     for (var lane = 0; (lane < width); lane++) {
-                        regs[at + lane] = (parameters ? Leaf(word: m_parameters[(((int)value.Immediate) * 4) + lane], words: words) : FixedInterval.Entire);
+                        regs[(at + lane)] = (parameters ? Leaf(word: m_parameters[((((int)value.Immediate) * 4) + lane)], words: words) : FixedInterval.Entire);
                     }
                     break;
                 case SdfShadeOp.Input:
@@ -79,6 +78,7 @@ public sealed partial class SdfShadeProgram {
         }
         return regs;
     }
+
     // An unsigned word is a point of its raw bits, as the spatial tier holds one; a float the exact value of its bits,
     // as the GPU reads them.
     private static FixedInterval Leaf(uint word, bool words) => (words
@@ -88,9 +88,9 @@ public sealed partial class SdfShadeProgram {
         var operands = value.Operands;
 
         int At(int operand) => ((operand < operands.Count) ? operands[operand].Index : 0);
-        byte Width(int operand) => (byte)((operand < operands.Count) ? SdfShadeOps.Width(type: operands[operand].Type) : 0);
+        byte Width(int operand) => ((byte)((operand < operands.Count) ? SdfShadeOps.Width(type: operands[operand].Type) : 0));
 
-        return new SdfShadeStep(value.Op, (byte)SdfShadeOps.Width(type: value.Result.Type), At(operand: 0), At(operand: 1), At(operand: 2), At(operand: 3), Width(operand: 0), Width(operand: 1), Width(operand: 2),
+        return new SdfShadeStep(value.Op, ((byte)SdfShadeOps.Width(type: value.Result.Type)), At(operand: 0), At(operand: 1), At(operand: 2), At(operand: 3), Width(operand: 0), Width(operand: 1), Width(operand: 2),
             value.Immediate, ((operands.Count > 0) && SdfShadeOps.IsUInt(type: operands[0].Type)));
     }
     // The greatest value any lane of an operand can take, rounded up to binary32; infinite when a lane is unbounded.
@@ -98,7 +98,7 @@ public sealed partial class SdfShadeProgram {
         var upper = float.NegativeInfinity;
 
         for (var lane = 0; (lane < SdfShadeOps.Width(type: operand.Type)); lane++) {
-            var bound = regs[(operand.Index * 4) + lane];
+            var bound = regs[((operand.Index * 4) + lane)];
 
             upper = (bound.IsUnbounded ? float.PositiveInfinity : MathF.Max(x: upper, y: FixedDirectedRounding.CeilingToSingle(value: bound.Upper)));
         }
@@ -108,7 +108,7 @@ public sealed partial class SdfShadeProgram {
     // past the terminator, over every row and parameter value, since one program's demand serves each material wearing it.
     private SdfShadeDemand DemandOf() {
         var surface = Bound(inputs: InputDomains(), parameters: false, phase: SdfShadePhase.Surface);
-        var phase = Straight.Phases[(int)SdfShadePhase.Surface];
+        var phase = Straight.Phases[((int)SdfShadePhase.Surface)];
         var normal = InputIndex(name: "surface.normal");
         var wrap = 0f;
         var tilt = 0f;
@@ -134,10 +134,9 @@ public sealed partial class SdfShadeProgram {
         }
         return new(EverySide: everySide, MaxTiltRadians: tilt, MaxWrap: wrap);
 
-        static bool ReadsInput(SdfShadeInstruction value, int input) => ((value.Op == SdfShadeOp.Input) && (value.Immediate == (uint)input));
+        static bool ReadsInput(SdfShadeInstruction value, int input) => ((value.Op == SdfShadeOp.Input) && (value.Immediate == ((uint)input)));
     }
 }
-
 /// <summary>The glossiest point a material's surface can take before views runs its shade program: the least roughness
 /// and the greatest specular, metal and coat its row and its program's surface phase can produce. The passes that decide
 /// before views how glossy a pixel is (the reflection pass, which picks the pixels that trace a mirror ray, and the rate
@@ -170,13 +169,13 @@ public readonly record struct SdfShadeGloss(float Roughness, float Specular, flo
 
         if ((program is null) || !program.Authors(phase: SdfShadePhase.Surface)) { return row; }
         var outputs = program.Straight.Outputs;
-        var bound = (FixedInterval[]?)null;
+        var bound = ((FixedInterval[]?)null);
         var gloss = row;
 
         foreach (var output in outputs) {
             if ((output.Phase != SdfShadePhase.Surface) || (output.Name is not ("roughness" or "specular" or "metal" or "coat"))) { continue; }
             bound ??= program.Bound(inputs: InputsOf(material: in material), parameters: true, phase: SdfShadePhase.Surface);
-            var value = bound[output.Value.Index * 4];
+            var value = bound[(output.Value.Index * 4)];
 
             // The stage clamps roughness, metal and coat to [0, 1] and specular to [0, float.MaxValue] (sdfShadeUnit,
             // sdfShadeColor), so an unbounded side lands on the range's end.
@@ -189,18 +188,19 @@ public readonly record struct SdfShadeGloss(float Roughness, float Specular, flo
         }
         return gloss;
     }
+
     // The stamp's inputs as the views stage fills them for the material: its row's own values for the material members
     // (its albedo only where no paint draws on it first), the rest whatever the surface.
     private static FixedInterval[] InputsOf(in SdfMaterial material) {
         var inputs = SdfShadeProgram.InputDomains();
 
-        void Set(string name, float value) => inputs[SdfShadeProgram.InputIndex(name: name) * 4] = FixedInterval.Enclosing(value: value);
+        void Set(string name, float value) => inputs[(SdfShadeProgram.InputIndex(name: name) * 4)] = FixedInterval.Enclosing(value: value);
         void Set3(string name, System.Numerics.Vector3 value) {
             var at = (SdfShadeProgram.InputIndex(name: name) * 4);
 
             inputs[at] = FixedInterval.Enclosing(value: value.X);
-            inputs[at + 1] = FixedInterval.Enclosing(value: value.Y);
-            inputs[at + 2] = FixedInterval.Enclosing(value: value.Z);
+            inputs[(at + 1)] = FixedInterval.Enclosing(value: value.Y);
+            inputs[(at + 2)] = FixedInterval.Enclosing(value: value.Z);
         }
         Set(name: "material.roughness", value: material.Roughness);
         Set(name: "material.metal", value: material.Metal);
@@ -214,7 +214,6 @@ public readonly record struct SdfShadeGloss(float Roughness, float Specular, flo
         return inputs;
     }
 }
-
 /// <summary>The glossiest point (<see cref="SdfShadeGloss"/>) each material of a palette can take wearing one program
 /// apiece, as one binding of the palette gives them: a material row's own (<see cref="SdfAppearance.Gloss"/>), a world
 /// default's under every material without a program of its own (<see cref="SdfAppearance.GlossUnder"/>), or a view's.

@@ -19,6 +19,7 @@ namespace Puck.SdfVm;
 /// </summary>
 public sealed class SdfViewShade {
     private readonly Lock m_gate = new();
+
     private Bindings? m_bindings;
 
     /// <summary>Initializes a new instance of the <see cref="SdfViewShade"/> class.</summary>

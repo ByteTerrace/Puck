@@ -9,7 +9,7 @@ public sealed partial class SdfShadeProgram {
     /// <summary>The maximum allocated instruction count in one phase, including rematerialization.</summary>
     public const uint MaxOps = 4096;
     /// <summary>The maximum weighted work across explicit phases. Dispatch overhead and helper loops are work, not instructions.</summary>
-    public const uint MaxPhaseWork = (uint)(MaxWork / 128UL);
+    public const uint MaxPhaseWork = ((uint)(MaxWork / 128UL));
     /// <summary>The static register-file capacity per phase.</summary>
     public const int MaxRegisters = 16;
     /// <summary>The maximum number of runtime slots; slots are data, not simultaneously live registers.</summary>
@@ -43,7 +43,7 @@ public sealed partial class SdfShadeProgram {
     public const int LayoutVector = PhaseCount;
 
     // Register selectors use a mask. Work admission prices the actual phases at the maximum light walk.
-    private const int RegisterBoundProof = 1 / ((MaxRegisters > 0 && (MaxRegisters & (MaxRegisters - 1)) == 0) ? 1 : 0);
+    private const int RegisterBoundProof = (1 / (((MaxRegisters > 0) && ((MaxRegisters & (MaxRegisters - 1)) == 0)) ? 1 : 0));
 
     private readonly uint[] m_words;
     private readonly uint[] m_parameters;
@@ -67,8 +67,8 @@ public sealed partial class SdfShadeProgram {
         Identity = Convert.ToHexStringLower(inArray: m_identityBytes);
         // The identity vectors are zero while hashing, then carry the complete identity for GPU dispatch.
         // Only this admission door can write them; they never include runtime parameter values.
-        for (var i = 0; i < (IdentityVectors * 4); i++) {
-            m_words[(IdentityVector * 4) + i] = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(source: m_identityBytes.AsSpan(length: 4, start: i * 4));
+        for (var i = 0; (i < (IdentityVectors * 4)); i++) {
+            m_words[((IdentityVector * 4) + i)] = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(source: m_identityBytes.AsSpan(length: 4, start: (i * 4)));
         }
     }
 
@@ -84,12 +84,14 @@ public sealed partial class SdfShadeProgram {
     public ReadOnlyCollection<SdfShadeType> ParameterLayout { get; }
     /// <summary>Gets the immutable instructions per phase.</summary>
     public ReadOnlyCollection<ReadOnlyCollection<SdfShadeInstruction>> Phases { get; }
+
     /// <summary>Returns whether the program authors a phase: whether it holds an instruction there, as the kernels'
     /// <c>sdfShadeHas</c> reads the phase's header. An omitted phase takes the engine's default; an omitted surface phase
     /// keeps the material's layers.</summary>
     /// <param name="phase">The phase.</param>
     /// <returns><see langword="true"/> when the phase holds an instruction.</returns>
-    public bool Authors(SdfShadePhase phase) => (Phases[(int)phase].Count != 0);
+    public bool Authors(SdfShadePhase phase) => (Phases[((int)phase)].Count != 0);
+
     /// <summary>Gets output-to-register bindings.</summary>
     public ReadOnlyCollection<SdfShadeBinding> Outputs { get; }
     /// <summary>Gets explicit per-phase work as the interpreter runs it, excluding the default phases.</summary>
@@ -118,9 +120,11 @@ public sealed partial class SdfShadeProgram {
         // The stage computes the default terms for the outputs a phase leaves unassigned too.
         return PixelWork(costs: costs, lights: lights);
     }
+
     // The ink phase is priced as if every pixel ran it; the gate on its line inputs only lowers what executes.
     private static ulong PixelWork(IReadOnlyList<uint> costs, uint lights) =>
-        checked(costs[0] + lights * ((ulong)DefaultLightWork + costs[1]) + DefaultComposeWork + costs[2] + costs[3] + EngineWork);
+        checked((((((costs[0] + (lights * (((ulong)DefaultLightWork) + costs[1]))) + DefaultComposeWork) + costs[2]) + costs[3]) + EngineWork));
+
     /// <summary>Checks a relative vector range without addition overflow. The allocation's outer boundary is separate.</summary>
     public static bool ContainsRange(uint sliceLength, uint offset, uint length) => ((offset <= sliceLength) && (length <= (sliceLength - offset)));
     /// <summary>Reads a word only within this program's slice; a refused read yields zero.</summary>

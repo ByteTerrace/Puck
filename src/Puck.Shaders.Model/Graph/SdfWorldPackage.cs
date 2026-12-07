@@ -804,6 +804,7 @@ public static partial class SdfWorldPackage {
         OutputAccesses: [RenderGraphPortAccess.ColorAttachmentWrite, RenderGraphPortAccess.ColorAttachmentWrite],
         Outputs: [new ResourceReference(Name: target), new ResourceReference(Name: depth)]
     );
+
     /// <summary>The names of the fragment's passes and versions.</summary>
     public static partial class Parts {
         /// <summary>The mesh pass drawing the frame's mesh draws into the mesh visibility target.</summary>

@@ -34,11 +34,11 @@ public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskW
     /// <summary>Returns the first vector of the binding table a view wears (<c>SdfWorldPackage.ShadeView</c>).</summary>
     /// <param name="view">The view's index in the frame.</param>
     /// <returns>The vector, or zero for a view that wears its materials' own.</returns>
-    public uint ShadeViewOf(int view) => (((ShadeViews is { } views) && ((uint)view < (uint)views.Count)) ? views[view] : 0u);
+    public uint ShadeViewOf(int view) => (((ShadeViews is { } views) && (((uint)view) < ((uint)views.Count))) ? views[view] : 0u);
     /// <summary>Returns the first vector of the gloss table a view reads (<c>SdfWorldPackage.ShadeGloss</c>).</summary>
     /// <param name="view">The view's index in the frame.</param>
     /// <returns>The vector, or zero for a view that reads its materials' rows.</returns>
-    public uint ShadeGlossOf(int view) => (((ShadeGlosses is { } glosses) && ((uint)view < (uint)glosses.Count)) ? glosses[view] : 0u);
+    public uint ShadeGlossOf(int view) => (((ShadeGlosses is { } glosses) && (((uint)view) < ((uint)glosses.Count))) ? glosses[view] : 0u);
 }
 /// <summary>
 /// Writes what one view's passes read of a frame into an <c>sdf.world</c> pass block: the world values, the view's camera,
@@ -62,7 +62,9 @@ public static partial class SdfFrameBlock {
     private static readonly int AmbientObscurance = Offset(member: SdfWorldPackage.AmbientObscurance);
     private static readonly int SurfaceQuality = Offset(member: SdfWorldPackage.SurfaceQuality);
     private static readonly int GlassSurfaceQuality = ((int)SdfWorldInterfaces.GlassParameters.BlockOffsetOf(member: SdfWorldPackage.SurfaceQuality));
+
     private const uint GlassSingleShadeBit = 0x10000u;
+
     private static readonly int ScreenStandby = Offset(member: SdfWorldPackage.ScreenStandby);
     private static readonly int GeometryOnly = Offset(member: SdfWorldPackage.GeometryOnly);
     private static readonly int ScreenFidelity = Offset(member: SdfWorldPackage.ScreenFidelity);
@@ -96,7 +98,9 @@ public static partial class SdfFrameBlock {
     private static readonly int PreviousView = Offset(member: SdfWorldPackage.PreviousView);
     private static readonly int PreviousFlowLanes = Offset(member: SdfWorldPackage.PreviousFlowLanes);
     private static readonly int Jitter = Offset(member: SdfWorldPackage.Jitter);
+
     internal static readonly int ViewsRate = Offset(member: SdfWorldPackage.ViewsRate);
+
     private static readonly int HistoryFrames = Offset(member: SdfWorldPackage.HistoryFrames);
     private static readonly int Temporal = Offset(member: SdfWorldPackage.Temporal);
     private static readonly int TemporalMoved = Offset(member: SdfWorldPackage.TemporalMoved);
@@ -174,13 +178,12 @@ public static partial class SdfFrameBlock {
             block.Slice(length: copy.Length, start: copy.Source).CopyTo(destination: passBlock.Slice(length: copy.Length, start: copy.Destination));
         }
     }
-
     // Sets or clears the single-specialized-program flag in a glass shading pass block's `surfaceQuality.z` word.
     internal static void SetGlassSingleShade(Span<byte> passBlock, bool singleShade) {
         var offset = (GlassSurfaceQuality + (2 * sizeof(uint)));
         var word = MemoryMarshal.Read<uint>(source: passBlock.Slice(length: sizeof(uint), start: offset));
 
-        WriteUInt32(block: passBlock, offset: offset, value: (singleShade ? (word | GlassSingleShadeBit) : (word & ~GlassSingleShadeBit)));
+        WriteUInt32(block: passBlock, offset: offset, value: (singleShade ? word | GlassSingleShadeBit : word & ~GlassSingleShadeBit));
     }
 
     /// <summary>Writes the instance's temporal sample after the frame values, keeping cadence signatures independent of jitter.</summary>
@@ -298,10 +301,10 @@ public static partial class SdfFrameBlock {
         var camera = snapshot.Camera;
         var far = snapshot.FarDistanceOf(sceneDistance: frame.FarDistance);
         var quality = snapshot.Quality;
-        var rate = frame.Settings.ViewsRate ?? SdfViewsRate.Full;
+        var rate = (frame.Settings.ViewsRate ?? SdfViewsRate.Full);
 
-        WriteUInt32(block: block, offset: ViewsRate, value: (uint)rate.MaxRate);
-        block.Slice(length: 3 * sizeof(uint), start: ViewsRate + sizeof(uint)).Clear();
+        WriteUInt32(block: block, offset: ViewsRate, value: ((uint)rate.MaxRate));
+        block.Slice(length: (3 * sizeof(uint)), start: (ViewsRate + sizeof(uint))).Clear();
 
         WriteUInt32(block: block, offset: ImageExtent, value: width);
         WriteUInt32(block: block, offset: (ImageExtent + sizeof(uint)), value: height);
@@ -356,7 +359,7 @@ public static partial class SdfFrameBlock {
         WriteFlag(block: block, offset: Offset(member: SdfWorldPackage.ShadePrograms), value: frame.ShadePrograms);
         WriteShadeDefault(block: block, first: tables.ShadeDefaultFirst, program: frame.ShadeDefault);
         // The bits as a float, exact at their few small values; the kernels read them back with uint().
-        WriteSingle(block: block, offset: Offset(member: SdfWorldPackage.ShadeDemand) + 12, value: tables.ShadeDefaultReady);
+        WriteSingle(block: block, offset: (Offset(member: SdfWorldPackage.ShadeDemand) + 12), value: tables.ShadeDefaultReady);
         WriteUInt32(block: block, offset: ShadeView, value: (frame.ShadePrograms ? tables.ShadeViewOf(view: view) : 0u));
         WriteUInt32(block: block, offset: ShadeGloss, value: (frame.ShadePrograms ? tables.ShadeGlossOf(view: view) : 0u));
         WriteSingle(block: block, offset: StyleMode, value: frame.Styled.Mode);
@@ -434,9 +437,9 @@ public static partial class SdfFrameBlock {
         WriteVector3(block: block, offset: AmbientObscurance, value: new Vector3(x: obscurance.Radius, y: obscurance.Strength, z: obscurance.DistanceShare));
         var surface = (frame.Settings.SurfaceQuality ?? SdfSurfaceQuality.Default);
 
-        WriteUInt32(block: block, offset: SurfaceQuality, value: (((uint)surface.AoRate) | (((uint)surface.AoSamples) << 8)));
-        WriteUInt32(block: block, offset: (SurfaceQuality + sizeof(uint)), value: (((uint)surface.ShadowSearchRate) | (((uint)surface.ShadowSearchTaps) << 8)));
-        WriteUInt32(block: block, offset: (SurfaceQuality + (2 * sizeof(uint))), value: (((uint)surface.ShadowFilterTaps) | (((uint)surface.GlassFrostTaps) << 8)));
+        WriteUInt32(block: block, offset: SurfaceQuality, value: ((uint)surface.AoRate) | (((uint)surface.AoSamples) << 8));
+        WriteUInt32(block: block, offset: (SurfaceQuality + sizeof(uint)), value: ((uint)surface.ShadowSearchRate) | (((uint)surface.ShadowSearchTaps) << 8));
+        WriteUInt32(block: block, offset: (SurfaceQuality + (2 * sizeof(uint))), value: ((uint)surface.ShadowFilterTaps) | (((uint)surface.GlassFrostTaps) << 8));
         WriteSingle(block: block, offset: (SurfaceQuality + (3 * sizeof(uint))), value: surface.ShadowContactTexels);
         WriteVector4(block: block, offset: ScreenStandby, value: frame.Settings.ScreenStandby);
         WriteFlag(block: block, offset: GeometryOnly, value: quality.GeometryOnly);
@@ -453,7 +456,6 @@ public static partial class SdfFrameBlock {
         WriteUInt32(block: block, offset: (PoseOverlay + (2 * sizeof(uint))), value: ((uint)overlay.OverlaySlot));
         WriteUInt32(block: block, offset: (PoseOverlay + (3 * sizeof(uint))), value: (tables.PosedVertices * ((uint)SdfPoseOverlay.SetOf(views: frame.Views, view: view))));
     }
-
 
     // What a view's shading reads: its own bindings' where it binds its materials a program of its own, else the palette's
     // under the frame's default. A view decides its own edge search by it, so only a view whose programs draw ink searches.
@@ -485,6 +487,7 @@ public static partial class SdfFrameBlock {
 
         return Vector4.Zero;
     }
+
     // The offset a pass-block member lies at.
     private static int Offset(string member) =>
         ((int)Layout.BlockOffsetOf(member: member));

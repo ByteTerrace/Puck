@@ -82,8 +82,9 @@ public sealed partial class SdfWorldTables {
     // their optical terms. Palette-only uploads must invalidate both.
     private static ulong ShadowDensitySignatureOf(SdfProgram program) {
         var hash = ProbeHash.Create();
+
         foreach (var material in program.Appearance.Materials) {
-            hash.AddBits(value: material.Glass?.ShadowDensity ?? 0f);
+            hash.AddBits(value: (material.Glass?.ShadowDensity ?? 0f));
             hash.AddBits(value: (material.Glass?.ShadowColorExtinction(tint: material.Albedo) ?? Vector3.Zero));
         }
         return hash.Value;
@@ -93,7 +94,7 @@ public sealed partial class SdfWorldTables {
     // auxiliary table; a reordered palette is not inferred. Programs that share a field share those words, so only a
     // field rebuild compares them.
     private static bool SameProgramGeometry(SdfProgram previous, SdfProgram current) =>
-        (previous.ShadingWords.Length == current.ShadingWords.Length) &&
+        ((previous.ShadingWords.Length == current.ShadingWords.Length) &&
         previous.Appearance.ScreenSurfaces.SequenceEqual(second: current.Appearance.ScreenSurfaces) &&
-        (current.SharesField(other: previous) || current.FieldWords.SequenceEqual(other: previous.FieldWords));
+        (current.SharesField(other: previous) || current.FieldWords.SequenceEqual(other: previous.FieldWords)));
 }

@@ -57,7 +57,6 @@ namespace Puck.SdfVm;
 public sealed partial class SdfWorldTables {
     // The atmosphere occupies the packed tail; its flags precede the sky header and are hashed separately.
     private static readonly int AtmosphereOffset = Marshal.OffsetOf<SdfSkyBlock>(fieldName: nameof(SdfSkyBlock.AirLightCount)).ToInt32();
-
     private readonly byte[] m_signatureBlock = new byte[SdfFrameBlock.SizeBytes];
 
     private ulong m_tablesSignature;
@@ -120,24 +119,33 @@ public sealed partial class SdfWorldTables {
         public readonly byte[] Block = new byte[SdfFrameBlock.SizeBytes];
         // The block as the frame before built it, which names what moved (SdfCadenceMoves).
         public byte[] Previous = [];
+
         public bool PreviousValid;
         public SdfFrame? Frame;
+
         public long Epoch = -1;
+
         public SdfFrame? MaskFrame;
+
         public long MaskEpoch = -1;
         public float MaskExposure = float.NaN;
         public int[] SelectedLights = [];
+
         public int SelectedLightCount;
         public int SelectedFrameLightCount;
         public UInt128 OccluderMask;
+
         // The occluders region's revision and the mask the kept records' signature was taken at (OccluderRecordsSignatureOf).
         public long OccluderRevision = -1;
+
         public UInt128 OccluderRecordsMask;
         public ulong OccluderRecords;
         public bool Built;
         public SdfPassValues Values;
         public long Exposures;
+
         public long Shadows = -1;
+
         public ulong Whole;
         public ulong Composite;
         public ulong Lighting;
@@ -147,6 +155,7 @@ public sealed partial class SdfWorldTables {
     }
 
     private ViewInputs?[] m_viewInputs = [];
+
     private long m_viewInputsEpoch;
 
     // Forgets every view's signature inputs, cascade fits and light masks, so the next reader reads the frame afresh:
@@ -185,6 +194,7 @@ public sealed partial class SdfWorldTables {
 
         return ((frame.Views.Count == 0) ? Every(count: frame.Occluders.Count) : MasksOf(frame: frame, view: view).OccluderMask);
     }
+
     // A view's selected lights and occluder mask, selected together once for each frame, epoch and exposure: the exposure
     // is the one the view's pass block carries (SdfFrameBlock.Write), which the selection holds point lights to.
     private ViewInputs MasksOf(SdfFrame frame, int view) {
@@ -245,6 +255,7 @@ public sealed partial class SdfWorldTables {
 
         return hash.Value;
     }
+
     /// <summary>Returns the world's cascade set as a view reads it (<see cref="SdfWorldShadows.CascadesOf"/>): every entry
     /// through the camera the world's shared layers were drawn from, or none for a view that skips shadows or while the
     /// pipelines the shadows draw with still build.</summary>
@@ -257,6 +268,7 @@ public sealed partial class SdfWorldTables {
 
         return (Shadows?.CascadesOf(frame: frame, view: view) ?? default);
     }
+
     private ViewInputs ViewInputsOf(int index) {
         ArrayCapacity.EnsureLength(array: ref m_viewInputs, required: (index + 1));
         return (m_viewInputs[index] ??= new ViewInputs());
@@ -326,6 +338,7 @@ public sealed partial class SdfWorldTables {
         ClearMembers(block: scratch, members: ShadowValues);
         ClearMembers(block: scratch, members: LightingValues);
         var geometry = ProbeHash.Create();
+
         geometry.Add(values: scratch);
         // A bent draw's shape reads its flow material's rows, so the program signs its geometry; the flow's own ticks reach
         // only the views whose scopes keep the bent casters (NoteBentFlow).
@@ -420,11 +433,11 @@ public sealed partial class SdfWorldTables {
                 hash.AddBits(value: obscurance.Radius);
                 hash.AddBits(value: obscurance.Strength);
                 hash.AddBits(value: obscurance.DistanceShare);
-                hash.Add(value: frame.ShadePrograms ? 1u : 0u);
-                if (frame.ShadePrograms && frame.ShadeDefault is { } shade) {
+                hash.Add(value: (frame.ShadePrograms ? 1u : 0u));
+                if (frame.ShadePrograms && (frame.ShadeDefault is { } shade)) {
                     hash.AddBits(value: shade.Demand.MaxWrap);
                     hash.AddBits(value: shade.Demand.MaxTiltRadians);
-                    hash.Add(value: shade.Demand.EverySide ? 1u : 0u);
+                    hash.Add(value: (shade.Demand.EverySide ? 1u : 0u));
                     hash.Add(value: frame.Program.Appearance.GlossUnder(fallback: shade).Signature);
                 }
                 // A view that binds its materials a program of its own queries the cascades by that program's demand and
@@ -452,7 +465,7 @@ public sealed partial class SdfWorldTables {
                     hash.AddBits(value: frame.Views[view].UpscaleSharpness);
                 }
                 if (part == SdfWorldPackage.Parts.ViewsReflections) {
-                    hash.Add(value: (uint)(frame.Settings.Reflections?.Steps ?? 0));
+                    hash.Add(value: ((uint)(frame.Settings.Reflections?.Steps ?? 0)));
                 }
                 break;
             case SdfWorldPackage.Parts.Sky:
@@ -493,7 +506,6 @@ public sealed partial class SdfWorldTables {
         }
         return hash.Value;
     }
-
     private static (int Offset, int Length)[] Members(string[] members) {
         var layout = SdfWorldInterfaces.WorldParameters;
 
@@ -509,6 +521,7 @@ public sealed partial class SdfWorldTables {
     private static void AddMembers(ref ProbeHash hash, Span<byte> block, (int Offset, int Length)[] members) {
         foreach (var member in members) { hash.Add(values: block.Slice(length: member.Length, start: member.Offset)); }
     }
+
     // The sky environment projection a view of this frame samples, as a signature term: a projection the frame owes moves
     // it in the frame that records the projection, which the views of that frame record after (EnvironmentPublication),
     // and the publication that follows leaves it where it was. A change below the map's refresh threshold owes no
@@ -597,6 +610,7 @@ public sealed partial class SdfWorldTables {
         }
         now.CopyTo(destination: m_movedValues);
     }
+
     // Every value of a view's pass block with where it lies, which a frame's block is compared with the frame before's by.
     private static readonly (string Name, int Offset, int Length)[] BlockInputs = [.. SdfWorldPackage.Values
         .Where(predicate: static value => (value.Type is not null))
@@ -733,6 +747,7 @@ public sealed partial class SdfWorldTables {
         visual.Add(value: volumes);
         m_visualSignature = visual.Value;
     }
+
     /// <summary>Returns the signature of what the packed frame's capture wrote that no view's camera decides: the program,
     /// the transforms, the draw records and their count, the sampled values, the media, the lights, the sky and its layers,
     /// the shadows' hand-offs and the screens' surfaces in the tables, and the frame's flow clock, world lanes, exposure,

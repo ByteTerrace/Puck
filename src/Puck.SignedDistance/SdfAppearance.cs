@@ -67,6 +67,7 @@ public sealed class SdfAppearance {
     /// values for one without, which <see cref="Pack"/> writes into its row 23.</summary>
     public SdfShadeGlossTable Gloss =>
         LazyInitializer.EnsureInitialized(target: ref m_gloss, valueFactory: () => new SdfShadeGlossTable(materials: m_materials, programOf: index => m_materials[index].Shade));
+
     /// <summary>Returns each material's glossiest point under the program it wears where a world default shades every
     /// material without a program of its own: its own program's, or the default's.</summary>
     /// <param name="fallback">The world's default, or <see langword="null"/> for none.</param>
@@ -82,7 +83,6 @@ public sealed class SdfAppearance {
         Volatile.Write(location: ref m_glossUnder, value: new GlossUnderDefault(Fallback: fallback, Table: table));
         return table;
     }
-
     /// <summary>The reads of the selected shading path. A default replaces the old layers only on unprogrammed materials.</summary>
     public SdfShadeReads ResolveShadeReads(bool programs, SdfShadeProgram? fallback) {
         if (m_shadeReads is null) {
@@ -130,13 +130,14 @@ public sealed class SdfAppearance {
 
         return reads;
     }
+
     // What a material's layers read: the flow's clock and the world lanes its weathering and flow follow.
     private static SdfShadeReads LayerReads(SdfMaterial material) {
         var reads = ((material.Flow is null) ? SdfShadeReads.None : SdfShadeReads.Clock);
 
         if (IsWorldLane(lane: material.Weathering?.Lane) || IsWorldLane(lane: material.Flow?.Lane) ||
-            IsWorldLane(lane: material.Flow?.CoverageLane) || material.Flow?.YawLane is not null ||
-            material.Flow?.ScaleLane is not null) { reads |= SdfShadeReads.WorldLanes; }
+            IsWorldLane(lane: material.Flow?.CoverageLane) || (material.Flow?.YawLane is not null) ||
+            (material.Flow?.ScaleLane is not null)) { reads |= SdfShadeReads.WorldLanes; }
         return reads;
     }
     // What a material's emission reads, whatever shades it.
@@ -144,7 +145,7 @@ public sealed class SdfAppearance {
     // What a program reads over a material whose layers read `layers`: a program that omits the surface phase keeps the
     // layers (sdfShadeHas in the views and glass stages), so it reads what they read too.
     private static SdfShadeReads ProgramReads(SdfShadeProgram program, SdfShadeReads layers) =>
-        (program.Reads | (program.Authors(phase: SdfShadePhase.Surface) ? SdfShadeReads.None : layers));
+        program.Reads | (program.Authors(phase: SdfShadePhase.Surface) ? SdfShadeReads.None : layers);
 
     /// <summary>Initializes a new instance of the <see cref="SdfAppearance"/> class from a palette and its screen
     /// surfaces, snapshotted and validated before anything reads them.</summary>
@@ -194,7 +195,7 @@ public sealed class SdfAppearance {
         for (var index = 0; (index < classes.Length); index++) {
             var material = m_materials[index];
 
-            classes[index] = (byte)((material.IsGlass ? SdfAppearanceOutline.GlassClass : 0) | (material.CastsNoShadow ? SdfAppearanceOutline.ShadowlessClass : 0));
+            classes[index] = ((byte)((material.IsGlass ? SdfAppearanceOutline.GlassClass : 0) | (material.CastsNoShadow ? SdfAppearanceOutline.ShadowlessClass : 0)));
             if (material.Shade is { } shade) {
                 shadeCount++;
                 shadeReads |= shade.Reads;
@@ -244,6 +245,7 @@ public sealed class SdfAppearance {
         surface = ((position >= 0) ? m_screenSurfacesByIndex[position] : default);
         return (position >= 0);
     }
+
     /// <summary>Gets what a field may know of this appearance (<see cref="SdfAppearanceOutline"/>).</summary>
     public SdfAppearanceOutline Outline { get; }
     /// <summary>Gets the aggregate authored-input reads, derived from admitted programs.</summary>
@@ -272,6 +274,7 @@ public sealed class SdfAppearance {
 
     /// <summary>The words a shade binding spans: two vectors (<see cref="WriteShadeBinding"/>).</summary>
     public const int ShadeBindingWords = (2 * WordsPerVector);
+
     /// <summary>Writes a program's range at a vector of the program words, the four words every reader of a shade binding
     /// takes it by (<c>sdfShadeMaterialRange</c>): its first vector, its vectors, its parameters' first vector and its
     /// parameter slots.</summary>
@@ -284,12 +287,12 @@ public sealed class SdfAppearance {
         ArgumentNullException.ThrowIfNull(argument: program);
         if (destination.Length < WordsPerVector) { throw new ArgumentException(message: "A shade range is four words.", paramName: nameof(destination)); }
 
-        var length = (uint)(program.Words.Length / WordsPerVector);
+        var length = ((uint)(program.Words.Length / WordsPerVector));
 
         destination[0] = first;
         destination[1] = length;
-        destination[2] = checked(first + length);
-        destination[3] = (uint)program.ParameterLayout.Count;
+        destination[2] = checked((first + length));
+        destination[3] = ((uint)program.ParameterLayout.Count);
     }
     /// <summary>Writes a material's shade binding, the layout of a material's rows 32 and 33 and of a view's own binding
     /// table (<c>sdfShadeBindingRow</c>): the program's range (<see cref="WriteShadeRange"/>), then its shadow demand over
@@ -305,10 +308,11 @@ public sealed class SdfAppearance {
         if (destination.Length < ShadeBindingWords) { throw new ArgumentException(message: "A shade binding is two vectors.", paramName: nameof(destination)); }
         WriteShadeRange(destination: destination, first: first, program: program);
         destination[4] = BitConverter.SingleToUInt32Bits(value: program.Demand.Cosine(baseWrap: baseWrap));
-        destination[5] = (uint)program.Reads;
+        destination[5] = ((uint)program.Reads);
         destination[6] = 0u;
         destination[7] = 0u;
     }
+
     private static int PaintSideVectors(SdfPaint paint) => paint.Shape.Table.Count.CeilingDivide(divisor: WordsPerVector);
     private static bool IsWorldLane(int? lane) => (lane >= SdfLanes.FirstWorld);
     private static SdfMaterial[] Snapshot(IReadOnlyList<SdfMaterial> materials) {
@@ -467,7 +471,7 @@ public sealed class SdfAppearance {
 
                 shade.Words.CopyTo(destination: section[((shadeCursor - materialVector) * WordsPerVector)..]);
                 shade.ParameterWords.CopyTo(destination: section[(((shadeCursor + length) - materialVector) * WordsPerVector)..]);
-                WriteShadeBinding(destination: section.Slice(length: ShadeBindingWords, start: (materialBase + (32 * WordsPerVector))), first: (uint)shadeCursor, program: shade, baseWrap: m.Wrap);
+                WriteShadeBinding(destination: section.Slice(length: ShadeBindingWords, start: (materialBase + (32 * WordsPerVector))), first: ((uint)shadeCursor), program: shade, baseWrap: m.Wrap);
                 shadeCursor = checked(((shadeCursor + length) + (shade.ParameterWords.Length / WordsPerVector)));
             }
             Row(words: section, row: 7, value: new Vector4(w: bleed.Z, x: 0, y: 0, z: bleed.Y));
@@ -634,7 +638,6 @@ public readonly struct SdfAppearanceOutline {
     internal const byte ShadowlessClass = 2;
 
     private readonly byte[]? m_classes;
-
     private readonly int[]? m_screens;
 
     internal SdfAppearanceOutline(byte[] classes, int[] screens, int vectors) {
@@ -661,7 +664,9 @@ public readonly struct SdfAppearanceOutline {
     /// <param name="material">The material id.</param>
     /// <returns><see langword="true"/> for a material whose shapes cast no shadow.</returns>
     public bool IsShadowless(int material) => Has(flag: ShadowlessClass, material: material);
+
     private bool Has(int material, byte flag) => ((m_classes is { } classes) && (((uint)material) < ((uint)classes.Length)) && ((classes[material] & flag) != 0));
+
     /// <summary>Returns whether a screen index is declared.</summary>
     /// <param name="screenIndex">The screen index.</param>
     /// <returns><see langword="true"/> when a screen surface declares it.</returns>

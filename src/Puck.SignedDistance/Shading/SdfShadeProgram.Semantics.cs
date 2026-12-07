@@ -14,12 +14,12 @@ public sealed partial class SdfShadeProgram {
         var allFloat = args.All(predicate: t => !SdfShadeOps.IsUInt(type: t));
 
         switch (op) {
-            case SdfShadeOp.Xor or SdfShadeOp.Add when (a == SdfShadeType.UInt && b == a): return a;
-            case SdfShadeOp.Xor when (a == SdfShadeType.UInt3 && b == a): return a;
+            case SdfShadeOp.Xor or SdfShadeOp.Add when ((a == SdfShadeType.UInt) && (b == a)): return a;
+            case SdfShadeOp.Xor when ((a == SdfShadeType.UInt3) && (b == a)): return a;
             case SdfShadeOp.Unit when (a == SdfShadeType.UInt): return SdfShadeType.Float;
             case SdfShadeOp.Field when (a == SdfShadeType.Float3): return SdfShadeType.Float;
             case SdfShadeOp.Lane when (a == SdfShadeType.UInt): return SdfShadeType.Float;
-            case SdfShadeOp.Equal when (a == SdfShadeType.UInt && b == a): return SdfShadeType.Float;
+            case SdfShadeOp.Equal when ((a == SdfShadeType.UInt) && (b == a)): return SdfShadeType.Float;
             case SdfShadeOp.Quantize when (a is SdfShadeType.Float or SdfShadeType.Float3):
                 return ((a == SdfShadeType.Float) ? SdfShadeType.UInt : SdfShadeType.UInt3);
             case SdfShadeOp.Hash when (a == SdfShadeType.UInt3): return SdfShadeType.UInt3;
@@ -58,8 +58,8 @@ public sealed partial class SdfShadeProgram {
         // Selecting a literal's component is exact for either kind.
         if (op == SdfShadeOp.Component) { bits = [args[0].Bits[immediate]]; return true; }
         if (SdfShadeOps.IsUInt(type: type)) { return false; }
-        if (op == SdfShadeOp.Equal && args[0].Type == SdfShadeType.UInt) {
-            bits = [BitConverter.SingleToUInt32Bits(value: args[0].Bits[0] == args[1].Bits[0] ? 1f : 0f)];
+        if ((op == SdfShadeOp.Equal) && (args[0].Type == SdfShadeType.UInt)) {
+            bits = [BitConverter.SingleToUInt32Bits(value: ((args[0].Bits[0] == args[1].Bits[0]) ? 1f : 0f))];
             return true;
         }
         if (op is not (SdfShadeOp.Add or SdfShadeOp.Subtract or SdfShadeOp.Multiply or SdfShadeOp.Divide or
