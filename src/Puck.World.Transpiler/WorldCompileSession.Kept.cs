@@ -8,7 +8,6 @@ using Puck.World.Transpiler.Lowering;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace Puck.World.Transpiler;
@@ -90,8 +89,8 @@ public sealed partial class WorldCompileSession {
         static KeptBatch() {
             // These types own the world compiler's annotation facts. A proof can decode one before the first
             // evaluation visits the member that reads it.
-            RuntimeHelpers.RunClassConstructor(type: typeof(DocumentLowering).TypeHandle);
-            RuntimeHelpers.RunClassConstructor(type: typeof(WorldDocumentEmitter).TypeHandle);
+            _ = DocumentLowering.MemberContextAnnotation.Name;
+            _ = WorldDocumentEmitter.AssetContextAnnotation.Name;
         }
 
         private List<KeptOffer>? m_offers;
