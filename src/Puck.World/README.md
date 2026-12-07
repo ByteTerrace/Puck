@@ -666,12 +666,13 @@ name at the tick boundary as they are from the console.
 | `world.grid pitch <x> [<z>]\|pitch up\|pitch down` | `-`, `=` | Sets the grid pitch, or halves and doubles it. |
 | `world.snap on\|off\|toggle\|angle <deg>\|surface on\|off` | N, West | Moves snapping: whether positions snap, the turn step, and whether placing rests on the surface below. |
 | `world.snap reference [<placement>]\|clear` | C | Aligns to a placement's own lattice, drawn as the orange object grid. |
-| `world.place [<creation>] [<id>]` | Enter, South | Puts a placement down where the seat aims. |
+| `world.snap.invert [on\|off]` | Left Alt, left stick press (held) | Snaps the opposite way while held: free placement with snapping on, the grid with it off. |
+| `world.hold [<creation>\|next\|prev\|none]` | X, Z, East | Sets the creation the seat holds; its view previews it where `world.place` would put it. |
+| `world.place [<creation>] [<id>]` | Enter, South | Puts down what the seat holds, where its preview stands. |
+| `world.aim [<creation>]` | | Echoes what `world.place` would put down now, and submits nothing. |
 | `world.nudge [<placement>] x\|y\|z <steps>` | WASD, R, F, d-pad | Moves a placement by whole grid steps. |
-| `world.turn [<placement>] <steps>` | Q, E, shoulders | Turns a placement by whole angle steps. |
-| `world.history step -1\|step 1` | Z, X | Steps the in-session history a tick back or on. |
-| `world.history resume` | V | Continues live input from the history's cursor, discarding the recorded future. |
-| `world.history branch kept` | B | Continues live input from the cursor and keeps the recorded future as the branch `kept`. |
+| `world.turn [<placement>] <steps>` | Q, E, shoulders | Turns what the seat holds, else a placement, by whole angle steps. |
+| `world.history step -1\|step 1`, `resume`, `branch kept` | | Steps the in-session history, continues from its cursor, or keeps the recorded future as the branch `kept`. |
 | `world.history.drag` | Left mouse button | Held over the scrubber row, seeks to the tick under the pointer. |
 
 While `world.history` is on, a building seat's view draws the history's window
@@ -700,9 +701,31 @@ ahead of the camera when it meets none. With snapping on, the position snaps to
 the grid, or to the captured reference's lattice and faces, through
 `GridSnap`; with surface snapping on and an upward-facing surface under the
 aim, the snapped column drops back onto the surface, so a placement rests on a
-platform or a ramp instead of a lattice height. A bare `world.place` stamps
-another of the seat's current placement's creation, copying its scale, yaw and
-solidity.
+platform or a ramp instead of a lattice height. A bare `world.place` places the
+creation the seat holds, else another of the seat's current placement's
+creation, copying that creation's scale, yaw and solidity.
+
+`world.hold` sets what the seat holds: a creation by id, or `next` and `prev`
+through the creations the world's placements show. While a building seat holds
+one, its own view draws a preview of it at the landing `world.place` would
+commit, with a cursor ring under it; one function computes both
+(`WorldEditorPlacing.TryLand`), so the placement lands where the preview stood.
+The preview follows the seat's aim, grid, snapping and the yaw `world.turn`
+gives the hold, and `world.snap.invert`, held, flips snapping for as long as it
+is held. No other view and no authority sees the preview: it is one rigid copy
+of the creation's own template in the seat's presentation, which casts no
+shadow. `world.aim` echoes the same landing as text.
+
+The grid's lines, the cursor and the preview's tint are the world's:
+`editor.grid.look` (the line and reference colours and opacities, how often a
+heavier line falls, the reach the grid fades out by, the cursor's colour) and
+`editor.preview` (opacity, the tint and its share, and the tint a preview
+takes when the seat may not place it). The engine's defaults are neutral: white
+lines at half cover with no heavier lines and no reach, and an untinted opaque
+preview. The standard authors blue lines, an orange reference lattice, a
+heavier line every fourth and a solid blue-washed preview. The composite draws
+the grid per output pixel over the finished picture, so its lines stay one
+width at any render scale and hold still under the temporal resolve.
 
 `world.nudge` and `world.turn` act on the named placement or the seat's current
 one (the one it last placed or moved). A nudge moves along the world axes by

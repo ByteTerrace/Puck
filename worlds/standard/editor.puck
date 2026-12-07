@@ -7,10 +7,15 @@
 // The build page's sources in page order, one row of plates per device family on the bar: the keyboard's above the
 // gamepad's, each row centred on the bar's anchor. The keyboard's are the movement keys, which nudge the placement.
 // The left mouse button scrubs the history row and has no plate.
-let buildKeys = ["keyboard.w", "keyboard.a", "keyboard.s", "keyboard.d"]
+let buildKeys = [
+  "keyboard.w", "keyboard.a", "keyboard.s", "keyboard.d", "keyboard.r", "keyboard.f", "keyboard.q", "keyboard.e",
+  "keyboard.g", "keyboard.h", "keyboard.minus", "keyboard.equals", "keyboard.n", "keyboard.c", "keyboard.altLeft",
+  "keyboard.z", "keyboard.x", "keyboard.enter"
+]
 let buildPads = [
-  "gamepad.back", "gamepad.buttonNorth", "gamepad.buttonWest", "gamepad.buttonSouth", "gamepad.dpadLeft",
-  "gamepad.dpadRight", "gamepad.dpadDown", "gamepad.dpadUp", "gamepad.leftShoulder", "gamepad.rightShoulder"
+  "gamepad.back", "gamepad.buttonNorth", "gamepad.buttonWest", "gamepad.buttonSouth", "gamepad.buttonEast",
+  "gamepad.dpadLeft", "gamepad.dpadRight", "gamepad.dpadDown", "gamepad.dpadUp", "gamepad.leftShoulder",
+  "gamepad.rightShoulder", "gamepad.leftStickPress"
 ]
 let toggleSources = ["gamepad.back"]
 
@@ -27,12 +32,35 @@ editor {
     pitch [0.5, 0.5, 0.5]
     planeY: 0
     lineWidth: 1.5
+    // The lines: a cool blue for the seat's own grid, a warm orange for a captured reference's lattice so the two read
+    // apart where they cross, every fourth line heavier to count by, and a reach the grid fades out by so a long floor
+    // does not fill with lines. The cursor is the ring under what the seat would place.
+    look {
+      color [0.35, 0.72, 1]
+      opacity: 0.55
+      referenceColor [1, 0.62, 0.2]
+      referenceOpacity: 0.7
+      majorEvery: 4
+      reach: 48
+      cursorColor [1, 1, 1]
+      cursorOpacity: 0.9
+    }
   }
   snap {
     enabled: false
     angleStepDegrees: 15
     surface: true
     objectPatchRadius: 2.5
+  }
+  // The preview of what a seat holds: solid, so it holds still under the temporal resolve (an opacity under one is a
+  // screen-door, which shimmers there), washed blue while it can be placed and red while it cannot (the seat may not
+  // edit, or the module would meet another).
+  preview {
+    opacity: 1
+    color [0.45, 0.8, 1]
+    tint: 0.5
+    refusedColor [1, 0.25, 0.2]
+    refusedTint: 0.6
   }
   camera {
     orbitRate: 2.4
@@ -71,11 +99,12 @@ editor {
   }
 }
 
-// The build page: the toggle back to play, the grid and snapping, placing, nudging and turning the seat's current
-// placement by whole grid and angle steps, and a left-button drag along the history scrubber row. The rest of what build
-// mode does (the grid's mode and pitch, aligning to a reference, nudging up and down, stepping the history, resuming and
-// keeping the future as the `kept` branch) is reached through the console (`world.grid`, `world.snap`, `world.nudge`,
-// `world.history`).
+// The build page: the toggle back to play, the grid (shown, its mode, its pitch) and snapping (on, aligned to a
+// reference), stepping through the creations the seat can hold, placing what it holds where its preview stands, a
+// modifier that snaps the opposite way while held, nudging the seat's current placement by whole grid steps, turning
+// what it holds (else its current placement) by whole angle steps, and a left-button drag along the history scrubber
+// row. Stepping the history, resuming and keeping the future as the `kept` branch are reached through the console
+// (`world.history`).
 bindingOverlays [
   {
     id: "editor"
@@ -99,20 +128,70 @@ bindingOverlays [
                 id: "editor.grid"
                 label: "Grid"
                 text: "toggle"
-                sources ["gamepad.buttonNorth"]
+                sources ["keyboard.g", "gamepad.buttonNorth"]
               }
+              {
+                command: "world.grid"
+                id: "editor.grid.next"
+                label: "Grid mode"
+                text: "next"
+                sources ["keyboard.h"]
+              }
+              {
+                command: "world.grid"
+                id: "editor.grid.finer"
+                label: "Finer"
+                text: "pitch down"
+                sources ["keyboard.minus"]
+              }
+              {
+                command: "world.grid"
+                id: "editor.grid.coarser"
+                label: "Coarser"
+                text: "pitch up"
+                sources ["keyboard.equals"]
+              }
+              {
+                command: "world.snap"
+                id: "editor.snap.reference"
+                label: "Align"
+                text: "reference"
+                sources ["keyboard.c"]
+              }
+              { command: "world.nudge", id: "editor.nudge.up", label: "Up", text: "y 1", sources ["keyboard.r"] }
+              { command: "world.nudge", id: "editor.nudge.down", label: "Down", text: "y -1", sources ["keyboard.f"] }
               {
                 command: "world.snap"
                 id: "editor.snap"
                 label: "Snap"
                 text: "toggle"
-                sources ["gamepad.buttonWest"]
+                sources ["keyboard.n", "gamepad.buttonWest"]
+              }
+              {
+                command: "world.snap.invert"
+                id: "editor.snap.invert"
+                label: "Free"
+                sources ["keyboard.altLeft", "gamepad.leftStickPress"]
+              }
+              {
+                command: "world.hold"
+                id: "editor.hold.next"
+                label: "Next"
+                text: "next"
+                sources ["keyboard.x", "gamepad.buttonEast"]
+              }
+              {
+                command: "world.hold"
+                id: "editor.hold.prev"
+                label: "Previous"
+                text: "prev"
+                sources ["keyboard.z"]
               }
               {
                 command: "world.place"
                 id: "editor.place"
                 label: "Place"
-                sources ["gamepad.buttonSouth"]
+                sources ["keyboard.enter", "gamepad.buttonSouth"]
               }
               {
                 command: "world.nudge"
@@ -147,14 +226,14 @@ bindingOverlays [
                 id: "editor.turn.left"
                 label: "Turn left"
                 text: "-1"
-                sources ["gamepad.leftShoulder"]
+                sources ["keyboard.q", "gamepad.leftShoulder"]
               }
               {
                 command: "world.turn"
                 id: "editor.turn.right"
                 label: "Turn right"
                 text: "1"
-                sources ["gamepad.rightShoulder"]
+                sources ["keyboard.e", "gamepad.rightShoulder"]
               }
               { command: "world.history.drag", id: "editor.history.drag", label: "Scrub", sources ["mouse.button1"] }
             ]

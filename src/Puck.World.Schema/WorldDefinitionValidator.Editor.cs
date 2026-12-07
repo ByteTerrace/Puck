@@ -30,6 +30,34 @@ public static partial class WorldDefinitionValidator {
             RequirePositive(errors: errors, name: "editor.grid.pitch[2]", value: pitch.Z);
             RequireFinite(errors: errors, name: "editor.grid.planeY", value: grid.PlaneY);
             RequirePositive(errors: errors, name: "editor.grid.lineWidth", value: grid.LineWidth);
+            if (grid.Look is { } look) {
+                RequireColor(errors: errors, name: "editor.grid.look.color", value: look.Color);
+                RequireColor(errors: errors, name: "editor.grid.look.referenceColor", value: look.ReferenceColor);
+                RequireColor(errors: errors, name: "editor.grid.look.cursorColor", value: look.CursorColor);
+                RequireRange(errors: errors, max: 1f, min: 0f, minExclusive: false, name: "editor.grid.look.opacity", value: look.Opacity);
+                RequireRange(errors: errors, max: 1f, min: 0f, minExclusive: false, name: "editor.grid.look.referenceOpacity", value: look.ReferenceOpacity);
+                RequireRange(errors: errors, max: 1f, min: 0f, minExclusive: false, name: "editor.grid.look.cursorOpacity", value: look.CursorOpacity);
+                RequireRange(errors: errors, max: 64f, min: 0f, minExclusive: false, name: "editor.grid.look.majorEvery", value: look.MajorEvery);
+                if (!float.IsFinite(f: look.Reach) || (look.Reach < 0f)) {
+                    errors.Add(item: "editor.grid.look.reach must be finite and at least zero.");
+                }
+            }
+        }
+
+        if (editor.Preview is { } preview) {
+            RequireColor(errors: errors, name: "editor.preview.color", value: preview.Color);
+            RequireColor(errors: errors, name: "editor.preview.refusedColor", value: preview.RefusedColor);
+            RequireRange(errors: errors, max: 1f, min: 0f, minExclusive: true, name: "editor.preview.opacity", value: preview.Opacity);
+            RequireRange(errors: errors, max: 1f, min: 0f, minExclusive: false, name: "editor.preview.tint", value: preview.Tint);
+            RequireRange(errors: errors, max: 1f, min: 0f, minExclusive: false, name: "editor.preview.refusedTint", value: preview.RefusedTint);
+        }
+
+        static void RequireColor(List<string> errors, string name, Puck.Assets.Documents.DocumentVector3? value) {
+            if (value is not { } color) {
+                errors.Add(item: $"{name} is required.");
+            } else if (!(float.IsFinite(f: color.Value.X) && float.IsFinite(f: color.Value.Y) && float.IsFinite(f: color.Value.Z)) || (MathF.Min(x: color.Value.X, y: MathF.Min(x: color.Value.Y, y: color.Value.Z)) < 0f) || (MathF.Max(x: color.Value.X, y: MathF.Max(x: color.Value.Y, y: color.Value.Z)) > 1f)) {
+                errors.Add(item: $"{name} must hold three components from zero to one.");
+            }
         }
 
         if (editor.Snap is not { } snap) {

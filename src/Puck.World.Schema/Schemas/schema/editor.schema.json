@@ -36,8 +36,62 @@
           "type": "number"
         },
         "lineWidth": {
-          "description": "The drawn line\u0027s width, in pixels; positive.",
+          "description": "The drawn line\u0027s width, in output pixels; positive.",
           "type": "number"
+        },
+        "look": {
+          "description": "How the lines look; none draws white lines at half cover, every line alike, to any distance.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "color": {
+              "$ref": "./common.schema.json#/$defs/DocumentVector3",
+              "description": "The world lattice\u0027s line colour."
+            },
+            "opacity": {
+              "description": "The world lattice\u0027s line opacity.",
+              "type": "number"
+            },
+            "referenceColor": {
+              "$ref": "./common.schema.json#/$defs/DocumentVector3",
+              "description": "The line colour of a captured reference\u0027s lattice and of the construction tool\u0027s mark."
+            },
+            "referenceOpacity": {
+              "description": "That lattice\u0027s line opacity.",
+              "type": "number"
+            },
+            "majorEvery": {
+              "description": "How many minor lines lie between major lines, which draw wider and at full strength while minor lines draw at half; zero or one draws every line alike.",
+              "type": "integer"
+            },
+            "reach": {
+              "description": "The distance from the view the world lattice fades out at, in world units; zero never fades.",
+              "type": "number"
+            },
+            "cursorColor": {
+              "$ref": "./common.schema.json#/$defs/DocumentVector3",
+              "description": "The colour of the cursor: the ring and dot where the seat\u0027s edit would land."
+            },
+            "cursorOpacity": {
+              "description": "The cursor\u0027s opacity; zero draws no cursor.",
+              "type": "number"
+            }
+          },
+          "required": [
+            "color",
+            "opacity",
+            "referenceColor",
+            "referenceOpacity",
+            "majorEvery",
+            "reach",
+            "cursorColor",
+            "cursorOpacity"
+          ],
+          "additionalProperties": false,
+          "default": null,
+          "title": "WorldEditorGridLook"
         }
       },
       "required": [
@@ -327,6 +381,45 @@
       "additionalProperties": false,
       "default": null,
       "title": "WorldEditorMode"
+    },
+    "preview": {
+      "description": "How a seat\u0027s preview of what it holds looks, for build mode and the construction tool alike; none draws the held creation solid and untinted.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "opacity": {
+          "description": "The preview\u0027s screen coverage, in (0, 1]; below one it is drawn through a screen-door.",
+          "type": "number"
+        },
+        "color": {
+          "$ref": "./common.schema.json#/$defs/DocumentVector3",
+          "description": "The colour a preview that would be admitted is tinted toward."
+        },
+        "tint": {
+          "description": "How far that colour replaces the creation\u0027s own, from zero (the creation as lit) to one.",
+          "type": "number"
+        },
+        "refusedColor": {
+          "$ref": "./common.schema.json#/$defs/DocumentVector3",
+          "description": "The colour a preview the seat may not place, or that would meet another module, is tinted toward."
+        },
+        "refusedTint": {
+          "description": "How far the refused colour replaces the creation\u0027s own, from zero to one.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "opacity",
+        "color",
+        "tint",
+        "refusedColor",
+        "refusedTint"
+      ],
+      "additionalProperties": false,
+      "default": null,
+      "title": "WorldEditorPreview"
     }
   },
   "required": [

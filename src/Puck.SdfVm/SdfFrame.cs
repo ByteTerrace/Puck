@@ -20,6 +20,8 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
     public BloomQuality BloomQuality { get; init; }
     /// <summary>A screen-door fade of one stamp's transform-slot range in this view only. Default draws every stamp.</summary>
     public SdfStampFade StampFade { get; init; }
+    /// <summary>The preview copies this view alone shows (<see cref="SdfMeshInstance.Preview"/>). Default shows none.</summary>
+    public SdfPreview Preview { get; init; }
     /// <summary>A pose of one stamp drawn in this view only: its transform slots read their rows from the overlay's rows.
     /// Default reads every slot's own row.</summary>
     public SdfPoseOverlay PoseOverlay { get; init; }
@@ -139,6 +141,16 @@ public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedR
 /// <param name="SlotCount">The number of slots owned by the stamp; zero disables fading.</param>
 /// <param name="Opacity">The screen coverage, from zero (hidden) to one (solid).</param>
 public readonly record struct SdfStampFade(int FirstSlot, int SlotCount, float Opacity);
+/// <summary>The preview copies one view shows: a preview copy (<see cref="SdfMeshInstance.Preview"/>) is drawn only by a
+/// view whose range holds its root slot, so a seat sees what it is about to place and no other view, shadow or
+/// reflection does. Presentation only.</summary>
+/// <param name="FirstSlot">The first root transform slot of the view's preview copies.</param>
+/// <param name="SlotCount">The number of slots; zero shows none.</param>
+/// <param name="Opacity">The copies' screen coverage, from zero (hidden) to one (solid).</param>
+/// <param name="Tint">The color the copies are tinted toward, display-referred linear RGB.</param>
+/// <param name="TintShare">How far the copies' shaded color is replaced by <paramref name="Tint"/>, from zero (the
+/// creation as it is lit) to one.</param>
+public readonly record struct SdfPreview(int FirstSlot, int SlotCount, float Opacity, System.Numerics.Vector3 Tint, float TintShare);
 /// <summary>The trail a temporally resolved view keeps (<c>SdfWorldPackage.HistoryTrail</c>): a pixel that uncovers
 /// another surface (one the view's clip uncovered, or one a moving body left) keeps a share of the colour that stood there
 /// and fades it at the trail's half-life, as a deliberate look, where a view with no trail shows the uncovered surface at

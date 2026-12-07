@@ -73,6 +73,20 @@ icons {
     { name: "key.a", label: "A" }
     { name: "key.s", label: "S" }
     { name: "key.d", label: "D" }
+    { name: "key.c", label: "C" }
+    { name: "key.e", label: "E" }
+    { name: "key.f", label: "F" }
+    { name: "key.g", label: "G" }
+    { name: "key.h", label: "H" }
+    { name: "key.n", label: "N" }
+    { name: "key.q", label: "Q" }
+    { name: "key.r", label: "R" }
+    { name: "key.x", label: "X" }
+    { name: "key.z", label: "Z" }
+    { name: "key.minus", label: "-" }
+    { name: "key.equals", label: "=" }
+    { name: "key.alt", label: "AL" }
+    { name: "key.enter", label: "EN" }
     { name: "key.space", glyph { font: mono, glyph: "U+2423" } }
     { name: "mouse.left", label: "LM" }
     { name: "mouse.right", label: "RM" }
@@ -137,6 +151,20 @@ icons {
     { source: "keyboard.a", icon: "key.a" }
     { source: "keyboard.s", icon: "key.s" }
     { source: "keyboard.d", icon: "key.d" }
+    { source: "keyboard.c", icon: "key.c" }
+    { source: "keyboard.e", icon: "key.e" }
+    { source: "keyboard.f", icon: "key.f" }
+    { source: "keyboard.g", icon: "key.g" }
+    { source: "keyboard.h", icon: "key.h" }
+    { source: "keyboard.n", icon: "key.n" }
+    { source: "keyboard.q", icon: "key.q" }
+    { source: "keyboard.r", icon: "key.r" }
+    { source: "keyboard.x", icon: "key.x" }
+    { source: "keyboard.z", icon: "key.z" }
+    { source: "keyboard.minus", icon: "key.minus" }
+    { source: "keyboard.equals", icon: "key.equals" }
+    { source: "keyboard.altLeft", icon: "key.alt" }
+    { source: "keyboard.enter", icon: "key.enter" }
     { source: "keyboard.space", icon: "key.space" }
     {
       source: "gamepad.leftTrigger"

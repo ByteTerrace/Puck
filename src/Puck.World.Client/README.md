@@ -370,6 +370,15 @@ Rigid creation copies share one local bake and palette. Each live copy owns one 
   and folds seat 1's moved values back for `world.save`;
   `WorldEditorGeometry.cs` turns them into the `GridOverlayState` a building
   seat's view carries and the `SnapReference` the placement verbs snap to.
+  `WorldEditorPlacing.cs` is the one landing function: `world.place` commits
+  by it and the seat's preview draws by it, so a placement lands where its
+  preview stood. `WorldRigidAssets.Previews.cs` draws a preview as one rigid
+  copy of the creation's own template that no world holds (`SdfMeshInstance.Preview`),
+  which only the view whose `SdfViewSnapshot.Preview` range holds its slot
+  rasters, tinted by the world's `editor.preview`, casting no shadow.
+  `WorldFramePresenter.Editor.cs` gathers each seat's grid, cursor and preview
+  (build mode's held creation, or the construction tool's held module posed by
+  `WorldSocketMount.TryMount` and judged by `WorldSocketMount.Meets`).
 - `WorldAffordances.cs`—the process command vocabulary check every binding
   document validates against.
 - `CommandVocabulary.cs`—the command-name string constants

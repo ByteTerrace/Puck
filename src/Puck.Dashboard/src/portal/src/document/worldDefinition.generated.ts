@@ -8552,6 +8552,10 @@ export type WorldEditorDefaults = {
    * The state that activates the editor, when authored.
    */
   mode?: WorldEditorMode | null;
+  /**
+   * How a seat's preview of what it holds looks, for build mode and the construction tool alike; none draws the held creation solid and untinted.
+   */
+  preview?: WorldEditorPreview | null;
 };
 
 export type WorldEditorGrid = {
@@ -8572,9 +8576,48 @@ export type WorldEditorGrid = {
    */
   planeY: number;
   /**
-   * The drawn line's width, in pixels; positive.
+   * The drawn line's width, in output pixels; positive.
    */
   lineWidth: number;
+  /**
+   * How the lines look; none draws white lines at half cover, every line alike, to any distance.
+   */
+  look?: WorldEditorGridLook | null;
+};
+
+export type WorldEditorGridLook = {
+  /**
+   * The world lattice's line colour.
+   */
+  color: DocumentVector3;
+  /**
+   * The world lattice's line opacity.
+   */
+  opacity: number;
+  /**
+   * The line colour of a captured reference's lattice and of the construction tool's mark.
+   */
+  referenceColor: DocumentVector3;
+  /**
+   * That lattice's line opacity.
+   */
+  referenceOpacity: number;
+  /**
+   * How many minor lines lie between major lines, which draw wider and at full strength while minor lines draw at half; zero or one draws every line alike.
+   */
+  majorEvery: number;
+  /**
+   * The distance from the view the world lattice fades out at, in world units; zero never fades.
+   */
+  reach: number;
+  /**
+   * The colour of the cursor: the ring and dot where the seat's edit would land.
+   */
+  cursorColor: DocumentVector3;
+  /**
+   * The cursor's opacity; zero draws no cursor.
+   */
+  cursorOpacity: number;
 };
 
 export type WorldEditorGridMode = "Surface" | "Follow" | "Plane";
@@ -8588,6 +8631,29 @@ export type WorldEditorMode = {
    * The state that activates edit controls. A second toggle returns to the family's default.
    */
   activeState: string;
+};
+
+export type WorldEditorPreview = {
+  /**
+   * The preview's screen coverage, in (0, 1]; below one it is drawn through a screen-door.
+   */
+  opacity: number;
+  /**
+   * The colour a preview that would be admitted is tinted toward.
+   */
+  color: DocumentVector3;
+  /**
+   * How far that colour replaces the creation's own, from zero (the creation as lit) to one.
+   */
+  tint: number;
+  /**
+   * The colour a preview the seat may not place, or that would meet another module, is tinted toward.
+   */
+  refusedColor: DocumentVector3;
+  /**
+   * How far the refused colour replaces the creation's own, from zero to one.
+   */
+  refusedTint: number;
 };
 
 export type WorldEditorSnap = {

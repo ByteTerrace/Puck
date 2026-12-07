@@ -230,7 +230,8 @@ the commit that recorded this section.
      and `build.aim` echoes what the next edit would name. The standard's
      construction context binds them on two pages over the resting one. While a
      seat's page binds an editing verb, its view draws the target's lattice as
-     the object grid about the mounting point or the stroke's centre. The
+     the object grid about the mounting point or the stroke's centre, with the
+     cursor ring at the brush's reach for a stroke. The
      projection carries a creation's sockets and dig, so a presentation-tier
      seat targets as the authority's own seats do.
    - **Digging is a stroke.** A creation row's `dig` makes it diggable: a
@@ -255,12 +256,17 @@ the commit that recorded this section.
      dig's bounds are met on the decimals the author wrote
      (`Puck.Maths.DecimalSpelling`), so a brush that meets a bound exactly
      stays inside it.
-   - **Open.** A held module shows as its target's lattice, not as its own
-     silhouette: the engine has no seat-local placement a view draws and the
-     authority never sees, which a true ghost needs. The tool's targeting skips
-     a held cell but not a cell whose module would meet another, so the
-     authority's refusal is the first a seat hears of that. A cross-seat undo
-     of the same creation is refused by the journal's row-conflict rule.
+   - **The ghost.** A held module is drawn in its seat's view alone, where the
+     authority would mount it: a rigid copy of the module's own template that
+     no world holds (`WorldRigidAssets.SetPreviews`), posed by the authority's
+     own derivation (`WorldSocketMount.TryMount`) and tinted by the world's
+     `editor.preview`, in the refused tint when the seat may not edit or the
+     module would meet another (`WorldSocketMount.Meets`, the validator's rule
+     for one candidate row).
+   - **Open.** A creation the rigid catalog cannot copy (an animated or
+     inhabited one, an authored mesh) shows no ghost. The refused tint has not
+     been seen in play. A cross-seat undo of the same creation is refused by
+     the journal's row-conflict rule.
    - **Reused, not built.** The aim and surface probes of the editor, the seat
      contexts and binding pages of the standard, the grant kind masks, the
      generated names of `GeneratedName`, the creation canonicalizer and the one

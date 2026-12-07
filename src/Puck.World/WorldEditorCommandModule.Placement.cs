@@ -1,6 +1,5 @@
 using System.Numerics;
 using Puck.Commands;
-using Puck.Maths;
 using Puck.World.Authoring;
 using Puck.World.Client;
 using Puck.World.Protocol;
@@ -8,8 +7,10 @@ using Puck.World.Protocol;
 namespace Puck.World;
 
 public sealed partial class WorldEditorCommandModule {
-    /// <summary>How far ahead of a seat's camera a placement lands when its aim meets no surface, in world units.</summary>
-    public const float AheadDistance = 4f;
+    /// <summary>The verb that echoes what a seat would put down where it aims.</summary>
+    public const string AimCommand = "world.aim";
+    /// <summary>The verb that sets the creation a building seat holds to place.</summary>
+    public const string HoldCommand = "world.hold";
     /// <summary>The verb that moves a placement by whole grid steps.</summary>
     public const string NudgeCommand = "world.nudge";
     /// <summary>The verb that puts a placement down where a seat aims.</summary>
@@ -17,12 +18,15 @@ public sealed partial class WorldEditorCommandModule {
     /// <summary>The verb that turns a placement by whole angle steps.</summary>
     public const string TurnCommand = "world.turn";
 
+    /// <summary>The held verb that makes a seat snap the opposite way while it is held.</summary>
+    public const string SnapInvertCommand = "world.snap.invert";
+    private static readonly CommandForms WorldSnapInvertForms = CommandForms.Of(verb: SnapInvertCommand, "[on|off]");
+    private static readonly CommandForms WorldAimForms = CommandForms.Of(verb: AimCommand, "[<creation>]");
+    private static readonly CommandForms WorldHoldForms = CommandForms.Of(verb: HoldCommand, "[<creation>|next|prev|none]");
     private static readonly CommandForms WorldNudgeForms = CommandForms.Of(verb: NudgeCommand, "[<placement>] x|y|z <steps>");
     private static readonly CommandForms WorldPlaceForms = CommandForms.Of(verb: PlaceCommand, "[<creation>] [<id>]");
     private static readonly CommandForms WorldTurnForms = CommandForms.Of(verb: TurnCommand, "[<placement>] <steps>");
 
-    // A surface steeper than this (the normal's vertical component below it) is a wall, which a placement does not rest on.
-    private const float RestingNormalY = 0.5f;
     private const string PlacementsPath = "placements";
 
     private static int? AxisOf(ReadOnlySpan<char> token) => token switch {
@@ -31,50 +35,101 @@ public sealed partial class WorldEditorCommandModule {
         "z" => 2,
         _ => null,
     };
-    // Where a placement put down along a seat's aim lands: the first solid surface the aim meets, else a fixed distance
-    // ahead; snapped through GridSnap. When snapping rests placements on surfaces and the aim met an upward-facing one,
-    // the vertical axis is left to the surface: the snapped column is dropped back onto the surface beneath it.
-    private Vector3 Land(int slot, WorldDefinition definition, WorldEditorRay aim, Vector3 pitch, WorldEditorSnap snap, SnapReference? reference, Vector3 halfExtents) {
-        var hit = seats.SurfaceProbe?.Invoke(
-            arg1: slot,
-            arg2: aim,
-            arg3: WorldRenderFarDistance.Resolve(defaults: definition.Render)
-        );
-        var point = (hit?.Point ?? (aim.Origin + (Vector3.Normalize(value: aim.Direction) * AheadDistance)));
-        var rest = (snap.Surface && (hit is { Normal.Y: > RestingNormalY }));
-        var config = new SnapConfig(
-            AngleStepDegrees: snap.AngleStepDegrees,
-            Enabled: snap.Enabled,
-            Pitch: (rest ? (pitch with { Y = 0f }) : pitch),
-            Reference: ((rest && (reference is { } captured)) ? (captured with { Pitch = (captured.Pitch with { Y = 0f }) }) : reference)
-        );
-        var snapped = GridSnap.Apply(
-            candidateLocalHalfExtents: halfExtents,
-            config: in config,
-            intent: point,
-            previousSnapped: point
-        );
+    private SnapReference? ReferenceFor(WorldDefinition definition, string world, int slot, Vector3 pitch, string? excluding) =>
+        WorldEditorPlacing.ReferenceFor(definition: definition, excluding: excluding, pitch: pitch, seats: seats, slot: slot, world: world);
+    // The creations a building seat can hold, in the document's order: every creation a placement already shows, so the
+    // palette is what the world is built from.
+    private static List<string> Palette(WorldDefinition definition) {
+        var seen = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var palette = new List<string>();
 
-        if (!rest || ((snapped.X == point.X) && (snapped.Z == point.Z))) {
-            return snapped;
+        foreach (var placement in definition.Placements) {
+            if ((placement is not null) && seen.Add(item: placement.PrototypeId) && (WorldDefinitionRows.FindCreation(creations: definition.Creations, id: placement.PrototypeId) is not null)) {
+                palette.Add(item: placement.PrototypeId);
+            }
+        }
+        return palette;
+    }
+    private string EchoLanding(int slot, EditWorld world, in WorldEditorLanding landing) {
+        var snap = seats.SnapOf(document: world.Editor, slot: slot);
+
+        return string.Create(
+            provider: System.Globalization.CultureInfo.InvariantCulture,
+            $"[{AimCommand}: seat {PlayerRoster.DisplayNumber(slot: slot)} would place '{landing.PrototypeId}' at {landing.Position.X:0.###} {landing.Position.Y:0.###} {landing.Position.Z:0.###} yaw {landing.YawDegrees:0.###} scale {landing.Scale:0.###}, snap {(snap.Enabled ? "on" : "off")}, {((seats.HeldOf(slot: slot) is { } held) ? $"holding '{held}'" : "holding nothing")}{(seats.IsReadOnly(slot: slot) ? ", read-only" : string.Empty)}]");
+    }
+    private CommandResult AimHandler(CommandContext context, WireArgs args) {
+        if (args.Count > 1) {
+            return WorldAimForms.Refuse();
+        }
+        if (!TryEditWorld(context: context, refusal: out var refusal, verb: AimCommand, world: out var world)) {
+            return refusal;
         }
 
-        var lift = (2f * VectorFunctions.MaxComponent(value: pitch));
-        var below = seats.SurfaceProbe?.Invoke(
-            arg1: slot,
-            arg2: new WorldEditorRay(Direction: -Vector3.UnitY, Origin: new Vector3(x: snapped.X, y: (point.Y + lift), z: snapped.Z)),
-            arg3: (2f * lift)
-        );
+        var slot = context.Slot;
+        var definition = world.Definition;
+        var current = ((seats.CurrentOf(slot: slot, world: world.Name) is { } id) ? WorldDefinitionRows.FindPlacement(id: id, placements: definition.Placements) : null);
 
-        return (snapped with { Y = ((below is { Normal.Y: > RestingNormalY } ground) ? ground.Point.Y : point.Y) });
+        return (WorldEditorPlacing.TryLand(current: current, definition: definition, editor: world.Editor, landing: out var landing, named: ((args.Count == 1) ? args[0].ToString() : null), reason: out var reason, seats: seats, slot: slot, world: world.Name)
+            ? new CommandResult(Output: EchoLanding(landing: in landing, slot: slot, world: world))
+            : CommandResult.Error(output: $"[{AimCommand}: {reason}]"));
     }
-    private SnapReference? ReferenceFor(WorldDefinition definition, string world, int slot, Vector3 pitch, string? excluding) => (
-        ((seats.ReferenceOf(slot: slot, world: world) is { } id) &&
-        !string.Equals(a: id, b: excluding, comparisonType: StringComparison.Ordinal) &&
-        (WorldDefinitionRows.FindPlacement(id: id, placements: definition.Placements) is { } placement))
-            ? WorldEditorGeometry.ReferenceOf(definition: definition, pitch: pitch, placement: placement)
-            : null
-    );
+    // A binding's press inverts the seat's snapping and its release ends that; a typed line says which.
+    private CommandResult SnapInvertHandler(CommandContext context, WireArgs args) {
+        bool inverted;
+
+        if ((context.Origin == CommandOrigin.Binding) && (args.Count == 0)) {
+            inverted = (context.Phase is CommandPhase.Started or CommandPhase.Active);
+        } else if ((args.Count != 1) || !TryOnOff(token: args[0], value: out inverted)) {
+            return WorldSnapInvertForms.Refuse();
+        }
+
+        seats.InvertSnap(inverted: inverted, slot: context.Slot);
+        return ((context.Origin == CommandOrigin.Binding)
+            ? CommandResult.None
+            : new CommandResult(Output: $"[{SnapInvertCommand}: seat {PlayerRoster.DisplayNumber(slot: context.Slot)} snaps {(inverted ? "the opposite way" : "as set")}]"));
+    }
+    private CommandResult HoldHandler(CommandContext context, WireArgs args) {
+        if (args.Count > 1) {
+            return WorldHoldForms.Refuse();
+        }
+        if (!TryEditWorld(context: context, refusal: out var refusal, verb: HoldCommand, world: out var world)) {
+            return refusal;
+        }
+
+        var slot = context.Slot;
+        var seat = PlayerRoster.DisplayNumber(slot: slot);
+
+        if (args.Count == 0) {
+            return new CommandResult(Output: ((seats.HeldOf(slot: slot) is { } holding) ? $"[{HoldCommand}: seat {seat} holds '{holding}']" : $"[{HoldCommand}: seat {seat} holds nothing]"));
+        }
+
+        var token = args[0].ToString();
+
+        if (token == "none") {
+            seats.Hold(creation: null, slot: slot);
+            return new CommandResult(Output: $"[{HoldCommand}: seat {seat} holds nothing]");
+        }
+        if (token is "next" or "prev") {
+            var palette = Palette(definition: world.Definition);
+
+            if (palette.Count == 0) {
+                return CommandResult.Error(output: $"[{HoldCommand}: '{world.Name}' places no creation to hold]");
+            }
+
+            // Stepping from nothing takes the first, or back from nothing the last.
+            var at = palette.IndexOf(item: (seats.HeldOf(slot: slot) ?? string.Empty));
+            var next = ((at < 0) ? ((token == "next") ? 0 : (palette.Count - 1)) : (((at + ((token == "next") ? 1 : -1)) + palette.Count) % palette.Count));
+
+            seats.Hold(creation: palette[next], slot: slot);
+            return new CommandResult(Output: $"[{HoldCommand}: seat {seat} holds '{palette[next]}' ({next + 1} of {palette.Count})]");
+        }
+        if (WorldDefinitionRows.FindCreation(creations: world.Definition.Creations, id: token) is null) {
+            return CommandResult.Error(output: $"[{HoldCommand}: no creation '{token}' in '{world.Name}']");
+        }
+
+        seats.Hold(creation: token, slot: slot);
+        return new CommandResult(Output: $"[{HoldCommand}: seat {seat} holds '{token}']");
+    }
     // The placement a nudge or turn acts on: the named one, else the seat's current one there.
     private bool TryTargetId(EditWorld world, int slot, string? named, string verb, out string id, out CommandResult refusal) {
         refusal = CommandResult.None;
@@ -214,16 +269,10 @@ public sealed partial class WorldEditorCommandModule {
         var admission = target.Queue.OfferNew(
             compose: (WorldDeliveredDocument document, Func<string, WorldPlacement?> latest, Func<string, bool> taken, Func<string, string> mint, out CommandResult refusal) => {
                 var definition = document.Definition;
-                var current = ((currentId is not null) ? latest(arg: currentId) : null);
 
-                if ((named ?? current?.PrototypeId) is not { } prototype) {
-                    refusal = CommandResult.Error(output: $"[{PlaceCommand}: seat {PlayerRoster.DisplayNumber(slot: slot)} has no current placement to copy; name a creation]");
-
-                    return null;
-                }
-
-                if (!definition.Creations.Any(predicate: creation => string.Equals(a: creation.Id.Value, b: prototype, comparisonType: StringComparison.Ordinal))) {
-                    refusal = CommandResult.Error(output: $"[{PlaceCommand}: no creation '{prototype}']");
+                // What the seat's preview drew: the same landing, against the document the edit is admitted on.
+                if (!WorldEditorPlacing.TryLand(current: ((currentId is not null) ? latest(arg: currentId) : null), definition: definition, editor: (definition.EditorRaw ?? world.Editor), landing: out var landing, named: named, reason: out var reason, seats: seats, slot: slot, world: world.Name)) {
+                    refusal = CommandResult.Error(output: $"[{PlaceCommand}: {reason}]");
 
                     return null;
                 }
@@ -234,41 +283,17 @@ public sealed partial class WorldEditorCommandModule {
                     return null;
                 }
 
-                if (seats.AimProbe?.Invoke(arg: slot) is not { } aim) {
-                    refusal = CommandResult.Error(output: $"[{PlaceCommand}: seat {PlayerRoster.DisplayNumber(slot: slot)} presents no view to aim from]");
-
-                    return null;
-                }
-
-                // A new placement copies the scale, yaw and solidity of the seat's current placement when that is the
-                // same creation, else of the first placement of the creation, so a builder stamps out another like it.
-                var template = (((current is not null) && string.Equals(a: current.PrototypeId, b: prototype, comparisonType: StringComparison.Ordinal))
-                    ? current
-                    : definition.Placements.FirstOrDefault(predicate: placement => string.Equals(a: placement.PrototypeId, b: prototype, comparisonType: StringComparison.Ordinal)));
-                var scale = (template?.Scale ?? 1f);
-                var pitch = seats.GridOf(document: (definition.EditorRaw ?? world.Editor), slot: slot).Pitch.Value;
-                var snap = seats.SnapOf(document: (definition.EditorRaw ?? world.Editor), slot: slot);
-                var yaw = (template?.YawDegrees ?? 0f);
-
                 return ComposeEdit(
                     context: context,
                     queues: false,
                     refusal: out refusal,
                     row: new WorldPlacement(
-                        Id: (namedId ?? mint(arg: prototype)),
-                        Position: Land(
-                            aim: aim,
-                            definition: definition,
-                            halfExtents: new Vector3(value: (0.5f * scale)),
-                            pitch: pitch,
-                            reference: ReferenceFor(definition: definition, world: world.Name, excluding: null, pitch: pitch, slot: slot),
-                            slot: slot,
-                            snap: snap
-                        ),
-                        PrototypeId: prototype,
-                        Scale: scale,
-                        Solid: (template?.Solid ?? new WorldSolid(Margin: 0f)),
-                        YawDegrees: (snap.Enabled ? GridSnap.SnapYawDegrees(stepDegrees: snap.AngleStepDegrees, yawDegrees: yaw) : yaw)
+                        Id: (namedId ?? mint(arg: landing.PrototypeId)),
+                        Position: landing.Position,
+                        PrototypeId: landing.PrototypeId,
+                        Scale: landing.Scale,
+                        Solid: landing.Solid,
+                        YawDegrees: landing.YawDegrees
                     ),
                     source: source,
                     verb: PlaceCommand,
@@ -286,10 +311,38 @@ public sealed partial class WorldEditorCommandModule {
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
             name: PlaceCommand,
-            description: $"Puts a placement down where the acting seat aims: {WorldPlaceForms.Spelling}. It lands on the first solid surface the seat's pointer ray meets in the presentation's static field, or, with no pointer over the view, the ray through the middle of the view; else {AheadDistance} units ahead of the camera. With snapping on, the position snaps to the grid (or the captured reference's lattice) through GridSnap, and with surface snapping on it rests on the surface under the snapped column. With no creation it stamps another of the seat's current placement's creation; with no id it names the placement after its creation and the first free number. It copies the scale, yaw and solidity of the seat's current placement of that creation, else the first placement of it, else unit scale, no yaw and a solid of margin 0. Submits one placements upsert through world.row.set's section upsert under the issuing principal; the verdict arrives deferred, and world.undo takes it back. The placement becomes the seat's current one.",
+            description: $"Puts a placement down where the acting seat aims: {WorldPlaceForms.Spelling}. It lands on the first solid surface the seat's pointer ray meets in the presentation's static field, or, with no pointer over the view, the ray through the middle of the view; else {WorldEditorPlacing.AheadDistance} units ahead of the camera. With snapping on, the position snaps to the grid (or the captured reference's lattice) through GridSnap, and with surface snapping on it rests on the surface under the snapped column. With no creation it places the one the seat holds ({HoldCommand}), exactly where the seat's preview stands, else another of the seat's current placement's creation; with no id it names the placement after its creation and the first free number. It copies the scale, yaw and solidity of the seat's current placement of that creation, else the first placement of it, else unit scale, no yaw and a solid of margin 0; a held creation adds the yaw it is held at. Submits one placements upsert through world.row.set's section upsert under the issuing principal; the verdict arrives deferred, and world.undo takes it back. The placement becomes the seat's current one.",
             forms: WorldPlaceForms,
             handler: PlaceHandler,
             routing: CommandRouting.Simulation
+        );
+        yield return CommandDefinition.WithWireArgs(
+            audience: CommandAudience.Anyone,
+            bindability: CommandBindability.Bindable,
+            name: HoldCommand,
+            description: $"Sets the creation the acting seat holds to place: {WorldHoldForms.Spelling}. While a building seat holds one, its own view previews it where {PlaceCommand} would put it, following the seat's aim, grid and snapping; no other view, and no authority, sees the preview. next and prev step through the creations the world's placements show, in document order; none holds nothing. Bare, it echoes what the seat holds. Presentation state: nothing is submitted.",
+            forms: WorldHoldForms,
+            handler: HoldHandler,
+            routing: CommandRouting.Immediate
+        );
+        yield return CommandDefinition.WithWireArgs(
+            audience: CommandAudience.Anyone,
+            bindability: CommandBindability.Bindable,
+            name: SnapInvertCommand,
+            description: $"Makes the acting seat snap the opposite way while held: {WorldSnapInvertForms.Spelling}. Bound plainly, a press inverts the seat's snapping and the release ends it, so one modifier places freely while snapping is on and on the grid while it is off; typed, on and off say which. The seat's preview and {PlaceCommand} follow it at once. Never saved: world.save folds the seat's own snapping.",
+            forms: WorldSnapInvertForms,
+            handler: SnapInvertHandler,
+            held: true,
+            routing: CommandRouting.Immediate
+        );
+        yield return CommandDefinition.WithWireArgs(
+            audience: CommandAudience.Anyone,
+            bindability: CommandBindability.Bindable,
+            name: AimCommand,
+            description: $"Echoes what {PlaceCommand} would put down for the acting seat now and submits nothing: {WorldAimForms.Spelling}. Names the creation, the landing position, yaw and scale, whether snapping is on, what the seat holds and whether its principal may edit: the same landing the seat's preview draws.",
+            forms: WorldAimForms,
+            handler: AimHandler,
+            routing: CommandRouting.Immediate
         );
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,
@@ -304,7 +357,7 @@ public sealed partial class WorldEditorCommandModule {
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
             name: TurnCommand,
-            description: $"Turns a placement about the vertical axis by whole angle steps: {WorldTurnForms.Spelling} (the seat's current placement when none is named). A step is the seat's snapping angle; with snapping on, the yaw lands on a whole multiple of it. Submits one placements upsert through world.row.set's section upsert under the issuing principal; world.undo takes it back. The placement becomes the seat's current one.",
+            description: $"Turns a placement about the vertical axis by whole angle steps: {WorldTurnForms.Spelling} (the seat's current placement when none is named). A step is the seat's snapping angle; with snapping on, the yaw lands on a whole multiple of it. While the seat holds a creation ({HoldCommand}) and names no placement, it turns what the seat holds instead, which the seat's preview shows, and submits nothing. Otherwise submits one placements upsert through world.row.set's section upsert under the issuing principal; world.undo takes it back. The placement becomes the seat's current one.",
             forms: WorldTurnForms,
             handler: TurnHandler,
             routing: CommandRouting.Simulation
@@ -320,6 +373,13 @@ public sealed partial class WorldEditorCommandModule {
         }
 
         var slot = context.Slot;
+
+        // A seat holding a creation turns what it holds, which its preview shows, unless it names a placement.
+        if ((args.Count == 1) && (seats.HeldOf(slot: slot) is { } held)) {
+            seats.TurnHold(degrees: (steps * seats.SnapOf(document: world.Editor, slot: slot).AngleStepDegrees), slot: slot);
+
+            return new CommandResult(Output: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, $"[{TurnCommand}: seat {PlayerRoster.DisplayNumber(slot: slot)} holds '{held}' at yaw {seats.HeldYawOf(slot: slot):0.###}]"));
+        }
 
         if (!TryTargetId(id: out var id, named: ((args.Count == 2) ? args[0].ToString() : null), refusal: out var refusal, slot: slot, verb: TurnCommand, world: world)) {
             return refusal;

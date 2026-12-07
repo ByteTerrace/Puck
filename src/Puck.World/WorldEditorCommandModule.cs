@@ -236,7 +236,7 @@ public sealed partial class WorldEditorCommandModule(WorldEditorSeats seats, IWo
         if ((args.Count == 1) && TryOnOff(token: args[0], value: out var enabled)) {
             seats.SetSnapEnabled(enabled: enabled, slot: slot);
         } else if ((args.Count == 1) && args.Is(index: 0, value: "toggle")) {
-            seats.SetSnapEnabled(enabled: !snap.Enabled, slot: slot);
+            seats.SetSnapEnabled(enabled: !seats.SnapOf(document: world.Editor, momentary: false, slot: slot).Enabled, slot: slot);
         } else if ((args.Count == 1) && args.Is(index: 0, value: "clear")) {
             seats.SetReference(placement: null, slot: slot, world: world.Name);
         } else if ((args.Count == 2) && args.Is(index: 0, value: "angle") && args.TryFloat(index: 1, value: out var degrees)) {

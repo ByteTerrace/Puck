@@ -6674,6 +6674,9 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `sets[].set[both].items[]…` | | | | re-enters `CellSetExpression` |
 | `sets[].set[not].item…` | | | | re-enters `CellSetExpression` |
 | `editor.grid.pitch` | State | Binding | Binding | `WorldEditorGrid.Pitch` |
+| `editor.grid.look.color` | State | Binding | Binding | `WorldEditorGridLook.Color` |
+| `editor.grid.look.referenceColor` | State | Binding | Binding | `WorldEditorGridLook.ReferenceColor` |
+| `editor.grid.look.cursorColor` | State | Binding | Binding | `WorldEditorGridLook.CursorColor` |
 | `editor.bar.iconRow` | State | Binding | Binding | `WorldBindingBarAuthoring.IconRow` |
 | `editor.bar.layoutCell` | State | Binding | Binding | `WorldBindingBarAuthoring.LayoutCell` |
 | `editor.bar.modelCell` | State | Binding | Binding | `WorldBindingBarAuthoring.ModelCell` |
@@ -6684,6 +6687,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `editor.bar.visible[near].subject[placement].placementId` | Placement | Names | Read | `OverlaySubject.Placement.PlacementId` |
 | `editor.bar.visible[near].of[placement].placementId` | Placement | Names | Read | `OverlaySubject.Placement.PlacementId` |
 | `editor.bar.visible[state].binding` | State | Binding | Binding | `OverlayPredicate.State.Binding` |
+| `editor.preview.color` | State | Binding | Binding | `WorldEditorPreview.Color` |
+| `editor.preview.refusedColor` | State | Binding | Binding | `WorldEditorPreview.RefusedColor` |
 | `timeline.clocks[].name` | Clock | Declares |  | `WorldClock.Name` |
 | `timeline.clocks[].state` | State | Names | Read | `WorldClock.State` |
 | `timeline.clocks[].view.origin` | State | Binding | Binding | `WorldClockView.Origin` |

@@ -123,32 +123,70 @@ public sealed class WorldEditorSeats {
         var grid = document.Grid;
 
         return (seat.HasGridOverride
-            ? new WorldEditorGrid(
-                LineWidth: grid.LineWidth,
-                Mode: (seat.GridMode ?? grid.Mode),
-                Pitch: new DocumentVector3(value: (seat.GridPitch ?? grid.Pitch.Value)),
-                PlaneY: (seat.PlaneY ?? grid.PlaneY),
-                Visible: (seat.GridVisible ?? grid.Visible)
-            )
+            ? (grid with {
+                Mode = (seat.GridMode ?? grid.Mode),
+                Pitch = new DocumentVector3(value: (seat.GridPitch ?? grid.Pitch.Value)),
+                PlaneY = (seat.PlaneY ?? grid.PlaneY),
+                Visible = (seat.GridVisible ?? grid.Visible),
+            })
             : grid);
+    }
+    /// <summary>Returns the creation a building seat holds to place, or <see langword="null"/> for none: while a seat
+    /// holds one its view previews it where <c>world.place</c> would put it.</summary>
+    /// <param name="slot">The seat, zero-based.</param>
+    /// <returns>The creation id.</returns>
+    public string? HeldOf(int slot) => At(slot: slot).Held;
+    /// <summary>Makes a building seat hold a creation to place, or nothing; holding another starts it unturned.</summary>
+    /// <param name="slot">The seat, zero-based.</param>
+    /// <param name="creation">The creation id, or <see langword="null"/> to hold nothing.</param>
+    public void Hold(int slot, string? creation) {
+        var seat = At(slot: slot);
+
+        if (!string.Equals(a: seat.Held, b: creation, comparisonType: StringComparison.Ordinal)) { seat.HeldYawDegrees = 0f; }
+        seat.Held = creation;
+        Moved();
+    }
+    /// <summary>Returns the yaw a building seat holds its creation at, in degrees, added to the yaw the placed row
+    /// would otherwise take.</summary>
+    /// <param name="slot">The seat, zero-based.</param>
+    /// <returns>The yaw.</returns>
+    public float HeldYawOf(int slot) => At(slot: slot).HeldYawDegrees;
+    /// <summary>Turns the creation a building seat holds.</summary>
+    /// <param name="slot">The seat, zero-based.</param>
+    /// <param name="degrees">The turn, in degrees.</param>
+    public void TurnHold(int slot, float degrees) {
+        var seat = At(slot: slot);
+
+        seat.HeldYawDegrees = ((seat.HeldYawDegrees + degrees) % 360f);
+        Moved();
+    }
+    /// <summary>Sets whether a seat inverts its snapping for now: while it does, <see cref="SnapOf"/> answers the
+    /// opposite of the seat's snapping, so a held modifier places freely with snapping on, or on the grid with it off.
+    /// It is never folded into the document.</summary>
+    /// <param name="slot">The seat, zero-based.</param>
+    /// <param name="inverted">Whether the seat's snapping is inverted.</param>
+    public void InvertSnap(int slot, bool inverted) {
+        if (At(slot: slot).SnapInverted != inverted) { At(slot: slot).SnapInverted = inverted; Moved(); }
     }
     /// <summary>Returns a seat's snapping: the document's, with every value the seat has moved in its place.</summary>
     /// <param name="slot">The seat.</param>
     /// <param name="document">The document's <c>editor</c> section.</param>
+    /// <param name="momentary">Whether the seat's momentary inversion (<see cref="InvertSnap"/>) applies; false reads
+    /// the snapping the seat has set.</param>
     /// <returns>The seat's snapping.</returns>
-    public WorldEditorSnap SnapOf(int slot, WorldEditorDefaults document) {
+    public WorldEditorSnap SnapOf(int slot, WorldEditorDefaults document, bool momentary = true) {
         ArgumentNullException.ThrowIfNull(argument: document);
 
         var seat = At(slot: slot);
         var snap = document.Snap;
+        var inverted = (momentary && seat.SnapInverted);
 
-        return (seat.HasSnapOverride
-            ? new WorldEditorSnap(
-                AngleStepDegrees: (seat.AngleStepDegrees ?? snap.AngleStepDegrees),
-                Enabled: (seat.SnapEnabled ?? snap.Enabled),
-                ObjectPatchRadius: snap.ObjectPatchRadius,
-                Surface: (seat.SurfaceSnap ?? snap.Surface)
-            )
+        return ((seat.HasSnapOverride || inverted)
+            ? (snap with {
+                AngleStepDegrees = (seat.AngleStepDegrees ?? snap.AngleStepDegrees),
+                Enabled = ((seat.SnapEnabled ?? snap.Enabled) != inverted),
+                Surface = (seat.SurfaceSnap ?? snap.Surface),
+            })
             : snap);
     }
     /// <summary>Returns the placement a seat's object grid and reference snapping align to in a world, or
@@ -317,7 +355,7 @@ public sealed class WorldEditorSeats {
 
         return (authored with {
             Grid = (seat.HasGridOverride ? GridOf(document: authored, slot: 0) : authored.Grid),
-            Snap = (seat.HasSnapOverride ? SnapOf(document: authored, slot: 0) : authored.Snap),
+            Snap = (seat.HasSnapOverride ? SnapOf(document: authored, momentary: false, slot: 0) : authored.Snap),
         });
     }
 
@@ -327,6 +365,10 @@ public sealed class WorldEditorSeats {
         public string? Brush;
         public string? HeldModule;
         public int HeldTurn;
+        // Build mode: the creation held to place and its yaw, and whether snapping is inverted for now.
+        public string? Held;
+        public float HeldYawDegrees;
+        public bool SnapInverted;
 
         public float? AngleStepDegrees { get; set; }
         public string? Current { get; set; }

@@ -19,7 +19,6 @@
 #endif
 #include "../shade/sdf-light.hlsli"
 #include "../isa/sdf-shade.hlsli"
-#include "../shade/sdf-grid.hlsli"
 #include "../frame/sdf-form-band.hlsli"
 #ifdef SDF_VIEWS_PASS
 #include "sdf-views-probes.hlsli"
@@ -372,10 +371,14 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
         }
     }
 
-    if (useFinalShading) {
-        // The editor grid tints the lit color before the composite's distance fog, so a far grid still recedes. It reads
-        // the geometric normal, and tints the color the view's exposure shows.
-        color = (sdfApplyGrid((color * passGroup.exposure), surfacePoint, s.normal, p.rayDirection, (p.pixelFootprint * s.t)) / max(passGroup.exposure, 1.0e-12));
+    // A preview draw (SDF_MESH_PREVIEW_FLAG) is tinted toward the view's preview color as the display shows it, by the
+    // view's tint share (passGroup.preview.w), so the tint reads alike in any light. Only the view whose preview range
+    // holds the draw rasters it (sdfStampFade), so the flag alone names it here; the sample's frame slot does not, since
+    // a draw whose materials stand in the world's frame carries none.
+    float tintShare = passGroup.preview.w;
+
+    if (useFinalShading && s.hit && (tintShare > 0.0) && ((sdfMeshRecordWord((meshHit.record + SDF_MESH_SELECTION_WORD) + 3u) & SDF_MESH_PREVIEW_FLAG) != 0u)) {
+        color = lerp(color, (passGroup.previewTint / max(passGroup.exposure, 1.0e-12)), saturate(tintShare));
     }
 
     return color;

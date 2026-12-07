@@ -51,6 +51,29 @@ public static class WorldBuildTargets {
     // A document's modules, derived once per document instance: the preview asks every frame the tool is held.
     private static readonly WorldDocumentDerivedTable<WorldPrototype[]> ModuleLists = new();
 
+    /// <summary>Returns the mounted row a target makes of a module: the row <c>build.place</c> submits, and the row a
+    /// seat's preview is judged by (<see cref="WorldSocketMount.Meets"/>). Its pose is the authority's to derive.</summary>
+    /// <param name="id">The row's id.</param>
+    /// <param name="module">The module's creation id.</param>
+    /// <param name="solid">The row's solidity, or <see langword="null"/> for a solid of margin 0.</param>
+    /// <param name="target">Where the module mounts.</param>
+    /// <returns>The row.</returns>
+    public static WorldPlacement RowOf(string id, string module, WorldSolid? solid, in WorldBuildTarget target) => new(
+        Id: id,
+        PrototypeId: module,
+        Position: Vector3.Zero,
+        YawDegrees: 0f,
+        Scale: 1f,
+        Solid: (solid ?? new WorldSolid(Margin: 0f)),
+        Parent: target.Parent.Id,
+        Mount: new WorldPlacementMount(
+            Socket: target.Socket.Name,
+            Plug: target.Plug.Name,
+            Cell: ((target.Socket.Cells is null) ? null : [target.Cell.X, target.Cell.Y, target.Cell.Z]),
+            Turn: target.Turn
+        )
+    );
+
     /// <summary>Returns the creations a seat can hold, in document order: every creation with a socket that has a
     /// kind.</summary>
     /// <param name="definition">The document.</param>

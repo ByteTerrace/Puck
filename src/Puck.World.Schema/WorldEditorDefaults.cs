@@ -21,8 +21,32 @@ public enum WorldEditorGridMode {
 /// <param name="Mode">Where the world grid draws.</param>
 /// <param name="Pitch">The world lattice's pitch on X, Y and Z, in world units; every component positive.</param>
 /// <param name="PlaneY">The working plane's height, in world units, when the mode is <see cref="WorldEditorGridMode.Plane"/>.</param>
-/// <param name="LineWidth">The drawn line's width, in pixels; positive.</param>
-public sealed record WorldEditorGrid(bool Visible, WorldEditorGridMode Mode, DocumentVector3 Pitch, float PlaneY, float LineWidth);
+/// <param name="LineWidth">The drawn line's width, in output pixels; positive.</param>
+/// <param name="Look">How the lines look; none draws white lines at half cover, every line alike, to any distance.</param>
+public sealed record WorldEditorGrid(bool Visible, WorldEditorGridMode Mode, DocumentVector3 Pitch, float PlaneY, float LineWidth, WorldEditorGridLook? Look = null);
+/// <summary>How the editor grid's lines look. Colours are display-linear RGB, each component from zero to one; an
+/// opacity is how far a line covers the pixel under it, from zero to one.</summary>
+/// <param name="Color">The world lattice's line colour.</param>
+/// <param name="Opacity">The world lattice's line opacity.</param>
+/// <param name="ReferenceColor">The line colour of a captured reference's lattice and of the construction tool's
+/// mark.</param>
+/// <param name="ReferenceOpacity">That lattice's line opacity.</param>
+/// <param name="MajorEvery">How many minor lines lie between major lines, which draw wider and at full strength while
+/// minor lines draw at half; zero or one draws every line alike.</param>
+/// <param name="Reach">The distance from the view the world lattice fades out at, in world units; zero never fades.</param>
+/// <param name="CursorColor">The colour of the cursor: the ring and dot where the seat's edit would land.</param>
+/// <param name="CursorOpacity">The cursor's opacity; zero draws no cursor.</param>
+public sealed record WorldEditorGridLook(DocumentVector3 Color, float Opacity, DocumentVector3 ReferenceColor, float ReferenceOpacity, int MajorEvery, float Reach,
+    DocumentVector3 CursorColor, float CursorOpacity);
+/// <summary>How a seat sees what it is about to place: the held creation drawn where it would land, in that seat's view
+/// alone. Colours are display-linear RGB.</summary>
+/// <param name="Opacity">The preview's screen coverage, in (0, 1]; below one it is drawn through a screen-door.</param>
+/// <param name="Color">The colour a preview that would be admitted is tinted toward.</param>
+/// <param name="Tint">How far that colour replaces the creation's own, from zero (the creation as lit) to one.</param>
+/// <param name="RefusedColor">The colour a preview the seat may not place, or that would meet another module, is tinted
+/// toward.</param>
+/// <param name="RefusedTint">How far the refused colour replaces the creation's own, from zero to one.</param>
+public sealed record WorldEditorPreview(float Opacity, DocumentVector3 Color, float Tint, DocumentVector3 RefusedColor, float RefusedTint);
 /// <summary>How a seat in build mode snaps what it places, moves and turns.</summary>
 /// <param name="Enabled">Whether positions snap to the grid.</param>
 /// <param name="AngleStepDegrees">The angle a turn steps and a rotation snaps to, in degrees; in (0, 180].</param>
@@ -57,6 +81,8 @@ public sealed record WorldEditorCamera(float OrbitRate, float PanRate, float Zoo
 /// <param name="ReadOnlyLabel">The page label a building seat's bar shows in place of its page's own when the seat's
 /// principal may not edit placements.</param>
 /// <param name="Mode">The state that activates the editor, when authored.</param>
+/// <param name="Preview">How a seat's preview of what it holds looks, for build mode and the construction tool alike;
+/// none draws the held creation solid and untinted.</param>
 public sealed record WorldEditorDefaults(
     WorldEditorGrid Grid,
     WorldEditorSnap Snap,
@@ -64,7 +90,8 @@ public sealed record WorldEditorDefaults(
     BindingPageEntryDefinition Toggle,
     WorldBindingBarAuthoring Bar,
     [property: DocumentText("literal text")] string ReadOnlyLabel,
-    WorldEditorMode? Mode = null
+    WorldEditorMode? Mode = null,
+    WorldEditorPreview? Preview = null
 );
 
 /// <summary>Connects the editor to one state in a seat mode family.</summary>
