@@ -26,16 +26,17 @@ public static partial class SdfWorldPackage {
     /// the output pixels whose exposed luminance falls in its log bin, which the composite adds to and its recorder reads
     /// back (<c>uint</c>).</summary>
     public const string ExposureMeterWritten = "exposureMeterRW";
-    /// <summary>The motes' light at half the output extent, three words a texel (red, green, blue in fixed point,
-    /// <c>SDF_MOTE_LIGHT_SCALE</c> a nit), which the mote pass adds every visible mote into and the composite adds to its
-    /// pixel before the exposure (<c>uint</c>). The composite's recorder owns it and clears it before the mote pass; a
-    /// buffer shorter than the grid (the tables' dummy, bound while no mote flies) holds no mote.</summary>
-    public const string MoteLightWritten = "moteLightRW";
-    /// <summary>The fixed-point steps a nit of the motes' light (<see cref="MoteLightWritten"/>) holds: a word reaches about
-    /// sixteen million nits, and a mote adds no less than a step's share.</summary>
-    public const float MoteLightScale = 256f;
-    /// <summary>The words a texel of the motes' light holds: red, green and blue.</summary>
-    public const int MoteLightTexelWords = 3;
+    /// <summary>The particles' light at half the output extent, <see cref="ParticleLightTexelWords"/> words a texel (fixed
+    /// point, <c>SDF_PARTICLE_LIGHT_SCALE</c> a nit), which the particle pass adds every visible particle into and the
+    /// composite adds to its pixel before the exposure (<c>uint</c>). The composite's recorder owns it and clears it before
+    /// the particle pass; a buffer shorter than the grid (the tables' dummy, bound while no particle flies) holds none.</summary>
+    public const string ParticleLightWritten = "particleLightRW";
+    /// <summary>The fixed-point steps a nit of the particles' light (<see cref="ParticleLightWritten"/>) holds: a word
+    /// reaches about sixteen million nits, and a particle adds no less than a step's share.</summary>
+    public const float ParticleLightScale = 256f;
+    /// <summary>The words a texel of the particles' light holds: red, green and blue of the light seen directly, then of
+    /// the light behind the glass the pixel shows, which the composite reads through that glass.</summary>
+    public const int ParticleLightTexelWords = 6;
     /// <summary>The particle emitters whose drift one pass block carries, matching
     /// <c>Puck.SignedDistance.SdfParticles.MaxEmitters</c>.</summary>
     public const int ParticleEmitterCount = 8;
@@ -94,7 +95,7 @@ public static partial class SdfWorldPackage {
             Read(element: ShaderValueType.Uint, name: VisibilityRecords),
             Read(element: ShaderValueType.Uint2, name: TransportRead),
             Written(element: ShaderValueType.Uint, name: ExposureMeterWritten),
-            Written(element: ShaderValueType.Uint, name: MoteLightWritten),
+            Written(element: ShaderValueType.Uint, name: ParticleLightWritten),
             Read(element: ShaderValueType.Uint, name: FieldColors),
             // The glass image and the glass tiles (GlassTiles): every view's sky and a native view's composite read the
             // glass image where the tiles show a pixel's tile, and the composite tints the sky behind glass by the image's

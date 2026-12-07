@@ -593,8 +593,8 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_GROUND_ROWS_WORD", value: SdfFrameSampled.GroundRowsWord);
         declarations.Count(name: "SDF_GROUND_HIGHEST_WORD", value: SdfFrameSampled.GroundHighestWord);
         declarations.Real(name: "SDF_GROUND_NONE", value: SdfFrameSampled.GroundNone);
-        declarations.Tuning(name: "SDF_MOTE_LIGHT_SCALE", value: SdfWorldPackage.MoteLightScale);
-        declarations.Count(name: "SDF_MOTE_LIGHT_TEXEL_WORDS", value: SdfWorldPackage.MoteLightTexelWords);
+        declarations.Tuning(name: "SDF_PARTICLE_LIGHT_SCALE", value: SdfWorldPackage.ParticleLightScale);
+        declarations.Count(name: "SDF_PARTICLE_LIGHT_TEXEL_WORDS", value: SdfWorldPackage.ParticleLightTexelWords);
         declarations.Count(name: "SDF_MESH_LEVEL_SHIFT", value: SdfKernelInterfaces.MeshLevelShift);
         declarations.Count(name: "SDF_MESH_SELECTION_GROUP_SIZE", value: SdfKernelInterfaces.MeshSelectionGroupSize);
         declarations.Count(name: "SDF_MESH_SELECTION_GROUPS_PER_ROW", value: SdfKernelInterfaces.MeshSelectionGroupsPerRow);

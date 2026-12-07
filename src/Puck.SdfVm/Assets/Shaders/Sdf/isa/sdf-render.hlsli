@@ -318,8 +318,8 @@
 #define SDF_GROUND_ROWS_WORD                   4u
 #define SDF_GROUND_HIGHEST_WORD                5u
 #define SDF_GROUND_NONE                        (-3E+38)
-#define SDF_MOTE_LIGHT_SCALE                   256.0
-#define SDF_MOTE_LIGHT_TEXEL_WORDS             3u
+#define SDF_PARTICLE_LIGHT_SCALE               256.0
+#define SDF_PARTICLE_LIGHT_TEXEL_WORDS         6u
 #define SDF_MESH_LEVEL_SHIFT                   24u
 #define SDF_MESH_SELECTION_GROUP_SIZE          64u
 #define SDF_MESH_SELECTION_GROUPS_PER_ROW      65535u
@@ -425,7 +425,7 @@
 #define SDF_GLASS_TILE_WORDS           7u
 #define SDF_GLASS_SLOT_HEADER_WORDS    2u
 #define SDF_GLASS_SLOT_WORDS           1410u
-#define SDF_GLASS_IMAGE_SLOT_WORDS     192u
+#define SDF_GLASS_IMAGE_SLOT_WORDS     320u
 #define SDF_GLASS_LAYERS               4u
 #define SDF_GLASS_DEPTH_DISTANCE_SCALE 32768.0
 #define SDF_GLASS_ABSORPTION_SCALE     65536.0

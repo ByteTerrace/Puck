@@ -52,7 +52,7 @@ public sealed partial class SdfWorldTables {
     /// displacements stood still.</summary>
     public int FrameSampledMovedWords { get; private set; }
     /// <summary>Gets the motes the latest packed frame's form bands generate together (<see cref="SdfFormBand.MoteCount"/>,
-    /// at most <see cref="SdfFormBand.MaxMotes"/>), which the mote pass dispatches one invocation each; zero when no form is
+    /// at most <see cref="SdfFormBand.MaxMotes"/>), which the particle pass dispatches one invocation each after the emitters' particles; zero when no form is
     /// changing.</summary>
     public int FormMoteTotal { get; private set; }
     /// <summary>Gets the particles the latest packed frame's emitters generate together in a view (at most

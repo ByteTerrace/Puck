@@ -1,7 +1,9 @@
 // The glass shading pass shades the glass after views and before sky and resolve, a group for each tile the glass tiles
 // pass listed, in tile order (frame/sdf-glass-tiles.hlsli, CSMain): it shows a tile that holds a slot of the glass pool
-// where some pixel has a front face before its opaque hit or a ray that starts inside a solid, and writes the glass image
-// and the sky filter into the tile's slot for every pixel of it, the lit image's own texel for a pixel with neither, and
+// where some pixel has a front face before its opaque hit or a ray that starts inside a solid, and writes the glass image,
+// the sky filter and the through words (what the glass does to what lies behind it, which the composite shows the
+// particles behind the glass by, sdfGlassThroughPack) into the tile's slot for every pixel of it, the lit image's own
+// texel and no glass for a pixel with neither, and
 // leaves any other tile unshown; the passes after it read the glass image where the tiles show a pixel's tile and the lit
 // image views wrote everywhere else. The pass shades up to SDF_GLASS_LAYERS interfaces: the sums' layer list's entries,
 // nearest first (sdfGlassFrontAt for the first, sdfGlassNextLayer for the rest), so the order the faces rasterized in
@@ -92,7 +94,6 @@ float sdfGlassProbeVisibility(SdfMeshProbes probes, uint lightIndex) {
     return ((probes.slotStride != 0u) ? sdfViewsLightVisibility(probes, lightIndex) : sdfMeshLightVisibility(probes, lightIndex));
 }
 
-static const float GlassFrostMaxPixels = 24.0;
 static const float GlassFrostSpread = 0.25;
 #include "Shared/low-discrepancy.hlsli"
 
@@ -357,13 +358,16 @@ int sdfGlassProgramMaterial(uint2 pixel, uint slot) {
 }
 
 // Writes a pixel of a shown tile into the tile's slot of the glass image: its colour and its sky filter.
-void sdfGlassStore(uint slot, uint place, float4 color, uint filter) {
+void sdfGlassStore(uint slot, uint place, float4 color, uint filter, uint2 through) {
     uint word = sdfGlassImageColorWord(slot, place);
     uint2 packed = puckPackHalf4(color);
+    uint throughWord = sdfGlassImageThroughWord(slot, place);
 
     SDF_CHECKED(sdfGlassImageRW, word, SdfGlassSiteImage) = packed.x;
     SDF_CHECKED(sdfGlassImageRW, (word + 1u), SdfGlassSiteImage) = packed.y;
     SDF_CHECKED(sdfGlassImageRW, sdfGlassImageFilterWord(slot, place), SdfGlassSiteImage) = filter;
+    SDF_CHECKED(sdfGlassImageRW, throughWord, SdfGlassSiteImage) = through.x;
+    SDF_CHECKED(sdfGlassImageRW, (throughWord + 1u), SdfGlassSiteImage) = through.y;
 }
 
 void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightList tileLights, out uint farReused, out uint farLightWalks) {
@@ -390,7 +394,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
     if (!glass && (winding <= 0)) {
         sdfGlassStore(slot, place, (diagnosticSeen
             ? float4(min((sdfShadeDiagnostic(sdfMeshMaterial(nearHit), passGroup.debugMode) * storedScale), SDF_LUMINANCE_CEILING), 1.0)
-            : lit.Load(int3(pixel, 0))), 0u);
+            : lit.Load(int3(pixel, 0))), 0u, uint2(0u, 0u));
         sdfWorkTexels = 1u;
         return;
     }
@@ -403,6 +407,10 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
     float3 rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(extent)));
     float startRay = (worldSurfaceNearDistance(view) / dot(rayDirection, view.forward.xyz));
     float insideDistance = 0.0;
+    // Where the glass sends the ray, from the pixel's centre in render pixels, and how wide its frost blurs: the through
+    // words the composite shows a particle behind the glass by.
+    float2 throughOffset = float2(0.0, 0.0);
+    float throughFrost = 0.0;
     float3 insideDepth = 0.0;
     float3 insideScattered = float3(0.0, 0.0, 0.0);
     float3 insideTransmitted = float3(1.0, 1.0, 1.0);
@@ -733,9 +741,12 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
 
                 // Frost blur: below one pixel of spread, bilinear sampling on `lit` spans the sub-pixel footprint;
                 // wider blur circles scale tap count with radius up to the authored `glassFrostTaps` cap.
-                float radius = min(((GlassFrostSpread * sqrt(spreadSquared)) / max((footprint * opaque), 1.0e-4)), GlassFrostMaxPixels);
+                float radius = min(((GlassFrostSpread * sqrt(spreadSquared)) / max((footprint * opaque), 1.0e-4)), SdfGlassFrostMaxPixels);
                 uint maxFrostTaps = clamp(((passGroup.surfaceQuality.z >> 8u) & 0xFFu), 1u, 16u);
                 uint taken = 0u;
+
+                throughOffset = (at - own);
+                throughFrost = radius;
 
                 through = float4(0.0, 0.0, 0.0, 0.0);
                 if ((radius >= 1.0) && (maxFrostTaps > 1u)) {
@@ -791,8 +802,11 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
         sdfWorkSteps++;
     }
 
+    bool passes = (glass || (insideDistance > 0.0));
+
     sdfGlassStore(slot, place, float4(min((color.rgb * storedScale), SDF_LUMINANCE_CEILING), color.a),
-        ((glass || (insideDistance > 0.0)) ? sdfGlassSkyFilterPack(skyFilter) : 0u));
+        (passes ? sdfGlassSkyFilterPack(skyFilter) : 0u),
+        (passes ? sdfGlassThroughPack(start, throughOffset, throughFrost, max(max(skyFilter.r, skyFilter.g), skyFilter.b)) : uint2(0u, 0u)));
     sdfWorkTexels = 1u;
 }
 

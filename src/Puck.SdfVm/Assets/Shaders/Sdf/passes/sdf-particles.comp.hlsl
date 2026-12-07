@@ -1,24 +1,34 @@
-// The particle pass, one invocation a particle of the frame's emitters (frame/sdf-particle-emitter.hlsli), run by the
-// composite's recorder before the composite while the frame carries a live emitter. A particle is generated, never
-// stored: its place is a closed form of its emitter's seed, its index and the emitter's drift.
-// - A particle is drawn as a streak from where it stands back along its own velocity over the emitter's exposure, the
-//   path it covers while a shutter that long is open; an exposure of zero draws a point.
-// - It returns the light that reaches it by the emitter's scatter (the sky's about it and each point light's whose cell
-//   of the light grid holds it, sdfParticleIncident) and adds the emitter's emission, less what the air takes on the way
-//   to the eye.
-// - The streak is walked a texel of the light's grid at a time (frame/sdf-mote-light.hlsli); each step that lies in front
-//   of the surface the composite composes at its pixel adds the share of a texel it covers, so a streak thinner than a
-//   texel is as bright as its width and one crossing a roof's edge ends there.
+// The particle pass, one invocation a particle, run by the composite's recorder before the composite while the frame
+// carries any. A particle is generated, never stored: everything about it is a closed form of its seed, its index and a
+// time, hashed by the integer PCG3D (field/sdf-hash.hlsli), so it reads the same on every backend and frame order never
+// matters. The invocations number the frame's emitters' particles first (frame/sdf-particle-emitter.hlsli), then the
+// motes of its form bands (frame/sdf-form-band.hlsli), the two births this pass draws.
+// - An emitter's particle stands at a closed form of its emitter's seed, its index and the emitter's drift, and is drawn
+//   as a streak from where it stands back along its own velocity over the emitter's exposure, the path it covers while a
+//   shutter that long is open; an exposure of zero draws a point. It returns the light that reaches it by the emitter's
+//   scatter (the sky's about it and each point light's whose cell of the light grid holds it, sdfParticleIncident) and
+//   adds the emitter's emission, less what the air takes on the way to the eye.
 // - A particle of an emitter that lands reads the frame's ground window (frame/sdf-ground-lattice.hlsli): below the
 //   highest surface over it, or having passed below one on the way it came (sdfParticleShadowed), it is not drawn, and
 //   its streak ends at the surface. For the life of the emitter's burst it draws instead as the burst's particles
 //   leaving the place it met the surface, each on an arc that is a closed form of how long ago it landed.
-// The composite adds the light before the exposure, as it adds the motes'.
+// - A mote is born on its band's real surface as this frame draws it, where the band's front reaches (sdfFormBandAhead,
+//   the cut's own formula), so it leaves the surface exactly where the edge dissolves it or settles onto it exactly as
+//   the edge builds it, and flies a path of drift, rise and swirl (sdfParticleMote). It draws as a glowing point.
+// - Every streak is walked a texel of the light's grid at a time (frame/sdf-particle-light.hlsli); each step that lies in
+//   front of the surface the composite composes at its pixel adds the share of a texel it covers, so a streak thinner
+//   than a texel is as bright as its width and one crossing a roof's edge ends there. A step behind the glass its pixel
+//   shows adds into the light behind the glass, which the composite reads through that glass's refraction and tint; any
+//   other into the light seen directly.
+// The composite adds the light before the exposure, outside the temporal history, so the bloom spreads it.
 #include "sdf-sky-pass.hlsli"
 #include "../frame/sdf-lights.hlsli"
+#include "../frame/sdf-mesh.hlsli"
+#include "../frame/sdf-form-band.hlsli"
 #include "../frame/sdf-particle-emitter.hlsli"
 #include "../frame/sdf-ground-lattice.hlsli"
-#include "../frame/sdf-mote-light.hlsli"
+#include "../frame/sdf-glass-tiles.hlsli"
+#include "../frame/sdf-particle-light.hlsli"
 
 // The most steps one streak is walked in: a streak longer than this many texels of the light's grid is walked in longer
 // steps.
@@ -30,6 +40,8 @@
 #define SDF_PARTICLE_MAX_LIGHTS 16u
 // The most columns of the ground window a landing particle's way back is tested over.
 #define SDF_PARTICLE_LAND_TAPS 8u
+// A disc's area over the square its diameter spans: a point is drawn at its disc's light.
+#define SDF_PARTICLE_DISC 0.785398163397
 
 // The light a particle at a point returns along the eye's ray through it, per unit of its scatter: the sky's radiance
 // overhead, which a field of that radiance about the point returns whole; each of the air's directional lights
@@ -77,6 +89,16 @@ float2 sdfParticlePixel(ViewportData view, float3 relative, float depth) {
 
     return (float2(((ndc.x * 0.5) + 0.5), (0.5 - (ndc.y * 0.5))) * float2(passGroup.extent));
 }
+// The ray distance the glass an output pixel shows starts at, or zero where it shows none; `listed` is whether the frame's
+// glass tiles list any tile (sdfGlassTilesListAny), so a frame without glass asks nothing of a pixel.
+float sdfParticleGlassFront(uint2 pixel, bool listed) {
+    if (!listed) { return 0.0; }
+
+    uint2 grid = max(passGroup.imageExtent, uint2(1u, 1u));
+    uint2 render = min(((pixel * passGroup.imageExtent) / max(passGroup.extent, uint2(1u, 1u))), (grid - 1u));
+
+    return sdfGlassTileFront(sdfGlassTiles, sdfGlassImage, render, passGroup.imageExtent);
+}
 // Whether a falling point passed below a surface on the way it came: its path is walked back from `from` a column of
 // the ground window at a time, until it stands above the window's highest surface or SDF_PARTICLE_LAND_TAPS columns
 // are spent. A point that falls straight down came only through its own column, which its caller has read.
@@ -109,8 +131,10 @@ float sdfParticleSince(SdfParticle placed, bool gathering, float rise, float fal
     return ((fallen < rise) ? -1.0 : (placed.since - sqrt((2.0 * (fallen - rise)) / placed.gathers)));
 }
 // Adds one streak's light: from `head` to `tail`, view-relative, `width` metres wide, returning `light` over its
-// whole length. The part in front of the near plane is walked a texel of the light's grid at a time.
-void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width, float3 light) {
+// whole length. The part in front of the near plane is walked a texel of the light's grid at a time; a step more than
+// `slack` metres behind the surface its pixel shows is hidden, and one behind the glass its pixel shows adds into the
+// light behind the glass. `glass` is whether the frame's glass tiles list any tile.
+void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width, float3 light, float slack, bool glass) {
     float near = worldNearDistance(view);
     float headDepth = dot(head, view.forward.xyz);
     float tailDepth = dot(tail, view.forward.xyz);
@@ -138,12 +162,13 @@ void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width,
     if (!any(light > 0.0)) { return; }
 
     // The streak in texels of the light's grid, half the output's: its length, and its width at its middle's depth. A
-    // step adds the texels it covers, its width (two at most, what a splat spreads over) by its share of the length; a
-    // point covers its width both ways.
+    // step adds the texels it covers, its width by its share of the length, each at most the two texels a splat spreads
+    // over, so a point or a streak nearer than that draws as wholly covering its splat.
     float lengthTexels = (0.5 * length(tailPixel - headPixel));
     float widthTexels = (0.5 * ((width / (max((0.5 * (headDepth + tailDepth)), near) * view.right.w)) * (0.5 * extent.y)));
+    float spread = min(widthTexels, 2.0);
     uint steps = clamp(uint(ceil(lengthTexels)), 1u, SDF_PARTICLE_MAX_STEPS);
-    float3 share = (light * ((min(widthTexels, 2.0) * max(lengthTexels, widthTexels)) / float(steps)));
+    float3 share = (light * ((spread * max(lengthTexels, spread)) / float(steps)));
     float headDistance = length(head);
     float tailDistance = length(tail);
 
@@ -154,24 +179,19 @@ void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width,
 
         if (any(pixel < 0.0) || any(pixel >= extent)) { continue; }
 
-        float surface = sdfSkyPassSurfaceDistance(uint2(pixel));
+        uint2 covered = uint2(pixel);
+        float surface = sdfSkyPassSurfaceDistance(covered);
+        float distance = lerp(headDistance, tailDistance, along);
 
-        if ((surface > 0.0) && (lerp(headDistance, tailDistance, along) > surface)) { continue; }
-        sdfMoteLightSplat(pixel, share);
+        if ((surface > 0.0) && (distance > (surface + slack))) { continue; }
+
+        float front = sdfParticleGlassFront(covered, glass);
+
+        sdfParticleLightSplat(pixel, share, (((front > 0.0) && (distance > front)) ? SdfParticleLightBehind : SdfParticleLightDirect));
     }
 }
-
-[numthreads(64, 1, 1)]
-void CSMain(uint3 id : SV_DispatchThreadID) {
-    uint emitters = sdfParticleEmitterCount();
-
-    if ((emitters == 0u) || !sdfMoteLightBound()) { return; }
-
-    uint total = min(sdfFrameSampled[SDF_FRAME_SAMPLED_PARTICLE_TOTAL_WORD], SDF_PARTICLE_MAX_PARTICLES);
-    uint index = id.x;
-
-    if (index >= total) { return; }
-
+// Draws an emitter's particle, `index` among the frame's emitters' particles.
+void sdfParticleEmitted(uint index, uint emitters, ViewportData view, bool glass) {
     int found = sdfParticleEmitterOf(index, emitters);
 
     if (found < 0) { return; }
@@ -182,7 +202,6 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
 
     if (particle >= sdfFrameSampled[word + SDF_PARTICLE_EMITTER_COUNT_WORD]) { return; }
 
-    ViewportData view = sdfSkyPassView();
     SdfParticle placed = sdfParticleAt(emitter, word, particle, view.position.xyz);
 
     if (!(placed.fade > 0.0)) { return; }
@@ -278,6 +297,149 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
             to = (landing + ((way * before) + float3(0.0, max(((up * before) - ((0.5 * burst.w) * (before * before))), 0.0), 0.0)));
             lit = (light * saturate(1.0 - (landed / burst.x)));
         }
-        sdfParticleStreak(view, from, to, width, lit);
+        sdfParticleStreak(view, from, to, width, lit, 0.0, glass);
+    }
+}
+// The band whose motes hold the frame's mote `index`: the last band whose first mote is at or before it, in the order the
+// tables wrote them (each band's first mote counts the motes of every band before it).
+int sdfParticleMoteBandOf(uint index, uint count) {
+    int low = 0;
+    int high = (int(count) - 1);
+    int found = -1;
+
+    [loop]
+    for (uint step = 0u; ((step < 11u) && (low <= high)); step++) {
+        int middle = ((low + high) >> 1);
+
+        if (sdfFrameSampled[sdfFormBandWord(uint(middle)) + SDF_FORM_BAND_MOTE_WORD + 1u] <= index) {
+            found = middle;
+            low = (middle + 1);
+        } else {
+            high = (middle - 1);
+        }
+    }
+    return found;
+}
+// A unit direction from two uniform numbers.
+float3 sdfParticleDirection(float u, float v) {
+    float z = ((2.0 * u) - 1.0);
+    float r = sqrt(saturate(1.0 - (z * z)));
+    float phi = (6.28318530718 * v);
+
+    return float3((r * cos(phi)), (r * sin(phi)), z);
+}
+// Draws a form band's mote, `index` among the frame's motes.
+// - Its surface point is a point on its band's real surface as this frame draws it: one of the draw rows riding the band's
+//   slots (SdfWorldTables.PackFormBandRows), a triangle of it and a point in the triangle, each posed through the mesh
+//   door (sdfMeshWorldPosition: skin, displacement, pose and carry).
+// - Its birth is when the band's front reaches that point (sdfFormBandAhead, the cut's own formula).
+// - Its path from the point is a drift along a hashed direction leaning along the band's axis, an acceleration along world
+//   up and a swirl about the axis, walked backwards in time for a band that builds (its motes fly in).
+// - It glows as a point its band's mote diameter wide, hidden only more than that diameter behind the surface its pixel
+//   shows, since it starts on a surface.
+void sdfParticleMote(uint index, ViewportData view, bool glass) {
+    uint bands = sdfFormBandCount();
+
+    if ((bands == 0u) || (index >= min(sdfFrameSampled[SDF_FRAME_SAMPLED_MOTE_TOTAL_WORD], SDF_FORM_BAND_MAX_MOTES))) { return; }
+
+    int found = sdfParticleMoteBandOf(index, bands);
+
+    if (found < 0) { return; }
+
+    uint band = uint(found);
+    uint word = sdfFormBandWord(band);
+    uint first = sdfFrameSampled[word + SDF_FORM_BAND_MOTE_WORD + 1u];
+    uint mote = (index - first);
+
+    if (mote >= sdfFrameSampled[word + SDF_FORM_BAND_MOTE_WORD]) { return; }
+
+    uint rows = min(sdfFrameSampled[word + SDF_FORM_BAND_MOTION_WORD + 2u], SDF_FORM_BAND_ROW_CAPACITY);
+
+    if (rows == 0u) { return; }
+
+    uint seed = sdfFrameSampled[word + SDF_FORM_BAND_SEED_WORD];
+    uint3 h0 = sdfPcg3d(uint3(seed, mote, 0x6D6F7465u));
+    uint3 h1 = sdfPcg3d(h0 ^ uint3(0x9E3779B9u, 0x85EBCA6Bu, mote));
+    float3 u0 = (float3(h0) * SDF_INV_2POW32);
+    float3 u1 = (float3(h1) * SDF_INV_2POW32);
+
+    // The surface point: a row, a triangle of its whole mesh, and a point in the triangle.
+    uint row = sdfFrameSampled[word + SDF_FORM_BAND_ROWS_WORD + (h0.x % rows)];
+
+    if (row >= passGroup.meshDraws) { return; }
+
+    uint record = sdfMeshRecord(row);
+
+    if ((sdfMeshRecordWord(record + SDF_MESH_SELECTION_WORD + 3u) & SDF_MESH_ABSENT_FLAG) != 0u) { return; }
+
+    uint triangles = (sdfMeshRecordWord(record + SDF_MESH_INDEX_COUNT_WORD) / 3u);
+
+    if (triangles == 0u) { return; }
+
+    uint corner = (3u * (h0.y % triangles));
+    float3 a = sdfMeshWorldPosition(record, corner);
+    float3 b = sdfMeshWorldPosition(record, (corner + 1u));
+    float3 c = sdfMeshWorldPosition(record, (corner + 2u));
+    float2 r = u1.xy;
+
+    if ((r.x + r.y) > 1.0) { r = (1.0 - r); }
+
+    float3 home = ((a + ((b - a) * r.x)) + ((c - a) * r.y));
+
+    // Its birth: the moment the front reaches the point, from the front's place now.
+    float4 origin = sdfFormBandFloats(word + SDF_FORM_BAND_ORIGIN_WORD);
+    float4 axis = sdfFormBandFloats(word + SDF_FORM_BAND_AXIS_WORD);
+    float4 sweep = sdfFormBandFloats(word + SDF_FORM_BAND_SWEEP_WORD);
+    float span = max((axis.w - origin.w), 1.0e-4);
+    float front = (origin.w + ((axis.w - origin.w) * saturate(sweep.z / max(sweep.w, 1.0e-6))));
+    float reached = (sdfFormBandAhead(band, home) + front);
+    float birth = (sweep.w * saturate((reached - origin.w) / span));
+    float life = asfloat(sdfFrameSampled[word + SDF_FORM_BAND_MOTE_WORD + 2u]);
+    float speed = asfloat(sdfFrameSampled[word + SDF_FORM_BAND_MOTE_WORD + 3u]);
+    float rise = asfloat(sdfFrameSampled[word + SDF_FORM_BAND_MOTION_WORD]);
+    float swirl = asfloat(sdfFrameSampled[word + SDF_FORM_BAND_MOTION_WORD + 1u]);
+    bool swept = ((sdfFormBandFlags(band) & SDF_FORM_BAND_SWEPT_FLAG) != 0u);
+    // How long the mote has flown from its point: a leaving mote counts up from its birth, an arriving one counts down to
+    // it, so its path is the same curve walked the other way.
+    float age = (swept ? (birth - sweep.z) : (sweep.z - birth));
+
+    if (!(age > 0.0) || !(age < life)) { return; }
+
+    // Its path: a drift leaning along the axis at a hashed share of the speed, a rise along world up, and a swirl about
+    // the axis that grows with its age.
+    float3 direction = normalize(sdfParticleDirection(u0.z, u1.z) + (axis.xyz * 0.6));
+    float3 offset = ((direction * (speed * (0.5 + u0.x) * age)) + (float3(0.0, 1.0, 0.0) * (0.5 * rise * age * age)));
+    float turn = (swirl * age);
+    float cosine = cos(turn);
+    float sine = sin(turn);
+    float3 n = axis.xyz;
+
+    offset = (((offset * cosine) + (cross(n, offset) * sine)) + (n * (dot(n, offset) * (1.0 - cosine))));
+
+    float k = (age / life);
+    float twinkle = (0.8 + (0.2 * sin((age * 23.0) + (u1.z * 6.28318530718))));
+    float4 light = sdfFormBandFloats(word + SDF_FORM_BAND_MOTE_LIGHT_WORD);
+    float3 relative = ((home + offset) - view.position.xyz);
+    float distance = length(relative);
+    float3 emitted = (light.xyz * (((1.0 - k) * (1.0 - k)) * twinkle));
+
+    emitted *= (SDF_PARTICLE_DISC * sdfAirTransmittance(view.position.xyz, (relative / max(distance, 1.0e-6)), distance));
+    if (!any(emitted > 0.0)) { return; }
+    sdfParticleStreak(view, relative, relative, light.w, emitted, light.w, glass);
+}
+
+[numthreads(64, 1, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID) {
+    if (!sdfParticleLightBound()) { return; }
+
+    uint emitters = sdfParticleEmitterCount();
+    uint particles = ((emitters == 0u) ? 0u : min(sdfFrameSampled[SDF_FRAME_SAMPLED_PARTICLE_TOTAL_WORD], SDF_PARTICLE_MAX_PARTICLES));
+    ViewportData view = sdfSkyPassView();
+    bool glass = sdfGlassTilesListAny(sdfGlassTiles);
+
+    if (id.x < particles) {
+        sdfParticleEmitted(id.x, emitters, view, glass);
+    } else {
+        sdfParticleMote((id.x - particles), view, glass);
     }
 }

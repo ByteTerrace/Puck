@@ -16,8 +16,10 @@
 //   its own evaluation. The sky share then passes through the haze and the medium to the far distance; the fog ends at the
 //   sky, which is its colour at infinity. A wholly covered pixel reads no run. Behind glass the sky share is tinted by
 //   the glass's sky filter (frame/sdf-glass-sky-filter.hlsli), since the coverage carries only its luminance.
-// - The motes of the frame's form bands (passes/sdf-motes.comp.hlsl) add their light, read from the motes' half-extent
-//   grid at the pixel, after the media and before the exposure, while the frame flies any.
+// - The particles (passes/sdf-particles.comp.hlsl) add their light, read from their half-extent grid, after the media and
+//   before the exposure, while the frame flies any: the light seen directly at the pixel, and the light behind the glass
+//   the pixel shows where that glass's refraction sends it, over its frost and tinted by what it passes
+//   (sdfCompositeParticlesBehind).
 // - The bounded volumes composite last over each share, the surface share's clipped at the transport's distance and the
 //   sky share's at the far distance, from the camera's near plane, so a medium never paints through solid geometry,
 //   even at an edge whose samples it lies behind.
@@ -40,11 +42,16 @@
 //   after the image meter read the pixel, so a field view never moves the view's exposure.
 #include "Shared/luma.hlsli"
 #include "Shared/transfer.hlsli"
+#include "Shared/low-discrepancy.hlsli"
 #include "sdf-sky-pass.hlsli"
 #include "../shade/shade-volumes.hlsli"
 #include "../frame/sdf-glass-sky-filter.hlsli"
+#include "../frame/sdf-glass-tiles.hlsli"
 #include "../frame/sdf-form-band.hlsli"
-#include "../frame/sdf-mote-light.hlsli"
+#include "../frame/sdf-particle-light.hlsli"
+
+// The most taps the particles behind frosted glass are read with.
+#define SDF_COMPOSITE_BEHIND_TAPS 8u
 
 // Whether the view shows a field view: the proximity view, or a slicing plane (passGroup.fieldStyle.z).
 bool sdfFieldShown() {
@@ -71,6 +78,31 @@ bool sdfRenderWordIndex(uint2 pixel, uint count, out uint index) {
 // every pixel of a view whose glass passes did not run this frame (sdfGlassTileFilter).
 float3 sdfCompositeGlassTint(uint2 pixel) {
     return sdfGlassSkyTint(sdfGlassTileFilter(sdfGlassTiles, sdfGlassImage, sdfRenderPixelOf(pixel), passGroup.imageExtent));
+}
+// The particles' light behind the glass an output pixel shows, as that glass shows it (SdfGlassThrough): read where its
+// refraction sends the pixel, averaged over the disc its frost blurs, at most SDF_COMPOSITE_BEHIND_TAPS taps on the
+// golden angle as the glass pass's own blur takes them, and tinted by what it passes. Black where the pixel shows no glass.
+float3 sdfCompositeParticlesBehind(uint2 pixel) {
+    SdfGlassThrough through;
+
+    if (!sdfGlassTileThrough(sdfGlassTiles, sdfGlassImage, sdfRenderPixelOf(pixel), passGroup.imageExtent, through) || !any(through.transmission > 0.0)) {
+        return float3(0.0, 0.0, 0.0);
+    }
+
+    float2 scale = (float2(passGroup.extent) / float2(max(passGroup.imageExtent, uint2(1u, 1u))));
+    float2 at = ((float2(pixel) + 0.5) + (through.offset * scale));
+    float radius = (through.frost * max(scale.x, scale.y));
+    uint taps = ((radius >= 1.0) ? clamp(uint(ceil(radius * 1.25)), 2u, SDF_COMPOSITE_BEHIND_TAPS) : 1u);
+    float3 sum = float3(0.0, 0.0, 0.0);
+
+    [loop]
+    for (uint tap = 0u; (tap < taps); tap++) {
+        float reach = ((taps > 1u) ? (sqrt((float(tap) + 0.5) / float(taps)) * radius) : 0.0);
+        float angle = (float(tap) * PuckGoldenAngle);
+
+        sum += sdfParticleLightOf((at + (float2(cos(angle), sin(angle)) * reach)), SdfParticleLightBehind);
+    }
+    return (through.transmission * (sum / float(taps)));
 }
 // The field views over a composited, display-referred pixel: the proximity view dims the scene, then the field pass's
 // word at the render pixel under the output pixel covers it by its share. A view whose graph has not yet taken the field
@@ -212,11 +244,11 @@ bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float cov
             if (geometryOnly) { color *= coverage; }
             else if (fidelity > 0.0) { color = lerp(color, (surface + sky), fidelity); }
         }
-        // The motes and the particles their passes found in front of the surface here add their light, over the air and the
-        // media, as a light source the bloom spreads (frame/sdf-mote-light.hlsli); the recorder binds the light only while
-        // the frame flies any.
-        if (!geometryOnly && sdfMoteLightBound()) {
-            color += sdfMoteLightOf(id.xy);
+        // The particles the particle pass found in front of the surface here add their light, over the air and the media,
+        // as a light source the bloom spreads (frame/sdf-particle-light.hlsli), and those behind the glass here add theirs
+        // through it; the recorder binds the light only while the frame flies any.
+        if (!geometryOnly && sdfParticleLightBound()) {
+            color += (sdfParticleLightOf((float2(id.xy) + 0.5), SdfParticleLightDirect) + sdfCompositeParticlesBehind(id.xy));
         }
         if (passGroup.debugMode == SDF_DEBUG_VIEW_SKY_COST) {
             // RGB: layer/atmosphere evaluations / 4, procedural hashes / 64, texture loads / 16.
