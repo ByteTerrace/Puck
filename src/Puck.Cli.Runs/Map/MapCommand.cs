@@ -74,11 +74,7 @@ public static class MapCommand {
             extent = (values[0], values[1], values[2], values[3]);
         }
 
-        var presentation = new WorldPresentationField();
-
-        presentation.Rebuild(definition: definition, faces: []);
-        presentation.Adopt(wait: WaitDeadline.In(budget: TimeSpan.FromMinutes(minutes: 10)));
-        if (presentation.Field is not { } queryField) {
+        if (WorldPresentationField.Of(definition: definition, wait: WaitDeadline.In(budget: TimeSpan.FromMinutes(minutes: 10))) is not { } queryField) {
             Console.Error.WriteLine(value: $"map: '{fullPath}' built no presentation query field.");
             return 1;
         }

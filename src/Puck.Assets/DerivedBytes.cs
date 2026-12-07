@@ -78,9 +78,10 @@ public sealed class DerivedBytes {
     public byte[] GetToolchain(string inputs, Func<string> toolchain, Func<byte[]> derive,
         string? directory = null, string? packageDirectory = null, bool prewarm = false) =>
         GetCore(derive: derive, directory: directory, inputs: inputs, packageDirectory: packageDirectory, prewarm: prewarm, toolchain: toolchain);
-    /// <summary>Reads the bytes an earlier <see cref="Get"/> or <see cref="Write"/> derived from the same inputs and code,
-    /// for a product its owner derives in pieces and shows as they land, so it cannot hand <see cref="Get"/> one
-    /// derivation.</summary>
+    /// <summary>Reads the bytes an earlier <see cref="Get"/>, <see cref="Write"/> or <see cref="Ship"/> derived from the
+    /// same inputs and code, for a product its owner derives in pieces and shows as they land, so it cannot hand
+    /// <see cref="Get"/> one derivation. The shipping caches beside a player (<see cref="ShippingDirectories"/>) are read
+    /// first, then the local cache.</summary>
     /// <param name="inputs">The canonical inputs to the generator.</param>
     /// <param name="bytes">When this returns <see langword="true"/>, a private copy of the verified entry; otherwise
     /// empty.</param>
@@ -88,12 +89,48 @@ public sealed class DerivedBytes {
     /// <returns><see langword="true"/> when the cache holds a verified entry; a missing, damaged or unreadable one is an
     /// ordinary miss.</returns>
     public bool TryRead(string inputs, out byte[] bytes, string? directory = null) {
-        try {
-            var store = LocalStore(directory: directory);
+        var identity = IdentityOf(source: SourceOf(inputs: inputs));
 
-            if (store.TryResolveDerived(kind: m_name, inputHash: IdentityOf(source: SourceOf(inputs: inputs)), hash: out var pin) && store.TryGet(content: out bytes, pin: pin)) {
+        foreach (var shipped in ShippingDirectories()) {
+            if (Directory.Exists(path: shipped) && TryReadFrom(bytes: out bytes, identity: identity, open: () => new ContentAddressedStore(root: shipped))) {
                 Hit(inputs: inputs);
 
+                return true;
+            }
+        }
+        if (TryReadFrom(bytes: out bytes, identity: identity, open: () => LocalStore(directory: directory))) {
+            Hit(inputs: inputs);
+
+            return true;
+        }
+
+        return false;
+    }
+    /// <summary>Writes bytes derived from inputs into a shipping cache, which a player built with the same deriving code
+    /// reads before deriving the product (<see cref="TryRead"/>): a player package's prewarmed products.</summary>
+    /// <param name="inputs">The canonical inputs to the generator.</param>
+    /// <param name="bytes">The derived bytes.</param>
+    /// <param name="packageDirectory">The shipping cache: the <see cref="ShippingDirectoryName"/> directory beside a
+    /// player's executable.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="bytes"/> or <paramref name="packageDirectory"/> is
+    /// <see langword="null"/>.</exception>
+    /// <exception cref="IOException">The cache cannot be written; shipping is an explicit write, so its failure fails the
+    /// packaging rather than claiming a prewarmed player.</exception>
+    public void Ship(string inputs, byte[] bytes, string packageDirectory) {
+        ArgumentNullException.ThrowIfNull(argument: bytes);
+        ArgumentNullException.ThrowIfNull(argument: packageDirectory);
+
+        var package = new ContentAddressedStore(root: packageDirectory);
+
+        package.SetDerived(kind: m_name, inputHash: IdentityOf(source: SourceOf(inputs: inputs)), outputHash: package.Put(content: bytes));
+    }
+
+    // Reads an entry from one store, an unreadable store or entry being an ordinary miss.
+    private bool TryReadFrom(Func<ContentAddressedStore> open, ContentPin identity, out byte[] bytes) {
+        try {
+            var store = open();
+
+            if (store.TryResolveDerived(hash: out var pin, inputHash: identity, kind: m_name) && store.TryGet(content: out bytes, pin: pin)) {
                 return true;
             }
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) { }
@@ -101,6 +138,7 @@ public sealed class DerivedBytes {
 
         return false;
     }
+
     /// <summary>Stores bytes derived from inputs outside <see cref="Get"/>, counted and reported as a miss; a storage
     /// failure is ignored, since the caller holds the product.</summary>
     /// <param name="inputs">The canonical inputs to the generator.</param>

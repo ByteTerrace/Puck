@@ -140,15 +140,41 @@ public sealed class WorldGroundHeights {
         );
 
         if ((inputs is not null) && (Cache.Value is { } store)) {
-            var written = new byte[(heights.m_heights.Length * sizeof(float))];
-
-            for (var index = 0; (index < heights.m_heights.Length); index++) { BinaryPrimitives.WriteSingleLittleEndian(destination: written.AsSpan(start: (index * sizeof(float))), value: heights.m_heights[index]); }
-            store.Write(bytes: written, derivedIn: Stopwatch.GetElapsedTime(startingTimestamp: started), inputs: inputs);
+            store.Write(bytes: heights.Bytes(), derivedIn: Stopwatch.GetElapsedTime(startingTimestamp: started), inputs: inputs);
         }
 
         return heights;
     }
+    /// <summary>Writes the complete heights into a player package's shipping cache, where a player built from the same
+    /// code reads them before deriving (<see cref="DerivedBytes.TryRead"/>), so its first boot derives no ground.</summary>
+    /// <param name="packageDirectory">The shipping cache: the <see cref="DerivedBytes.ShippingDirectoryName"/> directory
+    /// beside the player's executable.</param>
+    /// <returns><see langword="true"/> when written; <see langword="false"/> when a query names no field
+    /// (<see cref="SdfFieldEvaluator.FieldKey"/>), so no key covers the heights, or the browser engine, which has no
+    /// derived store.</returns>
+    /// <exception cref="InvalidOperationException">A tile has not landed.</exception>
+    /// <exception cref="IOException">The cache cannot be written.</exception>
+    public bool Ship(string packageDirectory) {
+        if (!Complete) {
+            throw new InvalidOperationException(message: "Only complete ground heights ship.");
+        }
+        if ((InputsOf(ground: m_ground, grid: Grid) is not { } inputs) || (Cache.Value is not { } cache)) {
+            return false;
+        }
 
+        cache.Ship(bytes: Bytes(), inputs: inputs, packageDirectory: packageDirectory);
+
+        return true;
+    }
+
+    // The heights as the cache holds them: each float little-endian, row by row.
+    private byte[] Bytes() {
+        var bytes = new byte[(m_heights.Length * sizeof(float))];
+
+        for (var index = 0; (index < m_heights.Length); index++) { BinaryPrimitives.WriteSingleLittleEndian(destination: bytes.AsSpan(start: (index * sizeof(float))), value: m_heights[index]); }
+
+        return bytes;
+    }
     // What names the lattice across processes: every query's field key and the grid, or null when a query names no
     // field, whose answers no key covers.
     private static string? InputsOf(IWorldQuery[] ground, WorldGroundGrid grid) {

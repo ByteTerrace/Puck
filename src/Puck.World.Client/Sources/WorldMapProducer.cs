@@ -40,6 +40,30 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
     /// <inheritdoc/>
     public ImageSourceTransport Transport => ImageSourceTransport.Uploaded;
 
+    /// <summary>Returns the map request the producer draws a world's map from: the world's places with room to walk out,
+    /// at a pixel of under a metre, no scatter. A player package prewarms its ground (<see cref="WorldGroundHeights.Ship"/>)
+    /// over this request's lattice.</summary>
+    /// <param name="definition">The world.</param>
+    /// <returns>The request.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
+    public static WorldMapRequest RequestFor(WorldDefinition definition) {
+        var extent = WorldMap.ExtentOf(cameras: [], definition: definition, least: 160f, margin: MapMargin);
+
+        return new WorldMapRequest(MaxX: extent.MaxX, MaxZ: extent.MaxZ, MinX: extent.MinX, MinZ: extent.MinZ, Pixels: MapPixels, Scatter: false);
+    }
+    /// <summary>Returns whether a world shows its map anywhere: a screen's source or magazine entry, or a HUD frame's
+    /// candidate, naming this producer.</summary>
+    /// <param name="definition">The world.</param>
+    /// <returns><see langword="true"/> when one does.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
+    public static bool IsShownIn(WorldDefinition definition) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+
+        return (definition.Screens.Any(predicate: static screen => (Names(source: screen.Source) || (screen.Magazine?.Entries.Any(predicate: Names) ?? false))) ||
+            definition.Hud.Panels.Any(predicate: static panel => panel.Elements.Any(predicate: static element => element.FrameCandidates.Any(predicate: static candidate => Names(source: candidate.Source)))));
+
+        static bool Names(WorldScreenSource? source) => (source is WorldScreenSource.Producer { Id: WorldImageProducerSettings.WorldMapId });
+    }
     /// <inheritdoc/>
     public bool TryOpen(WorldScreenSource.Producer source, out IWorldImageFeed? feed, out string? fault) {
         ArgumentNullException.ThrowIfNull(argument: source);
@@ -65,8 +89,7 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
         lock (m_gate) {
             if ((client.StaticField is { } field) && !ReferenceEquals(objA: field, objB: m_drawnFor)) {
                 var definition = client.Definition;
-                var extent = WorldMap.ExtentOf(cameras: [], definition: definition, least: 160f, margin: MapMargin);
-                var request = new WorldMapRequest(MaxX: extent.MaxX, MaxZ: extent.MaxZ, MinX: extent.MinX, MinZ: extent.MinZ, Pixels: MapPixels, Scatter: false);
+                var request = RequestFor(definition: definition);
 
                 m_drawnFor = field;
                 m_cancel?.Cancel();
