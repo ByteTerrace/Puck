@@ -207,6 +207,7 @@ internal sealed class SdfGlassTilesRecorder : SdfViewRecorder, IRenderGraphPacka
         var layout = SdfWorldInterfaces.GlassParameters.Layout;
 
         bindings.WriteSampledImage(arrayElement: 0, binding: m_sets.BindingOf(member: SdfWorldPackage.LitImage), descriptorSetHandle: set, imageViewHandle: tables.SampledFiller.ImageViewHandle);
+        bindings.WriteSampledImage(arrayElement: 0, binding: m_sets.BindingOf(member: SdfWorldPackage.MeshShadowCover), descriptorSetHandle: set, imageViewHandle: tables.SampledFiller.ImageViewHandle);
         foreach (var member in ShadingBuffers) {
             tables.WriteInterfaceBuffer(buffer: tables.DummyBuffer, layout: layout, member: member, set: set);
         }

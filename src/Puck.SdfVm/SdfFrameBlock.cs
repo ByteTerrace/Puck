@@ -151,15 +151,16 @@ public static partial class SdfFrameBlock {
         Destination: ((int)layout.BlockOffsetOf(member: member.Name)),
         Length: checked((int)(member.Type!.Value.SizeBytes() * (member.Length ?? 1)))))];
     // Writes a view's common frame values into a pass block of another layout: the frame, the residency's irradiance volume,
-    // the instance's temporal sample and the preceding view, laid out by this one writer and copied by name, so every pass
-    // reads them as the world passes do.
+    // the view's cascade set, the instance's temporal sample and the preceding view, laid out by this one writer and copied
+    // by name, so every pass reads them as the world passes do.
     internal static void WriteInto(Span<byte> passBlock, ReadOnlySpan<Copy> copies, in SdfPassValues tables, SdfFrame frame, int view,
-        uint width, uint height, SdfTemporalHistory temporal, bool temporalEnabled, SdfWorldResidency residency, UInt128? occluderMask = null) {
+        uint width, uint height, SdfTemporalHistory temporal, bool temporalEnabled, SdfWorldResidency residency, in SdfMeshShadowCascades cascades, UInt128? occluderMask = null) {
         Span<byte> block = stackalloc byte[SizeBytes];
 
         block.Clear();
         Write(block: block, tables: tables, frame: frame, view: view, width: width, height: height, occluderMask: occluderMask);
         WriteMeshIrradiance(block: block, volume: residency.MeshIrradianceParameters);
+        WriteMeshShadows(block: block, cascades: in cascades);
         WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled, moved: temporal.Moving, trail: temporal.TrailOf(trail: frame.Views[view].Trail));
         WritePreviousView(block: block, view: temporal.PreviousView, valid: temporal.HasPreviousView);
         foreach (var copy in copies) {

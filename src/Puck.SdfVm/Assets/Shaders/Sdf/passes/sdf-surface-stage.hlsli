@@ -13,6 +13,7 @@
 #include "../frame/sdf-optical-depth.hlsli"
 #include "../frame/sdf-shadow-optical.hlsli"
 #include "../frame/sdf-shadow-blocks.hlsli"
+#include "../frame/sdf-shadow-cascade.hlsli"
 #include "Shared/low-discrepancy.hlsli"
 #include "Shared/reconstruction.hlsli"
 
@@ -142,80 +143,22 @@ float sdfMeshAmbient(ViewportData view, uint2 pixel, float3 surfacePoint, float3
     return exp(-((profile.y * occlusion) / float(sampleCount)));
 }
 
-struct SdfMeshCascade {
-    float3 position;
-    float halfHeight;
-    float3 right;
-    float aspect;
-    float3 up;
-    float near;
-    float3 forward;
-    float far;
-};
-
-SdfMeshCascade sdfMeshCascadeAt(uint cascade) {
-    uint row = (cascade * 4u);
-    float4 r0 = passGroup.meshShadowCascades[row];
-    float4 r1 = passGroup.meshShadowCascades[row + 1u];
-    float4 r2 = passGroup.meshShadowCascades[row + 2u];
-    float4 r3 = passGroup.meshShadowCascades[row + 3u];
-    SdfMeshCascade c;
-
-    c.position = r0.xyz; c.halfHeight = r0.w;
-    c.right = r1.xyz; c.aspect = r1.w;
-    c.up = r2.xyz; c.near = r2.w;
-    c.forward = r3.xyz; c.far = r3.w;
-    return c;
-}
-
-// A cascade texel's caster, its light-space depth along the cascade's forward axis, from the reversed, linear depth the
-// cascade holds (passes/sdf-mesh-shadow.vert.hlsl writes it).
-float sdfMeshShadowCaster(SdfMeshCascade c, float depth) {
-    return (c.far - (depth * (c.far - c.near)));
-}
 // Gathers the 2x2 reversed-Z depth quad at integer base texel `base` in one instruction: w=(0,0), z=(1,0), x=(0,1), y=(1,1).
 float4 sdfMeshShadowGather4(uint cascade, float2 base, float invSide, bool exit) {
-    float2 uv = ((base + 1.0) * invSide);
+    float2 uv = sdfMeshShadowGatherCoordinate(base, invSide);
 
     if (cascade == 0u) { return (exit ? meshShadowNearExit.GatherRed(samplers[SDF_FILTER_NEAREST], uv) : meshShadowNear.GatherRed(samplers[SDF_FILTER_NEAREST], uv)); }
     if (cascade == 1u) { return (exit ? meshShadowFarExit.GatherRed(samplers[SDF_FILTER_NEAREST], uv) : meshShadowFar.GatherRed(samplers[SDF_FILTER_NEAREST], uv)); }
     if (cascade == 2u) { return (exit ? meshShadowSecondExit.GatherRed(samplers[SDF_FILTER_NEAREST], uv) : meshShadowSecond.GatherRed(samplers[SDF_FILTER_NEAREST], uv)); }
     return (exit ? meshShadowDistantExit.GatherRed(samplers[SDF_FILTER_NEAREST], uv) : meshShadowDistant.GatherRed(samplers[SDF_FILTER_NEAREST], uv));
 }
-// One of a gathered quad's texels, as sdfMeshShadowGather4 orders them: w=(0,0), z=(1,0), x=(0,1), y=(1,1).
-float sdfMeshShadowQuadDepth(float4 raw, uint corner) {
-    return ((corner == 0u) ? raw.w : ((corner == 1u) ? raw.z : ((corner == 2u) ? raw.x : raw.y)));
-}
-// A position's bilinear 2x2 shadow texels: `base` is the quad's (0,0) texel, `raw` the gathered depths
-// (sdfMeshShadowQuadDepth reads corner `c`, whose offset from `base` is sdfMeshShadowCornerOffset) and `weights` each
-// corner's bilinear share, indexed by corner. The filter, the blocker search and the receiver's own layer each sum their
-// own per-corner term over it.
-struct SdfShadowBilinearQuad {
-    float2 base;
-    float4 raw;
-    float4 weights;
-};
-// Corner `corner`'s texel offset from the quad's base, in gather order: (0,0), (1,0), (0,1), (1,1).
-float2 sdfMeshShadowCornerOffset(uint corner) {
-    return float2(float(corner & 1u), float(corner >> 1u));
-}
-// The 2x2 texels a bilinear read of cascade texel position `centre` (a texel's centre at +0.5) blends, gathered at once,
-// with their bilinear shares.
+// The 2x2 texels a bilinear read at `centre` (sdfMeshShadowQuadAbout's coordinates) blends, gathered at once, with their
+// bilinear shares (frame/sdf-shadow-cascade.hlsli). The filter, the blocker search and the receiver's own layer
+// each sum their own per-corner term over it.
 SdfShadowBilinearQuad sdfMeshShadowBilinearQuad(uint cascade, float2 centre, float invSide, bool exit) {
-    SdfShadowBilinearQuad quad;
-    float2 fraction;
+    SdfShadowBilinearQuad quad = sdfMeshShadowQuadAbout(centre);
 
-    quad.base = floor(centre);
-    fraction = (centre - quad.base);
     quad.raw = sdfMeshShadowGather4(cascade, quad.base, invSide, exit);
-
-    [unroll]
-    for (uint corner = 0u; (corner < 4u); corner++) {
-        float2 shares = lerp((1.0 - fraction), fraction, sdfMeshShadowCornerOffset(corner));
-
-        quad.weights[corner] = (shares.x * shares.y);
-    }
-
     return quad;
 }
 
@@ -370,9 +313,10 @@ void sdfMeshShadowBuildReceiver(uint cascade, float3 surfacePoint, float3 face, 
     bool exit = (facing > 0.0);
     float texelWorld = ((2.0 * c.halfHeight) / texels);
     float3 biased = (surfacePoint + ((exit ? -c.forward : face) * (parameters.y * texelWorld)));
-    float3 relative = (biased - c.position);
-    float2 plane = float2((dot(relative, c.right) / (c.aspect * c.halfHeight)), (dot(relative, c.up) / c.halfHeight));
-    float depth = dot(relative, c.forward);
+    float2 plane;
+    float depth;
+
+    sdfMeshCascadeProject(c, biased, plane, depth);
 
     uint opticalWords = 0u, opticalStride;
     if (cascade == 0u) { meshShadowNearOptical.GetDimensions(opticalWords, opticalStride); }
@@ -390,7 +334,7 @@ void sdfMeshShadowBuildReceiver(uint cascade, float3 surfacePoint, float3 face, 
     r.side = side;
     r.optical = optical;
     r.exit = exit;
-    r.texel = (float2(((plane.x * 0.5) + 0.5), (0.5 - (plane.y * 0.5))) * texels);
+    r.texel = sdfMeshCascadeTexel(plane, texels);
     r.receiver = (depth - parameters.x);
     r.gradient = (float2((-lightNormal.x * c.aspect), lightNormal.y) * (texelWorld / lightNormal.z));
     r.texelWorld = texelWorld;
@@ -441,10 +385,10 @@ bool sdfMeshShadowSelectCascade(float3 surfacePoint, float3 face, uint role, out
         bool exit = (dot(face, c.forward) > 0.0);
         float texelWorld = ((2.0 * c.halfHeight) / texels);
         float3 biased = (surfacePoint + ((exit ? -c.forward : face) * (parameters.y * texelWorld)));
-        float3 relative = (biased - c.position);
-        float2 plane = float2((dot(relative, c.right) / (c.aspect * c.halfHeight)), (dot(relative, c.up) / c.halfHeight));
-        float depth = dot(relative, c.forward);
+        float2 plane;
+        float depth;
 
+        sdfMeshCascadeProject(c, biased, plane, depth);
         if (any(abs(plane) > 0.97) || (depth <= c.near) || (depth >= c.far)) {
             continue;
         }

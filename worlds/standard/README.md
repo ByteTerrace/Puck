@@ -546,10 +546,11 @@ prior-art debug world's [water](../../experimental/debug-world/debug.md#water) i
 
 `rainfall.puck` is a library: `rainfall(...)` authors how hard it rains as one state row, `rainfall`, from 0 (dry) to 1
 (a downpour), the `rainfall.set` command that writes it, and the falling streaks as a `render.particles` emitter whose
-density a rule derives from the row. The streaks land on the render's ground window (`render.ground`), which the
-template asks for, and throw a splash where they do. `rainfallWet` is how wet the open surfaces are, eased toward the
+density a rule derives from the row. The streaks land (`lands { texels: shelter }`) on whatever their view shows and
+throw a splash where they do, and none falls in the world's shelter from the way the rain leans. `rainfallWet` is how wet the open surfaces are, eased toward the
 rainfall and carried by the render lane of the same name; `rainWetted(row)` wraps a palette row with the `wetted`
-shade program, which darkens and glosses it where it is wet and leaves it dry under cover, and with `pooled`, which
+shade program, which darkens and glosses it where it is wet and leaves it dry where the rain cannot reach
+(`surface.sheltered`), and with `pooled`, which
 stands water on level ground where the runoff is deep and rings it where drops fall. `rainWet` is the record of that
 look a row overrides; its `water` names the lattice row the pools read (`runoffWater`), and a row whose look names none
 carries the film alone and pays nothing for the pools. `rainfallRunoff(origin, size, ...)` is that water: a ground
@@ -559,8 +560,9 @@ in its `depth: [atFrom, atTo]` pair. Shade programs read the standing water with
 `rainBeaded(row)` does the same for a glass row: beads standing on the
 pane and runs sliding down it, bending what shows through. `rainfall(mist: { clear, downpour })` binds the world's fog
 to the rain, and `rainfallDrips(name, from, to)` drips one edge, an eave's lip or a sill, for as long as the surfaces
-stay wet. `rainfall(sound: { hiss, body, patter })` gives the rain its voice, a hiss and a low roar heard everywhere,
-and `rainfallPatter(name, center, radius)` the drumming under a cover; the patches are under `patches/`, and the world's
+stay wet. `rainfall(sound: { hiss, body, patter })` gives the rain its voice, a hiss and a low roar that fall under
+cover (`hissSheltered`, `bodySheltered`) and a drumming heard only there, each following the listener's shelter
+(`listener.sheltered`); the patches are under `patches/`, and the world's
 own `audio` section sets the listener and the master level. The shade programs read `rainfall`'s lanes by name (`lane("rainfallWet")`, `lane("rainfall")`), wherever the composed
 world places them. A
 world imports it and calls it once; the

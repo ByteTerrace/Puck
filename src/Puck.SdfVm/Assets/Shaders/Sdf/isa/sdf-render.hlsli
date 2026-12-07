@@ -260,7 +260,7 @@
 #define SDF_DISPLACEMENT_HEIGHT_FIELD          0x00000000u
 #define SDF_DISPLACEMENT_SHEET                 0x00000001u
 #define SDF_HEIGHT_FIELD_REFERENCE_CELLS       1u
-#define SDF_FRAME_SAMPLED_TABLE_HEADER_WORDS   13u
+#define SDF_FRAME_SAMPLED_TABLE_HEADER_WORDS   12u
 #define SDF_FRAME_SAMPLED_BAND_COUNT_WORD      0u
 #define SDF_FRAME_SAMPLED_BAND_BASE_WORD       1u
 #define SDF_FRAME_SAMPLED_MOTE_TOTAL_WORD      2u
@@ -311,9 +311,8 @@
 #define SDF_PARTICLE_EMITTER_ANCHOR_WORD       28u
 #define SDF_PARTICLE_EMITTER_YAW_WORD          7u
 #define SDF_PARTICLE_MAX_BURST                 8u
-#define SDF_FRAME_SAMPLED_GROUND_BASE_WORD     7u
-#define SDF_FRAME_SAMPLED_FIELD_BASE_WORD      8u
-#define SDF_FRAME_SAMPLED_LANE_KEYS_WORD       9u
+#define SDF_FRAME_SAMPLED_FIELD_BASE_WORD      7u
+#define SDF_FRAME_SAMPLED_LANE_KEYS_WORD       8u
 #define SDF_FRAME_SAMPLED_LANE_KEY_WORDS       4u
 #define SDF_SHADE_FIELD_MAX                    16u
 #define SDF_SHADE_FIELD_HEADER_WORDS           9u
@@ -324,14 +323,6 @@
 #define SDF_SHADE_FIELD_LAYERS_WORD            4u
 #define SDF_SHADE_FIELD_ORIGIN_WORD            5u
 #define SDF_SHADE_FIELD_CELL_WORD              8u
-#define SDF_GROUND_HEADER_WORDS                6u
-#define SDF_GROUND_MIN_X_WORD                  0u
-#define SDF_GROUND_MIN_Z_WORD                  1u
-#define SDF_GROUND_CELL_WORD                   2u
-#define SDF_GROUND_COLUMNS_WORD                3u
-#define SDF_GROUND_ROWS_WORD                   4u
-#define SDF_GROUND_HIGHEST_WORD                5u
-#define SDF_GROUND_NONE                        (-3E+38)
 #define SDF_PARTICLE_LIGHT_SCALE               256.0
 #define SDF_PARTICLE_LIGHT_TEXEL_WORDS         6u
 #define SDF_MESH_LEVEL_SHIFT                   24u
@@ -364,6 +355,10 @@
 #define SDF_SHADOW_BLOCK_APRON                 15u
 #define SDF_SHADOW_BLOCK_LAYER_WORDS           6u
 #define SDF_SHADOW_BLOCK_FLAGS_ONLY_SHIFT      16u
+#define SDF_SELECTION_GLASS_CASTS_FLAG         0x00010000u
+#define SDF_SHADOW_WINDOW_EDGE                 32u
+#define SDF_SHADOW_WINDOW_ROW_SHIFT            12u
+#define SDF_SHADOW_WINDOW_STRIDE_SHIFT         24u
 
 // The irradiance volume's probe record and read (SdfMeshIrradianceProbe).
 #define SDF_MESH_IRRADIANCE_PROBE_WORDS                 243u

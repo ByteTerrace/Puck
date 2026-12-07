@@ -25,9 +25,10 @@ public enum SdfShadeReads : uint {
     /// <summary>A phase reads an <c>edge.*</c> distance, which the view's edge search fills (<c>sdf-views-edges.hlsli</c>);
     /// a frame none of whose programs reads one searches nothing.</summary>
     Edges = 8192,
-    /// <summary>A phase reads <c>surface.overhead</c>, which the stage then reads from the frame's ground window
-    /// (<c>frame/sdf-ground-lattice.hlsli</c>); a program that does not read it costs no lookup.</summary>
-    Overhead = 16384,
+    /// <summary>A phase reads <c>surface.sheltered</c>, which the stage then filters from the world's shelter layer (the
+    /// shadow solution's cover entry, <c>frame/sdf-shadow-cascade.hlsli</c>); a program that does not read it costs no
+    /// lookup.</summary>
+    Sheltered = 16384,
 }
 /// <summary>An expression supplied to shade admission, never executable words. The compiler validates every field.</summary>
 /// <param name="Op">An op-table spelling, or constant, parameter, or input.</param>

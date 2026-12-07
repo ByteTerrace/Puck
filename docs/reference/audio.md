@@ -169,6 +169,16 @@ start within `0..CreationSoundDocument.MaxLevel`; later bound values are clamped
 by the shared value-domain guard. Changing gain preserves emitter identity and
 the mixer's coefficient ramps, and does not restart a synth voice.
 
+A feed's gain may follow the listener's shelter, `listener.sheltered`: the share
+of the world's shelter layer about the listener that is covered from the way a
+landing particle field falls (`lands`, `SdfListenerShelter`), from 0 in the open
+to 1 under cover, read back from the renderer a frame or two late. The feed's
+`open` and `sheltered` (each in `0..1`, 1 when absent) are the shares of its gain
+heard at those two ends, blended linearly between. A feed that names neither
+plays its gain wherever the listener stands, and a world with no landing field
+reads open. The standard's rain fades its hiss under a roof and drums only
+there (`worlds/standard/rainfall.puck`).
+
 ## Text speech
 
 A HUD `Text` element may author a `voice`, reusing `WorldVoiceProfile` and a

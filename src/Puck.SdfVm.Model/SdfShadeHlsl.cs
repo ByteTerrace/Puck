@@ -74,7 +74,7 @@ public static partial class SdfShadeHlsl {
         text.Append("#define SDF_SHADE_READ_PAINT ").Append((uint)SdfShadeReads.PaintCoverage).Append("u\n");
         text.Append("#define SDF_SHADE_READ_PROBE_SHARE ").Append((uint)SdfShadeReads.ProbeShare).Append("u\n");
         text.Append("#define SDF_SHADE_READ_EDGES ").Append((uint)SdfShadeReads.Edges).Append("u\n");
-        text.Append("#define SDF_SHADE_READ_OVERHEAD ").Append((uint)SdfShadeReads.Overhead).Append("u\n");
+        text.Append("#define SDF_SHADE_READ_SHELTERED ").Append((uint)SdfShadeReads.Sheltered).Append("u\n");
         text.Append("#define SDF_SHADE_PHASES ").Append(SdfShadeProgram.PhaseCount).Append("u\n");
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_EDGE_FAR {SdfShadeOps.EdgeFar:0.0}\n");
 

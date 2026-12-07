@@ -45,6 +45,9 @@ public enum SdfKernel {
     /// flag, which the residency's shadow upload dispatches after each drawing into the pair and the surface pass
     /// classifies receivers by.</summary>
     ShadowBlocks,
+    /// <summary>The shadow window: a square of one shadow layer's stored depths copied into words the host reads back,
+    /// which the residency's shadow upload dispatches for the listener's shelter (<see cref="SdfListenerShelter"/>).</summary>
+    ShadowWindow,
     /// <summary>The pose kernel, on the mesh interface: every skinned or displaced draw's vertices under the frame's
     /// transforms, once a pose set, into the posed vertices every reader of a vertex fetches (<see cref="SdfMeshPosed"/>),
     /// which the residency's upload dispatches ahead of its shadows.</summary>

@@ -126,7 +126,7 @@ public static class SdfShadeOps {
         I("surface.geometricNormal", SdfShadeType.Float3), I("surface.normal", SdfShadeType.Float3),
         I("surface.curvature"), I("surface.footprint", reads: SdfShadeReads.Footprint), I("surface.pixel", reads: SdfShadeReads.Footprint),
         I("surface.rayDirection", SdfShadeType.Float3), I("surface.contact", reads: SdfShadeReads.Contact),
-        I("surface.thickness"), I("surface.overhead", reads: SdfShadeReads.Overhead),
+        I("surface.thickness"), I("surface.sheltered", reads: SdfShadeReads.Sheltered),
         I("paint.coverage", reads: SdfShadeReads.PaintCoverage), I("clock", reads: SdfShadeReads.Clock),
         I("material.albedo", SdfShadeType.Float3), I("material.roughness"), I("material.metal"),
         I("material.specular"), I("material.coat"), I("material.sheen"), I("material.wrap"),

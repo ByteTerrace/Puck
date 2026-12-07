@@ -113,6 +113,8 @@ public static partial class SdfWorldPackage {
             .. SkyUpperWritten.Select(selector: static name => ShaderInterfaceMember.StorageImage(format: RenderGraphPackageCatalog.WorkingFormat, group: ShaderInterfaceGroup.Pass, name: name, type: ShaderValueType.Float4)),
             ShaderInterfaceMember.StorageImage(format: RenderGraphPackageCatalog.WorkingFormat, group: ShaderInterfaceGroup.Pass, name: Output, type: ShaderValueType.Float4),
             ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, length: ScreenSourceCount, name: ScreenSources, type: ShaderValueType.Float4),
+            // The world's shelter, which a landing particle falls in and a falling one is hidden by.
+            MeshShadowCoverMember,
             ShaderWorkCounters.BufferMember,
             .. Tables,
         ];

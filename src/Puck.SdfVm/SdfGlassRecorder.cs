@@ -121,6 +121,8 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
 
         m_work.Write(passSet: set, recording: recording);
         BindPorts(recording: in recording, set: set, tables: tables);
+        // The shelter a pane's surface.sheltered reads, the layer the frame block's cover camera was drawn from.
+        tables.WriteShadowCover(set: set, binding: m_sets.BindingOf(member: SdfWorldPackage.MeshShadowCover), view: index);
         if (reflects) {
             m_history.Bind(recording: in recording, set: set, tables: tables, layout: SdfWorldInterfaces.GlassParameters.Layout, pass: m_context.Pass);
         }

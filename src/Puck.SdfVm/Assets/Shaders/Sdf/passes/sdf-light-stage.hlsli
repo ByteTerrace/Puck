@@ -20,7 +20,7 @@
 #include "../shade/sdf-light.hlsli"
 #include "../isa/sdf-shade.hlsli"
 #include "../frame/sdf-form-band.hlsli"
-#include "../frame/sdf-ground-lattice.hlsli"
+#include "../frame/sdf-shadow-cascade.hlsli"
 #ifdef SDF_VIEWS_PASS
 #include "sdf-views-probes.hlsli"
 #include "sdf-views-reflections.hlsli"
@@ -165,9 +165,10 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
                 s.curvature, p.pixelFootprint * s.t, lanes, 0.0, 0.0, frameRotation, s.frameSlot, meshHit, barycentric, false, (float3x3)0);
             sdfShadeSet_paint_coverage(shadeStamp, paintCoverage);
             sdfShadeSetEdges(shadeStamp, edges);
-            // What stands over the surface, read from the frame's ground window only for a program that reads it.
-            if ((sdfShadeReadsOf(shadeBinding) & SDF_SHADE_READ_OVERHEAD) != 0u) {
-                sdfShadeSet_surface_overhead(shadeStamp, sdfGroundOverhead(sdfGroundWindowLoad(), surfacePoint, normal));
+            // How covered the surface is from the way the landing field falls, filtered from the world's shelter only for
+            // a program that reads it.
+            if ((sdfShadeReadsOf(shadeBinding) & SDF_SHADE_READ_SHELTERED) != 0u) {
+                sdfShadeSet_surface_sheltered(shadeStamp, sdfShadowCoverSheltered(surfacePoint, normal));
             }
             float revealed;
             // A program's surface phase replaces the material layers; a program that omits it (the standard's `cel`, which

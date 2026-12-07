@@ -15278,6 +15278,16 @@
         "gain": {
           "$ref": "#/$defs/BindableScalar",
           "description": "The feed gain (1 = unity), as a literal, state binding or keys on a clock, bounded by MaxLevel. Publication resolves the live value without restarting the emitter."
+        },
+        "open": {
+          "description": "The share of Gain heard while the listener stands in the open (listener.sheltered of zero), in [0, 1]. Absent is one.",
+          "type": "number",
+          "default": 1
+        },
+        "sheltered": {
+          "description": "The share of Gain heard while the listener stands wholly sheltered (listener.sheltered of one), in [0, 1]; between the two the share follows the listener\u0027s shelter linearly. Absent is one, so a feed that names neither plays its gain wherever the listener stands. listener.sheltered is the share of the world\u0027s shelter layer about the listener that is covered from the way a landing particle field drifts (WorldRenderParticleLanding), zero in a world with none.",
+          "type": "number",
+          "default": 1
         }
       },
       "required": [

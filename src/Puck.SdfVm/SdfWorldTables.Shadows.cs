@@ -56,6 +56,14 @@ public sealed partial class SdfWorldTables {
     // the key of the view's memoized inputs (InputsOf), and a change a temporal view settles from as from a moved draw's
     // (SdfWorldPasses.UpdateSurfaceInputs). Read after the view's cascades, whose decision it follows.
     internal long ShadowContentRevisionOf(int view) => (m_shadows?.ContentRevisionOf(view: view) ?? -1L);
+    // Writes the cover entry's depth a view reads (SdfWorldShadows.ViewOf) into a pass set at an interface's
+    // SdfWorldPackage.MeshShadowCover binding, or the sampled filler where it reads none: the one door the passes that
+    // read the shelter outside the world interface (the sky's and the glass's) bind it through. Read after the view's
+    // cascades (CascadesOf), whose decision names the layer, so the camera the pass block carries is the one the layer
+    // was drawn from.
+    internal void WriteShadowCover(nint set, uint binding, int view) =>
+        m_bindings.WriteSampledImage(arrayElement: 0, binding: binding, descriptorSetHandle: set,
+            imageViewHandle: (m_shadows?.ViewOf(view: view, entry: SdfMeshShadowCascades.CoverEntry, exit: false, filler: SampledFiller.ImageViewHandle) ?? SampledFiller.ImageViewHandle));
     /// <summary>Describes the world's shadow entries for <c>world.residency</c>.</summary>
     /// <returns>The description, empty before the shadows exist.</returns>
     public string DescribeShadows() => (m_shadows?.Describe() ?? string.Empty);

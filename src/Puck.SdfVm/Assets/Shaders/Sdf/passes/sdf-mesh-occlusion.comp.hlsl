@@ -575,6 +575,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     uint4 header = sdfMeshOcclusionCandidates[0];
     bool splitExit = (header.z & 2u) != 0u;
     bool optical = (header.w & 64u) != 0u;
+    // A cascade of what stops falling things (the cover entry) draws glass into its depth as any caster.
+    bool glassCasts = (header.z & SDF_SELECTION_GLASS_CASTS_FLAG) != 0u;
     uint draws = 0u;
     uint vertices = 0u;
     uint exitDraws = 0u;
@@ -646,7 +648,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         }
         bool occlude = (header.z & 1u) != 0u;
         bool kept = state.w != 0u;
-        bool glass = (a.w & 2u) != 0u;
+        bool glass = ((a.w & 2u) != 0u) && !(splitExit && glassCasts);
         // A culled draw can retain another mesh's level in history; its current table may have fewer levels.
         uint level = min(state.y, d.w);
         if (step == SDF_OCCLUSION_EARLY_STEP) {

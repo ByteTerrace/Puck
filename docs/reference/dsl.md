@@ -897,9 +897,13 @@ world gave that name: the frame's sampled table names each world lane by a key h
 declares. A standard shade template takes the name as a structural parameter. `lanes.world0` to `lanes.world3` still
 read a world lane by its number.
 
-`render.ground { reach, cell, top }` keeps the highest surface over each column within `reach` metres of the eye in
-the frame. A particle emitter that `lands` stops on it, and a shade program reads `surface.overhead`, the metres of
-anything standing over its point (zero in the open, and everywhere in a world with no `render.ground`).
+A particle emitter that `lands { texels }` stops each particle on whatever its view shows where it falls behind it, and
+throws its `burst` off that surface. An emitter whose cell follows the views also draws the world's shelter: a depth
+layer of the world's shadows along the emitter's velocity, `texels` a side (512 when absent) over its cell about each
+view, holding everything the frame draws, moving bodies included. No particle falls in its shadow, a shade program
+reads `surface.sheltered` (0 in the open to 1 covered, the layer filtered at its point), and a speaker's feed follows
+the listener's (`listener.sheltered`) through its `open` and `sheltered` shares of its gain, each 1 when absent. A
+world with no landing emitter draws no shelter, and `surface.sheltered` and `listener.sheltered` read open.
 
 Imports compose at load, so no single file knows the whole lane list. Each document declares the lanes it uses, the
 rows merge across imports by name, and the load (`WorldRenderLaneNames`) numbers the composed list from render lane 4

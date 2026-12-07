@@ -223,6 +223,8 @@ public static partial class WorldDefinitionValidator {
             path: $"{path}.gain",
             errors: errors
         );
+        RequireRange(value: feed.Open, min: 0f, max: 1f, name: $"{path}.open", errors: errors);
+        RequireRange(value: feed.Sheltered, min: 0f, max: 1f, name: $"{path}.sheltered", errors: errors);
 
         switch (feed.Source) {
             case null:

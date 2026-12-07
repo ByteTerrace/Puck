@@ -20,6 +20,18 @@ public readonly record struct SdfParticleBurst(int Count, float Life, float Spee
     public bool IsLive => ((Count > 0) && (Life > 0f) && float.IsFinite(f: Life));
 }
 /// <summary>
+/// How an emitter's particles land (<see cref="SdfParticleEmitter.Landing"/>): the shelter the world's shadow solution
+/// draws for them, a depth layer along the field's velocity (<see cref="SdfMeshShadowCascades.CoverEntry"/>).
+/// </summary>
+/// <param name="Texels">The texels along each side of the shelter's layer; zero lands nothing.</param>
+/// <param name="Reach">The reach, in metres from the eye in every direction, the shelter covers: as far as a particle of
+/// the field's cell about a view stands from the eye.</param>
+[StructLayout(LayoutKind.Auto)]
+public readonly record struct SdfParticleLanding(int Texels, float Reach) {
+    /// <summary>Gets whether the field lands: a layer of some texels over a reach above zero.</summary>
+    public bool IsLive => ((Texels > 0) && (Reach > 0f) && float.IsFinite(f: Reach));
+}
+/// <summary>
 /// A particle emitter: a field of particles that fills a cell about each view and drifts through it at one velocity,
 /// each particle drawn as a streak the length it travels in <see cref="Exposure"/>. Presentation only: a producer hands
 /// the frame its emitters (<see cref="SdfFrameContent.Particles"/>), and the renderer reads them from the frame's
@@ -34,11 +46,13 @@ public readonly record struct SdfParticleBurst(int Count, float Life, float Spee
 /// it fastest (<see cref="FastestAxis"/>) it takes a new place on the other two, so no two crossings follow one path.
 /// </para>
 /// <para>
-/// A particle that lands (<see cref="Lands"/>) is not drawn once it is below the highest surface over it, which it reads
-/// from the frame's ground window (<see cref="SdfFrameContent.Ground"/>) along the way it came. Where it lands it may
-/// throw a burst (<see cref="Burst"/>): for the burst's life the same particle draws as that many particles leaving the
-/// place it met the surface, each on an arc that is a closed form of its age, which is how far below the surface the
-/// landed particle has gone at its own speed.
+/// A particle that lands (<see cref="Lands"/>) and stands behind the surface its view shows walks its path back across
+/// the view's depth to where it crossed in front of that surface, which is where it landed and how long ago: it draws no
+/// streak below there, and for the burst's life (<see cref="Burst"/>) the same particle draws as that many particles
+/// leaving the place along the surface's normal, each on an arc that is a closed form of its age. A field that follows
+/// the views takes the world's shelter besides (<see cref="SdfMeshShadowCascades.CoverOf"/>): a particle in its shadow is
+/// not drawn. An anchored field comes from under its own edge, takes no shelter, and lands on whatever its view shows
+/// below it.
 /// </para>
 /// </summary>
 [StructLayout(LayoutKind.Auto)]
@@ -79,9 +93,11 @@ public readonly record struct SdfParticleEmitter {
     /// <summary>Gets the share of the cell's half extent a particle's light fades to nothing over at the cell's faces,
     /// in <c>(0, 1]</c>, so no particle appears or leaves at full strength where the field repeats.</summary>
     public float Fade { get; init; }
-    /// <summary>Gets whether a particle lands on the frame's ground window: one below the highest surface over it, along
-    /// the way it came, is not drawn. Without a window nothing stands over any particle.</summary>
-    public bool Lands { get; init; }
+    /// <summary>Gets how the field's particles land and the shelter drawn for them; <see langword="default"/> lands
+    /// nothing.</summary>
+    public SdfParticleLanding Landing { get; init; }
+    /// <summary>Gets whether a particle lands (<see cref="Landing"/>).</summary>
+    public bool Lands => Landing.IsLive;
     /// <summary>Gets what a particle throws where it lands; <see langword="default"/> throws nothing. Read only while
     /// <see cref="Lands"/>.</summary>
     public SdfParticleBurst Burst { get; init; }
