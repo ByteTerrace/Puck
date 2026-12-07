@@ -19,7 +19,7 @@ public static class PlayerDerivedProducts {
         public bool AgbBios { get; private set; }
         /// <summary>Gets the Rust guest variants addon rows name, by their first logical output.</summary>
         public IReadOnlyCollection<WasmGuestBuild> Guests => m_guests.Values;
-        /// <summary>Gets the definitions that show their world map (<see cref="WorldMapProducer.IsShownIn"/>), whose ground
+        /// <summary>Gets the definitions that show their world map (<see cref="WorldMapProducer.ShownIn"/>), whose ground
         /// a player derives at its first boot unless the package carries it.</summary>
         public IReadOnlyList<WorldDefinition> Maps => m_maps;
 
@@ -27,7 +27,7 @@ public static class PlayerDerivedProducts {
         /// <param name="definition">The definition.</param>
         /// <param name="documentDirectory">The directory beside which its addon module paths resolve.</param>
         public void Note(WorldDefinition definition, string documentDirectory) {
-            if (WorldMapProducer.IsShownIn(definition: definition)) {
+            if (WorldMapProducer.ShownIn(definition: definition).Count != 0) {
                 m_maps.Add(item: definition);
             }
             foreach (var machine in definition.Machines) {
@@ -90,15 +90,17 @@ public static class PlayerDerivedProducts {
                 continue;
             }
 
-            var ground = WorldGroundHeights.Derive(
-                grid: WorldMap.GridOf(request: WorldMapProducer.RequestFor(definition: definition)),
-                ground: WorldMap.GroundOf(field: field),
-                workers: Environment.ProcessorCount
-            );
+            // Maps of one column edge and top share their tiles, so each such window is derived once.
+            var (shipped, tiles) = (0, 0);
 
-            Console.WriteLine(value: (ground.Ship(packageDirectory: cache)
-                ? $"Prewarmed the map ground of '{definition.DocumentId}' ({ground.Grid.Width}x{ground.Grid.Height}) in {System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalSeconds:F1} s."
-                : $"Skipped the map ground of '{definition.DocumentId}': its field reads values no key names, so a player derives it."));
+            foreach (var window in WorldMapProducer.ShownIn(definition: definition).Select(selector: settings => WorldMapProducer.PreparedWindow(definition: definition, settings: settings)).Distinct()) {
+                var ground = WorldGroundHeights.Derive(grid: window, ground: WorldMap.GroundOf(field: field), workers: Environment.ProcessorCount);
+
+                shipped += ground.Ship(packageDirectory: cache);
+                tiles += ground.TileCount;
+            }
+
+            Console.WriteLine(value: $"Prewarmed {shipped} of the {tiles} map ground tiles of '{definition.DocumentId}' in {System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalSeconds:F1} s{((shipped < tiles) ? "; the rest read a sampled field, whose values no key names, so a player derives them" : string.Empty)}.");
         }
     }
 }

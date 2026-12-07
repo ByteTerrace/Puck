@@ -35,8 +35,24 @@ public readonly record struct WorldMapBody(string Label, Vector3 Position, float
 /// <param name="Scatter">Whether the scatter copies are drawn.</param>
 /// <param name="Workers">How many threads draw it at most: every core for a tool, a few beside a running World, so its
 /// frame keeps its cores.</param>
+/// <param name="Marks">Which of the placements, routes and spawn points are marked; every one by default, as a tool
+/// reads them.</param>
 public sealed record WorldMapRequest(float MinX, float MinZ, float MaxX, float MaxZ, int Pixels = 512, float Top = 300f, float Bottom = -100f,
-    string? Field = null, bool Scatter = true, int Workers = 2);
+    string? Field = null, bool Scatter = true, int Workers = 2, WorldMapMarks Marks = WorldMapMarks.All);
+/// <summary>What a map marks over its ground besides the bodies and cameras its caller hands it.</summary>
+[Flags]
+public enum WorldMapMarks {
+    /// <summary>No mark.</summary>
+    None = 0,
+    /// <summary>Each placement's origin, other than the scatter.</summary>
+    Placements = 1,
+    /// <summary>The routes' paths.</summary>
+    Routes = 2,
+    /// <summary>The spawn points, each with the way it faces.</summary>
+    Spawns = 4,
+    /// <summary>Every mark.</summary>
+    All = Placements | Routes | Spawns,
+}
 /// <summary>
 /// A world from above: one map product that a person, a test, an agent or the player's minimap reads. The relief is the
 /// world's ground as its own ground query answers it (<see cref="IWorldQuery.TryGroundHeight"/>), shaded by height,
@@ -79,7 +95,7 @@ public sealed class WorldMap {
     /// <summary>Returns the image pixel a world point falls on, which may lie outside the image.</summary>
     /// <param name="point">The world point, in metres.</param>
     /// <returns>The pixel's column and row.</returns>
-    public Vector2 PixelOf(Vector3 point) => new(x: ((point.X - Request.MinX) / Cell), y: ((point.Z - Request.MinZ) / Cell));
+    public Vector2 PixelOf(Vector3 point) => new(x: ((point.X - Ground.Grid.MinX) / Cell), y: ((point.Z - Ground.Grid.MinZ) / Cell));
     /// <summary>Writes the image as a PNG.</summary>
     /// <param name="path">The file to write.</param>
     public void WritePng(string path) => PngEncoder.Write(height: Height, path: path, rgba: Rgba, width: Width);
@@ -173,33 +189,32 @@ public sealed class WorldMap {
         if (!((request.MaxX > request.MinX) && (request.MaxZ > request.MinZ))) { throw new ArgumentException(message: "The map's rectangle is empty.", paramName: nameof(request)); }
         if ((request.Pixels < 16) || (request.Pixels > 4096)) { throw new ArgumentException(message: "A map is 16 to 4096 pixels along its longer side.", paramName: nameof(request)); }
 
-        var cell = (MathF.Max(x: (request.MaxX - request.MinX), y: (request.MaxZ - request.MinZ)) / request.Pixels);
-
-        return new WorldGroundGrid(
-            Bottom: request.Bottom,
-            Cell: cell,
-            Height: Math.Max(val1: 1, val2: ((int)MathF.Ceiling(x: ((request.MaxZ - request.MinZ) / cell)))),
-            MinX: request.MinX,
-            MinZ: request.MinZ,
-            Top: request.Top,
-            Width: Math.Max(val1: 1, val2: ((int)MathF.Ceiling(x: ((request.MaxX - request.MinX) / cell))))
+        return WorldGroundGrid.Aligned(
+            bottom: request.Bottom,
+            cell: (MathF.Max(x: (request.MaxX - request.MinX), y: (request.MaxZ - request.MinZ)) / request.Pixels),
+            maxX: request.MaxX,
+            maxZ: request.MaxZ,
+            minX: request.MinX,
+            minZ: request.MinZ,
+            top: request.Top
         );
     }
-    /// <summary>Draws a world's map over ground heights already derived, or still landing: a column whose tile has not
-    /// landed draws as the void.</summary>
+    /// <summary>Draws a world's map over ground heights already derived, or still landing: the image is the heights'
+    /// window, a pixel a column, and a column whose tile has not landed draws as the void.</summary>
     /// <param name="definition">The world.</param>
-    /// <param name="ground">The ground's heights over the request's lattice (<see cref="GridOf"/>).</param>
-    /// <param name="request">What the map covers and draws.</param>
+    /// <param name="ground">The ground's heights.</param>
+    /// <param name="request">What the map draws over the ground: its field tint, scatter and marks.</param>
     /// <param name="cameras">The fixed cameras to draw.</param>
     /// <param name="bodies">The live bodies to draw, or none.</param>
+    /// <param name="ramp">The heights the ground's colour runs from green to sand across, or <see langword="null"/> for
+    /// the lowest and highest heights drawn.</param>
     /// <returns>The map.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException">The heights stand on another lattice than the request draws.</exception>
-    public static WorldMap Draw(WorldDefinition definition, WorldGroundHeights ground, WorldMapRequest request, IReadOnlyList<WorldMapCamera> cameras, IReadOnlyList<WorldMapBody>? bodies = null) {
+    public static WorldMap Draw(WorldDefinition definition, WorldGroundHeights ground, WorldMapRequest request, IReadOnlyList<WorldMapCamera> cameras, IReadOnlyList<WorldMapBody>? bodies = null, (float Low, float High)? ramp = null) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: ground);
+        ArgumentNullException.ThrowIfNull(argument: request);
         ArgumentNullException.ThrowIfNull(argument: cameras);
-        if (ground.Grid != GridOf(request: request)) { throw new ArgumentException(message: "The ground's lattice is not the one the request draws.", paramName: nameof(ground)); }
 
         var (cell, width, height) = (ground.Grid.Cell, ground.Grid.Width, ground.Grid.Height);
         // A copy, since tiles may still be landing.
@@ -207,14 +222,14 @@ public sealed class WorldMap {
         var canvas = new Canvas(height: height, width: width);
         var legend = new List<string>();
 
-        Relief(canvas: canvas, cell: cell, heights: heights);
-        if (request.Field is { } field) { TintByField(canvas: canvas, cell: cell, definition: definition, field: field, heights: heights, legend: legend, request: request); }
+        Relief(canvas: canvas, cell: cell, heights: heights, ramp: ramp);
+        if (request.Field is { } field) { TintByField(canvas: canvas, definition: definition, field: field, grid: ground.Grid, heights: heights, legend: legend); }
 
         var map = new WorldMap(cell: cell, ground: ground, height: height, legend: legend, request: request, rgba: canvas.Pixels, width: width);
 
         if (request.Scatter) { DrawScatter(canvas: canvas, definition: definition, legend: legend, map: map); }
-        DrawPlacements(canvas: canvas, definition: definition, map: map);
-        DrawRoutes(canvas: canvas, definition: definition, legend: legend, map: map);
+        if (request.Marks.HasFlag(flag: WorldMapMarks.Placements)) { DrawPlacements(canvas: canvas, definition: definition, map: map); }
+        if (request.Marks.HasFlag(flag: WorldMapMarks.Routes)) { DrawRoutes(canvas: canvas, definition: definition, legend: legend, map: map); }
         foreach (var camera in cameras) {
             var eye = map.PixelOf(point: camera.Eye);
             var ahead = new Vector2(x: (camera.Target.X - camera.Eye.X), y: (camera.Target.Z - camera.Eye.Z));
@@ -228,7 +243,7 @@ public sealed class WorldMap {
             canvas.Disc(center: eye, color: 0xFFF0E04Cu, radius: 3f);
             legend.Add(item: Mark(kind: "camera", label: camera.Name, world: camera.Eye, pixel: eye, color: 0xFFF0E04Cu));
         }
-        foreach (var spawn in definition.SpawnPoints) {
+        foreach (var spawn in (request.Marks.HasFlag(flag: WorldMapMarks.Spawns) ? definition.SpawnPoints : [])) {
             var at = map.PixelOf(point: spawn.Position.Value);
             var yaw = float.DegreesToRadians(degrees: spawn.YawDegrees);
             var facing = new Vector2(x: (0f - MathF.Sin(x: yaw)), y: (0f - MathF.Cos(x: yaw)));
@@ -257,16 +272,26 @@ public sealed class WorldMap {
 
     private static string Mark(string kind, string label, Vector3 world, Vector2 pixel, uint color) => string.Create(provider: CultureInfo.InvariantCulture,
         handler: $"{kind} {label} world=({world.X:F1}, {world.Y:F1}, {world.Z:F1}) pixel=({pixel.X:F0}, {pixel.Y:F0}) color=#{(color & 0xFFFFFFu):X6}");
-    // The ground's paint: green low to sand high across the heights shown, lit from the north-west, greyed where too
-    // steep to walk, with a contour every 2 m (5 m once the range passes 40 m) and the void where no ground answers.
-    private static void Relief(Canvas canvas, float[] heights, float cell) {
+
+    /// <summary>Returns the lowest and highest heights a set of ground heights holds, NaN aside: the ramp a map draws them
+    /// across by default.</summary>
+    /// <param name="heights">The heights.</param>
+    /// <returns>The ramp, or <see langword="null"/> when every height is NaN.</returns>
+    public static (float Low, float High)? RampOf(ReadOnlySpan<float> heights) {
         var (low, high) = (float.PositiveInfinity, float.NegativeInfinity);
 
         foreach (var h in heights) {
             if (float.IsNaN(f: h)) { continue; }
             (low, high) = (MathF.Min(x: low, y: h), MathF.Max(x: high, y: h));
         }
-        if (float.IsInfinity(f: low)) { (low, high) = (0f, 1f); }
+
+        return (float.IsInfinity(f: low) ? null : (low, high));
+    }
+
+    // The ground's paint: green low to sand high across the ramp, lit from the north-west, greyed where too steep to walk,
+    // with a contour every 2 m (5 m once the range passes 40 m) and the void where no ground answers.
+    private static void Relief(Canvas canvas, float[] heights, float cell, (float Low, float High)? ramp) {
+        var (low, high) = (ramp ?? (RampOf(heights: heights) ?? (0f, 1f)));
         var range = MathF.Max(x: (high - low), y: 0.001f);
         var step = ((range > 40f) ? 5f : 2f);
 
@@ -283,7 +308,7 @@ public sealed class WorldMap {
                 var north = At(column: column, row: Math.Max(val1: (row - 1), val2: 0));
                 var normal = Vector3.Normalize(value: new Vector3(x: ((west - east) / (2f * cell)), y: 1f, z: ((north - south) / (2f * cell))));
                 var slope = float.RadiansToDegrees(radians: MathF.Acos(x: Math.Clamp(max: 1f, min: -1f, value: normal.Y)));
-                var t = ((h - low) / range);
+                var t = Math.Clamp(max: 1f, min: 0f, value: ((h - low) / range));
                 var color = ((t < 0.5f) ? Vector3.Lerp(value1: Rgb(rgb: 0x3E6B48u), value2: Rgb(rgb: 0xA7B46Au), amount: (t * 2f)) : Vector3.Lerp(value1: Rgb(rgb: 0xA7B46Au), value2: Rgb(rgb: 0xE8DDBFu), amount: ((t * 2f) - 1f)));
 
                 if (slope > WalkableDegrees) { color = Vector3.Lerp(value1: color, value2: Rgb(rgb: 0x6E6A78u), amount: 0.75f); }
@@ -300,7 +325,7 @@ public sealed class WorldMap {
         }
     }
     // A field lattice row as a blue wash over the relief: none where it reads zero, deep where it reads one.
-    private static void TintByField(Canvas canvas, WorldDefinition definition, string field, WorldMapRequest request, float cell, float[] heights, List<string> legend) {
+    private static void TintByField(Canvas canvas, WorldDefinition definition, string field, WorldGroundGrid grid, float[] heights, List<string> legend) {
         var lattices = WorldScatterFields.Lattices(definition: definition);
         var found = false;
 
@@ -312,7 +337,7 @@ public sealed class WorldMap {
             for (var y = 0; (y < canvas.Height); y++) {
                 for (var x = 0; (x < canvas.Width); x++) {
                     var h = heights[((y * canvas.Width) + x)];
-                    var point = new FixedVector3(X: FixedQ4816.FromDouble(value: (request.MinX + ((x + 0.5) * cell))), Y: FixedQ4816.FromDouble(value: (float.IsNaN(f: h) ? 0f : h)), Z: FixedQ4816.FromDouble(value: (request.MinZ + ((y + 0.5) * cell))));
+                    var point = new FixedVector3(X: FixedQ4816.FromDouble(value: (grid.MinX + ((x + 0.5) * grid.Cell))), Y: FixedQ4816.FromDouble(value: (float.IsNaN(f: h) ? 0f : h)), Z: FixedQ4816.FromDouble(value: (grid.MinZ + ((y + 0.5) * grid.Cell))));
 
                     if (lattices[region].Lattice.TrySampleBilinear(field: row, value: out var value, worldPosition: in point)) {
                         canvas.Blend(column: x, row: y, color: 0xFFE8A040u, share: (0.65f * Math.Clamp(max: 1f, min: 0f, value: ((float)value))));

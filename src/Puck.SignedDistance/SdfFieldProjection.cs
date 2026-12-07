@@ -12,23 +12,23 @@ public enum SdfFieldRootMode {
     None = 0,
     /// <summary>Includes detail shapes by clearing <see cref="SdfInstruction.Detail"/> on projected shapes, matching
     /// what the mesh bake and audit kernels evaluate.</summary>
-    IncludeDetail = 1 << 0,
+    IncludeDetail = (1 << 0),
     /// <summary>Disables instance culling so readers walk the projected stream directly (chain, segment and region
     /// bounds still apply).</summary>
-    Unculled = 1 << 1,
+    Unculled = (1 << 1),
 }
 
 // The admitted field surface SdfFieldEvaluator and SdfFieldProjection.ProjectFrom read: implemented by both an admitted
 // SdfProgram and a lightweight SdfFieldProjection so CPU compilation and nested projections share one path.
 internal interface ISdfFieldSource {
-    ReadOnlySpan<SdfInstruction> InstructionsSpan { get; }
     ulong GlyphAtlas { get; }
     float GlyphStroke { get; }
-    float StepScale { get; }
     IReadOnlyList<SdfInstanceRange> Instances { get; }
-    ReadOnlyMemory<SdfProgram.RootFrame> RootFrames { get; }
+    ReadOnlySpan<SdfInstruction> InstructionsSpan { get; }
     bool Primeable { get; }
+    ReadOnlyMemory<SdfProgram.RootFrame> RootFrames { get; }
     bool ScopesIntact { get; }
+    float StepScale { get; }
 
     float ShapeStepScaleAt(int instructionIndex);
     IReadOnlyList<SdfReliefMask> ReliefMasksAt(int instructionIndex);
@@ -107,10 +107,10 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
     /// <summary>Gets the conservative residual Lipschitz multiplier for the projected stream (<see cref="SdfProgram.StepScale"/>).</summary>
     public float StepScale { get; }
 
-    ReadOnlySpan<SdfInstruction> ISdfFieldSource.InstructionsSpan => m_instructions;
     IReadOnlyList<SdfInstanceRange> ISdfFieldSource.Instances => m_instances;
-    ReadOnlyMemory<SdfProgram.RootFrame> ISdfFieldSource.RootFrames => SdfProgram.FindRootFrames(instructions: m_instructions);
+    ReadOnlySpan<SdfInstruction> ISdfFieldSource.InstructionsSpan => m_instructions;
     bool ISdfFieldSource.Primeable => m_primeable;
+    ReadOnlyMemory<SdfProgram.RootFrame> ISdfFieldSource.RootFrames => SdfProgram.FindRootFrames(instructions: m_instructions);
     bool ISdfFieldSource.ScopesIntact => m_scopesIntact;
 
     /// <summary>Returns the admitted candidate-local step scale of a projected instruction, or 1 when unscaled.</summary>
@@ -140,7 +140,6 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
     /// <returns>The entry's values.</returns>
     public ReadOnlySpan<float> SideTableValues(int instructionIndex) =>
         SdfProgram.SideTableValuesOf(instructionIndex: instructionIndex, source: this);
-
     /// <summary>Projects a further subtree and binding view from this projection.</summary>
     /// <param name="indices">The indices in <see cref="Instructions"/> to keep, in order.</param>
     /// <param name="rootMode">The root mode to apply.</param>
@@ -193,6 +192,63 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
         source: this,
         unionShapes: unionShapes
     );
+    /// <summary>Projects the instructions outside every instance and the whole of some instances, keeping those instances'
+    /// ranges (renumbered for the projected stream), so an evaluator of the projection culls each instance by its
+    /// certificate as an evaluator of this projection does. Where every compose outside a scope is a hard union, the
+    /// projection's solid is the union of the kept instances' solids and the instructions outside every instance.</summary>
+    /// <param name="instances">The indices in this projection's instances to keep, in any order.</param>
+    /// <returns>The projection.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="instances"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">An index names no instance of this projection.</exception>
+    public SdfFieldProjection ProjectInstances(IReadOnlyList<int> instances) {
+        ArgumentNullException.ThrowIfNull(argument: instances);
+
+        var keep = new bool[m_instances.Length];
+        var owner = new int[m_instructions.Length];
+
+        foreach (var instance in instances) {
+            ArgumentOutOfRangeException.ThrowIfNegative(value: instance, paramName: nameof(instances));
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: instance, other: m_instances.Length, paramName: nameof(instances));
+            keep[instance] = true;
+        }
+        Array.Fill(array: owner, value: -1);
+        for (var instance = 0; (instance < m_instances.Length); instance++) {
+            for (var row = m_instances[instance].First; (row < m_instances[instance].End); row++) { owner[row] = instance; }
+        }
+
+        var indices = new List<int>(capacity: m_instructions.Length);
+        var kept = new List<SdfInstanceRange>(capacity: instances.Count);
+
+        for (var row = 0; (row < m_instructions.Length);) {
+            var instance = owner[row];
+
+            if (instance < 0) {
+                indices.Add(item: row);
+                row++;
+                continue;
+            }
+
+            var range = m_instances[instance];
+
+            if (keep[instance]) {
+                var first = indices.Count;
+
+                for (var held = range.First; (held < range.End); held++) { indices.Add(item: held); }
+                kept.Add(item: (range with { End = (first + (range.End - range.First)), First = first }));
+            }
+            row = range.End;
+        }
+
+        return ProjectFrom(
+            indices: indices,
+            keptInstances: [.. kept],
+            poses: null,
+            rootMode: SdfFieldRootMode.None,
+            sampled: null,
+            source: this,
+            unionShapes: null
+        );
+    }
 
     bool ISdfFieldSource.TryConvexPolygonVertices(int instructionIndex, out Vector2[] vertices) =>
         SdfProgram.TryFindConvexPolygonVertices(convexPolygonProfiles: m_convexPolygonProfiles, instructionIndex: instructionIndex, vertices: out vertices);
@@ -218,20 +274,23 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
 
     // Projects a subtree (or whole stream when indices is null) from any admitted ISdfFieldSource in one linear pass.
     // Side-table and mask lists allocate only when the projected stream actually contains such an entry, and relief
-    // masks travel directly on their ReliefOwner rather than via GPU adjacency rows (unless whole-program instance
-    // ranges are preserved verbatim).
+    // masks travel directly on their ReliefOwner rather than via GPU adjacency rows (unless instance ranges are
+    // preserved verbatim: the whole program's, or keptInstances, ranges renumbered for indices that keep each of them
+    // whole, ProjectInstances).
     internal static SdfFieldProjection ProjectFrom<TSource>(
         TSource source,
         IReadOnlyList<int>? indices,
         SdfFieldRootMode rootMode,
         IReadOnlyDictionary<int, DynamicTransform>? poses,
         IReadOnlyDictionary<int, SdfSampledSnapshot>? sampled,
-        IReadOnlySet<int>? unionShapes
+        IReadOnlySet<int>? unionShapes,
+        SdfInstanceRange[]? keptInstances = null
     ) where TSource : ISdfFieldSource {
         var sourceInstructions = source.InstructionsSpan;
         var count = (indices?.Count ?? sourceInstructions.Length);
         var includeDetail = ((rootMode & SdfFieldRootMode.IncludeDetail) != 0);
-        var preserveInstances = ((indices is null) && ((rootMode & SdfFieldRootMode.Unculled) == 0) && (poses is null) && (unionShapes is null) && (source.Instances.Count > 0));
+        var preserveInstances = ((keptInstances is { Length: > 0 }) ||
+            ((indices is null) && ((rootMode & SdfFieldRootMode.Unculled) == 0) && (poses is null) && (unionShapes is null) && (source.Instances.Count > 0)));
         var projected = new List<SdfInstruction>(capacity: count);
 
         List<(int InstructionIndex, Vector2[] Vertices)>? polygons = null;
@@ -345,14 +404,14 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
                             break;
                         }
                     case SdfShapeType.Sweep: {
-                            if (source.TrySweepCurve(instructionIndex: sourceIndex, curve: out var curve)) {
+                            if (source.TrySweepCurve(curve: out var curve, instructionIndex: sourceIndex)) {
                                 (sweeps ??= []).Add(item: (curve with { InstructionIndex = projectedIndex }));
                             }
                             break;
                         }
                     case SdfShapeType.Path: {
-                            if (source.TryPathEdges(instructionIndex: sourceIndex, edges: out var edges)) {
-                                (paths ??= []).Add(item: new SdfCompiledPath(InstructionIndex: projectedIndex, Edges: edges));
+                            if (source.TryPathEdges(edges: out var edges, instructionIndex: sourceIndex)) {
+                                (paths ??= []).Add(item: new SdfCompiledPath(Edges: edges, InstructionIndex: projectedIndex));
                             }
                             break;
                         }
@@ -396,7 +455,7 @@ public sealed class SdfFieldProjection : ISdfFieldSource {
         }
 
         var rows = projected.ToArray();
-        var instances = (preserveInstances ? [.. source.Instances] : Array.Empty<SdfInstanceRange>());
+        var instances = (keptInstances ?? (preserveInstances ? [.. source.Instances] : Array.Empty<SdfInstanceRange>()));
         var primeable = ((instances.Length > 0) && SdfProgram.ComposesByHardUnion(instructions: rows, parts: false));
         var projectedStepScale = (((source.StepScale >= 1f) || rootStepScaleUnit) ? 1f : source.StepScale);
 

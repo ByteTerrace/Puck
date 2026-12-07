@@ -53,11 +53,17 @@ public sealed class DerivedBytes {
     /// <summary>Creates a cache owner with its production deriving roots.</summary>
     /// <param name="name">The diagnostic owner name.</param>
     /// <param name="roots">Assembly, full type and method roots.</param>
-    public DerivedBytes(string name, IReadOnlyList<(string Assembly, string Type, string? Method)> roots) {
+    /// <param name="bound">The retention of a local store of the owner's own, in a directory named for it beside the
+    /// shared one, for an owner of many small products (a map's tiles) that would otherwise crowd every other product
+    /// out of the shared store's bound; <see langword="null"/> shares the store every owner shares.</param>
+    public DerivedBytes(string name, IReadOnlyList<(string Assembly, string Type, string? Method)> roots, CacheBound? bound = null) {
         m_name = name;
+        m_bound = bound;
         m_code = CodeIdentity.Of(directory: AppContext.BaseDirectory, roots: roots,
             stopTypes: new HashSet<string>(collection: [typeof(DerivedBytes).FullName!, typeof(CodeClosure).FullName!], comparer: StringComparer.Ordinal));
     }
+
+    private readonly CacheBound? m_bound;
 
     /// <summary>Gets bytes derived from explicit inputs and the deriving code, including applied code updates.</summary>
     /// <param name="inputs">The canonical inputs to the generator.</param>
@@ -159,7 +165,10 @@ public sealed class DerivedBytes {
     private string SourceOf(string inputs) => $"{m_name}\n{m_code.Hash:x32}\n{CodeRevision.AppliedTo(reads: m_code.Reads)}\n{inputs}";
     private static ContentPin IdentityOf(string source) => ContentPin.OfText(text: source);
     // The local cache; opening it can throw IOException or UnauthorizedAccessException.
-    private static ContentAddressedStore LocalStore(string? directory) =>
+    private ContentAddressedStore LocalStore(string? directory) => ((m_bound is { } bound)
+        ? new(root: Path.Combine(path1: (directory ?? (DefaultDirectory ?? PuckUserDirectory.Resolve(name: "derived"))), path2: m_name), retention: bound)
+        : SharedStore(directory: directory));
+    private static ContentAddressedStore SharedStore(string? directory) =>
         new(root: (directory ?? (DefaultDirectory ?? PuckUserDirectory.Resolve(name: "derived"))), retention: new CacheBound(MaxBytes: (64L << 20), MaxEntries: 1024));
     private byte[] GetCore(string inputs, Func<byte[]> derive, string? directory, Func<string>? toolchain,
         string? packageDirectory, bool prewarm = false) {
