@@ -32,100 +32,111 @@ public sealed class WorldScreenBinderLawTests {
     [InlineData(WorldDisclosureTier.Replica)]
     [Theory]
     public void AWithheldObservationResolvesNothingAndItsNextResidencyWaitsForADeliveryMadeSince(WorldDisclosureTier tier) {
-        using var scene = new BinderScene(new BinderOptions(GardenDisclosure: tier));
+        using var scene = new BinderScene(options: new BinderOptions(GardenDisclosure: tier));
+
         scene.ConfigureViews();
         var binder = scene.Binder;
-        using var world = scene.Residency("world");
+        using var world = scene.Residency(name: "world");
+
         binder.ViewHost = world;
-        var context = scene.Frame(new FakeGpuDevice());
+        var context = scene.Frame(device: new FakeGpuDevice());
+
         scene.Present(context: in context);
-        var hosted = scene.Host.ScreenSession(WorldInstanceHost.BootInstanceName, BinderScene.Session)!;
+        var hosted = scene.Host.ScreenSession(instanceName: WorldInstanceHost.BootInstanceName, screenIndex: BinderScene.Session)!;
         var observation = hosted.Observation!;
-        Assert.True(scene.Host.TryGet(hosted.InstanceName!, out var destination));
-        var grant = Assert.Single(destination!.Server.GrantRows(observation.Session), row => row.Capability == WorldCapability.Observe && row.Subject == GrantSubject.All);
-        var session = WorldViewNames.Session(BinderScene.Session);
-        var camera = WorldViewNames.NestedCamera(view: session, camera: "cam");
-        var child = WorldViewNames.Nested(view: session, screen: BinderScene.GardenSession);
-        var childObservation = scene.Host.ScreenSession(hosted.InstanceName!, BinderScene.GardenSession)!.Observation!;
+
+        Assert.True(condition: scene.Host.TryGet(hosted.InstanceName!, out var destination));
+        var grant = Assert.Single(collection: destination!.Server.GrantRows(principal: observation.Session), predicate: row => ((row.Capability == WorldCapability.Observe) && (row.Subject == GrantSubject.All)));
+        var session = WorldViewNames.Session(screen: BinderScene.Session);
+        var camera = WorldViewNames.NestedCamera(camera: "cam", view: session);
+        var child = WorldViewNames.Nested(screen: BinderScene.GardenSession, view: session);
+        var childObservation = scene.Host.ScreenSession(instanceName: hosted.InstanceName!, screenIndex: BinderScene.GardenSession)!.Observation!;
         var ordinalBound = destination.Server.GrantTable.SessionOrdinalBound;
         var nodes = new List<GpuWorkNode>();
-        scene.RenderProbe.CopyNodes(nodes);
-        Assert.Empty(nodes);
+
+        scene.RenderProbe.CopyNodes(nodes: nodes);
+        Assert.Empty(collection: nodes);
 
         // Access is what the frame settled: the revocation reaches the views at the next published frame.
         destination.Server.Revoke(grant, Principal.Console);
         scene.Present(context: in context);
-        Assert.False(binder.AccessOf(session).Available);
-        Assert.False(binder.AccessOf(camera).Available);
-        Assert.True(childObservation.CanObserve);
-        Assert.False(binder.AccessOf(child).Available);
-        Assert.False(binder.TryResolveView(session, out _));
-        Assert.False(binder.TryResolveView(camera, out _));
-        Assert.Null(binder.ResolveInstanceView(session, world));
-        Assert.Null(binder.ResolveInstanceView(camera, world));
-        Assert.Null(binder.ResolveInstanceView(child, world));
-        scene.RenderProbe.CopyNodes(nodes);
-        Assert.Empty(nodes);
+        Assert.False(condition: binder.AccessOf(view: session).Available);
+        Assert.False(condition: binder.AccessOf(view: camera).Available);
+        Assert.True(condition: childObservation.CanObserve);
+        Assert.False(condition: binder.AccessOf(view: child).Available);
+        Assert.False(condition: binder.TryResolveView(name: session, view: out _));
+        Assert.False(condition: binder.TryResolveView(name: camera, view: out _));
+        Assert.Null(value: binder.ResolveInstanceView(name: session, world: world));
+        Assert.Null(value: binder.ResolveInstanceView(name: camera, world: world));
+        Assert.Null(value: binder.ResolveInstanceView(name: child, world: world));
+        scene.RenderProbe.CopyNodes(nodes: nodes);
+        Assert.Empty(collection: nodes);
 
         // Granted again at the access it had, the session makes its residency from the content it was delivered then.
         destination.Server.Grant(grant, Principal.Console);
         scene.Present(context: in context);
-        Assert.True(binder.AccessOf(session).Available);
-        Assert.True(binder.AccessOf(camera).Available);
-        Assert.True(binder.TryResolveView(session, out var own));
+        Assert.True(condition: binder.AccessOf(view: session).Available);
+        Assert.True(condition: binder.AccessOf(view: camera).Available);
+        Assert.True(condition: binder.TryResolveView(name: session, view: out var own));
         Assert.NotSame(world, own.Residency);
-        Assert.True(binder.TryResolveView(camera, out var filmed));
+        Assert.True(condition: binder.TryResolveView(name: camera, view: out var filmed));
         Assert.Same(own.Residency, filmed.Residency);
-        scene.RenderProbe.CopyNodes(nodes);
+        scene.RenderProbe.CopyNodes(nodes: nodes);
         var created = nodes.Count;
-        Assert.NotEqual(0, created);
+
+        Assert.NotEqual(actual: created, expected: 0);
 
         // A second revocation ends the view's route, which refuses what it published and resets what its node retained,
         // and resolves nothing: no view is held for a viewer that may not see it. Its residency stays, rendering nothing,
         // and serves it again once the grant returns at the same access.
-        var sessionRoute = binder.AccessOf(session).Route;
-        var cameraRoute = binder.AccessOf(camera).Route;
+        var sessionRoute = binder.AccessOf(view: session).Route;
+        var cameraRoute = binder.AccessOf(view: camera).Route;
+
         destination.Server.Revoke(grant, Principal.Console);
         scene.Present(context: in context);
-        Assert.False(binder.AccessOf(session).Available);
+        Assert.False(condition: binder.AccessOf(view: session).Available);
         var latch = Puck.Abstractions.Presentation.DeliveryLatch.Capture();
-        Assert.False(sessionRoute.Allows(latch: in latch));
-        Assert.False(cameraRoute.Allows(latch: in latch));
-        Assert.False(binder.TryResolveView(session, out _));
-        Assert.False(binder.TryResolveView(camera, out _));
-        Assert.False(own.Residency.IsReleased);
+
+        Assert.False(condition: sessionRoute.Allows(latch: in latch));
+        Assert.False(condition: cameraRoute.Allows(latch: in latch));
+        Assert.False(condition: binder.TryResolveView(name: session, view: out _));
+        Assert.False(condition: binder.TryResolveView(name: camera, view: out _));
+        Assert.False(condition: own.Residency.IsReleased);
         nodes.Clear();
-        scene.RenderProbe.CopyNodes(nodes);
+        scene.RenderProbe.CopyNodes(nodes: nodes);
         Assert.Equal(created, nodes.Count);
         destination.Server.Grant(grant, Principal.Console);
         scene.Present(context: in context);
-        Assert.True(binder.TryResolveView(session, out var resumed));
+        Assert.True(condition: binder.TryResolveView(name: session, view: out var resumed));
         Assert.Same(own.Residency, resumed.Residency);
         Assert.Same(observation, hosted.Observation);
-        Assert.False(observation.Ended);
+        Assert.False(condition: observation.Ended);
         Assert.Equal(ordinalBound, destination.Server.GrantTable.SessionOrdinalBound);
     }
-
     [Fact]
     public void ReadAccessMatchesAccessOfAcrossTransitionsAndAllocatesNothing() {
-        using var scene = new BinderScene(new BinderOptions(GardenDisclosure: WorldDisclosureTier.Presentation));
+        using var scene = new BinderScene(options: new BinderOptions(GardenDisclosure: WorldDisclosureTier.Presentation));
+
         scene.ConfigureViews();
         var binder = scene.Binder;
-        using var world = scene.Residency("world");
+        using var world = scene.Residency(name: "world");
+
         binder.ViewHost = world;
-        var context = scene.Frame(new FakeGpuDevice());
+        var context = scene.Frame(device: new FakeGpuDevice());
+
         scene.Present(context: in context);
 
-        var hosted = scene.Host.ScreenSession(WorldInstanceHost.BootInstanceName, BinderScene.Session)!;
+        var hosted = scene.Host.ScreenSession(instanceName: WorldInstanceHost.BootInstanceName, screenIndex: BinderScene.Session)!;
         var observation = hosted.Observation!;
-        Assert.True(scene.Host.TryGet(hosted.InstanceName!, out var destination));
-        var grant = Assert.Single(destination!.Server.GrantRows(observation.Session), row => row.Capability == WorldCapability.Observe && row.Subject == GrantSubject.All);
 
-        var session = WorldViewNames.Session(BinderScene.Session);
-        var camera = WorldViewNames.NestedCamera(view: session, camera: "cam");
-        var child = WorldViewNames.Nested(view: session, screen: BinderScene.GardenSession);
-        var retired = WorldViewNames.Session(999);
-        var names = new[] { WorldViewGraphs.WorldInstance, session, camera, child, retired, WorldViewNames.Environment(retired), "pane-0", "pane-1" };
+        Assert.True(condition: scene.Host.TryGet(hosted.InstanceName!, out var destination));
+        var grant = Assert.Single(collection: destination!.Server.GrantRows(principal: observation.Session), predicate: row => ((row.Capability == WorldCapability.Observe) && (row.Subject == GrantSubject.All)));
+
+        var session = WorldViewNames.Session(screen: BinderScene.Session);
+        var camera = WorldViewNames.NestedCamera(camera: "cam", view: session);
+        var child = WorldViewNames.Nested(screen: BinderScene.GardenSession, view: session);
+        var retired = WorldViewNames.Session(screen: 999);
+        var names = new[] { WorldViewGraphs.WorldInstance, session, camera, child, retired, WorldViewNames.Environment(residency: retired), "pane-0", "pane-1" };
 
         Assert.True(RenderGraphInstanceSet.TryCreate(
             instances: [.. names.Select(selector: static name => new RenderGraphInstance(Name: name, Passes: 1, Reads: [], Refresh: RenderGraphRefresh.EveryFrame))],
@@ -136,76 +147,86 @@ public sealed class WorldScreenBinderLawTests {
         var actual = new WorldViewAccess[names.Length];
 
         void AssertMatches() {
-            binder.ReadAccess(set: set, access: actual);
+            binder.ReadAccess(access: actual, set: set);
             for (var index = 0; (index < names.Length); index++) {
                 Assert.Equal(expected: binder.AccessOf(view: names[index]), actual: actual[index]);
             }
         }
 
         AssertMatches();
-        Assert.True(actual[1].Available);
-        Assert.False(actual[4].Available);
-        Assert.True(actual[5].Available);
+        Assert.True(condition: actual[1].Available);
+        Assert.False(condition: actual[4].Available);
+        Assert.True(condition: actual[5].Available);
 
         // Steady-state ReadAccess hits the ordinal cache with zero allocations.
-        Assert.Equal(expected: 0L, actual: AllocationWindow.Least(window: () => binder.ReadAccess(set: set, access: actual)));
+        Assert.Equal(expected: 0L, actual: AllocationWindow.Least(window: () => binder.ReadAccess(access: actual, set: set)));
 
         // Revocation, re-grant and a second revocation (epoch advance) propagate identically through ReadAccess.
         destination.Server.Revoke(grant, Principal.Console);
         scene.Present(context: in context);
         AssertMatches();
-        Assert.False(actual[1].Available);
-        Assert.False(actual[2].Available);
-        Assert.False(actual[3].Available);
+        Assert.False(condition: actual[1].Available);
+        Assert.False(condition: actual[2].Available);
+        Assert.False(condition: actual[3].Available);
 
         destination.Server.Grant(grant, Principal.Console);
         scene.Present(context: in context);
         AssertMatches();
-        Assert.True(actual[1].Available);
-        Assert.True(actual[2].Available);
+        Assert.True(condition: actual[1].Available);
+        Assert.True(condition: actual[2].Available);
 
         var routeBefore = actual[1].Route;
+
         destination.Server.Revoke(grant, Principal.Console);
         scene.Present(context: in context);
         AssertMatches();
-        Assert.False(actual[1].Available);
-        Assert.False(routeBefore.Allows(latch: DeliveryLatch.Capture()));
+        Assert.False(condition: actual[1].Available);
+        Assert.False(condition: routeBefore.Allows(latch: DeliveryLatch.Capture()));
     }
     [Fact]
     public void AFramesOnlyObservationNeverCreatesPrivateGeometryOrFallsBackToTheRoot() {
-        using var scene = new BinderScene(new BinderOptions(GardenDisclosure: WorldDisclosureTier.Frames));
+        using var scene = new BinderScene(options: new BinderOptions(GardenDisclosure: WorldDisclosureTier.Frames));
+
         scene.ConfigureViews();
-        using var world = scene.Residency("world");
+        using var world = scene.Residency(name: "world");
+
         scene.Binder.ViewHost = world;
-        var name = WorldViewNames.Session(BinderScene.Session);
-        Assert.False(scene.Binder.AccessOf(name).Available);
-        Assert.False(scene.Binder.TryResolveView(name, out _));
-        Assert.Null(scene.Binder.ResolveInstanceView(name, world));
+        var name = WorldViewNames.Session(screen: BinderScene.Session);
+
+        Assert.False(condition: scene.Binder.AccessOf(view: name).Available);
+        Assert.False(condition: scene.Binder.TryResolveView(name: name, view: out _));
+        Assert.Null(value: scene.Binder.ResolveInstanceView(name: name, world: world));
         var nodes = new List<GpuWorkNode>();
-        scene.RenderProbe.CopyNodes(nodes);
-        Assert.Empty(nodes);
+
+        scene.RenderProbe.CopyNodes(nodes: nodes);
+        Assert.Empty(collection: nodes);
     }
     [Fact]
     public void RetiredGeneratedObservationNamesNeverResolveAsUnnamedRootViews() {
         using var scene = new BinderScene();
+
         scene.ConfigureViews();
-        using var world = scene.Residency("world");
+        using var world = scene.Residency(name: "world");
+
         scene.Binder.ViewHost = world;
-        var removed = WorldViewNames.Session(BinderScene.Session);
-        scene.Binder.ReconcileScreens([], []);
-        foreach (var name in new[] { removed, WorldViewNames.Nested(removed, BinderScene.GardenSession), WorldViewNames.NestedCamera(removed, "cam"),
-            WorldViewNames.Nested(WorldViewNames.Routed("absent"), 4), WorldViewNames.Sky("absent") }) {
-            Assert.False(scene.Binder.AccessOf(name).Available);
-            Assert.False(scene.Binder.TryResolveView(name, out _));
-            Assert.Null(scene.Binder.ResolveInstanceView(name, world));
+        var removed = WorldViewNames.Session(screen: BinderScene.Session);
+
+        scene.Binder.ReconcileScreens(materials: [], screens: []);
+        foreach (var name in new[] { removed, WorldViewNames.Nested(screen: BinderScene.GardenSession, view: removed), WorldViewNames.NestedCamera(camera: "cam", view: removed),
+            WorldViewNames.Nested(WorldViewNames.Routed(authority: "absent"), 4), WorldViewNames.Sky(layer: "absent") }) {
+            Assert.False(condition: scene.Binder.AccessOf(view: name).Available);
+            Assert.False(condition: scene.Binder.TryResolveView(name: name, view: out _));
+            Assert.Null(value: scene.Binder.ResolveInstanceView(name: name, world: world));
         }
         // The residency's buffer and a plain unnamed host view are not generated observation images.
-        Assert.True(scene.Binder.AccessOf(WorldViewNames.Environment(removed)).Available);
-        Assert.Same(world, scene.Binder.ResolveInstanceView("nothing", world)!.Value.Residency);
+        Assert.True(condition: scene.Binder.AccessOf(view: WorldViewNames.Environment(residency: removed)).Available);
+        Assert.Same(world, scene.Binder.ResolveInstanceView(name: "nothing", world: world)!.Value.Residency);
         var nodes = new List<GpuWorkNode>();
-        scene.RenderProbe.CopyNodes(nodes);
-        Assert.Empty(nodes);
+
+        scene.RenderProbe.CopyNodes(nodes: nodes);
+        Assert.Empty(collection: nodes);
     }
+
     // Why a screen's source shows nothing, from the binder's half of screen.state, or null for none or no screen.
     private static string? FaultOf(WorldScreenBinder binder, int index) => (binder.TryPresentedState(fault: out var fault, handle: out _, index: index) ? fault : null);
 
@@ -219,7 +240,7 @@ public sealed class WorldScreenBinderLawTests {
             expected: "camera 'missing' not declared"
         );
         Assert.True(condition: binder.TryPresentedState(fault: out var patternFault, handle: out var patternHandle, index: BinderScene.Pattern));
-        Assert.Equal(actual: (patternHandle, patternFault), expected: ((nint)0, (string?)null));
+        Assert.Equal(actual: (patternHandle, patternFault), expected: (((nint)0), ((string?)null)));
         Assert.False(condition: binder.TryPresentedState(fault: out _, handle: out _, index: 99));
         Assert.Equal(
             actual: binder.TextSourceAt(index: BinderScene.Text)?.Lines,
@@ -331,7 +352,7 @@ public sealed class WorldScreenBinderLawTests {
         Assert.Equal(actual: scene.Binder.FaceOf(screen: BinderScene.Cabinet), expected: SdfScreenFace.Display);
         Assert.Equal(
             actual: scene.Binder.TreatmentOf(screen: BinderScene.Cabinet),
-            expected: new SdfScreenTreatment(Scanlines: 0.06f, SubpixelStripes: 0.05f, Vignette: 0f, Glint: 0f, GlintPower: 3f, CornerRadius: 0.004f, EdgeSoftness: 0.004f)
+            expected: new SdfScreenTreatment(CornerRadius: 0.004f, EdgeSoftness: 0.004f, Glint: 0f, GlintPower: 3f, Scanlines: 0.06f, SubpixelStripes: 0.05f, Vignette: 0f)
         );
         Assert.True(condition: scene.Binder.TreatmentOf(screen: BinderScene.Pattern).IsNone);
         Assert.Equal(actual: scene.Binder.FaceOf(screen: BinderScene.Pattern), expected: SdfScreenFace.Display);
@@ -417,7 +438,7 @@ public sealed class WorldScreenBinderLawTests {
             Assert.False(condition: unsupported.Binder.TryDesktop(index: BinderScene.None, monitorIndex: 0).Ok);
 
             foreach (var capture in captures) {
-                unsupported.Binder.DeclareFrameSource(seat: 1, source: capture);
+                unsupported.Binder.NameFrameSource(seat: 1, source: capture);
                 var producer = unsupported.Binder.Producers.Producers.Single(predicate: static item => (item.Id == WorldImageProducerSettings.CaptureId));
 
                 Assert.True(condition: producer.TryOpen(source: Assert.IsType<WorldScreenSource.Producer>(@object: capture), feed: out var feed, fault: out _));
@@ -430,7 +451,7 @@ public sealed class WorldScreenBinderLawTests {
         // The Direct3D 12 host defers every open to the first pull, when the render adapter is known.
         using (var direct = new BinderScene(options: new BinderOptions(HostsOnDirectX: true))) {
             foreach (var capture in captures) {
-                direct.Binder.DeclareFrameSource(seat: 1, source: capture);
+                direct.Binder.NameFrameSource(seat: 1, source: capture);
             }
 
             Assert.True(condition: direct.Binder.TryCapture(index: BinderScene.None, windowTitle: FakeCaptures.Present).Ok);
@@ -440,7 +461,7 @@ public sealed class WorldScreenBinderLawTests {
         var binder = scene.Binder;
 
         foreach (var capture in captures) {
-            binder.DeclareFrameSource(seat: 1, source: capture);
+            binder.NameFrameSource(seat: 1, source: capture);
         }
 
         Assert.False(condition: binder.TryCapture(index: 99, windowTitle: "editor").Ok);
@@ -627,21 +648,26 @@ public sealed class WorldScreenBinderLawTests {
         var probe = new WorldScreenSource.Probe(Id: "probe");
         var rich = new WorldFeedProfile(Height: 480, RefreshRateHz: 60U, Width: 640);
 
+        // A HUD frame's producer or probe source runs as the source instance a screen showing it reads, which the overlay
+        // reads, for as long as the HUD names it; an unnamed camera seat names the enclosing seat's.
         foreach (var source in ((WorldFrameSource[])[camera, capture, probe])) {
-            binder.DeclareFrameSource(seat: 1, source: source);
+            var instance = WorldSourceInstances.InstanceOf(source: WorldSourceInstances.InSeat(seat: 1, source: source), world: binder.Mappings.World)!;
+
+            binder.NameFrameSource(seat: 1, source: source);
+            binder.NameFrameSource(seat: 1, source: source);
             binder.RetainFrameSource(seat: 1, source: source);
             binder.ReleaseFrameSource(seat: 1, source: source);
+            Assert.Equal(actual: binder.Mappings.Sources.Frames, expected: [instance.Name]);
+            Assert.Contains(collection: binder.Mappings.Sources.Instances, filter: held => (held.Name == instance.Name));
             binder.ForgetFrameSource(seat: 1, source: source);
+            Assert.Equal(actual: binder.Mappings.Sources.Frames, expected: [instance.Name]);
+            binder.ForgetFrameSource(seat: 1, source: source);
+            Assert.Empty(collection: binder.Mappings.Sources.Frames);
         }
-
-        // A capture another retained source shares nothing with is torn down when forgotten; one still declared is
-        // disposed with the binder.
-        binder.DeclareFrameSource(seat: 1, source: capture);
-        binder.RetainFrameSource(seat: 1, source: probe);
-        binder.ForgetFrameSource(seat: 1, source: capture);
-        binder.DeclareFrameSource(seat: 1, source: capture);
-        binder.RetainFrameSource(seat: 2, source: capture);
-        binder.ForgetFrameSource(seat: 1, source: capture);
+        Assert.NotEqual(
+            actual: WorldSourceInstances.InstanceOf(source: WorldSourceInstances.InSeat(seat: 2, source: camera), world: binder.Mappings.World)!.Name,
+            expected: WorldSourceInstances.InstanceOf(source: WorldSourceInstances.InSeat(seat: 1, source: camera), world: binder.Mappings.World)!.Name
+        );
 
         // A frame recomputes the webcam demand from every consumer: a screen, a probe socket and a HUD frame, each at
         // the richest profile any of them asks.
@@ -779,7 +805,7 @@ public sealed class WorldScreenBinderLawTests {
         binder.NotifyDeviceLost();
         binder.ReconcileScreens(materials: [], screens: []);
         binder.ReconcileCameras(cameras: []);
-        binder.DeclareFrameSource(seat: 1, source: new WorldScreenSource.Probe(Id: "probe"));
+        binder.NameFrameSource(seat: 1, source: new WorldScreenSource.Probe(Id: "probe"));
         binder.RetainFrameSource(seat: 1, source: new WorldScreenSource.Probe(Id: "probe"));
         Assert.Equal(actual: binder.TryQr(ecLevel: null, index: BinderScene.None, payload: "x", quietZoneModules: null), expected: (false, "binder disposed"));
         Assert.Equal(actual: binder.TryCamera(index: BinderScene.None, seat: 1, sensor: WorldCameraSensor.Color), expected: (false, "binder disposed"));
@@ -996,6 +1022,7 @@ public sealed class WorldScreenBinderLawTests {
         }
 
         public WorldScreenBinder Binder { get; }
+
         public WorldRenderProbe RenderProbe { get; } = new();
         public WorldPresentationFeed Feed { get; } = new();
 
@@ -1012,6 +1039,7 @@ public sealed class WorldScreenBinderLawTests {
             observations: WorldPresentationCopy.Observations(held: Feed.Observations, instances: Host),
             tick: WorldTickRecord.Empty
         );
+
         public WorldInstance Boot { get; }
         public WorldCamera Camera { get; }
         public WorldInstanceHost Host { get; }

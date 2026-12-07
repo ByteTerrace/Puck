@@ -2428,7 +2428,7 @@ Exit codes: 0 written, 1 the World or the document could not be read or no still
 `puck map <world>` draws a world from above as a PNG and prints one legend line for each mark, headless and
 deterministically from the world's own documents, so a person, a test or an agent can read what is where without a
 screenshot. A running World draws the same map with its live bodies (`world.map`), and the `worldMap` image producer
-shows it round a body on a screen.
+shows it round a body on a screen or in a HUD panel (the standard's `minimapPanel`, in `maps.puck`).
 
 ```sh
 puck map worlds/debug/labs/highland.puck --out .claude/scratch/highland.png --field moisture
@@ -2443,8 +2443,15 @@ puck map worlds/debug/labs/highland.puck --out .claude/scratch/highland.png --fi
 - **The rectangle** defaults to the spawn points and fixed cameras, padded 40 m; `--bounds minX,minZ,maxX,maxZ` names
   one. `--pixels` sets the longer side (default 512). North (-Z) is up.
 
-The legend names each mark's world position, its pixel and its colour, and each scattered prototype's count. The
-highland basin at 512 pixels takes under a minute on the Steam Machine.
+The ground's heights are one derived product (`WorldGroundHeights`) that `puck map`, `world.map` and the `worldMap`
+producer share. It is derived in tiles of 32 columns. Each tile first proves the air over its columns empty with the
+field's box bounds, so each column's ground probe starts just above its own ground. The heights are cached across runs
+under the solid field's key and the map's rectangle and pixels. A second map of a world whose solid field has not
+changed reads its ground back at once, and a change to only a look (a colour, a paint) keeps the key. The output's
+second line says which happened: either the ground came from the cache, or how many box bounds, probes and field
+samples the derivation took and how many regions the field's index recorded. The highland basin's 386-by-372 map
+derives in under five seconds on the Steam Machine's twelve threads. Scatter copies cost more than the ground, since
+each is a ground projection of its own; `--no-scatter` leaves them out.
 
 ## `puck motion`—tick-pinned motion stills and contact sheets
 

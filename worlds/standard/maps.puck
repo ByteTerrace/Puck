@@ -1,0 +1,24 @@
+// Maps of the world from above, a library: the minimap, a HUD panel over the `worldMap` producer, the map `puck map` and
+// `world.map` draw. It emits no document.
+
+// A HUD panel, for a `hud` section's `panels`, showing the world from above round body `body` (an entity index, 0 the
+// first) in the window's top-right corner: `span` metres across, north up, every other live body a dot and `body` an
+// arrow pointing the way it faces. `size` is the panel's height as a share of the window's; its width keeps it square on
+// a 16:9 window. Ground the map has not derived yet (a solid field no earlier run mapped) shows dark, and fills in
+// nearest the body first. `id` is the panel's.
+function minimapPanel(id, span = 90, size = 0.3, body = 0) = {
+  id: id
+  rect { x: (0.98 - ((size * 9) / 16)), y: 0.04, width: ((size * 9) / 16), height: size }
+  layer: Over
+  style: Panel
+  elements [
+    {
+      id: "map"
+      kind: Frame
+      rect { x: 0, y: 0, width: 1, height: 1 }
+      style: Primary
+      source: producer(id: "worldMap", settings: { width: 256, height: 256, span: span, body: body })
+      radius: 8
+    }
+  ]
+}

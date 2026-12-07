@@ -14,9 +14,8 @@ public sealed partial class WorldScreenBinder {
         ? m_renderAdapterLuid
         : null
     );
-    // The one open ladder behind a capture producer source, shared by a screen row (CaptureProducer) and the
-    // frame-source registry (DeclareFrameSource, WorldScreenBinder.FrameSources.cs — a HUD/overlay capture with
-    // no screen row at all): the GPU transport always defers to the pending path (the render adapter LUID is
+    // The one open ladder behind a capture producer source (CaptureProducer), whether a screen row or a HUD frame names
+    // it (NameFrameSource joins a HUD frame's source instance to the screens'): the GPU transport always defers to the pending path (the render adapter LUID is
     // not resolvable yet); otherwise an immediate CPU open is tried, then a pending feed on a platform that
     // cannot open the target. A declared external source needs a feed even on an unsupported platform so the
     // capture gate can serve its fill. Invalid target settings still refuse; live open verbs use TryOpen directly.

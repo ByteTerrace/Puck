@@ -21,6 +21,7 @@ import "../../standard/foliage"
 import "../../standard/architecture"
 import "../../standard/styles"
 import "../../standard/displays"
+import "../../standard/maps"
 import "lab-kit"
 
 metadata {
@@ -1505,6 +1506,11 @@ views {
 commands [
   goCommand(help: "Moves to one of the highland's places (hero, cliff-foot, hollow, terrace, ruins).", home: "hero")
 ]
+
+// The player's minimap in the window's corner: a square crop of the one map the cabin's screen crops too.
+hud {
+  panels [minimapPanel(id: "highland-minimap")]
+}
 
 // The survey's map screen on the cabin's front, beside its door: the basin from above round the body, 90 m across, north
 // up, the map `puck map` and `world.map` draw (the worldMap producer).

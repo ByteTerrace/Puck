@@ -4,6 +4,7 @@ using System.Numerics;
 
 using Puck.Abstractions.Waiting;
 using Puck.Cli.Motion;
+using Puck.SignedDistance.Queries;
 using Puck.World;
 using Puck.World.Client;
 
@@ -83,6 +84,10 @@ public static class MapCommand {
         }
 
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        // What the field did for the map: the ground probes and their samples, the box bounds that proved the air over
+        // each block of columns empty, and the regions the field's index recorded and dropped.
+        var (marchesBefore, samplesBefore) = (SdfQueryWork.ProcessWork.Read(kind: SdfQueryWork.Marches), SdfQueryWork.ProcessWork.Read(kind: SdfQueryWork.Samples));
+        var (regionsBefore, resetsBefore) = (SdfFieldEvaluator.RegionWork.Read(kind: SdfFieldEvaluator.RegionsBuilt), SdfFieldEvaluator.RegionWork.Read(kind: SdfFieldEvaluator.RegionResets));
         WorldMap map;
 
         try {
@@ -99,14 +104,21 @@ public static class MapCommand {
 
         var path = Path.GetFullPath(path: (outPath ?? $"{Path.GetFileNameWithoutExtension(path: fullPath.TrimEnd(Path.DirectorySeparatorChar, '/'))}.map.png"));
 
+        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started);
+
+        var (marches, samples) = ((SdfQueryWork.ProcessWork.Read(kind: SdfQueryWork.Marches) - marchesBefore), (SdfQueryWork.ProcessWork.Read(kind: SdfQueryWork.Samples) - samplesBefore));
+
         map.WritePng(path: path);
         Console.Out.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
-            handler: $"map: wrote {path} ({map.Width}x{map.Height}, {map.Cell:F3} m a pixel, west {extent.MinX:F1} north {extent.MinZ:F1} east {extent.MaxX:F1} south {extent.MaxZ:F1}, north up) in {System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalSeconds:F1} s"));
+            handler: $"map: wrote {path} ({map.Width}x{map.Height}, {map.Cell:F3} m a pixel, west {extent.MinX:F1} north {extent.MinZ:F1} east {extent.MaxX:F1} south {extent.MaxZ:F1}, north up) in {elapsed.TotalSeconds:F1} s"));
+        Console.Out.WriteLine(value: (map.Ground.FromCache
+            ? "map: the ground was read back from the derived cache"
+            : string.Create(provider: CultureInfo.InvariantCulture,
+                handler: $"map: the ground took {map.Ground.BoxBounds} box bounds and {marches} probes of {samples} samples ({(samples / ((double)Math.Max(val1: 1L, val2: marches))):F1} a probe); the field's index recorded {(SdfFieldEvaluator.RegionWork.Read(kind: SdfFieldEvaluator.RegionsBuilt) - regionsBefore)} regions and dropped them all {(SdfFieldEvaluator.RegionWork.Read(kind: SdfFieldEvaluator.RegionResets) - resetsBefore)} times")));
         foreach (var line in map.Legend) { Console.Out.WriteLine(value: $"  {line}"); }
 
         return 0;
     }
-
     // The world's fixed cameras (no anchor), with the eye and aim point their rigs resolve to, as the camera clearance of
     // puck motion resolves them; none when the world's cameras cannot be compiled offline.
     private static IReadOnlyList<WorldMapCamera> FixedCameras(WorldDefinition definition, string worldPath) {

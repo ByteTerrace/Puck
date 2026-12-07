@@ -66,18 +66,17 @@ public sealed partial class WorldScreenBinder {
             }
         }
     }
-    /// <summary>Acquires the current frame for a previously-declared <see cref="WorldFrameSource"/> — the render-thread,
-    /// per-frame counterpart of <see cref="DeclareFrameSource"/>. Reads the same shared feed a screen slot naming the
-    /// identical source would (a camera seat/sensor, a named view, a probe id, or a standalone capture), so a HUD
-    /// frame and a diegetic screen filming the same source see the same image, and resolves an external source (a
-    /// camera, a capture, a probe of either) through the same capture gate a screen does.</summary>
+
+    /// <summary>Acquires this frame's image of a HUD frame source (<see cref="NameFrameSource"/>), on the render thread:
+    /// a view's image, or the latest image of the source instance a producer or probe source reads, the one a screen
+    /// showing the same source samples, both among the overlay's reads. An external source (a camera, a capture, a probe
+    /// of either) resolves through the same capture gate a screen does.</summary>
     /// <param name="source">The frame source to sample.</param>
-    /// <param name="seat">The 1-based enclosing seat scope a camera source with no authored <c>Seat</c> resolves
-    /// against.</param>
-    /// <param name="frame">The acquired frame, set only when this returns <see langword="true"/>.</param>
-    /// <returns><see langword="true"/> when the source is live this frame.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="source"/> is <see langword="null"/>.</exception>
+    /// <param name="seat">The 1-based enclosing seat scope it was named in.</param>
     /// <param name="samples">The named images acquired for this recording.</param>
+    /// <param name="frame">The acquired frame, set only when this returns <see langword="true"/>.</param>
+    /// <returns><see langword="true"/> when the source has an image this frame.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="source"/> is <see langword="null"/>.</exception>
     public bool TryAcquireFrame(WorldFrameSource source, int seat, in RenderGraphFrameSamples samples, out GpuImageLease frame) {
         ArgumentNullException.ThrowIfNull(argument: source);
 
@@ -90,70 +89,18 @@ public sealed partial class WorldScreenBinder {
             return (0 != frame.ImageViewHandle);
         }
 
-        switch (source) {
-            case WorldScreenSource.Producer { Id: WorldImageProducerSettings.CameraId } when WorldImageProducerSettings.TryCamera(
-                camera: out var camera,
-                source: source
-            ):
-                if (TryResolveCamera(
-                    seat: (camera.Seat ?? seat),
-                    sensor: camera.Sensor,
-                    device: out _,
-                    feed: out var cameraFeed,
-                    fault: out _
-                )) {
-                    frame = cameraFeed!.AcquireFrame();
+        var name = ((source is WorldScreenSource.View view)
+            ? ViewRegistrationName(cameraName: view.CameraName, seat: seat)
+            : FrameInstanceOf(seat: seat, source: source));
 
-                    return (0 != frame.ImageViewHandle);
-                }
+        if ((name is not null) && samples.TrySample(producer: name, view: out var image)) {
+            frame = image;
 
-                break;
-            case WorldScreenSource.View view:
-                if (samples.TrySample(ViewRegistrationName(cameraName: view.CameraName, seat: seat), out var imageView)) {
-                    frame = imageView;
-                    return true;
-                }
-
-                break;
-            case WorldScreenSource.Probe probe:
-                if (m_probeFeeds.TryGetValue(
-                    key: probe.Id,
-                    value: out var probeFeed
-                )) {
-                    frame = probeFeed.AcquireFrame();
-
-                    return (0 != frame.ImageViewHandle);
-                }
-
-                break;
-            case WorldScreenSource.Producer { Id: WorldImageProducerSettings.CaptureId }:
-                if (m_frameCaptures.TryGetValue(
-                    key: source,
-                    value: out var captureFeed
-                )) {
-                    frame = captureFeed.AcquireFrame();
-
-                    return (0 != frame.ImageViewHandle);
-                }
-
-                break;
+            return true;
         }
 
         frame = default;
 
         return false;
-    }
-
-    // Standalone captures ride the same per-frame pull cadence a slot-owned capture does, from Publish (below), and
-    // the same device-lost/dispose sweeps every other feed this binder owns gets.
-    private void PublishFrameCaptures(in FrameContext context) {
-        foreach (var feed in m_frameCaptures.Values) {
-            if (feed.ShouldPull()) {
-                CaptureWindow(
-                    context: in context,
-                    feed: feed
-                );
-            }
-        }
     }
 }
