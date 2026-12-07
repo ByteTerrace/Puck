@@ -30,9 +30,9 @@
 #include "../frame/sdf-glass-tiles.hlsli"
 #include "../frame/sdf-particle-light.hlsli"
 
-// The most steps one streak is walked in: a streak longer than this many texels of the light's grid is walked in longer
-// steps.
-#define SDF_PARTICLE_MAX_STEPS 256u
+// The most steps one streak is walked in, about the diagonal of the light's grid at 1920x1080: a streak longer on the
+// image than this many texels of the grid is walked in longer steps.
+#define SDF_PARTICLE_MAX_STEPS 1024u
 // The near distances over which a particle's light rises from none at the near plane to whole: a particle about to
 // cross the plane would otherwise cover the image at full strength for a frame.
 #define SDF_PARTICLE_NEAR_FADE 8.0
@@ -120,6 +120,26 @@ bool sdfParticleShadowed(SdfGroundWindow ground, float3 from, float3 velocity) {
     }
     return shadowed;
 }
+// The share of a segment from `from` to `to`, in output pixels, that lies on an image `extent` pixels across, as the
+// first and last fractions of its length there (Liang-Barsky); empty (x >= y) where none of it does.
+float2 sdfParticleOnImage(float2 from, float2 to, float2 extent) {
+    float2 delta = (to - from);
+    float2 shown = float2(0.0, 1.0);
+
+    [unroll]
+    for (uint axis = 0u; (axis < 2u); axis++) {
+        if (abs(delta[axis]) < 1.0e-6) {
+            if ((from[axis] < 0.0) || (from[axis] > extent[axis])) { return float2(1.0, 0.0); }
+            continue;
+        }
+
+        float enter = ((0.0 - from[axis]) / delta[axis]);
+        float leave = ((extent[axis] - from[axis]) / delta[axis]);
+
+        shown = float2(max(shown.x, min(enter, leave)), min(shown.y, max(enter, leave)));
+    }
+    return shown;
+}
 // The seconds since a falling particle passed the level `rise` metres above it: `rise` over its steady `fall`, or,
 // for one `gathering` speed down the vertical, by the closed form of its fall from rest. Negative for a gathering
 // particle whose crossing began below that level, which never passed it.
@@ -163,18 +183,23 @@ void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width,
 
     // The streak in texels of the light's grid, half the output's: its length, and its width at its middle's depth. A
     // step adds the texels it covers, its width by its share of the length, each at most the two texels a splat spreads
-    // over, so a point or a streak nearer than that draws as wholly covering its splat.
+    // over, so a point or a streak nearer than that draws as wholly covering its splat. Only the part on the image is
+    // walked (sdfParticleOnImage), so a streak passing beside the eye spends its steps where it shows.
     float lengthTexels = (0.5 * length(tailPixel - headPixel));
     float widthTexels = (0.5 * ((width / (max((0.5 * (headDepth + tailDepth)), near) * view.right.w)) * (0.5 * extent.y)));
     float spread = min(widthTexels, 2.0);
-    uint steps = clamp(uint(ceil(lengthTexels)), 1u, SDF_PARTICLE_MAX_STEPS);
-    float3 share = (light * ((spread * max(lengthTexels, spread)) / float(steps)));
+    float2 shown = sdfParticleOnImage(headPixel, tailPixel, extent);
+
+    if (!(shown.y > shown.x)) { return; }
+
+    uint steps = clamp(uint(ceil(lengthTexels * (shown.y - shown.x))), 1u, SDF_PARTICLE_MAX_STEPS);
+    float3 share = (light * (((spread * max(lengthTexels, spread)) * (shown.y - shown.x)) / float(steps)));
     float headDistance = length(head);
     float tailDistance = length(tail);
 
     [loop]
     for (uint step = 0u; (step < steps); step++) {
-        float along = ((float(step) + 0.5) / float(steps));
+        float along = lerp(shown.x, shown.y, ((float(step) + 0.5) / float(steps)));
         float2 pixel = lerp(headPixel, tailPixel, along);
 
         if (any(pixel < 0.0) || any(pixel >= extent)) { continue; }
