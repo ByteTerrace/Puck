@@ -38,16 +38,22 @@ public static class SdfFrameSampled {
     /// (<see cref="SdfHeightField.ReferenceCells"/>).</summary>
     public const int ReferenceCells = SdfHeightField.ReferenceCells;
     /// <summary>The words the table opens with, before its handle words.</summary>
-    public const int TableHeaderWords = 9;
+    public const int TableHeaderWords = (TableLaneKeysWord + LaneKeyWords);
     /// <summary>The header word holding the word the frame's shade fields start at, or zero for a frame that carries
     /// none. The block opens with the field count, then <see cref="FieldHeaderWords"/> words a field, then each field's
     /// values, one float a cell in its lattice's cell order (X fastest, then the layers, then Z).</summary>
-    public const int TableFieldBaseWord = 8;
+    public const int TableFieldBaseWord = 7;
+    /// <summary>The first of the header's <see cref="LaneKeyWords"/> words naming the world render lanes, one a lane in
+    /// lane order: the key of the lane's name (<c>SdfShadeOps.NameKey</c>), which a shade program's <c>lane</c> read
+    /// finds it by (<c>sdfShadeLane</c>), or zero for a lane the world does not declare.</summary>
+    public const int TableLaneKeysWord = 8;
+    /// <summary>The world render lanes the header names (<c>SdfLanes.WorldCount</c>).</summary>
+    public const int LaneKeyWords = SdfLanes.WorldCount;
     /// <summary>The most shade fields one frame carries: the rows its shade programs read with <c>field</c>.</summary>
     public const int MaxFields = SdfShadeOps.MaxFields;
     /// <summary>The words of a shade field's header.</summary>
     public const int FieldHeaderWords = 9;
-    /// <summary>A shade field's key (<c>SdfShadeOps.FieldKey</c> of the name its reads write).</summary>
+    /// <summary>A shade field's key (<c>SdfShadeOps.NameKey</c> of the name its reads write).</summary>
     public const int FieldKeyWord = 0;
     /// <summary>The word a shade field's values start at, from the table's start.</summary>
     public const int FieldValuesWord = 1;
@@ -61,28 +67,6 @@ public static class SdfFrameSampled {
     public const int FieldOriginWord = 5;
     /// <summary>A shade field's cell edge, a float of metres.</summary>
     public const int FieldCellWord = 8;
-    /// <summary>The header word holding the word the frame's ground window starts at, or zero for a frame that carries
-    /// none.</summary>
-    public const int TableGroundBaseWord = 7;
-    /// <summary>The words a ground window opens with, before its heights: its west and north edges and its column edge,
-    /// three floats of metres, its columns east and south, then the height of its highest surface.</summary>
-    public const int GroundHeaderWords = 6;
-    /// <summary>The height of a ground window's highest surface, a float of metres; <see cref="GroundNone"/> where no
-    /// column holds one.</summary>
-    public const int GroundHighestWord = 5;
-    /// <summary>A ground window's west edge, a float of metres.</summary>
-    public const int GroundMinXWord = 0;
-    /// <summary>A ground window's north edge, a float of metres.</summary>
-    public const int GroundMinZWord = 1;
-    /// <summary>A ground window's column edge, a float of metres.</summary>
-    public const int GroundCellWord = 2;
-    /// <summary>A ground window's columns east.</summary>
-    public const int GroundColumnsWord = 3;
-    /// <summary>A ground window's columns south.</summary>
-    public const int GroundRowsWord = 4;
-    /// <summary>The height a ground window's column holds where no surface stands in it, and the height a reader takes
-    /// outside the window: below every surface.</summary>
-    public const float GroundNone = -3.0e38f;
     /// <summary>The header word holding the frame's particle emitter count (<see cref="MaxEmitters"/> at most).</summary>
     public const int TableEmitterCountWord = 4;
     /// <summary>The header word holding the word the first particle emitter starts at.</summary>
@@ -92,7 +76,7 @@ public static class SdfFrameSampled {
     /// <summary>The most particle emitters one frame's table holds.</summary>
     public const int MaxEmitters = SdfParticles.MaxEmitters;
     /// <summary>The most particles one frame's emitters generate together in a view.</summary>
-    public const int MaxParticles = (1 << 18);
+    public const int MaxParticles = SdfParticles.MaxParticles;
     /// <summary>The words of one particle emitter.</summary>
     public const int EmitterWords = 32;
     /// <summary>An emitter's particle count.</summary>
@@ -113,8 +97,9 @@ public static class SdfFrameSampled {
     /// <summary>The particles an emitter's particle throws where it lands, <see cref="MaxBurst"/> at most; zero throws
     /// none.</summary>
     public const int EmitterBurstCountWord = 6;
-    /// <summary>The flag of an emitter whose particles land on the frame's ground window: one below the highest surface
-    /// over it is not drawn.</summary>
+    /// <summary>The flag of an emitter whose particles land: one that falls behind the surface its view shows stops
+    /// where it crossed in front of it, and one whose cell follows the views is not drawn in the world's shelter (the
+    /// cascade set's cover entry).</summary>
     public const uint EmitterLandsFlag = 1u;
     /// <summary>The flag of an emitter whose cell stands at <see cref="EmitterAnchorWord"/> in the world: every view
     /// draws that one cell, and none of its copies.</summary>
@@ -124,6 +109,13 @@ public static class SdfFrameSampled {
     public const uint EmitterAcceleratesFlag = 4u;
     /// <summary>The centre of an anchored emitter's cell, three floats of world metres.</summary>
     public const int EmitterAnchorWord = 28;
+    /// <summary>The turn of an emitter's cell about the world's up, a float of radians; the extent and velocity words are
+    /// the turned cell's.</summary>
+    public const int EmitterYawWord = 7;
+    /// <summary>The vector, in the program's words, of the binding of the shade program an emitter's particles shade with
+    /// (its range first), or zero for the engine's response. Which kernel draws them the recorder decides on the host, so
+    /// the binding carries no readiness.</summary>
+    public const int EmitterShadeWord = 31;
     /// <summary>The most particles one landing throws.</summary>
     public const int MaxBurst = SdfParticles.MaxBurst;
     /// <summary>What a landing throws, four floats: the seconds each thrown particle flies, the speed it leaves at in

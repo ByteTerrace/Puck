@@ -1506,7 +1506,7 @@ eight-row primer fits the federation wire's 32 MiB frame), `MaxFields` 8,
 `MaxExtent` 1024 per axis, `MaxLayers` 128, `MaxSurfaceCells` (a
 height-bearing row's XZ footprint, so its baked reference fits one sampled
 lattice), `MaxSurfaceBytes` (every drawn surface's reference voxels and heights
-together), `MaxReactions` 64, `MaxTransformTerms` 64, `MaxPaint` 256. The lattice's
+together), `MaxReactions` 64 and `MaxTransformTerms` 64. The lattice's
 `cellSize` must quantize to a positive Q48.16 value that keeps the lattice solid's
 contact reach (`FieldLatticeSolid.ReachCells`, 2 cells) inside Q48.16, or the
 document is refused. Read back with `world.fields`; the exact structural cost (cell count × compiled

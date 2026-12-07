@@ -20,7 +20,8 @@ public sealed class GpuChangedRows {
     /// <param name="trackReseats">Whether to retain a separate stream of rows whose interpretation changed.</param>
     /// <param name="stableRows">Whether row addresses retain their meaning across extent changes. Removed suffixes
     /// are consumed by extent; journal runs are bounded to the captured endpoint.</param>
-    public GpuChangedRows(int history = 64, int capacity = GpuRegion.MaxCopyRuns, bool trackReseats = false, bool stableRows = false) {
+    /// <param name="reserveRuns">Whether to allocate the changed runs for every history slot at construction.</param>
+    public GpuChangedRows(int history = 64, int capacity = GpuRegion.MaxCopyRuns, bool trackReseats = false, bool stableRows = false, bool reserveRuns = false) {
         ArgumentOutOfRangeException.ThrowIfLessThan(value: history, other: 2);
         ArgumentOutOfRangeException.ThrowIfLessThan(value: capacity, other: 2);
         m_capacity = capacity;
@@ -30,6 +31,9 @@ public sealed class GpuChangedRows {
         m_reseats = (trackReseats ? new GpuUploadRuns?[history] : null);
         m_serials = new long[history];
         m_rows = new int[history];
+        if (reserveRuns) {
+            for (var slot = 0; (slot < history); slot++) { m_frames[slot] = new GpuUploadRuns(capacity: capacity); }
+        }
         Reader = new(owner: this);
     }
 

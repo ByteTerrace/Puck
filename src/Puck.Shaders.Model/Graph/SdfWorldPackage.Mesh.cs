@@ -95,6 +95,20 @@ public static partial class SdfWorldPackage {
     public const int MeshIrradianceLevelCount = 3;
     /// <summary>The secondary shadow role's cascade depth, sampled by the surface pass.</summary>
     public const string MeshShadowSecond = "meshShadowSecond";
+    /// <summary>The cascade set's cover entry's depth (<c>SdfMeshShadowCascades.CoverEntry</c>): the world's shelter from
+    /// the way a landing particle field drifts, sampled by the views and glass passes for <c>surface.sheltered</c> and by
+    /// the particle pass. Every interface that reads it binds it through <see cref="MeshShadowCoverMember"/>.</summary>
+    public const string MeshShadowCover = "meshShadowCover";
+    /// <summary>The pass-block value holding the cover entry's orthographic camera, four rows laid out as one camera of
+    /// <see cref="MeshShadowCascades"/> (<c>float4</c>, <see cref="MeshShadowCascadeRows"/>): the camera its layer was
+    /// drawn from, or zeros while no layer is drawn to read.</summary>
+    public const string MeshShadowCoverCamera = "meshShadowCoverCamera";
+    /// <summary>The pass-block value holding the texels along each side of the cover entry's depth, zero while the set
+    /// holds no cover, when every reader finds every point open (<c>uint</c>).</summary>
+    public const string MeshShadowCoverTexels = "meshShadowCoverTexels";
+    /// <summary>Gets the interface member the cover entry's depth binds at (<see cref="MeshShadowCover"/>), one declaration
+    /// every interface that reads it shares.</summary>
+    public static ShaderInterfaceMember MeshShadowCoverMember => ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: MeshShadowCover, type: ShaderValueType.Float4);
     /// <summary>The entries of a world's cascade set (<c>SdfMeshShadowCascades</c>), each with its own depth layers: the
     /// primary role's near and far, then the secondary role's, then the primary role's distant map.</summary>
     public const int MeshShadowEntries = 4;

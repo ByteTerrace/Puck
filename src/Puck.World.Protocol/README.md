@@ -170,7 +170,7 @@ not checked. A disposed
 (`world.endpoint.retired`) and cancels `Retired`.
 `IWorldStateView.cs` is the state half of the
 presentation view: the narrow reader, one cell by row ordinal, that the state
-mirror reads every presentation read of state through. `WorldStateMirror.cs` is
+mirror reads bindings through. `WorldStateMirror.cs` is
 that mirror, a flat slot table refreshed from each delivery's stamp, and
 `WorldDocumentStateView.cs` the view over a delivered definition and the field
 cells its snapshots carry, which a field row reads. A lattice `FieldCellDelta`
@@ -184,7 +184,9 @@ shape, appearance, authored initial values and paints unchanged. Reactions and
 travel inputs cross when their dependencies are readable too. A public row's
 seed data reaches every observer; restricted data reaches only admitted readers.
 Checked snapshots supply the current cells. Hydration reconstructs
-the separate state topologies from those disclosed declarations.
+the separate state topologies from those disclosed declarations. Shade reads follow
+the delivered float cells and their change journal directly. State and scatter
+reads can recover the original Q48.16 bits.
 `ApplyFieldCells` names the
 rows a snapshot moved, field rows and the document rows whose cells (with their
 trait clocks) ride the same channel, and `WorldStateMirror.Advance` re-reads

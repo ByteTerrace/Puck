@@ -19,6 +19,7 @@ namespace Puck.SdfVm;
 /// </summary>
 public sealed class SdfViewShade {
     private readonly Lock m_gate = new();
+
     private Bindings? m_bindings;
 
     /// <summary>Initializes a new instance of the <see cref="SdfViewShade"/> class.</summary>
@@ -56,7 +57,7 @@ public sealed class SdfViewShade {
                 return again;
             }
 
-            var built = new Bindings(shade: this, appearance: appearance, fallback: fallback, earlier: m_bindings);
+            var built = new Bindings(appearance: appearance, earlier: m_bindings, fallback: fallback, shade: this);
 
             Volatile.Write(location: ref m_bindings, value: built);
 
@@ -102,7 +103,9 @@ public sealed class SdfViewShade {
             Programs = Array.AsReadOnly(array: m_programs);
             GlassPrograms = Array.AsReadOnly(array: m_glassPrograms);
             Reads = appearance.ResolveShadeReads(bound: m_byMaterial);
-            DemandSignature = demand.Value;
+            Gloss = new SdfShadeGlossTable(materials: materials, programOf: index => m_byMaterial[index]);
+            demand.Add(value: Gloss.Signature);
+            SurfaceSignature = demand.Value;
         }
 
         /// <summary>Gets the palette the bindings were derived for.</summary>
@@ -117,9 +120,12 @@ public sealed class SdfViewShade {
         public IReadOnlyList<SdfShadeProgram> GlassPrograms { get; }
         /// <summary>Gets what the palette reads wearing these programs (<see cref="SdfAppearance.ResolveShadeReads(IReadOnlyList{SdfShadeProgram})"/>).</summary>
         public SdfShadeReads Reads { get; }
-        /// <summary>Gets the hash of each material's shadow demand under its bound program, which the surface pass's
-        /// signature folds.</summary>
-        public ulong DemandSignature { get; }
+        /// <summary>Gets each material's glossiest point under its bound program, which the view's gloss table carries
+        /// (<c>SdfWorldPackage.ShadeGloss</c>).</summary>
+        public SdfShadeGlossTable Gloss { get; }
+        /// <summary>Gets the hash of each material's shadow demand and glossiest point under its bound program, which the
+        /// surface pass's signature folds.</summary>
+        public ulong SurfaceSignature { get; }
 
         internal bool Holds(SdfAppearance appearance, SdfShadeProgram? fallback) =>
             (ReferenceEquals(objA: Appearance, objB: appearance) && ReferenceEquals(objA: Fallback, objB: fallback));
@@ -139,7 +145,7 @@ public sealed class SdfViewShade {
                 try {
                     composed = SdfShadeComposition.Over(over: shade.Program, under: own);
                 } catch (SdfShadeException error) {
-                    EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: view program {shade.Program.Name} replaces {own.Name}, since the two do not compose: {error.Message}]");
+                    EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[world.shaders: view program {shade.Program.Name} replaces {own.Name}, since the two do not compose: {error.Message}]");
                     composed = shade.Program;
                 }
             }

@@ -17,8 +17,9 @@ namespace Puck.SdfVm;
 /// </summary>
 public sealed class SdfShadeKernels {
     /// <summary>The kernels a set specializes, each with its plain counterpart that shades no program: the unsplit views
-    /// and glass kernels, and the binned views kernel that shades a binned view's tiles with programs.</summary>
-    public static IReadOnlyList<SdfKernel> Specialized { get; } = [SdfKernel.Views, SdfKernel.Glass, SdfKernel.ViewsShade];
+    /// and glass kernels, the binned views kernel that shades a binned view's tiles with programs, and the particle kernel
+    /// that draws an emitter's particles with its program's particle phase.</summary>
+    public static IReadOnlyList<SdfKernel> Specialized { get; } = [SdfKernel.Views, SdfKernel.Glass, SdfKernel.ViewsShade, SdfKernel.Particles];
 
     private readonly SdfShadeProgram[] m_programs;
     private readonly SdfKernelSource?[] m_sources;
@@ -78,7 +79,7 @@ public sealed class SdfShadeKernels {
     public uint Ready { get; }
 
     /// <summary>Every specialized kernel's readiness bit.</summary>
-    public const uint AllReady = (SdfShadeHlsl.ReadyViews | SdfShadeHlsl.ReadyGlass | SdfShadeHlsl.ReadyViewsBinned);
+    public const uint AllReady = (SdfShadeHlsl.ReadyViews | SdfShadeHlsl.ReadyGlass | SdfShadeHlsl.ReadyViewsBinned | SdfShadeHlsl.ReadyParticles);
 
     /// <summary>Returns a specialized kernel's readiness bit: the bit a material's readiness word carries when its program's
     /// published unit holds that kernel, which the kernel's interpreter tests to leave the material to the unit
@@ -90,6 +91,7 @@ public sealed class SdfShadeKernels {
         SdfKernel.Views => SdfShadeHlsl.ReadyViews,
         SdfKernel.Glass => SdfShadeHlsl.ReadyGlass,
         SdfKernel.ViewsShade => SdfShadeHlsl.ReadyViewsBinned,
+        SdfKernel.Particles => SdfShadeHlsl.ReadyParticles,
         _ => throw new ArgumentOutOfRangeException(paramName: nameof(kernel), actualValue: kernel, message: "Not a specialized kernel."),
     };
     /// <summary>Gets the canonical programs, ordered by identity.</summary>

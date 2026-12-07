@@ -1001,9 +1001,21 @@
                 "default": 0
               },
               "lands": {
-                "description": "Whether a particle lands on the world\u0027s ground window (WorldRenderGround): one below the highest surface over it, along the way it came, is not drawn, so none falls under a roof or through the ground. Absent is false: a particle is hidden only by the surfaces a view draws in front of it. In a world with no ground window nothing stands over any particle.",
-                "type": "boolean",
-                "default": false
+                "description": "How a particle lands (WorldRenderParticleLanding): it stops on the surface its view shows where it falls behind it, and none falls where the world shelters it from the way the field drifts. Absent, nothing lands: a particle is hidden only by the surfaces a view draws in front of it.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "texels": {
+                    "description": "The texels along each side of the shelter\u0027s layer, a power of two from MinTexels through MaxTexels: finer follows thinner covers. Absent is 512.",
+                    "type": "integer",
+                    "default": 512
+                  }
+                },
+                "additionalProperties": false,
+                "default": null,
+                "title": "WorldRenderParticleLanding"
               },
               "burst": {
                 "description": "What a particle throws where it lands (WorldRenderParticleBurst). Absent throws nothing. Read only while Lands.",
@@ -1046,13 +1058,23 @@
               },
               "at": {
                 "$ref": "#/$defs/DocumentVector3",
-                "description": "The world position the cell stands at: every view draws that one cell, whose density is cut, holding its size, where it would pass the frame\u0027s share of particles. A particle that leaves it by one face returns by the opposite one, and one that lands is hidden only below the surface under it, since it comes from its cell and not from the sky. Absent, the field fills a cell about each view.",
+                "description": "The world position the cell stands at: every view draws that one cell, whose density is cut, holding its size, where it would pass the frame\u0027s share of particles. A particle that leaves it by one face returns by the opposite one, and one that lands takes no shelter, since it comes from its cell and not from the sky: it lands on whatever its view shows below it. Absent, the field fills a cell about each view.",
                 "default": null
               },
               "accelerates": {
                 "description": "Whether a particle starts each crossing of the cell\u0027s fastest axis at rest and gathers speed steadily, crossing in the time Velocity gives, as a thing let fall does: its speed there runs from nothing to twice the velocity\u0027s. Absent is false, a steady drift.",
                 "type": "boolean",
                 "default": false
+              },
+              "yaw": {
+                "description": "The turn of the cell about the world\u0027s up, degrees, so its axes lie along an edge that runs across the world\u0027s (a drip line under a diagonal eave). Extent and the fastest axis are the turned cell\u0027s; Velocity stays in world axes. Absent is zero.",
+                "type": "number",
+                "default": 0
+              },
+              "shade": {
+                "$ref": "#/$defs/ShadeReference",
+                "description": "The shade program whose particle phase gives the light each particle returns, written once a particle (its light, what every texel of its streak adds at full coverage) from its particle.* members: the light arriving at it, the share of the exposure a texel holds it for, its speed, place, age and piece, and Scatter and Emission. Absent, a particle returns its emission and its scatter of the light arriving at it, each spread over its streak by that share, as a drop does.",
+                "default": null
               }
             },
             "required": [
@@ -1064,35 +1086,6 @@
             "title": "WorldRenderParticles"
           },
           "default": null
-        },
-        "ground": {
-          "description": "The window of the world\u0027s ground lattice the renderer follows (WorldRenderGround), which tells a landing particle and a shading program what stands over a point. Absent derives none, and every reader finds nothing over any point.",
-          "type": [
-            "object",
-            "null"
-          ],
-          "properties": {
-            "reach": {
-              "description": "How far the window reaches each way from the eye, positive. The window is derived a few metres wider, and one round the eye takes its place as the eye moves.",
-              "type": "number"
-            },
-            "cell": {
-              "description": "The edge of one column, in [0.05, 4]: finer follows smaller covers and costs more to derive and carry. Absent is a quarter of a metre.",
-              "type": "number",
-              "default": 0.25
-            },
-            "top": {
-              "description": "The height a column\u0027s search starts from: a column holds the highest surface below it. Absent is 300.",
-              "type": "number",
-              "default": 300
-            }
-          },
-          "required": [
-            "reach"
-          ],
-          "additionalProperties": false,
-          "default": null,
-          "title": "WorldRenderGround"
         },
         "shade": {
           "$ref": "#/$defs/ShadeReference",
@@ -7706,6 +7699,20 @@
                         "null"
                       ],
                       "default": null
+                    },
+                    "flux": {
+                      "description": "The optional pair of rows receiving the signed transfers through each cell, along X and Z.",
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "default": null
                     }
                   },
                   "required": [
@@ -7855,18 +7862,22 @@
                   "title": "WorldLatticeFillScatter"
                 },
                 {
-                  "description": "A stroke along a path: every cell whose XZ centre lies within half of Width of the polyline through Points takes Value, and a cell within Falloff beyond that edge moves toward it by the share of the falloff it lies inside, so a way, a stream or a hedge paints as one continuous band with a soft edge. Distances are exact in Q48.16, so the fill is bit-identical everywhere.",
+                  "description": "A stroke along a path: every cell whose XZ centre lies within half of Width of the polyline through Points takes the value at its nearest point, and a cell within Falloff beyond that edge moves toward it by the share of the falloff it lies inside, so a way, a stream or a hedge paints as one continuous band with a soft edge. Distances are exact in Q48.16, so the fill is bit-identical everywhere.",
                   "properties": {
                     "$type": {
                       "const": "stroke"
                     },
-                    "value": {
-                      "description": "The value written along the stroke\u0027s core.",
-                      "type": "number"
-                    },
                     "width": {
                       "description": "The core\u0027s whole width, in world units; positive.",
                       "type": "number"
+                    },
+                    "value": {
+                      "description": "The constant value along the stroke\u0027s core when no point values are supplied.",
+                      "type": [
+                        "number",
+                        "null"
+                      ],
+                      "default": null
                     },
                     "falloff": {
                       "description": "The soft edge\u0027s width beyond each side of the core, in world units; zero for a hard edge.",
@@ -7885,13 +7896,23 @@
                         "maxItems": 3
                       }
                     },
+                    "values": {
+                      "description": "Gets the optional values at the path\u0027s points.",
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "number"
+                      },
+                      "default": null
+                    },
                     "field": {
                       "description": "Gets the filled row\u0027s name -- compile-stamped, never authored inside a trait.",
                       "type": "string"
                     }
                   },
                   "required": [
-                    "value",
                     "width",
                     "points"
                   ],
@@ -8181,6 +8202,27 @@
                   },
                   "additionalProperties": false,
                   "title": "WorldLatticeFillDraw"
+                },
+                {
+                  "description": "Searches upward from each column of the lattice origin plane in the authority\u0027s solid field.",
+                  "properties": {
+                    "$type": {
+                      "const": "cover"
+                    },
+                    "top": {
+                      "description": "The world Y limit of the search, in metres.",
+                      "type": "number"
+                    },
+                    "field": {
+                      "description": "Gets the filled row\u0027s name -- compile-stamped, never authored inside a trait.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "top"
+                  ],
+                  "additionalProperties": false,
+                  "title": "WorldLatticeFillCover"
                 }
               ],
               "title": "WorldLatticeFill"
@@ -10958,6 +11000,27 @@
       "additionalProperties": false,
       "title": "SdfResidencyParking"
     },
+    "SdfParticleQuality": {
+      "description": "The particles one view draws on a device: how many its emitters may generate together, and how fine the light they add is.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "budget": {
+          "description": "The most particles the view\u0027s emitters generate together, shared out by need, from MinBudget through MaxParticles.",
+          "type": "integer",
+          "default": 262144
+        },
+        "lightTexel": {
+          "description": "The output pixels a texel of the particles\u0027 light spans along each side: 1 draws a particle as thin as a pixel at four times the buffer and its atomics, 2 draws it at least two pixels wide.",
+          "type": "integer",
+          "default": 2
+        }
+      },
+      "additionalProperties": false,
+      "title": "SdfParticleQuality"
+    },
     "WorldQualityPreset": {
       "type": [
         "object",
@@ -11096,6 +11159,11 @@
         "parking": {
           "$ref": "#/$defs/SdfResidencyParking",
           "description": "The residency-parking timings on this device (SdfResidencyParking): pressed/let-go wait, idle wait, parked-lighting lifetime and wake hold, in seconds. Absent runs None.",
+          "default": null
+        },
+        "particles": {
+          "$ref": "#/$defs/SdfParticleQuality",
+          "description": "The particles a view draws on this device (SdfParticleQuality): how many its emitters generate together and the output pixels a texel of their light spans. Absent runs Default.",
           "default": null
         }
       },
@@ -13709,12 +13777,13 @@
       "title": "SdfShadeParameter"
     },
     "SdfShadePhase": {
-      "description": "The entry points of a material\u0027s presentation program, in the order a pixel runs them: the surface, each light of its walk, the composition of the lit colour, then the ink drawn over it.",
+      "description": "The entry points of a presentation program: a material\u0027s, in the order a pixel runs them (the surface, each light of its walk, the composition of the lit colour, then the ink drawn over it), and a particle emitter\u0027s (the light one generated particle returns, which the particle pass spreads along its streak).",
       "enum": [
         "Surface",
         "Light",
         "Compose",
-        "Ink"
+        "Ink",
+        "Particle"
       ],
       "title": "SdfShadePhase"
     },
@@ -20703,6 +20772,16 @@
         "gain": {
           "$ref": "#/$defs/BindableScalar",
           "description": "The feed gain (1 = unity), as a literal, state binding or keys on a clock, bounded by MaxLevel. Publication resolves the live value without restarting the emitter."
+        },
+        "open": {
+          "description": "The share of Gain heard while the listener stands in the open (listener.sheltered of zero), in [0, 1]. Absent is one.",
+          "type": "number",
+          "default": 1
+        },
+        "sheltered": {
+          "description": "The share of Gain heard while the listener stands wholly sheltered (listener.sheltered of one), in [0, 1]; between the two the share follows the listener\u0027s shelter linearly. Absent is one, so a feed that names neither plays its gain wherever the listener stands. listener.sheltered is the share of the world\u0027s shelter layer about the listener that is covered from the way a landing particle field drifts (WorldRenderParticleLanding), zero in a world with none.",
+          "type": "number",
+          "default": 1
         }
       },
       "required": [

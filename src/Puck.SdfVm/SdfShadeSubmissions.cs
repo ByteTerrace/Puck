@@ -112,6 +112,22 @@ public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
         Capture(pipelines: pipelines, plan: plan, residency: residency, slot: slot);
         return new SdfShadeSelection(pipelines: pipelines, residency: residency, plain: !priced);
     }
+    // The door a particle recording takes its kernels through: the residency's published units that hold the particle
+    // kernel, pinned by the capture with the particle programs the recording may execute, as RecordSelection pins a views
+    // recording's. An emitter whose program no returned unit holds draws with the residency's particle interpreter, and
+    // one with no program with its plain kernel (SdfSkyRecorder.DispatchParticles).
+    internal SdfShadePipelines[] RecordParticles(int slot, SdfWorldResidency residency, IReadOnlyList<string> identities) {
+        ArgumentNullException.ThrowIfNull(residency);
+        ArgumentNullException.ThrowIfNull(identities);
+        var pipelines = Subset(units: residency.ShadeSelection, state: SdfKernel.Particles, keep: static (unit, kernel) => unit.Holds(kernel: kernel));
+
+        if ((identities.Count == 0) && (pipelines.Length == 0)) {
+            m_slots.Withdraw(slot: slot);
+        } else {
+            m_slots.Record(slot: slot, result: new SdfShadeSubmission(identities: identities, pipelines: pipelines, residency: residency));
+        }
+        return pipelines;
+    }
     // The units a filter keeps, in order: the array itself when it keeps every unit, so a steady recording allocates
     // nothing.
     private static SdfShadePipelines[] Subset<TState>(SdfShadePipelines[] units, TState state, Func<SdfShadePipelines, TState, bool> keep) {

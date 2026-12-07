@@ -5,13 +5,20 @@
 // motes of its form bands (frame/sdf-form-band.hlsli), the two births this pass draws.
 // - An emitter's particle stands at a closed form of its emitter's seed, its index and the emitter's drift, and is drawn
 //   as a streak from where it stands back along its own velocity over the emitter's exposure, the path it covers while a
-//   shutter that long is open; an exposure of zero draws a point. It returns the light that reaches it by the emitter's
-//   scatter (the sky's about it and each point light's whose cell of the light grid holds it, sdfParticleIncident) and
-//   adds the emitter's emission, less what the air takes on the way to the eye.
-// - A particle of an emitter that lands reads the frame's ground window (frame/sdf-ground-lattice.hlsli): below the
-//   highest surface over it, or having passed below one on the way it came (sdfParticleShadowed), it is not drawn, and
-//   its streak ends at the surface. For the life of the emitter's burst it draws instead as the burst's particles
-//   leaving the place it met the surface, each on an arc that is a closed form of how long ago it landed.
+//   shutter that long is open; an exposure of zero draws a point. What it returns is its emitter's program's particle
+//   phase where the emitter names one, else the engine's response: its emitter's scatter of the light that reaches it (the
+//   sky's about it and each point light's whose cell of the light grid holds it, sdfParticleIncident) and its emission,
+//   spread over its streak by the share of the exposure each texel holds it for (sdfParticleLight); then less what the
+//   air takes on the way to the eye. The recorder dispatches each emitter's particles as one run, its first particle
+//   pushed: this kernel interprets a program, a program's unit specializes it, and the plain kernel
+//   (sdf-particles-plain.comp.hlsl) draws the engine's response and the motes.
+// - A particle of an emitter that lands and stands behind the surface its pixel shows walks its path back across the
+//   view's depth to where it crossed in front of that surface (sdfParticleLanded): that is where it landed and how long
+//   ago, and its streak ends there. For the life of the emitter's burst it draws instead as the burst's particles leaving
+//   the place along the surface's normal from its visibility record, each on an arc that is a closed form of how long
+//   ago it landed. A field that follows the views is not drawn in the world's shelter (frame/sdf-shadow-cascade.hlsli,
+//   the cascade set's cover entry, drawn along the field's velocity); an anchored field comes from under its own edge and
+//   takes none.
 // - A mote is born on its band's real surface as this frame draws it, where the band's front reaches (sdfFormBandAhead,
 //   the cut's own formula), so it leaves the surface exactly where the edge dissolves it or settles onto it exactly as
 //   the edge builds it, and flies a path of drift, rise and swirl (sdfParticleMote). It draws as a glowing point.
@@ -22,11 +29,21 @@
 //   other into the light seen directly.
 // The composite adds the light before the exposure, outside the temporal history, so the bloom spreads it.
 #include "sdf-sky-pass.hlsli"
+// What a program's ops read (its shapes, patterns, lines and layers), as the views and glass stages include it.
+#include "../field/sdf-program.hlsli"
+#include "../shade/sdf-material.hlsli"
+#include "../shade/sdf-style.hlsli"
+#include "../shade/sdf-sky-lighting.hlsli"
+#include "../shade/sdf-light.hlsli"
+#include "../field/sdf-point.hlsli"
+#include "../field/sdf-shapes.hlsli"
+#include "../shade/shade-layers.hlsli"
+#include "../isa/sdf-shade.hlsli"
 #include "../frame/sdf-lights.hlsli"
 #include "../frame/sdf-mesh.hlsli"
 #include "../frame/sdf-form-band.hlsli"
 #include "../frame/sdf-particle-emitter.hlsli"
-#include "../frame/sdf-ground-lattice.hlsli"
+#include "../frame/sdf-shadow-cascade.hlsli"
 #include "../frame/sdf-glass-tiles.hlsli"
 #include "../frame/sdf-particle-light.hlsli"
 
@@ -38,8 +55,10 @@
 #define SDF_PARTICLE_NEAR_FADE 8.0
 // The most point lights of a light-grid cell one particle gathers.
 #define SDF_PARTICLE_MAX_LIGHTS 16u
-// The most columns of the ground window a landing particle's way back is tested over.
-#define SDF_PARTICLE_LAND_TAPS 8u
+// The even steps a landing particle's way back is walked in, then the halvings that close on where it crossed in front
+// of the surface its view shows.
+#define SDF_PARTICLE_LAND_STEPS 8u
+#define SDF_PARTICLE_LAND_HALVINGS 4u
 // A disc's area over the square its diameter spans: a point is drawn at its disc's light.
 #define SDF_PARTICLE_DISC 0.785398163397
 
@@ -99,26 +118,94 @@ float sdfParticleGlassFront(uint2 pixel, bool listed) {
 
     return sdfGlassTileFront(sdfGlassTiles, sdfGlassImage, render, passGroup.imageExtent);
 }
-// Whether a falling point passed below a surface on the way it came: its path is walked back from `from` a column of
-// the ground window at a time, until it stands above the window's highest surface or SDF_PARTICLE_LAND_TAPS columns
-// are spent. A point that falls straight down came only through its own column, which its caller has read.
-bool sdfParticleShadowed(SdfGroundWindow ground, float3 from, float3 velocity) {
-    float rise = (ground.highest - from.y);
-    float fall = -velocity.y;
+// A particle's place `seconds` before now, view-relative, from its place now (`head`) and its velocity: back along its
+// velocity, and for one gathering speed under `accel` (its acceleration, metres a second squared) by its closed form.
+float3 sdfParticleBefore(float3 head, float3 velocity, float3 accel, float seconds) {
+    return ((head - (velocity * seconds)) + (accel * (0.5 * seconds * seconds)));
+}
+// Where a view-relative point shows: the output pixel under it and its distance from the eye. False for a point at or
+// behind the near plane or off the image.
+bool sdfParticleShown(ViewportData view, float3 relative, out uint2 pixel, out float distance) {
+    float depth = dot(relative, view.forward.xyz);
 
-    if (!(rise > 0.0) || !(fall > 1.0e-4)) { return false; }
+    pixel = uint2(0u, 0u);
+    distance = length(relative);
+    if (depth <= worldNearDistance(view)) { return false; }
 
-    float seconds = (rise / fall);
-    uint taps = min(uint(ceil((length(velocity.xz) * seconds) / ground.cell)), SDF_PARTICLE_LAND_TAPS);
-    bool shadowed = false;
+    float2 at = sdfParticlePixel(view, relative, depth);
+
+    if (any(at < 0.0) || any(at >= float2(passGroup.extent))) { return false; }
+    pixel = uint2(at);
+    return true;
+}
+// How far a point `distance` metres from the eye stands behind the surface its pixel shows: negative in front of it, and
+// in front of a pixel that shows no surface.
+float sdfParticleBehind(uint2 pixel, float distance) {
+    float surface = sdfSkyPassSurfaceDistance(pixel);
+
+    return ((surface > 0.0) ? (distance - surface) : -1.0);
+}
+// The unit normal of the surface an output pixel shows, from the visibility record of the render pixel under it; up where
+// the record holds none.
+float3 sdfParticleSurfaceNormal(uint2 pixel) {
+    uint2 grid = max(passGroup.imageExtent, uint2(1u, 1u));
+    uint2 render = min(((pixel * passGroup.imageExtent) / max(passGroup.extent, uint2(1u, 1u))), (grid - 1u));
+    float3 normal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[sdfVisibilityRecord(render, 0u, passGroup.imageExtent) + SdfVisibilityNormalWord]);
+
+    return ((dot(normal, normal) > 0.0) ? normalize(normal) : float3(0.0, 1.0, 0.0));
+}
+// Where a particle that stands behind the surface its pixel shows met a surface, within the last `reach` seconds: its
+// path is walked back in SDF_PARTICLE_LAND_STEPS even steps to the first place it stood in front of the surface its pixel
+// shows, then SDF_PARTICLE_LAND_HALVINGS halvings close on the crossing. A crossing where the surface stands about as far
+// as the particle is a landing: 1, with the seconds since it landed, the place (view-relative) and its pixel. One where
+// the particle passes behind something far in front of it (an edge it falls past), or a walk that leaves the image, is
+// no landing: 0, and the particle draws as one in flight. A walk that finds it nowhere in front of what its pixels show
+// is -1: it landed before anything it draws, or stands hidden all the way.
+int sdfParticleLanded(ViewportData view, float3 head, float3 velocity, float3 accel, float reach, out float since, out float3 place, out uint2 placePixel) {
+    since = 0.0;
+    place = head;
+    placePixel = uint2(0u, 0u);
+    if (!(reach > 0.0)) { return -1; }
+
+    float behindAt = 0.0;
+    float frontAt = -1.0;
+    uint2 pixel;
+    float distance;
 
     [loop]
-    for (uint tap = 1u; (tap <= taps); tap++) {
-        float3 at = (from - (velocity * (seconds * (float(tap) / float(taps)))));
+    for (uint step = 1u; (step <= SDF_PARTICLE_LAND_STEPS); step++) {
+        float seconds = (reach * (float(step) / float(SDF_PARTICLE_LAND_STEPS)));
 
-        if (at.y < sdfGroundHeight(ground, at.xz)) { shadowed = true; }
+        if (!sdfParticleShown(view, sdfParticleBefore(head, velocity, accel, seconds), pixel, distance)) { return 0; }
+        if (sdfParticleBehind(pixel, distance) <= 0.0) {
+            frontAt = seconds;
+            break;
+        }
+        behindAt = seconds;
     }
-    return shadowed;
+    if (frontAt < 0.0) { return -1; }
+    [loop]
+    for (uint halving = 0u; (halving < SDF_PARTICLE_LAND_HALVINGS); halving++) {
+        float seconds = (0.5 * (behindAt + frontAt));
+
+        if (sdfParticleShown(view, sdfParticleBefore(head, velocity, accel, seconds), pixel, distance) && (sdfParticleBehind(pixel, distance) > 0.0)) {
+            behindAt = seconds;
+        } else {
+            frontAt = seconds;
+        }
+    }
+
+    float3 behindPlace = sdfParticleBefore(head, velocity, accel, behindAt);
+    float3 frontPlace = sdfParticleBefore(head, velocity, accel, frontAt);
+
+    if (!sdfParticleShown(view, behindPlace, pixel, distance)) { return 0; }
+    // A path that pierces the surface stands within a step of it on the far side; one that passes behind an edge stands
+    // as far behind it as the edge stands in front.
+    if (sdfParticleBehind(pixel, distance) > ((2.0 * length(frontPlace - behindPlace)) + 0.05 + (0.01 * distance))) { return 0; }
+    since = (0.5 * (behindAt + frontAt));
+    place = (0.5 * (behindPlace + frontPlace));
+    placePixel = pixel;
+    return 1;
 }
 // The share of a segment from `from` to `to`, in output pixels, that lies on an image `extent` pixels across, as the
 // first and last fractions of its length there (Liang-Barsky); empty (x >= y) where none of it does.
@@ -140,28 +227,21 @@ float2 sdfParticleOnImage(float2 from, float2 to, float2 extent) {
     }
     return shown;
 }
-// The seconds since a falling particle passed the level `rise` metres above it: `rise` over its steady `fall`, or,
-// for one `gathering` speed down the vertical, by the closed form of its fall from rest. Negative for a gathering
-// particle whose crossing began below that level, which never passed it.
-float sdfParticleSince(SdfParticle placed, bool gathering, float rise, float fall) {
-    if (!gathering) { return (rise / fall); }
-
-    float fallen = ((0.5 * placed.gathers) * (placed.since * placed.since));
-
-    return ((fallen < rise) ? -1.0 : (placed.since - sqrt((2.0 * (fallen - rise)) / placed.gathers)));
-}
 // Adds one streak's light: from `head` to `tail`, view-relative, `width` metres wide, returning `light` over its
 // whole length. The part in front of the near plane is walked a texel of the light's grid at a time; a step more than
 // `slack` metres behind the surface its pixel shows is hidden, and one behind the glass its pixel shows adds into the
 // light behind the glass. `glass` is whether the frame's glass tiles list any tile.
-void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width, float3 light, float slack, bool glass) {
+// A streak from `head` to `tail`, view-relative, cut to the part in front of the near plane and projected: its ends'
+// depths along the view's forward axis and places in output pixels. False where none of it lies in front of the plane.
+bool sdfParticleProject(ViewportData view, inout float3 head, inout float3 tail, out float headDepth, out float tailDepth,
+    out float2 headPixel, out float2 tailPixel) {
     float near = worldNearDistance(view);
-    float headDepth = dot(head, view.forward.xyz);
-    float tailDepth = dot(tail, view.forward.xyz);
 
-    if (max(headDepth, tailDepth) <= near) { return; }
-
-    // The part of the streak in front of the near plane.
+    headDepth = dot(head, view.forward.xyz);
+    tailDepth = dot(tail, view.forward.xyz);
+    headPixel = float2(0.0, 0.0);
+    tailPixel = float2(0.0, 0.0);
+    if (max(headDepth, tailDepth) <= near) { return false; }
     if (headDepth < near) {
         head = lerp(head, tail, ((near - headDepth) / (tailDepth - headDepth)));
         headDepth = near;
@@ -169,9 +249,45 @@ void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width,
         tail = lerp(tail, head, ((near - tailDepth) / (headDepth - tailDepth)));
         tailDepth = near;
     }
+    headPixel = sdfParticlePixel(view, head, headDepth);
+    tailPixel = sdfParticlePixel(view, tail, tailDepth);
+    return true;
+}
+// A projected streak in texels of the light's grid: its length, and its width (`width` metres) at its middle's depth.
+void sdfParticleTexels(ViewportData view, float headDepth, float tailDepth, float2 headPixel, float2 tailPixel, float width,
+    out float lengthTexels, out float widthTexels) {
+    float texel = sdfParticleLightTexelPixels();
 
-    float2 headPixel = sdfParticlePixel(view, head, headDepth);
-    float2 tailPixel = sdfParticlePixel(view, tail, tailDepth);
+    lengthTexels = (length(tailPixel - headPixel) / texel);
+    widthTexels = (((width / (max((0.5 * (headDepth + tailDepth)), worldNearDistance(view)) * view.right.w)) * (0.5 * float(passGroup.extent.y))) / texel);
+}
+// The share of its exposure a streak holds its particle in each texel it covers: the particle's width over the
+// streak's length as the light's grid sees them (Garg and Nayar's streak opacity), so a streak's whole light is its
+// particle's however long the exposure draws it, and one seen end-on, or a point, holds it whole. A particle's program
+// reads it as `particle.share`; the engine's response spreads the particle's light by it (sdfParticleLight).
+float sdfParticleShare(ViewportData view, float3 head, float3 tail, float width) {
+    float headDepth;
+    float tailDepth;
+    float2 headPixel;
+    float2 tailPixel;
+
+    if (!sdfParticleProject(view, head, tail, headDepth, tailDepth, headPixel, tailPixel)) { return 1.0; }
+
+    float lengthTexels;
+    float widthTexels;
+
+    sdfParticleTexels(view, headDepth, tailDepth, headPixel, tailPixel, width, lengthTexels, widthTexels);
+    return saturate(widthTexels / max(lengthTexels, widthTexels));
+}
+void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width, float3 light, float slack, bool glass) {
+    float near = worldNearDistance(view);
+    float headDepth;
+    float tailDepth;
+    float2 headPixel;
+    float2 tailPixel;
+
+    if (!sdfParticleProject(view, head, tail, headDepth, tailDepth, headPixel, tailPixel)) { return; }
+
     float2 low = min(headPixel, tailPixel);
     float2 high = max(headPixel, tailPixel);
     float2 extent = float2(passGroup.extent);
@@ -181,12 +297,16 @@ void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width,
     light *= saturate(((0.5 * (headDepth + tailDepth)) - near) / (SDF_PARTICLE_NEAR_FADE * near));
     if (!any(light > 0.0)) { return; }
 
-    // The streak in texels of the light's grid, half the output's: its length, and its width at its middle's depth. A
-    // step adds the texels it covers, its width by its share of the length, each at most the two texels a splat spreads
-    // over, so a point or a streak nearer than that draws as wholly covering its splat. Only the part on the image is
-    // walked (sdfParticleOnImage), so a streak passing beside the eye spends its steps where it shows.
-    float lengthTexels = (0.5 * length(tailPixel - headPixel));
-    float widthTexels = (0.5 * ((width / (max((0.5 * (headDepth + tailDepth)), near) * view.right.w)) * (0.5 * extent.y)));
+    // The streak in texels of the light's grid (sdfParticleTexels). A step adds `light`, what every texel the streak covers
+    // holds at full coverage (sdfParticleLight), times the texels it covers: its width by its share of the length, each
+    // at most the two texels a splat spreads over, so a point or a streak nearer than that draws as wholly covering its
+    // splat. Only the part on the image is walked (sdfParticleOnImage), so a streak passing beside the eye spends its
+    // steps where it shows.
+    float lengthTexels;
+    float widthTexels;
+
+    sdfParticleTexels(view, headDepth, tailDepth, headPixel, tailPixel, width, lengthTexels, widthTexels);
+
     float spread = min(widthTexels, 2.0);
     float2 shown = sdfParticleOnImage(headPixel, tailPixel, extent);
 
@@ -215,6 +335,71 @@ void sdfParticleStreak(ViewportData view, float3 head, float3 tail, float width,
         sdfParticleLightSplat(pixel, share, (((front > 0.0) && (distance > front)) ? SdfParticleLightBehind : SdfParticleLightDirect));
     }
 }
+// One piece of a particle (its own streak, or a piece its landing threw) as its emitter's program reads it, its
+// particle.* inputs (SdfShadeOps.Inputs): the light arriving at it toward the eye per unit of scatter, the share of the
+// exposure each texel of its streak holds it for, its velocity, its place in the world and distance from the eye, the
+// seconds since it landed (negative while it falls), which piece it is, a hash of it in [0, 1), and its emitter's
+// scatter and emission.
+struct SdfParticlePiece {
+    float3 incident;
+    float share;
+    float3 velocity;
+    float3 position;
+    float distance;
+    float landed;
+    float piece;
+    float random;
+    float3 scatter;
+    float3 emission;
+};
+// The light a piece returns at full coverage, which every texel of its streak adds by the share of the texel it covers
+// (sdfParticleStreak): its emitter's program's particle phase where the emitter names one (its binding at the vector
+// `shade` of the program's words, SdfFrameSampled.EmitterShadeWord), else the engine's response, the piece's emission
+// and its scatter of the light arriving at it, each spread over its streak by its share. The plain kernel holds the
+// engine's response alone; the recorder dispatches an emitter that names a program on its unit's specialization or the
+// interpreter (SdfSkyRecorder.DispatchParticles), and an output the program leaves unwritten keeps the engine's.
+float3 sdfParticleLight(uint shade, SdfParticlePiece piece) {
+    float3 engine = ((piece.emission + (piece.scatter * piece.incident)) * piece.share);
+#if defined(SDF_SHADE_EMPTY)
+    return engine;
+#else
+    if (shade == 0u) { return engine; }
+
+    SdfShadeBinding binding = (SdfShadeBinding)0;
+
+    binding.range = sdfWords[shade];
+    if (binding.range.y == 0u) { return engine; }
+    binding.arm = sdfShadeArm(binding.range.xy);
+    if ((SDF_SHADE_ARMS != 0u) && (binding.arm == 0u)) { return engine; }
+
+    SdfShadeStamp stamp = (SdfShadeStamp)0;
+
+    sdfShadeSet_particle_incident(stamp, piece.incident);
+    sdfShadeSet_particle_share(stamp, piece.share);
+    sdfShadeSet_particle_speed(stamp, length(piece.velocity));
+    sdfShadeSet_particle_velocity(stamp, piece.velocity);
+    sdfShadeSet_particle_position(stamp, piece.position);
+    sdfShadeSet_particle_distance(stamp, piece.distance);
+    sdfShadeSet_particle_landed(stamp, piece.landed);
+    sdfShadeSet_particle_piece(stamp, piece.piece);
+    sdfShadeSet_particle_random(stamp, piece.random);
+    sdfShadeSet_particle_scatter(stamp, piece.scatter);
+    sdfShadeSet_particle_emission(stamp, piece.emission);
+    sdfShadeSet_clock(stamp, passGroup.flowClock);
+    sdfShadeSet_lanes_world0(stamp, passGroup.worldLanes.x);
+    sdfShadeSet_lanes_world1(stamp, passGroup.worldLanes.y);
+    sdfShadeSet_lanes_world2(stamp, passGroup.worldLanes.z);
+    sdfShadeSet_lanes_world3(stamp, passGroup.worldLanes.w);
+
+    SdfShadeOutputs outputs;
+
+    sdfShadeExecute4(binding, stamp, (SdfShadeCarry)0, outputs);
+
+    float3 written = asfloat(outputs.o0.xyz);
+
+    return ((((outputs.assigned & 1u) != 0u) && all(isfinite(written))) ? max(written, 0.0) : engine);
+#endif
+}
 // Draws an emitter's particle, `index` among the frame's emitters' particles.
 void sdfParticleEmitted(uint index, uint emitters, ViewportData view, bool glass) {
     int found = sdfParticleEmitterOf(index, emitters);
@@ -237,92 +422,127 @@ void sdfParticleEmitted(uint index, uint emitters, ViewportData view, bool glass
     float3 tail = (head - (placed.velocity * exposure));
     uint flags = sdfFrameSampled[word + SDF_PARTICLE_EMITTER_FLAGS_WORD];
 
-    // Where an emitter's particles land: the seconds since this one met the surface (negative while it flies) and the
-    // place it met it, view-relative. A particle below the surface over its own column fell into that column from where
-    // its velocity carried it, whose surface is the one it met; one whose way there lay below that surface met a
-    // column's side instead and draws nothing.
+    // Where an emitter's particles land: the seconds since this one met the surface (negative while it flies), the place
+    // it met it, view-relative, and the surface's normal there; and how open it stands to the way its field falls.
     float landed = -1.0;
     float3 landing = head;
+    float3 normal = float3(0.0, 1.0, 0.0);
     uint thrown = 0u;
     float4 burst = float4(0.0, 0.0, 0.0, 0.0);
+    float open = 1.0;
 
     if ((flags & SDF_PARTICLE_EMITTER_LANDS_FLAG) != 0u) {
-        SdfGroundWindow ground = sdfGroundWindowLoad();
+        uint count = min(sdfFrameSampled[word + SDF_PARTICLE_EMITTER_BURST_COUNT_WORD], SDF_PARTICLE_MAX_BURST);
+        uint2 pixel;
+        float distance;
 
-        if (ground.heights != 0u) {
-            float3 world = (view.position.xyz + head);
-            float fall = -placed.velocity.y;
-            float over = sdfGroundHeight(ground, world.xz);
-            float3 from = world;
-            // A particle gathering speed down the vertical passed each level by its own closed form.
+        burst = sdfParticleEmitterFloats(word + SDF_PARTICLE_EMITTER_BURST_WORD);
+
+        float life = (((count > 0u) && (burst.x > 0.0)) ? burst.x : 0.0);
+
+        // A particle behind the surface its pixel shows met it, or something in front of it, on the way it came: its streak
+        // and its burst reach back no further than the longer of the exposure and the burst's life.
+        if (sdfParticleShown(view, head, pixel, distance) && (sdfParticleBehind(pixel, distance) > (0.02 + (0.005 * distance)))) {
+            // A particle gathering speed down the vertical walks back by its own closed form, no further than its fall began.
             bool gathering = ((placed.gathers > 0.0) && (min(sdfFrameSampled[word + SDF_PARTICLE_EMITTER_AXIS_WORD], 2u) == 1u));
+            float down = ((asfloat(sdfFrameSampled[word + SDF_PARTICLE_EMITTER_VELOCITY_WORD + 1u]) < 0.0) ? -1.0 : 1.0);
+            float3 accel = (gathering ? float3(0.0, (down * placed.gathers), 0.0) : float3(0.0, 0.0, 0.0));
+            float reach = (gathering ? min(max(life, exposure), placed.since) : max(life, exposure));
+            uint2 met;
+            int found = sdfParticleLanded(view, head, placed.velocity, accel, reach, landed, landing, met);
 
-            if (world.y < over) {
-                if (!(fall > 1.0e-4)) { return; }
-
-                float2 met = (world.xz - (placed.velocity.xz * sdfParticleSince(placed, gathering, (over - world.y), fall)));
-                float surface = sdfGroundHeight(ground, met);
-
-                landed = sdfParticleSince(placed, gathering, (surface - world.y), fall);
-                if (!(landed > 0.0)) { return; }
-                from = float3((world.x - (placed.velocity.x * landed)), surface, (world.z - (placed.velocity.z * landed)));
-                landing = (from - view.position.xyz);
+            if (found < 0) { return; }
+            if (found > 0) {
+                normal = sdfParticleSurfaceNormal(met);
+            } else {
+                landed = -1.0;
+                landing = head;
             }
-            // An anchored emitter's particles come from its cell, so nothing between them and the sky hides them.
-            if (((flags & SDF_PARTICLE_EMITTER_ANCHORED_FLAG) == 0u) && sdfParticleShadowed(ground, from, placed.velocity)) { return; }
-            if (landed >= 0.0) {
-                burst = sdfParticleEmitterFloats(word + SDF_PARTICLE_EMITTER_BURST_WORD);
-                thrown = (((burst.x > 0.0) && (landed < burst.x)) ? min(sdfFrameSampled[word + SDF_PARTICLE_EMITTER_BURST_COUNT_WORD], SDF_PARTICLE_MAX_BURST) : 0u);
-                // The streak ends at the surface: what is left of it, or nothing once the whole of it has landed.
-                if ((landed >= exposure) && (thrown == 0u)) { return; }
-                head = landing;
-            }
+        }
+        // A field that follows the views falls from the sky, so the world's shelter hides it: where it landed, read a
+        // step out along the surface so the cover's own top lies open, and in flight where it stands.
+        if ((flags & SDF_PARTICLE_EMITTER_ANCHORED_FLAG) == 0u) {
+            float covered = sdfShadowCoverAt(view.position.xyz + ((landed >= 0.0) ? (landing + (normal * SDF_SHADOW_COVER_BIAS)) : head));
+
+            if (covered >= 1.0) { return; }
+            open = (1.0 - covered);
+        }
+        if (landed >= 0.0) {
+            thrown = ((landed < life) ? count : 0u);
+            // The streak ends at the surface: what is left of it, or nothing once the whole of it has landed.
+            if ((landed >= exposure) && (thrown == 0u)) { return; }
+            head = landing;
         }
     }
 
     float3 scatter = sdfParticleEmitterFloats(word + SDF_PARTICLE_EMITTER_SCATTER_WORD).xyz;
     float4 emission = sdfParticleEmitterFloats(word + SDF_PARTICLE_EMITTER_EMISSION_WORD);
-    // Lit once, at the streak's middle, or at the place a landed particle met the surface.
+    uint shade = sdfFrameSampled[word + SDF_PARTICLE_EMITTER_SHADE_WORD];
+    // Lit once, at the streak's middle, or at the place a landed particle met the surface: the light arriving there, which
+    // a program may read whatever the emitter's scatter, and what the cell's edge, the shelter and the air between it and
+    // the eye leave of what it returns.
     float3 middle = ((landed >= 0.0) ? landing : (0.5 * (head + tail)));
     float middleDistance = length(middle);
     float3 ray = (middle / max(middleDistance, 1.0e-6));
-    float3 light = (emission.xyz + (any(scatter > 0.0) ? (scatter * sdfParticleIncident((view.position.xyz + middle), ray, emission.w)) : float3(0.0, 0.0, 0.0)));
+    float3 incident = ((any(scatter > 0.0) || (shade != 0u)) ? sdfParticleIncident((view.position.xyz + middle), ray, emission.w) : float3(0.0, 0.0, 0.0));
+    float3 transmitted = ((placed.fade * open) * sdfAirTransmittance(view.position.xyz, ray, middleDistance));
 
-    light *= (placed.fade * sdfAirTransmittance(view.position.xyz, ray, middleDistance));
-    if (!any(light > 0.0)) { return; }
+    if (!any(transmitted > 0.0)) { return; }
+
+    SdfParticlePiece inputs = (SdfParticlePiece)0;
+
+    inputs.incident = incident;
+    inputs.velocity = placed.velocity;
+    inputs.position = (view.position.xyz + middle);
+    inputs.distance = middleDistance;
+    inputs.landed = landed;
+    inputs.random = (float(sdfPcg3d(uint3((sdfFrameSampled[word + SDF_PARTICLE_EMITTER_SEED_WORD] ^ 0x72616E64u), particle, placed.crossing)).x) * SDF_INV_2POW32);
+    inputs.scatter = scatter;
+    inputs.emission = emission.xyz;
 
     // The particle's own streak first, then each particle its landing threw: one walk, so the streak's loop is compiled
-    // once.
+    // once. The thrown particles leave along the surface's normal, outward across the plane its tangents span.
     uint seed = sdfFrameSampled[word + SDF_PARTICLE_EMITTER_SEED_WORD];
     float lift = saturate(burst.z);
+    float3 tangent = normalize(cross(normal, ((abs(normal.y) < 0.9) ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0))));
+    float3 bitangent = cross(normal, tangent);
+    float3 sag = float3(0.0, (-0.5 * burst.w), 0.0);
 
     [loop]
     for (uint piece = 0u; (piece <= thrown); piece++) {
         float3 from = head;
         float3 to = tail;
-        float3 lit = light;
+        float age = 1.0;
 
+        inputs.velocity = placed.velocity;
         if (piece == 0u) {
             if ((landed >= 0.0) && (landed >= exposure)) { continue; }
         } else {
             // A thrown particle leaves the landing at its own speed, between half the burst's and all of it, in its own
-            // direction about the world's up, and falls back under the burst's gravity; it is gone where it would pass
-            // below the surface it left.
+            // direction about the surface's normal, and falls back under the burst's gravity; it is gone where it would
+            // pass behind the surface it left.
             float3 hash = (float3(sdfPcg3d(uint3((seed ^ 0x62757273u), particle, ((placed.crossing * SDF_PARTICLE_MAX_BURST) + (piece - 1u))))) * SDF_INV_2POW32);
             float speed = (burst.y * (0.5 + (0.5 * hash.y)));
             float up = (speed * (lift * (0.6 + (0.4 * hash.z))));
             float along = sqrt(max(((speed * speed) - (up * up)), 0.0));
             float turn = (6.28318530718 * hash.x);
-            float3 way = float3((cos(turn) * along), 0.0, (sin(turn) * along));
+            float3 way = (((tangent * cos(turn)) + (bitangent * sin(turn))) * along);
             float before = max((landed - exposure), 0.0);
-            float rise = ((up * landed) - ((0.5 * burst.w) * (landed * landed)));
+            float3 at = (((way + (normal * up)) * landed) + (sag * (landed * landed)));
+            float3 was = (((way + (normal * up)) * before) + (sag * (before * before)));
 
-            if (rise < 0.0) { continue; }
-            from = (landing + ((way * landed) + float3(0.0, rise, 0.0)));
-            to = (landing + ((way * before) + float3(0.0, max(((up * before) - ((0.5 * burst.w) * (before * before))), 0.0), 0.0)));
-            lit = (light * saturate(1.0 - (landed / burst.x)));
+            if (dot(at, normal) < 0.0) { continue; }
+            from = (landing + at);
+            to = (landing + (was - (normal * min(dot(was, normal), 0.0))));
+            age = saturate(1.0 - (landed / burst.x));
+            inputs.velocity = ((way + (normal * up)) + ((2.0 * sag) * landed));
         }
-        sdfParticleStreak(view, from, to, width, lit, 0.0, glass);
+        inputs.share = sdfParticleShare(view, from, to, width);
+        inputs.piece = float(piece);
+
+        float3 lit = ((sdfParticleLight(shade, inputs) * transmitted) * age);
+
+        if (any(lit > 0.0)) { sdfParticleStreak(view, from, to, width, lit, 0.0, glass); }
     }
 }
 // The band whose motes hold the frame's mote `index`: the last band whose first mote is at or before it, in the order the
@@ -461,10 +681,15 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     uint particles = ((emitters == 0u) ? 0u : min(sdfFrameSampled[SDF_FRAME_SAMPLED_PARTICLE_TOTAL_WORD], SDF_PARTICLE_MAX_PARTICLES));
     ViewportData view = sdfSkyPassView();
     bool glass = sdfGlassTilesListAny(sdfGlassTiles);
+    // A dispatch draws one run (SdfSkyRecorder.DispatchParticles), its first particle pushed: one emitter's particles,
+    // each the run's own emitter's, or every mote.
+    uint first = pushedIndex.index;
+    uint index = (first + id.x);
 
-    if (id.x < particles) {
-        sdfParticleEmitted(id.x, emitters, view, glass);
+    if (first < particles) {
+        if ((index >= particles) || (sdfParticleEmitterOf(index, emitters) != sdfParticleEmitterOf(first, emitters))) { return; }
+        sdfParticleEmitted(index, emitters, view, glass);
     } else {
-        sdfParticleMote((id.x - particles), view, glass);
+        sdfParticleMote((index - particles), view, glass);
     }
 }

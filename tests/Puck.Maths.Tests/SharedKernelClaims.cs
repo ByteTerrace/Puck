@@ -68,7 +68,7 @@ internal static class SharedKernelClaims {
 
         var fractionBits = FixedQ4816.PiQ189FractionBitCount;
         var piQ189 = FixedQ4816.PiQ189;
-        var limbs = (((((BigInteger)FixedQ4816.PiQ61) << 128) | (((BigInteger)FixedQ4816.PiQ189MiddleLimb) << 64)) | FixedQ4816.PiQ189LowLimb);
+        var limbs = ((((BigInteger)FixedQ4816.PiQ61) << 128) | (((BigInteger)FixedQ4816.PiQ189MiddleLimb) << 64)) | FixedQ4816.PiQ189LowLimb;
 
         if (fractionBits != 189) { return $"PiQ189 declares {fractionBits} fraction bits"; }
         if (piQ189 != limbs) { return "PiQ189 is not its three limbs read back as one integer"; }
@@ -116,6 +116,7 @@ internal static class SharedKernelClaims {
 
         return null;
     }
+
     private static string? CheckFromDegreesRaw(long raw) {
         if (!Oracles.TryDegreesToRadiansRaw(
             denominatorExponent: 16,
@@ -150,6 +151,7 @@ internal static class SharedKernelClaims {
 
         return null;
     }
+
     /// <summary>FromDegrees(double) at a hand-derived ladder: the IEEE decomposition of each double is rounded
     /// against the π enclosure, the double product form is NOT what it returns, and the non-finite inputs follow
     /// FromDouble's own rule.</summary>
@@ -215,7 +217,7 @@ internal static class SharedKernelClaims {
             return null;
         }
 
-        foreach (var raw in (ReadOnlySpan<long>)[left[0], right[0], pi, -pi, (pi + 1L), -(pi + 1L), tau, -tau, (tau + pi), 0L, long.MaxValue, long.MinValue]) {
+        foreach (var raw in ((ReadOnlySpan<long>)[left[0], right[0], pi, -pi, (pi + 1L), -(pi + 1L), tau, -tau, (tau + pi), 0L, long.MaxValue, long.MinValue])) {
             if (Check(pi: pi, raw: raw, tau: tau) is { } failure) { return failure; }
         }
 
@@ -253,7 +255,7 @@ internal static class SharedKernelClaims {
         if (door.X != FixedQ4816.FromDouble(value: single.X)) { return "FromVector2's X lane is not FromDouble"; }
         if (door.Y != FixedQ4816.FromDouble(value: single.Y)) { return "FromVector2's Y lane is not FromDouble"; }
 
-        foreach (var bound in (ReadOnlySpan<long>)[right[0], 0L, -1L, 1L, RawOne, long.MaxValue]) {
+        foreach (var bound in ((ReadOnlySpan<long>)[right[0], 0L, -1L, 1L, RawOne, long.MaxValue])) {
             var boundValue = Raw(value: bound);
             var clamped = vector.ClampLength(maximum: boundValue);
             var rescaled = vector.WithLength(length: boundValue);
@@ -310,6 +312,7 @@ internal static class SharedKernelClaims {
 
         return null;
     }
+
     // The directed-rescale contract on the exact integers: |w|² ≤ bound², sign agreement per lane, and each lane within
     // one raw plus 2^-45 of its magnitude below the exact lane v_i·bound/|v| — checked as (|w_i| + 1)² · S > (v_i·bound)²
     // scaled by (1 − 2^-45)², which is the squared form of |w_i| + 1 > |exact_i| · (1 − 2^-45).
@@ -348,6 +351,7 @@ internal static class SharedKernelClaims {
 
         return null;
     }
+
     /// <summary>IsWithin is the exact predicate |d|² ≤ r² on the raw sums of squares: at radii drawn freely, at the
     /// exact root's neighbours, at MaxValue (no longer a universal admission), at zero and at negative radii.</summary>
     /// <param name="deep">Whether to add every power-of-two radius and its two neighbours to the ladder.</param>
@@ -491,7 +495,7 @@ internal static class SharedKernelClaims {
 
         var component = FixedVector3.Dot(left: vector, right: axis);
 
-        foreach (var bound in (ReadOnlySpan<FixedQ4816>)[FixedQ4816.Zero, component, Raw(value: (left[2] % RawOne))]) {
+        foreach (var bound in ((ReadOnlySpan<FixedQ4816>)[FixedQ4816.Zero, component, Raw(value: (left[2] % RawOne))])) {
             var limited = vector.LimitAlong(maximum: bound, unitAxis: axis);
             var limitedInline = ((component > bound) ? (vector - (axis * (component - bound))) : vector);
 
@@ -625,7 +629,6 @@ internal static class SharedKernelClaims {
 
         return null;
     }
-
     // ---- FixedQuaternion.FromYawPitchRoll ----
 
     /// <summary>FromYawPitchRoll is the product (Ry·Rx)·Rz of three axis-angle factors normalized once, its norm is
@@ -655,6 +658,7 @@ internal static class SharedKernelClaims {
 
         return null;
     }
+
     private static string? CheckYawPitchRoll(long yawRaw, long pitchRaw, long rollRaw) {
         var yaw = Raw(value: yawRaw);
         var pitch = Raw(value: pitchRaw);
@@ -693,6 +697,7 @@ internal static class SharedKernelClaims {
         if (Math.Abs(value: readbackGap) > 6L) { return $"a pure yaw of {yaw.Value} reads back as {readback.Value}, {readbackGap} raw off its wrap {wrapped.Value}"; }
 
         var forward = pureYaw.Rotate(vector: -FixedVector3.UnitZ);
+
         var (sin, cos) = FixedQ4816.SinCos(angle: yaw);
 
         if (Math.Abs(value: (forward.X.Value + sin.Value)) > 4L) { return $"a pure yaw of {yaw.Value} rotates -Z to X {forward.X.Value}, not -sin {-sin.Value}"; }
@@ -724,7 +729,6 @@ internal static class SharedKernelClaims {
                 ? long.MinValue
                 : ((long)exact)));
     }
-
     // ---- FixedTickConversion: the decimal durations, the rate period and the seconds readback ----
 
     /// <summary>DurationTicks(decimal) rounds the exact decimal up at a hand-derived ladder and at drawn decimals
@@ -736,7 +740,7 @@ internal static class SharedKernelClaims {
     public static string? DecimalDurationsAndRatePeriods(bool deep) {
         (decimal Seconds, ulong Rate, ulong Expected)[] ladder = [
             (0.1m, 30UL, 3UL), (0.1m, 50400UL, 5040UL), (1m, 50400UL, 50400UL), (0m, 240UL, 0UL), (-1m, 240UL, 0UL),
-            (0.0000001m, 240UL, 1UL), (1m / 3m, 3UL, 1UL), (2.5m, 2UL, 5UL), (2.5m, 0UL, 0UL), (79228162514264337593543950335m, 1UL, 0UL),
+            (0.0000001m, 240UL, 1UL), ((1m / 3m), 3UL, 1UL), (2.5m, 2UL, 5UL), (2.5m, 0UL, 0UL), (79228162514264337593543950335m, 1UL, 0UL),
         ];
 
         foreach (var (seconds, rate, expected) in ladder) {
@@ -775,15 +779,16 @@ internal static class SharedKernelClaims {
             var unscaled = (((long)generator.NextUInt32()) << 16) | (generator.NextUInt32() >> 16);
             var scale = ((byte)(generator.NextUInt32() % 29U));
             var seconds = new decimal(
-                lo: ((int)(unscaled & 0xFFFFFFFFL)),
-                mid: ((int)(unscaled >> 32)),
                 hi: 0,
                 isNegative: ((draw & 7) == 0),
+                lo: ((int)(unscaled & 0xFFFFFFFFL)),
+                mid: ((int)(unscaled >> 32)),
                 scale: scale
             );
-            var rate = ((draw & 1) == 0)
+            var rate = (((draw & 1) == 0)
                 ? 50400UL
-                : ((ulong)generator.NextUInt32());
+                : ((ulong)generator.NextUInt32()));
+
             var (numerator, denominator) = Oracles.DecimalRational(value: seconds);
             var expected = ((numerator.Sign <= 0)
                 ? BigInteger.Zero
@@ -818,7 +823,7 @@ internal static class SharedKernelClaims {
             }
         }
 
-        foreach (var (rate, period) in (ReadOnlySpan<(uint Rate, ulong Period)>)[(240U, 210UL), (60U, 840UL), (24U, 2100UL), (7U, 7200UL), (50400U, 1UL), (1U, 50400UL)]) {
+        foreach (var (rate, period) in ((ReadOnlySpan<(uint Rate, ulong Period)>)[(240U, 210UL), (60U, 840UL), (24U, 2100UL), (7U, 7200UL), (50400U, 1UL), (1U, 50400UL)])) {
             if (FixedTickConversion.PerRate(ratePerSecond: rate) != period) { return $"PerRate({rate}) is not {period}"; }
         }
 
@@ -840,17 +845,17 @@ internal static class SharedKernelClaims {
             _ = FixedTickConversion.PerRate(ratePerSecond: 0U);
 
             return "PerRate(0) did not refuse";
-        } catch (ArgumentOutOfRangeException exception) when (exception.ParamName == "ratePerSecond") {
+        } catch (ArgumentOutOfRangeException exception) when ((exception.ParamName == "ratePerSecond")) {
         }
 
         try {
             _ = FixedTickConversion.PerRate(ratePerSecond: 11U);
 
             return "PerRate(11) did not refuse a non-divisor";
-        } catch (ArgumentException exception) when (exception.ParamName == "ratePerSecond") {
+        } catch (ArgumentException exception) when ((exception.ParamName == "ratePerSecond")) {
         }
 
-        foreach (var (rate, period) in (ReadOnlySpan<(uint Rate, ulong Period)>)[(240U, 210UL), (60U, 840UL), (1U, 50400UL)]) {
+        foreach (var (rate, period) in ((ReadOnlySpan<(uint Rate, ulong Period)>)[(240U, 210UL), (60U, 840UL), (1U, 50400UL)])) {
             if (!FixedTickConversion.TryPerRate(period: out var tried, ratePerSecond: rate) || (tried != period)) { return $"TryPerRate({rate}) is not {period}"; }
             if (!FixedTickConversion.IsRate(ratePerSecond: rate)) { return $"IsRate({rate}) refused a divisor"; }
         }
@@ -859,7 +864,7 @@ internal static class SharedKernelClaims {
         if (FixedTickConversion.TryPerRate(period: out refusedPeriod, ratePerSecond: 0U) || (refusedPeriod != 0UL)) { return "TryPerRate(0) admitted zero"; }
         if (FixedTickConversion.IsRate(ratePerSecond: 0UL) || FixedTickConversion.IsRate(ratePerSecond: 11UL) || FixedTickConversion.IsRate(ratePerSecond: 50401UL)) { return "IsRate admitted a non-divisor"; }
 
-        foreach (var (span, step, steps) in (ReadOnlySpan<(ulong Span, ulong Step, ulong Steps)>)[(0UL, 840UL, 0UL), (1UL, 840UL, 1UL), (840UL, 840UL, 1UL), (841UL, 840UL, 2UL), (5000UL, 1UL, 5000UL)]) {
+        foreach (var (span, step, steps) in ((ReadOnlySpan<(ulong Span, ulong Step, ulong Steps)>)[(0UL, 840UL, 0UL), (1UL, 840UL, 1UL), (840UL, 840UL, 1UL), (841UL, 840UL, 2UL), (5000UL, 1UL, 5000UL)])) {
             if (FixedTickConversion.StepsCovering(engineTicks: span, stepTicks: step) != steps) { return $"StepsCovering({span}, {step}) is not {steps}"; }
         }
 
@@ -869,7 +874,7 @@ internal static class SharedKernelClaims {
             _ = FixedTickConversion.StepsCovering(engineTicks: 1UL, stepTicks: 0UL);
 
             return "StepsCovering at a zero step did not refuse";
-        } catch (ArgumentOutOfRangeException exception) when (exception.ParamName == "stepTicks") {
+        } catch (ArgumentOutOfRangeException exception) when ((exception.ParamName == "stepTicks")) {
         }
 
         if (FixedTickConversion.ToSeconds(ticks: 50400UL) != 1d) { return "ToSeconds(50400) is not one"; }
@@ -886,7 +891,7 @@ internal static class SharedKernelClaims {
     public static string? ShareOfStepVsOracle(long[] left, long[] right) {
         var perSecond = Raw(value: left[0]);
 
-        foreach (var step in (ReadOnlySpan<ulong>)[unchecked((ulong)right[0]), (unchecked((ulong)right[0]) % 50401UL), 6720UL, 11760UL, 35280UL, 1680UL, 1UL, 0UL]) {
+        foreach (var step in ((ReadOnlySpan<ulong>)[unchecked((ulong)right[0]), (unchecked((ulong)right[0]) % 50401UL), 6720UL, 11760UL, 35280UL, 1680UL, 1UL, 0UL])) {
             var expected = Oracles.RoundRationalTiesToEven(
                 denominator: 50400,
                 numerator: (((BigInteger)perSecond.Value) * step)
@@ -933,7 +938,7 @@ internal static class SharedKernelClaims {
                 );
 
                 return "SecondsOf did not refuse a zero rate";
-            } catch (ArgumentOutOfRangeException exception) when (exception.ParamName == "ratePerSecond") {
+            } catch (ArgumentOutOfRangeException exception) when ((exception.ParamName == "ratePerSecond")) {
             }
 
             rate = 1UL;
@@ -969,7 +974,6 @@ internal static class SharedKernelClaims {
 
         return null;
     }
-
     // ---- FixedDirectedRounding: the signed quotients and the double seams ----
 
     /// <summary>FloorQuotient and CeilingQuotient against the BigInteger floor and ceiling, over the swept pair, the
@@ -984,7 +988,7 @@ internal static class SharedKernelClaims {
 
         if (deep) {
             for (var bit = 0; (bit < 127); ++bit) {
-                foreach (var sign in (ReadOnlySpan<int>)[1, -1]) {
+                foreach (var sign in ((ReadOnlySpan<int>)[1, -1])) {
                     var d = ((Int128.One << bit) * sign);
                     var n = (((Int128)numerator) << (bit / 2));
                     var expectedFloor = Oracles.FloorQuotient(denominator: ((BigInteger)d), numerator: ((BigInteger)n));
@@ -1060,8 +1064,8 @@ internal static class SharedKernelClaims {
     /// <summary>TryFloorFromDouble and TryCeilingFromDouble answer the exact floor and ceiling of the double's own
     /// rational at a hand-derived ladder (tiny positives, negatives, half-raw ties, the carrier seams), refuse the
     /// non-finite inputs and the values past the carrier, and agree with each other and the raw at every double-exact
-    /// raw.</summary>
-    /// <param name="left">A raw in its first lane, used where it is exact as a double.</param>
+    /// raw; FloorToSingle and CeilingToSingle answer the binary32 values next below and above a raw's exact value.</summary>
+    /// <param name="left">A raw in its first lane, used where it is exact as a double and whole for the binary32 seams.</param>
     /// <param name="right">Unused.</param>
     public static string? DoubleEnclosureSeams(long[] left, long[] right) {
         static string? Check(double value) {
@@ -1104,11 +1108,11 @@ internal static class SharedKernelClaims {
             return null;
         }
 
-        foreach (var value in (ReadOnlySpan<double>)[
+        foreach (var value in ((ReadOnlySpan<double>)[
             double.NaN, double.PositiveInfinity, double.NegativeInfinity, 1e300d, -1e300d,
             0d, -0d, 1d, -1d, 0.5d, (1d / 65536d), (1d / 131072d), (-1d / 131072d), (3d / 131072d), 1e-30d, -1e-30d, 5e-324d, -5e-324d,
             0.1d, -0.1d, 140737488355327.99998d, 140737488355328d, -140737488355328d, -140737488355328.00002d, 1.5d, -1.5d, 2.5d,
-        ]) {
+        ])) {
             if (Check(value: value) is { } failure) { return failure; }
         }
 
@@ -1118,9 +1122,27 @@ internal static class SharedKernelClaims {
         if (!FixedDirectedRounding.TryFloorFromDouble(result: out var exactFloor, value: asDouble) || (exactFloor.Value != exactRaw)) { return $"a double-exact raw {exactRaw} did not floor to itself"; }
         if (!FixedDirectedRounding.TryCeilingFromDouble(result: out var exactCeiling, value: asDouble) || (exactCeiling.Value != exactRaw)) { return $"a double-exact raw {exactRaw} did not ceil to itself"; }
 
+        // The outbound seams: the binary32 values either side of a raw, against both rationals in BigInteger.
+        static int Against(float single, long raw) {
+            var (numerator, exponent) = Oracles.Binary64Rational(value: single);
+
+            return BigInteger.Compare(left: (numerator << 16), right: (new BigInteger(value: raw) << exponent));
+        }
+        static string? Outbound(long raw) {
+            var value = FixedQ4816.FromRawBits(value: raw);
+            var floor = FixedDirectedRounding.FloorToSingle(value: value);
+            var ceiling = FixedDirectedRounding.CeilingToSingle(value: value);
+
+            if ((Against(raw: raw, single: floor) > 0) || (Against(single: MathF.BitIncrement(x: floor), raw: raw) <= 0)) { return $"FloorToSingle(raw {raw}) = {floor:R} is not the floor"; }
+            if ((Against(raw: raw, single: ceiling) < 0) || (Against(single: MathF.BitDecrement(x: ceiling), raw: raw) >= 0)) { return $"CeilingToSingle(raw {raw}) = {ceiling:R} is not the ceiling"; }
+            return null;
+        }
+        foreach (var raw in ((ReadOnlySpan<long>)[0L, 1L, -1L, 65536L, -65536L, ((1L << 24) - 1L), (1L << 24), ((1L << 24) + 1L), -((1L << 24) + 1L), ((1L << 25) + 1L), long.MaxValue, long.MinValue, left[0]])) {
+            if (Outbound(raw: raw) is { } failure) { return failure; }
+        }
+
         return null;
     }
-
     // ---- SecondOrderState lane replacement ----
 
     /// <summary>WithPosition and WithVelocity shift the Q16 value exactly onto the replaced lane, keep the other
@@ -1145,19 +1167,19 @@ internal static class SharedKernelClaims {
         if (withVelocity.PositionRaw != left[0]) { return "WithVelocity changed the position raw"; }
         if (withPosition.Position != replacement) { return "WithPosition's Position does not read back the value"; }
 
-        foreach (var refused in (ReadOnlySpan<long>)[(1L << 47), -((1L << 47) + 1L), long.MaxValue, long.MinValue]) {
+        foreach (var refused in ((ReadOnlySpan<long>)[(1L << 47), -((1L << 47) + 1L), long.MaxValue, long.MinValue])) {
             try {
                 _ = state.WithPosition(position: Raw(value: refused));
 
                 return $"WithPosition admitted raw {refused}";
-            } catch (ArgumentOutOfRangeException exception) when (exception.ParamName == "position") {
+            } catch (ArgumentOutOfRangeException exception) when ((exception.ParamName == "position")) {
             }
 
             try {
                 _ = state.WithVelocity(velocity: Raw(value: refused));
 
                 return $"WithVelocity admitted raw {refused}";
-            } catch (ArgumentOutOfRangeException exception) when (exception.ParamName == "velocity") {
+            } catch (ArgumentOutOfRangeException exception) when ((exception.ParamName == "velocity")) {
             }
         }
 
@@ -1185,7 +1207,6 @@ internal static class SharedKernelClaims {
 
         return null;
     }
-
     // ---- BinaryIntegerFunctions: the saturating arithmetic and the zigzag fold ----
 
     /// <summary>The three saturating operations answer the exact BigInteger result clamped to the carrier, at the
@@ -1203,6 +1224,7 @@ internal static class SharedKernelClaims {
 
         return null;
     }
+
     private static string? CheckSaturating<T>(T left, T right) where T : IBinaryInteger<T>, IMinMaxValue<T> {
         var minimum = BigInteger.CreateChecked(value: T.MinValue);
         var maximum = BigInteger.CreateChecked(value: T.MaxValue);
@@ -1223,12 +1245,13 @@ internal static class SharedKernelClaims {
 
         return null;
     }
+
     /// <summary>ZigZagEncode is 2|x| less one for a negative x, read in BigInteger, and ZigZagDecode inverts it, at
     /// the swept raw across the four signed widths and at the signed extremes of each.</summary>
     /// <param name="left">The raw in its first lane.</param>
     /// <param name="right">Unused.</param>
     public static string? ZigZagBijection(long[] left, long[] right) {
-        foreach (var raw in (ReadOnlySpan<long>)[left[0], right[0], 0L, -1L, 1L, long.MaxValue, long.MinValue]) {
+        foreach (var raw in ((ReadOnlySpan<long>)[left[0], right[0], 0L, -1L, 1L, long.MaxValue, long.MinValue])) {
             if (CheckZigZag<long, ulong>(value: raw) is { } longFailure) { return longFailure; }
             if (CheckZigZag<int, uint>(value: unchecked((int)raw)) is { } intFailure) { return intFailure; }
             if (CheckZigZag<short, ushort>(value: unchecked((short)raw)) is { } shortFailure) { return shortFailure; }
@@ -1237,6 +1260,7 @@ internal static class SharedKernelClaims {
 
         return null;
     }
+
     private static string? CheckZigZag<TSigned, TUnsigned>(TSigned value)
         where TSigned : IBinaryInteger<TSigned>, ISignedNumber<TSigned>, IMinMaxValue<TSigned>
         where TUnsigned : IBinaryInteger<TUnsigned>, IUnsignedNumber<TUnsigned> {
@@ -1278,10 +1302,10 @@ internal static class SharedKernelClaims {
         if (((3 * firstShift) < 64) || ((3 * middleShift) < 64) || ((3 * lastShift) < 64)) { return "a tripled shift stays inside the word, so a two-term inversion is short"; }
         if (((2 * firstShift) >= 64) || ((2 * middleShift) >= 64) || ((2 * lastShift) >= 64)) { return "a doubled shift already vanishes, so the inversion's second term is dead"; }
 
-        foreach (var word in (ReadOnlySpan<ulong>)[
+        foreach (var word in ((ReadOnlySpan<ulong>)[
             unchecked((ulong)left[0]), unchecked((ulong)right[0]),
             0UL, 1UL, ulong.MaxValue, (ulong.MaxValue - 1UL), 0x8000000000000000UL, 0x7FFFFFFFFFFFFFFFUL, 0x9E3779B97F4A7C15UL,
-        ]) {
+        ])) {
             var mixed = InvertibleBitMix.Mix64(value: word);
 
             if (mixed != Oracles.SplitMix64Finalizer(value: word)) { return $"Mix64(0x{word:X16}) is not the SplitMix64 finalizer"; }
@@ -1294,7 +1318,7 @@ internal static class SharedKernelClaims {
 
         if (deep) {
             for (var step = 0UL; (step < (1UL << 20)); ++step) {
-                var word = unchecked((step * 0x9E3779B97F4A7C15UL) + 0x2545F4914F6CDD1DUL);
+                var word = unchecked(((step * 0x9E3779B97F4A7C15UL) + 0x2545F4914F6CDD1DUL));
 
                 if (InvertibleBitMix.Unmix64(value: InvertibleBitMix.Mix64(value: word)) != word) { return $"Unmix64 did not invert 0x{word:X16}"; }
             }
@@ -1302,7 +1326,6 @@ internal static class SharedKernelClaims {
 
         return null;
     }
-
     // ---- WeightedSampler.SampleOnce ----
 
     /// <summary>SampleOnce picks the index an AliasTable built from the same weights picks from the same generator
@@ -1312,15 +1335,15 @@ internal static class SharedKernelClaims {
     public static string? SampleOnceMatchesAliasTable(bool deep) {
         List<ulong[]> weightSets = [
             [1UL], [5UL, 0UL], [1UL, 1UL, 1UL], [0UL, 0UL, 7UL], [3UL, 1UL, 4UL, 1UL, 5UL, 9UL, 2UL, 6UL],
-            Enumerable.Range(start: 1, count: 63).Select(selector: i => ((ulong)(i * i))).ToArray(),
-            Enumerable.Range(start: 1, count: 64).Select(selector: i => ((ulong)i)).ToArray(),
-            Enumerable.Range(start: 1, count: 65).Select(selector: i => ((ulong)(i % 7) + 1UL)).ToArray(),
-            Enumerable.Range(start: 0, count: 1000).Select(selector: i => (((i % 3) == 0) ? 0UL : ((ulong)(i + 1)))).ToArray(),
+            Enumerable.Range(count: 63, start: 1).Select(selector: i => ((ulong)(i * i))).ToArray(),
+            Enumerable.Range(count: 64, start: 1).Select(selector: i => ((ulong)i)).ToArray(),
+            Enumerable.Range(count: 65, start: 1).Select(selector: i => (((ulong)(i % 7)) + 1UL)).ToArray(),
+            Enumerable.Range(count: 1000, start: 0).Select(selector: i => (((i % 3) == 0) ? 0UL : ((ulong)(i + 1)))).ToArray(),
             [ulong.MaxValue, ulong.MaxValue, 1UL],
         ];
 
         if (deep) {
-            weightSets.Add(item: Enumerable.Range(start: 0, count: (1 << 14)).Select(selector: i => ((ulong)((i * 2654435761L) % 1000003L))).ToArray());
+            weightSets.Add(item: Enumerable.Range(count: (1 << 14), start: 0).Select(selector: i => ((ulong)((i * 2654435761L) % 1000003L))).ToArray());
         }
 
         var drawsPerSet = (deep
@@ -1372,7 +1395,7 @@ internal static class SharedKernelClaims {
             );
 
             return "an empty span was not refused";
-        } catch (ArgumentException exception) when (exception.ParamName == "entries") {
+        } catch (ArgumentException exception) when ((exception.ParamName == "entries")) {
         }
 
         try {
@@ -1383,12 +1406,11 @@ internal static class SharedKernelClaims {
             );
 
             return "all-zero weights were not refused";
-        } catch (ArgumentException exception) when (exception.ParamName == "entries") {
+        } catch (ArgumentException exception) when ((exception.ParamName == "entries")) {
         }
 
         return null;
     }
-
     // ---- Pcg3dLatticeNoise.ScatterPoint and the published constants ----
 
     /// <summary>ScatterPoint equals the block formula over the BigInteger PCG3D reference at the swept block and
@@ -1414,7 +1436,7 @@ internal static class SharedKernelClaims {
         }
 
         foreach (var (s, r) in parameters) {
-            foreach (var (x, z) in (ReadOnlySpan<(int, int)>)[(blockX, blockZ), (0, 0), (-1, -1), (int.MaxValue, int.MinValue), (7, -3)]) {
+            foreach (var (x, z) in ((ReadOnlySpan<(int, int)>)[(blockX, blockZ), (0, 0), (-1, -1), (int.MaxValue, int.MinValue), (7, -3)])) {
                 var expected = Oracles.ScatterPointReference(
                     blockX: x,
                     blockZ: z,
@@ -1450,7 +1472,6 @@ internal static class SharedKernelClaims {
 
         return null;
     }
-
     // ---- LowDiscrepancy's 32-bit R2 increments ----
 
     /// <summary>R2AlphaXQ32 and R2AlphaYQ32 are the two plastic Q64 increments rounded to 32 bits — the published
@@ -1477,7 +1498,6 @@ internal static class SharedKernelClaims {
 
         return null;
     }
-
     // ---- RationalRateAccumulator ----
 
     /// <summary>The accumulator replayed against an exact BigInteger ledger over a schedule of weights and periods:
@@ -1566,12 +1586,11 @@ internal static class SharedKernelClaims {
             _ = new RationalRateAccumulator(phase: -1L);
 
             return "a negative phase was admitted";
-        } catch (ArgumentOutOfRangeException exception) when (exception.ParamName == "phase") {
+        } catch (ArgumentOutOfRangeException exception) when ((exception.ParamName == "phase")) {
         }
 
         return null;
     }
-
     // ---- Rational.FromDecimal and Rational.FromDouble ----
 
     /// <summary>FromDecimal and FromDouble equal the exact rationals read off the decimal's bits and the IEEE 754
@@ -1583,7 +1602,7 @@ internal static class SharedKernelClaims {
         var exactRaw = (left[0] >> 11);
         var asDouble = (((double)exactRaw) / 65536d);
 
-        foreach (var value in (ReadOnlySpan<double>)[asDouble, 0d, -0d, 1d, -1d, 0.1d, 0.5d, 1e300d, 5e-324d, -2.5e-310d, 3.0000000000000004d, 123456789.125d]) {
+        foreach (var value in ((ReadOnlySpan<double>)[asDouble, 0d, -0d, 1d, -1d, 0.1d, 0.5d, 1e300d, 5e-324d, -2.5e-310d, 3.0000000000000004d, 123456789.125d])) {
             var (numerator, exponent) = Oracles.Binary64Rational(value: value);
             var expected = new Rational(
                 Numerator: numerator,
@@ -1593,25 +1612,25 @@ internal static class SharedKernelClaims {
             if (Rational.FromDouble(value: value) != expected) { return $"FromDouble({value:R}) is not the exact rational {expected}"; }
         }
 
-        foreach (var value in (ReadOnlySpan<double>)[double.NaN, double.PositiveInfinity, double.NegativeInfinity]) {
+        foreach (var value in ((ReadOnlySpan<double>)[double.NaN, double.PositiveInfinity, double.NegativeInfinity])) {
             try {
                 _ = Rational.FromDouble(value: value);
 
                 return $"FromDouble({value}) was not refused";
-            } catch (ArgumentOutOfRangeException exception) when (exception.ParamName == "value") {
+            } catch (ArgumentOutOfRangeException exception) when ((exception.ParamName == "value")) {
             }
         }
 
         var mantissa = right[0];
 
-        foreach (var value in (ReadOnlySpan<decimal>)[
-            new decimal(lo: ((int)(mantissa & 0xFFFFFFFFL)), mid: ((int)((mantissa >> 32) & 0x7FFFFFFFL)), hi: 0, isNegative: (mantissa < 0L), scale: ((byte)(unchecked((ulong)mantissa) % 29UL))),
+        foreach (var value in ((ReadOnlySpan<decimal>)[
+            new decimal(hi: 0, isNegative: (mantissa < 0L), lo: ((int)(mantissa & 0xFFFFFFFFL)), mid: ((int)((mantissa >> 32) & 0x7FFFFFFFL)), scale: ((byte)(unchecked((ulong)mantissa) % 29UL))),
             0m, 1m, -1m, 0.1m, 0.5m, 1.000m, -0.000m, 79228162514264337593543950335m, -79228162514264337593543950335m, 0.0000000000000000000000000001m, 3.14159m,
-        ]) {
+        ])) {
             var (numerator, denominator) = Oracles.DecimalRational(value: value);
             var expected = new Rational(
-                Numerator: numerator,
-                Denominator: denominator
+                Denominator: denominator,
+                Numerator: numerator
             );
 
             if (Rational.FromDecimal(value: value) != expected) { return $"FromDecimal({value}) is not the exact rational {expected}"; }

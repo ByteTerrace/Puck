@@ -13,8 +13,13 @@ namespace Puck.SdfVm;
 /// A world's one shadow solution, which every view of its residency reads and none draws: the cascade set's entries
 /// (<see cref="SdfMeshShadowCascades"/>) kept as layers the residency's upload draws, ahead of every view's submission, so a
 /// world shown on many screens pays for each place's shadows once, however many views look at it.
-/// <para>The entries are anchored to the world, never to the way a camera faces: the near, far and secondary entries are
-/// held by anchors, each eye-centred on one view and snapped to cells of an eighth of each entry's reach, and every view of
+/// <para>The cover entry (<see cref="SdfMeshShadowCascades.CoverEntry"/>) is drawn along a landing particle field's
+/// velocity rather than a light's, and is kept, scheduled, redrawn and retired as the light entries are: it holds every
+/// caster the frame draws, glass among them, and follows what moves by rectangles. Its readers are the views and glass
+/// passes (<c>surface.sheltered</c>), the particle pass and the listener's shelter, which the upload reads back from a
+/// window of the layer about the listener (<see cref="SdfListenerShelter"/>).</para>
+/// <para>The entries are anchored to the world, never to the way a camera faces: the near, far, secondary and cover
+/// entries are held by anchors, each eye-centred on one view and snapped to cells of an eighth of each entry's reach, and every view of
 /// the world reads the anchor whose near cell holds its eye, a view in a cell no anchor holds taking one of its own, up to
 /// <see cref="MaxAnchors"/> and while the memory account has room for its layers, past which it reads the anchor nearest
 /// it. The distant entry is one for the world, centred on its first shadowed view: its reach spans a place of a kilometre
@@ -98,17 +103,20 @@ internal sealed class SdfWorldShadows : IDisposable {
     // The bits of a whole drawing's measurement tag that hold the shares its redraw takes (SdfMeshOcclusion.MaxSlices).
     private const int SliceBits = 9;
 
-    private static readonly string[] EntryNames = ["near", "far", "second", "distant"];
+    private static IReadOnlyList<string> EntryNames => SdfMeshShadowCascades.EntryNames;
+    // The depth, in metres, a texel's caster stands in front of the listener by before the listener's shelter counts it:
+    // the cover entry's receivers' constant bias, and a step more for the texel's own depth across its width.
+    private const float ShelterBias = 0.1f;
 
     /// <summary>Gets the descriptor pool one entry allocates its sets from: per kind of drawing and ring slot a mesh set,
-    /// a glass extinction set and the selection's sets, then a block-reduction set per slot.</summary>
+    /// a glass extinction set and the selection's sets, then a block-reduction set and a window set per slot.</summary>
     public static GpuDescriptorPoolSizes EntryPoolSizes { get; } = PoolSizesOfEntry();
     /// <summary>Gets the entries whose pools the tables reserve at construction, since the world cannot shadow without
-    /// them: the distant entry and the first anchor's near, far and secondary entries.</summary>
+    /// them: the distant entry and the first anchor's near, far, secondary and cover entries.</summary>
     public static int ReservedEntries => (1 + AnchorEntries);
     // The entries an anchor holds (Anchor.Entries), and the pools they create.
-    private const int AnchorEntries = 3;
-    private static readonly GpuDescriptorPoolSizes[] AnchorPools = [EntryPoolSizes, EntryPoolSizes, EntryPoolSizes];
+    private const int AnchorEntries = 4;
+    private static readonly GpuDescriptorPoolSizes[] AnchorPools = [EntryPoolSizes, EntryPoolSizes, EntryPoolSizes, EntryPoolSizes];
 
     private static GpuDescriptorPoolSizes PoolSizesOfEntry() {
         var sizes = default(GpuDescriptorPoolSizes);
@@ -122,6 +130,7 @@ internal sealed class SdfWorldShadows : IDisposable {
         }
         for (var slot = 0; (slot < SdfWorldTables.FrameRingSize); slot++) {
             sizes += GpuDescriptorPoolSizes.ForGroups(groups: SdfWorldTables.PipelineLayouts.ShadowBlocks.Groups);
+            sizes += GpuDescriptorPoolSizes.ForGroups(groups: SdfWorldTables.PipelineLayouts.ShadowWindow.Groups);
         }
         return sizes;
     }
@@ -206,6 +215,8 @@ internal sealed class SdfWorldShadows : IDisposable {
         m_timestamps = ((gpu.TimestampFactory?.Create(count: (uint)(2 * ring), name: Name(part: "timestamps")) is { } pool) ? scope.Own(created: pool) : null);
         m_times = new IGpuReadbackBuffer[ring];
         m_timed = new bool[ring];
+        m_shelterSlots = new ShelterSlot[ring];
+        for (var slot = 0; (slot < ring); slot++) { m_shelterSlots[slot] = new ShelterSlot(); }
         for (var slot = 0; (slot < ring); slot++) {
             m_times[slot] = scope.Own(created: gpu.BufferFactory.CreateReadback(name: Name(part: "times", index: slot), sizeBytes: (2 * sizeof(ulong))));
         }
@@ -319,7 +330,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     private int AnchorOf(int view) => (((view >= 0) && (view < m_viewAnchors.Length)) ? m_viewAnchors[view] : -1);
     private Entry? EntryOf(int view, int entry) => ((entry == SdfMeshShadowCascades.DistantEntry)
         ? m_distant
-        : ((AnchorOf(view: view) is var anchor and >= 0) ? m_anchors[anchor].Entries[entry] : null));
+        : ((AnchorOf(view: view) is var anchor and >= 0) ? m_anchors[anchor].EntryAt(index: entry) : null));
 
     /// <summary>Notes a change a staging made to one draw record: the box it held before, the box it holds after, each
     /// only while the draw drew something. A change whose box lies less than the finest standing entry's texel from where
@@ -555,7 +566,7 @@ internal sealed class SdfWorldShadows : IDisposable {
         foreach (var anchor in m_anchors) { anchor.View = -1; }
         m_viewAnchors.AsSpan(0, views).Fill(-1);
         foreach (var reader in frame.DisplayDemand.Observers) {
-            if (reader.Kind != SdfDisplayDemandKind.Rendered || !reader.ReadsShadows) { continue; }
+            if (!SdfMeshShadowCascades.ReadBy(frame: frame, reader: in reader)) { continue; }
             var view = reader.View;
 
             var eye = reader.Camera.Position;
@@ -615,12 +626,14 @@ internal sealed class SdfWorldShadows : IDisposable {
             }
         }
     }
-    // The bytes one anchor's layers take at a view's texels: three pairs, with glass extinction where the program has
-    // glass that shadows, and its colour plane where that glass casts colour.
+    // The bytes one anchor's layers take at a view's texels: three light pairs, with glass extinction where the program has
+    // glass that shadows, and its colour plane where that glass casts colour; and the cover's pair at its own texels while
+    // the frame carries a landing field.
     private static long AnchorBytes(SdfFrame frame, int view) {
         var texels = SdfMeshShadowCascades.TexelsFor(frame: frame, view: view).Texels;
+        var cover = ((SdfMeshShadowCascades.CoverOf(frame: frame) is { } field) ? PairBytes(texels: field.Texels) : 0L);
 
-        return (3L * (PairBytes(texels: texels) + (frame.Program.HasGlassShadows ? OpticalBytes(texels: texels, color: frame.Program.HasColoredGlassShadows) : 0L)));
+        return ((3L * (PairBytes(texels: texels) + (frame.Program.HasGlassShadows ? OpticalBytes(texels: texels, color: frame.Program.HasColoredGlassShadows) : 0L))) + cover);
     }
     // A pair's two layers and its block bounds.
     private static long PairBytes(int texels) => ((2L * texels * texels * GpuPixelFormats.TexelBytes(format: SdfWorldPackage.MeshShadowDepthAttachment.Format)) +
@@ -752,6 +765,7 @@ internal sealed class SdfWorldShadows : IDisposable {
         foreach (var entry in Entries()) {
             entry.Record(commandBuffer: commandBuffer, frame: frame, slot: slot);
         }
+        RecordShelter(frame: frame, commandBuffer: commandBuffer, slot: slot);
         if (timed) {
             m_timestamps!.Write(command: commandBuffer, index: (uint)((2 * slot) + 1));
             m_timestamps.Resolve(command: commandBuffer, count: 2, destination: m_times[slot].BufferHandle, first: (uint)(2 * slot), offset: 0);
@@ -761,6 +775,89 @@ internal sealed class SdfWorldShadows : IDisposable {
         }
         m_timed[slot] = timed;
     }
+    // The listener's shelter (SdfListenerShelter): per ring slot what the upload copied of a cover layer about the
+    // listener and the reading it publishes once the slot is known complete; and the copies made.
+    private readonly ShelterSlot[] m_shelterSlots;
+    private long m_shelterCopies;
+
+    // Copies the window of the cover layer about the frame's listener into the slot's readback, through the camera the
+    // layer is read through after this upload: the cover entry of the first anchor a view reads whose layer holds the
+    // listener. A frame with a shelter to publish and no such layer publishes open when the slot completes, so readings
+    // arrive in the order their uploads complete.
+    private void RecordShelter(SdfFrame frame, nint commandBuffer, int slot) {
+        var shelter = m_shelterSlots[slot];
+
+        shelter.Sink = frame.Shelter;
+        shelter.Copied = false;
+        if ((frame.Shelter is null) || (frame.Listener is not { } listener)) { return; }
+        foreach (var anchor in m_anchors) {
+            if (anchor.View < 0) { continue; }
+            var cover = anchor.EntryAt(index: SdfMeshShadowCascades.CoverEntry);
+
+            if (cover.RecordWindow(commandBuffer: commandBuffer, slot: slot, point: listener, radius: SdfListenerShelter.Radius, shelter: shelter)) {
+                shelter.Listener = listener;
+                shelter.Copied = true;
+                m_shelterCopies++;
+                return;
+            }
+        }
+    }
+    // Publishes the reading the slot's upload copied: the share of the window's texels within the disc about the listener
+    // whose caster stands in front of the listener along the cover's forward axis by more than ShelterBias.
+    private static void PublishShelter(ShelterSlot shelter) {
+        if (shelter.Sink is not { } sink) { return; }
+        shelter.Sink = null;
+        if (!shelter.Copied || (shelter.Readback is not { } readback)) {
+            sink.Publish(sheltered: 0f);
+            return;
+        }
+
+        const int Edge = SdfKernelInterfaces.ShadowWindowEdge;
+        Span<float> depths = stackalloc float[Edge * Edge];
+
+        readback.Read(destination: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: depths));
+
+        var camera = shelter.Camera;
+        var texel = ((2f * camera.HalfHeight) / Math.Max(val1: shelter.Texels, val2: 1));
+        var relative = (shelter.Listener - camera.Position);
+        var receiver = Vector3.Dot(relative, camera.Forward);
+        var centre = new Vector2(
+            x: ((((Vector3.Dot(relative, camera.Right) / camera.HalfHeight) * 0.5f) + 0.5f) * shelter.Texels),
+            y: ((0.5f - ((Vector3.Dot(relative, camera.Up) / camera.HalfHeight) * 0.5f)) * shelter.Texels));
+        var radius = (SdfListenerShelter.Radius / texel);
+        var covered = 0;
+        var weighed = 0;
+
+        for (var row = 0; (row < Edge); row++) {
+            for (var column = 0; (column < Edge); column++) {
+                var depth = depths[((row * Edge) + column)];
+                var at = new Vector2(x: (shelter.FirstX + (column * shelter.Stride) + 0.5f), y: (shelter.FirstY + (row * shelter.Stride) + 0.5f));
+
+                if ((depth < 0f) || (Vector2.DistanceSquared(value1: at, value2: centre) > (radius * radius))) { continue; }
+                weighed++;
+                // The layer holds reversed, linear depth over the camera's interval (passes/sdf-mesh-shadow.vert.hlsl).
+                if ((camera.Far - (depth * (camera.Far - camera.Near))) < (receiver - ShelterBias)) { covered++; }
+            }
+        }
+        sink.Publish(sheltered: ((weighed > 0) ? (covered / (float)weighed) : 0f));
+    }
+
+    // What one ring slot's upload copied for the listener's shelter (RecordShelter), which its completion publishes: the
+    // reading it publishes into, whether it copied a window and through what (the camera, the layer's texels, the window's
+    // first texel and stride, the listener), and the buffers the copy lands in, made on the first copy.
+    private sealed class ShelterSlot {
+        public SdfListenerShelter? Sink;
+        public bool Copied;
+        public SdfMeshShadowCamera Camera;
+        public int Texels;
+        public int FirstX;
+        public int FirstY;
+        public int Stride;
+        public Vector3 Listener;
+        public IGpuBuffer? Words;
+        public IGpuReadbackBuffer? Readback;
+    }
+
     // Every entry the world holds: the distant entry, then each anchor's. The walk is a struct, so the per-frame loops over
     // it allocate nothing.
     private EntryWalk Entries() => new(anchors: m_anchors, distant: m_distant);
@@ -828,6 +925,7 @@ internal sealed class SdfWorldShadows : IDisposable {
         foreach (var entry in Entries()) {
             entry.Completed(slot: slot);
         }
+        PublishShelter(shelter: m_shelterSlots[slot]);
         if (m_timed[slot] && (m_timestamps is { } timestamps)) {
             Span<byte> times = stackalloc byte[(2 * sizeof(ulong))];
 
@@ -847,7 +945,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     /// each serves, and each entry's camera, texels, holds, redraw, owed rectangles and measured triangles.</summary>
     /// <returns>The description.</returns>
     public string Describe() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-        handler: $"uploads={m_uploads} gpu={m_gpuAll.Mean:0.000}ms/{m_gpuAll.Count}timed/most{Most(summary: m_gpuAll):0.000}ms recent={m_gpuRecent.Aggregate.Mean:0.000}ms/most{Most(summary: m_gpuRecent.Aggregate):0.000}ms moved={m_movedChanges}changes/{m_movedJudged}judged/{m_movedUnbounded}unbounded static={m_casterChanges}changes/{m_casterUnbounded}unbounded casters={((m_casterAudience == 0) ? "own" : "neutral")}/{m_castersChanged}changes finest={m_finestTexel * 1000f:0.#}mm bytes={m_bytes} spares={m_spares.Count}/{LentPairs()}lent unseen-releases={m_unseenReleases} anchors={m_anchors.Count(predicate: static anchor => (anchor.View >= 0))}/{m_anchors.Count} views={string.Join(separator: ',', values: m_viewAnchors)} {m_distant.Describe()} {string.Join(separator: ' ', values: m_anchors.SelectMany(selector: static anchor => anchor.Entries).Select(selector: static entry => entry.Describe()))}");
+        handler: $"uploads={m_uploads} gpu={m_gpuAll.Mean:0.000}ms/{m_gpuAll.Count}timed/most{Most(summary: m_gpuAll):0.000}ms recent={m_gpuRecent.Aggregate.Mean:0.000}ms/most{Most(summary: m_gpuRecent.Aggregate):0.000}ms moved={m_movedChanges}changes/{m_movedJudged}judged/{m_movedUnbounded}unbounded static={m_casterChanges}changes/{m_casterUnbounded}unbounded casters={((m_casterAudience == 0) ? "own" : "neutral")}/{m_castersChanged}changes finest={m_finestTexel * 1000f:0.#}mm bytes={m_bytes} spares={m_spares.Count}/{LentPairs()}lent unseen-releases={m_unseenReleases} shelter-copies={m_shelterCopies} anchors={m_anchors.Count(predicate: static anchor => (anchor.View >= 0))}/{m_anchors.Count} views={string.Join(separator: ',', values: m_viewAnchors)} {m_distant.Describe()} {string.Join(separator: ' ', values: m_anchors.SelectMany(selector: static anchor => anchor.Entries).Select(selector: static entry => entry.Describe()))}");
 
     private static double Most(SampleSummary summary) => ((summary.Count > 0L) ? summary.Maximum : 0d);
 
@@ -859,6 +957,10 @@ internal sealed class SdfWorldShadows : IDisposable {
         foreach (var spare in m_spares) { RetirePair(pair: spare); }
         m_spares.Clear();
         foreach (var times in m_times) { times.Dispose(); }
+        foreach (var shelter in m_shelterSlots) {
+            shelter.Words?.Dispose();
+            shelter.Readback?.Dispose();
+        }
         m_timestamps?.Dispose();
         m_loadPass.Dispose();
         m_counters.Dispose();
@@ -872,14 +974,17 @@ internal sealed class SdfWorldShadows : IDisposable {
         m_tables.RetireShadowObject(replaced: replaced);
     }
 
-    // One place the world's views look at: its near, far and secondary entries, the view it is centred on this upload (-1
-    // while none reads it), that view's near cell and fit, and the upload a view last read it.
+    // One place the world's views look at: its near, far, secondary and cover entries, the view it is centred on this
+    // upload (-1 while none reads it), that view's near cell and fit, and the upload a view last read it.
     private sealed class Anchor(SdfWorldShadows owner, int index) {
         public Entry[] Entries { get; } = [
             new(index: SdfMeshShadowCascades.NearEntry, owner: owner, ring: SdfWorldTables.FrameRingSize, anchor: index),
             new(index: SdfMeshShadowCascades.FarEntry, owner: owner, ring: SdfWorldTables.FrameRingSize, anchor: index),
             new(index: SdfMeshShadowCascades.SecondEntry, owner: owner, ring: SdfWorldTables.FrameRingSize, anchor: index),
+            new(index: SdfMeshShadowCascades.CoverEntry, owner: owner, ring: SdfWorldTables.FrameRingSize, anchor: index),
         ];
+        // The entry of an index the anchor holds: every entry but the distant map, which the world holds once.
+        public Entry EntryAt(int index) => ((index == SdfMeshShadowCascades.CoverEntry) ? Entries[(AnchorEntries - 1)] : Entries[index]);
         public int Index { get; } = index;
         public int View { get; set; } = -1;
         public Vector3 Cell { get; set; }
@@ -1111,6 +1216,8 @@ internal sealed class SdfWorldShadows : IDisposable {
         private readonly nint[] m_glassSetTargets;
         // The block reduction's set a ring slot (Reduce), written again by each upload that reduces.
         private readonly nint[] m_blockSets;
+        // The shadow window's set a ring slot (RecordWindow), the cover entry's alone; empty for any other entry.
+        private readonly nint[] m_windowSets;
         private long m_blockReductions;
         private long m_blocksReduced;
         private readonly SdfShadowEntryCounts m_kinds;
@@ -1224,6 +1331,15 @@ internal sealed class SdfWorldShadows : IDisposable {
             for (var slot = 0; (slot < ring); slot++) {
                 m_blockSets[slot] = gpu.Bindings.AllocateSet(descriptorSetLayoutHandle: reductionLayout, name: owner.Name(part: Part, detail: "blocks group", index: slot), poolHandle: m_pool);
             }
+            // Only the cover's layer is read back about a point (RecordWindow).
+            m_windowSets = new nint[(index == SdfMeshShadowCascades.CoverEntry) ? ring : 0];
+            if (m_windowSets.Length > 0) {
+                var windowLayout = tables.Pipeline(kernel: SdfKernel.ShadowWindow).GroupLayoutHandles[((int)ShaderInterfaceGroup.Pass)];
+
+                for (var slot = 0; (slot < ring); slot++) {
+                    m_windowSets[slot] = gpu.Bindings.AllocateSet(descriptorSetLayoutHandle: windowLayout, name: owner.Name(part: Part, detail: "window group", index: slot), poolHandle: m_pool);
+                }
+            }
 
             for (var kind = 0; (kind < Kinds); kind++) {
                 m_blocks[kind] = new IGpuStorageBuffer[ring];
@@ -1259,9 +1375,12 @@ internal sealed class SdfWorldShadows : IDisposable {
         public int Index { get; }
         // The name its layers and selections are created under.
         public string Part { get; }
-        // Whether the entry draws every caster and follows what moves by rectangles (the near, far and secondary entries),
-        // rather than holding the static scene alone (the distant map).
+        // Whether the entry draws every caster and follows what moves by rectangles (the near, far, secondary and cover
+        // entries), rather than holding the static scene alone (the distant map).
         public bool FollowsMotion { get; }
+        // Whether the entry holds what stops falling things rather than light (the cover entry): every glass draw is an
+        // opaque caster in its depth, and it draws no extinction.
+        private bool StopsFalling => (Index == SdfMeshShadowCascades.CoverEntry);
         public IGpuBuffer? Optical { get; private set; }
         // Whether the entry holds its layers.
         public bool Allocated => (m_front is not null);
@@ -1296,13 +1415,14 @@ internal sealed class SdfWorldShadows : IDisposable {
         // Whether a redraw under way holds a pair lent from the spares.
         public bool Lends => (m_redraw?.Target is not null);
         // The order the scheduler admits shares in: redraws under way first (they hold a lent pair), then entries no
-        // reader has seen drawn, then by anchor, then the far entry, the near, the secondary and the distant map.
+        // reader has seen drawn, then by anchor, then the far entry, the near, the cover, the secondary and the distant map.
         public long Priority => ((((m_redraw is { Started: true }) || (m_redraw?.Target is not null)) ? 0L : (1L << 40)) |
             (m_stands ? (1L << 32) : 0L) | (((long)m_rank) << 8) | (long)(Index switch {
                 SdfMeshShadowCascades.FarEntry => 0,
                 SdfMeshShadowCascades.NearEntry => 1,
-                SdfMeshShadowCascades.SecondEntry => 2,
-                _ => 3,
+                SdfMeshShadowCascades.CoverEntry => 2,
+                SdfMeshShadowCascades.SecondEntry => 3,
+                _ => 4,
             }));
         // The vertices this upload's share of the wanted redraw is expected to draw: the entry's measured whole over its
         // shares, else another anchor's of the same entry, else the whole budget.
@@ -1579,7 +1699,8 @@ internal sealed class SdfWorldShadows : IDisposable {
         // Allocates the layers an entry needs at its texels; returns whether anything was allocated anew, which no
         // standing layer survives.
         private bool Allocate(SdfFrame frame, int texels) {
-            var optical = (FollowsMotion && frame.Program.HasGlassShadows);
+            // The cover draws glass into its depth (StopsFalling), so it holds no extinction.
+            var optical = (FollowsMotion && !StopsFalling && frame.Program.HasGlassShadows);
             var color = (optical && frame.Program.HasColoredGlassShadows);
             var changed = ((m_texels != texels) || (m_front is null));
 
@@ -1788,6 +1909,63 @@ internal sealed class SdfWorldShadows : IDisposable {
             m_blockReductions++;
             m_blocksReduced += (long)(((lastX - firstX) + 1u) * ((lastY - firstY) + 1u));
         }
+        // Copies the window of the depth layer receivers read after this upload about a point into a slot's words and its
+        // readback (SdfKernel.ShadowWindow), through the camera that layer was drawn from, the window's texels a stride
+        // apart so it spans `radius` metres each way at any texels; records the camera, texels and window into the slot.
+        // Returns false, recording nothing, for an entry no view reads this upload, one with no layer drawn to read, or
+        // a point its layer does not hold. Recorded after Record, so the layer rests shader-readable.
+        public bool RecordWindow(nint commandBuffer, int slot, Vector3 point, float radius, ShelterSlot shelter) {
+            var camera = ReaderCamera;
+
+            if (!m_holds || (m_windowSets.Length == 0) || (camera.HalfHeight <= 0f) || (ReadPair is not { } pair) || (m_texels <= 0)) { return false; }
+
+            var relative = (point - camera.Position);
+            var u = (Vector3.Dot(relative, camera.Right) / camera.HalfHeight);
+            var v = (Vector3.Dot(relative, camera.Up) / camera.HalfHeight);
+            var depth = Vector3.Dot(relative, camera.Forward);
+
+            if ((MathF.Abs(u) >= 1f) || (MathF.Abs(v) >= 1f) || (depth <= camera.Near) || (depth >= camera.Far)) { return false; }
+
+            const int Edge = SdfKernelInterfaces.ShadowWindowEdge;
+            var texel = ((2f * camera.HalfHeight) / m_texels);
+            var stride = Math.Clamp(value: (int)MathF.Ceiling(x: ((2f * radius) / (texel * Edge))), min: 1, max: 256);
+            var span = (Edge * stride);
+            var firstX = Math.Clamp(value: ((int)MathF.Floor(x: (((u * 0.5f) + 0.5f) * m_texels)) - (span / 2)), min: 0, max: Math.Max(val1: 0, val2: (m_texels - span)));
+            var firstY = Math.Clamp(value: ((int)MathF.Floor(x: ((0.5f - (v * 0.5f)) * m_texels)) - (span / 2)), min: 0, max: Math.Max(val1: 0, val2: (m_texels - span)));
+            var gpu = m_owner.m_gpu;
+            var recorder = gpu.Recorder;
+            var tables = m_owner.m_tables;
+            var bytes = (ulong)(Edge * Edge * sizeof(float));
+
+            shelter.Words ??= gpu.BufferFactory.CreateDeviceLocal(name: m_owner.Name(part: "shelter", detail: "words", index: slot), sizeBytes: bytes, usage: GpuBufferUsage.Storage);
+            shelter.Readback ??= gpu.BufferFactory.CreateReadback(name: m_owner.Name(part: "shelter", detail: "readback", index: slot), sizeBytes: bytes);
+
+            var set = m_windowSets[slot];
+            var layout = SdfWorldInterfaces.ShadowWindowLayout;
+            var pipeline = tables.Pipeline(kernel: SdfKernel.ShadowWindow);
+
+            gpu.Bindings.WriteSampledImage(arrayElement: 0, binding: SdfKernelInterfaces.BindingOf(layout: layout, member: SdfKernelInterfaces.ShadowWindowDepth),
+                descriptorSetHandle: set, imageViewHandle: pair.Depth.Image.ImageViewHandle);
+            tables.WriteInterfaceBuffer(buffer: shelter.Words, layout: layout, member: SdfKernelInterfaces.ShadowWindowWritten, set: set);
+            // The slot's previous copy read the words out at the transfer stage, a completed submission ago.
+            recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: shelter.Words.BufferHandle,
+                sourceAccessMask: GpuAccess.TransferRead, sourceStageMask: GpuStage.Transfer,
+                destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+            recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, pipelineHandle: pipeline.Handle);
+            recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, descriptorSetHandle: set,
+                group: ((uint)ShaderInterfaceGroup.Pass), pipelineLayoutHandle: pipeline.LayoutHandle);
+            recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle,
+                index: (((uint)firstX | ((uint)firstY << SdfKernelInterfaces.ShadowWindowRowShift)) | ((uint)(stride - 1) << SdfKernelInterfaces.ShadowWindowStrideShift)),
+                groupCountX: 1u, groupCountY: 1u);
+            GpuReadbackCopy.Record(recorder: recorder, commandBuffer: commandBuffer, source: shelter.Words, sourceAccess: GpuAccess.ShaderWrite, sourceStage: GpuStage.ComputeShader,
+                destination: shelter.Readback, sizeBytes: bytes);
+            shelter.Camera = camera;
+            shelter.Texels = m_texels;
+            shelter.FirstX = firstX;
+            shelter.FirstY = firstY;
+            shelter.Stride = stride;
+            return true;
+        }
         // Selects a drawing's draws on the GPU and draws them into a pair's two layers within an area of its texels: the
         // entry depth (back-face culled where the draw encloses a solid), then the exit layer. The light camera is the
         // entry's; an area less than the whole layer draws through a viewport of its own, from the camera of that
@@ -1868,7 +2046,7 @@ internal sealed class SdfWorldShadows : IDisposable {
             tables.WriteMeshAccumulation(bound: ref bound[SdfWorldTables.MeshSetGlassSums], buffer: tables.DummyBuffer, set: set);
             SdfMeshOcclusion.Unbind(bound: m_meshSetOcclusion[kind][slot], boundTarget: ref m_meshSetTargets[kind][slot], first: 0, set: set, tables: tables);
             selection.Stage(tables: tables, count: count, width: (uint)m_texels, height: (uint)m_texels, slot: slot, cull: in cull, detail: in detail, held: tables.HoldsFrame,
-                glass: false, occlude: false, audience: m_owner.m_casterAudience, splitExit: true, motion: motion, slice: share, slices: slices, tag: tag);
+                glass: false, occlude: false, audience: m_owner.m_casterAudience, splitExit: true, motion: motion, slice: share, slices: slices, tag: tag, glassCasts: StopsFalling);
             selection.BindDraws(tables: tables, set: set, bound: m_meshSetOcclusion[kind][slot]);
             for (var phase = 0; (phase < OcclusionSets); phase++) {
                 var at = OcclusionSetOf(kind: kind, slot: slot, phase: phase);

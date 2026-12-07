@@ -551,7 +551,8 @@ The two evaluators fold a name differently, on purpose:
   the table does not spell has no value and is refused.
 - A conditional, `condition ? whenTrue : whenFalse`, reads its condition first and lowers only the arm it
   takes—the other arm is never evaluated, which is what lets an untaken arm reference something the taken one does
-  not need. Either arm may hold any value: a number, a string, an array or an object.
+  not need. Either arm may hold any value: a number, a string, an array or an object. Where a member or a fold accepts
+  a list, a compile-time condition supplies the chosen list just as if it were written there directly.
 
 A vocabulary name the document language cannot fold this way is refused BY NAME (`the rule language evaluates
 '<name>'; the document language does not fold it`), never reported as unknown—today every declared function is
@@ -891,12 +892,46 @@ render {
 palette [{ color: "#E8F0F4", emissive: 40, emissiveLane: "fallsFlow" }]
 ```
 
-A shade program reads a world lane by its number (`lanes.world0` is render lane 4, the first the composed world
-declares), so a standard shade template takes the number as a structural parameter.
+A shade program reads a world lane by its name, `lane("rainfallWet")`, which finds whichever render lane the composed
+world gave that name: the frame's sampled table names each world lane by a key hashed from its name
+(`SdfFrameSampled.TableLaneKeysWord`, `SdfShadeOps.NameKey`), and validation refuses a name no `render.lanes` row
+declares. A standard shade template takes the name as a structural parameter. `lanes.world0` to `lanes.world3` still
+read a world lane by its number.
 
-`render.ground { reach, cell, top }` keeps the highest surface over each column within `reach` metres of the eye in
-the frame. A particle emitter that `lands` stops on it, and a shade program reads `surface.overhead`, the metres of
-anything standing over its point (zero in the open, and everywhere in a world with no `render.ground`).
+## A particle's light is a program
+
+A particle emitter's `shade` names a program whose `particle` phase writes `light`, the light each texel of a
+particle's streak adds at full coverage, once a piece (a particle's own streak, then each piece its landing throws):
+
+```text
+shade template streaked(hold) {
+  particle {
+    light: (particle.emission + (particle.scatter * particle.incident)) * mix(particle.share, 1, hold)
+  }
+}
+render {
+  particles [{ name: "rain", ..., shade [streaked(0.5)] }]
+}
+```
+
+The phase reads its particle's members: `particle.incident` (the light arriving at it toward the eye per unit of
+scatter), `particle.share` (the share of the exposure each texel of its streak holds it for, its width over its
+streak's length on the image, one for a point), `particle.speed`, `particle.velocity`, `particle.position`,
+`particle.distance`, `particle.landed` (seconds since it landed, negative while it falls), `particle.piece` (zero for
+its own streak), `particle.random` (a hash of it in [0, 1)), `particle.scatter` and `particle.emission`; and the
+phase-free `clock` and world lanes. A surface input is refused there. With no program the engine returns the emission
+and the scatter of the arriving light, each times the share, as a drop does; the cell's fade, the shelter and the air's
+transmittance apply after either. A shade list drops its nulls, so `shade [drop]` with a null `drop` names none. An
+emitter's program specializes the particle kernel in its own unit, as a material's program specializes the views
+kernels.
+
+A particle emitter that `lands { texels }` stops each particle on whatever its view shows where it falls behind it, and
+throws its `burst` off that surface. An emitter whose cell follows the views also draws the world's shelter: a depth
+layer of the world's shadows along the emitter's velocity, `texels` a side (512 when absent) over its cell about each
+view, holding everything the frame draws, moving bodies included. No particle falls in its shadow, a shade program
+reads `surface.sheltered` (0 in the open to 1 covered, the layer filtered at its point), and a speaker's feed follows
+the listener's (`listener.sheltered`) through its `open` and `sheltered` shares of its gain, each 1 when absent. A
+world with no landing emitter draws no shelter, and `surface.sheltered` and `listener.sheltered` read open.
 
 Imports compose at load, so no single file knows the whole lane list. Each document declares the lanes it uses, the
 rows merge across imports by name, and the load (`WorldRenderLaneNames`) numbers the composed list from render lane 4
@@ -905,8 +940,8 @@ lane member is a creation member marked `DocumentRenderLane` (`emissiveLane`, a 
 weathering's `lane`, a volume's `intensityLane`, an erode's or morph's `lane`). It still takes a number, and lanes 0
 to 3, a body's own, are only numbers. `puck compile` reports a name a document declares twice, or a fifth lane, as
 PUCK139, and a name no lane declares as PUCK138 when the document composes nothing; a composed document is refused
-for the same reasons when it loads. A shade program reads a world lane by index (`lanes.world0`), so a lane it reads
-keeps its place in the composed order.
+for the same reasons when it loads. A shade program reads a lane by its name (`lane("name")`, above), so its read
+holds whatever place the lane takes in the composed order.
 
 A render-lane member written with a quote offers the composed document's lane names in the language server
 (`WorldRenderLaneLanguageServices`), and hovering a name shows its lane and index.
@@ -991,10 +1026,27 @@ A shade program reads a field lattice's row with `field("row", point)`, or `fiel
 regions hold rows of one name: the row's value at the point in its own units, bilinear between cell centres in the
 layer the point's height stands in, and zero outside the lattice, as a placement program's read gives it. The renderer
 carries every row the world's shade programs read in the frame's sampled table (`SdfFrameSampled.TableFieldBaseWord`),
-at most `SdfShadeOps.MaxFields` of them, copied from the delivered state whenever a value moves, and a read finds its
-row by a key hashed from the name it writes (`SdfShadeOps.FieldKey`). Validation refuses a name no field region holds.
-A read has no derivative, so it stays outside a `gradient`. The standard's `pooled` stands its pools where
-`rainfallRunoff`'s water is deep.
+at most `SdfShadeOps.MaxFields` of them. Delivered cell changes update those rows in place, and a read finds its
+row by a key hashed from the name it writes (`SdfShadeOps.NameKey`). Validation refuses a name no field region holds.
+Inside a `gradient`, a field read gives the slope of that same bilinear interpolation in world metres.
+The slope along a held edge axis is zero, and the Y slope is zero within each layer.
+The standard's `pooled` reads the depth and direction of `rainfallRunoff`'s water.
+
+A lattice row's `field(paint: ...)` accepts a `stroke` with XZ `points`, a `width`, and an optional `falloff`.
+Give it a constant `value` or a `values` list with one value per point. The lattice projects each cell centre
+onto the nearest segment and interpolates its endpoint values in Q48.16. At a tie it uses the first segment.
+Read `world.counters physics.fields` to see the process total for paint work. For example, a stroke charges
+one unit per segment tested and noise charges one per octave sampled in each column visited.
+
+A `cover` paint such as `{ $type: "cover", top: 6 }` casts upward from each column centre on the lattice's
+origin plane. It writes the fixed-point height above that plane of the first contact solid, up to the
+world Y coordinate `top`. Open columns receive zero. A hit at the origin plane receives the least positive
+fixed-point value. Every layer of a column receives the same result. The authority paints cover at boot and
+on a reseed, in the same order as the row's other fills.
+
+A `flow` reaction can name two output rows with `flux: [x, z]`. Every step replaces each cell's values with the
+sum of its neighbor transfers along those axes. Movement toward +X or +Z is positive at both cells of a pair.
+The rows use the transported field's units per step and obey their own bounds. Boundary spill goes to `spillRow`.
 
 ## One function, a value and a shade program
 

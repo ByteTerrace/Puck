@@ -164,6 +164,7 @@ public sealed record WorldFieldsSection(
     }
 
     private static bool FillEqual(WorldLatticeFill authored, WorldLatticeFill compiled) => (authored, compiled) switch {
+        (WorldLatticeFill.Cover a, WorldLatticeFill.Cover b) => (a.Top == b.Top),
         (WorldLatticeFill.Rect a, WorldLatticeFill.Rect b) => (
             (a.Value == b.Value) &&
             (a.MinX == b.MinX) &&
@@ -188,7 +189,8 @@ public sealed record WorldFieldsSection(
             (a.Value == b.Value) &&
             (a.Width == b.Width) &&
             (a.Falloff == b.Falloff) &&
-            a.Points.SequenceEqual(second: b.Points)
+            a.Points.SequenceEqual(second: b.Points) &&
+            ((a.Values is null) ? (b.Values is null) : ((b.Values is not null) && a.Values.SequenceEqual(second: b.Values)))
         ),
         _ => false,
     };
@@ -237,6 +239,7 @@ public sealed record WorldFieldsSection(
     ) &&
             (a.Rate == b.Rate) &&
             (a.Over ?? []).SequenceEqual(second: (b.Over ?? [])) &&
+            (a.Flux ?? []).SequenceEqual(second: (b.Flux ?? [])) &&
             string.Equals(
         a: a.SpillRow,
         b: b.SpillRow,
@@ -324,6 +327,7 @@ public sealed record WorldFieldsSection(
                 },
                 WorldReaction.Flow flow => flow with {
                     Over = [.. (flow.Over ?? [])],
+                    Flux = flow.Flux?.ToArray(),
                 },
                 _ => reaction,
             }).ToArray()
@@ -474,7 +478,8 @@ public sealed record WorldFieldsSection(
                     flow.Field.Ordinal,
                     Scalar(input: flow.Rate),
                     [.. flow.Over.Select(selector: static over => over.Ordinal)],
-                    flow.SpillRow
+                    flow.SpillRow,
+                    (flow.Flux is { } flux ? (flux.X.Ordinal, flux.Z.Ordinal) : null)
                 ),
                 _ => throw new InvalidOperationException(message: "fields.reactions carries an unknown reaction kind."),
             };
@@ -488,6 +493,7 @@ public sealed record WorldFieldsSection(
             }
 
             paint.Add(item: fill switch {
+                WorldLatticeFill.Cover cover => new FieldFillInput.Cover(Field: field, Top: FixedQ4816.FromDouble(value: cover.Top)),
                 WorldLatticeFill.Rect rect => new FieldFillInput.Rect(
                     field,
                     FixedQ4816.FromDouble(value: rect.Value),
@@ -513,10 +519,11 @@ public sealed record WorldFieldsSection(
                 ),
                 WorldLatticeFill.Stroke stroke => new FieldFillInput.Stroke(
                     field,
-                    FixedQ4816.FromDouble(value: stroke.Value),
+                    FixedQ4816.FromDouble(value: stroke.Value.GetValueOrDefault()),
                     [.. stroke.Points.Select(selector: static point => new FixedVector2(X: FixedQ4816.FromDouble(value: point.X), Y: FixedQ4816.FromDouble(value: point.Z)))],
                     FixedQ4816.FromDouble(value: (stroke.Width / 2f)),
-                    FixedQ4816.FromDouble(value: stroke.Falloff)
+                    FixedQ4816.FromDouble(value: stroke.Falloff),
+                    stroke.Values?.Select(selector: static value => FixedQ4816.FromDouble(value: value)).ToArray()
                 ),
                 WorldLatticeFill.Draw => new FieldFillInput.DrawMarker(Field: field),
                 _ => throw new InvalidOperationException(message: "fields.paint carries an unknown fill kind."),
@@ -686,12 +693,17 @@ public sealed record WorldFieldRow(
 [JsonDerivedType(typeof(WorldLatticeFill.Scatter), typeDiscriminator: "scatter")]
 [JsonDerivedType(typeof(WorldLatticeFill.Stroke), typeDiscriminator: "stroke")]
 [JsonDerivedType(typeof(WorldLatticeFill.Draw), typeDiscriminator: "draw")]
+[JsonDerivedType(typeof(WorldLatticeFill.Cover), typeDiscriminator: "cover")]
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$type")]
 public abstract record WorldLatticeFill {
     /// <summary>Gets the filled row's name -- compile-stamped, never authored inside a trait.</summary>
     [DocumentText("compile-stamped from the carrying row, never authored")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public string Field { get; init; } = string.Empty;
+
+    /// <summary>Searches upward from each column of the lattice origin plane in the authority's solid field.</summary>
+    /// <param name="Top">The world Y limit of the search, in metres.</param>
+    public sealed record Cover(float Top) : WorldLatticeFill;
 
     /// <summary>Every cell whose XZ centre lies in the rectangle takes <paramref name="Value"/>.</summary>
     /// <param name="Value">The value written.</param>
@@ -722,18 +734,24 @@ public abstract record WorldLatticeFill {
     /// <param name="Seed">The hash seed, folded with the world seed.</param>
     public sealed record Scatter(float Value, int Spacing, int Radius = 1, uint Seed = 0u) : WorldLatticeFill;
     /// <summary>A stroke along a path: every cell whose XZ centre lies within half of <paramref name="Width"/> of the
-    /// polyline through <paramref name="Points"/> takes <paramref name="Value"/>, and a cell within
+    /// polyline through <paramref name="Points"/> takes the value at its nearest point, and a cell within
     /// <paramref name="Falloff"/> beyond that edge moves toward it by the share of the falloff it lies inside, so a way,
     /// a stream or a hedge paints as one continuous band with a soft edge. Distances are exact in Q48.16, so the fill is
     /// bit-identical everywhere.</summary>
-    /// <param name="Value">The value written along the stroke's core.</param>
+    /// <param name="Value">The constant value along the stroke's core when no point values are supplied.</param>
     /// <param name="Points">The path's points in world units, at least two; only X and Z are read.</param>
     /// <param name="Width">The core's whole width, in world units; positive.</param>
     /// <param name="Falloff">The soft edge's width beyond each side of the core, in world units; zero for a hard
     /// edge.</param>
-    public sealed record Stroke(float Value, IReadOnlyList<Vector3> Points, float Width, float Falloff = 0f) : WorldLatticeFill {
+    /// <param name="Values">Optional values, one per point. Each segment interpolates between its endpoints in Q48.16.</param>
+    public sealed record Stroke(IReadOnlyList<Vector3> Points, float Width,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Value = null, float Falloff = 0f,
+        IReadOnlyList<float>? Values = null) : WorldLatticeFill {
         /// <summary>Gets the path's points in world units, only X and Z read.</summary>
         public IReadOnlyList<Vector3> Points { get => field; init => field = (OwnedLists.Freeze(items: value) ?? []); } = (OwnedLists.Freeze(items: Points) ?? []);
+        /// <summary>Gets the optional values at the path's points.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<float>? Values { get => field; init => field = OwnedLists.Freeze(items: value); } = OwnedLists.Freeze(items: Values);
     }
     /// <summary>Every cell drawn from a numeric authored-randomness source — the per-cell lattice draw. The fill is
     /// one pass of the row's own draw stream (seeded through the same ladder as a state-row site, under the row's
@@ -923,11 +941,13 @@ public abstract record WorldReaction {
     /// against; empty or omitted means the field flows over its own height alone.</param>
     /// <param name="SpillRow">The scalar <c>fixed</c>-kind state row an edge cell's outward share accumulates into
     /// each step (a clamped add), or <see langword="null"/> to treat every lattice edge as a wall.</param>
+    /// <param name="Flux">The optional pair of rows receiving the signed transfers through each cell, along X and Z.</param>
     public sealed record Flow(
         [property: DocumentName(WorldNameKind.Field, WorldNameRole.Names, WorldExportFacet.Action)] string Field,
         WorldLatticeScalar Rate,
         [property: DocumentName(WorldNameKind.Field, WorldNameRole.Names)] IReadOnlyList<string>? Over = null,
-        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] string? SpillRow = null
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] string? SpillRow = null,
+        [property: DocumentName(WorldNameKind.Field, WorldNameRole.Names, WorldExportFacet.Action)] IReadOnlyList<string>? Flux = null
     ) : WorldReaction;
 }
 /// <summary>How a transform writes a field cell.</summary>
@@ -943,17 +963,14 @@ public static class WorldFieldCapacity {
     /// <summary>The aggregate physical-cell payload budget for a full primer. The remaining 8 MiB of the
     /// federation frame is available to population, document state and envelope metadata.</summary>
     public const int MaxSnapshotBytes = ((24 * 1024) * 1024);
-    /// <summary>The most cells a lattice may declare (width × depth × layers). Eight full fields plus the rest of a
-    /// primer snapshot must fit the federation wire's 32 MiB frame ceiling.</summary>
+    /// <summary>The most cells a lattice may declare (width × depth × layers), subject to the aggregate primer budget.</summary>
     public const int MaxCells = (1 << 18);
     /// <summary>The most cells along any one axis.</summary>
     public const int MaxExtent = 1024;
     /// <summary>The most fields a section may declare.</summary>
-    public const int MaxFields = 8;
+    public const int MaxFields = 12;
     /// <summary>The most layers along +Y.</summary>
     public const int MaxLayers = 128;
-    /// <summary>The most paint rows a section may declare.</summary>
-    public const int MaxPaint = 256;
     /// <summary>The most reactions a section may declare.</summary>
     public const int MaxReactions = 64;
     /// <summary>The most cells a height-bearing lattice spans along X or Z: a height field's baked reference

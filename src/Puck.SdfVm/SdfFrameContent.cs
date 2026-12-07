@@ -86,16 +86,22 @@ public readonly record struct SdfFrameContent(SdfProgram Program, bool ProgramCh
     /// producer publishes a new list whenever an emitter changes and never rewrites one it published. Empty draws
     /// none.</summary>
     public IReadOnlyList<SdfParticleEmitter> Particles { get; init; } = [];
-    /// <summary>Gets the window of the world's ground lattice this frame carries (<see cref="SdfGroundLattice"/>), which
-    /// a residency's tables pack into the frame's sampled table, or <see langword="null"/>, the default, for none: every
-    /// reader then finds nothing over any point. The producer publishes a new instance whenever a height or the window
-    /// changes.</summary>
-    public SdfGroundLattice? Ground { get; init; }
+    /// <summary>Gets where the frame's listener stands, in world space, or <see langword="null"/>, the default, for no
+    /// listener: the world's shadow solution reads the shelter about it into <see cref="Shelter"/>.</summary>
+    public System.Numerics.Vector3? Listener { get; init; }
+    /// <summary>Gets the reading the world's shadow solution publishes the listener's shelter into, or
+    /// <see langword="null"/>, the default, where nothing reads it.</summary>
+    public SdfListenerShelter? Shelter { get; init; }
     /// <summary>Gets the lattice rows this frame's shade programs read with <c>field</c> (<see cref="SdfShadeField"/>), at
     /// most <see cref="SdfFrameSampled.MaxFields"/>; a residency's tables pack them into the frame's sampled table. The
     /// producer publishes a new list whenever a value moves and never rewrites one it published. Empty carries none, and
     /// every read then finds zero.</summary>
     public IReadOnlyList<SdfShadeField> ShadeFields { get; init; } = [];
+    /// <summary>Gets the key of each world render lane's name (<c>SdfShadeOps.NameKey</c>), in lane order, at most
+    /// <see cref="SdfLanes.WorldCount"/>, which a shade program's <c>lane</c> read finds its lane by; a residency's tables
+    /// pack them into the frame's sampled table (<see cref="SdfFrameSampled.TableLaneKeysWord"/>). The producer publishes a
+    /// new list only when the world's lanes change. Empty names none, and every read then finds zero.</summary>
+    public IReadOnlyList<uint> LaneKeys { get; init; } = [];
     /// <summary>The lit path's lights table, its shadow slots and its curvature shading, or <see langword="null"/>, the
     /// default, for the pinned sun an unauthored world renders (<see cref="SdfFrame.Lights"/>).</summary>
     public SdfLights? Lights { get; init; }

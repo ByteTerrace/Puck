@@ -24,6 +24,10 @@ Measure the prewarmed player build on the RTX 2060 at 1920×1080 (`table=rtx2060
   - *Infinity views:* verify `sky-portal` rotation-only projection and angular-rect rendering, enforce the infinity-view admission cap with named refusal and `world.budget` visibility, and verify live external sources against capture fill.
 - **P19 — Wallpaper-fold neighbour bounds:** extend `SdfWallpaperFold` beyond the 4 continuous groups (`PMM`, `P4M`, `P3M1`, `P6M`) to all 17 groups by storing tight neighbour-content tile boxes in a side table and certifying CPU queries and bake lattices across cell walls and sector seams. Done when all seventeen groups accept off-centre prototypes, CPU distance and region-query results agree with explicit neighbouring copies, and bake samples and contours stay correct across cell walls and sector seams, on both backends in the debug gallery.
 - **P20 — Visibility observations:** isolate the 1-code lit difference between frustum and occlusion culling; observe VRR at 60+ Hz (`world.target vrr`, `world.rates`); make `WorldViewGraphHost.Rates` rate camera views filmed onto in-world screens by their glass size as session views already do.
+- **P21 — A pixel's own gloss before views:** a material's glossiest point is its program's (`SdfShadeGloss`), so the reflection pass traces every pixel of a row that can be wet, the dry ground under the waystation's porch included, and views scales those rays' share to nothing. Tracing only the pixels whose written lobe is glossy needs the surface phase's roughness before the reflection pass runs. Check: in the waystation, `world.counters gpu pass sdf.world$views-reflections` counts no rays under the porch while the pools keep theirs.
+- **P22 — Light in the air:** one function lights a point in the air through its lights' shadows, for particles and every sample of a bounded medium ([the design](#p22-light-arriving-at-a-point-in-the-air)).
+- **P23 — Generated particles:** a full-scale particle light on the high tier, and a diagonal drip line, both to read ([what is left](#p23-generated-particles-what-is-left)).
+
 ## P14: bake quality
 
 ### The contour rule for cells the lattice cannot resolve
@@ -552,6 +556,56 @@ lowering, which reads the same shape.
   and checked at one point.
 - The far foot's candidate lower bound when its search stalls.
 
+## P22: light arriving at a point in the air
+
+**The gap.** Light that reaches a point in the air is not shadowed. A particle takes the sky overhead, each
+directional light and each point light of its light-grid cell, none shadowed (`sdfParticleIncident` in
+`passes/sdf-particles.comp.hlsl`), so a lantern behind the hut lights the rain in front of it and the moon lights the
+drips under the porch. A bounded medium takes one light sample at its centre (`SdfVolumeLight.Stage` reads the
+irradiance volume there; `sdfVolumeIncoming` in `shade/shade-volumes.hlsli` only blends its up, down and side rows by
+height), so a cloud about a lamp draws as a uniformly lit ball and no point light falls off inside it.
+
+**The question.** What light arrives at a point in the air, through what stands between it and each light?
+
+**What answers it today.** For a surface, the light stage's inputs (`SdfLightInputs` in `shade/sdf-light.hlsli`): a
+directional light's visibility from its cascades where they hold the point and the probes past them; a ranged light's
+from the share of the probes about the point that see it (`sdfMeshLightVisibility`, for a traced light) and the
+analytic occluders (`sdfOccludersShadow`). Point lights have no shadow maps anywhere. For the air, three partial
+answers: `sdfParticleIncident`, unshadowed; `SdfVolumeLight`, one irradiance sample a medium; `sdfAirBodies`, the
+directional lights scaled by a medium's open-sky share.
+
+**The design.** One function answers it for any point in the air, `sdfAirIncident(position, ray, anisotropy)` in a
+frame header the composite's set binds: the sky's radiance by the irradiance volume's sky visibility at the point; each
+directional light by its cascades at the point (a volumetric tap: a point has no receiver plane, so it compares its
+own depth) and the probes past the cascades; each ranged light of the point's light-grid cell by its probe share at
+the point and the occluders; and the volume's indirect light there. Each term by the air's phase (`sdfAirPhase`). The
+particle pass calls it at a streak's middle in place of `sdfParticleIncident`, and a bounded medium's march calls it at
+its samples (every sample, or every few with the light held between, by the medium's `steps`), replacing
+`SdfVolumeLight`'s centre rows. The composite's set gains the light cascades' images and the probe tables it reads (its
+block already carries the whole cascade set, `SdfFrameBlock.WriteInto`, and it binds the cover entry), and the
+volumetric tap joins the shared cascade helpers (`frame/sdf-shadow-cascade.hlsli`), which the surface stage and the
+cover's readers include.
+
+**Neutral default and authored surface.** None new: the lights' own `shadows` flags and the medium's `steps` decide.
+
+**Budget.** Particles: one cascade tap and one probe read a particle, about 0.1 ms in the waystation's downpour. A
+medium: its steps times the lights of its cells; the lab's lantern glow volumes are measured before and after.
+
+**Done when.** In the waystation, a capture from behind the hut shows the rain dark where the hut hides the lantern,
+the drips under the porch are dark where the porch hides the moon, and a lantern's glow falls off from the lamp
+outward (`world.view.pick` reads its luminance at two radii); `world.gpu-timing` reads `composite` before and after.
+
+## P23: generated particles, what is left
+
+A streak spreads its particle's light over its path, the quality tiers set the particle budget and the particle light's
+texel (`particles { budget, lightTexel }`), and an emitter's cell turns (`yaw`). Two readings are left:
+
+- *A full-scale particle light on the high tier.* Every tier draws two output pixels a texel. One a pixel is four times
+  the buffer (about 50 MiB at 1920×1080) and its atomics: read `composite` under the quiet lease at the waystation's
+  lantern view on the RTX 4070 and the Steam Machine with a table of `lightTexel: 1`, and give it to the device whose
+  bar holds it. *Check:* the reading names its window, and captures show streaks a pixel wide.
+- *A drip line along a diagonal edge.* The waystation's drip lines lie along the world's axes. *Check:* a lab drip line
+  across them drops from the whole lip and not beside it.
 
 ## Deferred to the end
 

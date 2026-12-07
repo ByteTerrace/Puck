@@ -1042,6 +1042,23 @@ public static partial class WorldDefinitionValidator {
                             }
                         }
 
+                        if (flow.Flux is { } flux) {
+                            if (flux.Count != 2) {
+                                errors.Add(item: $"{path}.flux must name two fields in X, Z order.");
+                            }
+
+                            var outputs = new HashSet<string>(comparer: StringComparer.Ordinal) { flow.Field };
+
+                            for (var axis = 0; (axis < flux.Count); axis++) {
+                                var fluxPath = $"{path}.flux[{axis}]";
+                                var name = flux[axis];
+                                RequireField(name: name, path: fluxPath);
+                                if ((name is not null) && !outputs.Add(item: name)) {
+                                    errors.Add(item: $"{fluxPath} must name a distinct output field; '{name}' is already used by this flow.");
+                                }
+                            }
+                        }
+
                         if (flow.SpillRow is { } spillRow) {
                             RequireScalarRow(
                                 path: $"{path}.spillRow",
@@ -1058,10 +1075,6 @@ public static partial class WorldDefinitionValidator {
         }
 
         var paint = (fields.Paint ?? []);
-
-        if (paint.Count > WorldFieldCapacity.MaxPaint) {
-            errors.Add(item: $"fields.paint declares {paint.Count} rows, exceeding the {WorldFieldCapacity.MaxPaint}-row ceiling.");
-        }
 
         var drawnFields = new HashSet<string>(comparer: StringComparer.Ordinal);
 
@@ -1081,6 +1094,13 @@ public static partial class WorldDefinitionValidator {
             );
 
             switch (row) {
+                case WorldLatticeFill.Cover cover:
+                    if (!TopologyCompilation.FitsFixed(value: cover.Top) ||
+                        (FixedQ4816.FromDouble(value: cover.Top) <= FixedQ4816.FromDouble(value: fields.Lattice.Origin.Y))) {
+                        errors.Add(item: $"{path}.top must be a finite world height above the lattice origin.");
+                    }
+
+                    break;
                 case WorldLatticeFill.Rect rect:
                     if (
                         !TopologyCompilation.FitsFixed(value: rect.Value) ||
@@ -1192,8 +1212,18 @@ public static partial class WorldDefinitionValidator {
 
                     break;
                 case WorldLatticeFill.Stroke stroke:
-                    if (!TopologyCompilation.FitsFixed(value: stroke.Value)) {
-                        errors.Add(item: $"{path} must carry a finite value.");
+                    if ((stroke.Value is { } value) && !TopologyCompilation.FitsFixed(value: value)) {
+                        errors.Add(item: $"{path}.value must be finite and fit fixed point.");
+                    }
+                    if (stroke.Values is { } values) {
+                        if (values.Count != stroke.Points.Count) {
+                            errors.Add(item: $"{path}.values needs one value per point (was {values.Count} for {stroke.Points.Count} points).");
+                        }
+                        if (values.Any(predicate: static pointValue => !TopologyCompilation.FitsFixed(value: pointValue))) {
+                            errors.Add(item: $"{path}.values must be finite and fit fixed point.");
+                        }
+                    } else if (stroke.Value is null) {
+                        errors.Add(item: $"{path} needs a constant value or one value per point.");
                     }
                     if (stroke.Points.Count < 2) {
                         errors.Add(item: $"{path}.points needs at least two points (was {stroke.Points.Count}).");

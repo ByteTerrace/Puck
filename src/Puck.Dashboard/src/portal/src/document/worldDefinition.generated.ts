@@ -3824,6 +3824,20 @@ export type SdfNoiseFlavor = "White" | "Blue" | "Gaussian";
 export type SdfOccluderFit = "Auto" | "Sphere" | "Capsule" | "Box";
 
 /**
+ * The particles one view draws on a device: how many its emitters may generate together, and how fine the light they add is.
+ */
+export type SdfParticleQuality = {
+  /**
+   * The most particles the view's emitters generate together, shared out by need, from MinBudget through MaxParticles.
+   */
+  budget?: number;
+  /**
+   * The output pixels a texel of the particles' light spans along each side: 1 draws a particle as thin as a pixel at four times the buffer and its atomics, 2 draws it at least two pixels wide.
+   */
+  lightTexel?: number;
+};
+
+/**
  * A continuous contour. Filled contours close implicitly; stroked contours remain open unless Closed.
  */
 export type SdfPathContour = {
@@ -4140,9 +4154,9 @@ export type SdfShadeParameter = {
 };
 
 /**
- * The entry points of a material's presentation program, in the order a pixel runs them: the surface, each light of its walk, the composition of the lit colour, then the ink drawn over it.
+ * The entry points of a presentation program: a material's, in the order a pixel runs them (the surface, each light of its walk, the composition of the lit colour, then the ink drawn over it), and a particle emitter's (the light one generated particle returns, which the particle pass spreads along its streak).
  */
-export type SdfShadePhase = "Surface" | "Light" | "Compose" | "Ink";
+export type SdfShadePhase = "Surface" | "Light" | "Compose" | "Ink" | "Particle";
 
 /**
  * A structural shape descriptor. Compilation uses the existing solid/paint emission and admission.
@@ -6178,7 +6192,7 @@ export type StringListNullable = (string | null)[];
 
 export type SynthFilter = "LowPass" | "BandPass" | "HighPass";
 
-export type SynthOscillator = "Pulse" | "Saw" | "Triangle" | "Sine" | "Noise";
+export type SynthOscillator = "Pulse" | "Saw" | "Triangle" | "Sine" | "Noise" | "Dust";
 
 export type SynthPatchDocument = {
   schema?: string | null;
@@ -11150,7 +11164,19 @@ export type WorldKitsSection = {
   assignment?: WorldRowAssignment | null;
 };
 
-export type WorldLatticeFill = WorldLatticeFillRect | WorldLatticeFillNoise | WorldLatticeFillScatter | WorldLatticeFillStroke | WorldLatticeFillDraw | null;
+export type WorldLatticeFill = WorldLatticeFillRect | WorldLatticeFillNoise | WorldLatticeFillScatter | WorldLatticeFillStroke | WorldLatticeFillDraw | WorldLatticeFillCover | null;
+
+export type WorldLatticeFillCover = {
+  $type?: "cover";
+  /**
+   * The world Y limit of the search, in metres.
+   */
+  top: number;
+  /**
+   * Gets the filled row's name -- compile-stamped, never authored inside a trait.
+   */
+  field?: string;
+};
 
 export type WorldLatticeFillDraw = {
   $type?: "draw";
@@ -11251,13 +11277,13 @@ export type WorldLatticeFillScatter = {
 export type WorldLatticeFillStroke = {
   $type?: "stroke";
   /**
-   * The value written along the stroke's core.
-   */
-  value: number;
-  /**
    * The core's whole width, in world units; positive.
    */
   width: number;
+  /**
+   * The constant value along the stroke's core when no point values are supplied.
+   */
+  value?: number | null;
   /**
    * The soft edge's width beyond each side of the core, in world units; zero for a hard edge.
    */
@@ -11266,6 +11292,10 @@ export type WorldLatticeFillStroke = {
    * Gets the path's points in world units, only X and Z read.
    */
   points: [number, number, number][];
+  /**
+   * Gets the optional values at the path's points.
+   */
+  values?: number[] | null;
   /**
    * Gets the filled row's name -- compile-stamped, never authored inside a trait.
    */
@@ -13791,6 +13821,10 @@ export type WorldQualityPreset = {
    * The residency-parking timings on this device (SdfResidencyParking): pressed/let-go wait, idle wait, parked-lighting lifetime and wake hold, in seconds. Absent runs None.
    */
   parking?: SdfResidencyParking | null;
+  /**
+   * The particles a view draws on this device (SdfParticleQuality): how many its emitters generate together and the output pixels a texel of their light spans. Absent runs Default.
+   */
+  particles?: SdfParticleQuality | null;
 };
 
 export type WorldReaction = WorldReactionDiffuse | WorldReactionDecay | WorldReactionTransform | WorldReactionEmit | WorldReactionExpose | WorldReactionFlow | null;
@@ -13873,6 +13907,10 @@ export type WorldReactionFlow = {
    * The scalar fixed-kind state row an edge cell's outward share accumulates into each step (a clamped add), or null to treat every lattice edge as a wall.
    */
   spillRow?: string | null;
+  /**
+   * The optional pair of rows receiving the signed transfers through each cell, along X and Z.
+   */
+  flux?: (string | null)[] | null;
 };
 
 export type WorldReactionTransform = {
@@ -14109,10 +14147,6 @@ export type WorldRenderDefaults = {
    */
   particles?: (WorldRenderParticles | null)[] | null;
   /**
-   * The window of the world's ground lattice the renderer follows (WorldRenderGround), which tells a landing particle and a shading program what stands over a point. Absent derives none, and every reader finds nothing over any point.
-   */
-  ground?: WorldRenderGround | null;
-  /**
    * The default shading program inherited by materials without their own.
    */
   shade?: ShadeReference;
@@ -14261,21 +14295,6 @@ export type WorldRenderFog = {
    * The Henyey-Greenstein anisotropy of the light of the bodies that cast light (every directional light) which the fog scatters toward the eye, in [0, 0.9]: the fog glows about them, brightest toward a low sun, the more sharply the higher it is. Absent or zero scatters none, so the fog is its colour alone.
    */
   anisotropy?: BindableScalar;
-};
-
-export type WorldRenderGround = {
-  /**
-   * How far the window reaches each way from the eye, positive. The window is derived a few metres wider, and one round the eye takes its place as the eye moves.
-   */
-  reach: number;
-  /**
-   * The edge of one column, in [0.05, 4]: finer follows smaller covers and costs more to derive and carry. Absent is a quarter of a metre.
-   */
-  cell?: number;
-  /**
-   * The height a column's search starts from: a column holds the highest surface below it. Absent is 300.
-   */
-  top?: number;
 };
 
 export type WorldRenderHaze = {
@@ -14832,6 +14851,13 @@ export type WorldRenderParticleBurst = {
   gravity?: number;
 };
 
+export type WorldRenderParticleLanding = {
+  /**
+   * The texels along each side of the shelter's layer, a power of two from MinTexels through MaxTexels: finer follows thinner covers. Absent is 512.
+   */
+  texels?: number;
+};
+
 export type WorldRenderParticles = {
   /**
    * The emitter's name, unique among the composed document's emitters. Rows merge across imports by name.
@@ -14886,21 +14912,29 @@ export type WorldRenderParticles = {
    */
   seed?: number;
   /**
-   * Whether a particle lands on the world's ground window (WorldRenderGround): one below the highest surface over it, along the way it came, is not drawn, so none falls under a roof or through the ground. Absent is false: a particle is hidden only by the surfaces a view draws in front of it. In a world with no ground window nothing stands over any particle.
+   * How a particle lands (WorldRenderParticleLanding): it stops on the surface its view shows where it falls behind it, and none falls where the world shelters it from the way the field drifts. Absent, nothing lands: a particle is hidden only by the surfaces a view draws in front of it.
    */
-  lands?: boolean;
+  lands?: WorldRenderParticleLanding | null;
   /**
    * What a particle throws where it lands (WorldRenderParticleBurst). Absent throws nothing. Read only while Lands.
    */
   burst?: WorldRenderParticleBurst | null;
   /**
-   * The world position the cell stands at: every view draws that one cell, whose density is cut, holding its size, where it would pass the frame's share of particles. A particle that leaves it by one face returns by the opposite one, and one that lands is hidden only below the surface under it, since it comes from its cell and not from the sky. Absent, the field fills a cell about each view.
+   * The world position the cell stands at: every view draws that one cell, whose density is cut, holding its size, where it would pass the frame's share of particles. A particle that leaves it by one face returns by the opposite one, and one that lands takes no shelter, since it comes from its cell and not from the sky: it lands on whatever its view shows below it. Absent, the field fills a cell about each view.
    */
   at?: DocumentVector3;
   /**
    * Whether a particle starts each crossing of the cell's fastest axis at rest and gathers speed steadily, crossing in the time Velocity gives, as a thing let fall does: its speed there runs from nothing to twice the velocity's. Absent is false, a steady drift.
    */
   accelerates?: boolean;
+  /**
+   * The turn of the cell about the world's up, degrees, so its axes lie along an edge that runs across the world's (a drip line under a diagonal eave). Extent and the fastest axis are the turned cell's; Velocity stays in world axes. Absent is zero.
+   */
+  yaw?: number;
+  /**
+   * The shade program whose particle phase gives the light each particle returns, written once a particle (its light, what every texel of its streak adds at full coverage) from its particle.* members: the light arriving at it, the share of the exposure a texel holds it for, its speed, place, age and piece, and Scatter and Emission. Absent, a particle returns its emission and its scatter of the light arriving at it, each spread over its streak by that share, as a drop does.
+   */
+  shade?: ShadeReference;
 };
 
 /**
@@ -17674,6 +17708,14 @@ export type WorldSpeakerFeed = {
    * The feed gain (1 = unity), as a literal, state binding or keys on a clock, bounded by MaxLevel. Publication resolves the live value without restarting the emitter.
    */
   gain: BindableScalar;
+  /**
+   * The share of Gain heard while the listener stands in the open (listener.sheltered of zero), in [0, 1]. Absent is one.
+   */
+  open?: number;
+  /**
+   * The share of Gain heard while the listener stands wholly sheltered (listener.sheltered of one), in [0, 1]; between the two the share follows the listener's shelter linearly. Absent is one, so a feed that names neither plays its gain wherever the listener stands. listener.sheltered is the share of the world's shelter layer about the listener that is covered from the way a landing particle field drifts (WorldRenderParticleLanding), zero in a world with none.
+   */
+  sheltered?: number;
 };
 
 export type WorldSpeakerFixed = {

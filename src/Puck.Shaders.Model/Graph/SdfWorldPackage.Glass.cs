@@ -160,6 +160,8 @@ public static partial class SdfWorldPackage {
             ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: ReflectionHistory, type: ShaderValueType.Float4),
             Read(element: ShaderValueType.Uint, name: HistorySurface),
             Written(element: ShaderValueType.Uint, name: GlassReflectionsWritten),
+            // The world's shelter, which a glass program's surface.sheltered filters.
+            MeshShadowCoverMember,
             .. Tables,
         ];
     }

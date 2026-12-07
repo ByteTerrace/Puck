@@ -400,6 +400,11 @@ public static partial class WorldStateHashComposition {
 
         for (var paintIndex = 0; (paintIndex < paint.Count); paintIndex++) {
             switch (paint[paintIndex]) {
+                case WorldLatticeFill.Cover cover:
+                    hash.Add(value: ((byte)7));
+                    hash.AddBits(value: cover.Top);
+
+                    break;
                 case WorldLatticeFill.Rect rect:
                     hash.Add(value: ((byte)1));
                     hash.AddBits(value: rect.Value);
@@ -427,8 +432,14 @@ public static partial class WorldStateHashComposition {
 
                     break;
                 case WorldLatticeFill.Stroke stroke:
-                    hash.Add(value: ((byte)5));
-                    hash.AddBits(value: stroke.Value);
+                    if (stroke.Values is { } values) {
+                        hash.Add(value: ((byte)6));
+                        hash.Add(value: ((uint)values.Count));
+                        foreach (var value in values) { hash.AddBits(value: value); }
+                    } else {
+                        hash.Add(value: ((byte)5));
+                        hash.AddBits(value: stroke.Value.GetValueOrDefault());
+                    }
                     hash.AddBits(value: stroke.Width);
                     hash.AddBits(value: stroke.Falloff);
                     hash.Add(value: ((uint)stroke.Points.Count));

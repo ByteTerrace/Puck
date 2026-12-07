@@ -78,6 +78,20 @@ clipped at a portal's glass, a mirrored draw) whole, as a thin caster. The
 wrap's light survives on a body in the open however thin or thick it is, and a
 roof, a wall or a single sheet farther off still shadows it; a thin caster's
 own wrapped side is shadowed by its own lit side.
+
+A material's shade program runs in views, after the passes that must already
+know what it can write. The host bounds the program's straight form over
+intervals (`SdfShadeProgram.Bound`, each op's rule from `SdfShadeIntervals`,
+the table the placement tier's bounds use) and hands each pass an envelope: the
+surface pass queries by the most wrap and normal tilt any program can write
+(`SdfShadeDemand`), and the reflection pass and the rate survey read the
+glossiest point a material's row and program can produce (`SdfShadeGloss`, the
+row's vector 23, or a view's own table where the view or a world default binds
+another program, `sdfMaterialEnvelope`). The reflection pass traces at that
+point's lobe, and views takes the traced share in the ratio of the lobe the
+program wrote to the traced one (`sdfViewsScreenAt`). The envelope is the
+program's, not the pixel's: a row whose program can write a mirror anywhere
+traces at the mirror's lobe everywhere.
 `world.debug-view shadow` shows the key light's visibility as its light walk
 answers it (`sdfDebugKeyShadow`): grey on a side facing the light, the share the
 probes answer past the cascades tinted amber, violet on a side past the

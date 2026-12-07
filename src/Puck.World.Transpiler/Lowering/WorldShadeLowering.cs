@@ -552,7 +552,7 @@ internal sealed class WorldShadeLowering {
         throw NotAProgram(expression: expression);
     }
     private static SdfShadeException NotAProgram(ExpressionNode expression) => new(code: "PUCK126",
-        message: DiagnosticText.Compose(example: "'shade: terrain(...)' or 'shade { surface { ... } }'", fix: "Write a call to a shade template, a block of 'surface', 'light' and 'compose' phases, an admitted program, or a list of them", problem: $"This 'shade' is {ExpressionDescription.Of(expression: expression)}{Where(expression: expression)}, which is none of the forms a shade takes"));
+        message: DiagnosticText.Compose(example: "'shade: terrain(...)' or 'shade { surface { ... } }'", fix: "Write a call to a shade template, a block of 'surface', 'light', 'compose', 'ink' or 'particle' phases, an admitted program, or a list of them (a list drops its nulls)", problem: $"This 'shade' is {ExpressionDescription.Of(expression: expression)}{Where(expression: expression)}, which is none of the forms a shade takes"));
     // Where an expression was written, for a refusal inside a template or function the use site does not show.
     private static string Where(ExpressionNode expression) => ((expression.Span is { Line: > 0, Length: > 0 }) ? $" at line {expression.Span.Line.ToString(provider: CultureInfo.InvariantCulture)}, column {expression.Span.Column.ToString(provider: CultureInfo.InvariantCulture)}" : string.Empty);
     // Composes a program held as a value: an admitted definition, the key of a program this compilation lowered, or a list of
@@ -893,7 +893,7 @@ internal sealed class WorldShadeLowering {
                 : $"'{name}'{Where(expression: call)} is a placement operation; a shade program cannot read it."));
         }
         // `field(row, point)` or `field(region, row, point)`: the row is named where the program compiles, the point at run time.
-        if (info.Op == SdfShadeOp.Field) {
+        if (info.Op is SdfShadeOp.Field or SdfShadeOp.FieldGradient) {
             if (call.Arguments.Count is not (2 or 3)) {
                 throw new SdfShadeException(code: "PUCK127", message: DiagnosticText.Compose(example: "'field(\"moisture\", surface.position)'", fix: "Name the row (and optionally its region first), then the point", problem: $"A 'field' read{Where(expression: call)} takes two or three operands"));
             }
@@ -902,7 +902,18 @@ internal sealed class WorldShadeLowering {
                     ? named
                     : throw new SdfShadeException(code: "PUCK127", message: $"A 'field' read{Where(expression: call)} names its region and row with text known when the program compiles.")).ToArray();
 
-            return new("field", [Expression(call.Arguments[^1].Value, scope, SdfShadeType.Float3)], Name: string.Join(separator: '/', value: names));
+            return new(name, [Expression(call.Arguments[^1].Value, scope, SdfShadeType.Float3)], Name: string.Join(separator: '/', value: names));
+        }
+        // `lane(name)`: the world render lane is named where the program compiles; its key is the operand, the name kept
+        // for the world's validation.
+        if (info.Op == SdfShadeOp.Lane) {
+            if ((call.Arguments.Count != 1) ||
+                (DocumentLowering.EvaluateValue(RequireStructural(expression: call.Arguments[0].Value, scope: scope), scope) is not JsonValue text) ||
+                !text.TryGetValue<string>(value: out var lane) || string.IsNullOrWhiteSpace(value: lane)) {
+                throw new SdfShadeException(code: "PUCK127", message: DiagnosticText.Compose(example: "'lane(\"rainfallWet\")'", fix: "Name the world's render lane with text known when the program compiles", problem: $"A 'lane' read{Where(expression: call)} takes one lane name"));
+            }
+
+            return new("lane", [new SdfShadeExpression("constant", Type: SdfShadeType.UInt, Bits: [SdfShadeOps.NameKey(name: lane)])], Name: lane);
         }
         return new(name, call.Arguments.Select(selector: (a, i) => Expression(a.Value, scope,
             ((name == "hash") ? SdfShadeType.UInt3 :
@@ -1065,6 +1076,12 @@ internal sealed class WorldShadeLowering {
                     ? $"Read '{material}', the value the row and the earlier programs of its shade list wrote"
                     : $"Read '{name}' in the light, compose or ink phase"),
                 problem: $"'{name}'{where} is read in the surface phase, which is still writing the surface"));
+        }
+        // A particle has no surface: its phase reads its own particle.* members, the clock and the render lanes.
+        if ((m_phase == SdfShadePhase.Particle) && (input.Phase is null) && !SdfShadeOps.ReadsAnywhere(name: name)) {
+            throw new SdfShadeException(code: "PUCK126", message: DiagnosticText.Compose(
+                fix: "Read a particle.* member, the clock or a world render lane (lanes.world0 to lanes.world3, or lane(name))",
+                problem: $"'{name}'{where} describes a surface, and the particle phase shades a particle, which has none"));
         }
         return new("input", Name: name);
     }

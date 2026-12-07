@@ -15,6 +15,7 @@ public static class WorldVoicePatchFactory {
         Puck.Assets.Documents.SynthOscillator.Triangle => Puck.Audio.Mixing.SynthOscillator.Triangle,
         Puck.Assets.Documents.SynthOscillator.Sine => Puck.Audio.Mixing.SynthOscillator.Sine,
         Puck.Assets.Documents.SynthOscillator.Noise => Puck.Audio.Mixing.SynthOscillator.Noise,
+        Puck.Assets.Documents.SynthOscillator.Dust => Puck.Audio.Mixing.SynthOscillator.Dust,
         _ => throw new ArgumentOutOfRangeException(
         paramName: nameof(oscillator),
         actualValue: oscillator,

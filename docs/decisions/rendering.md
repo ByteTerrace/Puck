@@ -372,7 +372,15 @@ Publication re-renders shading once while retaining geometry and history, so
 the tier diagnostic makes the transition visible even in a still scene.
 
 Compiling all programs into one switch was rejected because its optimizer and
-driver work grew together and any program edit invalidated the whole set.
+driver work grew together and any program edit invalidated the whole set. A
+cold boot still compiles the programs it first wants as one boot unit, so its
+first frames shade specialized after one compile a kernel, but that unit only
+stands in: its arms share one light walk, so the compiler keeps every arm's
+values live across it and the unit runs at a lower occupancy than any arm alone
+(on RADV the waystation's seven programs took 256 registers together and 168
+each). Each of its programs then builds its own unit behind every other build,
+and they replace the boot unit together once all are whole, so no program is
+shaded by two units at once.
 Drawing pending programs as plain materials was rejected because it removed
 their authored appearance while compiling. Both execution tiers still derive
 from the same typed op functions with precise results and sanitized outputs;
@@ -1840,10 +1848,10 @@ interface fixes, and a bound row fills an array member in that pass's own World
 group block; each is written only when its value moves. Arrays live in shared
 regions keyed by row and element format, so two passes reading one row the same
 way read one copy; a row bound once is indexed per instance, so a board of
-sixty-four pieces is one binding; and the field lattice is a row the mirror
-reads like any other, so a field has one truth on the GPU. The mirror reads
-[the presentation view's](runtime-and-delivery.md#the-presentation-view) state
-interface, not a document.
+sixty-four pieces is one binding. Shade fields read named lattice cells directly
+from the presentation view. The view applies delivered cell writes in place, and
+each residency follows their change journal to update its sampled table. The
+mirror reads through [the presentation view's state interface](runtime-and-delivery.md#the-presentation-view).
 
 **A binding reads eased by default and the stored truth with `.$target`, for
 every consumer.** A HUD gauge, a camera operand, and a pipeline parameter answer

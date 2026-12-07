@@ -45,6 +45,9 @@ public enum SdfKernel {
     /// flag, which the residency's shadow upload dispatches after each drawing into the pair and the surface pass
     /// classifies receivers by.</summary>
     ShadowBlocks,
+    /// <summary>The shadow window: a square of one shadow layer's stored depths copied into words the host reads back,
+    /// which the residency's shadow upload dispatches for the listener's shelter (<see cref="SdfListenerShelter"/>).</summary>
+    ShadowWindow,
     /// <summary>The pose kernel, on the mesh interface: every skinned or displaced draw's vertices under the frame's
     /// transforms, once a pose set, into the posed vertices every reader of a vertex fetches (<see cref="SdfMeshPosed"/>),
     /// which the residency's upload dispatches ahead of its shadows.</summary>
@@ -89,8 +92,12 @@ public enum SdfKernel {
     Composite,
     /// <summary>The particle pass: every particle the frame's emitters generate in the view, then every mote its form
     /// bands raise off or settle onto a surface, one invocation each, each a closed form of its seed and time, drawn into
-    /// the light the composite adds. Run by the composite's recorder before the composite, only while one flies.</summary>
+    /// the light the composite adds. Run by the composite's recorder before the composite, only while one flies. This one
+    /// interprets an emitter's program's particle phase, and is the source a program's unit specializes.</summary>
     Particles,
+    /// <summary>The particle kernel with authored interpretation absent, for the emitters that shade with the engine's
+    /// response and for the motes.</summary>
+    ParticlesPlain,
     /// <summary>The glass shading pass: the lit image written again with each glass pixel shaded over the opaque image
     /// behind it, run between views and the sky only by a view of a program that holds glass.</summary>
     Glass,

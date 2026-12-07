@@ -301,6 +301,16 @@ public readonly record struct SdfViewQuality {
         .5f => .5f,
         _ => throw new ArgumentOutOfRangeException(paramName: nameof(SkyFieldScale)),
     };
+    /// <summary>Gets the output pixels a texel of the particles' light spans along each side: one draws a particle as thin
+    /// as a pixel at four times the buffer and its atomics, two draws it at least two pixels wide; zero reads as two.</summary>
+    public int ParticleLightTexel { get; init; }
+    /// <summary>Gets the validated particle light texel, with the default zero reading as two.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The texel is neither zero, one nor two.</exception>
+    public int ParticleLightTexelPixels => ParticleLightTexel switch {
+        0 or 2 => 2,
+        1 => 1,
+        _ => throw new ArgumentOutOfRangeException(paramName: nameof(ParticleLightTexel)),
+    };
     /// <summary>Publishes only geometry, with premultiplied color and its coverage in alpha, for a far sky layer.
     /// The composite omits background sky and air on uncovered rays. Restrictions retain the consumer's output form.</summary>
     public bool GeometryOnly { get; init; }
@@ -327,6 +337,7 @@ public readonly record struct SdfViewQuality {
     /// <returns>The restricted quality.</returns>
     public SdfViewQuality Restrict(in SdfViewQuality other) => new() {
         SkyFieldScale = MathF.Min(x: SkyFieldFraction, y: other.SkyFieldFraction),
+        ParticleLightTexel = Math.Max(val1: ParticleLightTexelPixels, val2: other.ParticleLightTexelPixels),
         GeometryOnly = GeometryOnly,
         DisableAmbientOcclusion = (DisableAmbientOcclusion || other.DisableAmbientOcclusion),
         DisableSoftShadows = (DisableSoftShadows || other.DisableSoftShadows),
@@ -542,15 +553,25 @@ public sealed record SdfFrame(
         get => m_content.Particles;
         init => m_content = (m_content with { Particles = value });
     }
-    /// <inheritdoc cref="SdfFrameContent.Ground"/>
-    public SdfGroundLattice? Ground {
-        get => m_content.Ground;
-        init => m_content = (m_content with { Ground = value });
+    /// <inheritdoc cref="SdfFrameContent.Listener"/>
+    public System.Numerics.Vector3? Listener {
+        get => m_content.Listener;
+        init => m_content = (m_content with { Listener = value });
+    }
+    /// <inheritdoc cref="SdfFrameContent.Shelter"/>
+    public SdfListenerShelter? Shelter {
+        get => m_content.Shelter;
+        init => m_content = (m_content with { Shelter = value });
     }
     /// <inheritdoc cref="SdfFrameContent.ShadeFields"/>
     public IReadOnlyList<SdfShadeField> ShadeFields {
         get => m_content.ShadeFields;
         init => m_content = (m_content with { ShadeFields = value });
+    }
+    /// <inheritdoc cref="SdfFrameContent.LaneKeys"/>
+    public IReadOnlyList<uint> LaneKeys {
+        get => m_content.LaneKeys;
+        init => m_content = (m_content with { LaneKeys = value });
     }
     /// <inheritdoc cref="SdfFrameContent.DynamicTransforms"/>
     public IReadOnlyList<DynamicTransform> DynamicTransforms {
@@ -770,8 +791,9 @@ public sealed record SdfFrame(
         get => m_settings.ShadeDefault;
         init => m_settings = (m_settings with { ShadeDefault = value });
     }
-    /// <summary>All programs the frame's shading jobs may invoke: the palette's, the default, and each program a view of
-    /// the frame binds its materials to (<see cref="ShadeBindingsOf"/>).</summary>
+    /// <summary>All programs the frame's shading jobs may invoke: the palette's, the default, each program a view of the
+    /// frame binds its materials to (<see cref="ShadeBindingsOf"/>), and each live particle emitter's
+    /// (<see cref="SdfParticleEmitter.Program"/>).</summary>
     public IEnumerable<SdfShadeProgram> ShadingPrograms {
         get {
             var programs = ((ShadeDefault is { } fallback)
@@ -781,8 +803,29 @@ public sealed record SdfFrame(
                 if (ShadeBindingsOf(view: view) is { } bindings) { programs = programs.Concat(second: bindings.Programs); }
             }
 
-            return programs;
+            return programs.Concat(second: ParticlePrograms);
         }
+    }
+    /// <summary>The programs the frame's live particle emitters shade their particles with, in emitter order, each once.</summary>
+    public IEnumerable<SdfShadeProgram> ParticlePrograms =>
+        Particles.Where(predicate: static emitter => emitter.IsLive).Select(selector: static emitter => emitter.Program).OfType<SdfShadeProgram>().Distinct();
+    /// <summary>Returns whether the frame's live emitters shade with exactly the programs <paramref name="held"/> lists, in
+    /// the order and once each as <see cref="ParticlePrograms"/> lists them, reading them without allocating, for a
+    /// reader that keeps what it last derived from them.</summary>
+    /// <param name="held">The programs the reader last took.</param>
+    /// <returns><see langword="true"/> when they stand.</returns>
+    public bool ParticleProgramsStand(SdfShadeProgram[] held) {
+        ArgumentNullException.ThrowIfNull(argument: held);
+        var particles = Particles;
+        var seen = 0;
+
+        for (var index = 0; (index < particles.Count); index++) {
+            if (!particles[index].IsLive || (particles[index].Program is not { } program)) { continue; }
+            if (Array.IndexOf(array: held, value: program, startIndex: 0, count: seen) >= 0) { continue; }
+            if ((seen >= held.Length) || !ReferenceEquals(objA: held[seen], objB: program)) { return false; }
+            seen++;
+        }
+        return (seen == held.Length);
     }
     /// <summary>Returns the program each material wears in a view that carries its own (<see cref="SdfViewSnapshot.Shade"/>),
     /// or <see langword="null"/> for a view whose materials wear their own, and for every view while the frame shades

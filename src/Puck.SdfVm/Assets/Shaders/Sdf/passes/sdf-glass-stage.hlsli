@@ -52,7 +52,7 @@ groupshared uint sdfGlassClusterLights[SDF_MAX_CLUSTER_LIGHTS];
 #include "../field/sdf-shapes.hlsli"
 #include "../shade/shade-layers.hlsli"
 #include "../isa/sdf-shade.hlsli"
-#include "../frame/sdf-ground-lattice.hlsli"
+#include "../frame/sdf-shadow-cascade.hlsli"
 #include "../shade/sdf-transport.hlsli"
 #include "../frame/sdf-pixel.hlsli"
 #include "sdf-views-probes.hlsli"
@@ -163,12 +163,13 @@ SdfReflectionShare sdfGlassReflectionShare(SdfMeshProbes probes, float3 reflectD
 // and blend theirs (sdfViewsScreenRead, sdfViewsScreenOver). `face` is the face's geometric normal at `surfacePoint`, `t`
 // its ray distance. The sky is read once for both. The pixel kernel calls this from one place, since each call inlines the
 // volume's reflection, the sky and the screen read whole.
-float3 sdfGlassEnvironment(SdfPixel p, float3 surfacePoint, float3 face, float t, SdfMeshProbes probes, float3 reflectDirection, float roughness, bool screen) {
+float3 sdfGlassEnvironment(SdfPixel p, float3 surfacePoint, float3 face, float t, SdfMeshProbes probes, float3 reflectDirection, int materialId, float roughness, bool screen) {
     SdfReflectionShare share = sdfGlassReflectionShare(probes, reflectDirection);
     SdfViewsScreenRead read = sdfViewsScreenNone();
 
     if (screen) {
-        read = sdfViewsScreenRead(p, surfacePoint, face, t);
+        float traced = sdfMaterialGloss(materialId, roughness.xxxx).x;
+        read = sdfViewsScreenAt(sdfViewsScreenRead(p, surfacePoint, face, t), roughness, traced);
     }
     bool open = (read.kept && (read.open > 0.0));
     float3 sky = (((share.sky > 0.0) || open) ? worldEnvironmentReflection(reflectDirection, roughness) : float3(0.0, 0.0, 0.0));
@@ -551,8 +552,8 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                         hit, barycentric, reuseDir, nearDrawDirection);
                     sdfShadeSet_surface_geometricNormal(shadeStamp, face);
                     sdfShadeSet_paint_coverage(shadeStamp, paintCoverage);
-                    if ((sdfShadeReadsOf(shadeBinding) & SDF_SHADE_READ_OVERHEAD) != 0u) {
-                        sdfShadeSet_surface_overhead(shadeStamp, sdfGroundOverhead(sdfGroundWindowLoad(), surfacePoint, face));
+                    if ((sdfShadeReadsOf(shadeBinding) & SDF_SHADE_READ_SHELTERED) != 0u) {
+                        sdfShadeSet_surface_sheltered(shadeStamp, sdfShadowCoverSheltered(surfacePoint, face));
                     }
                     if (!hasNearDirection) {
                         nearRecord = hit.record;
@@ -674,7 +675,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
             float3 ownEnvironment = float3(0.0, 0.0, 0.0);
 
             if (readsEnvironment) {
-                ownEnvironment = sdfGlassEnvironment(sdfPixelAt(view, pixel, 0u), surfacePoint, face, t, nearProbes, reflectDirection, roughness, (isNear && needsEnv));
+                ownEnvironment = sdfGlassEnvironment(sdfPixelAt(view, pixel, 0u), surfacePoint, face, t, nearProbes, reflectDirection, materialId, roughness, (isNear && needsEnv));
                 if (needsEnv) {
                     environment = ownEnvironment;
                 }

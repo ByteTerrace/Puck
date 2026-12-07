@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
 
-using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Assets.Documents;
 using Puck.Maths;
@@ -17,11 +16,9 @@ using Xunit;
 namespace Puck.World.Client.Tests;
 
 /// <summary>
-/// Laws for the field lattice as a row the state mirror reads: a field row's cells are the delivered lattice cells, cell
-/// <c>i</c> at element <c>i</c>, refreshed as one read when a snapshot moves them and not at all when it does not, with
-/// no allocation once warm; a field row reaches a pass's region with the same bytes under every residency policy; a
-/// height field's sampled values are baked from the mirror's row slot, published once per move without moving the
-/// program revision; and the colors a program bakes (a palette's
+/// A lattice row keeps its delivered cells across unrelated definition changes. A field bound to a pass's array
+/// reaches its region with identical bytes under every residency policy. The delivered heights can change without
+/// moving the program revision. The colors a program bakes (a palette's
 /// surface, fill, weathering and inset colors, a height field's color, a text screen's ink) are registered in the
 /// mirror at install and followed through it.
 /// </summary>
@@ -65,14 +62,6 @@ public sealed class WorldFieldRowLawTests {
 
         return lattice.WithWorldState(rows: [.. lattice.AuthoredState, Colors(bump: bump)]);
     }
-    private static long Reads(WorldStateMirror mirror) {
-        Assert.True(condition: ((IWorkCounterSource)mirror).TryRead(
-            kind: WorldStateMirror.Reads,
-            value: out var value
-        ));
-
-        return value;
-    }
     private static int Ordinal(IWorldStateView view, string row) {
         Assert.True(condition: view.TryResolveRow(
             ordinal: out var ordinal,
@@ -113,85 +102,6 @@ public sealed class WorldFieldRowLawTests {
         Assert.True(condition: program.IsGlassRange(first: range.First, end: range.End));
     }
     [Fact]
-    public void AFieldRowReadsTheDeliveredCellsAndASnapshotMovingThemReadsItOnce() {
-        var definition = Document();
-        var view = new WorldDocumentStateView(definition: () => definition);
-        var mirror = new WorldStateMirror(view: view);
-
-        mirror.Install(
-            engineTick: 0UL,
-            tick: 0UL
-        );
-
-        // The manifest registers the height field's row whole, which its sampled values are baked from; any other field reads through a
-        // binding its reader registers, as a pass's array does.
-        var bump = mirror.SlotOf(
-            binding: Whole(row: "bump"),
-            conversion: WorldStateConversion.Row
-        );
-        var heat = mirror.Bind(
-            binding: Whole(row: "heat"),
-            conversion: WorldStateConversion.Row
-        );
-
-        Assert.True(condition: (bump >= 0));
-        Assert.Equal(expected: new double[(Width * Depth)], actual: mirror.RowValues(slot: bump).ToArray());
-
-        var moved = new int[WorldFieldCapacity.MaxFields];
-        var bumpRevision = mirror.Changed(slot: bump);
-        var before = Reads(mirror: mirror);
-        var count = view.ApplyFieldCells(
-            deltas: [new FieldCellDelta(Region: "world", FieldName: "bump", Cell: 5, Field: 1, Raw: One), new FieldCellDelta(Region: "world", FieldName: "bump", Cell: 2, Field: 1, Raw: (One / 2L))],
-            moved: moved
-        );
-
-        Assert.Equal(actual: count, expected: 1);
-        Assert.Equal(expected: Ordinal(row: "bump", view: view), actual: moved[0]);
-
-        mirror.Advance(engineTick: mirror.EngineTick, moved: moved.AsSpan(length: count, start: 0), tick: mirror.Tick);
-
-        Assert.Equal(expected: (before + 1L), actual: Reads(mirror: mirror));
-        Assert.NotEqual(expected: bumpRevision, actual: mirror.Changed(slot: bump));
-        Assert.Equal(expected: [0d, 0d, 0.5d, 0d, 0d, 1d, 0d, 0d], actual: mirror.RowValues(slot: bump).ToArray());
-
-        // A write of the value a cell already holds, and a write the lattice does not hold, move nothing.
-        Assert.Equal(
-            expected: 0,
-            actual: view.ApplyFieldCells(
-                deltas: [new FieldCellDelta(Region: "world", FieldName: "bump", Cell: 5, Field: 1, Raw: One), new FieldCellDelta(Region: "world", FieldName: "bump", Cell: (Width * Depth), Field: 1, Raw: One), new FieldCellDelta(Region: "world", FieldName: "unknown", Cell: 0, Field: 7, Raw: One)],
-                moved: moved
-            )
-        );
-
-        // A snapshot moving the other field re-reads only its slot.
-        bumpRevision = mirror.Changed(slot: bump);
-        count = view.ApplyFieldCells(
-            deltas: [new FieldCellDelta(Region: "world", FieldName: "heat", Cell: 0, Field: 0, Raw: (3L * One))],
-            moved: moved
-        );
-        mirror.Advance(engineTick: mirror.EngineTick, moved: moved.AsSpan(length: count, start: 0), tick: mirror.Tick);
-
-        Assert.Equal(expected: Ordinal(row: "heat", view: view), actual: moved[0]);
-        Assert.Equal(expected: bumpRevision, actual: mirror.Changed(slot: bump));
-        Assert.Equal(expected: 3d, actual: mirror.RowValues(slot: heat)[0]);
-
-        FieldCellDelta[][] writes = [
-            [new FieldCellDelta(Region: "world", FieldName: "bump", Cell: 1, Field: 1, Raw: One)],
-            [new FieldCellDelta(Region: "world", FieldName: "bump", Cell: 1, Field: 1, Raw: 0L)],
-        ];
-        var allocated = GC.GetAllocatedBytesForCurrentThread();
-
-        for (var step = 0; (step < 64); step++) {
-            count = view.ApplyFieldCells(
-                deltas: writes[(step % 2)],
-                moved: moved
-            );
-            mirror.Advance(engineTick: mirror.EngineTick, moved: moved.AsSpan(length: count, start: 0), tick: mirror.Tick);
-        }
-
-        Assert.Equal(expected: 0L, actual: (GC.GetAllocatedBytesForCurrentThread() - allocated));
-    }
-    [Fact]
     public void RegionalRowsKeepTheirOwnCellsAndSampledExtentsAcrossAnUnrelatedReshape() {
         var first = new WorldFieldsSection(Name: "first",
             Lattice: new WorldFieldLatticeDefinition(Origin: new DocumentVector3(x: 0f, y: 0f, z: 0f), CellSize: 1f, Width: 2, Depth: 1),
@@ -204,8 +114,8 @@ public sealed class WorldFieldRowLawTests {
         var mirror = new WorldStateMirror(view: view);
 
         mirror.Install(engineTick: 0UL, tick: 0UL);
-        var firstSlot = mirror.SlotOf(binding: Whole(row: "first-level"), conversion: WorldStateConversion.Row);
-        var secondSlot = mirror.SlotOf(binding: Whole(row: "second-level"), conversion: WorldStateConversion.Row);
+        var firstCells = Assert.IsType<WorldFieldCells>(@object: view.FieldCells(region: "first", row: "first-level"));
+        var secondCells = Assert.IsType<WorldFieldCells>(@object: view.FieldCells(region: "second", row: "second-level"));
         var writes = new[] {
             new FieldCellDelta(Region: "first", FieldName: "first-level", Cell: 1, Field: 0, Raw: One),
             new FieldCellDelta(Region: "second", FieldName: "second-level", Cell: 5, Field: 0, Raw: (One / 2)),
@@ -215,8 +125,8 @@ public sealed class WorldFieldRowLawTests {
 
         mirror.Advance(engineTick: mirror.EngineTick, moved: moved.AsSpan(length: count, start: 0), tick: mirror.Tick);
         Assert.Equal(actual: count, expected: 2);
-        Assert.Equal(expected: [0d, 1d], actual: mirror.RowValues(slot: firstSlot).ToArray());
-        Assert.Equal(expected: [0d, 0d, 0d, 0d, 0d, 0.5d], actual: mirror.RowValues(slot: secondSlot).ToArray());
+        Assert.Equal(expected: [0f, 1f], actual: firstCells.Values.ToArray());
+        Assert.Equal(expected: [0f, 0f, 0f, 0f, 0f, 0.5f], actual: secondCells.Values.ToArray());
         // A valid local ordinal with the other region's row identity must never address that region's cells.
         Assert.Equal(expected: 0, actual: view.ApplyFieldCells(deltas: [
             new FieldCellDelta(Region: "first", FieldName: "second-level", Cell: 1, Field: 0, Raw: One),
@@ -236,8 +146,8 @@ public sealed class WorldFieldRowLawTests {
         first = first with { Lattice = first.Lattice with { Width = 4 } };
         definition = definition with { StateRaw = WorldFieldsSection.ToStateSection(composite: [first, second]) };
         mirror.Install(engineTick: 1UL, tick: 1UL);
-        secondSlot = mirror.SlotOf(binding: Whole(row: "second-level"), conversion: WorldStateConversion.Row);
-        Assert.Equal(expected: [0d, 0d, 0d, 0d, 0d, 0.5d], actual: mirror.RowValues(slot: secondSlot).ToArray());
+        Assert.Same(expected: secondCells, actual: view.FieldCells(region: "second", row: "second-level"));
+        Assert.Equal(expected: [0f, 0f, 0f, 0f, 0f, 0.5f], actual: secondCells.Values.ToArray());
     }
     /// <summary>A field row reaches a pass through the region path: the row slot's values, written as a float array's
     /// elements (<see cref="ShaderPipelineParameterLayout.WriteArray"/>) into a region under each residency policy, read
@@ -255,7 +165,7 @@ public sealed class WorldFieldRowLawTests {
 
             mirror.Install(engineTick: 0UL, tick: 0UL);
 
-            var slot = mirror.SlotOf(binding: Whole(row: "bump"), conversion: WorldStateConversion.Row);
+            var slot = mirror.Bind(binding: Whole(row: "bump"), conversion: WorldStateConversion.Row);
             var moved = new int[WorldFieldCapacity.MaxFields];
             var gpu = new UploadModelGpu();
             using var module = gpu.Services.ShaderModuleFactory.Create(
@@ -331,12 +241,12 @@ public sealed class WorldFieldRowLawTests {
         Assert.Equal(expected: readings[GpuResidencyPolicy.Staged], actual: readings[GpuResidencyPolicy.Ring]);
         Assert.Equal(expected: readings[GpuResidencyPolicy.Staged], actual: readings[GpuResidencyPolicy.InPlace]);
     }
-    /// <summary>A height field's sampled values are baked from the client's mirror and published as snapshots of one
+    /// <summary>A height field's sampled values are published from the delivered cells as snapshots of one
     /// field: the first frame publishes the flat lattice, a frame with nothing moved publishes nothing, a snapshot raising
     /// a cell publishes one snapshot whose voxels see the raised column, and a snapshot writing the value a cell already
     /// holds publishes nothing.</summary>
     [Fact]
-    public void AHeightFieldsValuesArePublishedFromItsMirrorRowOncePerMove() {
+    public void AHeightFieldPublishesItsDeliveredCellsWhenTheyMove() {
         var definition = Document();
         var client = ClientFixtures.Client(definition: definition);
         var emitter = new WorldFieldEmitter(client: client);
@@ -484,7 +394,6 @@ public sealed class WorldFieldRowLawTests {
             );
         }
 
-        Assert.True(condition: (mirror.SlotOf(binding: Whole(row: "bump"), conversion: WorldStateConversion.Row) >= 0));
         Assert.Equal(expected: -1, actual: mirror.SlotOf(binding: Whole(row: "heat"), conversion: WorldStateConversion.Row));
 
         var colors = new WorldBakedColors(mirror: mirror);

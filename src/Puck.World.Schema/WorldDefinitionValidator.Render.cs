@@ -22,6 +22,12 @@ public static partial class WorldDefinitionValidator {
                     fields.Add(item: field);
                 }
             }
+            // A lane read names one of the world's render lanes, which the frame names for it.
+            foreach (var lane in SdfShadeOps.LanesOf(definition: program)) {
+                if (!(definition.Render.Lanes ?? []).Any(predicate: declared => (declared.Name == lane))) {
+                    errors.Add(item: $"shades['{key}']: lane('{lane}') names no render lane; render.lanes declares {string.Join(separator: ", ", values: (definition.Render.Lanes ?? []).Select(selector: static declared => $"'{declared.Name}'").DefaultIfEmpty(defaultValue: "none"))}.");
+                }
+            }
         }
         if (fields.Count > SdfShadeOps.MaxFields) {
             errors.Add(item: $"The world's shade programs read {fields.Count} field rows; a frame carries at most {SdfShadeOps.MaxFields}.");
@@ -35,7 +41,6 @@ public static partial class WorldDefinitionValidator {
         ValidateIndirect(definition: definition, errors: errors);
         ValidateRenderLanes(definition: definition, errors: errors);
         ValidateRenderParticles(definition: definition, errors: errors);
-        ValidateRenderGround(ground: definition.Render.Ground, errors: errors);
         ValidateSkyFieldScale(definition.Render.SkyFieldScale, "render.skyFieldScale", errors);
         RequireRange(definition.Render.RenderScale, 0.125f, 1f, "render.renderScale", errors);
         if (definition.Render.DistantShadows?.Refusal(path: "render.distantShadows") is { } distant) { errors.Add(item: distant); }
@@ -184,8 +189,20 @@ public static partial class WorldDefinitionValidator {
             JudgeScalar(WorldValueFields.ParticleLuminance, emitter.Luminance, definition, $"{path}.luminance", errors);
             JudgeColor(emitter.Scatter, definition, $"{path}.scatter", errors);
             JudgeColor(emitter.Emission, definition, $"{path}.emission", errors);
+            // A program that does not compile is the shades table row's refusal (ValidateRenderResolution).
+            if (emitter.Shade is { IsResolved: true } shade) {
+                try {
+                    if (!SdfShadeProgram.Compile(definition: shade.Definition).Authors(phase: SdfShadePhase.Particle)) {
+                        errors.Add(item: $"{path}.shade names a program with no particle phase: an emitter's program writes each particle's light in `particle {{ light: ... }}`.");
+                    }
+                } catch (SdfShadeException) { }
+            }
+            if ((emitter.Lands is { } lands) && ((lands.Texels < WorldRenderParticleLanding.MinTexels) || (lands.Texels > WorldRenderParticleLanding.MaxTexels) ||
+                !System.Numerics.BitOperations.IsPow2(value: lands.Texels))) {
+                errors.Add(item: $"{path}.lands.texels {lands.Texels} must be a power of two from {WorldRenderParticleLanding.MinTexels} through {WorldRenderParticleLanding.MaxTexels}.");
+            }
             if (emitter.Burst is { } burst) {
-                if (!emitter.Lands) { errors.Add(item: $"{path}.burst is thrown where a particle lands: set {path}.lands, or remove the burst."); }
+                if (emitter.Lands is null) { errors.Add(item: $"{path}.burst is thrown where a particle lands: set {path}.lands, or remove the burst."); }
                 if ((burst.Count < 1) || (burst.Count > WorldRenderParticleBurst.MaxCount)) {
                     errors.Add(item: $"{path}.burst.count {burst.Count} must lie in 1 to {WorldRenderParticleBurst.MaxCount}.");
                 }
@@ -194,17 +211,6 @@ public static partial class WorldDefinitionValidator {
                 RequireRange(value: burst.Lift, min: 0f, max: 1f, name: $"{path}.burst.lift", errors: errors);
                 RequireRange(value: burst.Gravity, min: 0f, max: 256f, name: $"{path}.burst.gravity", errors: errors);
             }
-        }
-    }
-    private static void ValidateRenderGround(WorldRenderGround? ground, List<string> errors) {
-        if (ground is null) { return; }
-        RequireRange(value: ground.Reach, min: 0f, max: 1024f, name: "render.ground.reach", errors: errors, minExclusive: true);
-        RequireRange(value: ground.Cell, min: 0.05f, max: 4f, name: "render.ground.cell", errors: errors);
-        if (!float.IsFinite(f: ground.Top) || !(ground.Top > WorldRenderGround.Bottom)) {
-            errors.Add(item: $"render.ground.top {ground.Top} must be finite and above {WorldRenderGround.Bottom}, where a column's search gives up.");
-        }
-        if (float.IsFinite(f: ground.Reach) && (ground.Cell > 0f) && (((2f * ground.Reach) / ground.Cell) > WorldRenderGround.MaxColumns)) {
-            errors.Add(item: $"render.ground asks {MathF.Ceiling(x: ((2f * ground.Reach) / ground.Cell))} columns a side (twice its reach of {ground.Reach} over its cell of {ground.Cell}), past the {WorldRenderGround.MaxColumns} a window holds: shorten the reach or widen the cell.");
         }
     }
     private static void ValidateShadowCoverage(WorldRenderShadowCoverage? coverage, List<string> errors) {

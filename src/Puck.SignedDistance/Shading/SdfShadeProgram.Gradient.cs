@@ -38,8 +38,8 @@ public sealed partial class SdfShadeProgram {
                 if (!live.Add(item: node)) { continue; }
                 foreach (var arg in node.Args) { pending.Push(item: arg); }
             }
-            var gradients = live.Where(predicate: static n => (n.Op is SdfShadeOp.LatticeGradient or SdfShadeOp.CellsGradient or SdfShadeOp.CellBorderGradient))
-                .ToDictionary(keySelector: static n => (n.Op, n.Args[0].Key, n.Args[1].Key, n.Immediate), elementSelector: static n => n);
+            var gradients = live.Where(predicate: static n => (n.Op is SdfShadeOp.LatticeGradient or SdfShadeOp.CellsGradient or SdfShadeOp.CellBorderGradient or SdfShadeOp.FieldGradient))
+                .ToDictionary(keySelector: static n => (n.Op, n.Args[0].Key, n.Args.ElementAtOrDefault(1)?.Key ?? default, n.Immediate), elementSelector: static n => n);
 
             if (gradients.Count == 0) { return; }
             var rewritten = new Dictionary<Node, Node>(comparer: ReferenceEqualityComparer.Instance);
@@ -50,7 +50,14 @@ public sealed partial class SdfShadeProgram {
                 if (rewritten.TryGetValue(key: node, value: out var known)) { return known; }
                 Node result;
 
-                if ((node.Op is SdfShadeOp.Lattice or SdfShadeOp.CellBorder) && gradients.TryGetValue(key: (((node.Op == SdfShadeOp.Lattice) ? SdfShadeOp.LatticeGradient : SdfShadeOp.CellBorderGradient), node.Args[0].Key, node.Args[1].Key, 0u), value: out var lattice)) {
+                var paired = node.Op switch {
+                    SdfShadeOp.Lattice => SdfShadeOp.LatticeGradient,
+                    SdfShadeOp.CellBorder => SdfShadeOp.CellBorderGradient,
+                    SdfShadeOp.Field => SdfShadeOp.FieldGradient,
+                    _ => SdfShadeOp.Constant,
+                };
+
+                if ((paired != SdfShadeOp.Constant) && gradients.TryGetValue(key: (paired, node.Args[0].Key, node.Args.ElementAtOrDefault(1)?.Key ?? default, node.Immediate), value: out var lattice)) {
                     result = Make(SdfShadeOp.Component, SdfShadeType.Float, [Rewrite(node: lattice)], 0u);
                 } else if ((node.Op == SdfShadeOp.Component) && (node.Args[0] is { Op: SdfShadeOp.Cells } cells) &&
                     gradients.TryGetValue(key: (SdfShadeOp.CellsGradient, cells.Args[0].Key, cells.Args[1].Key, node.Immediate), value: out var channel)) {
@@ -253,6 +260,8 @@ public sealed partial class SdfShadeProgram {
                         return Each(width: 1, row: _ => Chain(gradient: Make(SdfShadeOp.CellBorderGradient, A(), B()), rows: da));
                     case SdfShadeOp.Lattice:
                         return Each(width: 1, row: _ => Chain(gradient: Make(SdfShadeOp.LatticeGradient, A(), B()), rows: da));
+                    case SdfShadeOp.Field:
+                        return Each(width: 1, row: _ => Chain(gradient: compiler.Make(SdfShadeOp.FieldGradient, SdfShadeType.Float4, [A()], node.Immediate), rows: da));
                     case SdfShadeOp.Cells:
                         // [F1, F2 - F1, id]: the id is constant over each cell.
                         Node Channel(uint channel) => compiler.Make(SdfShadeOp.CellsGradient, SdfShadeType.Float4, [A(), B()], channel);

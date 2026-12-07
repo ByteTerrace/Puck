@@ -46,6 +46,12 @@ let nestedCadence = [
 // one sample a 2 by 2 cell, rotating the sample through the cell with the jitter, and every tile at full rate once a
 // jitter period. High shades so; medium and low shade every pixel.
 //
+// The particles a view draws (`particles`): `budget` is the most its emitters generate together, shared out by need, so
+// a tier below it keeps each emitter's density in a smaller cell; `lightTexel` is the output pixels a texel of their light
+// spans, 1 drawing a streak as thin as a pixel at four times the buffer and its atomics, 2 at least two pixels wide. High
+// draws the kernel's whole ceiling, medium half and low an eighth, every tier at two pixels a texel until a device's
+// table measures one.
+//
 // Standard residency-parking timings: pressed/sight-let-go wait, idle wait, parked-lighting lifetime and wake hold.
 let standardParking = {
   pressedSeconds: 2
@@ -57,6 +63,10 @@ let standardParking = {
 let qualityTiers = {
   low {
     parking: standardParking
+    particles {
+      budget: 32768
+      lightTexel: 2
+    }
     surface {
       aoRate: 4
       aoSamples: 4
@@ -89,6 +99,10 @@ let qualityTiers = {
   }
   medium {
     parking: standardParking
+    particles {
+      budget: 131072
+      lightTexel: 2
+    }
     surface {
       aoRate: 4
       aoSamples: 6
@@ -132,6 +146,10 @@ let qualityTiers = {
   }
   high {
     parking: standardParking
+    particles {
+      budget: 262144
+      lightTexel: 2
+    }
     viewsRate {
       maxRate: 2
     }

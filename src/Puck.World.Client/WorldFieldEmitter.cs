@@ -5,10 +5,8 @@ using Puck.SignedDistance;
 namespace Puck.World.Client;
 
 /// <summary>Renders a world's field lattice: one height field per row that draws a surface (<see cref="SdfHeightField"/>),
-/// composed as a union with the row's authored colour. A field's cells reach it the way every presentation read of state
-/// does, through the client's state mirror: the presentation manifest registers each height field's row whole
-/// (<see cref="WorldStateConversion.Row"/>, the same slot a pass's array bound to <c>state.&lt;field&gt;</c> reads), and
-/// the columns' heights are published again whenever that slot moves. A height change publishes the field's heights, which
+/// composed as a union with the row's authored colour. The columns' heights are published when the delivered field
+/// cells move. A height change publishes the field's heights, which
 /// the renderer displaces the field's baked reference by as it draws, so it moves no program revision and keys no mesh;
 /// only a column raised from nothing or lowered to nothing keys a new reference mesh. The program rebuilds only when a field
 /// joins it, its lattice changes shape, or its colour moves.</summary>
@@ -20,7 +18,7 @@ public sealed class WorldFieldEmitter : ISdfSceneEmitter {
     // The height field the program names for each field, null until its first publication.
     private SdfHeightField?[] m_surfaces = [];
     private int m_programRevision;
-    private int[] m_uploadedChanged = [];
+    private (WorldFieldCells? Cells, ulong Version)[] m_uploaded = [];
     private (WorldFieldsSection Region, WorldFieldRow Row)[] m_heightFields = [];
     // The height scale each field's heights were taken at.
     private float[] m_uploadedScales = [];
@@ -60,8 +58,7 @@ public sealed class WorldFieldEmitter : ISdfSceneEmitter {
         if (sameShape) { return; }
         var dropsReadyField = AnyReady();
 
-        m_uploadedChanged = new int[heightFields.Length];
-        Array.Fill(array: m_uploadedChanged, value: int.MinValue);
+        m_uploaded = new (WorldFieldCells?, ulong)[heightFields.Length];
         m_uploadedScales = new float[heightFields.Length];
         m_surfaces = new SdfHeightField?[heightFields.Length];
         if (dropsReadyField) { m_programRevision++; }
@@ -83,45 +80,33 @@ public sealed class WorldFieldEmitter : ISdfSceneEmitter {
         for (var field = 0; (field < m_heightFields.Length); field++) {
             var (document, row) = m_heightFields[field];
             var lattice = document.Lattice;
-            var cellCount = checked(((lattice.Width * lattice.Layers) * lattice.Depth));
-            var rowSlot = mirror.SlotOf(
-                binding: new StateBinding(
-                    Key: null,
-                    Row: row.Name,
-                    Target: false
-                ),
-                conversion: WorldStateConversion.Row
-            );
-            var values = mirror.RowValues(slot: rowSlot);
-            var changed = mirror.Changed(slot: rowSlot);
 
-            if ((values.Length < cellCount) || ((m_uploadedChanged[field] == changed) && (m_uploadedScales[field] == row.HeightScale))) {
-                continue;
-            }
-
+            if ((mirror.FieldCells(region: document.Name, row: row.Name) is not { } cells) || (cells.Lattice != lattice)) { continue; }
             var heightCellCount = (lattice.Width * lattice.Depth);
 
-            if (m_heights.Length < heightCellCount) { m_heights = new float[heightCellCount]; }
+            using (cells.EnterRead()) {
+                var version = (Cells: cells, Version: cells.Version);
 
-            // A column's height is its layers' values times the row's height scale, unquantized: the drawn surface follows
-            // it at draw time. Simulation and medium queries keep their full fixed-point values. A row slot's element i is
-            // lattice cell i: z, then layer, then x.
-            for (var z = 0; (z < lattice.Depth); z++) {
-                for (var x = 0; (x < lattice.Width); x++) {
-                    var raised = 0f;
+                if ((m_uploaded[field] == version) && (m_uploadedScales[field] == row.HeightScale)) { continue; }
+                if (m_heights.Length < heightCellCount) { m_heights = new float[heightCellCount]; }
+                var values = cells.Values;
 
-                    for (var y = 0; (y < lattice.Layers); y++) {
-                        raised += (((float)values[((((z * lattice.Layers) + y) * lattice.Width) + x)]) * row.HeightScale);
+                // A drawn column's height is its layers' values times the row's height scale.
+                for (var z = 0; (z < lattice.Depth); z++) {
+                    for (var x = 0; (x < lattice.Width); x++) {
+                        var raised = 0f;
+
+                        for (var y = 0; (y < lattice.Layers); y++) {
+                            raised += (values[((((z * lattice.Layers) + y) * lattice.Width) + x)] * row.HeightScale);
+                        }
+                        m_heights[((z * lattice.Width) + x)] = raised;
                     }
-
-                    m_heights[((z * lattice.Width) + x)] = raised;
                 }
+                m_uploaded[field] = version;
+                m_uploadedScales[field] = row.HeightScale;
             }
 
-            m_uploadedChanged[field] = changed;
-            m_uploadedScales[field] = row.HeightScale;
-
-            var heights = m_heights.AsSpan(start: 0, length: heightCellCount);
+            var heights = m_heights.AsSpan(length: heightCellCount, start: 0);
 
             if (m_surfaces[field] is { } surface) {
                 _ = surface.Publish(heights: heights);

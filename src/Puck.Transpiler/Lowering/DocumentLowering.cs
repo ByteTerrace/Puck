@@ -988,7 +988,7 @@ public static partial class DocumentLowering {
                     lower: static member => member.Scope.Vocabulary.NormalizeMemberValue(
                         form: member.Form,
                         scope: member.Scope,
-                        value: LowerValue(expr: Operand(form: member.Form, scope: member.Scope, value: member.Value), fieldKey: member.FieldKey, scope: member.Scope)
+                        value: LowerValue(expr: member.Value, fieldKey: member.FieldKey, form: member.Form, scope: member.Scope)
                     ),
                     state: member
                 ),
@@ -2973,12 +2973,13 @@ public static partial class DocumentLowering {
     /// resolved <c>call.argument</c> key — threaded down so a unit-suffixed literal reachable from it (directly, or
     /// through an array, object, range, arithmetic or <c>let</c> indirection) validates against the field it
     /// actually lands on. <see langword="null"/> when no such key applies.</param>
+    /// <param name="form">The vocabulary's operand form when the expression fills a classified position.</param>
     /// <returns>The lowered node, or <see langword="null"/> for a null literal or an unrecognized expression.</returns>
     /// <remarks>A value the evaluation built itself goes into output as it stands; only a borrowed one is copied.
     /// Either way the budget is charged for the whole value.</remarks>
-    public static JsonNode? LowerValue(ExpressionNode expr, DocumentScope scope, string? fieldKey = null) {
+    public static JsonNode? LowerValue(ExpressionNode expr, DocumentScope scope, string? fieldKey = null, DocumentValueForm form = DocumentValueForm.Unclassified) {
         var value = Evaluate(
-            expr: expr,
+            expr: Operand(form: form, scope: scope, value: expr),
             fieldKey: fieldKey,
             owned: out var owned,
             scope: scope

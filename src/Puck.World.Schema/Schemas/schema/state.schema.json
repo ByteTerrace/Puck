@@ -1190,18 +1190,22 @@
                       "title": "WorldLatticeFillScatter"
                     },
                     {
-                      "description": "A stroke along a path: every cell whose XZ centre lies within half of Width of the polyline through Points takes Value, and a cell within Falloff beyond that edge moves toward it by the share of the falloff it lies inside, so a way, a stream or a hedge paints as one continuous band with a soft edge. Distances are exact in Q48.16, so the fill is bit-identical everywhere.",
+                      "description": "A stroke along a path: every cell whose XZ centre lies within half of Width of the polyline through Points takes the value at its nearest point, and a cell within Falloff beyond that edge moves toward it by the share of the falloff it lies inside, so a way, a stream or a hedge paints as one continuous band with a soft edge. Distances are exact in Q48.16, so the fill is bit-identical everywhere.",
                       "properties": {
                         "$type": {
                           "const": "stroke"
                         },
-                        "value": {
-                          "description": "The value written along the stroke\u0027s core.",
-                          "type": "number"
-                        },
                         "width": {
                           "description": "The core\u0027s whole width, in world units; positive.",
                           "type": "number"
+                        },
+                        "value": {
+                          "description": "The constant value along the stroke\u0027s core when no point values are supplied.",
+                          "type": [
+                            "number",
+                            "null"
+                          ],
+                          "default": null
                         },
                         "falloff": {
                           "description": "The soft edge\u0027s width beyond each side of the core, in world units; zero for a hard edge.",
@@ -1220,13 +1224,23 @@
                             "maxItems": 3
                           }
                         },
+                        "values": {
+                          "description": "Gets the optional values at the path\u0027s points.",
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": "number"
+                          },
+                          "default": null
+                        },
                         "field": {
                           "description": "Gets the filled row\u0027s name -- compile-stamped, never authored inside a trait.",
                           "type": "string"
                         }
                       },
                       "required": [
-                        "value",
                         "width",
                         "points"
                       ],
@@ -1260,6 +1274,27 @@
                       },
                       "additionalProperties": false,
                       "title": "WorldLatticeFillDraw"
+                    },
+                    {
+                      "description": "Searches upward from each column of the lattice origin plane in the authority\u0027s solid field.",
+                      "properties": {
+                        "$type": {
+                          "const": "cover"
+                        },
+                        "top": {
+                          "description": "The world Y limit of the search, in metres.",
+                          "type": "number"
+                        },
+                        "field": {
+                          "description": "Gets the filled row\u0027s name -- compile-stamped, never authored inside a trait.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "top"
+                      ],
+                      "additionalProperties": false,
+                      "title": "WorldLatticeFillCover"
                     }
                   ],
                   "title": "WorldLatticeFill"
@@ -2474,6 +2509,20 @@
                             "string",
                             "null"
                           ],
+                          "default": null
+                        },
+                        "flux": {
+                          "description": "The optional pair of rows receiving the signed transfers through each cell, along X and Z.",
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "default": null
                         }
                       },

@@ -641,22 +641,43 @@ but a disc.
   pass block (`SdfWorldPackage.ParticleDrift`), so the frame's sampled table
   stands while the particles move. Each invocation places one particle about
   the view, lights it (the sky's radiance overhead, the air's directional
-  lights and the point lights of its light-grid cell, none shadowed), walks its
-  streak a texel at a time, drops the steps behind the composed surface, and
-  adds the rest to the particle light: a fixed-point buffer at half the
-  output's size, which the composite adds before the exposure. The form
+  lights and the point lights of its light-grid cell, none shadowed), takes
+  the light it returns from its emitter's program's `particle` phase where the
+  emitter names one (`sdfParticleLight`), else from the engine's response, each
+  texel holding the particle for its width's share of the streak's length;
+  walks its streak a texel at a time, drops the steps behind the composed surface,
+  and adds the rest to the particle light: a fixed-point buffer of one or two
+  output pixels a texel (the view's quality tier, `particles.lightTexel`),
+  which the composite adds before the exposure. The tier's budget
+  (`particles.budget`) bounds the particles a view's emitters share out. The form
   bands' motes write the same buffer. An anchored emitter's cell stands at
   its own world position instead of about the view, and one that accelerates
-  moves each particle across the cell from rest, as a thing let fall. An
-  emitter that lands reads the frame's
-  ground window (`frame/sdf-ground-lattice.hlsli`, `SdfGroundLattice`): the
-  highest surface over each column about the eye, which the host derives
-  (`render.ground`, `WorldFrameGround`) and the frame's sampled table carries.
-  Its particle stops at that height, is dropped when the walk back along its
-  path meets a higher column, and throws its emitter's burst, each piece an
-  arc placed by the time since the landing. The light and glass stages read
-  the same window for a shade program's `surface.overhead`, and only for a
-  program that reads it.
+  moves each particle across the cell from rest, as a thing let fall. A
+  particle of an emitter that lands (`lands { texels }`) and stands behind the
+  surface its pixel shows walks its path back across the view's depth
+  (`sdfParticleLanded`): the first place it stood in front of that surface,
+  halved toward the crossing, is where it landed, and the time back to it is
+  the burst's age. A crossing where the particle stands far behind the surface
+  (an edge it falls past) is no landing, and a walk that finds it nowhere in
+  front draws nothing. Its streak ends at the landing, and the burst leaves
+  along the normal of the pixel's visibility record. A landing no view can
+  see throws no burst anyone could see.
+- An emitter that lands and whose cell follows the views draws the world's
+  shelter: the cover entry of the shadow solution (`SdfMeshShadowCascades.CoverEntry`,
+  `SdfWorldShadows`), a depth layer drawn along the emitter's velocity over a
+  box as wide as its cell about each view's anchor, holding every caster the
+  frame draws, glass included (the selection's glass-casts flag), kept by
+  rectangles where a caster moves as a light's entries are. The views, glass
+  and particle passes bind it with its camera (`meshShadowCover`,
+  `meshShadowCoverCamera`, `meshShadowCoverTexels`) and read it through
+  `frame/sdf-shadow-cascade.hlsli`, the cascade helpers every reader of a
+  shadow layer shares: a falling particle in its shadow is not drawn, and the
+  light and glass stages filter it into a shade program's `surface.sheltered`
+  for a program that reads it. The upload copies a window of the layer about
+  the frame's listener (`SdfKernel.ShadowWindow`, `SdfListenerShelter`) and
+  reads back the share of its texels that hold a caster in front of the
+  listener, which a speaker's feed follows (`listener.sheltered`). An anchored
+  emitter takes no shelter.
 
 With no authored sky layers, the sky supplies zero radiance. Import
 `worlds/standard/skies.puck` for a gradient backdrop or a more detailed sky.
@@ -1085,8 +1106,10 @@ that shades in bins decides each 8×8 tile before its views filter's phases
 (`passes/sdf-views-rate.hlsli`). The surface pass surveys every tile it writes
 into one word (`SdfWorldPackage.ViewsRateTiles`): whether the tile shows one
 surface with its first pixel (identity, material, facing and tangent plane),
-and whether that pixel's draw has not moved, its material is no screen and has
-no narrow specular lobe, and every pixel reprojects onto the receiver the
+and whether that pixel's draw has not moved, its material is no screen and can
+show no narrow specular lobe (by its glossiest point, the least roughness its
+row and shade program can write, `SdfShadeGloss`), and every pixel reprojects
+onto the receiver the
 preceding resolve marked smooth along both axes. The filter's first lane
 qualifies a tile whose own survey holds both and whose eight neighbours each
 show one surface continuing it, which keeps every edge out of the edge search's

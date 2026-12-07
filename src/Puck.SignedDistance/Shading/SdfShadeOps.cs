@@ -11,7 +11,7 @@ public enum SdfShadeOp {
     Pow, Exp2, Log2, Sin, Cos, Tan, Asin, Acos, Atan, Sqrt,
     Dot, Cross, Normalize, Length, Rotate, InverseRotate, Quantize, Hash,
     Lattice, LatticeGradient, Lines, Reflect, Refract, Tilt, ToLayer, ToWorld, DrawDirection, Shape, Xor, Atan2, Cells, CellsGradient, CellBorder, CellBorderGradient, Round,
-    Unit, Field,
+    Unit, Field, Lane, FieldGradient,
 }
 /// <summary>The evaluators an op has an implementation in: the presentation stage (binary32 on the GPU, the shade
 /// program's interpreter and straight-line arms) and the spatial tier (Q48.16 on the CPU, <see cref="SdfSpatialProgram"/>,
@@ -103,8 +103,12 @@ public static class SdfShadeOps {
         // An unsigned word as a number in [0, 1): the one conversion from bits to a value, a hash to a chance.
         D(SdfShadeOp.Unit, "unit", 1, 2, "(float(a) * 2.3283064365386963e-10)"),
         // A field-lattice row sampled at a point, the row named by the expression: the spatial tier reads the lattice, the
-        // GPU stage the frame's copy of the row, found by its name's key (FieldKey, the op's immediate).
+        // GPU stage the frame's copy of the row, found by its name's key (NameKey, the op's immediate).
         D(SdfShadeOp.Field, "field", 1, 64, "sdfShadeField(immediate, a)"),
+        // A world render lane read by its name (`lane("name")`), its operand the name's key (NameKey) as a constant: the
+        // lane the frame's sampled table says carries that name, or zero where none does.
+        D(SdfShadeOp.Lane, "lane", 1, 12, "sdfShadeLane(stamp, a)", evaluators: Gpu),
+        D(SdfShadeOp.FieldGradient, "fieldGradient", 1, 76, "sdfShadeFieldSample(immediate, a, true)", evaluators: Gpu),
     });
     /// <summary>The spatial tier's fixed inputs (<see cref="SdfSpatialProgram"/>): the candidate sample and the ground a
     /// placement projected it onto. Indices are generated from this table, never supplied as author addresses.</summary>
@@ -123,7 +127,7 @@ public static class SdfShadeOps {
         I("surface.geometricNormal", SdfShadeType.Float3), I("surface.normal", SdfShadeType.Float3),
         I("surface.curvature"), I("surface.footprint", reads: SdfShadeReads.Footprint), I("surface.pixel", reads: SdfShadeReads.Footprint),
         I("surface.rayDirection", SdfShadeType.Float3), I("surface.contact", reads: SdfShadeReads.Contact),
-        I("surface.thickness"), I("surface.overhead", reads: SdfShadeReads.Overhead),
+        I("surface.thickness"), I("surface.sheltered", reads: SdfShadeReads.Sheltered),
         I("paint.coverage", reads: SdfShadeReads.PaintCoverage), I("clock", reads: SdfShadeReads.Clock),
         I("material.albedo", SdfShadeType.Float3), I("material.roughness"), I("material.metal"),
         I("material.specular"), I("material.coat"), I("material.sheen"), I("material.wrap"),
@@ -157,7 +161,23 @@ public static class SdfShadeOps {
         I("edge.creaseCosine", reads: SdfShadeReads.Edges), I("edge.depthGap", reads: SdfShadeReads.Edges),
         I("ink.under", SdfShadeType.Float3, SdfShadePhase.Ink), I("ink.line", phase: SdfShadePhase.Ink),
         I("ink.exposure", phase: SdfShadePhase.Ink),
+        // A generated particle (the particle pass, passes/sdf-particles.comp.hlsl): the light arriving at it toward the
+        // eye per unit of scatter (the sky about it and each light by the emitter's phase), the share of the exposure each
+        // texel of its streak holds it for (its width over its streak's length on the image; one for a point), its speed
+        // and velocity, its place and its distance from the eye, the seconds since it landed (negative while it falls),
+        // which piece it is (zero its own streak, n the nth its landing threw), a hash of it in [0, 1), and its emitter's
+        // scatter and emission.
+        I("particle.incident", SdfShadeType.Float3, SdfShadePhase.Particle), I("particle.share", phase: SdfShadePhase.Particle),
+        I("particle.speed", phase: SdfShadePhase.Particle), I("particle.velocity", SdfShadeType.Float3, SdfShadePhase.Particle),
+        I("particle.position", SdfShadeType.Float3, SdfShadePhase.Particle), I("particle.distance", phase: SdfShadePhase.Particle),
+        I("particle.landed", phase: SdfShadePhase.Particle), I("particle.piece", phase: SdfShadePhase.Particle),
+        I("particle.random", phase: SdfShadePhase.Particle), I("particle.scatter", SdfShadeType.Float3, SdfShadePhase.Particle),
+        I("particle.emission", SdfShadeType.Float3, SdfShadePhase.Particle),
     });
+    /// <summary>The inputs every phase reads alike, the particle phase included: the shading clock and the world's render
+    /// lanes. Every other phase-free input describes a surface or the draw that shows it (a slot lane among them), which a
+    /// particle has none of.</summary>
+    public static bool ReadsAnywhere(string name) => (name == "clock") || name.StartsWith(value: "lanes.world", comparisonType: StringComparison.Ordinal);
     /// <summary>The stamp's edge distances, in the order the view's edge search packs them: the display pixels from the
     /// pixel to the nearest edge of each class on its own surface, <see cref="EdgeFar"/> where none lies within the
     /// search's reach.</summary>
@@ -172,13 +192,13 @@ public static class SdfShadeOps {
 
     /// <summary>The most lattice rows a world's shade programs read with <c>field</c>, all of which a frame carries.</summary>
     public const int MaxFields = 16;
-    /// <summary>Returns the key a GPU <c>field</c> read finds its row by in the frame's sampled table: a hash of the name
-    /// the read wrote (<c>row</c>, or <c>region/row</c>), never zero, so the program's text and the frame's copy of the
-    /// row agree without either naming a slot.</summary>
+    /// <summary>Returns the key a GPU read by name finds what it names by in the frame's sampled table: a <c>field</c>
+    /// read's row (<c>row</c>, or <c>region/row</c>) or a <c>lane</c> read's world render lane. A hash of the name, never
+    /// zero, so the program's text and the frame's table agree without either naming a slot.</summary>
     /// <param name="name">The read's name, as <see cref="SdfShadeExpression.Name"/> holds it.</param>
     /// <returns>The key.</returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> is <see langword="null"/>, empty or white space.</exception>
-    public static uint FieldKey(string name) {
+    public static uint NameKey(string name) {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: name);
         var hash = ProbeHash.Create();
 
@@ -191,7 +211,17 @@ public static class SdfShadeOps {
     /// <param name="definition">The program.</param>
     /// <returns>The names, as <see cref="SdfShadeExpression.Name"/> holds them; empty for a program that reads none.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
-    public static IReadOnlyList<string> FieldsOf(SdfShadeDefinition definition) {
+    public static IReadOnlyList<string> FieldsOf(SdfShadeDefinition definition) =>
+        NamesOf(definition: definition, matches: static op => op is "field" or "fieldGradient");
+    /// <summary>Returns the world render lanes a shade program's <c>lane</c> reads name, each once, in the order they first
+    /// appear.</summary>
+    /// <param name="definition">The program.</param>
+    /// <returns>The names; empty for a program that reads none.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
+    public static IReadOnlyList<string> LanesOf(SdfShadeDefinition definition) =>
+        NamesOf(definition: definition, matches: static op => op == "lane");
+    // The names a program's reads of one op carry, each once, in the order they first appear.
+    private static List<string> NamesOf(SdfShadeDefinition definition, Func<string, bool> matches) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         var names = new List<string>();
         var pending = new Stack<SdfShadeExpression>();
@@ -199,7 +229,7 @@ public static class SdfShadeOps {
         foreach (var output in definition.Outputs) { pending.Push(item: output.Value); }
         foreach (var value in (definition.Values ?? [])) { pending.Push(item: value.Value); }
         while (pending.TryPop(result: out var expression)) {
-            if ((expression.Op == "field") && (expression.Name is { Length: > 0 } name) && !names.Contains(item: name)) { names.Add(item: name); }
+            if (matches(expression.Op) && (expression.Name is { Length: > 0 } name) && !names.Contains(item: name)) { names.Add(item: name); }
             foreach (var argument in (expression.Arguments ?? [])) { pending.Push(item: argument); }
         }
         return names;

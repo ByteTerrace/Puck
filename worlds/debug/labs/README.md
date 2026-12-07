@@ -450,8 +450,8 @@ end, so the firings each subject took are read there.
 [surface.puck](surface.puck): the standard's patterns (fractal noise, ridged
 noise, cell cracks, bricks) on panels facing the seat, in rows 10 m, 20 m and
 46 m north of its line, each row on its own stretch of floor. Each panel carries
-its pattern twice: as colour (the standard's `crackFace` and `brickFace`, and
-the lab's noise faces), which reads in any light, and as relief, which the sun
+its pattern twice: as colour (the standard's `crackFace`, `masonry`'s own
+colour, and the lab's noise faces), which reads in any light, and as relief, which the sun
 picks out at a grazing angle. Every pattern stands as a pair: band limited on the
 right (`filterScale` 1) and unlimited on the left (`filterScale` 0 for the
 noises, no pixel floor on the edge ramps), so shimmer reads as the difference
@@ -895,16 +895,18 @@ yard lies on a shelf cut into a hillside, with a stone hut, a glass-roofed porch
 
 - The rain is the standard's `rainfall` (`../../standard/rainfall.puck`): one state row, `rainfall`, from 0 (dry) to 1
   (a downpour), and a particle emitter (`render.particles`) whose density a rule derives from it. `rainfall.set <0..1>`
-  sets it. The streaks are generated, never stored, and take the sky's and the lanterns' light. They land on the
-  ground window (`render.ground`) and splash, and none falls under the hut's roof or the porch's glass.
-- Every row of the place is `rainWetted`: dark and glossy in the open and dry under cover (`surface.overhead`). The
+  sets it. The streaks are generated, never stored, and take the sky's and the lanterns' light. They land on whatever
+  the view shows and splash off it, and none falls in the world's shelter from the leaning rain: under the hut's roof,
+  the porch's glass or a body standing in the open.
+- Every row of the place is `rainWetted`: dark and glossy in the open and dry where the leaning rain cannot reach
+  (`surface.sheltered`), so a strip under the porch's open side wets and the floor deeper in stays dry. The
   cobbles (`domed` stones) pool on the level, with rings where drops fall; the other rows shed their water and carry
   the wet film alone. The surfaces soak in seconds and dry in minutes after `rainfall.set 0` (`rainfallWet`).
 - The porch's low edge and the hut's back eave drip (`rainfallDrips`): drops let fall from the lip, gathering speed,
   and they go on after the rain stops until the surfaces dry. The porch's glass roof is `rainBeaded`, best seen from
   `waystation-under-glass`; the window under it stays clear. The mist follows the rain (`rainfallFog`).
-- The rain has a voice: a hiss and a low roar everywhere and a drumming under the porch's glass, all silent at
-  `rainfall.set 0`. `audio.mix.render 4 <file.wav>` writes what the listener hears where the machine has no audio
+- The rain has a voice: a hiss and a low roar that fall under the porch's glass and the hut's roof, and a drumming heard
+  only there, each following the listener's shelter (`listener.sheltered`), all silent at `rainfall.set 0`. `audio.mix.render 4 <file.wav>` writes what the listener hears where the machine has no audio
   device.
 - The sky is the standard's day cycle held in the first hour of the night under a full cloud deck, with a low moon
   for the hillside's form and the glints on the wet ground (`waystation-sky.puck`); `lab.sky.active` lets it run.

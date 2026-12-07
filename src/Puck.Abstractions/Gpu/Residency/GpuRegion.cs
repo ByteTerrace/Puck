@@ -2055,7 +2055,12 @@ public sealed unsafe class GpuRegion : IDisposable {
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="offset"/> is negative, the span runs past
     /// <see cref="ShadowBytes"/>, or it lands past an external destination's end.</exception>
     /// <exception cref="ObjectDisposedException">The region has been disposed.</exception>
-    public bool Write(long offset, ReadOnlySpan<byte> bytes) {
+    public bool Write(long offset, ReadOnlySpan<byte> bytes) => (WriteCount(bytes: bytes, offset: offset) != 0);
+    /// <summary>Writes a span as <see cref="Write"/> does and reports how many words changed or were unknown.</summary>
+    /// <param name="offset">The byte offset where the span starts.</param>
+    /// <param name="bytes">The new contents of the span.</param>
+    /// <returns>The number of words newly owed before coalescing the copy runs.</returns>
+    public int WriteCount(long offset, ReadOnlySpan<byte> bytes) {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
             instance: this
@@ -2067,7 +2072,7 @@ public sealed unsafe class GpuRegion : IDisposable {
         );
 
         if (bytes.IsEmpty) {
-            return false;
+            return 0;
         }
 
         var end = (offset + bytes.Length);
@@ -2092,7 +2097,7 @@ public sealed unsafe class GpuRegion : IDisposable {
         var known = ((int)(knownEnd - offset));
         // The host copy takes only the runs that differ, which OweDifferences copies as it finds them, so a write that
         // changes nothing moves no byte, and the words the destination is not known to hold, which it owes whole.
-        var owed = OweDifferences(
+        var moved = OweDifferences(
             bytes: bytes[..known],
             offset: offset
         );
@@ -2106,7 +2111,7 @@ public sealed unsafe class GpuRegion : IDisposable {
                 length: (bytes.Length - known),
                 offset: knownEnd
             ));
-            owed = true;
+            moved += (endWord - ((int)(knownEnd / sizeof(uint))));
         }
 
         if ((offset / sizeof(uint)) <= m_knownWords) {
@@ -2116,12 +2121,12 @@ public sealed unsafe class GpuRegion : IDisposable {
             );
         }
 
-        if (owed) {
+        if (moved != 0) {
             m_stagedSlot = -1;
             m_contentRevision = Interlocked.Increment(location: ref ContentRevisions);
         }
 
-        return owed;
+        return moved;
     }
     /// <summary>Copies the runs of <paramref name="words"/> that <paramref name="runs"/> names into <see cref="Contents"/>
     /// at the same words and owes each in every buffer, comparing nothing: the caller has found every word of
@@ -2247,15 +2252,15 @@ public sealed unsafe class GpuRegion : IDisposable {
         return m_owed[slot];
     }
     // Owes each run of words in which bytes differ from the contents at offset, a word at a time past the first
-    // differing byte, copies that run into the contents, and returns whether any did. Bytes outside the runs are equal,
+    // differing byte, copies that run into the contents, and counts its words. Bytes outside the runs are equal,
     // so the contents then hold bytes.
-    private bool OweDifferences(ReadOnlySpan<byte> bytes, long offset) {
+    private int OweDifferences(ReadOnlySpan<byte> bytes, long offset) {
         var contents = HostSpan(
             length: bytes.Length,
             offset: offset
         );
         var index = 0;
-        var owed = false;
+        var moved = 0;
 
         while (index < bytes.Length) {
             index += bytes[index..].CommonPrefixLength(other: contents[index..]);
@@ -2287,15 +2292,15 @@ public sealed unsafe class GpuRegion : IDisposable {
                 index = next;
             }
 
-            Owe(
-                endWord: ((int)(offset + index).CeilingDivide(divisor: sizeof(uint))),
-                startWord: ((int)((offset + start) / sizeof(uint)))
-            );
+            var endWord = ((int)(offset + index).CeilingDivide(divisor: sizeof(uint)));
+            var startWord = ((int)((offset + start) / sizeof(uint)));
+
+            Owe(endWord: endWord, startWord: startWord);
             bytes[start..index].CopyTo(destination: contents[start..index]);
-            owed = true;
+            moved += (endWord - startWord);
         }
 
-        return owed;
+        return moved;
     }
     private void RequireSlot(int slot) {
         ObjectDisposedException.ThrowIf(

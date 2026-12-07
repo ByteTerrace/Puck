@@ -8,8 +8,8 @@ namespace Puck.SdfVm;
 public sealed partial class SdfWorldTables {
     /// <summary>Re-uploads the scene program (the host's <c>ProgramChanged</c> path — e.g. a rebuilt overworld scene).
     /// The program region and instance capacity grow on demand without waiting for the device. Persistent images,
-    /// screen bindings and pipelines remain in place. Palette-value edits keep geometry signatures; wrap and shadow
-    /// density separately invalidate their consuming passes.
+    /// screen bindings and pipelines remain in place. Palette-value edits keep geometry signatures; the surface pass's
+    /// material reads (wrap and glossiest point) and shadow density separately invalidate their consuming passes.
     /// Material reassignment or any other field/layout change invalidates them.</summary>
     /// <param name="program">The scene program to upload.</param>
     /// <param name="delta">The words <paramref name="program"/> differs in from the program it was built after, or
@@ -27,7 +27,7 @@ public sealed partial class SdfWorldTables {
             programChanged = (geometryChanged || !previous.ShadingWords.SequenceEqual(other: program.ShadingWords));
         }
 
-        EnsureDynamicTransformCapacity(program.RequiredDynamicTransformCapacity);
+        EnsureDynamicTransformCapacity(count: program.RequiredDynamicTransformCapacity);
 
         // The program words go through their region like every other table, so a frame in flight keeps reading the words
         // its slot was sent. The region keeps room for the shading tail the tables last packed after it.
@@ -51,7 +51,7 @@ public sealed partial class SdfWorldTables {
         // Each resident slot's row takes the new program's declaration of its screen, keeping the range its last frame
         // sized (PackScreenReaches); a SetScreenSurface made before the next produced frame patches the row again.
         WriteResidentSurfaces();
-        m_wrapSignature = WrapSignatureOf(program: program);
+        m_surfaceMaterialSignature = SurfaceMaterialSignatureOf(program: program);
         m_shadowDensitySignature = ShadowDensitySignatureOf(program: program);
         m_requiredDynamicTransformCapacity = program.RequiredDynamicTransformCapacity;
         if (programChanged) { m_programRevision++; }
@@ -63,15 +63,18 @@ public sealed partial class SdfWorldTables {
         ReconfigureWork();
     }
 
-    // The hash of every material's wrap in table order: the surface pass reads it to decide which
-    // pixels past a light's terminator query its cascades (sdfMaterialShadowDemand in passes/sdf-surface-stage.hlsli).
-    private static ulong WrapSignatureOf(SdfProgram program) {
+    // The hash of what the surface pass reads of each material's row, in table order: its wrap, which decides which pixels
+    // past a light's terminator query the cascades (sdfMaterialShadowDemand in passes/sdf-surface-stage.hlsli), and its
+    // glossiest point (row 23, SdfAppearance.Gloss), which decides whether the rate survey keeps a tile at full rate
+    // (sdfViewsRateSurveyBegin in passes/sdf-views-rate.hlsli).
+    private static ulong SurfaceMaterialSignatureOf(SdfProgram program) {
         var hash = ProbeHash.Create();
 
         foreach (var material in program.Appearance.Materials) {
             hash.AddBits(value: material.Wrap);
-            hash.AddBits(value: (material.Shade?.Demand.Cosine(material.Wrap) ?? -material.Wrap));
+            hash.AddBits(value: (material.Shade?.Demand.Cosine(baseWrap: material.Wrap) ?? -material.Wrap));
         }
+        hash.Add(value: program.Appearance.Gloss.Signature);
 
         return hash.Value;
     }
@@ -79,8 +82,9 @@ public sealed partial class SdfWorldTables {
     // their optical terms. Palette-only uploads must invalidate both.
     private static ulong ShadowDensitySignatureOf(SdfProgram program) {
         var hash = ProbeHash.Create();
+
         foreach (var material in program.Appearance.Materials) {
-            hash.AddBits(value: material.Glass?.ShadowDensity ?? 0f);
+            hash.AddBits(value: (material.Glass?.ShadowDensity ?? 0f));
             hash.AddBits(value: (material.Glass?.ShadowColorExtinction(tint: material.Albedo) ?? Vector3.Zero));
         }
         return hash.Value;
@@ -90,7 +94,7 @@ public sealed partial class SdfWorldTables {
     // auxiliary table; a reordered palette is not inferred. Programs that share a field share those words, so only a
     // field rebuild compares them.
     private static bool SameProgramGeometry(SdfProgram previous, SdfProgram current) =>
-        (previous.ShadingWords.Length == current.ShadingWords.Length) &&
+        ((previous.ShadingWords.Length == current.ShadingWords.Length) &&
         previous.Appearance.ScreenSurfaces.SequenceEqual(second: current.Appearance.ScreenSurfaces) &&
-        (current.SharesField(other: previous) || current.FieldWords.SequenceEqual(other: previous.FieldWords));
+        (current.SharesField(other: previous) || current.FieldWords.SequenceEqual(other: previous.FieldWords)));
 }

@@ -18,6 +18,7 @@ public sealed partial class WorldFramePresenter {
 
         return new() {
             SkyFieldScale = settings.SkyFieldScale,
+            ParticleLightTexel = (settings.ParticleQuality?.LightTexel ?? 0),
             DisableAmbientOcclusion = !settings.AmbientOcclusion,
             DisableSoftShadows = (settings.Shadows == ShadowTier.Off),
             ShadowResolution = ShadowResolutionOf(tier: settings.Shadows),

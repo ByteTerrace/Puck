@@ -4,7 +4,7 @@ namespace Puck.Audio.Mixing;
 
 /// <summary>Specifies the oscillator a synth voice renders — the deterministic fixed-point repertoire of the world
 /// voice synth (sine as a complex rotor, phase-accumulator pulse/saw/triangle, a seeded pseudo-random noise
-/// stream). The document-side oscillator enum mirrors these ordinals; the two are separate types (Puck.Audio
+/// stream, seeded scattered strikes). The document-side oscillator enum mirrors these ordinals; the two are separate types (Puck.Audio
 /// parses no document) and the host's patch factory maps between them.</summary>
 public enum SynthOscillator {
     /// <summary>A rectangular pulse wave; <see cref="VoicePatch.DutyThresholdQ32"/> sets its duty cycle.</summary>
@@ -18,6 +18,10 @@ public enum SynthOscillator {
     /// <summary>A seeded pseudo-random noise stream; <see cref="VoicePatch.Polynomial"/> selects its
     /// character.</summary>
     Noise,
+    /// <summary>Scattered strikes: single-frame impulses at moments the trigger's seeded stream draws, the pitch's
+    /// frequency of them a second on average, so the pitch (and its vibrato) sets how often, never a rhythm. The
+    /// voice's filter gives each strike its ring: rain on a roof, drips, splashes.</summary>
+    Dust,
 }
 /// <summary>The per-voice state-variable filter response. <see cref="Bypass"/> is the neutral default, which a
 /// <c>puck.synthesizer-patch.v1</c> patch that names no filter converts to.</summary>
@@ -331,6 +335,10 @@ public sealed class VoiceSynth {
                         : (white - voice.NoiseTiltState)
                     );
                 }
+            case SynthOscillator.Dust:
+                // A strike this frame with the chance the pitch is of the mixer rate: the phase increment over a whole
+                // turn, drawn from the trigger's seeded stream.
+                return ((voice.Noise.NextUInt32() < voice.PhaseIncrement) ? 65536 : 0);
             case SynthOscillator.Pulse:
             default: {
                     voice.Phase += voice.PhaseIncrement;

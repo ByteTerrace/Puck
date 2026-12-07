@@ -131,6 +131,29 @@ public static class FixedDirectedRounding {
         result = FixedQ4816.FromRawBits(value: ((long)ceiling));
         return true;
     }
+    /// <summary>Returns the greatest binary32 value at or below a raw's exact value, the directed-down outbound seam of a
+    /// conservative enclosure a kernel reads as a float.</summary>
+    /// <param name="value">The value.</param>
+    /// <returns>The floor in binary32; the value itself wherever binary32 holds it exactly (every raw below <c>2²⁴</c> in
+    /// magnitude).</returns>
+    public static float FloorToSingle(FixedQ4816 value) {
+        var nearest = ((float)value);
+
+        return ((ScaledRaw(single: nearest) > value.Value) ? MathF.BitDecrement(x: nearest) : nearest);
+    }
+    /// <summary>Returns the least binary32 value at or above a raw's exact value, the directed-up sibling of
+    /// <see cref="FloorToSingle"/>.</summary>
+    /// <param name="value">The value.</param>
+    /// <returns>The ceiling in binary32; the value itself wherever binary32 holds it exactly.</returns>
+    public static float CeilingToSingle(FixedQ4816 value) {
+        var nearest = ((float)value);
+
+        return ((ScaledRaw(single: nearest) < value.Value) ? MathF.BitIncrement(x: nearest) : nearest);
+    }
+
+    // A float nearest a raw, in raws: exact, since times 2¹⁶ it is a double with no fraction left (a float holding a
+    // fraction finer than a raw holds its raw exactly, and one too coarse for it is a whole number of raws).
+    private static Int128 ScaledRaw(float single) => ((Int128)(((double)single) * (1L << FixedQ4816.FractionBitCount)));
 
     // The floor and ceiling of numerator/denominator for a non-zero denominator, from one division. A positive
     // power-of-two denominator inside the long range is an arithmetic shift, which floors, and its ceiling the

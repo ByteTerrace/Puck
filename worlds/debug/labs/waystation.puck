@@ -21,9 +21,8 @@ import "../../standard/benchmark"
 import "lab-kit"
 
 // The rain raises a mist: the far hillside goes into it in a downpour and stands clear when the rain stops.
-// It has a voice: a hiss and a low roar everywhere, and a drumming on the porch's glass heard under it.
-rainfall(scatter: "#6E7888", mist: { clear: 0.002, downpour: 0.008 }, sound: { hiss: 0.3, body: 0.6, patter: 0.2 })
-rainfallPatter("waystation-porch-patter", [-5, 1.6, -1.1], 5, inner: 2.2)
+// It has a voice: a hiss and a low roar that fall under the porch's glass and the hut's roof, and a drumming heard there.
+rainfall(mist: { clear: 0.002, downpour: 0.008 }, sound: { hiss: 0.3, body: 0.6, patter: 1 })
 
 audio {
   masterGain: 0.7
@@ -34,8 +33,8 @@ audio {
   cues []
 }
 
-// The roofs drip: the porch's glass along its low edge and the hut's slate along its back eave, each a ground column
-// clear of its lip.
+// The roofs drip: the porch's glass along its low edge and the hut's slate along its back eave, onto the cobbles under
+// each lip.
 rainfallDrips("waystation-porch-drips", [-8.3, 2.2, 0.31], [-1.7, 2.2, 0.31], seed: 5101)
 rainfallDrips("waystation-eave-drips", [-8.8, 2.25, -7.62], [-1.2, 2.25, -7.62], seed: 5102)
 
@@ -47,7 +46,7 @@ let waystationDrains = [-15, -5, 5, 15]
 // Each drain's reach of the gutter: from halfway to the drain or yard's end on either side.
 let waystationGutterEnds = [-18.6, -10, -10, 0, 0, 10, 10, 18.6]
 rainfallRunoff(
-  origin: [-19, -0.5, -8.5],
+  origin: [-19, 0.04, -8.5],
   size: [38, 19],
   fall: [0, 0.004],
   channels: map(
@@ -63,7 +62,7 @@ rainfallRunoff(
     waystationDrains,
     x => { minX: x - 0.3, minZ: waystationGutterZ - 0.3, maxX: x + 0.3, maxZ: waystationGutterZ + 0.3 }
   ),
-  sheltered: [{ minX: -8.9, minZ: -7.5, maxX: -1.1, maxZ: -1.7 }, { minX: -8.4, minZ: -2.4, maxX: -1.6, maxZ: 0.3 }],
+  coverTop: 5.5,
   seed: 2207
 )
 
@@ -91,7 +90,7 @@ let waystationStyle = celStyle with {
 let waystationCobble = celPaint(
   rainWetted(
     { color: "#6A6F78", roughness: 0.82, specular: 0.04, shade: domed(0.16, 0.04, 5231) },
-    rainWet with { water: "runoffWater" }
+    rainWet with { water: "runoffWater", flowStrength: 64 }
   ),
   waystationStyle
 )
@@ -114,7 +113,7 @@ let waystationSlate = celPaint(
       color: "#3E4854"
       roughness: 0.6
       specular: 0.05
-      shade: masonry([0.34, 0.2], 0.012, 0.008, 3302, variation: 0.22, footDarken: 1)
+      shade: masonry([0.34, 0.2], 0.012, 0.008, 3302, rubble: 0.2, variation: 0.22, footDarken: 1)
     }
   ),
   waystationStyle
@@ -149,19 +148,6 @@ let waystationYard = { centre [0, 0, 1], half [19, 9.5] }
 let waystationHillTurn = (24 * 1deg)
 let waystationFallTurn = (26 * 1deg)
 function turnAboutX(angle) = [sine(angle / 2), 0, 0, cosine(angle / 2)]
-// The hillside's crest knolls, west to east.
-let waystationKnolls = [
-  { x: -200, rise: 14, across: 40 }
-  { x: -150, rise: 8, across: 30 }
-  { x: -110, rise: 18, across: 45 }
-  { x: -62, rise: 10, across: 34 }
-  { x: -24, rise: 6, across: 24 }
-  { x: 14, rise: 12, across: 30 }
-  { x: 55, rise: 16, across: 40 }
-  { x: 100, rise: 9, across: 30 }
-  { x: 142, rise: 20, across: 45 }
-  { x: 192, rise: 12, across: 40 }
-]
 // The rise over the run of a slope at `angle`.
 function slopeOf(angle) = (sine(angle) / cosine(angle))
 
@@ -190,6 +176,20 @@ prototypes {
               }
             ]
           }
+          // Past the near hillside the slopes and the road lie plain: the mist takes them, and a plain slab bakes to a
+          // few large faces where relief would hold the far tiles at fine detail.
+          {
+            fade: 6
+            shapes: map(
+              [-1, 1],
+              side => {
+                type: "Box"
+                name: $"reach-{side}"
+                position [(side * 156), 0, 0]
+                scale [76, 80, 120]
+              }
+            )
+          }
         ]
       }
       // Both slopes run on far past the yard to either side, so their ends stand in the mist rather than against the
@@ -206,16 +206,6 @@ prototypes {
         rotation: turnAboutX(waystationFallTurn)
         scale [220, 6, 40]
       }
-      // Knolls along the hillside's crest, so its skyline rolls rather than running as the slab's straight edge: each
-      // an ellipsoid sunk into the crest, `rise` metres above it and `across` to either side.
-      for (knoll, i) in waystationKnolls {
-        shape Superellipsoid $"knoll-{i}" {
-          material: 0
-          exponent: 2
-          position [knoll.x, 23, -62]
-          scale [knoll.across, knoll.rise, 22]
-        }
-      }
       // The road on either side of the yard, between the hillside's foot and the fall's lip, out into the mist.
       for side in [-1, 1] {
         shape Box $"road-{side}" {
@@ -223,20 +213,6 @@ prototypes {
           position [(side * 120), -3, waystationYard.centre[2]]
           scale [101, 3, waystationYard.half[1]]
         }
-      }
-      // The valley floor the fall runs down to and the range across it, so every ray below the horizon meets ground in
-      // the mist inside the render's far distance: the sky the engine draws below the horizon is the night's ground
-      // dark, and the fog does not lie before the sky.
-      shape Box "valley" {
-        material: 0
-        position [0, -45, 160]
-        scale [250, 3, 100]
-      }
-      shape Box "valley-range" {
-        material: 0
-        position [0, -12, 228]
-        rotation: turnAboutX(0 - waystationHillTurn)
-        scale [250, 6, 30]
       }
       shape Box "shelf" {
         material: 1
@@ -283,38 +259,58 @@ prototypes {
   }
 }
 
-// The far ridges north of the hillside's crest: peaks and saddles the mist takes, so the horizon is a run of
-// silhouettes that fade as the rain thickens. Each stands on the yard's plane, `peak` metres high, its flanks meeting
-// near a point (`taper`). All stand inside the render's far distance.
+// The skyline north of the yard, two sectors of the standard's terrain facing north (each placed at a sector yaw of
+// compass 180, so a row's `offset` runs west and its `foot` north): the hillside's crest, rolled by knolls sunk into
+// it (`terrainMass` on the crest's level, 23 m up), and the far ridges behind it, peaks and saddles the mist takes
+// (`terrainPeak` on the yard's plane). All stand inside the render's far distance, plain, with no relief: the mist
+// takes their faces, and plain shapes bake to few faces at the fine tiers their size asks for.
+let waystationNorth = sectorYaw(180)
+let waystationKnolls = [
+  { offset: 200, rise: 14, across: 40 }
+  { offset: 150, rise: 8, across: 30 }
+  { offset: 110, rise: 18, across: 45 }
+  { offset: 62, rise: 10, across: 34 }
+  { offset: 24, rise: 6, across: 24 }
+  { offset: -14, rise: 12, across: 30 }
+  { offset: -55, rise: 16, across: 40 }
+  { offset: -100, rise: 9, across: 30 }
+  { offset: -142, rise: 20, across: 45 }
+  { offset: -192, rise: 12, across: 40 }
+]
 let waystationRidges = [
-  { x: -170, z: -150, peak: 105, across: 70, radial: 30, taper: 0.12 }
-  { x: -90, z: -200, peak: 150, across: 85, radial: 35, taper: 0.08 }
-  { x: -10, z: -165, peak: 100, across: 60, radial: 30, taper: 0.2 }
-  { x: 80, z: -195, peak: 140, across: 80, radial: 35, taper: 0.1 }
-  { x: 165, z: -150, peak: 110, across: 70, radial: 30, taper: 0.15 }
+  { offset: 170, foot: 120, peak: 105, across: 70, radial: 30, taper: 0.12 }
+  { offset: 90, foot: 165, peak: 150, across: 85, radial: 35, taper: 0.08 }
+  { offset: 10, foot: 135, peak: 100, across: 60, radial: 30, taper: 0.2 }
+  { offset: -80, foot: 160, peak: 140, across: 80, radial: 35, taper: 0.1 }
+  { offset: -165, foot: 120, peak: 110, across: 70, radial: 30, taper: 0.15 }
 ]
 
 prototypes {
+  prototype "waystation-crest" {
+    document {
+      name: "waystation-crest"
+      schema: "puck.creation.v2"
+      palette [waystationHillRow]
+      for (knoll, i) in waystationKnolls {
+        terrainMass($"knoll-{i}", 40, knoll.rise, 22, knoll.across, offset: knoll.offset, sink: 0)
+      }
+    }
+  }
   prototype "waystation-ridges" {
     document {
       name: "waystation-ridges"
       schema: "puck.creation.v2"
       palette [waystationHillRow]
-      noise {
-        frequency: 0.02
-        amplitude: 4
-        octaves: 4
-        gain: 0.5
-        lacunarity: 2
-        seed: 2209
-      }
       for (ridge, i) in waystationRidges {
-        shape Prism $"ridge-{i}" {
-          material: 0
-          position [ridge.x, ((ridge.peak / 2) - 3), ridge.z]
-          scale [ridge.across, ((ridge.peak / 2) + 3), ridge.radial]
+        terrainPeak(
+          $"ridge-{i}",
+          ridge.foot,
+          ridge.peak,
+          ridge.radial,
+          ridge.across,
+          offset: ridge.offset,
           taper: ridge.taper
-        }
+        )
       }
     }
   }
@@ -607,9 +603,15 @@ placements {
       holdable: true
     }
   }
+  placement "waystation-crest" {
+    prototype: "waystation-crest"
+    position [0, 23, 0]
+    yawDegrees: waystationNorth
+  }
   placement "waystation-ridges" {
     prototype: "waystation-ridges"
     position [0, 0, 0]
+    yawDegrees: waystationNorth
   }
   placement "waystation-hut" {
     prototype: "waystation-hut"
