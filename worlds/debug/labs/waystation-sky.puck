@@ -1,8 +1,11 @@
 // The waystation's sky (waystation.puck): the standard's day cycle under a full deck of soft cloud, held in the first
-// hour of the night. The deck is lit from below, as cloud over a town is, so it stays a value lighter than the hillside
-// and gives the yard a cool light of its own, and the lanterns carry the place. A day a hundred times the debug
-// world's length keeps the light still while the place is iterated on. A fragment of its own, as ../still-noon.puck is,
-// since the cycle authors `render` and an array-form `state.world`.
+// hour of the night. The deck is lit from below, as cloud over a town is, so it stays a value lighter than the
+// hillside. The cloud layer is drawn for the camera only, so the light the yard takes from the sky is the night
+// gradient's behind it: `nightLuminance` is raised to give the yard the deck's cool light, and `cloudColor` darkened by
+// the same factor so the deck shows as it did. A low moon gives the hillside its form and the wet ground its glints,
+// and the lanterns carry the place. A day a hundred times the debug world's length keeps the light still while the
+// place is iterated on. A fragment of its own, as ../still-noon.puck is, since the cycle authors `render` and an
+// array-form `state.world`.
 
 import "../../standard/skies"
 
@@ -17,9 +20,9 @@ dayCycle(
   cloudiness: 0.96,
   cloudScale: 5,
   cloudSoftness: 0.55,
-  cloudColor: "#8D97C4",
-  nightLuminance: 4.5,
-  moonPeak: 0.5,
+  cloudColor: "#484E68",
+  nightLuminance: 18,
+  moonPeak: 4,
   starLuminance: 0
 )
 

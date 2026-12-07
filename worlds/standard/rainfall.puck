@@ -51,15 +51,26 @@ let d = (c.x - (phase * 0.45)) / 0.08 in
 let window = max(1 - (d * d), 0) in
 (1 - phase) * (1 - phase) * window * window * sin(d * 3.1)
 
-// The wetting of a row: placed after the row's own program in its `shade` list, it darkens what that program wrote and
-// sets the gloss between the row's dry values and the wet film's, by how wet the world is (render lane `lane`, 4 the
+// How open a surface is to the falling rain: 1 in the open, 0 under `cover` metres of anything overhead.
+function rainOpen(overhead, cover) = 1 - smoothstep(cover * 0.25, cover, overhead)
+
+// The wet film on a row: placed after the row's own program in its `shade` list, it darkens what that program wrote
+// and sets the gloss between the row's dry values and the film's, by how wet the world is (render lane `lane`, 4 the
 // first a world declares) and how open the surface is to the sky (`surface.overhead`, the render's ground window).
-// Level ground pools: a pool lies flat, mirrors, and carries the rings of the drops falling in it, as many as it is
-// raining (render lane `rainLane`, the world's second).
-shade template wetted(
-  dryRoughness,
-  drySpecular,
-  wetRoughness,
+shade template wetted(dryRoughness, drySpecular, wetRoughness, wetSpecular, darken, cover, sides, structural lane = 4) {
+  surface {
+    let open = rainOpen(surface.overhead, cover)
+    let amount = saturate(shadeLane(lane)) * open * mix(sides, 1, saturate(surface.normal.y))
+    albedo: material.albedo * mix(1, darken, amount)
+    roughness: mix(dryRoughness, wetRoughness, amount)
+    specular: mix(drySpecular, wetSpecular, amount)
+  }
+}
+
+// The standing water on a wetted row, placed after `wetted`: level ground pools, and a pool lies flat, mirrors, and
+// carries the rings of the drops falling in it, as many as it is raining (render lane `rainLane`, the world's second).
+// It costs a noise and a cell pattern a pixel, so only a row that can pool carries it (`rainWetted`).
+shade template pooled(
   wetSpecular,
   darken,
   pools,
@@ -77,32 +88,49 @@ shade template wetted(
   surface {
     let wetness = saturate(shadeLane(lane))
     let raining = saturate(shadeLane(rainLane))
-    let open = 1 - smoothstep(cover * 0.25, cover, surface.overhead)
+    let open = rainOpen(surface.overhead, cover)
     let up = saturate(surface.normal.y)
     let amount = wetness * open * mix(sides, 1, up)
     let level = smoothstep(0.92, 0.995, up)
-    let patch = 0.5 + 0.5 * lattice([surface.position.x, 0, surface.position.z] / poolSize, seed)
+    // Each costly term sits behind the condition that shows it, so a pixel pays for the patch noise only on wet level
+    // ground in the open, and for the rings only in a pool while it rains.
+    let reach = level * open * wetness
+    let patch = 0 < reach ? 0.5 + 0.5 * lattice([surface.position.x, 0, surface.position.z] / poolSize, seed) : 0
     let pool = level * open * smoothstep(1 - pools * wetness, 1 - pools * wetness + 0.08, patch)
+    let falling = pool * raining
     let turn = clock * ringTurns
-    let slope = gradient(surface.position, q => rainRing([q.x, 0, q.z] / ringSize, seed + uint(1), turn))
-    albedo: material.albedo * mix(1, darken, max(amount, pool))
-    roughness: mix(mix(dryRoughness, wetRoughness, amount), poolRoughness, pool)
-    specular: mix(mix(drySpecular, wetSpecular, amount), max(wetSpecular, 0.08), pool)
-    normal: tilt(normalize(mix(surface.normal, [0, 1, 0], pool)), slope * -(rings * ringSize * pool * raining), 0.7)
+    let slope = 0 < falling ? gradient(surface.position, q => rainRing([q.x, 0, q.z] / ringSize, seed + uint(1), turn)) :
+      [0, 0, 0]
+    // The film darkened the row by `amount`; a pool darkens it as a soaked surface whatever the film reached.
+    albedo: material.albedo * (mix(1, darken, max(amount, pool)) / mix(1, darken, amount))
+    roughness: mix(material.roughness, poolRoughness, pool)
+    specular: mix(material.specular, max(wetSpecular, 0.08), pool)
+    normal: 0 < pool ? tilt(normalize(mix(surface.normal, [0, 1, 0], pool)), slope * -(rings * ringSize * falling), 0.7) :
+      surface.normal
   }
 }
 
-// A row the rain wets: `base` with the wetting after its own program. The row itself carries the wet film's gloss, the
-// values the reflection pass reads to decide which surfaces mirror the screen, and the program restores the row's own
-// where the surface is dry. `lane` and `rainLane` are the render lanes holding the wetness and how hard it rains:
-// `rainfall` declares `rainfallWet` and `rainfall`, which are lanes 4 and 5 where they are the world's first two.
+// A row the rain wets: `base` with the film after its own program, and the pools after that where the look has any
+// (`wet.pools` above 0). The row itself carries the wet film's gloss, the values the reflection pass reads to decide
+// which surfaces mirror the screen, and the program restores the row's own where the surface is dry. `lane` and
+// `rainLane` are the render lanes holding the wetness and how hard it rains: `rainfall` declares `rainfallWet` and
+// `rainfall`, which are lanes 4 and 5 where they are the world's first two.
 function rainWetted(base, wet = rainWet, lane = 4, rainLane = 5) = base with {
   roughness: wet.roughness
   specular: wet.specular
-  shade [base.shade ?? null, wetted(
+  shade [
+    base.shade ?? null,
+    wetted(
       base.roughness ?? 0.5,
       base.specular ?? 0.04,
       wet.roughness,
+      wet.specular,
+      wet.darken,
+      wet.cover,
+      wet.sides,
+      lane: lane
+    ),
+    ((wet.pools > 0) ? pooled(
       wet.specular,
       wet.darken,
       wet.pools,
@@ -116,7 +144,7 @@ function rainWetted(base, wet = rainWet, lane = 4, rainLane = 5) = base with {
       wet.seed,
       lane: lane,
       rainLane: rainLane
-    )
+    ) : null)
   ]
 }
 
@@ -165,7 +193,7 @@ step(unit(h.y), share) * max(head, 0.4 * tail)
 // pixels wide fades to flat.
 shade template beaded(beadSize, beads, runWidth, runLength, runTurns, runs, depth, cover, seed, structural lane = 4) {
   surface {
-    let amount = saturate(shadeLane(lane)) * (1 - smoothstep(cover * 0.25, cover, surface.overhead))
+    let amount = saturate(shadeLane(lane)) * rainOpen(surface.overhead, cover)
     let face = surface.geometricNormal
     let fall = [0, -1, 0] + (face * face.y)
     let steep = length(fall)

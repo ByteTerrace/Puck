@@ -371,10 +371,34 @@ SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) {
         var text = new StringBuilder(value: carryOnly ? "" : "SdfShadeOutputs outputs = (SdfShadeOutputs)0;\n");
         var operations = 0;
 
-        for (var i = 0; (i < values.Count); i++) {
+        if (plan is null) {
+            var owners = LazySides(roots: program.Straight.Outputs.Where(predicate: o => (o.Phase == phase)).Select(selector: static o => o.Value.Index), values: values);
+
+            EmitOwned(owner: (-1, 0));
+
+            // The values one owner holds, in dependency order: the phase's own (owner -1), or one side of a select.
+            void EmitOwned((int Select, int Side) owner) {
+                for (var i = 0; (i < values.Count); i++) {
+                    if (owners[i] != owner) { continue; }
+                    var value = values[i];
+
+                    operations++;
+                    if ((value.Op != SdfShadeOp.Select) || !Array.Exists(array: owners, match: o => (o.Select == i))) {
+                        AppendValue(program: program, text: text, value: value);
+                        continue;
+                    }
+                    text.Append(System.Globalization.CultureInfo.InvariantCulture, $"precise {Type(value.Result.Type)} v{i};\n[branch] if (v{value.Operands[0].Index}.x != 0.0) {{\n");
+                    EmitOwned(owner: (i, 1));
+                    text.Append(System.Globalization.CultureInfo.InvariantCulture, $"v{i} = v{value.Operands[1].Index};\n}} else {{\n");
+                    EmitOwned(owner: (i, 2));
+                    text.Append(System.Globalization.CultureInfo.InvariantCulture, $"v{i} = v{value.Operands[2].Index};\n}}\n");
+                }
+            }
+        }
+        for (var i = 0; ((plan is not null) && (i < values.Count)); i++) {
             var value = values[i];
 
-            if ((plan is null) || (carryOnly ? plan.Invariant[i] : (!plan.Invariant[i] || plan.Rematerialized[i]))) {
+            if (carryOnly ? plan.Invariant[i] : (!plan.Invariant[i] || plan.Rematerialized[i])) {
                 AppendValue(program: program, text: text, value: value);
                 operations++;
             } else if (!carryOnly && (Array.IndexOf(array: plan.Carried, value: i) is var slot and >= 0)) {
@@ -398,6 +422,45 @@ SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) {
         // One update per phase keeps instrumentation out of the straight-line body's mutable dependency chain.
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $"sdfWorkShadeOperations += {operations}u;\n");
         return text.ToString();
+    }
+    // A select's side is computed under a branch when the values only that side reads cost at least this much work, in
+    // the op table's units less the interpreter's dispatch; a cheaper side stays in line, where a ternary costs less.
+    private const uint LazySideWork = 64u;
+
+    // For each value of a phase, the select and its side (operand 1 or 2) that alone read it, directly or through
+    // values they alone read, or (-1, 0) for a value the phase computes everywhere. A specialized arm computes an owned
+    // value only where its select takes that side, so a pixel pays for a costly term only where the term shows. The
+    // interpreter computes every value and the results agree, since an op has no effect but its value. Selects are
+    // visited in dependency order, so a value two nested selects could own goes to the inner one.
+    private static (int Select, int Side)[] LazySides(IReadOnlyList<SdfShadeInstruction> values, IEnumerable<int> roots) {
+        var owners = new (int Select, int Side)[values.Count];
+        var uses = new List<(int Reader, int Position)>[values.Count];
+        var rooted = new bool[values.Count];
+        var member = new bool[values.Count];
+
+        Array.Fill(array: owners, value: (-1, 0));
+        foreach (var root in roots) { rooted[root] = true; }
+        for (var i = 0; (i < values.Count); i++) {
+            uses[i] = [];
+            for (var position = 0; (position < values[i].Operands.Count); position++) { uses[values[i].Operands[position].Index].Add(item: (i, position)); }
+        }
+        for (var select = 0; (select < values.Count); select++) {
+            if (values[select].Op != SdfShadeOp.Select) { continue; }
+            for (var side = 1; (side <= 2); side++) {
+                var work = 0u;
+
+                Array.Clear(array: member);
+                for (var i = (select - 1); (i >= 0); i--) {
+                    member[i] = (!rooted[i] && (uses[i].Count != 0) && uses[i].TrueForAll(match: use => (((use.Reader == select) && (use.Position == side)) || member[use.Reader])));
+                    if (member[i]) { work += (SdfShadeOps.Get(op: values[i].Op).Work - SdfShadeOps.DispatchWork); }
+                }
+                if (work < LazySideWork) { continue; }
+                for (var i = 0; (i < select); i++) {
+                    if (member[i] && (owners[i].Select < 0)) { owners[i] = (select, side); }
+                }
+            }
+        }
+        return owners;
     }
     private static void AppendValue(StringBuilder text, SdfShadeInstruction value, SdfShadeProgram program) {
         var result = value.Result;

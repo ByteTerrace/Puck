@@ -957,14 +957,22 @@ element of compile-time data), enter as constants.
 Only slope makes relief. `floor`, `step`, `quantize`, a comparison and a cell's id are flat on both sides of their
 jump, so a pattern built from hard steps gets no relief and reads as painted on. Carve an edge by ramping across it:
 the standard edge helpers (`shadeCellBorder`, `shadeBrick`) ramp over a `bevel` the author sets, never narrower than
-two display pixels' footprint, so the groove has a slope wider than a pixel and does not alias.
+two display pixels' footprint, so the groove has a slope wider than a pixel and does not alias. `domed(size, depth,
+seed)` is level ground set with rounded stones (`shadeDomes`), a normal-only program placed like `relief`.
 
 The standard noise (`shadeFbm`, `shadeRidged`, `shadeTurbulence`) band-limits itself the same way: each octave fades
 out as its features approach a pixel, by `shadeFade` of `pixel * filterScale * lacunarity^i` cells a pixel, so distant
 noise converges on its mean instead of shimmering. `pixel` is the footprint in the pattern's own units, so a point scaled
 by 4 passes `pixel: surface.footprint * 4`, as the edge helpers do. `filterScale` is 1 by default, blurs sooner above it,
-and keeps every octave at any distance at 0. The shade language has no branch that skips work, so a faded octave still
-runs its lattice, and the fade costs a smoothstep and a multiply an octave.
+and keeps every octave at any distance at 0. The fade multiplies, so a faded octave still runs its lattice, and the fade
+costs a smoothstep and a multiply an octave.
+
+A conditional skips work. In a shade phase, `condition ? whenTrue : whenFalse` with a runtime condition computes, in a
+specialized program, the values only one side reads under a branch on the condition, once those values cost more than
+a few arithmetic operations (`SdfShadeHlsl.LazySides`); the interpreter computes both sides, and the results agree. A
+term that shows on part of a surface goes behind the condition that shows it, as the standard's `pooled` puts a pool's
+rings behind `0 < falling` and `domed` its stones behind `0 < near`, so a pixel elsewhere pays for neither. The
+condition goes outside a `gradient`, around the whole slope.
 
 ## One function, a value and a shade program
 

@@ -17,11 +17,12 @@ import "../../standard/skies"
 import "../../standard/terrain"
 import "../../standard/styles"
 import "../../standard/rainfall"
+import "../../standard/benchmark"
 import "lab-kit"
 
 // The rain raises a mist: the far hillside goes into it in a downpour and stands clear when the rain stops.
 // It has a voice: a hiss and a low roar everywhere, and a drumming on the porch's glass heard under it.
-rainfall(mist: { clear: 0.003, downpour: 0.012 }, sound: { hiss: 0.3, body: 0.6, patter: 0.2 })
+rainfall(scatter: "#A9B4C4", mist: { clear: 0.003, downpour: 0.012 }, sound: { hiss: 0.3, body: 0.6, patter: 0.2 })
 rainfallPatter("waystation-porch-patter", [-5, 1.6, -1.1], 5, inner: 2.2)
 
 audio {
@@ -56,12 +57,29 @@ let waystationStyle = celStyle with {
 }
 
 // The yard's stone, the hut's masonry, its slate, its timber and its iron, each a plain dielectric the rain wets: dark
-// and glossy in the open, pooled on the level, dry under the roofs.
-let waystationCobble = celPaint(rainWetted({ color: "#6A6F78", roughness: 0.82, specular: 0.04 }), waystationStyle)
-let waystationMasonry = celPaint(rainWetted({ color: "#8A8378", roughness: 0.9, specular: 0.03 }), waystationStyle)
-let waystationSlate = celPaint(rainWetted({ color: "#3E4854", roughness: 0.6, specular: 0.05 }), waystationStyle)
-let waystationTimber = celPaint(rainWetted({ color: "#5A4636", roughness: 0.85, specular: 0.03 }), waystationStyle)
-let waystationIron = celPaint(rainWetted({ color: "#23282E", roughness: 0.5, specular: 0.06 }), waystationStyle)
+// and glossy in the open and dry under the roofs. The cobbles pool on the level; the rest shed their water, so their
+// rows carry the wet film alone.
+let waystationShed = rainWet with { pools: 0 }
+let waystationCobble = celPaint(
+  rainWetted({ color: "#6A6F78", roughness: 0.82, specular: 0.04, shade: domed(0.16, 0.04, 5231) }),
+  waystationStyle
+)
+let waystationMasonry = celPaint(
+  rainWetted({ color: "#8A8378", roughness: 0.9, specular: 0.03 }, waystationShed),
+  waystationStyle
+)
+let waystationSlate = celPaint(
+  rainWetted({ color: "#3E4854", roughness: 0.6, specular: 0.05 }, waystationShed),
+  waystationStyle
+)
+let waystationTimber = celPaint(
+  rainWetted({ color: "#5A4636", roughness: 0.85, specular: 0.03 }, waystationShed),
+  waystationStyle
+)
+let waystationIron = celPaint(
+  rainWetted({ color: "#23282E", roughness: 0.5, specular: 0.06 }, waystationShed),
+  waystationStyle
+)
 // The hillside's paint by slope: turf on what lies near level, bare rock on what stands steep. Turf soaks without
 // pooling.
 let waystationTurf = "#46584A"
@@ -76,7 +94,7 @@ let waystationHillRow = celPaint(
       breakup: { scale: 0.05, jitter [3, 0.5, 0.02], variation: 0.18, seed: 4107 },
       world: 1
     ),
-    rainWet with { roughness: 0.5, pools: 0 }
+    waystationShed with { roughness: 0.5 }
   ),
   waystationStyle
 )
@@ -272,7 +290,7 @@ prototypes {
       }
     }
     lights [
-      point(name: "room", position: [0.6, 1.9, 0], color: "#FFC98A", power: 700)
+      point(name: "room", position: [0.6, 1.9, 0], color: "#FFC98A", power: 2600)
     ]
   }
   // The porch: four posts, a beam, rafters, and the glass roof they carry, its high edge under the hut's eave.
@@ -382,7 +400,7 @@ prototypes {
       }
     }
     lights [
-      point(name: "flame", position: [0.5, 2.6, 0], color: "#FFAE5C", power: 2400)
+      point(name: "flame", position: [0.5, 2.6, 0], color: "#FFC784", power: 3000)
     ]
   }
   // The trough by the wall: a stone basin, its water a glass slab a hand below the rim.
@@ -499,6 +517,53 @@ views {
 
 commands [
   goCommand(help: "Moves to one of the waystation's places (hero, porch, road-west, trough).", home: "hero")
+]
+
+// The lab's benchmark route, a player's walk through everything the rain does: across the open yard in the downpour,
+// in under the porch's glass where it is dry and the drips fall past, out past the eaves to the trough, and back to
+// the lantern while the rain stops and comes on again.
+routes [
+  {
+    name: "waystation-walk"
+    program: "walker"
+    chapters [
+      {
+        name: "across the cobbles in the downpour"
+        steps [
+          { $type: "pose", spawn: hero }
+          { $type: "rest", seconds: 2 }
+          { $type: "go", point [-2, 0, 5], pace: "walk", direct: true, within: 0.5 }
+          { $type: "go", point [-9.6, 0, 2.6], pace: "run", direct: true, within: 0.6 }
+        ]
+      }
+      {
+        name: "under the porch's glass"
+        steps [
+          { $type: "go", point [-9.2, 0, -1.1], pace: "walk", direct: true, within: 0.5 }
+          { $type: "go", point [-5, 0, -1.1], pace: "walk", direct: true, within: 0.5 }
+          { $type: "rest", seconds: 3 }
+        ]
+      }
+      {
+        name: "out past the eaves to the trough"
+        steps [
+          { $type: "go", point [-0.6, 0, -1.1], pace: "walk", direct: true, within: 0.5 }
+          { $type: "go", point [3, 0, 1], pace: "run", direct: true, within: 0.6 }
+          { $type: "go", point [9, 0, -4], pace: "run", direct: true, within: 0.6 }
+          { $type: "rest", seconds: 1 }
+        ]
+      }
+      {
+        name: "back to the lantern as the rain stops and returns"
+        steps [
+          { $type: "line", text: "rainfall.set 0" }
+          { $type: "go", point [2, 0, 7.5], pace: "walk", direct: true, within: 0.6 }
+          { $type: "line", text: "rainfall.set 1" }
+          { $type: "rest", seconds: 3 }
+        ]
+      }
+    ]
+  }
 ]
 
 // The held hours of the lab's sky mode (lab-time.puck): its day is the first hour of the night (waystation-sky.puck) and
