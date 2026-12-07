@@ -107,14 +107,47 @@ public static partial class RuleCompiler {
 
         return true;
     }
-    // A family member chosen live and then its literal cell, `move[$member].from`, is the member and the key: what the
-    // expression grammar reads that spelling as, wherever a row and a key are named apart.
-    private static void SplitMemberField(ref StateChannelRef name, ref StateChannelRef? key) {
-        if ((key is null) && (name.Call is null) && (name.PoolField is null) && (name.Spelling.LastIndexOf(value: "].", comparisonType: StringComparison.Ordinal) is var dot and > 0) &&
-            CellName.TryParse(candidate: name.Spelling[(dot + 2)..], name: out _, reason: out _)) {
-            key = StateChannelRef.OfName(name: name.Spelling[(dot + 2)..]);
-            name = StateChannelRef.OfName(name: name.Spelling[..(dot + 1)]);
+    // The one reading of a dot in a reference, which every read, write and schedule takes before it resolves its row.
+    // No row or cell name holds a dot (CellName), so a dot always joins two parts:
+    // - `move[$member].from`, a family member chosen live and then its literal cell, is the member and the key;
+    // - `a.b`, however it was spelled (the expression grammar's typed field, a JSON state reference, a channel's cell
+    //   argument), is the field `b` of a pool binding `a` live in this scope, and otherwise the cell `b` of the declared
+    //   state row `a`. No binding takes a row's name (RuleCompileContext.PushInstanceBinding), so the two never compete.
+    // A dotted name that is neither stays a binding's field, which the resolver refuses by naming both readings.
+    private static void ResolveDot(ref StateChannelRef name, ref StateChannelRef? key, RuleCompileContext context) {
+        if ((key is not null) || (name.Call is not null)) {
+            return;
         }
+        if ((name.PoolField is null) && (name.Spelling.LastIndexOf(value: "].", comparisonType: StringComparison.Ordinal) is var member and > 0) &&
+            CellName.TryParse(candidate: name.Spelling[(member + 2)..], name: out _, reason: out _)) {
+            key = StateChannelRef.OfName(name: name.Spelling[(member + 2)..]);
+            name = StateChannelRef.OfName(name: name.Spelling[..(member + 1)]);
+
+            return;
+        }
+
+        string binding;
+        string field;
+
+        if (name.PoolField is { Binding: { } typedBinding, Pool: null, Slot: null } typed) {
+            binding = typedBinding;
+            field = typed.Field;
+        } else if ((name.PoolField is null) && (name.Spelling.IndexOf(value: '.') is var dot and > 0) &&
+            CellName.TryParse(candidate: name.Spelling[..dot], name: out _, reason: out _) &&
+            CellName.TryParse(candidate: name.Spelling[(dot + 1)..], name: out _, reason: out _)) {
+            binding = name.Spelling[..dot];
+            field = name.Spelling[(dot + 1)..];
+        } else {
+            return;
+        }
+        if (context.TryInstanceBinding(binding: out _, name: binding) || (context.FindRow(name: binding) is null)) {
+            name = StateChannelRef.OfBindingField(binding: binding, field: field);
+
+            return;
+        }
+
+        key = StateChannelRef.OfName(name: field);
+        name = StateChannelRef.OfName(name: binding);
     }
     // A family of slots read or written by its member index (`turn[$member]` over `slot turn[n]`): the member the index
     // selects live, at its one cell. With `whole`, a family of tallies too, whose member a key-less write empties
@@ -201,7 +234,7 @@ public static partial class RuleCompiler {
         ArgumentNullException.ThrowIfNull(argument: context);
         ArgumentNullException.ThrowIfNull(argument: operand);
 
-        SplitMemberField(key: ref cell, name: ref operand);
+        ResolveDot(context: context, key: ref cell, name: ref operand);
 
         // The spellings are what a refusal and a read-back quote; the call is what the walk dispatches on.
         var call = operand.Call;
@@ -279,36 +312,13 @@ public static partial class RuleCompiler {
                 operand: new StaticInstanceFieldOperand(field: staticField, handle: staticHandle, pool: staticPool!)
             );
         }
+        // A dotted name ResolveDot left a binding's field: either a live binding without that field, or a name that is
+        // neither a live binding nor a declared row.
         if (operand.PoolField is { Binding: { } bindingName } bindingField) {
-            if (
-                (cell is null) &&
-                (context.FindRow(name: bindingName) is { EffectiveDomain: StateDomain.Window windowDomain } windowRow)
-            ) {
-                var windowOrdinal = ResolveRowOrdinal(context: context, name: bindingName);
-                var (windowField, valueKind) = ResolveWindowField(
-                    cell: bindingField.Field,
-                    key: bindingField.Field,
-                    row: windowRow,
-                    ruleName: site.RuleName,
-                    site: in site,
-                    window: windowDomain
-                );
-
-                return new ResolvedOperand(
-                    describe: name,
-                    operand: new WindowOperand(
-                        field: windowField,
-                        rowKind: windowRow.Kind,
-                        rowOrdinal: windowOrdinal,
-                        valueKind: valueKind,
-                        window: windowDomain
-                    )
-                );
-            }
             throw new RuleException(
                 detail: (context.TryInstanceBinding(binding: out _, name: bindingName)
                     ? $"pool binding '{bindingName}' has no field '{bindingField.Field}'"
-                    : $"pool binding '{bindingName}' is not live at this use"),
+                    : $"'{name}' reads neither a field of a pool binding '{bindingName}' live at this use nor a cell of a declared state row '{bindingName}'{RowSuggestion(context: context, name: bindingName)}"),
                 refusal: RuleRefusal.StateRowUnknown,
                 ruleName: site.RuleName
             );

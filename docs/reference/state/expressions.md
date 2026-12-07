@@ -124,9 +124,19 @@ function or a fold (`` `count` ``), which a bare word would call. Backquotes
 have no escape, so no name holds one and none is empty: a state row or cell
 key refuses a backquote where it is declared, and an operand that would name
 nothing is refused where it is built. Inside brackets nothing is reserved, so
-`pieceCell[count]` is the literal key `count`. The same dot also reads a pool field through a lexical binding
-(`piece.hp`); the compiler tells the two apart by what the name before the dot
-refers to.
+`pieceCell[count]` is the literal key `count`.
+
+The same dot also reads a pool field through a lexical binding (`piece.hp`).
+One rule decides every dotted reference, however it is spelled: in an
+expression, as a JSON `state` reference, or as a channel argument such as a
+symmetry's `cell:` row. No row or cell name holds a dot, so the dot always joins
+two names:
+- when a pool binding with the first name is live where the reference is used,
+  it reads that binding's field;
+- otherwise it reads the cell of the declared state row with the first name.
+
+A binding may not take a declared row's name, so the two readings never
+compete. A dotted name that is neither is refused with both readings named.
 
 A read of a cell the row doesn't declare is refused at compile time with
 `RuleRefusal.StateCellUndeclared`, because an undeclared cell reads zero until
