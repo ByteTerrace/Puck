@@ -264,28 +264,17 @@ public class CartridgeRoundTripTests {
     }
     [Fact]
     public void TestAnImportThatDoesNotResolveRefusesTheSource() {
-        var diagnostics = new DiagnosticBag();
-        var parsed = PuckParser.ParseDocumentWithDiagnostics(
-            source: """
-                schema: "puck.cartridge.v1"
-                import "missing-module"
-                target: "dmg"
-                """,
-            diagnostics: diagnostics
-        ).Value!;
-        var lowered = CartridgeDocumentEmitter.LowerSource(
-            sources: new Puck.Transpiler.Modules.PuckSourceTable(),
-            cancellationToken: TestContext.Current.CancellationToken,
-            diagnostics: diagnostics,
-            document: parsed,
-            sourcePath: Path.Combine(
-                path1: Path.GetTempPath(),
-                path2: "puck-cartridge-import-probe.puck"
-            )
-        );
+        var source = Encoding.UTF8.GetBytes(s: """
+            schema: "puck.cartridge.v1"
+            import "missing-module"
+            target: "dmg"
+            """);
+        var refusal = Assert.Throws<Puck.Abstractions.Machines.MachineContentException>(testCode: () => CartridgeSource.Lower(
+            content: source,
+            sourcePath: Path.Combine(path1: Path.GetTempPath(), path2: "puck-cartridge-import-probe.puck")
+        ));
 
-        Assert.Null(@object: lowered.Value);
-        Assert.True(condition: diagnostics.HasErrors);
+        Assert.Contains(expectedSubstring: "missing-module", actualString: refusal.Message, comparisonType: StringComparison.Ordinal);
     }
     [Fact]
     public void TestCompilingTwiceProducesTheSameBytes() {

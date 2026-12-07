@@ -1,5 +1,6 @@
-// A `let` or a function parameter holding one cell's read is that read written in place wherever the body reads it,
-// whether the cell is keyed by a member, a reserved binding or a key the compiler knows, and however its row is quoted.
+// A `let` or a function parameter holding one cell's read compiles to that read written in place wherever the body
+// reads it, whether the cell is keyed by a member, a reserved binding or a key the compiler knows, and however its row
+// is quoted: the `let` stays in the document, and the rule compiler writes its read in place where that costs least.
 schema: "puck.world.definition.v1"
 documentId: "pair"
 

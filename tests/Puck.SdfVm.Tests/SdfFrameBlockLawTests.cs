@@ -62,7 +62,8 @@ public sealed class SdfFrameBlockLawTests {
     // The values the writer leaves as their zero default on every frame: the extent, which the node writes, the view
     // base, since each instance renders its one view at row zero, and the mesh path's values, which the pass recorder
     // writes per pass after it.
-    private static readonly string[] ZeroValues = [ShaderFrameInterface.Extent, SdfWorldPackage.ViewBase, SdfWorldPackage.PreviousView,
+    // The preceding view and its flow lanes are written together by WritePreviousView, which this fixture does not call.
+    private static readonly string[] ZeroValues = [ShaderFrameInterface.Extent, SdfWorldPackage.ViewBase, SdfWorldPackage.PreviousView, SdfWorldPackage.PreviousFlowLanes,
         // This fixture reads neither clock, lanes nor edges; the targeted read-flag law covers their nonzero cases.
         SdfWorldPackage.FlowClock, SdfWorldPackage.WorldLanes, SdfWorldPackage.InkEdges,
         SdfWorldPackage.ShadePrograms, SdfWorldPackage.ShadeDefault, SdfWorldPackage.ShadeView, SdfWorldPackage.ShadeIdentity, SdfWorldPackage.ShadeDemand,

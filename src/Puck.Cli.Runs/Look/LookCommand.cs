@@ -26,9 +26,9 @@ public static class LookCommand {
         var worldArgument = new Argument<string>(name: "world") { Description = "The world the running World plays: a package folder or a .puck document, read for its cameras." };
         var attachOption = new Option<string>(name: "--attach") { Description = "The running World: a process id, attachment id or attachment file.", Required = true };
         var camerasOption = new Option<string?>(name: "--cameras") { Description = "The cameras to look through, comma-separated (default: every fixed camera the world authors)." };
-        var outOption = new Option<string>(name: "--out") { DefaultValueFactory = static _ => "look", Description = "The directory the stills and sheets are written to." };
-        var settleOption = new Option<int>(name: "--settle") { DefaultValueFactory = static _ => 90, Description = "The seconds each camera may wait for its bakes, 1 to 600." };
-        var tileOption = new Option<int>(name: "--tile") { DefaultValueFactory = static _ => 640, Description = "The width of one still on the sheets, in pixels, 64 to 1920." };
+        var outOption = CliOptions.Output(description: "The directory the stills and sheets are written to (default: look in the working directory).");
+        var settleOption = CliOptions.Count(defaultValue: 90, description: "The seconds each camera may wait for its bakes.", maximum: 600, minimum: 1, name: "--settle");
+        var tileOption = CliOptions.Count(defaultValue: 640, description: "The width of one still on the sheets, in pixels.", maximum: 1920, minimum: 64, name: "--tile");
         var command = new Command(name: "look", description: "Capture a running World through every fixed camera, settled, as stills, a contact sheet and a value sheet.") {
             worldArgument,
             attachOption,
@@ -41,7 +41,7 @@ public static class LookCommand {
         command.SetAction(action: parseResult => Run(
             attach: parseResult.GetValue(option: attachOption)!,
             cameras: parseResult.GetValue(option: camerasOption),
-            outPath: parseResult.GetValue(option: outOption)!,
+            outPath: (parseResult.GetValue(option: outOption) ?? "look"),
             settle: parseResult.GetValue(option: settleOption),
             tile: parseResult.GetValue(option: tileOption),
             worldPath: parseResult.GetValue(argument: worldArgument)!
@@ -51,10 +51,6 @@ public static class LookCommand {
     }
 
     private static int Run(string worldPath, string attach, string? cameras, string outPath, int settle, int tile) {
-        if ((settle < 1) || (settle > 600) || (tile < 64) || (tile > 1920)) {
-            Console.Error.WriteLine(value: "look: --settle takes 1 to 600 seconds and --tile 64 to 1920 pixels.");
-            return 2;
-        }
         if (!CliWorldDocuments.TryLoad(definition: out var definition, fullPath: out var fullPath, path: worldPath, reason: out var reason)) {
             Console.Error.WriteLine(value: $"look: '{fullPath}': {reason}");
             return 1;

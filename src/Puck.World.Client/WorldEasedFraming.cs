@@ -86,15 +86,21 @@ public sealed class WorldEasedFraming(bool preserveLookOnRelease = false) {
             // instead whips the look round wherever the moving eye passes near them.
             var framed = (m_target - m_eye);
             var reach = float.Lerp(value1: gaze.Length(), value2: framed.Length(), amount: weight);
+            var turnedToSubject = false;
 
             if ((framing is not null) && (subject is { } body) && (body.Radius > 0f)) {
                 var toBody = (body.Center - eye);
                 var entered = VectorFunctions.Smoothstep(edge0: (3f * body.Radius), edge1: body.Radius, x: toBody.Length());
 
                 framed = VectorFunctions.TurnToward(amount: entered, from: toBody, to: framed);
+                turnedToSubject = true;
             }
 
-            target = (eye + (VectorFunctions.TurnToward(amount: weight, from: gaze, to: framed) * reach));
+            // Settled on the framing, the eye stands at its eye (Lerp at full weight) and the look holds its target as
+            // authored, rather than one rebuilt from a turned direction and a length, which lands a float step away.
+            target = (((weight >= 1f) && !turnedToSubject)
+                ? m_target
+                : (eye + (VectorFunctions.TurnToward(amount: weight, from: gaze, to: framed) * reach)));
             if (preserveLookOnRelease) {
                 HeldDirection = (target - eye);
             }

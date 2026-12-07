@@ -121,6 +121,11 @@ public sealed class WriteDoorFootprintLawTests {
         [typeof(WorldMutation.SetPlayerSeatLook)] = (typeof(WorldSeatCameraFeel), (document, value) => document with { PlayerDefaultsRaw = document.PlayerDefaults with { SeatLookRaw = (WorldSeatCameraFeel)value } }),
         [typeof(WorldMutation.SetHudDefaults)] = (typeof(WorldHudDefaults), (document, value) => document with { HudRaw = document.Hud with { Defaults = (WorldHudDefaults)value } }),
     };
+    // A replacing write whose name is not its row type's: a stroke edits the creation it names, the row UpsertCreation
+    // writes (WorldRecipientMutations).
+    private static readonly Dictionary<Type, string> ReplacedRowOf = new() {
+        [typeof(WorldMutation.Stroke)] = "Creation",
+    };
     // The key every probe row is built under (the least text its serializer admits), and the one a decoy carries.
     private const string Key = WriteDoorProbes.Filler;
 
@@ -144,7 +149,8 @@ public sealed class WriteDoorFootprintLawTests {
                 document = vault => whole.Install(Base(vault), installed);
                 mutation = () => Stamped(kind);
             } else {
-                var noun = kind.Name.StartsWith("Upsert", StringComparison.Ordinal) ? kind.Name["Upsert".Length..]
+                var noun = ReplacedRowOf.TryGetValue(kind, out var replaced) ? replaced
+                    : kind.Name.StartsWith("Upsert", StringComparison.Ordinal) ? kind.Name["Upsert".Length..]
                     : kind.Name.StartsWith("Remove", StringComparison.Ordinal) ? kind.Name["Remove".Length..]
                     : kind.Name.StartsWith("Commit", StringComparison.Ordinal) ? kind.Name["Commit".Length..] : kind.Name;
                 if (!upserts.TryGetValue(noun, out var upsert)) { failures.Add($"{kind.Name}: no upsert names its section's row type"); continue; }

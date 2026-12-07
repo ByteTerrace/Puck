@@ -47,6 +47,10 @@ public sealed partial class SdfMeshPathBake {
     private long m_dormantRevision;
     private long m_dormantNamed = -1L;
 
+    // The pruning's closure lives in its own frame, so a frame whose forms are unchanged allocates none: a lambda over a
+    // local of TakeForms would make its closure at TakeForms' entry, on every frame.
+    private static void PruneFormExchanges(IReadOnlyList<SdfMeshFormRange> forms, SdfWorldTables tables) =>
+        tables.MeshStore.PruneFormExchanges(tables, (before, after) => StillHeld(forms, before, after));
     // Takes the frame's forms and places them again where they or a decision moved. A bake no tables observe (an offline
     // bake) lands nothing, so it hands a named form the draws here, as soon as its groups show their product, as it draws
     // every product at once. Under the gate, on the frame's thread, before the frame's measure is posted.
@@ -54,9 +58,7 @@ public sealed partial class SdfMeshPathBake {
         var forms = frame.MeshForms;
 
         if (m_formsDecided || !SameForms(forms: forms)) {
-            if (m_aheadTables is { } tables) {
-                tables.MeshStore.PruneFormExchanges(tables, (before, after) => StillHeld(forms, before, after));
-            }
+            if (m_aheadTables is { } tables) { PruneFormExchanges(forms: forms, tables: tables); }
             m_formsDecided = false;
             m_forms.Clear();
             m_forms.AddRange(collection: forms);

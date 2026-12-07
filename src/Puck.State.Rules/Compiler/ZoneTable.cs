@@ -389,6 +389,19 @@ public sealed class LiveRow {
     /// <summary>Gets the program the index resolves through, or <see langword="null"/>.</summary>
     public CompiledProgram? FeedProgram => Index.FeedProgram;
 
+    /// <summary>Returns the work selecting the row makes once its index's program has left its value: the index's own
+    /// resolution as an integer (<see cref="CompiledCellRef.ResolveCost"/>) and the member pick (one).</summary>
+    /// <param name="context">The context the selection is priced against.</param>
+    /// <returns>The work units.</returns>
+    public RuleWork SelectCost(IRuleCostContext context) => (1L + Index.ResolveCost(context: context, use: AddressUse.Index));
+    /// <summary>Returns the work selecting the row makes where no operand has run the index's program, as the evaluator
+    /// selects every live row a rule spells before its gate: <see cref="SelectCost"/> and the index's program.</summary>
+    /// <param name="context">The context the selection is priced against.</param>
+    /// <returns>The work units.</returns>
+    public RuleWork ResolveCost(IRuleCostContext context) => (SelectCost(context: context) + ((FeedProgram is { } program)
+        ? RuleWorkBudget.ExpressionCost(context: context, kind: CellKind.Int, tokens: program)
+        : RuleWork.Zero));
+
     private Resolved<int> Select(IStateReader reader, Resolved<long> resolved) => Select(
         each: (SelectsByBinding ? RuleReads.BoundOwnIndex(reader: reader) : null),
         resolved: resolved
@@ -443,6 +456,10 @@ public sealed class LocalKeyFact : RuleKeyFact {
         into: into,
         tokens: Source
     );
+    /// <inheritdoc/>
+    /// <remarks>The binding is a register: as a key it is found by <see cref="CellKeyTable.TryResolveIndex(long, out CellKey)"/> (one), and
+    /// as an integer it is the register itself.</remarks>
+    public override RuleWork ResolveCost(IRuleCostContext context, AddressUse use) => ((use == AddressUse.Key) ? 1L : 0L);
     /// <inheritdoc/>
     public override Resolved<CellKey> Resolve(IStateReader reader) {
         ArgumentNullException.ThrowIfNull(argument: reader);

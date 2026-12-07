@@ -197,7 +197,8 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
                 logicalDeviceApi: driver,
                 physicalDeviceApi: driver,
                 pipelineCacheStore: null,
-                pipelineCacheWork: new GpuPipelineCacheWork(backend: "vulkan")
+                pipelineCacheWork: new GpuPipelineCacheWork(backend: "vulkan"),
+                synchronization: new SignaledFences()
             ),
             options: new VulkanRendererOptions {
                 ApplicationName = nameof(VulkanDeviceChainCleanupLawTests),
@@ -221,6 +222,8 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
         return VkResult.Success;
     }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static VkResult QueueSubmit(nint queue, uint submitCount, VkSubmitInfo* submits, nint fence) => VkResult.Success;
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DestroyPipelineCache(nint device, nint pipelineCache, nint allocator) =>
         NativeLog!.Add(item: ((pipelineCache == PipelineCacheHandle)
             ? "destroy pipeline cache"
@@ -236,6 +239,12 @@ public sealed unsafe class VulkanDeviceChainCleanupLawTests {
 
         if (functionName.SequenceEqual(other: "vkDestroyPipelineCache"u8)) {
             return ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&DestroyPipelineCache));
+        }
+
+        // The teardown drains each queue with an empty submission that signals the drain fence (SignaledFences answers
+        // it); a drain destroys nothing, so it records nothing.
+        if (functionName.SequenceEqual(other: "vkQueueSubmit"u8)) {
+            return ((nint)((delegate* unmanaged[Cdecl]<nint, uint, VkSubmitInfo*, nint, VkResult>)&QueueSubmit));
         }
 
         // The instance has no VK_EXT_debug_utils entry point of its own, so the device-address record the factory keeps

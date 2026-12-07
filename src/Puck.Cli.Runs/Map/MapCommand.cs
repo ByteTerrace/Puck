@@ -23,8 +23,8 @@ public static class MapCommand {
     /// <returns>The <c>map</c> command.</returns>
     public static Command Create() {
         var worldArgument = new Argument<string>(name: "world") { Description = "The world: a package folder or a .puck document." };
-        var outOption = new Option<string?>(name: "--out") { Description = "The PNG to write (default: <world>.map.png in the working directory)." };
-        var pixelsOption = new Option<int>(name: "--pixels") { DefaultValueFactory = static _ => 512, Description = "Pixels along the map's longer side, 16 to 4096." };
+        var outOption = CliOptions.Output(description: "The PNG to write (default: <world>.map.png in the working directory).");
+        var pixelsOption = CliOptions.Count(defaultValue: 512, description: "Pixels along the map's longer side.", maximum: 4096, minimum: 16, name: "--pixels");
         var boundsOption = new Option<string?>(name: "--bounds") { Description = "The rectangle to map, as minX,minZ,maxX,maxZ in metres (default: the spawn points and fixed cameras, padded 40 m)." };
         var fieldOption = new Option<string?>(name: "--field") { Description = "A field lattice row to tint the ground by, such as moisture." };
         var noScatterOption = new Option<bool>(name: "--no-scatter") { Description = "Leave the scatter copies out." };
@@ -53,10 +53,6 @@ public static class MapCommand {
         if (!CliWorldDocuments.TryLoad(definition: out var definition, fullPath: out var fullPath, path: worldPath, reason: out var reason)) {
             Console.Error.WriteLine(value: $"map: '{fullPath}': {reason}");
             return 1;
-        }
-        if ((pixels < 16) || (pixels > 4096)) {
-            Console.Error.WriteLine(value: "map: --pixels takes 16 to 4096.");
-            return 2;
         }
 
         var cameras = FixedCameras(definition: definition, worldPath: worldPath);

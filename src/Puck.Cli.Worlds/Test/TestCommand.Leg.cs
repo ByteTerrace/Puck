@@ -411,6 +411,7 @@ public static partial class TestCommand {
             Description = "Require each world's per-tick authority hashes, delivered snapshot entries, exports and crossing log to match the recording --record wrote under <dir>/<world>.",
         };
         var jsonOption = CliOptions.Json(description: "Write one JSON object per world (world, path, verdict, comparison, hostBoots, exportedTicks, artifacts) and one of totals (worlds, verdict, diverged, workProcesses, hostBoots, exportedTicks); every text line goes to standard error.");
+        var measureOption = new Option<bool>(name: "--measure") { Description = "Report compile work, allocation and kept record publication for test preparation." };
         var command = new Command(
             description: "Boot each test world through the real Puck.World executable and judge its verdict rows.",
             name: "test"
@@ -426,6 +427,7 @@ public static partial class TestCommand {
             compareOption,
             filterOption,
             jsonOption,
+            measureOption,
         };
 
         command.Detail(detail: """
@@ -449,6 +451,7 @@ public static partial class TestCommand {
             jobs: parseResult.GetValue(option: jobsOption),
             json: parseResult.GetValue(option: jsonOption),
             keep: parseResult.GetValue(option: keepOption),
+            measure: parseResult.GetValue(option: measureOption),
             path: (parseResult.GetValue(argument: pathArgument) ?? string.Empty),
             reproduce: parseResult.GetValue(option: reproduceOption),
             worldArtifact: parseResult.GetValue(option: worldArtifactOption)

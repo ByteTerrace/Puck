@@ -110,23 +110,43 @@ can reuse a completed expression across the two sides of one comparison.
 inputs to one effect. A fresh set of source reads follows every effect, since
 proposals can change arena values before the firing commits.
 A rule `local` is a slot the evaluator fills before the gate, or when the
-firing opens, and lowering always emits it as written. The rule compiler alone
-writes one in place (`RuleCompiler.SubstitutableLocals`), because only it holds
-the facts that decide whether the read may move: every arm's write set
-(`IRuleEffect.CollectWrites`), the rows an arena recomputes from a written row
-(`StateCatalog.DerivedRows`), how a read selects its row and key, and its
-absence and fault policy. It substitutes a local whose program is one read of a
-fixed document row's cell, under a literal key or the binding's own `$each` or
-`$member` key, that no effect of the rule can write and that no key binding or
-decision reads. Such a read is never absent and never faults, and no write lands
-between the setup and any read, so it answers the same at every use. The
-substituted read is the local's own compiled operand, never reprinted syntax,
-so no enclosing binder captures it, and a consumer that answers absence (`??`,
-`isAbsent`) reads it as the local's own read does, an unheld cell as zero. The
-compiler prices the rule each way (`CompiledRule.CostBreakdown`, which runs a fold's
-body once per cell its row can hold) and writes in place only when neither the
-check nor the total rises. The choice runs after composition and after every
-authored local compiled, so a malformed local is refused first.
+firing opens, and lowering always emits it as written. A `let` read more than
+once, or inside a fold, keeps its binding too. The rule compiler alone places a
+*bound read*, one pass for both spellings (`RuleCompiler.CompilePlaced`), because
+only it holds the facts that decide whether a read may move: every arm's write
+set (`IRuleEffect.CollectWrites`, which reaches every cell of a row that evicts),
+the rows an arena recomputes from a written row (`StateCatalog.DerivedRows`), how
+a read selects its row and key, and its absence and fault policy. A bound read is
+one read of a fixed document row's cell, under a literal key or the binding's own
+`$each` or `$member` key, that no effect of the rule can write. It is never
+absent and never faults, and no write lands between the setup and any read, so
+it answers the same at every use. A `local` or a `let` holding one bound read,
+and a `local` or a `let` holding another binding (an alias, propagated first),
+compile alike: the compiler writes every such read in place (the canonical
+program both spellings reach), then gives a read one slot, ahead of every
+authored local, where its uses cost more than that slot's fill and loads
+(`CompiledRule.CostBreakdown`, which runs a fold's body once per cell its row can
+hold). Each read is priced across all its uses, in an order fixed by row and key,
+and a slot is taken only when the check does not rise and the check or the total
+falls. The price is therefore a function of the meaning, never of the spelling,
+and it must be: the tick allowance carries rules by price
+(`RuleTickAllowance`, `WorldRuleHost.Spread`), so a unit between two spellings of
+one rule would change which rules fire on a metered tick. A local over a read
+that can be absent or fault (a computed key, a family selection) is not a `let`'s
+meaning: absence idles the rule at its setup, where the `let`'s read refuses its
+effect, so it keeps its slot. A substituted read is the local's own compiled
+operand, never reprinted syntax, so no enclosing binder captures it, and a
+consumer that answers absence (`??`, `isAbsent`) reads it as the local's own read
+does, an unheld cell as zero; a `let` whose program answers absence is never
+given a slot. A key binding that reads a local's slot keeps it, and so does a
+document project's own compile beside the rule (`RuleExtension`, a world's
+decision), which declares what it reads and writes against the rule as written
+and is compiled once, over the rule as placed. Placement runs after composition
+and after every authored local compiled, so a malformed local is refused first.
+Every price follows the path its evaluation takes: a literal read is free only
+where the arena plans its slot (`StateCatalog.PlansReads`), a key fact prices
+its own resolution (`IRuleKey.ResolveCost`), and a live row the rule selects
+before its gate is priced with the check.
 `ExpressionOperators` supplies operator spelling, arity, kinds and cost to
 the parser, compiler, folder, printer and evaluator. The world decompiler
 prints programs as source through `ExpressionSpelling`. The cartridge format

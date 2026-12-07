@@ -138,8 +138,9 @@ public sealed class WorldPresentationProbeLawTests {
     }
 
     private static void Record(WorldPresentationProbe probe, ulong tick, SdfFrame frame) => probe.Record(tick, frame, 1f / 60f, 1f, "authority", "document", 640, 480);
+    // On a held clock, so two samples compare by what the frame shows and never by when each probe was armed.
     private static WorldPresentationSample Sample(SdfFrame frame) {
-        var probe = new WorldPresentationProbe();
+        var probe = new WorldPresentationProbe(new ManualTime());
         probe.Begin(1, 1);
         Record(probe, 1, frame);
         return Assert.Single(probe.Read()!.Samples);

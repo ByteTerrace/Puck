@@ -35,7 +35,7 @@ public sealed partial class SdfMeshBakeClosure {
         ("Puck.SdfVm", "Puck.SdfVm.SdfMeshBakeBatch", "PoseBase"),
         ("Puck.SdfVm", "Puck.SdfVm.SdfMeshBakeBatch", "WriteSampledDirectory"),
         ("Puck.SdfVm", "Puck.SdfVm.SdfMeshBakeBlock", "Write"),
-        ("Puck.SdfVm", "Puck.SdfVm.SdfWorldTables", "WriteProgramWords"),
+        ("Puck.SdfVm", "Puck.SdfVm.SdfWorldTables", "WriteFieldWords"),
         ("Puck.SdfVm", "Puck.SdfVm.SdfWorldTables", nameof(SdfWorldTables.SetGlyphAtlas)),
         ("Puck.SignedDistance", "Puck.SignedDistance.SdfProgram", ".ctor"),
     ];

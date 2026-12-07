@@ -125,6 +125,7 @@ The index below links each verb to the section that explains what help cannot
 | [`puck lanes`](#puck-lanesone-line-per-worktree) |
 | [`puck laws`](#puck-laws-provea-law-against-its-fix) |
 | [`puck lease`](#puck-leaseshared-machine-work) |
+| [`puck library`](#puck-librarythe-standard-library) |
 | [`puck lint`](#the-puck-dsl-verbs) |
 | [`puck locks`](#puck-locksrestore-lock-files) |
 | [`puck look`](#puck-looka-place-from-every-side) |
@@ -143,7 +144,6 @@ The index below links each verb to the section that explains what help cannot
 | [`puck pull-request`](#puck-pull-requestautomatic-pr-formatting) |
 | [`puck qualify`](#puck-qualifypackage-qualification) |
 | [`puck reach`](#puck-reachspawn-and-walk-reach) |
-| [`puck library`](#puck-librarythe-standard-library) |
 | [`puck references`](#puck-referencessemantic-symbol-queries) |
 | [`puck registry`](#puck-registryworld-name-registry) |
 | [`puck scan`](#puck-scansource-sweep) |
@@ -2050,6 +2050,7 @@ puck test <path> --record <dir>        keep each world's hashes, snapshots, expo
                                        under <dir>/<world> (lane scratch, never committed)
 puck test <path> --compare <dir>       require each world to match its recording under <dir>
 puck test <path> --cache-dir <dir>     share this device-cache root across workers and runs
+puck test <path> --measure             report compile work and allocation for preparation and kept publication at exit
 puck test <path> --json                one JSON object per world, then one of totals, on standard
                                        output; every text line goes to standard error
 puck test -h / --help                  this text
@@ -2413,16 +2414,16 @@ writes the stills, one contact sheet of them and the same sheet in five grey val
 on settled scenes, and this takes all of them in one command.
 
 ```sh
-puck look worlds/debug/labs/highland.puck --attach <process id> --cameras highland-overview,highland-cliff --out look
+puck look worlds/debug/labs/highland.puck --attach <process id> --cameras highland-overview,highland-cliff --output look
 ```
 
 - **What it does at each camera.** It frames the camera (`view.override layout <name>`), waits for the bakes to stand
-  at their demanded detail (`world.wait residency`, up to `--settle` seconds, 90 by default) and takes a settled
+  at their demanded detail (`world.wait residency`, up to `--settle` seconds, 1 to 600, 90 by default) and takes a settled
   capture. The World keeps the last camera's view.
 - **The cameras.** Every fixed camera the document authors, in order, or those `--cameras` names. A world that
   imports the standard also holds its character cameras, so a place usually names its own.
-- **What it writes** into `--out` (`look` by default): `<camera>.png` for each still; `sheet.png`, the stills
-  box-filtered to tiles `--tile` pixels wide (640 by default), row-major in the order taken, two columns for up to
+- **What it writes** into `--output` (`look` by default): `<camera>.png` for each still; `sheet.png`, the stills
+  box-filtered to tiles `--tile` pixels wide (64 to 1920, 640 by default), row-major in the order taken, two columns for up to
   four stills and three beyond; and `values.png`, the same sheet with each pixel at the grey of its value band, which
   shows a scene's value masses with its colour and detail taken away.
 - **What it prints** for each still: its tile on the sheets; its mean luma (Rec. 709 weights over the display-encoded
@@ -2443,7 +2444,7 @@ screenshot. A running World draws the same map with its live bodies (`world.map`
 shows it round a body on a screen or in a HUD panel (the standard's `minimapPanel`, in `maps.puck`).
 
 ```sh
-puck map worlds/debug/labs/highland.puck --out .claude/scratch/highland.png --field moisture
+puck map worlds/debug/labs/highland.puck --output .claude/scratch/highland.png --field moisture
 ```
 
 - **The ground** is the world's presentation query field (the solid scene a camera, a probe and a pick ask), as its
@@ -2453,7 +2454,7 @@ puck map worlds/debug/labs/highland.puck --out .claude/scratch/highland.png --fi
   the fields' authored values as a dot coloured by prototype (dense cover as a faint wash; `--no-scatter` leaves them
   out), each other placement's origin, the routes' paths, the fixed cameras' view wedges and the spawn points.
 - **The rectangle** defaults to the spawn points and fixed cameras, padded 40 m; `--bounds minX,minZ,maxX,maxZ` names
-  one. `--pixels` sets the longer side (default 512). North (-Z) is up.
+  one. `--pixels` sets the longer side (16 to 4096, default 512). North (-Z) is up.
 
 The ground's heights are one derived product (`WorldGroundHeights`) that `puck map`, `world.map`, the `worldMap`
 producer and the renderer's ground window (`render.ground`) share.
@@ -4745,9 +4746,10 @@ it, so a destination that would refuse is refused here; a reached document that 
 than the root itself, is refused by the reference that reaches it and the chain of documents from the root); a world
 source has no committed document beside it. With source paths, it
 may report elapsed time, peak process working set, managed allocation and live
-managed bytes with `--measure`, then the five sources that charged the most evaluation work units (the
-`DocumentEvaluationBudget` count that PUCK047 refuses past its 16 million limit), each with its share of that limit;
-these measurements are observations, not gates. With `--validate --budget <lines>` it prints each composed world's
+managed bytes with `--measure`, then the five sources that charged the most evaluation work units, each with its share
+of `DocumentEvaluationBudget.WorkLimit`. The last measure line reports bytes of kept evaluations published and the
+time spent encoding and writing them. The command waits for those writes before it returns. With
+`--validate --budget <lines>` it prints each composed world's
 rule price sheet, the one `world.budget.rules` reads in a running World: the tick's work units, the worst tick in
 time on every device the world authors against the rules' budget (`WorldRuleTimePricing`), each module instance's
 summed lines, and the costliest `<lines>` lines, ordered by their time on the device admission holds to the budget,

@@ -933,6 +933,24 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     }
     /// <summary>Gets the probe scenes once created, without creating them, or <see langword="null"/>.</summary>
     internal SdfMeshProbeScenes? ProbeScenesIfCreated { get { lock (m_gate) { return (m_disposed ? null : m_probeScenes); } } }
+    /// <summary>Gets whether the region's device copies are owed or in flight: a compaction's moves or a grown or
+    /// replaced region's carry not yet recorded (<see cref="RecordOwed"/>), or recorded into an upload the device has not
+    /// completed. The meshes stand at the words those copies write, so a residency's readiness waits on them; a still
+    /// frame opens an upload for owed copies (<see cref="OwesUploadCopies"/>), so they always complete. Safe to read from
+    /// any thread.</summary>
+    internal bool CopiesOutstanding {
+        get {
+            lock (m_gate) {
+                if (m_disposed) { return false; }
+                if (m_region.OwesMoves || m_region.OwesCarry) { return true; }
+                if (m_freeUploadSlots.Count == UploadSlots) { return false; }
+                // A slot comes back once the upload that recorded into it has completed; this read polls for it, so it
+                // answers without waiting for the next service.
+                m_retired.Poll(timeline: m_device.Services.QueueSubmitter.Timeline, release: static replaced => replaced.Dispose());
+                return (m_freeUploadSlots.Count < UploadSlots);
+            }
+        }
+    }
     /// <summary>Gets whether the store owes copies only a residency's upload carries (<see cref="RecordOwed"/> and
     /// <see cref="SdfMeshProbeScenes.RecordOwed"/>): a compaction's moves, a grown region's carry, or the probe scenes'
     /// words. Nothing a view's signature reads moves while they wait, so a frame whose views all stand still opens an

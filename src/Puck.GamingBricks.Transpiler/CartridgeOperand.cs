@@ -31,7 +31,9 @@ public static class CartridgeOperand {
 
         return null;
     }
-    private static List<Instruction>? Resolve(IReadOnlyList<Instruction> tokens, DocumentScope scope, out string? reason) {
+    // `expanding` holds the names whose values are being substituted on this path, so a name whose value spells itself,
+    // directly or through others, is refused by name instead of being expanded until the stack runs out.
+    private static List<Instruction>? Resolve(IReadOnlyList<Instruction> tokens, DocumentScope scope, out string? reason, HashSet<string>? expanding = null) {
         scope.Budget.Step(span: default);
 
         reason = null;
@@ -57,16 +59,25 @@ public static class CartridgeOperand {
 
                     break;
                 case { Payload: InstructionPayload.State { Key: null } state }: {
+                        var name = state.Name.Spelling;
+
+                        if (expanding?.Contains(item: name) is true) {
+                            reason = $"'{name}' is defined in terms of itself";
+
+                            return null;
+                        }
                         // A let of arithmetic is the program its expression is (DocumentLowering.CarriedLet): the one
                         // whole number every kind agrees on, as a literal written in place is, or else the program
                         // itself, which the cartridge's arithmetic decides as it decides the expression written there.
-                        if (DocumentLowering.CarriedLet(name: state.Name.Spelling, scope: scope) is { } carried) {
+                        if (DocumentLowering.CarriedLet(name: name, scope: scope) is { } carried) {
                             if (!ExpressionSpelling.TryCompileSyntax(syntax: carried, program: out var parsed, error: out reason)) {
                                 return null;
                             }
+                            (expanding ??= new(comparer: StringComparer.Ordinal)).Add(item: name);
                             var program = (Puck.State.Rules.RuleCompiler.TryFoldContextFree(expression: parsed, kind: out var kind, raw: out var whole) && kind == CellKind.Int)
-                                ? Substitute(node: JsonValue.Create(value: whole), reason: out reason, scope: scope)
-                                : Resolve(tokens: parsed.Instructions, scope: scope, reason: out reason);
+                                ? Substitute(expanding: expanding, node: JsonValue.Create(value: whole), reason: out reason, scope: scope)
+                                : Resolve(expanding: expanding, reason: out reason, scope: scope, tokens: parsed.Instructions);
+                            _ = expanding.Remove(item: name);
                             if (program is null) {
                                 return null;
                             }
@@ -77,7 +88,7 @@ public static class CartridgeOperand {
                         // A name bound by a `for` is not machine state either, and it shadows a constant of the same
                         // name: the loop already lowered its value, so it needs no second pass.
                         if (!scope.TryLowerBinding(
-                            state.Name.Spelling,
+                            name,
                             out var bound
                         )) {
                             result.Add(item: token);
@@ -85,11 +96,14 @@ public static class CartridgeOperand {
                             break;
                         }
 
+                        (expanding ??= new(comparer: StringComparer.Ordinal)).Add(item: name);
                         var substituted = Substitute(
+                            expanding: expanding,
                             node: bound,
                             reason: out reason,
                             scope: scope
                         );
+                        _ = expanding.Remove(item: name);
 
                         if (substituted is null) {
                             return null;
@@ -117,6 +131,7 @@ public static class CartridgeOperand {
                         }
 
                         var inner = Resolve(
+                            expanding: expanding,
                             tokens: index.Instructions,
                             scope: scope,
                             reason: out reason
@@ -145,7 +160,7 @@ public static class CartridgeOperand {
 
         return result;
     }
-    private static List<Instruction>? Substitute(JsonNode? node, DocumentScope scope, out string? reason) {
+    private static List<Instruction>? Substitute(JsonNode? node, DocumentScope scope, out string? reason, HashSet<string>? expanding = null) {
         reason = null;
 
         if (node is not JsonValue value) {
@@ -166,6 +181,7 @@ public static class CartridgeOperand {
             }
 
             return Resolve(
+                expanding: expanding,
                 reason: out reason,
                 scope: scope,
                 tokens: parsed.Instructions

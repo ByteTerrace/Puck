@@ -479,7 +479,9 @@ public sealed class WorldIdentityFactOperand : WorldFactOperand {
         WorldBodyRefReads.Collect(body: in m_body, into: into);
     }
     /// <inheritdoc/>
-    public override RuleWork Cost(IRuleCostContext context) => 1L;
+    /// <remarks>The body resolves (<see cref="WorldBodyRefReads.ResolveCost"/>), and its lane cell is then read through
+    /// the key table and the lane's slot map (two) for its value (one).</remarks>
+    public override RuleWork Cost(IRuleCostContext context) => (3L + WorldBodyRefReads.ResolveCost(body: in m_body, context: context));
     /// <inheritdoc/>
     public override Fact Read(IStateReader reader, IWorldFacts facet) {
         ArgumentNullException.ThrowIfNull(argument: facet);
@@ -539,6 +541,15 @@ public sealed class WorldPairKeyFact : KeyFact<IWorldFacts>, IRuleKey, IWorldDis
 
         WorldBodyRefReads.Collect(body: in bodyA, into: into);
         WorldBodyRefReads.Collect(body: in bodyB, into: into);
+    }
+    /// <inheritdoc/>
+    /// <remarks>A read resolves the pair key (both bodies, then the interned pair, one) and then both bodies again to
+    /// tell an unnamed pair from an absent one (<see cref="IRuleKey.Resolve(IStateReader)"/>); as an integer the key's
+    /// spelling is then decoded (one).</remarks>
+    public RuleWork ResolveCost(IRuleCostContext context, AddressUse use) {
+        var bodies = (WorldBodyRefReads.ResolveCost(body: m_key.BodyA, context: context) + WorldBodyRefReads.ResolveCost(body: m_key.BodyB, context: context));
+
+        return (((bodies + bodies) + 1L) + ((use == AddressUse.Key) ? 0L : 1L));
     }
     /// <summary>Declares the bodies: the key names a cell only while both bodies resolve, so whether it reads anything
     /// depends on which bodies exist.</summary>
@@ -613,5 +624,21 @@ public static class WorldBodyRefReads {
         if ((body.Kind is CompiledBodyRefKind.Cell or CompiledBodyRefKind.ArgMax or CompiledBodyRefKind.ArgMin) && body.Handle.IsValid) {
             into.Add(item: new CellAccess(Key: default, RowOrdinal: body.Handle.Ordinal));
         }
+    }
+    /// <summary>Returns the work one resolution of a body reference makes, along the host's path: a literal or a
+    /// binding is a register, a placement or a chair one lookup, a cell its keyed read (the key table, the row's slot map
+    /// and the value), and an extremum a scan of every cell its keyed row can hold.</summary>
+    /// <param name="body">The compiled reference.</param>
+    /// <param name="context">The context the reference is priced against.</param>
+    /// <returns>The work units.</returns>
+    public static RuleWork ResolveCost(in CompiledBodyRef body, IRuleCostContext context) {
+        ArgumentNullException.ThrowIfNull(argument: context);
+
+        return (body.Kind switch {
+            CompiledBodyRefKind.Literal or CompiledBodyRefKind.Binding => RuleWork.Zero,
+            CompiledBodyRefKind.Placement or CompiledBodyRefKind.Chair => 1L,
+            CompiledBodyRefKind.Cell => 3L,
+            _ => (body.Handle.IsValid ? context.RowCapacity(rowOrdinal: body.Handle.Ordinal) : RuleWork.Unmodeled(reason: "an extremum body reference names no row")),
+        });
     }
 }

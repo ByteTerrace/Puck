@@ -452,48 +452,39 @@ To run a release:
 
 ### Failing tests to route
 
-- `Puck.World.Client.Tests` has four fixture mismatches. The tabletop camera
-  reconstructs its target from a direction and rounds at float precision.
-  Cadence validation now names the list index in `cadenceBy[0].curve`. The
-  in-place carry fixture exceeds its old four-entry budget but fits the current
-  sixteen-entry history. The presentation probe compares elapsed time from two
-  separately armed clocks.
-- `Puck.Maths.Tests` still lists the removed Grade member of
-  `CurvatureSplineSample` in `laws/curvature-spline.json`.
-- `Puck.SdfVm.Tests` has five steady-state allocation failures across frame
-  dressing, pass cadence, residency counting, scratch reuse and table upload.
-  The upload sample includes observer arrays from `SdfFrame.DisplayDemand`'s
-  uncached fallback. The other allocation sources still need tracing. The
-  field-bake closure reaches `SdfAppearance`, and the path to it is unverified.
-  The relocation law reads the old geometry fence after compaction can recycle
-  it. The frame-block write law omits `previousFlowLanes` from its fixture.
-- `Puck.GamingBricks.Transpiler.Tests` has a recursive string operand that
-  escapes through `DocumentEvaluationBudget.Step` as
-  `InsufficientExecutionStackException`. The missing-import law expects a null
-  partial tree. `CartridgeSource.Lower` already refuses error diagnostics from
-  that tree.
-- `Puck.Vulkan.Tests` has four device-chain laws whose recording driver omits
-  the fence required by queue drain. Two sparse submission laws expect the old
-  `VulkanException` where unknown submission now yields `DeviceLostException`.
-- `Puck.Cli.Runs.Tests` expects a presentation-only pole in the motion studio
-  to block the static collision query. Its motion plan law also expects a
-  screenshot before the camera command now scheduled for that tick.
-- `Puck.Cli.Tests` finds `library` missing from the verb reference,
-  `library reference --check` missing a check classification and `look` and
-  `map` using obsolete option names and unvalidated numeric options.
-- `Puck.Cli.Worlds.Tests` has two sample files that differ from the current
-  formatter and a mesh law pinned to a moth part's slot and triangle count.
-  The change that shifted those mesh readings is unverified.
-- `Puck.World.Server.Tests` assumes every replacing write has a matching
-  `Upsert` by name, which fails for path strokes. Three body-sweep refusals
-  compare a saved mapping epoch of zero with one after the first tick. Trace
-  the first command's epoch update against the state captured for rewind.
-- `Puck.World.Tests` has five cull lever cases whose recorder collects the
-  request and omits the accepted receipt that now writes the echo.
-- Recheck the irradiance laws in the GPU pass. Previous failures included
-  reflection mismatches (`WindowLow`'s arity, `Layout.Of`, `RefreshLighting`),
-  the 8,192-probe arrival batch against the fixture's 1–500 bound, and
-  `Trace` waiting for `!Settling` after it stopped tracking history fill.
+Every test project passes its non-GPU laws in a whole-solution Release run.
+What remains:
+
+- **GPU device laws in `Puck.World.Tests`: 24 of 73 fail, on both
+  backends.** By class:
+  - `SurfaceEncoderUploadDeviceLawTests` (6): a null reference in
+    `DirectXGpuRecorder.TransitionImageLayout` reached from
+    `SurfaceEncoder.ReadSdr`;
+  - `SdfSkyEnvironmentDeviceLawTests` (6): a binding key (134) the run's
+    table lacks;
+  - `SdfReactivityDeviceLawTests` (2): a history value of 4e17, which may be an
+    unwritten read;
+  - `SdfCompositeAtmosphereDeviceLawTests` (2): far coverage reads 65000
+    where 0.375 is expected;
+  - `SdfFieldDeviceLawTests` (2): `cell-displace Border` misses its reference
+    by 0.013 on Vulkan;
+  - `WorldSkyCostGpuLawTests` (2): a muted gradient keeps its evaluation;
+  - `WorldTimelineLeverGpuLawTests` (2);
+  - `SdfIrradianceEraDeviceLawTests` (1);
+  - `ImportedImageConversionDeviceLawTests` (1).
+
+  Decide each from the code: a render defect, or a fixture that drifted from
+  its pass's interface.
+- **Load-dependent laws.** These pass alone and failed under a whole-solution
+  run's load:
+  - World.Server's
+    `ATickWaitTheRateCannotCompleteBeforeTheAnswerIsDueIsRefusedBeforeItArms`;
+  - SdfVm's `BounceAroundBafflesReachesTheFarRoomWhoseProbesWereRelitFirst`,
+    `AFailedBackgroundSubmissionIsContainedAndTheViewRendersAgain` and
+    `ADipInsideTheCeilingRendersEveryFrameWithoutABuildOrAnAllocation`.
+
+  A law whose verdict depends on load is made deterministic: bounded by
+  frames or a virtual clock, never by wall time or a worker's pace.
 
 ### Verification debts
 
@@ -3828,15 +3819,22 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
   for any `e` but a whole-number literal) need a cost corpus over bake groups
   and the work sheet.
-- [low] The rule compiler writes a local in place (`RuleCompiler.SubstitutableLocals`)
-  only over a fixed row's literal or own-binding key, judged against every write of
-  the rule whatever its order, and chooses between all candidates and the planned
-  ones alone. A local whose cell is written only after its last read, or whose key
-  is a pointer or program nothing writes and that cannot be absent, keeps its slot,
-  and a rule with one costly and one cheap keyed candidate keeps both. Judge writes
-  in execution order (the gate, then each effect's arms before the next effect),
-  prove a key never absent from its declarations, and price each candidate apart
-  (its uses' runs against its setup) so the choice is per local.
+- [low] The rule compiler places a bound read (`RuleCompiler.CompilePlaced`) only
+  over a fixed row's literal or own-binding key, judged against every write of the
+  rule whatever its order. A local whose cell is written only after its last read,
+  or whose key is a pointer or program nothing writes and that cannot be absent,
+  keeps its slot. Judge writes in execution order (the gate, then each effect's arms
+  before the next effect) and prove a key never absent from its declarations, so
+  such a local is a bound read too.
+- [low] A local written in place leaves the firing trace
+  (`RuleEvaluator.ArmTraceAll`), which prints only slots; a slot a placed read
+  shares carries its first local's name. Trace a placed local by the read it
+  stands for, so an author sees `saved=2` however the compiler placed it.
+- [low] A world rule with a decision compiles its decision twice: once to
+  declare what it reads and writes (`RuleExtension.Declare`) against the rule as
+  written, once over the rule as placed. Declare the decision's reads and writes
+  from its authored effects, or keep the declaration's compile where the placement
+  leaves the locals it reads at their ordinals, so it compiles once.
 - [low] A repeated read that looks its key up is reused only within one evaluation
   region (`ProgramReuse.Plan`): a read on the left of `and`, `or` or `??` and again in
   its right side, or before a choice and again in a branch, is looked up twice, where a

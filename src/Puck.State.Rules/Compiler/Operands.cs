@@ -18,13 +18,16 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
     /// <param name="positional">Whether the fixed row, or every row <paramref name="rowFrom"/> can select, is one the
     /// arena stores by position, a lattice or a ring whose every in-range position's decimal spelling the catalog
     /// interns, so an integer key reads the cell at that position in the row read.</param>
-    public StateCellOperand(int rowOrdinal, CellKey key, CompiledCellRef? keyFrom, CellKind valueKind, LiveRow? rowFrom = null, bool positional = false) : base(valueKind: valueKind) {
+    /// <param name="planned">Whether a literal key of the fixed row reads through a slot the arena plans once
+    /// (<see cref="StateCatalog.PlansReads"/>); a row with value-over-time traits, a row of another lane and a text or
+    /// vector row resolve the key on every read.</param>
+    public StateCellOperand(int rowOrdinal, CellKey key, CompiledCellRef? keyFrom, CellKind valueKind, LiveRow? rowFrom = null, bool positional = false, bool planned = false) : base(valueKind: valueKind) {
         Key = key;
         KeyFrom = keyFrom;
         RowFrom = rowFrom;
         RowOrdinal = rowOrdinal;
         ReadsByPosition = (positional && (keyFrom is { } reference) && SpellsPosition(reference: in reference));
-        AddressLookups = Lookups(rowFrom: rowFrom, keyFrom: keyFrom, readsByPosition: ReadsByPosition);
+        AddressLookups = Lookups(rowFrom: rowFrom, keyFrom: keyFrom, readsByPosition: ReadsByPosition, positional: positional, planned: planned);
         m_addresses = OperandAddress.List(
             first: rowFrom?.Index,
             second: keyFrom,
@@ -45,16 +48,21 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
 
     // What Read looks up before it reads the cell's value, following its path: a live row resolves its index as an
     // integer and then picks the member (one), a lattice or ring position resolves its address as an integer and is
-    // its own slot, a literal key of a fixed row reads a slot planned once, and any other cell resolves its key and
-    // then finds it through the key table and the row's slot map (two).
-    private static int Lookups(LiveRow? rowFrom, CompiledCellRef? keyFrom, bool readsByPosition) {
+    // its own slot, a literal key of a fixed row reads a slot planned once (StateArena.TryReadPlannedNumber) where the
+    // arena plans it, and any other cell finds its key through the key table and the row's slot map (two), and then,
+    // in a row stored by position, which the map does not hold, decodes the key's integer (StateArena.TryCellSlot,
+    // one). A key fact's own path is priced apart (Cost), since it needs the cost context.
+    private static int Lookups(LiveRow? rowFrom, CompiledCellRef? keyFrom, bool readsByPosition, bool positional, bool planned) {
         var select = ((rowFrom is { } live) ? (1 + live.Index.Lookups(use: AddressUse.Index)) : 0);
 
         if (readsByPosition) {
             return (select + keyFrom!.Value.Lookups(use: AddressUse.Index));
         }
+        if ((rowFrom is null) && (keyFrom is null) && planned) {
+            return 0;
+        }
 
-        return (((rowFrom is null) && (keyFrom is null)) ? 0 : (select + 2 + (keyFrom?.Lookups(use: AddressUse.Key) ?? 0)));
+        return (select + 2 + (keyFrom?.Lookups(use: AddressUse.Key) ?? 0) + (positional ? 1 : 0));
     }
 
     /// <summary>Returns this read with a cell the row does not hold reading as the absent fact rather than zero, for a
@@ -113,8 +121,11 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
     }
     /// <inheritdoc/>
     /// <remarks>One unit for the value and one for each of <see cref="AddressLookups"/>, so a keyed read prices above
-    /// a slot read, and a repeated one is read once and reused within its program (<c>ProgramReuse</c>).</remarks>
-    public override RuleWork Cost(IRuleCostContext context) => (1L + AddressLookups);
+    /// a slot read, and a repeated one is read once and reused within its program (<c>ProgramReuse</c>); a key fact the
+    /// row or the key resolves through adds its own path (<see cref="IRuleKey.ResolveCost"/>).</remarks>
+    public override RuleWork Cost(IRuleCostContext context) => ((1L + AddressLookups) +
+        (RowFrom?.Index.Custom?.ResolveCost(context: context, use: AddressUse.Index) ?? RuleWork.Zero) +
+        (KeyFrom?.Custom?.ResolveCost(context: context, use: (ReadsByPosition ? AddressUse.Index : AddressUse.Key)) ?? RuleWork.Zero));
     /// <inheritdoc/>
     public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) {
         var next = 0;
@@ -197,8 +208,10 @@ public sealed class LocalOperand : RuleOperand {
             into.AddRange(collection: source.Reads);
         }
     }
+    /// <summary>The units one read of a binding's slot costs: a register load.</summary>
+    public const long LoadUnits = 1L;
     /// <inheritdoc/>
-    public override RuleWork Cost(IRuleCostContext context) => 1L;
+    public override RuleWork Cost(IRuleCostContext context) => LoadUnits;
     /// <inheritdoc/>
     public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) => Fact.Finite(
         kind: ValueKind,

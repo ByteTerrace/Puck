@@ -97,6 +97,10 @@ public sealed class WorldCullLeverLawTests {
                 (args?[0] is WorldSubmissionPayload.Lever { Value: var lever })
             ) {
                 Levers.Add(item: lever);
+                // The server's grant check accepts the lever: its receipt is what writes the verb's echo.
+                foreach (var argument in args) {
+                    if (argument is Action<WorldSubmissionResult> completion) { completion(obj: WorldSubmissionResult.Ack.Instance); }
+                }
             }
 
             return ((targetMethod?.ReturnType == typeof(long))
