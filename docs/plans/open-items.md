@@ -3808,13 +3808,15 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
   for any `e` but a whole-number literal) need a cost corpus over bake groups
   and the work sheet.
-- [low] A cell addressed by names and literal keys (`row[near]`, `box.size`) lowers
-  to one operand read, so a `let … in` or a rule `local` bound to one could be written
-  in place wherever it is read, saving the slot. Today both spellings keep the slot
-  and only a bare name is written in place
-  (`WorldDocumentEmitter.OperandExpansion.cs`, `LowerBinding`). Widen it in both
-  lowerings at once, so the two spellings still reach one form (`ProjectionLawTests`
-  holds them to it).
+- [low] A rule `local` bound to one cell's read (`local c = box.size`) costs a setup
+  read every evaluation plus a slot read per use, where the read written in place
+  costs one read per use, so `local c = box.size` and `when c > 1` price above
+  `when box.size > 1`. A `let … in` over such a read is already written in place
+  (`WorldDocumentEmitter.OperandExpansion.cs`, `IsCellAddress`); a local is not, because
+  its value is taken before the gate and an effect may write the cell before a later
+  effect reads the local (`RuleEvaluator.Effects.cs`, `ReadSources`). Write such a local
+  in place where no effect ahead of a read can write the cell it reads, judged from the
+  effects' write sets, and keep the slot elsewhere.
 - [low] The core rule compiler and the world's facts compiler each run the same
   name check and ordered traversal in their `CompileAll`
   (`RuleCompiler.CompileAll`, `WorldFactsCompiler.CompileAll`). Make them one,
