@@ -176,12 +176,12 @@ list what looked like a duplicate and is not worth merging.
 
 ### Mesh irradiance, on the CPU
 
-- **Reads:** the shown views' cameras (`SdfMeshIrradiance.CaptureViewCameras`),
-  the static draws, the lights and the budget's age bound.
+- **Reads:** residency's mapped display demand (`SdfMeshDemand.Display`), the
+  static draws, the lights and the budget's age bound.
 - **Derives:**
-  - **Windows.** A window of probes a level, kept about the first view's camera
-    and its anchor (`WindowAnchor`, `WindowLow`), placed and spaced by the
-    world's authored policy (`SdfIndirectWindow`).
+  - **Windows.** A window of probes per level, centred on observers that fit
+    around the primary camera and its anchor (`WindowLow`), with the world's
+    authored spacing and look-ahead (`SdfIndirectWindow`).
   - **Owed work.** One walk of the windows (`List`), each cell classified once
     (`ClassifyHits`): a trace, a relight, or a check that the CPU answers
     (`Affected`) and the device's selection answers on the GPU.
@@ -356,31 +356,16 @@ they read and an edit names the parts it changed, in one vocabulary
 | Who answers | Which views count | Measure |
 |---|---|---|
 | Mesh tiers, bake order and screen slots (`SdfMeshDemand`) | Mapped observers from `SdfDisplayDemand` | Projected density and widened frustum |
-| Lighting windows (`CaptureViewCameras`) | Shown views of this frame; the first leads | A fixed spacing a level |
+| Probe lighting (`SdfMeshIrradiance`) | Mapped observers from `SdfMeshDemand.Display`, including anticipated views | Per-view frustum and reach, with probe support margins |
 | Scatter (`WorldScatterView.NoteViewers`) | The boot presentation's frame views, up to `PlayerRoster.MaxSlots` | Distance |
 | Body update rates (`WorldCreationInstances.RateBy`) | Every view, detail zero when not shown | `DetailHeight` |
-| Exposure and the camera sample (`SdfViewExposures`, `SdfMeshIrradiance.CameraSample.cs`) | Shown views | None |
+| Exposure and the camera sample (`SdfViewExposures`, `SdfMeshIrradiance`) | Rendered observers from `SdfDisplayDemand` | None |
 | The far window switch (`FarWindowOf`) | Each window | The glass's whole span (`GlassSpanOf`), with hysteresis |
 | Background weights (`SdfWorldResidency.EndPack`) | The frame | Its share of the display's pixels |
 
-**The lighting windows and the demand: disagree. Already tracked.** The windows
-read only the shown views of their own frame (`CaptureViewCameras`). They
-ignore `AnticipatedViews`, and the finest window anchors on the first view
-(`WindowAnchor` reads `m_viewCameras[0]`). The failing cases, inferred from the
-code:
-
-- **A camera easing toward another wall.** The meshes there are demanded
-  before the camera arrives. The light's window moves only once it is there,
-  so the place first shows the camera sample's stand-in.
-- **A split screen.** The second seat's finest probes are what fits around the
-  first.
-
-Streaming's decision 9 already favours the lighting reading the demand's
-points instead of deriving its own
-([decision 9](streaming-and-memory.md#decision-9-lighting-reads-the-same-demand-and-pays-on-demand)).
-
-- **Home:** `SdfMeshDemand`.
-- **Deleted:** the view walk in `CaptureViewCameras`.
+**Lighting and mesh demand share `SdfDisplayDemand`.** Probe windows can follow
+an approaching camera before it is shown. When split-screen cameras cannot fit
+in one window, the rendered observer with the highest projected density leads.
 
 **Scatter and the demand: disagree.** Scatter streams around the positions the
 boot presentation records (`WorldFramePresenter` calls `NoteScatterViewers`).
@@ -570,14 +555,11 @@ retained image until a reader asks it to wake.
 `PendingMeshResidencyReason`, and adds shader status, each driven residency's
 lighting and the clock. The benchmark stamps the same answer.
 
-**The lighting's settledness: agree, one verdict.** The iteration clock's lit
-stage and measurement both read `SdfMeshIrradiance.Readiness`: the clock its
-`Lit`, measurement its `Settled`, which also waits for the history fill while
-nothing moves. The relight's half of the verdict reads each owed probe's
-deadline live ([probe lighting](probe-lighting.md#one-readiness-published-through-residencys-record)),
-and the verdict moves onto residency's readiness record once that lands. `Settling` is a different question, whether
-any work is in flight now (`SdfWorldResidency.OwesPreparation`, a frame's
-`LightingPending`).
+**The iteration clock and measurement share `SdfResidencyReadiness.Lighting`.**
+The clock reads `Lit`. Measurement reads `Settled`, which at rest also waits
+for history fill. The verdict reads the relight deadline live
+([probe lighting](probe-lighting.md#one-readiness-published-through-residencys-record)).
+Preparation and the frame's `LightingPending` ask whether work is in flight.
 
 **The bake wait and the lighting: looks alike, with a tracked gap.**
 `world.wait bakes` reads bakes only, and measurement reads lighting too. Step 9

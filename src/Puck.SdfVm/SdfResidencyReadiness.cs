@@ -13,9 +13,10 @@ public enum SdfProductOutcome : byte {
 /// <summary>The volume layout generation and lighting era whose milestones are being read.</summary>
 public readonly record struct SdfLightingTicket(long Layout, long Era);
 
-/// <summary>A volume's live readiness. Milestones can regress within a ticket as new readable work becomes due.</summary>
+/// <summary>A volume's live readiness. Lit serves the edit clock. Pending names what holds a reading, and Behind marks
+/// a standing shortfall under motion. The deadline uses the volume's TimeProvider clock.</summary>
 public readonly record struct SdfLightingReadiness(SdfLightingTicket Ticket, bool Lit, bool Behind, string? Pending,
-    long? OldestReadableDebtDeadline) {
+    long? OldestReadableDebtDeadline, long CameraRevision) {
     public bool Settled => Pending is null;
 }
 

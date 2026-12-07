@@ -141,7 +141,12 @@ public sealed partial class SdfMeshRegionStore {
         var staged = LandsOne(mesh) && !HasNoBacking(mesh) && m_uses.ContainsKey(mesh);
 
         if (!m_landingRanks.TryGetValue(key: mesh, value: out var rank)) {
-            if (!staged) { return 0; }
+            if (!staged) {
+                // Ahead-only meshes never join the draw ranks. A new placement or backing change still changes
+                // the owed subset of their order, even when the names and every draw rank stand.
+                m_landingAheadStale |= m_arena.NamesAhead(mesh);
+                return 0;
+            }
             rank = new LandingRank(mesh: mesh, words: SdfMeshRegion.PlacedWordsOf(mesh: mesh));
             m_landingRanks.Add(key: mesh, value: rank);
             m_landingAheadStale = true;

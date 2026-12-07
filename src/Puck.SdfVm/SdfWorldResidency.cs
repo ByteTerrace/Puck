@@ -281,14 +281,13 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// frame captured, and after a device loss until they are rebuilt.</summary>
     public SdfWorldTables? Tables => m_tables;
     /// <summary>The mapped display inputs of the latest captured scene.</summary>
-    public SdfDisplayDemand DisplayDemand { get; private set; } = SdfDisplayDemand.Empty;
+    public SdfDisplayDemand DisplayDemand => MeshDemand.Display;
     private SdfDisplayDemand m_lastDisplayDemand = SdfDisplayDemand.Empty;
     /// <summary>Reads readiness on the frame thread, including the dependency used by static lighting.</summary>
     public SdfResidencyReadiness Readiness {
         get {
             var device = m_tables?.MeshReadiness ?? default;
             var geometry = MeshPathBake.GeometryOutcome;
-            var lighting = ReadLightingReadiness?.Invoke() ?? CurrentLightingReadiness();
             return new(TablesGeneration: TablesGeneration,
                 KernelGeneration: ShaderBatchesInstalled,
                 StaticGeometryPending: StaticGeometryPending,
@@ -297,20 +296,10 @@ public sealed partial class SdfWorldResidency : IDisposable {
                 Parked: StandsParked) {
                 GeometryOutcome = geometry,
                 Device = device,
-                Lighting = lighting,
+                Lighting = MeshIrradiance.Readiness,
             };
         }
     }
-    /// <summary>The probe scheduler's live verdict for this volume, with deadlines on its TimeProvider clock.</summary>
-    public Func<SdfLightingReadiness>? ReadLightingReadiness { get; set; }
-
-    private SdfLightingReadiness CurrentLightingReadiness() {
-        var pending = MeshIrradiance.MeasurementPending(behind: out var behind);
-        return new(new(m_lightingLayout, MeshIrradiance.Era), MeshIrradiance.Converged, behind, pending,
-            OldestReadableDebtDeadline: null);
-    }
-
-    private long m_lightingLayout;
     private bool StaticGeometryPending => MeshPathBake.KernelIdentityPending || MeshPathBake.IrradiancePending;
     /// <summary>Whether a current bake dependency prevents this scene from settling.</summary>
     public bool BakeUnsettled => MeshPathBake.GeometryOutcome == SdfProductOutcome.Pending;
@@ -1063,15 +1052,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
         MeshPathBake.ObserveResidency(tables: tables);
         EnsureProbeWork(tables: tables);
         using (HostFrameWork.Measure(HostFrameWorkPart.Lighting)) {
-            var previous = MeshIrradianceParameters;
-            MeshIrradianceParameters = MeshIrradiance.Stage(frame: m_frame!, tables: tables, tier: IndirectTier, bakePending: StaticGeometryPending);
-            for (var level = 0; level < SdfMeshIrradianceProbe.Levels; level++) {
-                var before = previous.Window(level);
-                var now = MeshIrradianceParameters.Window(level);
-                if (now.Spacing == before.Spacing && now.Dims == before.Dims) { continue; }
-                m_lightingLayout++;
-                break;
-            }
+            MeshIrradianceParameters = MeshIrradiance.Stage(frame: m_frame!, demand: MeshDemand.Display,
+                tables: tables, tier: IndirectTier, bakePending: StaticGeometryPending);
         }
         // Latch readiness for this whole frame. A worker finishing after preparation cannot make an image whose
         // exposure was held stand for converged lighting. The next preparation publishes and meters that result.
@@ -1684,7 +1666,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
         var demand = frame.CaptureDemandIfNeeded(height: m_height, previous: m_lastDisplayDemand);
         m_lastDisplayDemand = demand;
         if (!ReferenceEquals(demand, DisplayDemand)) {
-            DisplayDemand = demand;
             MeshDemand.Observe(demand: demand);
         }
         DressCaptured(frame);

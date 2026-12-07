@@ -40,7 +40,7 @@ public readonly record struct WorldMeasurementReasons(string? Settling, string? 
 /// <summary>
 /// The World's one settled-state answer (<see cref="IMeasurementState"/>): computes whether the running World is at
 /// rest for measurement from the five conditions every reading requires — bakes done, every residency landed, shade
-/// programs specialized, lighting settled (<see cref="SdfProbeReadiness.Settled"/>: at rest with its
+/// programs specialized, lighting settled (<see cref="SdfLightingReadiness.Settled"/>: at rest with its
 /// history filled while nothing moves, its owed work within its bound while the lighting or the views move), and the GPU clock at
 /// speed — or names every condition that is still moving, by kind (<see cref="Reasons"/>). A headless host composes no
 /// renderer and is always settled.

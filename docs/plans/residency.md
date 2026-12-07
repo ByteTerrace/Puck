@@ -24,9 +24,7 @@ Each invariant names the one place that enforces it. Where a row says "not yet",
 
 ## One answer to which views count
 
-The display demand snapshot is the one answer to "which views count, and how near". Mesh demand, shadows, shading slots, exposure and update rates read it. A second scene of a world borrows the first scene's observers (`SdfFrameContent.BorrowedDemand`) and decides its own tiers from the same demand. Each camera's frustum clocks (`SdfMeshDemand.FrustumMotion`) queue a group only where that camera can change its tier.
-
-One reader still stands beside it: probe lighting reads `frame.Views` (`SdfMeshIrradiance`'s camera sample and view cameras). Its readiness and viewer adapters move onto the snapshot when probe publication lands.
+The display demand snapshot is the one answer to "which views count, and how near". Mesh demand, shadows, shading slots, exposure, update rates and probe lighting read it. A second scene of a world borrows the first scene's observers (`SdfFrameContent.BorrowedDemand`) and decides its own tiers from the same demand. Each camera's frustum clocks (`SdfMeshDemand.FrustumMotion`) queue a group only where that camera can change its tier. The lighting readiness in `SdfResidencyReadiness` names the camera revision that its volume has staged.
 
 ## How a group changes what it draws
 

@@ -18,10 +18,14 @@ public readonly record struct SdfDisplayObserver(CameraSnapshot Camera, float Pi
 
 /// <summary>The immutable demand of a scene capture.</summary>
 public sealed class SdfDisplayDemand {
-    public static SdfDisplayDemand Empty { get; } = new([], 0L);
+    public static SdfDisplayDemand Empty { get; } = new([], 0, 0, 0L);
     public ImmutableArray<SdfDisplayObserver> Observers { get; }
-    /// <summary>Advances when a reader camera moves, appears or leaves. Display scale and access changes can publish a
-    /// new snapshot at the same camera revision.</summary>
+    /// <summary>The number of locally rendered observers, which precede the borrowed and anticipated ones.</summary>
+    public int RenderedCount { get; }
+    /// <summary>The highest projected density in the first available observer kind, with ties in capture order.</summary>
+    internal int PrimaryIndex { get; }
+    /// <summary>Advances when a reader camera moves, changes reach, appears or leaves. Display scale changes can publish
+    /// a new snapshot at the same camera revision.</summary>
     public long CameraRevision { get; }
 
     /// <summary>Whether a view index in this frame reaches a display.</summary>
@@ -33,8 +37,8 @@ public sealed class SdfDisplayDemand {
         return false;
     }
 
-    private SdfDisplayDemand(ImmutableArray<SdfDisplayObserver> observers, long cameraRevision) =>
-        (Observers, CameraRevision) = (observers, cameraRevision);
+    private SdfDisplayDemand(ImmutableArray<SdfDisplayObserver> observers, int renderedCount, int primaryIndex, long cameraRevision) =>
+        (Observers, RenderedCount, PrimaryIndex, CameraRevision) = (observers, renderedCount, primaryIndex, cameraRevision);
 
     public static SdfDisplayDemand Capture(IReadOnlyList<SdfViewSnapshot> views, uint height) =>
         Capture(views, height, sceneFar: float.PositiveInfinity, Empty, borrowed: null, anticipated: []);
@@ -53,6 +57,7 @@ public sealed class SdfDisplayDemand {
         var count = 0;
 
         Read(views, SdfDisplayDemandKind.Rendered);
+        var rendered = count;
         if (borrowed is not null) {
             foreach (var observer in borrowed.Observers) {
                 if (observer.Kind == SdfDisplayDemandKind.Rendered) {
@@ -63,7 +68,12 @@ public sealed class SdfDisplayDemand {
         Read(anticipated, SdfDisplayDemandKind.Anticipated);
 
         if (changed is null && count == held.Length) { return previous; }
-        return new(changed?.ToImmutable() ?? held[..count],
+        var observers = changed?.ToImmutable() ?? held[..count];
+        var primary = 0;
+        for (var i = 1; i < observers.Length && observers[i].Kind == observers[0].Kind; i++) {
+            if (observers[i].Priority > observers[primary].Priority) { primary = i; }
+        }
+        return new(observers, rendered, primary,
             previous.CameraRevision + (camerasMoved || count != held.Length ? 1 : 0));
 
         void Read(IReadOnlyList<SdfViewSnapshot> views, SdfDisplayDemandKind kind) {
@@ -75,7 +85,8 @@ public sealed class SdfDisplayDemand {
             }
         }
         void Add(SdfDisplayObserver observer) {
-            if (count >= held.Length || observer.Camera != held[count].Camera) { camerasMoved = true; }
+            if (count >= held.Length || !SameView(observer, held[count]) || observer.Camera != held[count].Camera ||
+                observer.FarDistance != held[count].FarDistance) { camerasMoved = true; }
             var prior = count < held.Length ? held[count] : default;
             if (!SameView(observer, prior)) {
                 foreach (var found in held) {
@@ -91,7 +102,7 @@ public sealed class SdfDisplayDemand {
                 observer = observer with { PixelHeight = prior.PixelHeight };
             }
             observer = observer with {
-                CameraRevision = SameView(observer, prior) && prior.Camera == observer.Camera
+                CameraRevision = SameView(observer, prior) && prior.Camera == observer.Camera && prior.FarDistance == observer.FarDistance
                     ? prior.CameraRevision : previous.CameraRevision + 1,
             };
             if (changed is null && (count >= held.Length || observer != held[count] || !ReferenceEquals(observer.Source, held[count].Source))) {

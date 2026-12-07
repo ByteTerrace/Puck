@@ -118,6 +118,9 @@ public sealed class SdfMeshDemand {
 
     /// <summary>Gets how many demand points the latest frame named.</summary>
     public int Count { get; private set; }
+    /// <summary>The latest immutable display snapshot. The bake can defer applying it to its working points while a
+    /// measure runs. Readers of the snapshot use the current capture immediately.</summary>
+    public SdfDisplayDemand Display { get; private set; } = SdfDisplayDemand.Empty;
     /// <summary>Gets the points' revision, which advances each time they change: an observation applied or a point
     /// placed. A residency observes only a display demand snapshot that differs from the one it holds
     /// (<see cref="SdfDisplayDemand"/>), so the revision stands while no reader camera moves, comes or leaves and no
@@ -188,6 +191,7 @@ public sealed class SdfMeshDemand {
     /// observation replacing any held before it; this never waits for the measure.</summary>
     /// <param name="demand">The latest mapped display demand.</param>
     public void Observe(SdfDisplayDemand demand) {
+        Display = demand;
         Stage(demand: demand);
         if (MayChange?.Invoke() ?? true) {
             ApplyStaged();

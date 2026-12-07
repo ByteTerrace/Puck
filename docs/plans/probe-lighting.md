@@ -53,7 +53,6 @@ Each mechanism, the question it answers, and whether it fights another.
 | Centre lights (`SelectProbeLights`) | Which traced lights does a probe's centre test? | Yes: on overflow the nearest win, even ones that reach no receiver, and a dropped light reads visible |
 | Refill (`RefillRound`) | Which window slots lack their cell? | Yes: a landing during the scan is subtracted twice |
 | Change tree (`ChangedBoxes`, `m_changes`) | What did a scene change reach? | Duplicate of the change record's box door |
-| Reader cameras (`CaptureViewCameras`, `CoversReaders`, `HasReceiver`) | Which probes can a viewer read? | Duplicate of `SdfMeshDemand` |
 | Light scan (`Lighting.Capture`, `SelectProbeLights`) | Which lights reach a place? | Duplicate of `SdfLightGrid` |
 | Probe visibility for directionals | Is a directional light seen from here? | Overlaps the shadow cascades on the near receivers |
 | Reservation (`Reserve`, `TraceEstimate`) | Will the work fit in memory? | Partly: its own trace roster, and keyed light-mask buffers are left out |
@@ -208,40 +207,10 @@ flag; cutting that is open.
 
 ### One readiness, published through residency's record
 
-The residency plan (on `lane/residency` until it lands)
-owns the readiness record: one ticket per content key, with milestones through
-ready, empty, refused or failed. Probe lighting builds no record of its own. It
-computes one verdict for its volume and publishes it as the milestones of its
-ticket. Until that record lands, the verdict reaches its readers through one
-adapter, `SdfMeshIrradiance.Readiness` (an `SdfProbeReadiness` value). Moving
-it onto the record is then one change.
-
-What lighting needs from the record:
-
-- A ticket per residency's lighting product, whose content key changes with the
-  volume's layout and era.
-- Three milestones besides the record's outcomes:
-  - **lit**, which the edit clock waits for;
-  - **settled**, which a reading waits for;
-  - **behind**, a standing device shortfall, reported apart from refused and
-    failed because waiting does not end it.
-- Milestones that can move backward. A light that starts moving takes a settled
-  volume back to lit.
-
-Residency's record as `lane/residency` shapes it (`SdfResidencyReadiness`,
-`SdfProductReadiness`) is scene-wide and mesh-shaped. Its milestones run from
-requested to rows published, and its outcomes are pending, ready, empty, refused
-or failed. It lacks four things lighting needs:
-
-- **No lighting ticket.** There is no product keyed by the volume's layout and
-  era. A relayout or an era start must open a new ticket, so a reader waiting on
-  the old one is not answered by the new volume's state.
-- **No lit, settled or behind milestones.** Their order is not the mesh
-  milestones' order, and behind is neither refused nor failed.
-- **No movement backward.** The mesh milestones only advance within a
-  generation.
-- **No deadline.** A reader that asks "when" needs the oldest readable debt's
-  deadline (`debt-due=`), not only the current milestone.
+`SdfResidencyReadiness.Lighting` carries the volume's verdict. The ticket names
+the volume layout generation and lighting era. Its camera revision names the
+staged display demand. Within a ticket, later work can make a settled reading
+partial again.
 
 The verdict has three parts:
 
@@ -256,63 +225,31 @@ The relight's verdict is read live. It comes from the earliest deadline among:
 
 - the listed entries not yet landed, held as a suffix minimum over the list's
   order and read at the worker's cursors;
+- accepted rows whose generation has yet to be shown;
 - the probes the listing deferred by phase;
 - the first capture newer than the list, at its capture time plus the finest
   bound.
 
-The verdict therefore turns at the deadline, not at the next listing. A probe
-that lands takes its deadline with it. A deadline that passes while no term
+The verdict turns at the deadline. A probe's deadline clears when its
+generation is shown. A deadline that passes while no term
 holds (a probe deferred by phase, whose wake a later staging turns into work)
 still keeps the volume from settled (`relight-due`). The listed lighting and its
 deadline are published together, under the gate the verdict reads them under.
 
-The geometry's verdict is read the same way. Each geometry event (a window
-move, a scene install, a layout change) is stamped with its time in a short
-ring. A listing pays every event up to the one it was listed under once all of
-these hold:
-
-- its traces have all landed and been published, with no cell refused for room
-  since the listing;
-- it holds no check entry that could still become a trace;
-- no refill is owed.
-
-A listing with a check pays only when a later listing finds nothing owed. The geometry debt's age is the age of
-the oldest unpaid event. A chain of quick moves each paid promptly is therefore
-never behind.
+The volume stamps each geometry event with its time. Events include window
+moves, newly demanded receiver cells, scene installs and layout changes. A
+listing with no refused row and no check that could still become a trace
+certifies its events through the last accepted trace generation. The events
+are paid when that generation is shown and the refill is done. Geometry debt
+is the age of the oldest unpaid event.
 
 ### Viewers come from residency's demand snapshot
 
-The residency plan also owns the display demand snapshot: what each seat,
-portal, sky view and camera needs. The windows, the reader cameras and the
-first-light test read their viewers from it, and the volume keeps only its own
-support margins (a receiver's reach and the bounce's reach). Until the snapshot
-lands, every viewer read goes through one adapter, `CaptureViewCameras`, which
-today fills from the frame's shown views. The camera samples and the
-reservation still count the frame's views; they move to the snapshot with it.
-
-What lighting needs from the snapshot:
-
-- For each viewer: its eye, its frustum (as `CameraSnapshot.MaySee` reads it)
-  and its far distance.
-- Which viewers are shown now, and which are anticipated (a camera easing toward
-  a wall, a portal about to open). The windows prefetch for anticipated viewers.
-- A revision that moves only when a viewer's camera moves, so a still frame
-  reads it without walking it.
-- A priority among viewers, so the finest window does not lean on the first
-  view by list order.
-
-Residency's snapshot as `lane/residency` shapes it (`SdfDisplayDemand`, one
-`SdfDisplayObserver` a viewer) carries each viewer's camera, which gives the
-eye and the frustum. It carries the pixel height, the kind (rendered, borrowed
-or anticipated), the source and the cut revision, which the camera samples key
-on. It lacks three things:
-
-- **The far distance** a viewer reads to. `CameraSnapshot.MaySee` takes it as an
-  argument, and lighting needs it per viewer.
-- **A priority.** Until one exists, the window anchors on the first rendered
-  observer, as it anchors on the first view today.
-- **A revision that moves only with the cameras.** Without it, a still frame
-  compares every observer to learn that nothing moved.
+`SdfMeshDemand.Display` supplies the mapped cameras, reach, roles and revision
+for probe windows and receiver admission. The windows use rendered, borrowed
+and anticipated observers. First light and camera samples count the rendered
+observers, and camera samples use their view identities and cuts. The volume
+supplies the support margins for probe receivers and bounce.
 
 ### Identity: what a scene holds
 
@@ -374,14 +311,13 @@ joins the local key, since the masks read it.
 | The commit in a relight's last job, and the cache's promised room | Deleted; a relight writes a stage, and `Publish` copies what `Accept` accepted. The cache keeps a demand instead of a claim (`ProbeCache.Request`) | 1 |
 | `Measure`, `m_behind`, `m_cycleStart`, `m_ageMedian`, `m_ageMax`, `m_listAgeMax`, `m_listAgeCount` | Deleted; `Readiness` reads deadlines live. Age figures come from `DescribeLevelAges` at the read | 2 |
 | `m_geometryClearAt`, `NoteGeometry` | Deleted; the geometry event ring | 2 |
-| `Converged`, `MeasurementPending` | Read the one verdict's lit and settled, named apart, through the `Readiness` adapter until residency's record carries them | 2 |
+| `Converged`, `MeasurementPending` | Read lit and settled from `SdfResidencyReadiness.Lighting` | 2 |
 | `StaticKey` alone as scene identity | Joined by the eligibility digest | 4 |
 | `OwesRelight`'s drain path | Every probe for a drain | 5 |
 | `SelectProbeLights` | Reach first, then distance | none |
 | Refill's count | Exact, one door (`NoteLanded`) | none |
 | `RelightRays` | Prices a point light by its range plus the probe's reach, as the shader tests each hit | none |
 | `ChangedBoxes` | Read from the change record's box door once the trace scene builds incrementally ([change record](change-record.md#steps), step 1) | 6 |
-| `CaptureViewCameras`, `CoversReaders`, `HasReceiver`'s cameras | One adapter (`CaptureViewCameras`) now, residency's display demand snapshot once it lands, keeping the volume's own support margins ([decision 9](streaming-and-memory.md#decision-9-lighting-reads-the-same-demand-and-pays-on-demand)) | 7 |
 | The light scans | A query of `SdfLightGrid`'s conservative bounds for a probe's hit extent, with emitting patches and openings entered at their range | 8 |
 | Directional visibility | Stays in both systems: the cascades answer near on-screen receivers, the probes answer offscreen hits and bounce. Shared: caster identity and light roles | none |
 | Reservation | Charges the light masks at their bound and the camera cache for every view and medium (`MaskBytesOf`); the trace roster still comes from its own cursor (`TraceEstimate`) until the incremental trace scene gives one roster | 6 |
@@ -431,7 +367,6 @@ left and returned can stand at another place (its placement keeps the camera in
 its middle), and then the light differs where the windows differ.
 
 6. **The light reads the change record** (with the incremental trace scene).
-7. **The windows read residency's demand snapshot** through `CaptureViewCameras`.
 8. **The light grid answers which lights reach a probe.** `SdfLightGrid` bins
    the frame's shaded lights (`m_shadedLights`) by range into a world-space grid,
    with dynamic-slot and unbounded lights in a global prefix. Lighting's
@@ -458,37 +393,12 @@ its middle), and then the light differs where the windows differ.
     (`GpuRegion.MaxCopyRuns`). The capture is bounded by `MostLights` a level
     once step 8 reads candidates from the grid.
 
-Steps 6 to 8 merge this system into others. Each needs the other system's
+Steps 6 and 8 merge this system into others. Each needs the other system's
 owner to agree its query, so each is built when its owner's area is ready.
 
 ## Open defects
 
-A cross-family review of the fixes that answered the door's third review found
-these, each argued from the source and none reproduced. The readiness ones go
-into residency's readiness record, which replaces the verdict's adapter, rather
-than into patches of the adapter.
-
-The readiness verdict:
-
-- `[medium]` A trace paid late can age into the next window. `PayGeometry`
-  refuses while a trace's publish step runs (`m_tracesPublishing`), and
-  `NotePublished` never pays it after; a camera that moves again before a
-  trace-free listing leaves the old event's time on the new window, and a
-  repeat of that reads `moving-geometry-behind` though every window was shown
-  in time. Pay the held event when the last step is shown.
-- `[medium]` A completed publish step can keep the debt overdue: `PublishDebt`
-  folds the steps in flight into one deadline that only the worker refreshes,
-  so a step shown while `FinishPublishing` waits on a later one keeps its
-  deadline until the worker's next `PublishDebt`.
-- `[medium]` A reader set that grows without a window moving (`CoversReaders`
-  failing) is window motion with no geometry event, so the traces it owes never
-  age into `GeometryBehind`.
-- `[low]` A relayout can count as window motion through the reader coverage
-  test, which measures the held cameras against the new layout's guard.
-- `[low]` An age target taken away leaves the deadlines the old one gave in
-  force, and the `relight-due` branch reports behind without testing `Bounded`.
-
-The readers:
+A cross-family review found these reader defects in the source.
 
 - `[medium]` Held camera and medium light outlive their publication: a camera
   sample read under an ended publication no longer answers, but

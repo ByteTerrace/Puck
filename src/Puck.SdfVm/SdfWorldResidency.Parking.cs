@@ -230,8 +230,7 @@ public sealed partial class SdfWorldResidency {
     // keep their camera revisions.
     private void ParkDemand() {
         if (DisplayDemand.Observers.IsEmpty) { return; }
-        DisplayDemand = SdfDisplayDemand.Empty;
-        MeshDemand.Observe(demand: DisplayDemand);
+        MeshDemand.Observe(demand: SdfDisplayDemand.Empty);
     }
     // Gives back tables whose background service failed (SdfGpuWork.Faulted). The service refuses every later pump, and
     // only its disposal drains the failed submission, so the tables go to the retirement as a park's do and the next
