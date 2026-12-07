@@ -103,22 +103,7 @@ public static partial class PuckLinter {
         WorldModuleNamespace.Visit(
             node: document,
             type: typeof(WorldDefinition),
-            visitor: (holder, member, value, field, memberType) => {
-                _ = registered.Add(item: (holder, member));
-                CheckRegisteredSite(
-                    catalog: references,
-                    diagnostics: diagnostics,
-                    field: field,
-                    holder: holder,
-                    member: member,
-                    resolveGlobalReferences: isRoot,
-                    sourceMap: sourceMap,
-                    value: WorldChannelNodes.Spelled(
-                        memberType: memberType,
-                        value: value
-                    )
-                );
-            }
+            visitor: CheckSite
         );
         WalkForReferences(
             document,
@@ -129,6 +114,32 @@ public static partial class PuckLinter {
             registered,
             resolveGlobalReferences: isRoot
         );
+
+        void CheckSite(JsonObject holder, string member, JsonNode value, WorldNameField field, Type memberType) {
+            _ = registered.Add(item: (holder, member));
+
+            // A computed key can read let slots from the enclosing program. Walk its typed instructions so the
+            // diagnostic spelling of a slot never reads back as a row name.
+            if (field.Role == WorldNameRole.Key && (Nullable.GetUnderlyingType(memberType) ?? memberType) == typeof(StateChannelRef) &&
+                value is JsonObject call &&
+                call["channel"] is JsonValue channel && channel.TryGetValue<string>(out var name) && name == "expr" &&
+                call["arguments"] is JsonArray { Count: 1 } arguments && arguments[0] is JsonObject argument &&
+                argument["expression"] is JsonObject expression) {
+                WorldModuleNamespace.Visit(node: expression, type: typeof(ExpressionProgram), visitor: CheckSite);
+                return;
+            }
+
+            CheckRegisteredSite(
+                catalog: references,
+                diagnostics: diagnostics,
+                field: field,
+                holder: holder,
+                member: member,
+                resolveGlobalReferences: isRoot,
+                sourceMap: sourceMap,
+                value: WorldChannelNodes.Spelled(memberType: memberType, value: value)
+            );
+        }
     }
 
     // The names the composed document declares, by kind: every Declares site the registry lists (a rule's upserted
