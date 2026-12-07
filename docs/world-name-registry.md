@@ -859,6 +859,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `render.indirect.apply.contact` | State | Binding | Binding | `WorldRenderIndirectApply.Contact` |
 | `render.indirect.apply.contact.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.indirect.apply.contact{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.indirect.window.middleSpacing` | State | Binding | Binding | `WorldRenderIndirectWindow.MiddleSpacing` |
 | `render.exposure.ev100` | State | Binding | Binding | `WorldRenderExposure.Ev100` |
 | `render.exposure.ev100.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.exposure.ev100{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
@@ -8789,6 +8790,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `state.world[].field.paint[][rect].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |
 | `state.world[].field.paint[][noise].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |
 | `state.world[].field.paint[][scatter].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |
+| `state.world[].field.paint[][stroke].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |
 | `state.world[].field.paint[][draw].generator.start` | `StateGenerator.Start` | a context key is local to its generator |
 | `state.world[].field.paint[][draw].generator.contexts[].key` | `GeneratorContext.Key` | a context key is local to its generator |
 | `state.world[].field.paint[][draw].generator.contexts[].alternatives[].token` | `GeneratorAlternative.Token` | literal text |

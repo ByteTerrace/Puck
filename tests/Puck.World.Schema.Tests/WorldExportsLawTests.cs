@@ -291,17 +291,27 @@ public sealed class WorldExportsLawTests {
             Actions: ["request"]
         ).TryValidate(
             declared: declared,
+            facet: out _,
+            index: out _,
             reason: out _
         ));
         Assert.True(condition: new WorldExports().TryValidate(
             declared: declared,
+            facet: out _,
+            index: out _,
             reason: out _
         ));
 
         Assert.False(condition: new WorldExports(Reads: ["score", "score"]).TryValidate(
             declared: declared,
+            facet: out _,
+            index: out var twiceAt,
             reason: out var twice
         ));
+        Assert.Equal(
+            actual: twiceAt,
+            expected: 1
+        );
         Assert.Equal(
             actual: twice,
             expected: "exports.reads lists 'score' twice."
@@ -309,6 +319,8 @@ public sealed class WorldExportsLawTests {
 
         Assert.False(condition: new WorldExports(Bindings: ["winner"]).TryValidate(
             declared: declared,
+            facet: out _,
+            index: out _,
             reason: out var undeclared
         ));
         Assert.Equal(
@@ -318,6 +330,8 @@ public sealed class WorldExportsLawTests {
 
         Assert.False(condition: new WorldExports(Actions: [""]).TryValidate(
             declared: declared,
+            facet: out _,
+            index: out _,
             reason: out var empty
         ));
         Assert.Contains(

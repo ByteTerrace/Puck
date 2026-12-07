@@ -500,7 +500,7 @@ public readonly record struct SdfMeshDraw {
         ReferenceEquals(objA: Trace, objB: other.Trace) && (Piece == other.Piece) && (Glass == other.Glass) && (CastsNoShadow == other.CastsNoShadow) && (FrameSlot == other.FrameSlot) &&
         (UsesRootMaterialFrame == other.UsesRootMaterialFrame) && (ObjectKey == other.ObjectKey) && (EdgeKey == other.EdgeKey) && CarryRotation.Equals(other: other.CarryRotation) &&
         CarryTranslation.Equals(other: other.CarryTranslation) && CarryScale.Equals(obj: other.CarryScale) && ClipPlane.Equals(other: other.ClipPlane) &&
-        (Displacement == other.Displacement) && (Bend == other.Bend) && (Band == other.Band) && (Audience == other.Audience) && (Incidental == other.Incidental) && (PlacedBySlot ? SlotScale.Equals(obj: other.SlotScale) : Matrix.Equals(other: other.Matrix));
+        (Displacement == other.Displacement) && (Bend == other.Bend) && (Thin == other.Thin) && (Band == other.Band) && (Audience == other.Audience) && (Incidental == other.Incidental) && (PlacedBySlot ? SlotScale.Equals(obj: other.SlotScale) : Matrix.Equals(other: other.Matrix));
     /// <summary>Returns a hash of the fields <see cref="Equals(SdfMeshDraw)"/> compares.</summary>
     /// <returns>The hash.</returns>
     public override int GetHashCode() =>
@@ -512,7 +512,7 @@ public readonly record struct SdfMeshDraw {
             ClipPlane,
             Band,
             EdgeKey,
-            Bend
+            HashCode.Combine(Bend, Thin)
         );
 
     /// <summary>Gets a stable surface identity for motion history when the picking identity also carries changing pose metadata.</summary>
@@ -530,6 +530,9 @@ public readonly record struct SdfMeshDraw {
     public bool IsStatic => ((Mesh is { } mesh) && mesh.VertexMembers.IsEmpty && (Displacement is null) && (Bend.Distance == 0f) && !IsDynamic && !Glass && (Audience == SdfMeshAudience.Neutral));
     /// <summary>Gets the draw's root-relative presentation bend.</summary>
     public SdfMeshBend Bend { get; init; }
+    /// <summary>Gets how a view thins the draw by its distance (<see cref="SdfMeshThin"/>): a presentation cut each view
+    /// makes, so the static scene still holds the draw whole.</summary>
+    public SdfMeshThin Thin { get; init; }
     /// <summary>Gets the draw tag naming the views that may select the draw (<see cref="SdfMeshAudience"/>): neutral, the
     /// default, for every view. A draw disclosed to one audience is never <see cref="IsStatic"/>, since what every
     /// viewer reads alike (the irradiance volume, the distant shadow map, the far product) must hold nothing one viewer
@@ -731,6 +734,7 @@ public readonly record struct SdfMeshDraw {
             (BitConverter.SingleToInt32Bits(value: this.CarryScale) != BitConverter.SingleToInt32Bits(value: other.CarryScale)) ||
             (this.Displacement != other.Displacement) ||
             (this.Bend != other.Bend) ||
+            (this.Thin != other.Thin) ||
             (this.Band != other.Band) ||
             !Equals(objA: this.Identity, objB: other.Identity)
         ) {
@@ -1216,7 +1220,7 @@ public static class SdfMeshRegion {
         writer[SdfMeshRecord.FlagsWord] =
             (mesh.HasNormals ? SdfMeshRecord.NormalsFlag : 0u) | (mesh.HasTriangleMaterials ? SdfMeshRecord.MaterialsFlag : 0u) | (mesh.VertexMembers.IsEmpty ? 0u : SdfMeshRecord.SkinFlag) | (draw.UsesRootMaterialFrame ? 0u : SdfMeshRecord.WorldMaterialFlag) |
             ((clip == default) ? 0u : SdfMeshRecord.ClipFlag) | ((draw.Bend.Distance > 0f) ? SdfMeshRecord.BendFlag : 0u) |
-            ((draw.ObjectKey & SdfMeshRecord.ObjectKeyMask) << SdfMeshRecord.ObjectKeyShift);
+            (draw.Thin.Thins ? SdfMeshRecord.ThinFlag : 0u) | ((draw.ObjectKey & SdfMeshRecord.ObjectKeyMask) << SdfMeshRecord.ObjectKeyShift);
         writer[SdfMeshRecord.TriangleMaterialWord] = ((uint)placement.MaterialWord);
         writer[SdfMeshRecord.FrameSlotWord] = unchecked((uint)(draw.FrameSlot ?? SdfProgram.NoDynamicTransformSlot));
         writer[SdfMeshRecord.SkinWord] = ((uint)placement.SkinWord);
@@ -1245,6 +1249,8 @@ public static class SdfMeshRegion {
         writer[SdfMeshRecord.BendWord] = (uint)draw.Bend.Material;
         writer[SdfMeshRecord.BendWord + 1] = BitConverter.SingleToUInt32Bits(draw.Bend.Height);
         writer[SdfMeshRecord.BendWord + 2] = BitConverter.SingleToUInt32Bits(draw.Bend.Distance);
+        writer[SdfMeshRecord.ThinWord] = VectorFunctions.PackUnorm2x16(uv: new Vector2(x: draw.Thin.Rank, y: draw.Thin.Shrink));
+        writer[SdfMeshRecord.ThinWord + 1] = (BitConverter.HalfToUInt16Bits(value: (Half)draw.Thin.Near) | ((uint)BitConverter.HalfToUInt16Bits(value: (Half)draw.Thin.Far) << 16));
 
         return new(ChangedWords: writer.ChangedWords, PackedWords: writer.PackedWords, SelectionComputed: boxChanged);
     }

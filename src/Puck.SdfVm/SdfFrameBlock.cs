@@ -121,6 +121,7 @@ public static partial class SdfFrameBlock {
     private static readonly int ViewBase = Offset(member: SdfWorldPackage.ViewBase);
     private static readonly int ViewForward = Offset(member: SdfWorldPackage.ViewForward);
     private static readonly int ViewPosition = Offset(member: SdfWorldPackage.ViewPosition);
+    private static readonly int ThinViewer = Offset(member: SdfWorldPackage.ThinViewer);
     private static readonly int ViewRight = Offset(member: SdfWorldPackage.ViewRight);
     private static readonly int ViewUp = Offset(member: SdfWorldPackage.ViewUp);
     private static readonly int ViewportCount = Offset(member: SdfWorldPackage.ViewportCount);
@@ -291,6 +292,7 @@ public static partial class SdfFrameBlock {
         WriteUInt32(block: block, offset: ScreenCount, value: tables.ScreenCount);
         WriteUInt32(block: block, offset: MeshDraws, value: tables.MeshDraws);
         WriteVector3(block: block, offset: ViewPosition, value: camera.Position);
+        WriteVector4(block: block, offset: ThinViewer, value: new Vector4(value: camera.Position, w: 1f));
         WriteVector3(block: block, offset: ViewRight, value: camera.Right);
         WriteVector3(block: block, offset: ViewUp, value: camera.Up);
         WriteVector3(block: block, offset: ViewForward, value: camera.Forward);

@@ -121,6 +121,9 @@ public abstract class SdfMeshIrradianceTestBase : IDisposable {
             IndirectGains = gains,
             IndirectSources = gains.Sources,
             IndirectTier = SdfIndirectTier.High,
+            // The window the standard authors (worlds/standard/quality.puck): the laws' windows are placed for its
+            // look-ahead and storey spacing, not the engine's neutral default.
+            IndirectWindow = StandardWindow,
             Lights = lights,
             MeshDraws = [
                 Draw(mesh: Box(low: new Vector3(x: -10f, y: -0.3f, z: -10f), high: new Vector3(x: 10f, y: 0f, z: 10f))),
@@ -129,6 +132,9 @@ public abstract class SdfMeshIrradianceTestBase : IDisposable {
             ],
         };
     }
+    // The standard's indirect window: the finest window leads its view's gaze by a quarter of its width, and the middle
+    // level spaces its probes 2 m apart vertically and 4 m across.
+    protected static readonly SdfIndirectWindow StandardWindow = new(LookAhead: 0.25f, MiddleSpacing: new Vector3(x: 4f, y: 2f, z: 4f));
     // Stages the volume until its trace lands, returning the parameters and the last words it wrote.
     protected static (SdfMeshIrradianceParameters Parameters, uint[] Words) Trace(SdfMeshIrradiance volume, SdfFrame frame, SdfIndirectTier tier = SdfIndirectTier.High) {
         var words = Array.Empty<uint>();
@@ -143,7 +149,7 @@ public abstract class SdfMeshIrradianceTestBase : IDisposable {
             });
             // At rest for measurement, not only unsettled: a lighting change relights without holding the volume settling,
             // and the volume converges once its relight has closed a cycle under the new lighting.
-            return (volume.MeasurementPending() is null);
+            return volume.Readiness.Settled;
         }, building: () => volume.HostWorking, reason: volume.Describe);
 
         Assert.True(condition: (words.Length > 0), userMessage: volume.Describe());

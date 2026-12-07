@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-mesh' (sha256/da86c78c13cf88c6bc1a263789f7274846424787e220c11a13f0889716ab2625). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-mesh' (sha256/c9a43cc6798962dfc17e12bb58da188b7f9dd10175e2706b2ca43118dbd4254a). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_MESH
 #define PUCK_SHADER_INTERFACE_SDF_MESH
 
@@ -115,22 +115,27 @@ struct SdfMeshPass {
     [[vk::offset(3360)]] float tanHalfFieldOfView;
     [[vk::offset(3364)]] uint temporal;
     [[vk::offset(3368)]] uint temporalMoved;
-    [[vk::offset(3372)]] uint viewBase;
-    [[vk::offset(3376)]] float4 viewClip;
-    [[vk::offset(3392)]] float3 viewForward;
+    [[vk::offset(3372)]] uint _pad3372;
+    [[vk::offset(3376)]] float4 thinViewer;
+    [[vk::offset(3392)]] uint viewBase;
+    [[vk::offset(3396)]] uint _pad3396;
+    [[vk::offset(3400)]] uint _pad3400;
     [[vk::offset(3404)]] uint _pad3404;
-    [[vk::offset(3408)]] float3 viewPosition;
-    [[vk::offset(3420)]] uint _pad3420;
-    [[vk::offset(3424)]] float3 viewRight;
+    [[vk::offset(3408)]] float4 viewClip;
+    [[vk::offset(3424)]] float3 viewForward;
     [[vk::offset(3436)]] uint _pad3436;
-    [[vk::offset(3440)]] float3 viewUp;
-    [[vk::offset(3452)]] uint viewportCount;
-    [[vk::offset(3456)]] uint4 viewsRate;
-    [[vk::offset(3472)]] uint workCounterRow;
-    [[vk::offset(3476)]] uint workCounterRowDetail;
-    [[vk::offset(3480)]] uint _pad3480;
-    [[vk::offset(3484)]] uint _pad3484;
-    [[vk::offset(3488)]] float4 worldLanes;
+    [[vk::offset(3440)]] float3 viewPosition;
+    [[vk::offset(3452)]] uint _pad3452;
+    [[vk::offset(3456)]] float3 viewRight;
+    [[vk::offset(3468)]] uint _pad3468;
+    [[vk::offset(3472)]] float3 viewUp;
+    [[vk::offset(3484)]] uint viewportCount;
+    [[vk::offset(3488)]] uint4 viewsRate;
+    [[vk::offset(3504)]] uint workCounterRow;
+    [[vk::offset(3508)]] uint workCounterRowDetail;
+    [[vk::offset(3512)]] uint _pad3512;
+    [[vk::offset(3516)]] uint _pad3516;
+    [[vk::offset(3520)]] float4 worldLanes;
 };
 [[vk::binding(0, 3)]] ConstantBuffer<SdfMeshPass> passGroup : register(b0, space3);
 [[vk::binding(1, 3)]] StructuredBuffer<uint> sdfMeshRegion : register(t1, space3);

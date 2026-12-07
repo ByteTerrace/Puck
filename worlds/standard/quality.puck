@@ -198,7 +198,8 @@ render {
   }
   // The irradiance volume's budget: each presented frame relights at most `relightPerFrame` probes from their cached hits
   // (a light or sky change) and traces at most `tracePerFrame` probes' hits (a scene change or a window move), and a
-  // relight cycle whose oldest lighting is older than `age` seconds prints `[sdf.mesh-gi] behind`. The grant is a count a
+  // probe a viewer reads that still owes a relight `age` seconds (per level) after its light went stale makes the volume
+  // behind, which prints `[sdf.mesh-gi] behind`. The grant is a count a
   // frame, never a rate of wall time, so a frame that runs long owes no more probe work than a short one: a device that
   // holds fewer frames a second does less lighting work a second, which is the direction that lets it catch up. This is
   // the world's own budget, what a tier or device row that authors none runs; each quality table below carries its own
@@ -210,8 +211,15 @@ render {
   // An opening (a window or portal onto another place) lights the room through the volume, softly, from its picture's
   // mean; a live view moves that mean every frame, so the probes follow it only across `openings` steps of a quarter of
   // its power-of-two range, which lets the lighting settle while the picture plays.
+  // The volume's windows follow the view. The finest leads its gaze by a quarter of its width, so more of what the view
+  // faces is measured. The middle level spaces its probes 2 m apart vertically and 4 m across, which puts a probe plane in
+  // every storey 2.4 m or taller over a 128 m by 48 m by 128 m window; an open landscape can space it evenly instead.
   indirect {
     tier: Medium
+    window {
+      lookAhead: 0.25
+      middleSpacing: [4, 2, 4]
+    }
     lightingGrid {
       directionDegrees: 0.5
       radiance: 0.015625
