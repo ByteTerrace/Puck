@@ -4226,15 +4226,6 @@ and the GPU lease, then one built CLI; then `puck integrate` and the launch
 and process lifecycles, each as one change giving its lifecycle an explicit
 state.
 
-- [high] A start's reservation can outlive its process. `HostStartTracker.Judge`
-  holds a process-bound reservation until a new process of its kind appears in a
-  reading, or for `ReservationHold` (90 s). A test worker that starts and exits
-  between two readings is never seen, so its full peak stays reserved, and the next
-  run is judged beside it. A warm `puck_test` call right after a cold one read
-  "covers 7.3GB (3.7GB expected peak plus 3.7GB growth in 1 start(s))", where the
-  growth was the first call's own leftover reservation. Have the launch own every
-  start's reservation and end it once its process has started (`WorldLaunch`),
-  so nothing waits on a reading to answer it.
 - [high] Warm test workers stay off: `puck_test` runs fresh workers per run
   (`TestWorkers.OneShot`, McpCommand). A worker kept between runs
   (`TestWorkers.Held`, `--test-serve`) reran five test worlds in 3.6 s against

@@ -25,8 +25,8 @@ public static class LeasedAdmission {
     /// <param name="stage">Receives what the wait is on, or null.</param>
     /// <param name="cancellationToken">Cancels acquisition.</param>
     /// <param name="exclusive">Whether the hold runs alone, keeping every other slot empty: a timing leg.</param>
-    /// <param name="reserved">Receives the reservation of a start that runs in a process that already stands
-    /// (<see cref="HostReservationSink"/>), or <see langword="null"/> for a start whose own new process ends it.</param>
+    /// <param name="reserved">Receives the admitted start's reservation (<see cref="HostReservationSink"/>), or
+    /// <see langword="null"/> for a caller that owns none, which reserves nothing.</param>
     /// <returns>The held lease.</returns>
     public static Task<CliLease> AcquireAsync(string root, string name, string holder, string? lane, HostAdmit? admit,
         string checkout, string step, bool device, bool heavySuite, HostStartProfile profile, TimeProvider clock,
