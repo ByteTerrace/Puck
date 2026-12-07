@@ -19,6 +19,47 @@ While it stands it overrides the partners' area ownership in
 The items below stay open work: a row a partner owns waits, or the lead takes
 it. The lead deletes this section when the owner ends the mode.
 
+**The goal.** The three focused worlds, the waystation
+(`worlds/debug/labs/waystation.puck`: rain, glass, lanterns at dusk), the
+highland (`worlds/debug/labs/highland.puck`: procedural ground, scatter and a
+far rim streamed to the horizon) and the moon (`worlds/moon`: a large curved
+world and another world in its sky), each meet the frame bar with room on all
+three machines, and the gallery, which stresses everything at once, follows. A
+world meets it when, settled and in motion at the highest quality on the
+machine's frame-bar profile:
+- 99 % of frames take under 16.7 ms;
+- the mean GPU frame takes at most about 13.3 ms, a fifth of the bar spare;
+- the frame thread takes a few milliseconds an iteration;
+- host and device memory stay inside the profile's bars.
+
+It takes whatever the cause needs: engine work, better `.puck`, or both. No
+win comes from lowering quality, and a look changes only where it still meets
+[the visual bar](../game/art/README.md#the-visual-bar).
+
+**The approach.**
+1. Benchmark routes for the highland and the moon, written by the lead as the
+   campaign's first step, so each focused world is measured the same way (the
+   waystation has `waystation-walk`).
+2. A baseline of each focused world on every machine, and the gallery once as
+   the reference.
+3. The loop: the largest cost, in the world that shows it most plainly, is
+   rebuilt at its cause, structurally wherever the system's shape limits the
+   engine ([AGENTS.md](../../AGENTS.md#how-the-engine-is-built)), and the win
+   is read in that world on every machine.
+4. The gallery after a batch of wins, as the whole-system check, never as the
+   inner loop.
+
+**Helpers on the lead machine (owner).** Claude subagents, Codex and
+Antigravity give second opinions only: they read and review, and never edit,
+build, test or boot. Codex and Antigravity each keep one continuous session
+for the whole campaign (`codex exec resume <session>`,
+`agy --conversation <id>`), so each holds the campaign's context without a
+fresh brief, reading a worktree the lead moves to the commit under review.
+
+**Updates (owner).** The lead reports to the owner only when something needs
+the owner. When the owner asks a question, the lead answers, adjusts and
+carries on.
+
 **Roles.**
 - **The lead machine (RTX 4070) is the only writer.** It changes code,
   builds, tests, reads its own hardware first, and lands on
