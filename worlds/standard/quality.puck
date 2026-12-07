@@ -218,7 +218,7 @@ render {
     tier: Medium
     window {
       lookAhead: 0.25
-      middleSpacing: [4, 2, 4]
+      middleSpacing [4, 2, 4]
     }
     lightingGrid {
       directionDegrees: 0.5
