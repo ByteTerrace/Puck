@@ -41,8 +41,8 @@ namespace Puck.Cli.Host;
 /// start is judged by what any World of its kind reached here, else by the fallback.</param>
 /// <param name="ExpectedOwnGb">The start's expected commit peak, in gigabytes, before any lone figure replaces it:
 /// <paramref name="OwnGb"/> is less than this when the start is judged by a lone figure.</param>
-/// <param name="Held">The reservation of a start admitted as <c>owned</c> (<see cref="HostStartTracker.Judge"/>), which ends
-/// when this is disposed; <see langword="null"/> for any other start.</param>
+/// <param name="Held">The reservation of a start a reserving judgement admitted (<see cref="HostStartTracker.Judge"/>), which
+/// ends when this is disposed; <see langword="null"/> for any other judgement.</param>
 public readonly record struct HostStartDemand(bool CommitCovered, bool PhysicalCovered, double HeadroomGb, double FreeRamGb, double NeedGb, double OwnGb, double GrowthGb, double ResidentNeedGb, double ResidentOwnGb, double ResidentGrowthGb, int Growing, HostStartKind Kind, double WorkingSetOwnGb = double.NaN, double LoneOwnGb = double.NaN, double LoneResidentOwnGb = double.NaN, HostStartProfile? Profile = null, bool Measured = true, double ExpectedOwnGb = double.NaN, IDisposable? Held = null) {
     /// <summary>Gets whether the machine can hold the start: both the commit headroom and free physical memory cover it.</summary>
     public bool Covered => (CommitCovered && PhysicalCovered);
@@ -90,24 +90,34 @@ public readonly record struct HostStartDemand(bool CommitCovered, bool PhysicalC
 /// <para>Admitted starts come from the live processes each reading lists (<see cref="HostSample.Starts"/>, classified by
 /// <see cref="HostProcesses.RunningStart"/>) with their current private bytes, so a process that exits stops counting at
 /// once and nothing is read from a record that can go stale. The one thing a reading cannot show is a start admitted a
-/// moment ago whose process has not appeared: this tracker holds that start as a reservation of its full peak until a
-/// new live process of its kind appears or <see cref="ReservationHold"/> passes, which is what keeps two starts asked in
-/// a row from both taking the same headroom. A World booted inside the asking process never shows a process of its own, so
-/// its reservation is owned instead (<see cref="Judge"/>): it holds the World's whole expected peak until the World's holder
-/// disposes it, and counts beside the commit charge that already includes what the World has grown, so it overstates the
-/// World's remaining growth by what it has grown and ends the moment the World is gone. Pre-process reservations live in this process's memory only,
-/// so they cover the starts this process admits (an MCP session, the concurrent workers of one verb). What another process
+/// moment ago whose process has not appeared: this tracker holds that start as a reservation of its full peak, which keeps
+/// two starts asked in a row from both taking the same headroom. The start's launch owns the reservation
+/// (<see cref="HostStartDemand.Held"/>) and ends it the moment its process stands and every reader can see it, or has
+/// exited; a start inside a process that already stands (a World booted inside the asking process, or a serving test
+/// worker given its next batch) ends it when the start's work ends. No reading is awaited to answer a reservation. It counts
+/// beside the commit charge that already includes what the start has grown, so it overstates the start's remaining growth
+/// by what it has grown until it ends. A reading taken before a reservation ended still counts it (<see cref="Epoch"/>),
+/// since that reading cannot show the process either. Reservations live in this process's memory only, so they cover the
+/// starts this process admits (an MCP session, the concurrent workers of one verb); another process counts the live
+/// process's growth from its own readings, never beside a reservation. What another process
 /// admitted under a lease is read from the lease root instead (<see cref="HostSample.Holds"/>, recorded at the grant under
 /// the lease's admission lock): each hold counts its holder's process tree toward the hold's expected peak from the grant
 /// on, or the growth of the tracked starts inside the tree when that is more, so two lanes granted one after the other
 /// never read the same headroom, and several heavy holders share the machine by what each still has to grow.</para>
 /// </summary>
 public sealed class HostStartTracker {
-    // Owned: a start with no process of its own to wait for (a World booted inside the asking process) reserves until its holder
-    // gives the reservation back (OwnedReservation), never by a hold passing or another process of its kind appearing.
-    // Within: the standing process an owned start runs in, whose own growth the reservation stands for while it lasts.
-    private sealed record Reservation(HostStartKind Kind, long At, double Gb, double ResidentGb, HashSet<(int Id, long StartTicks)> Known, bool Owned = false, int? Within = null);
-    // What the holder of an owned reservation disposes: it ends the reservation, once.
+    // A start's reservation lasts until its launch ends it (OwnedReservation): never by a hold passing or a reading showing
+    // a new process.
+    // Within: the standing process a start runs in when it is not a process of its own, whose own growth the reservation
+    // stands for while it lasts.
+    // EndedAt: the epoch the reservation ended at, or zero while it stands. A reading taken before then still counts it.
+    private sealed class Reservation(double gb, double residentGb, int? within) {
+        public double Gb { get; } = gb;
+        public double ResidentGb { get; } = residentGb;
+        public int? Within { get; } = within;
+        public long EndedAt { get; set; }
+    }
+    // What the launch of a start disposes: it ends the reservation, once.
     private sealed class OwnedReservation(HostStartTracker tracker, Reservation reservation) : IDisposable {
         public void Dispose() => tracker.Release(reservation: reservation);
     }
@@ -133,10 +143,8 @@ public sealed class HostStartTracker {
     /// <param name="leaseRoot">The shared lease root; null keeps observations local for injected readings.</param>
     public HostStartTracker(string? leaseRoot = null) { m_root = leaseRoot; }
 
-    /// <summary>How long an admitted start holds its full expected peak before its live process is expected to show.</summary>
-    public static readonly TimeSpan ReservationHold = TimeSpan.FromSeconds(seconds: 90);
-
     private readonly Lock m_gate = new();
+    private long m_epoch;
     private readonly Dictionary<HostStartProfile, HostPeakWindow> m_windows = [];
     private readonly List<Reservation> m_reservations = [];
     // Keyed by process id and start ticks: a recycled id is another start, and carries none of the last one's peak.
@@ -348,26 +356,39 @@ public sealed class HostStartTracker {
             Finish(profile: profile, process: (process.Id, ProcessInspection.StartTicks(process: process)), peaks: HostProbe.PeaksOf(process: process));
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or NotSupportedException or Win32Exception or IOException or UnauthorizedAccessException)) { }
     }
-    // Ends an owned reservation; a reservation already gone is no error.
+    // Ends a reservation, once, at a new epoch; a reading taken before that epoch still counts it. A reservation already
+    // ended is no error.
     private void Release(Reservation reservation) {
-        lock (m_gate) { _ = m_reservations.RemoveAll(match: held => ReferenceEquals(held, reservation)); }
+        lock (m_gate) {
+            if ((reservation.EndedAt == 0) && m_reservations.Contains(item: reservation)) { reservation.EndedAt = ++m_epoch; }
+        }
+    }
+    /// <summary>Gets the epoch to read before taking a machine reading and to give <see cref="Judge"/> with it, which
+    /// advances each time a reservation ends: a reservation that ended after the epoch was read still counts for that reading,
+    /// since a reading taken before the start's process stood cannot show it.</summary>
+    public long Epoch {
+        get {
+            lock (m_gate) {
+                return m_epoch;
+            }
+        }
     }
     /// <summary>Reads what a start of <paramref name="kind"/> needs of the headroom <paramref name="reading"/> shows,
     /// folding the reading's processes into the tracker first, and, when <paramref name="reserve"/> is set and the start is
-    /// covered, holds its peak as a reservation in the same step so a concurrent start reads it.</summary>
+    /// covered, holds its peak as a reservation in the same step so a concurrent start reads it. The reservation lasts until
+    /// <see cref="HostStartDemand.Held"/> is disposed.</summary>
     /// <param name="reading">The machine reading.</param>
     /// <param name="kind">The start's profile.</param>
     /// <param name="thresholds">The thresholds that judge the commit headroom (with its reserve) and free physical memory.</param>
-    /// <param name="clock">The clock a reservation's hold is measured on.</param>
+    /// <param name="clock">The clock the processes' observations are measured on.</param>
     /// <param name="reserve">Whether a covered start is admitted by this call and so reserves its peak.</param>
-    /// <param name="owned">Whether the start runs in a process that already stands (the asking process, or
-    /// <paramref name="within"/>), which shows no new process to end the reservation: the reservation then lasts until
-    /// <see cref="HostStartDemand.Held"/> is disposed, not for <see cref="ReservationHold"/>.</param>
-    /// <param name="within">The id of the standing process an owned start runs in when it is not the asking process, or
-    /// <see langword="null"/>. That process's own growth is not counted beside the start, now or while its reservation
-    /// stands: the start's peak is that growth.</param>
+    /// <param name="within">The id of the standing process the start runs in when it is not a process of its own (a serving
+    /// test worker given its next batch), or <see langword="null"/>. That process's own growth is not counted beside the
+    /// start, now or while its reservation stands: the start's peak is that growth.</param>
+    /// <param name="readingEpoch">The <see cref="Epoch"/> read before <paramref name="reading"/> was taken; the default
+    /// counts no reservation that has ended.</param>
     /// <returns>The start's demand.</returns>
-    public HostStartDemand Judge(HostSample reading, HostStartProfile kind, HostLoadThresholds thresholds, TimeProvider clock, bool reserve, bool owned = false, int? within = null) {
+    public HostStartDemand Judge(HostSample reading, HostStartProfile kind, HostLoadThresholds thresholds, TimeProvider clock, bool reserve, int? within = null, long readingEpoch = long.MaxValue) {
         lock (m_gate) {
             var live = (reading.Starts ?? []);
             HostStartProfile[] asked = [kind, .. live.Select(static start => start.Profile), .. (reading.Holds ?? []).Select(static hold => hold.Profile)];
@@ -405,33 +426,8 @@ public sealed class HostStartTracker {
             }
             Measurements(asked);
 
-            // A reservation ends when its hold passes or a live process of its kind it did not know of appears; each new
-            // process answers one reservation.
-            var claimed = new HashSet<(int Id, long StartTicks)>();
-            List<Reservation> kept = [];
-
-            foreach (var reservation in m_reservations) {
-                if (reservation.Owned) {
-                    kept.Add(item: reservation);
-
-                    continue;
-                }
-                if (clock.GetElapsedTime(startingTimestamp: reservation.At) >= ReservationHold) { continue; }
-
-                var answered = false;
-
-                foreach (var start in live) {
-                    if ((start.Kind == reservation.Kind) && !reservation.Known.Contains(item: (start.Id, start.StartTicks)) && claimed.Add(item: (start.Id, start.StartTicks))) {
-                        answered = true;
-
-                        break;
-                    }
-                }
-                if (!answered) { kept.Add(item: reservation); }
-            }
-
-            m_reservations.Clear();
-            m_reservations.AddRange(collection: kept);
+            // An ended reservation counts only for a reading taken before it ended.
+            _ = m_reservations.RemoveAll(match: held => ((held.EndedAt != 0) && (held.EndedAt <= readingEpoch)));
 
             var growth = 0.0;
             var residentGrowth = 0.0;
@@ -525,10 +521,10 @@ public sealed class HostStartTracker {
             IDisposable? held = null;
 
             if (reserve && commitCovered && physicalCovered && (kind.Kind != HostStartKind.Step)) {
-                var reservation = new Reservation(Kind: kind.Kind, At: clock.GetTimestamp(), Gb: Math.Max(own, learned.PrivateGb), ResidentGb: Math.Max(residentOwn, learned.ResidentGb), Known: liveIds, Owned: owned, Within: (owned ? within : null));
+                var reservation = new Reservation(gb: Math.Max(own, learned.PrivateGb), residentGb: Math.Max(residentOwn, learned.ResidentGb), within: within);
 
                 m_reservations.Add(item: reservation);
-                if (owned) { held = new OwnedReservation(reservation: reservation, tracker: this); }
+                held = new OwnedReservation(reservation: reservation, tracker: this);
             }
 
             return new HostStartDemand(
