@@ -492,11 +492,21 @@ public static partial class PuckPrinter {
                 case ForExpressionNode loop: {
                         m_builder.Append("for");
                         var binder = loop.Trivia.TokenLink(0);
-                        Gap(binder.BeforeToken, level, space: true);
-                        if (loop.Index is { } indexName) {
+                        Gap(binder.Leading, level, space: true);
+                        if (loop.Index is not null || binder.BeforeToken.Count > 0 || binder.AfterToken.Count > 0) {
                             m_builder.Append('(');
-                            Gap(binder.AfterToken, level, space: binder.AfterToken.Count > 0);
-                            m_builder.Append(loop.Item).Append(", ").Append(indexName).Append(')');
+                            var itemLevel = PartLevel(binder.BeforeToken, level);
+                            Gap(binder.BeforeToken, itemLevel, space: binder.BeforeToken.Count > 0);
+                            m_builder.Append(loop.Item);
+                            if (loop.Index is { } indexName) {
+                                var separator = loop.Trivia.TokenLink(1);
+                                Gap(separator.BeforeToken, itemLevel);
+                                m_builder.Append(',');
+                                Gap(separator.AfterToken, Math.Max(itemLevel, PartLevel(separator.AfterToken, level)), space: true);
+                                m_builder.Append(indexName);
+                            }
+                            Gap(binder.AfterToken, level);
+                            m_builder.Append(')');
                         } else {
                             m_builder.Append(value: loop.Item);
                         }
@@ -505,7 +515,7 @@ public static partial class PuckPrinter {
                             expression: loop.Sequence,
                             level: level
                         );
-                        Gap(loop.Trivia.TokenLink(1).BeforeToken, level, space: true);
+                        Gap(loop.Trivia.Header, level, space: true);
                         m_builder.Append('{');
                         if ((loop.Bindings.Count == 0) && (loop.Body.Count == 0) && (loop.Trivia.Inner.Count == 0)) {
                             m_builder.Append(value: '}');

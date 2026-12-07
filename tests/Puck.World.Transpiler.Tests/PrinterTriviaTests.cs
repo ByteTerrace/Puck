@@ -196,6 +196,28 @@ public class PrinterTriviaTests {
 
         """)]
     [InlineData("""
+        let values = [
+          for (
+            // The value to double.
+            item
+          // The binder is ready.
+          ) in [1, 2] {
+            item * 2
+          }
+        ]
+
+        """)]
+    [InlineData("""
+        let values = [
+          for (item,
+            // The index within the sequence.
+            index) in [1, 2] {
+            item + index
+          }
+        ]
+
+        """)]
+    [InlineData("""
         let value = (
           // The grouped value.
           1 + 2

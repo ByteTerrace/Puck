@@ -837,14 +837,21 @@ public static class PuckSyntaxTrivia {
                             target: '{'
                         );
                         var close = ((open < 0) ? -1 : MatchDelimiter(open: open));
-                        var binder = m_tokens.SkipTrivia(loop.Offset + "for".Length);
-                        var binderClose = MatchDelimiter(binder);
-                        var binderEnd = binderClose < 0 ? NameEnd(binder) : binderClose + 1;
-                        var trivia = WithTokenLinks(TokenGaps(loop.Trivia, binderEnd, loop.Sequence, "in"),
-                            new SyntaxTrivia {
-                                BeforeToken = Comments(loop.Offset + "for".Length, binder),
-                                AfterToken = binderClose < 0 ? [] : Comments(binder + 1, binderClose),
-                            }, new SyntaxTrivia { BeforeToken = Comments(ContentEnd(loop.Sequence), open) });
+                        var keywordEnd = loop.Offset + "for".Length;
+                        var binder = m_tokens.SkipTrivia(keywordEnd);
+                        var binders = m_tokens.Lists.GetValueOrDefault(binder);
+                        var binderEnd = binders is null ? NameEnd(binder) : binders.Close + 1;
+                        var binderTrivia = new SyntaxTrivia {
+                            Leading = Comments(keywordEnd, binder),
+                            BeforeToken = binders is null ? [] : Comments(binder + 1, binders.Items[0].Start),
+                            AfterToken = binders is null ? [] : Comments(binders.Items[^1].End, binders.Close),
+                        };
+                        var separator = binders is { Items: [var item, var index] }
+                            ? TokenGaps(SyntaxTrivia.None, item.End, index.Start, ",")
+                            : null;
+                        var trivia = WithTokenLinks(TokenGaps(loop.Trivia with {
+                            Header = Comments(ContentEnd(loop.Sequence), open),
+                        }, binderEnd, loop.Sequence, "in"), binderTrivia, separator);
 
                         if (close < 0) {
                             return (loop with {
