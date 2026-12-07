@@ -156,7 +156,8 @@ public sealed partial class SdfWorldTablesWorkLawTests {
                 return false;
             }
         );
-        Assert.True(condition: oldFence.IsSignaled);
+        // The old submission completed above; its fence object may since fence a later upload (the residency reuses its
+        // fences), so what is asserted is that its completion alone stands nothing up.
         Assert.False(condition: rig.Engine.MeshesResident);
         rig.Engine.SubmitUpload();
         Assert.False(condition: rig.Engine.MeshesResident);

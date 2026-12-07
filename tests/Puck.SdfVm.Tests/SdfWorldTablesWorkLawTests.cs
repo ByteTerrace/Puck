@@ -379,6 +379,9 @@ public sealed partial class SdfWorldTablesWorkLawTests {
             // Under the levers a World presents with (WorldRenderSettings): with them off every static shadow layer is drawn
             // again on every upload (SdfUpdateRates.ShadowDistant), so no upload would be still.
             Frame = SdfTestFrames.Of(program: program, extent: Extent) with { ShadeDefault = shadeDefault, UpdateRates = SdfUpdateRates.All };
+            // A frame reaches its readers with its demand published, as a residency or producer publishes it
+            // (SdfFrame.CaptureDisplayDemand); the tables here are driven without a residency.
+            _ = Frame.CaptureDisplayDemand(height: 1, previous: SdfDisplayDemand.Empty);
         }
 
         public GpuPassPipelineCache Cache { get; } = new();

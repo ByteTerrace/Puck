@@ -371,10 +371,14 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     private void WarmRate() {
         if ((Volatile.Read(location: ref m_rateWarmed) != 0) || !(m_bake.Identity is { HasParts: true } identity) || (m_bake.Library.Disk is not { } disk)) { return; }
         if (Interlocked.Exchange(location1: ref m_rateWarmed, value: 1) != 0) { return; }
+        WarmRateFrom(disk: disk, identity: identity);
+    }
+    // The read's closure lives in its own frame, so the take that finds the rate warmed already allocates none: a lambda
+    // over WarmRate's locals would make its closure at WarmRate's entry, on every take.
+    private void WarmRateFrom(SdfMeshStore disk, SdfMeshBakeIdentity identity) =>
         disk.OnWriter(work: () => {
             if (disk.ReadModel(identity: identity.BakeKernel, key: RateModelKey) is { } model) { _ = m_rate.TryWarm(source: model); }
         });
-    }
     // Keeps the jobs' rate every KeptEvery measurements, or now.
     private void KeepRate(bool now) {
         if (!now && ((Interlocked.Increment(location: ref m_sinceKept) % KeptEvery) != 0)) { return; }
