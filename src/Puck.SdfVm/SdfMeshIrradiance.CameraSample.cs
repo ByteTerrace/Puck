@@ -7,7 +7,8 @@ namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshIrradiance {
     private Task? m_gpuCameraSampleTask;
-    private Task? m_gpuCameraSampleAnswer;
+    // The device's side of the camera sample in flight, whose Answered tells host work (HostWorking) from device work.
+    private SdfMeshProbeGpuWork.CameraSampleAnswer? m_gpuCameraSampleAnswer;
     // The camera sample's lighting rows, which the next sample rewrites once this one's job has answered.
     private Vector4[]? m_gpuCameraSampleLightingRows;
     // The latest completed GPU reading. Exposure adapts over seconds, so a view reads its own latest row at whatever
@@ -145,10 +146,10 @@ public sealed partial class SdfMeshIrradiance {
     // A method of its own rather than a local function of ScheduleGpuCameraSamples: a local function that captures the schedule's
     // locals makes the compiler allocate their closure on entry, on every frame, though most frames return before they
     // are set.
-    private async Task ReadCameraSample(SdfMeshProbeGpuWork gpu, Snapshot snapshot, Task answer, Vector3[] positions, int[] rows,
+    private async Task ReadCameraSample(SdfMeshProbeGpuWork gpu, Snapshot snapshot, SdfMeshProbeGpuWork.CameraSampleAnswer answer, Vector3[] positions, int[] rows,
         (int View, ReferenceRevision Cut)[] views, uint[] result) {
         try {
-            await answer.ConfigureAwait(false);
+            await answer.Completion.ConfigureAwait(false);
             // Admission checked the scene and the publication (KeepsGpuCommit), and the device read the volume they stood
             // for, so the reading stands for its positions even when the window or the geometry has moved on since.
             lock (m_gate) {
