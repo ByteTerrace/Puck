@@ -97,6 +97,13 @@ public readonly record struct SdfAirRay(SdfSkyBlock Block, Vector3 Origin, Vecto
     /// <returns>The span.</returns>
     public SdfAirSpan Along(float distance, bool fog) =>
         SdfAir.Along(block: Block, direction: Direction, distance: distance, fog: fog, origin: Origin);
+    /// <summary>Returns the atmosphere before the sky along the ray, out to the far distance: the haze and the medium,
+    /// which lie before the sky everywhere, and below the horizon the fog too, where the sky stands for the ground past
+    /// the far distance, which the fog lies before as it lies before any surface. KEEP IN SYNC with
+    /// <c>sdfAirBeforeSkyAlong</c> in <c>shade/sdf-atmosphere.hlsli</c>.</summary>
+    /// <param name="farDistance">The far distance, in world units.</param>
+    /// <returns>The span.</returns>
+    public SdfAirSpan BeforeSky(float farDistance) => Along(distance: farDistance, fog: (Direction.Y < 0f));
 }
 /// <summary>
 /// The CPU reference for the atmosphere's closed forms, which <c>shade/sdf-atmosphere.hlsli</c> evaluates in the views,
@@ -226,7 +233,9 @@ public static class SdfAir {
     /// <summary>Returns each kind's in-scatter colour in a direction.</summary>
     /// <param name="block">The packed sky block.</param>
     /// <param name="direction">The view ray's unit direction.</param>
-    /// <param name="sky">The sky the fog and the haze in-scatter in that direction, the environment map's.</param>
+    /// <param name="sky">The sky the fog and the haze in-scatter for that direction: the environment map's along it, or,
+    /// for a direction below the horizon, along the horizon in its heading (<c>sdfAirSkyDirection</c> in
+    /// <c>shade/sdf-atmosphere.hlsli</c>).</param>
     /// <returns>The colours.</returns>
     public static SdfAirColors Colors(in SdfSkyBlock block, Vector3 direction, Vector3 sky) => new(
         Fog: ((((block.AirFlags & FogColorAuthored) != 0u) ? block.FogColor : sky) + ((block.FogAnisotropy > 0f)
