@@ -807,11 +807,11 @@ public static class PuckSyntaxTrivia {
                     };
                 case PrefixChainExpressionNode prefixes: {
                         Dictionary<int, SyntaxTrivia>? links = null;
-                        var start = prefixes.Offset;
+                        var prefixStart = prefixes.Offset;
                         for (var index = 0; index < prefixes.Count; index++) {
-                            var end = start + prefixes.Operator.Length;
-                            start = m_tokens.SkipTrivia(end);
-                            var comments = Comments(end, start);
+                            var prefixEnd = prefixStart + prefixes.Operator.Length;
+                            prefixStart = m_tokens.SkipTrivia(prefixEnd);
+                            var comments = Comments(prefixEnd, prefixStart);
                             if (comments.Count > 0) { AddTokenLink(ref links, index, new SyntaxTrivia { AfterToken = comments }); }
                         }
                         return prefixes with { Operand = VisitExpression(prefixes.Operand), Trivia = links is null ? prefixes.Trivia : prefixes.Trivia with { TokenLinks = links } };
@@ -837,13 +837,21 @@ public static class PuckSyntaxTrivia {
                             target: '{'
                         );
                         var close = ((open < 0) ? -1 : MatchDelimiter(open: open));
+                        var binder = m_tokens.SkipTrivia(loop.Offset + "for".Length);
+                        var binderClose = MatchDelimiter(binder);
+                        var binderEnd = binderClose < 0 ? NameEnd(binder) : binderClose + 1;
+                        var trivia = WithTokenLinks(TokenGaps(loop.Trivia, binderEnd, loop.Sequence, "in"),
+                            new SyntaxTrivia {
+                                BeforeToken = Comments(loop.Offset + "for".Length, binder),
+                                AfterToken = binderClose < 0 ? [] : Comments(binder + 1, binderClose),
+                            }, new SyntaxTrivia { BeforeToken = Comments(ContentEnd(loop.Sequence), open) });
 
                         if (close < 0) {
                             return (loop with {
                                 Bindings = [.. loop.Bindings.Select(selector: binding => ((LetNode)VisitStatement(statement: binding)))],
                                 Body = [.. loop.Body.Select(selector: VisitExpression)],
                                 Sequence = sequence,
-                                Trivia = (loop.Trivia with { MultiLine = SpansLines(node: loop) }),
+                                Trivia = (trivia with { MultiLine = SpansLines(node: loop) }),
                             });
                         }
 
@@ -863,7 +871,7 @@ public static class PuckSyntaxTrivia {
                             Bindings = [.. visited.Take(count: loop.Bindings.Count).Cast<LetNode>()],
                             Body = [.. visited.Skip(count: loop.Bindings.Count).Cast<ExpressionNode>()],
                             Sequence = sequence,
-                            Trivia = (loop.Trivia with { Inner = inner, MultiLine = SpansLines(node: loop), Opening = m_opening }),
+                            Trivia = (trivia with { Inner = inner, MultiLine = SpansLines(node: loop), Opening = m_opening }),
                         });
                     }
                 // Operand text carries its comments verbatim.

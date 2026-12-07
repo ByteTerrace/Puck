@@ -185,6 +185,24 @@ public class PrinterTriviaTests {
           3
 
         """)]
+    [InlineData("""
+        let values = [
+          for i in
+          // The input samples.
+          [1, 2] {
+            i * 2
+          }
+        ]
+
+        """)]
+    [InlineData("""
+        let value = (
+          // The grouped value.
+          1 + 2
+        // The group ends here.
+        )
+
+        """)]
     public void AnExpressionCommentKeepsItsPart(string expected) {
         var source = expected.Replace("\n  ", "\n       ", StringComparison.Ordinal);
         Assert.Equal(expected, PuckFormat.Format(source));

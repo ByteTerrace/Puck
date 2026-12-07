@@ -1590,13 +1590,8 @@ public static partial class PuckPrinter {
                 name: property.Name
             );
 
-            m_builder.Append(name);
-            InlineGap(property.Trivia.BeforeToken, level);
-            if (property.Value is not (ArrayExpressionNode or ObjectExpressionNode) || property.Trivia.AfterToken.Count > 0) {
-                m_builder.Append(':');
-            }
-            Gap(property.Trivia.AfterToken, level, space: true);
-            Expression(property.Value, level);
+            var colon = property.Value is not (ArrayExpressionNode or ObjectExpressionNode) || property.Trivia.AfterToken.Count > 0;
+            NamedValue(name, property.Value, property.Trivia, level, colon);
         }
         private void Row(RowRefNode row) {
             if (row.Operand is { } operand) {

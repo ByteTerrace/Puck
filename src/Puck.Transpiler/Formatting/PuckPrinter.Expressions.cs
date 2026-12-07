@@ -43,12 +43,20 @@ public static partial class PuckPrinter {
 
         private void WriteArgument(ArgumentNode argument, int level) {
             if (argument.Name is { } name) {
-                m_builder.Append(name);
-                InlineGap(argument.Trivia.BeforeToken, level);
-                m_builder.Append(':');
-                Gap(argument.Trivia.AfterToken, level, space: true);
+                NamedValue(name, argument.Value, argument.Trivia, level, colon: true);
+            } else {
+                Expression(argument.Value, level);
             }
-            Expression(argument.Value, level);
+        }
+
+        private void NamedValue(string name, ExpressionNode value, SyntaxTrivia trivia, int level, bool colon) {
+            m_builder.Append(name);
+            Gap(trivia.BeforeToken, level, space: !colon);
+            if (colon) {
+                m_builder.Append(':');
+                Gap(trivia.AfterToken, level, space: true);
+            }
+            Expression(value, level);
         }
         // Whether an operator chain, written on one line with no layout of its author's inside it, is wider than the
         // line and breaks cleanly with no call operand overflowing a line of its own. Such a chain breaks after its
@@ -482,18 +490,23 @@ public static partial class PuckPrinter {
                         break;
                     }
                 case ForExpressionNode loop: {
-                        m_builder.Append(value: "for ");
+                        m_builder.Append("for");
+                        var binder = loop.Trivia.TokenLink(0);
+                        Gap(binder.BeforeToken, level, space: true);
                         if (loop.Index is { } indexName) {
-                            m_builder.Append(value: '(').Append(value: loop.Item).Append(value: ", ").Append(value: indexName).Append(value: ')');
+                            m_builder.Append('(');
+                            Gap(binder.AfterToken, level, space: binder.AfterToken.Count > 0);
+                            m_builder.Append(loop.Item).Append(", ").Append(indexName).Append(')');
                         } else {
                             m_builder.Append(value: loop.Item);
                         }
-                        m_builder.Append(value: " in ");
+                        Join("in", loop.Trivia, level, level);
                         Expression(
                             expression: loop.Sequence,
                             level: level
                         );
-                        m_builder.Append(value: " {");
+                        Gap(loop.Trivia.TokenLink(1).BeforeToken, level, space: true);
+                        m_builder.Append('{');
                         if ((loop.Bindings.Count == 0) && (loop.Body.Count == 0) && (loop.Trivia.Inner.Count == 0)) {
                             m_builder.Append(value: '}');
                             break;
@@ -600,8 +613,7 @@ public static partial class PuckPrinter {
                     parts.Add((literal.Text.Replace("{", "{{").Replace("}", "}}"), false));
                 } else if (segment is InterpolationSegment.Hole hole) {
                     var text = Capture(() => {
-                        InlineGap(hole.Expression.Trivia.Leading, level);
-                        if (hole.Expression.Trivia.Leading.Count > 0) { m_builder.Append(' '); }
+                        Gap(hole.Expression.Trivia.Leading, level, space: hole.Expression.Trivia.Leading.Count > 0);
                         Expression(hole.Expression, level);
                         InlineGap(hole.Expression.Trivia.Alternate, level);
                     });
