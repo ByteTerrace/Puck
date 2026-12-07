@@ -13,6 +13,9 @@ namespace Puck.Transpiler.Lowering;
 // null), a member read from a number, a truth or an absent value is refused, and a dotted name whose head names no
 // binding is refused rather than read as its own text.
 public static partial class DocumentLowering {
+    private readonly record struct ReadReceiver(string? Spelling = null, ExpressionNode? Expression = null) {
+        public override string ToString() => Spelling ?? ExpressionDescription.Quote(expression: Expression!);
+    }
     /// <summary>Evaluates a read that may find nothing, as the left side of <c>??</c> does: an absent member or an
     /// out-of-range element anywhere along the read's chain is <see langword="null"/> rather than a refusal.</summary>
     /// <param name="expression">The read: a dotted name, a member access or an index; any other expression is
@@ -48,21 +51,28 @@ public static partial class DocumentLowering {
     }
     // Whether an expression is a read the door walks: a dotted name, a member access or an index.
     private static bool IsReadShape(ExpressionNode expression, DocumentScope scope) => (expression switch {
-        IdentifierExpressionNode ident => (QualifiedName.Parse(text: ident.Name) is { IsQualified: true, Head.Length: > 0 }) && !scope.Locals.ContainsKey(key: ident.Name),
+        IdentifierExpressionNode ident => QualifiedName.HasMember(text: ident.Name) && !scope.Locals.ContainsKey(key: ident.Name),
         MemberAccessExpressionNode or IndexExpressionNode => true,
         _ => false,
     });
-    private static JsonNode? EvaluateRead(ExpressionNode expr, DocumentScope scope, string? fieldKey, bool optional, out bool owned) {
+    private static JsonNode? EvaluateRead(ExpressionNode expr, DocumentScope scope, string? fieldKey, bool optional, out bool owned, DocumentKeptEvaluations.Selection? selection = null) {
+        if ((selection is not null) || !DocumentKeptEvaluations.Recording) {
+            return ReadCore(expr: expr, scope: scope, fieldKey: fieldKey, optional: optional, owned: out owned, selection: selection);
+        }
+        selection = new DocumentKeptEvaluations.Selection();
+        return selection.Result = ReadCore(expr: expr, scope: scope, fieldKey: fieldKey, optional: optional, owned: out owned, selection: selection);
+    }
+    private static JsonNode? ReadCore(ExpressionNode expr, DocumentScope scope, string? fieldKey, bool optional, out bool owned, DocumentKeptEvaluations.Selection? selection) {
         owned = false;
         switch (expr) {
-            case IdentifierExpressionNode ident when (QualifiedName.Parse(text: ident.Name) is { IsQualified: true, Head.Length: > 0 } path): {
+            case IdentifierExpressionNode ident when (QualifiedName.ParseMember(text: ident.Name) is { } path): {
                     // A dotted name a binding bears whole (a module's exported let) is that binding.
-                    if (scope.TryEvaluateBinding(fieldKey: fieldKey, name: ident.Name, value: out var whole)) { return whole; }
-                    if (scope.TryEvaluateBinding(fieldKey: null, name: path.Head, value: out var walked)) {
+                    if (scope.TryEvaluateBinding(fieldKey: fieldKey, name: ident.Name, value: out var whole, selection: selection)) { return whole; }
+                    if (scope.TryEvaluateBinding(fieldKey: null, name: path.Head, value: out var walked, selection: selection)) {
                         var receiver = path.Head;
 
                         foreach (var segment in path.Segments.Skip(count: 1)) {
-                            walked = ReadMember(key: JsonValue.Create(value: segment), member: segment, optional: optional, receiver: receiver, scope: scope, span: ident.Span, target: walked);
+                            walked = ReadMember(key: null, member: segment, optional: optional, receiver: new ReadReceiver(Spelling: receiver), scope: scope, span: ident.Span, target: walked);
                             receiver = $"{receiver}.{segment}";
                         }
                         return walked;
@@ -76,36 +86,36 @@ public static partial class DocumentLowering {
                 }
             case MemberAccessExpressionNode access: {
                     if (QualifiedName.From(expression: access)?.ToString() is { } dotted) {
-                        if (scope.TryEvaluateBinding(fieldKey: fieldKey, name: dotted, value: out var whole)) { return whole; }
+                        if (scope.TryEvaluateBinding(fieldKey: fieldKey, name: dotted, value: out var whole, selection: selection)) { return whole; }
                         // A name a module instance declares, nested or not: `outer.inner.name`.
                         if (scope.TryQualify(qualified: out var instanceMember, reference: dotted)) {
                             owned = true;
                             return JsonValue.Create(value: instanceMember);
                         }
                     }
-                    if ((access.Target is IdentifierExpressionNode { Name: var head } plain) && !IsReadShape(expression: plain, scope: scope) && !NamesValue(name: head, scope: scope)) {
+                    if ((access.Target is IdentifierExpressionNode { Name: var head } plain) && !IsReadShape(expression: plain, scope: scope) && !NamesValue(name: head, scope: scope, selection: selection)) {
                         return RefuseUnbound(head: head, read: $"{head}.{access.Member}", scope: scope, span: access.Span);
                     }
-                    var target = ReadTarget(expression: access.Target, fieldKey: null, optional: optional, scope: scope);
+                    var target = ReadTarget(expression: access.Target, fieldKey: null, optional: optional, scope: scope, selection: selection);
 
-                    return ReadMember(key: JsonValue.Create(value: access.Member), member: access.Member, optional: optional, receiver: ExpressionDescription.Quote(expression: access.Target), scope: scope, span: access.Span, target: target);
+                    return ReadMember(key: null, member: access.Member, optional: optional, receiver: new ReadReceiver(Expression: access.Target), scope: scope, span: access.Span, target: target);
                 }
             case IndexExpressionNode indexed: {
-                    var target = ReadTarget(expression: indexed.Target, fieldKey: fieldKey, optional: optional, scope: scope);
+                    var target = ReadTarget(expression: indexed.Target, fieldKey: fieldKey, optional: optional, scope: scope, selection: selection);
                     var index = EvaluateValue(expr: indexed.Index, scope: scope);
 
-                    return ReadMember(key: index, member: null, optional: optional, receiver: ExpressionDescription.Quote(expression: indexed.Target), scope: scope, span: indexed.Span, target: target);
+                    return ReadMember(key: index, member: null, optional: optional, receiver: new ReadReceiver(Expression: indexed.Target), scope: scope, span: indexed.Span, target: target);
                 }
             default:
                 return Evaluate(expr: expr, fieldKey: fieldKey, owned: out owned, scope: scope);
         }
     }
     // A read's target: a read itself, walked under the same optionality, or any other value.
-    private static JsonNode? ReadTarget(ExpressionNode expression, string? fieldKey, bool optional, DocumentScope scope) => ((optional && IsReadShape(expression: expression, scope: scope))
-        ? EvaluateRead(expr: expression, fieldKey: fieldKey, optional: true, owned: out _, scope: scope)
-        : EvaluateValue(expr: expression, fieldKey: fieldKey, scope: scope));
+    private static JsonNode? ReadTarget(ExpressionNode expression, string? fieldKey, bool optional, DocumentScope scope, DocumentKeptEvaluations.Selection? selection) => ((optional && IsReadShape(expression: expression, scope: scope))
+        ? EvaluateRead(expr: expression, fieldKey: fieldKey, optional: true, owned: out _, scope: scope, selection: selection)
+        : Evaluate(expr: expression, fieldKey: fieldKey, owned: out _, scope: scope, selection: selection));
     // Whether a bare name stands for a value: a binding, or one of the language's words.
-    private static bool NamesValue(string name, DocumentScope scope) => ((name is "null" or "true" or "false" or "auto") || scope.TryEvaluateBinding(fieldKey: null, name: name, value: out _) ||
+    private static bool NamesValue(string name, DocumentScope scope, DocumentKeptEvaluations.Selection? selection) => ((name is "null" or "true" or "false" or "auto") || scope.TryEvaluateBinding(fieldKey: null, name: name, value: out _, selection: selection) ||
         scope.TryGetRefusedBinding(name: name, refusal: out _));
     // A read through a name an import that failed may have declared is the import's refusal, already reported.
     private static JsonValue RefuseUnbound(string head, string read, DocumentScope scope, SourceSpan span) => (scope.Diagnostics.MayComeFromFailedImport(name: read)
@@ -123,9 +133,8 @@ public static partial class DocumentLowering {
     // The one step of every read: the member or element `key` names in `target`. An object is read by a member name,
     // or by the spelling of a number (KeyText, the key groupBy writes for one); an array by a whole index or a
     // component name (`.x` is `[0]`); a string by the index of one of its characters.
-    private static JsonNode? ReadMember(JsonNode? target, JsonNode? key, string? member, string receiver, bool optional, SourceSpan span, DocumentScope scope) {
+    private static JsonNode? ReadMember(JsonNode? target, JsonNode? key, string? member, ReadReceiver receiver, bool optional, SourceSpan span, DocumentScope scope) {
         if (FirstRefused(first: target, second: key) is { } refused) { return refused; }
-        var what = (((member ?? JsonNodeExtensions.StringValue(node: key)) is { } named) ? $"member '{named}'" : $"element {Describe(value: key)}");
 
         switch (target) {
             case null:
@@ -133,13 +142,13 @@ public static partial class DocumentLowering {
                     code: PuckDiagnosticCodes.IndexRefused,
                     message: DiagnosticText.Compose(
                         fix: $"Give '{receiver}' a value, or write the read as '{receiver}… ?? fallback' where it may be absent",
-                        problem: $"'{receiver}' is absent, so it has no {what}"
+                        problem: $"'{receiver}' is absent, so it has no {What()}"
                     ),
                     scope: scope,
                     span: span
                 ));
             case JsonObject record: {
-                    if (KeyText(node: key) is not { } name) {
+                    if ((member ?? KeyText(node: key)) is not { } name) {
                         return Refuse(
                             code: PuckDiagnosticCodes.IndexRefused,
                             message: DiagnosticText.Compose(
@@ -166,7 +175,8 @@ public static partial class DocumentLowering {
             case JsonArray items: {
                     long ordinal;
 
-                    if ((key is JsonValue component) && component.TryGetValue<string>(value: out var letter)) {
+                    var letter = member ?? JsonNodeExtensions.StringValue(node: key);
+                    if (letter is not null) {
                         if (!TryComponentIndex(index: out var at, member: letter)) {
                             return Refuse(
                                 code: PuckDiagnosticCodes.IndexRefused,
@@ -193,7 +203,7 @@ public static partial class DocumentLowering {
                     if ((ordinal >= 0) && (ordinal < items.Count)) { return items[((int)ordinal)]; }
                     if (optional) { return null; }
                     // A component past the array's end is named as written, with the components the array does hold.
-                    if ((key is JsonValue spelled) && spelled.TryGetValue<string>(value: out var written)) {
+                    if (letter is { } written) {
                         return Refuse(
                             code: PuckDiagnosticCodes.IndexRefused,
                             message: DiagnosticText.Compose(
@@ -216,7 +226,7 @@ public static partial class DocumentLowering {
                             code: PuckDiagnosticCodes.IndexRefused,
                             message: DiagnosticText.Compose(
                                 fix: "Index text by a whole number the compiler can compute",
-                                problem: $"'{receiver}' is text, which has no {what}"
+                                problem: $"'{receiver}' is text, which has no {What()}"
                             ),
                             scope: scope,
                             span: span
@@ -235,12 +245,15 @@ public static partial class DocumentLowering {
                     code: PuckDiagnosticCodes.IndexRefused,
                     message: DiagnosticText.Compose(
                         fix: "Read a member of an object or an element of an array or a string",
-                        problem: $"'{receiver}' is {Describe(value: target)}, which has no {what}"
+                        problem: $"'{receiver}' is {Describe(value: target)}, which has no {What()}"
                     ),
                     scope: scope,
                     span: span
                 );
         }
+
+        string What() => (((member ?? JsonNodeExtensions.StringValue(node: key)) is { } named)
+            ? $"member '{named}'" : $"element {Describe(value: key)}");
     }
     private static JsonValue RefuseOutside(long ordinal, int count, string noun, string unit, SourceSpan span, DocumentScope scope) => Refuse(
         code: PuckDiagnosticCodes.IndexRefused,

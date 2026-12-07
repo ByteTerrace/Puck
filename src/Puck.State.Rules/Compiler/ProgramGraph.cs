@@ -11,8 +11,13 @@ internal sealed class ProgramGraph {
     private readonly Dictionary<(int Ordinal, string Name, CellKind Kind, CompiledRuleLocal? Source), uint> m_locals = new();
     private uint m_lastIdentity;
 
-    private readonly record struct CellIdentity(int Row, CellKey Key, CompiledCellRef? KeyFrom, LiveRow? RowFrom,
+    private readonly record struct CellIdentity(int Row, CellKey Key, CompiledCellRef? KeyFrom, LiveRowIdentity? RowFrom,
         CellKind Kind, bool UnheldAbsent, bool Positional);
+    // A live row compiles afresh at each read that spells it, so two reads of one member are one node only by what
+    // the selection is, never by the object.
+    private readonly record struct LiveRowIdentity(ZoneTable? Table, RowFamily? Family, CompiledCellRef Index, bool OwnMember) {
+        internal static LiveRowIdentity? Of(LiveRow? row) => (row is null) ? null : new(row.Table, row.Family, row.Index, row.SelectsOwnMember);
+    }
     private readonly ref struct NodeSource(CompiledExpressionToken token, ReadOnlySpan<Node> inputs) {
         private readonly CompiledExpressionToken m_token = token;
         private readonly ReadOnlySpan<Node> m_inputs = inputs;
@@ -86,7 +91,7 @@ internal sealed class ProgramGraph {
 
     // Built-in cells have an exact address. Host operands keep their own identity unless their type supplies equality.
     private uint OperandIdentity(IRuleOperand? operand) => operand switch {
-        StateCellOperand cell => Identity(m_cells, new CellIdentity(cell.RowOrdinal, cell.Key, cell.KeyFrom, cell.RowFrom,
+        StateCellOperand cell => Identity(m_cells, new CellIdentity(cell.RowOrdinal, cell.Key, cell.KeyFrom, LiveRowIdentity.Of(cell.RowFrom),
             cell.ValueKind, cell.UnheldAbsent, cell.ReadsByPosition)),
         LocalOperand local => Identity(m_locals, (local.Ordinal, local.Name, local.ValueKind, local.Source)),
         _ => Identity(operand),
@@ -124,8 +129,12 @@ internal sealed class ProgramGraph {
             : (token.Step is ExpressionStep.Constant or ExpressionStep.Argument or ExpressionStep.Member
                 or ExpressionStep.Binary or ExpressionStep.Unary or ExpressionStep.Function or ExpressionStep.Clamp
                 or ExpressionStep.BitField or ExpressionStep.BitInsert or ExpressionStep.IsAbsent)
-                || (token.Step == ExpressionStep.ReadAddressed && token.Operand is StateCellOperand { KeyFrom: { Custom: null }, RowFrom: null }))
+                || (token.Step == ExpressionStep.ReadAddressed && token.Operand is StateCellOperand {
+                    KeyFrom: null or { Custom: null }, RowFrom: null or { Index.Custom: null } }))
             && inputs.All(static input => input.CanReuse);
+        // A read that looks its cell up through the key table costs more than reading back its stored answer, so a
+        // repeated one is reused however short its subtree (ProgramReuse.Plan).
+        internal bool ProbesKey { get; } = token.Operand is StateCellOperand { AddressLookups: >= 2 };
         internal CompiledProgram Program {
             get {
                 if (Volatile.Read(ref m_program) is { } held) { return held; }

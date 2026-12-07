@@ -11,7 +11,7 @@ public static partial class WorldDocumentEmitter {
     private sealed partial class OperandBinder {
         // Writes out what the operand computes at compile time but reads state through: a fold over a compile-time
         // list (ListFolds) becomes one term per element, each the fold's body with the element in place of its binder.
-        // A runtime let keeps a lexical slot when its value can be read more than once.
+        // A runtime let keeps a lexical slot when its value is read more than once and is more than one cell's read.
         //
         // An element or a compile-time value stands in the body as the syntax a compile-time binding of it is written
         // as (ElementSyntax): a number as its literal, a name or text as an atom holding it, a record or list only
@@ -199,11 +199,12 @@ public static partial class WorldDocumentEmitter {
             var reads = 0;
             var crossesFold = false;
             Count(body, inFold: false);
-            // A bare name (a row, a local) answers the same at every read of one evaluation, so it is written in place
-            // however often the body reads it: `let c = count in c * c` is `count * count`, as a rule `local` lowers. Any
-            // other value keeps its slot, so `let … in` and a rule `local` reach one canonical form. A read that crosses a
-            // fold keeps the slot, since a binder inside may hide its name.
-            if ((!crossesFold && (reads <= 1 || value is Syntax.SourceName { Quoted: false })) ||
+            // A cell address (IsCellAddress) answers the same at every read of one evaluation, and a repeated read that
+            // looks its key up is read once and reused within its evaluation region (ProgramReuse), so it is written in
+            // place however often the body reads it: `let c = box.size in c * c` is `box.size * box.size`, and the binding
+            // and its initializer are saved. Any other value keeps its slot. A read that crosses a fold keeps the slot,
+            // since a binder inside may hide its name.
+            if ((!crossesFold && (reads <= 1 || IsCellAddress(value))) ||
                 value is Syntax.Literal or Syntax.BoundLetRead) {
                 return Replace(body);
             }
@@ -234,6 +235,21 @@ public static partial class WorldDocumentEmitter {
             Syntax.SyntaxNode Replace(Syntax.SyntaxNode node) => ReferenceEquals(node, read)
                 ? value : Syntax.MapSourceChildren(node, Replace);
         }
+
+        // A read of one cell: a row, local or reserved name, or a chain of members and keys from one, each key a name or
+        // a value the compiler knows (`row[$each]`, `hand[seat.name]`, `box.size`). The decompiler prints a kept slot as
+        // `let … in` over the value it holds, with every compile-time key written as its literal and every computed name
+        // as the name, and that print is lowered here again; so the test must answer the same for an authored value and
+        // for its print, or a printed document recompiles to another program (ProjectionLawTests).
+        // A backquoted name is the name it spells, and the printer drops the quotes from a bare one (`` `cells`.a ``
+        // prints as `cells.a`), so a name is a cell's root however it is quoted.
+        private bool IsCellAddress(Syntax.SyntaxNode node) => Syntax.Ungrouped(node: node) switch {
+            Syntax.SourceName or Syntax.SourceAtom => true,
+            Syntax.SourceAccess access => IsCellAddress(access.Target),
+            Syntax.SourceIndex index => IsCellAddress(index.Target) &&
+                (Syntax.Ungrouped(node: index.Index) is Syntax.SourceName { Quoted: false } || IsCompileTime(index.Index)),
+            _ => false,
+        };
 
         private static bool IsNameArgument(Syntax.SourceCall call, int index) {
             var name = Puck.State.ExpressionVocabulary.Canonical(call.Name);

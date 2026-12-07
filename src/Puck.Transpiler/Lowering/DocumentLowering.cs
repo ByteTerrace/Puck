@@ -138,10 +138,11 @@ public static partial class DocumentLowering {
     /// <param name="fieldKey">The key a unit on the value is classified by.</param>
     /// <param name="owned">Whether the caller alone holds the result.</param>
     /// <param name="requireBinding">Whether a standalone bare name must resolve to a value.</param>
+    /// <param name="selection">The member read for which this expression supplies the receiver.</param>
     /// <returns>The value, or <see langword="null"/> for a null literal or an unrecognized expression.</returns>
     /// <remarks>An expression entered for another field than the one being evaluated (the value a field receives, not
     /// a part of it) has its dimension checked first, once (<see cref="DocumentDimensions.CheckField"/>).</remarks>
-    internal static JsonNode? Evaluate(ExpressionNode expr, DocumentScope scope, string? fieldKey, out bool owned, bool requireBinding = false) {
+    internal static JsonNode? Evaluate(ExpressionNode expr, DocumentScope scope, string? fieldKey, out bool owned, bool requireBinding = false, DocumentKeptEvaluations.Selection? selection = null) {
         ArgumentNullException.ThrowIfNull(expr);
         ArgumentNullException.ThrowIfNull(scope);
 
@@ -155,7 +156,7 @@ public static partial class DocumentLowering {
         (EvaluatingField, EvaluatedField, EvaluatedDestination) = (true, fieldKey, currentDestination);
 
         try {
-            var value = EvaluateInField(expr: expr, fieldKey: fieldKey, owned: out owned, requireBinding: requireBinding, scope: scope);
+            var value = EvaluateInField(expr: expr, fieldKey: fieldKey, owned: out owned, requireBinding: requireBinding, scope: scope, selection: selection);
 
             // Every vocabulary read passes here, so whatever judges this value later is known to judge a refusal's
             // placeholder (DiagnosticBag.MarkRefused) without any vocabulary checking for one.
@@ -168,9 +169,9 @@ public static partial class DocumentLowering {
 
     /// <summary>Evaluates a standalone author query. A bare name without a binding is an error in this position.</summary>
     public static JsonNode? EvaluateQuery(ExpressionNode expression, DocumentScope scope) =>
-        Evaluate(expr: expression, fieldKey: null, owned: out _, requireBinding: true, scope: scope);
+        DocumentEvaluationBudget.RunLowering(lower: () => Evaluate(expr: expression, fieldKey: null, owned: out _, requireBinding: true, scope: scope));
 
-    private static JsonNode? EvaluateInField(ExpressionNode expr, DocumentScope scope, string? fieldKey, out bool owned, bool requireBinding) {
+    private static JsonNode? EvaluateInField(ExpressionNode expr, DocumentScope scope, string? fieldKey, out bool owned, bool requireBinding, DocumentKeptEvaluations.Selection? selection) {
         using var evaluation = scope.Budget.Enter(span: expr.Span);
 
         owned = false;
@@ -201,10 +202,9 @@ public static partial class DocumentLowering {
             case LazyArgument argument: {
                     var announced = DocumentKeptEvaluations.TakeAnnounced(binding: argument.ByNeed);
 
-                    // A value bound by need starts at depth zero wherever it is first read (DocumentEvaluationBudget.Detach),
-                    // so whether it compiles never depends on where that read sits.
+                    // A memo read reaches the same height as evaluating the argument at this position.
                     var previous = argument.Value;
-                    if ((previous.Height == 0) || !scope.Budget.ReadBindingHeight(height: previous.Height)) {
+                    if ((previous.Height.Bindings == 0) || !scope.Budget.ReadHeight(height: previous.Height)) {
                         using (var detached = scope.Budget.Detach(name: argument.Name, span: argument.Span))
                         using (DocumentKeptEvaluations.ByNeed(binding: argument.ByNeed, budget: scope.Budget)) {
                             var node = ExpandAsBound(atBinding: argument.Expanding, expand: () => At(
@@ -214,8 +214,8 @@ public static partial class DocumentLowering {
                                 state: argument
                             ), scope: argument.Scope);
                             if (DocumentKeptEvaluations.Proving) {
-                                DocumentKeptEvaluations.NoteProofMutation(owner: argument, serial: previous.Height, previous: previous.Node,
-                                    restore: static (owner, _, prior, height) => ((LazyArgument)owner).Value = new(Node: (JsonNode?)prior, Height: (int)height));
+                                DocumentKeptEvaluations.NoteProofMutation(owner: argument, previous: previous,
+                                    restore: static (owner, _, prior, _) => ((LazyArgument)owner).Value = (DocumentBindingValue)prior!);
                             }
                             argument.Value = new(Node: node, Height: detached.Height);
                         }
@@ -238,7 +238,7 @@ public static partial class DocumentLowering {
             case LazyLet let: {
                     var announced = DocumentKeptEvaluations.TakeAnnounced(binding: let.ByNeed);
 
-                    if (!let.Values.TryGetValue(key: fieldKey ?? "", value: out var value) || !scope.Budget.ReadBindingHeight(height: value.Height)) {
+                    if (!let.Values.TryGetValue(key: fieldKey ?? "", value: out var value) || !scope.Budget.ReadHeight(height: value.Height)) {
                         using (var detached = scope.Budget.Detach(name: let.Name, span: let.Span))
                         using (DocumentKeptEvaluations.ByNeed(binding: let.ByNeed, budget: scope.Budget)) {
                             var node = EvaluateValue(expr: let.Source, fieldKey: fieldKey, scope: let.Scope);
@@ -331,7 +331,8 @@ public static partial class DocumentLowering {
                     ident.Name,
                     fieldKey,
                     out var bound,
-                    out var noValue
+                    out var noValue,
+                    selection: selection
                 )) {
                     owned = false;
 
@@ -378,8 +379,8 @@ public static partial class DocumentLowering {
                 )) {
                     return JsonValue.Create(value: "auto");
                 }
-                if (QualifiedName.Parse(text: ident.Name) is { IsQualified: true, Head.Length: > 0 }) {
-                    return EvaluateRead(expr: ident, fieldKey: fieldKey, optional: false, owned: out owned, scope: scope);
+                if (QualifiedName.HasMember(text: ident.Name)) {
+                    return EvaluateRead(expr: ident, fieldKey: fieldKey, optional: false, owned: out owned, scope: scope, selection: selection);
                 }
                 if (scope.TryQualify(qualified: out var instanceName, reference: ident.Name)) {
                     return JsonValue.Create(value: instanceName);
@@ -395,7 +396,7 @@ public static partial class DocumentLowering {
                 return JsonValue.Create(value: ident.Name);
 
             case MemberAccessExpressionNode:
-                return EvaluateRead(expr: expr, fieldKey: fieldKey, optional: false, owned: out owned, scope: scope);
+                return EvaluateRead(expr: expr, fieldKey: fieldKey, optional: false, owned: out owned, scope: scope, selection: selection);
 
             case ArrayExpressionNode arr: {
                     scope.Budget.Collection(
@@ -640,7 +641,7 @@ public static partial class DocumentLowering {
                 return JsonValue.Create(value: SpliceAtoms(operand: operand, scope: scope));
 
             case IndexExpressionNode:
-                return EvaluateRead(expr: expr, fieldKey: fieldKey, optional: false, owned: out owned, scope: scope);
+                return EvaluateRead(expr: expr, fieldKey: fieldKey, optional: false, owned: out owned, scope: scope, selection: selection);
 
             case BinaryExpressionNode bin:
                 // A coalescence answers one of its operands as it stands, which may be a binding's own value.
@@ -2092,6 +2093,9 @@ public static partial class DocumentLowering {
         }
     }
 
+    [ThreadStatic]
+    private static KeyValuePair<string, JsonNode?>[]? MemberSortScratch;
+
     /// <summary>Canonicalizes a JSON node in place. Every object puts its <c>$type</c> discriminator first and sorts
     /// its other properties ordinally. Arrays keep their order and numbers take their canonical spelling
     /// (<see cref="DocumentNumberSpelling.Canonical"/>).</summary>
@@ -2105,19 +2109,19 @@ public static partial class DocumentLowering {
         switch (node) {
             case JsonObject obj:
                 if (!IsSorted(obj: obj)) {
-                    var entries = new KeyValuePair<string, JsonNode?>[obj.Count];
+                    var entries = ((obj.Count <= 64)
+                        ? (MemberSortScratch ??= new KeyValuePair<string, JsonNode?>[64]).AsSpan(start: 0, length: obj.Count)
+                        : new KeyValuePair<string, JsonNode?>[obj.Count]);
 
                     for (var index = 0; (index < entries.Length); index++) {
                         entries[index] = obj.GetAt(index: index);
                     }
-                    Array.Sort(
-                        array: entries,
-                        comparison: static (left, right) => CompareMembers(left: left.Key, right: right.Key)
-                    );
+                    entries.Sort(comparison: static (left, right) => CompareMembers(left: left.Key, right: right.Key));
                     obj.Clear();
                     foreach (var entry in entries) {
                         obj.Add(property: entry);
                     }
+                    entries.Clear();
                 }
                 for (var index = 0; (index < obj.Count); index++) {
                     var member = obj.GetAt(index: index).Value;
@@ -2281,7 +2285,7 @@ public static partial class DocumentLowering {
         // A bare name no binding holds (a row, a rule local, a word) is no text to walk, even though it evaluates as
         // its own spelling where a word is a value: only a written string, or a binding holding one, is walked.
         var unbound = (sequenceExpr is IdentifierExpressionNode { Name: var name } &&
-            !QualifiedName.Parse(text: name).IsQualified && !scope.TryGetRefusedBinding(name: name, refusal: out _) &&
+            !name.Contains(value: QualifiedName.Separator) && !scope.TryGetRefusedBinding(name: name, refusal: out _) &&
             !scope.TryEvaluateBinding(name, null, out _, out var noValue) && (noValue is null));
         var value = (unbound ? null : EvaluateValue(expr: sequenceExpr, scope: scope));
 
@@ -2443,20 +2447,35 @@ public static partial class DocumentLowering {
     /// <param name="sink">The vocabulary's statement lowerer.</param>
     /// <param name="entries">The overlay's isolated source map entries.</param>
     /// <param name="context">The vocabulary's additional inputs at this position, or null when they cannot be replayed.</param>
-    public static void ExpandTemplateOverlay(CallExpressionNode call, ref JsonObject overlay, DocumentScope scope, Action<StatementNode, JsonObject, DocumentScope> sink, SourceMap.IsolatedEntries? entries, string? context) {
-        using var invocation = BindTemplate(annotations: null, bindArgument: null, call: call, inRuleBody: false, initializeInvocation: null, scope: scope);
-        if (invocation is null) { return; }
+    /// <param name="landing">The target the vocabulary merges the overlay into.</param>
+    /// <param name="replay">Reopens this door at a parent's proof site.</param>
+    /// <param name="proving">Whether only the expansion's stamp and catalog effects are needed.</param>
+    /// <returns>The child's stamp when an enclosing expansion needs it and the child can be kept.</returns>
+    public static DocumentKeptEvaluations.ExpansionStamp? ExpandTemplateOverlay(CallExpressionNode call, ref JsonObject overlay, DocumentScope scope, Action<StatementNode, JsonObject, DocumentScope> sink, SourceMap.IsolatedEntries? entries, string? context, JsonObject landing, DocumentKeptEvaluations.ReplayExpansion replay, bool proving) {
         var target = overlay;
+        var stamp = (context is null ? Expand(false)
+            : DocumentKeptEvaluations.ExpandChild(call: call, calling: scope, landing: landing, replay: replay, proving: proving, expand: Expand));
 
-        if ((context is not null) && (scope.Budget.Kept is { } kept)) {
-            overlay = kept.Expand(call: call, calling: scope, context: context, entries: entries, evaluate: Expand, invocation: invocation, overlay: target);
-        } else {
-            _ = Expand();
-        }
+        overlay = target;
+        return stamp;
 
-        JsonNode Expand() {
-            ExpandInvocation(invocation: invocation, scope: scope, sink: sink, target: target);
-            return target;
+        DocumentKeptEvaluations.ExpansionStamp? Expand(bool stamping) {
+            using var invocation = BindTemplate(annotations: null, bindArgument: null, call: call, inRuleBody: false, initializeInvocation: null, scope: scope);
+            if (invocation is null) { return null; }
+
+            if ((context is not null) && (scope.Budget.Kept is { } kept)) {
+                var expanded = kept.Expand(call: call, calling: scope, context: context, entries: entries, evaluate: Evaluate, invocation: invocation, overlay: target, proving: proving, stamping: stamping);
+
+                target = expanded.Value;
+                return expanded.Stamp;
+            }
+            if (!proving) { _ = Evaluate(); }
+            return null;
+
+            JsonNode Evaluate() {
+                ExpandInvocation(invocation: invocation, scope: scope, sink: sink, target: target);
+                return target;
+            }
         }
     }
     // Feeds each statement of a bound invocation's body to the vocabulary's sink, under the invocation's scope.

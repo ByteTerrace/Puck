@@ -1,18 +1,27 @@
+using Puck.Abstractions.Jobs;
+using Puck.Abstractions.Waiting;
 using Puck.Transpiler.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Puck.Transpiler.Lowering;
 
+internal readonly record struct DocumentDepth(int Evaluation, int Expansion, int Bindings) {
+    public static DocumentDepth operator +(DocumentDepth left, DocumentDepth right) =>
+        new(Evaluation: (left.Evaluation + right.Evaluation), Expansion: (left.Expansion + right.Expansion), Bindings: (left.Bindings + right.Bindings));
+
+    public static DocumentDepth operator -(DocumentDepth left, DocumentDepth right) =>
+        new(Evaluation: (left.Evaluation - right.Evaluation), Expansion: (left.Expansion - right.Expansion), Bindings: (left.Bindings - right.Bindings));
+
+    public static DocumentDepth Max(DocumentDepth left, DocumentDepth right) =>
+        new(Evaluation: Math.Max(val1: left.Evaluation, val2: right.Evaluation), Expansion: Math.Max(val1: left.Expansion, val2: right.Expansion), Bindings: Math.Max(val1: left.Bindings, val2: right.Bindings));
+}
+
 /// <summary>Shared limits for one compilation, including nested bindings, templates and collection operations.</summary>
 public sealed class DocumentEvaluationBudget {
     /// <summary>The maximum elements in one compile-time collection.</summary>
     public const int CollectionLimit = 1_000_000;
-    /// <summary>The maximum simultaneously active template expansions within one binding's evaluation
-    /// (<see cref="Detach"/>): what stops a template that expands itself, the one construct that may recur. A function,
-    /// a lambda and a binding never recur (each refuses a reach of itself by name), so evaluating them spends none of
-    /// it, however deep their inlined bodies nest; the thread's stack, which every evaluation shares, is guarded apart
-    /// from it (<see cref="Step"/>).</summary>
+    /// <summary>The maximum simultaneously active expansions across a compile's call stack.</summary>
     public const int DepthLimit = 64;
     /// <summary>The maximum active chain of detached binding and argument evaluations.</summary>
     public const int BindingDepthLimit = 96;
@@ -24,15 +33,15 @@ public sealed class DocumentEvaluationBudget {
     /// runaway generation.</summary>
     public const int WorkLimit = 64_000_000;
 
-    private int m_depth;
-    private int m_evaluationDepth;
-    private int m_bindingDepth;
-    private int m_frameBase;
+    // Each charged level can cross lowering, binding and proof frames before the next budget check.
+    // Reserve 16 KiB per level for those frames and 1 MiB for entry, diagnostics and traversal of a value.
+    private const int StackBytes = (1 << 20) + ((Puck.State.ExpressionSpelling.MaxNesting + DepthLimit + BindingDepthLimit) << 14);
+    private static readonly StackLane Lowering = new(name: "puck lowering", stackBytes: StackBytes);
+    private static readonly WaitReason LoweringWait = new(Subsystem: "puck", WaitsFor: "document lowering");
+
+    private DocumentDepth m_depth;
     private int m_work;
-    // The deepest expansion and evaluation nesting reached since the evaluation being recorded began (BeginPeaks).
-    private int m_peakDepth;
-    private int m_peakEvaluationDepth;
-    private int m_peakBindingDepth;
+    private DocumentDepth m_peak;
     private int m_keptServed;
     private int m_keptRecorded;
     private int m_keptWork;
@@ -52,6 +61,15 @@ public sealed class DocumentEvaluationBudget {
     /// <summary>Gets the work units charged so far, of the <see cref="WorkLimit"/> a compilation may spend, kept
     /// evaluations served included (<see cref="KeptWork"/>).</summary>
     public int Work => m_work;
+    internal DocumentDepth Depth => m_depth;
+
+    /// <summary>Runs a document's lowering on a stack sized for the shared depth limits.</summary>
+    /// <typeparam name="T">The result of lowering.</typeparam>
+    /// <param name="lower">The lowering to run.</param>
+    /// <returns>The result of lowering.</returns>
+    public static T RunLowering<T>(Func<T> lower) => (OperatingSystem.IsBrowser()
+        ? lower()
+        : Lowering.Run(state: lower, work: static lower => lower(), reason: in LoweringWait));
     /// <summary>Gets the evaluations the compilation's session keeps for its later compiles, or <see langword="null"/>
     /// for a compilation that keeps none and is served none.</summary>
     public DocumentKeptEvaluations? Kept { get; init; }
@@ -68,68 +86,58 @@ public sealed class DocumentEvaluationBudget {
 
     // Whether an evaluation that charged `work` and nested `nesting` evaluations and `expansion` expansions past where it
     // began fits in what this compilation has left, from where it stands now.
-    internal bool HasRoomFor(int work, int nesting, int expansion, int bindings) => (
-        (work <= (WorkLimit - m_work)) &&
-        ((m_evaluationDepth + nesting) <= Puck.State.ExpressionSpelling.MaxNesting) &&
-        ((m_depth + expansion) <= DepthLimit) &&
-        ((m_bindingDepth + bindings) <= BindingDepthLimit)
-    );
+    internal bool HasRoomFor(int work, DocumentDepth height) => (work <= (WorkLimit - m_work)) && Fits(depth: (m_depth + height));
+    private static bool Fits(DocumentDepth depth) =>
+        (depth.Evaluation <= Puck.State.ExpressionSpelling.MaxNesting) && (depth.Expansion <= DepthLimit) && (depth.Bindings <= BindingDepthLimit);
     // Charges a kept evaluation's work as it is served, and its nesting as the deepest it reached from here.
-    internal void Replay(int work, int nesting, int expansion, int bindings) {
+    internal void Replay(int work, DocumentDepth height) {
         CancellationToken.ThrowIfCancellationRequested();
         m_work += work;
         m_keptWork += work;
         m_keptServed++;
-        m_peakEvaluationDepth = Math.Max(val1: m_peakEvaluationDepth, val2: (m_evaluationDepth + nesting));
-        m_peakDepth = Math.Max(val1: m_peakDepth, val2: (m_depth + expansion));
-        m_peakBindingDepth = Math.Max(val1: m_peakBindingDepth, val2: (m_bindingDepth + bindings));
+        Observe(depth: (m_depth + height));
     }
     internal void CountKept() => m_keptRecorded++;
 
     // A memo read contributes exactly the height its evaluation would have reached. A read beyond the limit is
     // evaluated again to report the authoring chain at the same source as a cold read.
-    internal bool ReadBindingHeight(int height) {
-        var depth = (m_bindingDepth + height);
+    internal bool ReadHeight(DocumentDepth height) {
+        var depth = (m_depth + height);
 
-        if (depth > BindingDepthLimit) { return false; }
-        m_peakBindingDepth = Math.Max(val1: m_peakBindingDepth, val2: depth);
+        if (!Fits(depth: depth)) { return false; }
+        Observe(depth: depth);
         return true;
     }
-    internal int BeginBindingHeight() {
-        var peak = m_peakBindingDepth;
+    private void Observe(DocumentDepth depth) => m_peak = DocumentDepth.Max(left: m_peak, right: depth);
 
-        m_peakBindingDepth = m_bindingDepth;
-        return peak;
+    internal (int Work, int Served, int Recorded, int KeptWork, DocumentDepth Peak) ProofCheckpoint() =>
+        (m_work, m_keptServed, m_keptRecorded, m_keptWork, m_peak);
+
+    internal void RestoreProof((int Work, int Served, int Recorded, int KeptWork, DocumentDepth Peak) checkpoint) =>
+        (m_work, m_keptServed, m_keptRecorded, m_keptWork, m_peak) = checkpoint;
+
+    internal PeakScope MeasureHeight() {
+        var scope = new PeakScope(budget: this, baseline: m_depth, previous: m_peak);
+
+        m_peak = m_depth;
+        return scope;
     }
-    internal int EndBindingHeight(int peak) {
-        var height = (m_peakBindingDepth - m_bindingDepth);
 
-        m_peakBindingDepth = Math.Max(val1: peak, val2: m_peakBindingDepth);
-        return height;
+    internal readonly struct PeakScope(DocumentEvaluationBudget budget, DocumentDepth baseline, DocumentDepth previous) : IDisposable {
+        public DocumentDepth Height => (budget.m_peak - baseline);
+        public void Dispose() => budget.Observe(depth: previous);
     }
 
-    internal (int Work, int Served, int Recorded, int KeptWork, int Depth, int EvaluationDepth, int Bindings) ProofCheckpoint() =>
-        (m_work, m_keptServed, m_keptRecorded, m_keptWork, m_peakDepth, m_peakEvaluationDepth, m_peakBindingDepth);
+    // Re-asks a kept read at the active depths where the read originally took place.
+    internal AtDepth AtOffset(DocumentDepth offset) {
+        var scope = new AtDepth(budget: this, previous: m_depth);
 
-    internal void RestoreProof((int Work, int Served, int Recorded, int KeptWork, int Depth, int EvaluationDepth, int Bindings) checkpoint) =>
-        (m_work, m_keptServed, m_keptRecorded, m_keptWork, m_peakDepth, m_peakEvaluationDepth, m_peakBindingDepth) = checkpoint;
-    // Starts measuring how deep an evaluation nests: answers the depths and the peaks it began at, which EndPeaks
-    // restores, folding the evaluation's own peak into them.
-    internal (int Evaluation, int Depth, int Bindings, int PeakEvaluation, int PeakDepth, int PeakBindings) BeginPeaks() {
-        var start = (m_evaluationDepth, m_depth, m_bindingDepth, m_peakEvaluationDepth, m_peakDepth, m_peakBindingDepth);
-
-        (m_peakEvaluationDepth, m_peakDepth, m_peakBindingDepth) = (m_evaluationDepth, m_depth, m_bindingDepth);
-        return start;
+        m_depth += offset;
+        return scope;
     }
-    // Ends BeginPeaks: how much deeper than it began the evaluation nested its evaluations and its expansions.
-    internal (int Nesting, int Expansion, int Bindings) EndPeaks((int Evaluation, int Depth, int Bindings, int PeakEvaluation, int PeakDepth, int PeakBindings) start) {
-        var reached = (Nesting: Math.Max(val1: 0, val2: (m_peakEvaluationDepth - start.Evaluation)), Expansion: Math.Max(val1: 0, val2: (m_peakDepth - start.Depth)),
-            Bindings: (m_peakBindingDepth - start.Bindings));
 
-        m_peakEvaluationDepth = Math.Max(val1: start.PeakEvaluation, val2: m_peakEvaluationDepth);
-        m_peakDepth = Math.Max(val1: start.PeakDepth, val2: m_peakDepth);
-        m_peakBindingDepth = Math.Max(val1: start.PeakBindings, val2: m_peakBindingDepth);
-        return reached;
+    internal readonly struct AtDepth(DocumentEvaluationBudget budget, DocumentDepth previous) : IDisposable {
+        public void Dispose() => budget.m_depth = previous;
     }
 
     /// <summary>Checks and charges a collection before constructing it.</summary>
@@ -348,28 +356,26 @@ public sealed class DocumentEvaluationBudget {
             count: 1,
             span: span
         );
-        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack()) {
-            throw new DocumentEvaluationException(
-                ((m_bindingDepth == 0) ? "Evaluation nests deeper than the compiling thread's stack holds."
-                    : $"Evaluation nests deeper than the compiling thread's stack holds. Shorten this chain: {BindingChain()}."),
-                span
-            );
-        }
+        System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
     }
     /// <summary>Enters recursive evaluation with a bound independent of the runtime's stack probe.</summary>
     /// <param name="span">The evaluated source.</param>
     /// <returns>A scope that releases the level when disposed.</returns>
     public DepthScope Enter(SourceSpan span) {
-        Step(span: span);
+        return EnterEvaluation(span: span, charge: true);
+    }
+    internal DepthScope EnterEvaluation(SourceSpan span, bool charge) {
+        if (charge) { Step(span: span); }
         // Mono AOT probes the linear-memory C stack, which is separate from the Wasm execution stack.
         // https://github.com/dotnet/runtime/blob/v11.0.0/docs/design/mono/wasm-aot.md#gc-support
-        if (m_evaluationDepth >= Puck.State.ExpressionSpelling.MaxNesting) {
+        if (m_depth.Evaluation >= Puck.State.ExpressionSpelling.MaxNesting) {
             throw new DocumentEvaluationException(
                 $"Evaluation nests at most {Puck.State.ExpressionSpelling.MaxNesting} levels deep; split the expression into bindings.",
                 span
             );
         }
-        if (++m_evaluationDepth > m_peakEvaluationDepth) { m_peakEvaluationDepth = m_evaluationDepth; }
+        m_depth = m_depth with { Evaluation = (m_depth.Evaluation + 1) };
+        Observe(depth: m_depth);
         return new DepthScope(budget: this, evaluation: true);
     }
     /// <summary>Enters one expansion of a template, loop, or conditional.</summary>
@@ -378,7 +384,7 @@ public sealed class DocumentEvaluationBudget {
     /// <param name="sourcePath">The source file owning <paramref name="span"/>, or <see langword="null"/> for the root.</param>
     /// <returns>A scope that releases the level when disposed.</returns>
     public DepthScope Expand(SourceSpan span, string? label = null, string? sourcePath = null) {
-        Admit(span: span);
+        Step(span: span);
 
         return Enter(label: label, level: null, sourcePath: sourcePath, span: span);
     }
@@ -386,13 +392,12 @@ public sealed class DocumentEvaluationBudget {
     /// <param name="level">The expansion, which the statements it produces carry.</param>
     /// <returns>A scope that releases the level when disposed.</returns>
     internal DepthScope Expand(ExpansionLevel level) {
-        Admit(span: level.Span);
+        Step(span: level.Span);
 
         return Enter(label: level.Label, level: level, sourcePath: level.SourcePath, span: level.Span);
     }
-    private void Admit(SourceSpan span) {
-        Step(span: span);
-        if (m_depth >= DepthLimit) {
+    private void CheckExpansion(SourceSpan span) {
+        if (m_depth.Expansion >= DepthLimit) {
             throw new DocumentEvaluationException(
                 $"Templates, modules, loops and conditionals nest at most {DepthLimit} expansions deep; check for a template or module that expands itself.",
                 span
@@ -401,8 +406,7 @@ public sealed class DocumentEvaluationBudget {
             };
         }
     }
-    /// <summary>Re-enters an expansion's level while the statements it produced lower, after the expansion that
-    /// produced them has ended. The limit was checked when the expansion began, so a re-entry never refuses.</summary>
+    /// <summary>Re-enters an expansion's level at the current depth when lowering the statements it produced.</summary>
     /// <param name="level">The expansion.</param>
     /// <returns>A scope that releases the level when disposed, or one that does nothing when the expansion still holds
     /// its level.</returns>
@@ -411,7 +415,9 @@ public sealed class DocumentEvaluationBudget {
         : Enter(label: level.Label, level: level, sourcePath: level.SourcePath, span: level.Span)
     );
     private DepthScope Enter(string? label, ExpansionLevel? level, string? sourcePath, SourceSpan span) {
-        if (++m_depth > m_peakDepth) { m_peakDepth = m_depth; }
+        CheckExpansion(span: span);
+        m_depth = m_depth with { Expansion = (m_depth.Expansion + 1) };
+        Observe(depth: m_depth);
         var tracked = (label is not null);
 
         if (tracked) {
@@ -425,7 +431,7 @@ public sealed class DocumentEvaluationBudget {
     private DiagnosticRelated? BuildExpansionChain() {
         const int MaxReportedFrames = 12;
         DiagnosticRelated? chain = null;
-        var start = Math.Max(val1: m_frameBase, val2: (m_expansionFrames.Count - MaxReportedFrames));
+        var start = Math.Max(val1: 0, val2: (m_expansionFrames.Count - MaxReportedFrames));
 
         for (var index = start; (index < m_expansionFrames.Count); index++) {
             var frame = m_expansionFrames[index];
@@ -459,9 +465,9 @@ public sealed class DocumentEvaluationBudget {
             if (m_budget is null) { return; }
             if (m_level is not null) { m_level.Held = false; }
             if (m_evaluation) {
-                --m_budget.m_evaluationDepth;
+                m_budget.m_depth = m_budget.m_depth with { Evaluation = (m_budget.m_depth.Evaluation - 1) };
             } else {
-                --m_budget.m_depth;
+                m_budget.m_depth = m_budget.m_depth with { Expansion = (m_budget.m_depth.Expansion - 1) };
                 if (m_tracked && (m_budget.m_expansionFrames.Count > 0)) {
                     m_budget.m_expansionFrames.RemoveAt(index: (m_budget.m_expansionFrames.Count - 1));
                 }
@@ -469,29 +475,22 @@ public sealed class DocumentEvaluationBudget {
         }
     }
 
-    /// <summary>Starts a binding's evaluation at depth zero, both its expansions and its evaluation's nesting, restoring
-    /// the reader's depths when disposed. A binding is evaluated once, wherever it is first read, so its value and whether
-    /// it compiles must not depend on how deep that read sits; a binding that reads itself is refused by name, and the
-    /// stack by <see cref="Step"/>. How deep the binding's own evaluation reached is its own: the reader's peaks are
-    /// restored too, so a kept evaluation is charged only the nesting its reader reaches itself.</summary>
+    /// <summary>Enters a binding at its reader's active depths and measures the binding's additional height.</summary>
     /// <param name="span">The binding's source.</param>
     /// <param name="name">The binding's name in the diagnostic chain.</param>
-    /// <returns>The reader's depths and peaks, restored on dispose.</returns>
+    /// <returns>The binding level and its measured height.</returns>
     internal Detached Detach(SourceSpan span, string name) {
-        if (m_bindingDepth >= BindingDepthLimit) {
+        if (m_depth.Bindings >= BindingDepthLimit) {
             throw new DocumentEvaluationException(
                 $"Bindings nest at most {BindingDepthLimit} evaluations deep. Shorten this chain: {BindingChain()} -> {name}.",
                 span
             );
         }
-        var peakBindingDepth = BeginBindingHeight();
-        m_peakBindingDepth = ++m_bindingDepth;
+        var measured = MeasureHeight();
+        m_depth = m_depth with { Bindings = (m_depth.Bindings + 1) };
+        Observe(depth: m_depth);
         m_bindingNames.Add(item: name);
-        var outer = new Detached(budget: this, depth: m_depth, evaluationDepth: m_evaluationDepth, frameBase: m_frameBase, peakDepth: m_peakDepth, peakEvaluationDepth: m_peakEvaluationDepth, peakBindingDepth: peakBindingDepth);
-
-        (m_depth, m_evaluationDepth, m_peakDepth, m_peakEvaluationDepth) = (0, 0, 0, 0);
-        m_frameBase = m_expansionFrames.Count;
-        return outer;
+        return new Detached(budget: this, measured: measured);
     }
     private string BindingChain() => string.Join(separator: " -> ", values: m_bindingNames);
     /// <summary>Charges bounded work before allocating or expanding it.</summary>
@@ -513,30 +512,14 @@ public sealed class DocumentEvaluationBudget {
     }
 
     /// <summary>A binding's evaluation begun by <see cref="Detach"/>.</summary>
-    internal readonly struct Detached : IDisposable {
-        private readonly DocumentEvaluationBudget m_budget;
-        private readonly int m_depth;
-        private readonly int m_evaluationDepth;
-        private readonly int m_frameBase;
-        private readonly int m_peakDepth;
-        private readonly int m_peakEvaluationDepth;
-        private readonly int m_peakBindingDepth;
-
-        internal Detached(DocumentEvaluationBudget budget, int depth, int evaluationDepth, int frameBase, int peakDepth, int peakEvaluationDepth, int peakBindingDepth) =>
-            (m_budget, m_depth, m_evaluationDepth, m_frameBase, m_peakDepth, m_peakEvaluationDepth, m_peakBindingDepth) = (budget, depth, evaluationDepth, frameBase, peakDepth, peakEvaluationDepth, peakBindingDepth);
-
-        internal int Height => (1 + m_budget.m_peakBindingDepth - m_budget.m_bindingDepth);
+    internal readonly struct Detached(DocumentEvaluationBudget budget, PeakScope measured) : IDisposable {
+        internal DocumentDepth Height => measured.Height;
 
         /// <summary>Restores the reader's depths and peaks.</summary>
         public void Dispose() {
-            --m_budget.m_bindingDepth;
-            m_budget.m_bindingNames.RemoveAt(index: m_budget.m_bindingDepth);
-            _ = m_budget.EndBindingHeight(peak: m_peakBindingDepth);
-            m_budget.m_depth = m_depth;
-            m_budget.m_evaluationDepth = m_evaluationDepth;
-            m_budget.m_frameBase = m_frameBase;
-            m_budget.m_peakDepth = m_peakDepth;
-            m_budget.m_peakEvaluationDepth = m_peakEvaluationDepth;
+            budget.m_depth = budget.m_depth with { Bindings = (budget.m_depth.Bindings - 1) };
+            budget.m_bindingNames.RemoveAt(index: (budget.m_bindingNames.Count - 1));
+            measured.Dispose();
         }
     }
 }
