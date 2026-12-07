@@ -26,12 +26,12 @@ public abstract class ActionGateOperand : FacetRuleOperand<IActionGateFacts> {
     /// <summary>A current action fact.</summary>
     public sealed class Current(int fact) : ActionGateOperand(CellKind.Bool) {
         /// <inheritdoc/>
-        public override Fact Read(IStateReader reader, IActionGateFacts facet) => Fact.Finite(kind: CellKind.Bool, value: (facet.Now(fact: fact) ? 1 : 0));
+        public override Fact Read(IStateReader reader, IActionGateFacts facet) => Fact.Finite(value: facet.Now(fact: fact));
     }
     /// <summary>A lane's recency clock.</summary>
     public sealed class Recent(int slot) : ActionGateOperand(CellKind.Bool) {
         /// <inheritdoc/>
-        public override Fact Read(IStateReader reader, IActionGateFacts facet) => Fact.Finite(kind: CellKind.Bool, value: (facet.Recently(slot: slot) ? 1 : 0));
+        public override Fact Read(IStateReader reader, IActionGateFacts facet) => Fact.Finite(value: facet.Recently(slot: slot));
     }
     /// <summary>A named action counter.</summary>
     public sealed class Counter(int slot) : ActionGateOperand(CellKind.Fixed) {
@@ -41,11 +41,11 @@ public abstract class ActionGateOperand : FacetRuleOperand<IActionGateFacts> {
     /// <summary>A named action timer's zero test.</summary>
     public sealed class Elapsed(int slot) : ActionGateOperand(CellKind.Bool) {
         /// <inheritdoc/>
-        public override Fact Read(IStateReader reader, IActionGateFacts facet) => Fact.Finite(kind: CellKind.Bool, value: (facet.TimerElapsed(slot: slot) ? 1 : 0));
+        public override Fact Read(IStateReader reader, IActionGateFacts facet) => Fact.Finite(value: facet.TimerElapsed(slot: slot));
     }
     /// <summary>A composition channel's held test.</summary>
     public sealed class Held(int channel) : ActionGateOperand(CellKind.Bool) {
         /// <inheritdoc/>
-        public override Fact Read(IStateReader reader, IActionGateFacts facet) => Fact.Finite(kind: CellKind.Bool, value: (facet.Held(channel: channel) ? 1 : 0));
+        public override Fact Read(IStateReader reader, IActionGateFacts facet) => Fact.Finite(value: facet.Held(channel: channel));
     }
 }

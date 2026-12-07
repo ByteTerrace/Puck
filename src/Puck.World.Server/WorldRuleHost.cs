@@ -57,7 +57,7 @@ public sealed partial class WorldRuleHost : IStateReader, IEffectHost, IArenaTra
                     if ((matchedRecord.Id >= match.First) && (matchedRecord.Id <= match.Last)) { Host.Input.ObserveActivation(principal, matchedRecord.Event.Activation); }
                 }
             }
-            if (operand.Facet == WorldInputFacet.Match) { return Fact.Finite(kind: CellKind.Bool, value: (matched ? 1 : 0)); }
+            if (operand.Facet == WorldInputFacet.Match) { return Fact.Finite(value: matched); }
             if (!matched) { return Fact.Absent(kind: operand.ValueKind); }
             return operand.Facet switch {
                 WorldInputFacet.MatchFirst => Fact.Finite(checked((long)match.First), CellKind.Int),
@@ -78,7 +78,7 @@ public sealed partial class WorldRuleHost : IStateReader, IEffectHost, IArenaTra
         var found = TryInputRecord(operand: operand, owner: owner!, record: out var record);
 
         if (found) { Host.Input.ObserveActivation(principal, record.Event.Activation); }
-        if (operand.Facet == WorldInputFacet.Edge) { return Fact.Finite(kind: CellKind.Bool, value: (found ? 1 : 0)); }
+        if (operand.Facet == WorldInputFacet.Edge) { return Fact.Finite(value: found); }
         if (!found) { return Fact.Absent(kind: operand.ValueKind); }
         return operand.Facet switch {
             WorldInputFacet.Time => Fact.Finite(value: record.Time(policy: policy)),

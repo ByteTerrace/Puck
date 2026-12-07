@@ -117,11 +117,11 @@ kernels already share. Three kinds of birth:
 
 - **A fill** tiles a world-anchored periodic lattice with particles moving at the emitter's velocity. Each view draws
   the lattice's image nearest its camera, so two views see the same particle in the same place. An emitter that
-  `lands` stops each particle at the surface under it and draws none whose path back to the sky is covered
-  ([the ground window](#the-ground-window)).
+  `lands` stops each particle on the surface its view shows and draws none in the world's shelter
+  ([shelter and landing](#shelter-and-landing)).
 - **A burst** is thrown where a landing particle met the surface: `count` pieces, each a ballistic arc for `life`
-  seconds, placed by the time since the landing, which is the depth the particle's closed form has fallen below the
-  surface divided by its fall speed. Nothing is stored and no event is raised.
+  seconds off the surface's normal, placed by the time since the landing, which the particle's walk back across the
+  view's depth finds. Nothing is stored and no event is raised.
 - **An anchored emitter** stands its cell at a world position (`at`) instead of about each view, and every view draws
   that one cell. With `accelerates`, a particle starts each crossing of the cell at rest and gathers speed steadily,
   as a thing let fall does, and its landing time is the closed form of that fall. The two make a drip line: a thin
@@ -167,7 +167,7 @@ as [the weather decision](../decisions/engine-design.md#weather-is-a-regions-com
 
 **Authored surface.** `render.particles[]` (`WorldRenderParticles`) carries `name`, `extent`, `velocity`, `density`
 (bindable to state), `speedSpread`, `exposure`, `width`, `scatter`, `phase`, `emission` and `luminance`, `fade` and
-`seed`, `lands` (false), `burst { count, life, speed, lift, gravity }` (none), `at` (absent: about each view),
+`seed`, `lands { texels }` (absent: lands nothing), `burst { count, life, speed, lift, gravity }` (none), `at` (absent: about each view),
 `accelerates` (false) and `yaw` (0: the cell's turn about the world's up). A view draws at most its quality tier's
 particle budget (`particles { budget, lightTexel }`, up to `SdfParticles.MaxParticles`), shared out by need:
 an emitter that wants no more than an even share of what is left takes what it wants and the rest split the
@@ -184,37 +184,33 @@ fixed-point buffer with `InterlockedAdd`, so a second route to the same sum woul
 the buffer's grid: at two output pixels a texel a streak is at least two pixels wide and soft, and at one the buffer and
 its atomics are four times as many, which each tier chooses.
 
-### The ground window
+### Shelter and landing
 
-**Problem.** Particles, coatings and sound all ask what stands over a point: where a falling thing lands, and whether
-a surface is open to the sky.
+**Problem.** Particles, coatings and sound ask two questions: is a point open to the sky along the way the rain falls,
+and where does a falling thing first meet a surface?
 
-**Proposal.** The answer already exists on the CPU: `WorldGroundHeights` derives the highest static surface over each
-column of a lattice, for the map. `render.ground` asks the renderer to keep that product in a window about the eye
-and carry it in the frame's sampled table, where every kernel reads it (`frame/sdf-ground-lattice.hlsli`):
+**Proposal.** Each is answered where the engine already answers it:
 
-- `WorldGroundWindow` follows a focus for both readers. It derives again when the focus has moved half a tile or the
-  field changed, on a worker, and hands over each tile as it lands.
-- A particle emitter that `lands` stops at the height under it, and walks its path back toward the sky through the
-  window (at most eight columns), so a slanted fall is shadowed by what stands upwind of it.
-- A shade program reads `surface.overhead`: the metres of anything standing over the point, sampled a cell out along
-  the surface's facing so a wall reads the cover over the air beside it. A frame none of whose programs reads it
-  looks nothing up.
+- *Shelter* is the cover entry of the world's shadow solution (`SdfMeshShadowCascades.CoverEntry`, `SdfWorldShadows`):
+  a depth layer drawn along the landing emitter's velocity over a box as wide as its cell about each view's anchor,
+  holding everything the frame draws, glass and moving bodies included, kept by rectangles where a caster moves. A
+  falling particle in its shadow is not drawn; a shade program reads `surface.sheltered`, the layer filtered at its
+  point (`frame/sdf-shadow-cascade.hlsli`), so leaning rain wets under an eave exactly as far as it falls; and the
+  upload reads back the share of its texels about the listener (`SdfListenerShelter`), which a speaker's feed follows
+  (`listener.sheltered`).
+- *Landing* reads each view's own depth: a particle behind the surface its pixel shows walks its path back to where it
+  crossed in front of it, which gives the time since it landed and the place, and its burst leaves along that pixel's
+  normal. An anchored emitter (a drip) takes no shelter and lands the same way on whatever its view shows below it.
 
-**Neutral default.** No window: nothing is derived, a particle lands on nothing and `surface.overhead` reads zero
-(open).
+**Neutral default.** No landing emitter: no layer is drawn, a particle lands on nothing, and `surface.sheltered` and
+`listener.sheltered` read zero (open).
 
-**Authored surface.** `render.ground { reach, cell, top }`: the half-span about the eye, the column pitch and the
-height the search starts from.
+**Authored surface.** An emitter's `lands { texels }` (the layer's texels a side over its cell, 512 when absent); a
+speaker feed's `open` and `sheltered` shares of its gain (each 1 when absent).
 
-**Reuses.** `WorldGroundHeights` and its content-keyed tiles; the frame's sampled table; the map producer, which now
-follows its focus through the same `WorldGroundWindow`.
-
-**What replaces it.** A height lattice was chosen because one product answered the map, the landing and the cover
-over a surface with no pass of its own. Its shape (one static height a column about the first view) limits every
-reader, and the world's shadow solution already answers the same question for lights, so shelter becomes a depth
-entry along the rain's way ([rendering's P24](rendering.md#p24-rain-shelter-along-the-way-the-rain-falls)), and the
-map keeps the heights.
+**Reuses.** The shadow solution's entries, scheduling, rectangles and one door (`SdfWorldShadows.Decide`); each view's
+surface distance and visibility records; the readback path. The map keeps `WorldGroundHeights`: a map asks for heights,
+not shelter.
 
 ### Coatings
 
@@ -225,7 +221,7 @@ parameters. A program needs to know how wet the region is and whether its surfac
 
 - How wet the surfaces are is a state row a rule eases toward the rainfall, carried to the programs by a named render
   lane.
-- Cover is `surface.overhead`.
+- Cover is `surface.sheltered`.
 - The standard's `wetted` shade template follows a row's own program in its `shade` list, so it reads what that
   program wrote (`material.*`) and the cel treatment after it lights the result. It darkens the colour and sets the
   gloss between the row's dry values and a wet film's. `pooled` follows it on a row whose look names the water it
@@ -246,7 +242,7 @@ parameters. A program needs to know how wet the region is and whether its surfac
 select whose sides cost little stays a ternary; the interpreter computes both sides and gives the same values.
 
 **Authored surface.** `rainWet`, the record of the wet look (`roughness`, `specular`, `darken`, `water`, `standing`,
-`poolRoughness`, `rings`, `ringSize`, `ringSeconds`, `flux`, `flowStrength`, `cover`, `sides`, `seed`), overridden per row with `with`;
+`poolRoughness`, `rings`, `ringSize`, `ringSeconds`, `flux`, `flowStrength`, `sides`, `seed`), overridden per row with `with`;
 `rainfall`'s `wetSeconds` and `drySeconds`; and `rainfallRunoff`'s bed (`fall`, `relief`, `hollow`, `hollows`,
 `channels`), `drains`, `coverTop` and rates (`inflow`, `flow`, `wetSoak`, `drySoak`).
 
@@ -258,7 +254,7 @@ had, now carried to the GPU; the presentation manifest and the state mirror, whi
 glass is the same mechanism: the standard's `beaded` template tilts the pane's normal by drops standing on it (a
 cell pattern the pane cuts, so they come in every size) and by runs sliding down its slope on the shading clock.
 `rainBeaded(row)` wraps a glass row and `rainBeads` is the look's record. It follows the wetness lane and
-`surface.overhead`, so a sheltered pane stays clear.
+`surface.sheltered`, so a sheltered pane stays clear.
 
 **The air.** `rainfall(mist: { clear, downpour })` declares `rainfallFog`, eased between the two densities as the
 rain gathers and clears, and binds the world's fog density to it. Absent, the template authors no fog.
@@ -274,21 +270,24 @@ late also needed.
 
 **Neutral default.** A patch with no filter sounds unfiltered. A world with no speakers is silent.
 
-**Authored surface.** The standard's `rainfall(sound: { hiss, body, patter })` declares three level rows and two
-beds heard everywhere: a bright hiss (noise through a band-pass) and a low body (noise through a low-pass), each
-following `rainfall`. `rainfallPatter(name, center, radius, inner)` is the drumming under a cover: three voices,
-each a dust of scattered strikes (`SynthOscillator.Dust`) rung through a band-pass, at rates that wander apart. The patches are documents under
-`worlds/standard/patches/`. The world's own `audio` section sets the listener and the master level.
+**Authored surface.** The standard's `rainfall(sound: { hiss, body, patter })` declares three level rows, each
+following `rainfall`, and beds heard everywhere: a bright hiss (noise through a band-pass) and a low body (noise
+through a low-pass), which keep `hissSheltered` and `bodySheltered` of their levels under cover, and the drumming on a
+cover, three voices each a dust of scattered strikes (`SynthOscillator.Dust`) rung through a band-pass at rates that
+wander apart, heard only under cover. Each feed follows the listener's shelter through its `open` and `sheltered`
+shares, so no world places a bed by hand at each roof. The patches are documents under `worlds/standard/patches/`.
+The world's own `audio` section sets the listener and the master level.
 
-**Reuses.** `VoiceSynth`'s filter, `WorldAudioDirector`, bed speakers and their state-bound gains, the patch rows.
+**Reuses.** `VoiceSynth`'s filter, `WorldAudioDirector`, bed speakers and their state-bound gains, the patch rows, the
+listener's shelter (`SdfListenerShelter`).
 
 ## Steps
 
 The place stands and each mechanism runs. Streaks fall across the yard, take the lanterns' light, land and splash, and
 show through the porch's glass refracted and tinted; nothing falls under the roofs; the open surfaces are wetted, the
 runoff stands in the yard's hollows as pools and runs along the gutter to its drains, and the ground under cover stays
-dry; the eaves drip; the porch's glass beads; the mist gathers with the rain; the rain hisses everywhere and drums
-under the porch. Several of them do not yet read to a viewer (step 8). Each step below is built through to working
+dry; the eaves drip; the porch's glass beads; the mist gathers with the rain; the rain hisses in the open, quieter
+under the porch, where it drums. Several of them do not yet read to a viewer (step 8). Each step below is built through to working
 before the next.
 
 8. The place's look. The first look-critic round failed every heading on unsettled captures. The second round
@@ -301,8 +300,7 @@ before the next.
    - The rain reads as thin pale streaks at a slant, faint against the dark and brightest against the fogged sky, and
      the porch's drips hang in a line under its edge; but nothing in the air is shadowed, so a lantern behind the hut
      still lights the rain in front of it and the moon lights the drips under the porch
-     ([rendering's P22](rendering.md#p22-light-arriving-at-a-point-in-the-air)), and a drip born under a cover has no
-     ground to land on ([P24](rendering.md#p24-rain-shelter-along-the-way-the-rain-falls)).
+     ([rendering's P22](rendering.md#p22-light-arriving-at-a-point-in-the-air)).
    - The masonry reads as cut blocks rather than rubble, and the cel band hides its relief; the hillside up close is
      one slab with a value breakup.
    - A lantern's pool on the cobbles is small beside its reflection. The engine does what wet ground does: with the
@@ -328,9 +326,6 @@ Each gap the lab met lives with the area that owns it, with its design:
   takes one light sample at its centre.
 - [P23](rendering.md#p23-generated-particles-what-is-left): a full-scale particle light and a diagonal drip line, both
   to read.
-- [P24](rendering.md#p24-rain-shelter-along-the-way-the-rain-falls): the ground window holds one static height a
-  column about the first view, walks a landing back eight columns and throws a burst as if the surface faced up, and
-  no speaker can read the cover over its listener.
 
 ---
 

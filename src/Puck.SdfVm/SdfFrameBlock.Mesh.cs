@@ -11,17 +11,25 @@ public static partial class SdfFrameBlock {
     private static readonly int MeshShadowTexelsOffset = Offset(member: SdfWorldPackage.MeshShadowTexels);
     private static readonly int MeshShadowSlopesOffset = Offset(member: SdfWorldPackage.MeshShadowSlopes);
     private static readonly int MeshShadowRolesOffset = Offset(member: SdfWorldPackage.MeshShadowRoles);
-    /// <summary>Writes the cascade set the surface pass reads: its entries' cameras, roles, slopes and texels. An entry
-    /// the set does not hold (<see cref="SdfMeshShadowCascades.Holds"/>) carries no role, so no receiver reads it.</summary>
+    private static readonly int MeshShadowCoverCameraOffset = Offset(member: SdfWorldPackage.MeshShadowCoverCamera);
+    private static readonly int MeshShadowCoverTexelsOffset = Offset(member: SdfWorldPackage.MeshShadowCoverTexels);
+    /// <summary>Writes the cascade set its readers read: the light entries' cameras, roles, slopes and texels, and the
+    /// cover entry's camera and texels. An entry the set does not hold (<see cref="SdfMeshShadowCascades.Holds"/>) carries
+    /// no role, so no receiver reads it, and a cover it does not hold carries no texels, so every reader finds every point
+    /// open.</summary>
     /// <param name="block">The pass block <see cref="Write"/> filled.</param>
     /// <param name="cascades">The view's cascade set.</param>
     public static void WriteMeshShadows(Span<byte> block, in SdfMeshShadowCascades cascades) {
+        var covered = cascades.Holds(index: SdfMeshShadowCascades.CoverEntry);
+
+        WriteCamera(block: block, offset: MeshShadowCoverCameraOffset, camera: (covered ? cascades[SdfMeshShadowCascades.CoverEntry] : default));
+        WriteUInt32(block: block, offset: MeshShadowCoverTexelsOffset, value: (covered ? ((uint)cascades.CoverTexels) : 0u));
         WriteUInt32(block: block, offset: MeshShadowCountOffset, value: ((uint)cascades.Count));
         WriteSingle(block: block, offset: MeshShadowParametersOffset, value: SdfMeshShadowCascades.ConstantBias);
         WriteSingle(block: block, offset: (MeshShadowParametersOffset + sizeof(float)), value: SdfMeshShadowCascades.NormalOffsetTexels);
         WriteSingle(block: block, offset: (MeshShadowParametersOffset + (2 * sizeof(float))), value: 0f);
         WriteSingle(block: block, offset: (MeshShadowParametersOffset + (3 * sizeof(float))), value: 0f);
-        for (var index = 0; (index < SdfMeshShadowCascades.MaxEntries); index++) {
+        for (var index = 0; (index < SdfMeshShadowCascades.LightEntries); index++) {
             var rendered = cascades.Holds(index: index);
             var entry = (rendered ? cascades.Entry(index: index) : default);
 
@@ -30,15 +38,17 @@ public static partial class SdfFrameBlock {
             WriteUInt32(block: block, offset: (MeshShadowTexelsOffset + (index * sizeof(uint))), value: (rendered ? ((uint)cascades.TexelsOf(index: index)) : 0u));
         }
 
-        for (var index = 0; (index < SdfWorldPackage.MeshShadowEntries); index++) {
-            var camera = cascades[index];
-            var row = (MeshShadowCascadesOffset + ((index * SdfWorldPackage.MeshShadowCascadeRows) * 16));
-
-            WriteRow(block: block, offset: row, value: camera.Position, w: camera.HalfHeight);
-            WriteRow(block: block, offset: (row + 16), value: camera.Right, w: 1f);
-            WriteRow(block: block, offset: (row + 32), value: camera.Up, w: camera.Near);
-            WriteRow(block: block, offset: (row + 48), value: camera.Forward, w: camera.Far);
+        for (var index = 0; (index < SdfMeshShadowCascades.LightEntries); index++) {
+            WriteCamera(block: block, offset: (MeshShadowCascadesOffset + ((index * SdfWorldPackage.MeshShadowCascadeRows) * 16)), camera: cascades[index]);
         }
+    }
+    // One cascade camera's rows (SdfWorldPackage.MeshShadowCascades): position and half height, right and aspect, up and
+    // near distance, forward and far distance.
+    private static void WriteCamera(Span<byte> block, int offset, in SdfMeshShadowCamera camera) {
+        WriteRow(block: block, offset: offset, value: camera.Position, w: camera.HalfHeight);
+        WriteRow(block: block, offset: (offset + 16), value: camera.Right, w: 1f);
+        WriteRow(block: block, offset: (offset + 32), value: camera.Up, w: camera.Near);
+        WriteRow(block: block, offset: (offset + 48), value: camera.Forward, w: camera.Far);
     }
     /// <summary>Writes one cascade's orthographic light camera as the view a shadow cascade's raster pass draws from: the
     /// view rows the shadow pipeline's vertex stage projects with (<c>sdf-mesh-shadow.vert.hlsl</c>), the cascade's depth

@@ -51,7 +51,34 @@ public abstract record WorldSpeakerSource {
 /// <see cref="ChannelRight"/>.</param>
 /// <param name="Gain">The feed gain (1 = unity), as a literal, state binding or keys on a clock, bounded by
 /// <see cref="CreationSoundDocument.MaxLevel"/>. Publication resolves the live value without restarting the emitter.</param>
-public sealed record WorldSpeakerFeed(WorldSpeakerSource Source, [property: DocumentText("an audio channel")] string Channel, BindableScalar Gain) {
+/// <param name="Open">The share of <paramref name="Gain"/> heard while the listener stands in the open
+/// (<c>listener.sheltered</c> of zero), in <c>[0, 1]</c>. Absent is one.</param>
+/// <param name="Sheltered">The share of <paramref name="Gain"/> heard while the listener stands wholly sheltered
+/// (<c>listener.sheltered</c> of one), in <c>[0, 1]</c>; between the two the share follows the listener's shelter
+/// linearly. Absent is one, so a feed that names neither plays its gain wherever the listener stands.
+/// <c>listener.sheltered</c> is the share of the world's shelter layer about the listener that is covered from the way
+/// a landing particle field drifts (<c>WorldRenderParticleLanding</c>), zero in a world with none.</param>
+public sealed record WorldSpeakerFeed(
+    WorldSpeakerSource Source,
+    [property: DocumentText("an audio channel")] string Channel,
+    BindableScalar Gain,
+    [property: DocumentUnit("%")] float Open = 1f,
+    [property: DocumentUnit("%")] float Sheltered = 1f
+) {
+    /// <summary>Gets whether the feed's gain follows the listener's shelter: its <see cref="Open"/> and
+    /// <see cref="Sheltered"/> shares differ from one.</summary>
+    [JsonIgnore]
+    public bool FollowsShelter => ((Open != 1f) || (Sheltered != 1f));
+
+    /// <summary>Returns the share of the gain heard at a shelter.</summary>
+    /// <param name="sheltered">The listener's shelter, from zero in the open to one wholly covered; clamped.</param>
+    /// <returns>The share, <see cref="Open"/> blended toward <see cref="Sheltered"/> by the shelter.</returns>
+    public float ShareAt(float sheltered) {
+        var s = (float.IsFinite(f: sheltered) ? Math.Clamp(value: sheltered, min: 0f, max: 1f) : 0f);
+
+        return (Open + ((Sheltered - Open) * s));
+    }
+
     /// <summary>The left-channel selector.</summary>
     public const string ChannelLeft = "left";
     /// <summary>The mix selector — the average of both source channels.</summary>

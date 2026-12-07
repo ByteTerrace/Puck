@@ -454,15 +454,17 @@ element word enters an engine contract.
   by depth with glass (behind the pane refracted, in front after its
   reflection) and with regional media through shared depth segments. Exposure
   applies once at the viewing camera and bloom once at each direct endpoint.
-- **Shelter from above is the ground's heights**, the product the map draws:
-  the highest surface over each column of a lattice about the viewer, glass
-  included, derived from the world's query field and carried in the frame's
-  sampled table (`render.ground`). A falling particle lands on it and walks its
-  path back toward the sky through it, and a shading program reads the cover
-  over its point. One product answers the map, the landing, the coating and the
-  listener, so presentation asks the question once. A column holds one height:
-  what blows in under an overhang, and cover that moves, wait on a layered
-  window.
+- **Shelter is a depth entry of the world's shadow solution**, drawn along the
+  way the landing field falls rather than a light's: everything the frame
+  draws, glass and moving bodies included, over a box about each view's
+  anchor, kept by rectangles as a light's entries are. One layer answers the
+  falling particle, the coating (`surface.sheltered`) and the listener
+  (`listener.sheltered`), so presentation asks the question once, and slanted
+  rain reaches under an eave exactly as far as it falls. Where a particle
+  lands is a different question, answered by each view's own depth: the
+  particle walks its path back across the surface its pixel shows. The map
+  keeps the ground's heights (`WorldGroundHeights`): a map asks for heights,
+  not shelter.
 - **Coatings** project retained regional state onto materials before lighting:
   wetness, deposits, roughness and normals, with puddles from fields and
   authored basin masks. A coating is an input to a material's authored shading

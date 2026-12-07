@@ -101,7 +101,7 @@ public sealed partial class SdfWorldPasses {
 
         SdfFrameBlock.WriteInto(passBlock: recording.PassBlock, copies: copies, tables: tables.PassValues, frame: frame, view: index,
             width: recording.RenderWidth, height: recording.RenderHeight, temporal: (temporal ?? SkyTemporalOf(instance: instance)), temporalEnabled: temporalEnabled,
-            residency: view.Residency, occluderMask: tables.OccluderMaskOf(frame: frame, view: index));
+            residency: view.Residency, cascades: tables.CascadesOf(frame: frame, view: index), occluderMask: tables.OccluderMaskOf(frame: frame, view: index));
         return index;
     }
 

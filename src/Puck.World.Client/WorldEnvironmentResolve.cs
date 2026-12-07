@@ -344,7 +344,9 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
                 Burst = ((emitter.Burst is { } burst) ? new SdfParticleBurst(Count: burst.Count, Gravity: burst.Gravity, Life: burst.Life, Lift: burst.Lift, Speed: burst.Speed) : default),
                 Fade = emitter.Fade,
                 HalfExtent = half,
-                Lands = emitter.Lands,
+                // The shelter spans the authored cell about the eye, the farthest a particle of it stands, so it holds while
+                // the drawn cell shrinks under the budget.
+                Landing = ((emitter.Lands is { } lands) ? new SdfParticleLanding(Texels: lands.Texels, Reach: emitter.Extent.Value.Length()) : default),
                 Phase = emitter.Phase,
                 Scatter = Rgb(color: emitter.Scatter, fallback: Vector3.Zero, mirror: mirror),
                 Seed = emitter.Seed,

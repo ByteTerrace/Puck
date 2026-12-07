@@ -198,16 +198,15 @@ public sealed record WorldRenderLane(
 /// <param name="Fade">The share of the cell's half extent a particle's light fades to nothing over at the cell's faces,
 /// in <c>(0, 1]</c>, so none appears at full strength where the field repeats. Absent is a quarter.</param>
 /// <param name="Seed">The seed every particle's place is hashed with. Absent is zero.</param>
-/// <param name="Lands">Whether a particle lands on the world's ground window (<see cref="WorldRenderGround"/>): one
-/// below the highest surface over it, along the way it came, is not drawn, so none falls under a roof or through the
-/// ground. Absent is false: a particle is hidden only by the surfaces a view draws in front of it. In a world with no
-/// ground window nothing stands over any particle.</param>
+/// <param name="Lands">How a particle lands (<see cref="WorldRenderParticleLanding"/>): it stops on the surface its
+/// view shows where it falls behind it, and none falls where the world shelters it from the way the field drifts.
+/// Absent, nothing lands: a particle is hidden only by the surfaces a view draws in front of it.</param>
 /// <param name="Burst">What a particle throws where it lands (<see cref="WorldRenderParticleBurst"/>). Absent throws
 /// nothing. Read only while <paramref name="Lands"/>.</param>
 /// <param name="At">The world position the cell stands at: every view draws that one cell, whose density is cut,
 /// holding its size, where it would pass the frame's share of particles. A particle that leaves it by one face returns
-/// by the opposite one, and one that lands is hidden only below the surface under it, since it comes from its cell
-/// and not from the sky. Absent, the field fills a cell about each view.</param>
+/// by the opposite one, and one that lands takes no shelter, since it comes from its cell and not from the sky: it
+/// lands on whatever its view shows below it. Absent, the field fills a cell about each view.</param>
 /// <param name="Accelerates">Whether a particle starts each crossing of the cell's fastest axis at rest and gathers
 /// speed steadily, crossing in the time <paramref name="Velocity"/> gives, as a thing let fall does: its speed there
 /// runs from nothing to twice the velocity's. Absent is false, a steady drift.</param>
@@ -233,7 +232,7 @@ public sealed record WorldRenderParticles(
     float Fade = 0.25f,
     float Phase = 0f,
     uint Seed = 0u,
-    bool Lands = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderParticleLanding? Lands = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderParticleBurst? Burst = null,
     [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? At = null,
     bool Accelerates = false,
@@ -263,27 +262,20 @@ public sealed record WorldRenderParticleBurst(
     /// <summary>The most particles one landing throws (<see cref="SdfParticles.MaxBurst"/>).</summary>
     public const int MaxCount = SdfParticles.MaxBurst;
 }
-/// <summary>The window of the world's ground lattice the renderer follows each frame: the height of the highest
-/// surface of the world's solid field over every column of a square round the first view's eye, derived beside the
-/// frame, cached by content and shared with the world's maps. The render passes read it to tell what stands over a
-/// point: a particle that lands (<see cref="WorldRenderParticles.Lands"/>) and a shading program's
-/// <c>surface.overhead</c>. Presentation only. Bodies and other moving things are no part of the solid field, so they
-/// shelter nothing, and a view far from the first reads nothing over any point.</summary>
-/// <param name="Reach">How far the window reaches each way from the eye, positive. The window is derived a few metres
-/// wider, and one round the eye takes its place as the eye moves.</param>
-/// <param name="Cell">The edge of one column, in <c>[0.05, 4]</c>: finer follows smaller covers and costs more to
-/// derive and carry. Absent is a quarter of a metre.</param>
-/// <param name="Top">The height a column's search starts from: a column holds the highest surface below it. Absent is
-/// 300.</param>
-public sealed record WorldRenderGround(
-    [property: DocumentUnit("m")] float Reach,
-    [property: DocumentUnit("m")] float Cell = 0.25f,
-    [property: DocumentUnit("m")] float Top = 300f
-) {
-    /// <summary>The most columns along a window's side: a reach and cell that ask more are refused.</summary>
-    public const int MaxColumns = 512;
-    /// <summary>The height below which no column's search looks for a surface, in metres.</summary>
-    public const float Bottom = -100f;
+/// <summary>How an emitter's particles land (<see cref="WorldRenderParticles.Lands"/>). A particle that falls behind the
+/// surface its view shows stops where its path crossed in front of that surface, and throws its burst there along the
+/// surface's normal. The world's shelter from the way the field drifts is a depth layer of the world's shadow solution
+/// drawn along the emitter's velocity over a box as wide as its cell about each view, holding everything the frame draws,
+/// moving things included: no particle falls in its shadow, a shading program reads it as <c>surface.sheltered</c>, and
+/// a speaker hears the listener's (<c>listener.sheltered</c>). The first landing emitter whose cell follows the views
+/// draws the shelter; an anchored one takes none. Presentation only.</summary>
+/// <param name="Texels">The texels along each side of the shelter's layer, a power of two from
+/// <see cref="MinTexels"/> through <see cref="MaxTexels"/>: finer follows thinner covers. Absent is 512.</param>
+public sealed record WorldRenderParticleLanding(int Texels = 512) {
+    /// <summary>The fewest texels a side <see cref="Texels"/> takes.</summary>
+    public const int MinTexels = 128;
+    /// <summary>The most texels a side <see cref="Texels"/> takes.</summary>
+    public const int MaxTexels = 4096;
 }
 
 /// <summary>The world's render-lever defaults — the boot values <c>Puck.World.WorldRenderSettings</c> wakes on and the
@@ -347,9 +339,6 @@ public sealed record WorldRenderGround(
 /// <param name="Particles">The world's particle emitters (<see cref="WorldRenderParticles"/>), at most
 /// <see cref="WorldRenderParticles.MaxEmitters"/>, each a field of generated particles drawn about every view. Rows merge
 /// across imports by name. Absent draws none.</param>
-/// <param name="Ground">The window of the world's ground lattice the renderer follows (<see cref="WorldRenderGround"/>),
-/// which tells a landing particle and a shading program what stands over a point. Absent derives none, and every reader
-/// finds nothing over any point.</param>
 /// <param name="Nested">What a nested view gives up at each presented size (<see cref="WorldNestedViewQuality"/>). Absent
 /// gives up nothing.</param>
 /// <param name="RayQueries">Whether the indirect volume's background rays (its probe trace, the relight's shadow rays
@@ -409,7 +398,6 @@ public sealed record WorldRenderDefaults(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderShadowCoverage? ShadowCoverage = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldRenderLane>? Lanes = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldRenderParticles>? Particles = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderGround? Ground = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Puck.World.Authoring.ShadeReference? Shade = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldDeviceProfile>? Devices = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldNestedViewQuality>? Nested = null,

@@ -587,7 +587,6 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_PARTICLE_EMITTER_YAW_WORD", value: SdfFrameSampled.EmitterYawWord);
         declarations.Count(name: "SDF_PARTICLE_EMITTER_SHADE_WORD", value: SdfFrameSampled.EmitterShadeWord);
         declarations.Count(name: "SDF_PARTICLE_MAX_BURST", value: SdfFrameSampled.MaxBurst);
-        declarations.Count(name: "SDF_FRAME_SAMPLED_GROUND_BASE_WORD", value: SdfFrameSampled.TableGroundBaseWord);
         declarations.Count(name: "SDF_FRAME_SAMPLED_FIELD_BASE_WORD", value: SdfFrameSampled.TableFieldBaseWord);
         declarations.Count(name: "SDF_FRAME_SAMPLED_LANE_KEYS_WORD", value: SdfFrameSampled.TableLaneKeysWord);
         declarations.Count(name: "SDF_FRAME_SAMPLED_LANE_KEY_WORDS", value: SdfFrameSampled.LaneKeyWords);
@@ -600,14 +599,6 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_SHADE_FIELD_LAYERS_WORD", value: SdfFrameSampled.FieldLayersWord);
         declarations.Count(name: "SDF_SHADE_FIELD_ORIGIN_WORD", value: SdfFrameSampled.FieldOriginWord);
         declarations.Count(name: "SDF_SHADE_FIELD_CELL_WORD", value: SdfFrameSampled.FieldCellWord);
-        declarations.Count(name: "SDF_GROUND_HEADER_WORDS", value: SdfFrameSampled.GroundHeaderWords);
-        declarations.Count(name: "SDF_GROUND_MIN_X_WORD", value: SdfFrameSampled.GroundMinXWord);
-        declarations.Count(name: "SDF_GROUND_MIN_Z_WORD", value: SdfFrameSampled.GroundMinZWord);
-        declarations.Count(name: "SDF_GROUND_CELL_WORD", value: SdfFrameSampled.GroundCellWord);
-        declarations.Count(name: "SDF_GROUND_COLUMNS_WORD", value: SdfFrameSampled.GroundColumnsWord);
-        declarations.Count(name: "SDF_GROUND_ROWS_WORD", value: SdfFrameSampled.GroundRowsWord);
-        declarations.Count(name: "SDF_GROUND_HIGHEST_WORD", value: SdfFrameSampled.GroundHighestWord);
-        declarations.Real(name: "SDF_GROUND_NONE", value: SdfFrameSampled.GroundNone);
         declarations.Tuning(name: "SDF_PARTICLE_LIGHT_SCALE", value: SdfWorldPackage.ParticleLightScale);
         declarations.Count(name: "SDF_PARTICLE_LIGHT_TEXEL_WORDS", value: SdfWorldPackage.ParticleLightTexelWords);
         declarations.Count(name: "SDF_MESH_LEVEL_SHIFT", value: SdfKernelInterfaces.MeshLevelShift);
@@ -642,6 +633,10 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_SHADOW_BLOCK_APRON", value: SdfKernelInterfaces.MeshShadowBlockApron);
         declarations.Count(name: "SDF_SHADOW_BLOCK_LAYER_WORDS", value: SdfWorldPackage.ShadowBlockLayerWords);
         declarations.Count(name: "SDF_SHADOW_BLOCK_FLAGS_ONLY_SHIFT", value: SdfKernelInterfaces.MeshShadowBlockFlagsOnlyShift);
+        declarations.Bits(name: "SDF_SELECTION_GLASS_CASTS_FLAG", value: SdfKernelInterfaces.MeshSelectionGlassCastsFlag);
+        declarations.Count(name: "SDF_SHADOW_WINDOW_EDGE", value: SdfKernelInterfaces.ShadowWindowEdge);
+        declarations.Count(name: "SDF_SHADOW_WINDOW_ROW_SHIFT", value: SdfKernelInterfaces.ShadowWindowRowShift);
+        declarations.Count(name: "SDF_SHADOW_WINDOW_STRIDE_SHIFT", value: SdfKernelInterfaces.ShadowWindowStrideShift);
         declarations.Section(title: "The irradiance volume's probe record and read (SdfMeshIrradianceProbe).");
         declarations.Count(name: "SDF_MESH_IRRADIANCE_PROBE_WORDS", value: SdfMeshIrradianceProbe.ProbeWords);
         declarations.Count(name: "SDF_MESH_IRRADIANCE_CELL_WORD", value: SdfMeshIrradianceProbe.CellWord);

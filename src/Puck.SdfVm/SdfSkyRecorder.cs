@@ -224,6 +224,8 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
 
         m_work.Write(passSet: set, recording: recording);
         BindPorts(recording: in recording, set: set, tables: tables);
+        // The shelter a falling particle is hidden by, the layer the frame block's cover camera was drawn from.
+        tables.WriteShadowCover(set: set, binding: m_sets.BindingOf(member: SdfWorldPackage.MeshShadowCover), view: index);
         BindScreens(frame: frame, recording: in recording, set: set, tables: tables);
         BindInfinityViews(sky: frame.Sky, view: frame.Views[index], recording: in recording, set: set, tables: tables);
         var pipeline = tables.Pipeline(kernel: m_kernel);

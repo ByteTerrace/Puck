@@ -553,10 +553,15 @@ public sealed record SdfFrame(
         get => m_content.Particles;
         init => m_content = (m_content with { Particles = value });
     }
-    /// <inheritdoc cref="SdfFrameContent.Ground"/>
-    public SdfGroundLattice? Ground {
-        get => m_content.Ground;
-        init => m_content = (m_content with { Ground = value });
+    /// <inheritdoc cref="SdfFrameContent.Listener"/>
+    public System.Numerics.Vector3? Listener {
+        get => m_content.Listener;
+        init => m_content = (m_content with { Listener = value });
+    }
+    /// <inheritdoc cref="SdfFrameContent.Shelter"/>
+    public SdfListenerShelter? Shelter {
+        get => m_content.Shelter;
+        init => m_content = (m_content with { Shelter = value });
     }
     /// <inheritdoc cref="SdfFrameContent.ShadeFields"/>
     public IReadOnlyList<SdfShadeField> ShadeFields {

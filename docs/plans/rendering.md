@@ -27,7 +27,6 @@ Measure the prewarmed player build on the RTX 2060 at 1920×1080 (`table=rtx2060
 - **P21 — A pixel's own gloss before views:** a material's glossiest point is its program's (`SdfShadeGloss`), so the reflection pass traces every pixel of a row that can be wet, the dry ground under the waystation's porch included, and views scales those rays' share to nothing. Tracing only the pixels whose written lobe is glossy needs the surface phase's roughness before the reflection pass runs. Check: in the waystation, `world.counters gpu pass sdf.world$views-reflections` counts no rays under the porch while the pools keep theirs.
 - **P22 — Light in the air:** one function lights a point in the air through its lights' shadows, for particles and every sample of a bounded medium ([the design](#p22-light-arriving-at-a-point-in-the-air)).
 - **P23 — Generated particles:** a full-scale particle light on the high tier, and a diagonal drip line, both to read ([what is left](#p23-generated-particles-what-is-left)).
-- **P24 — Rain shelter:** a depth entry along the rain's way replaces the ground window for landing, a surface's shelter, drips and the listener ([the design](#p24-rain-shelter-along-the-way-the-rain-falls)).
 
 ## P14: bake quality
 
@@ -582,9 +581,10 @@ own depth) and the probes past the cascades; each ranged light of the point's li
 the point and the occluders; and the volume's indirect light there. Each term by the air's phase (`sdfAirPhase`). The
 particle pass calls it at a streak's middle in place of `sdfParticleIncident`, and a bounded medium's march calls it at
 its samples (every sample, or every few with the light held between, by the medium's `steps`), replacing
-`SdfVolumeLight`'s centre rows. The composite's set gains the cascade images and the probe tables it reads, and the
-cascade helpers leave the surface stage (`passes/sdf-surface-stage.hlsli`, which needs a face normal for each) for a
-header both include.
+`SdfVolumeLight`'s centre rows. The composite's set gains the light cascades' images and the probe tables it reads (its
+block already carries the whole cascade set, `SdfFrameBlock.WriteInto`, and it binds the cover entry), and the
+volumetric tap joins the shared cascade helpers (`frame/sdf-shadow-cascade.hlsli`), which the surface stage and the
+cover's readers include.
 
 **Neutral default and authored surface.** None new: the lights' own `shadows` flags and the medium's `steps` decide.
 
@@ -606,62 +606,6 @@ texel (`particles { budget, lightTexel }`), and an emitter's cell turns (`yaw`).
   bar holds it. *Check:* the reading names its window, and captures show streaks a pixel wide.
 - *A drip line along a diagonal edge.* The waystation's drip lines lie along the world's axes. *Check:* a lab drip line
   across them drops from the whole lip and not beside it.
-
-## P24: rain shelter along the way the rain falls
-
-**The gaps.** The ground window (`WorldGroundWindow`, `WorldGroundHeights`, `frame/sdf-ground-lattice.hlsli`) answers
-what stands over a point for the rain, and its shape limits every reader:
-
-- It holds one height a column, the highest. Nothing blows in under an overhang from its open side, a floor under a
-  roof is never rained on however the wind leans, and a drop born under a roof (a drip) has no ground to land on.
-- It holds the static field only (the presentation query field), so a body, a cart or a moving platform shelters
-  nothing.
-- It follows the first view's eye (`WorldFramePresenter` passes `m_frameViews[0]`), so a second view far from it reads
-  open ground everywhere.
-- A landing particle walks its path back through at most eight columns (`sdfParticleShadowed`), so thin cover farther
-  upwind is missed, and a burst is thrown as if the surface faced up.
-- A speaker cannot read the cover over the listener, so the rain's hiss is as loud under the porch as in the yard;
-  only an authored bed at a typed centre and radius (`rainfallPatter`) knows where a roof is.
-
-**The questions.** Two, which the ground window answered together. Is a point open to the sky along the way the rain
-falls? And where does a falling thing first meet a surface?
-
-**What answers them today.** The ground window answers both, for the rain (static, one height, the first view). The
-world's shadow solution (`SdfWorldShadows`) answers the first for each shadowing directional light: depth layers drawn
-along the light's way over a box about each view's anchor, from the meshes the frame draws, kept by rectangles where a
-caster moves, and read by every view. Each view's own visibility records (the surface pass's ray distance and normal a
-pixel) answer the second for everything the view shows, which is every landing anyone can see. The map's top-down
-picture keeps `WorldGroundHeights`: a map asks for the ground's height, not for shelter.
-
-**The design.**
-- *Cover* is a depth entry of the world's shadow solution drawn along a landing emitter's transport direction rather
-  than a light's, over a box about each view's anchor as wide as the emitter's cell. It holds everything the frame
-  draws, moving casters included, and follows every view. A falling particle in its shadow is not drawn. A shade
-  program's `surface.overhead` becomes `surface.sheltered` (0 open to 1 covered), the entry's filtered visibility at
-  the surface point, so slanted rain wets under an eave exactly as far as it falls. The listener's shelter is the
-  share of the entry's texels about the listener that are covered, read back once a frame, which a speaker's gain binds
-  as `listener.sheltered`.
-- *Landing* reads the view's depth: a particle whose closed form stands behind the surface its pixel shows walks back
-  along its path in screen space to where it crossed in front of it, which gives the time since it landed (the burst's
-  age, as today's closed form) and the place; the burst leaves along that pixel's normal from its visibility record.
-  An anchored emitter (a drip) takes no cover test, since it comes from under its eave, and lands the same way on
-  whatever its view shows below its lip. A landing no view can see throws no burst anyone could see.
-
-The ground window and its sampled-table section are deleted with their last reader; the map producer keeps
-`WorldGroundHeights`.
-
-**Neutral default and authored surface.** No landing emitter, no entry: nothing is drawn and `surface.sheltered`
-reads open. `render.ground` gives way to the emitter's own `lands { texels }` (the cover entry's resolution over its
-cell).
-
-**Budget.** A still world draws a cover entry once; a walking body costs the rectangles its shelter sweeps, as a
-shadow does. One 512² depth layer a view's anchor (1 MiB). Landing costs a particle a few depth reads where today it
-reads up to eight ground columns. The readback is one value a frame.
-
-**Done when.** In the waystation, a leaning downpour wets a strip under the porch's open side and the floor deeper in
-stays dry (`world.view.pick` reads the wetness at both); a body standing in the open leaves a dry shadow at its feet;
-the eaves' drips land on the cobbles under the lip; the hiss drops under the porch (`audio.mix.render` beside the
-yard's); a second view across the yard reads its own shelter.
 
 ## Deferred to the end
 

@@ -27,6 +27,13 @@ public interface IWorldAudioFrameFeed : IWorldAudioCueSink {
     /// <param name="seats">The per-slot resolved view-camera poses (the listener policy's candidates).</param>
     /// <param name="deltaSeconds">The clock advance since the previous publish.</param>
     AudioSnapshot Publish(ReadOnlySpan<DynamicTransform> transforms, ReadOnlySpan<WorldSeatCameraPose> seats, float deltaSeconds);
+    /// <summary>Gets where the latest publish placed the listener, in world space, or <see langword="null"/> before the
+    /// first.</summary>
+    Vector3? ListenerPosition { get; }
+    /// <summary>Gets or sets the listener's shelter (<c>listener.sheltered</c>), from zero in the open to one wholly
+    /// covered, which a feed's <see cref="WorldSpeakerFeed.Open"/> and <see cref="WorldSpeakerFeed.Sheltered"/> shares
+    /// follow from the next publish.</summary>
+    float ListenerSheltered { get; set; }
     /// <summary>Reconciles the derived emitter table against a delivered definition.</summary>
     /// <param name="definition">The delivered definition.</param>
     void ReconcileSpeakers(WorldDefinition definition);

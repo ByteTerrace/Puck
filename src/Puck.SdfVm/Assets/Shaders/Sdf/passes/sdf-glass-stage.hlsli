@@ -52,7 +52,7 @@ groupshared uint sdfGlassClusterLights[SDF_MAX_CLUSTER_LIGHTS];
 #include "../field/sdf-shapes.hlsli"
 #include "../shade/shade-layers.hlsli"
 #include "../isa/sdf-shade.hlsli"
-#include "../frame/sdf-ground-lattice.hlsli"
+#include "../frame/sdf-shadow-cascade.hlsli"
 #include "../shade/sdf-transport.hlsli"
 #include "../frame/sdf-pixel.hlsli"
 #include "sdf-views-probes.hlsli"
@@ -552,8 +552,8 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                         hit, barycentric, reuseDir, nearDrawDirection);
                     sdfShadeSet_surface_geometricNormal(shadeStamp, face);
                     sdfShadeSet_paint_coverage(shadeStamp, paintCoverage);
-                    if ((sdfShadeReadsOf(shadeBinding) & SDF_SHADE_READ_OVERHEAD) != 0u) {
-                        sdfShadeSet_surface_overhead(shadeStamp, sdfGroundOverhead(sdfGroundWindowLoad(), surfacePoint, face));
+                    if ((sdfShadeReadsOf(shadeBinding) & SDF_SHADE_READ_SHELTERED) != 0u) {
+                        sdfShadeSet_surface_sheltered(shadeStamp, sdfShadowCoverSheltered(surfacePoint, face));
                     }
                     if (!hasNearDirection) {
                         nearRecord = hit.record;

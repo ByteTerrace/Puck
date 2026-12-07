@@ -14,7 +14,9 @@
 //                    the bed's hollows, runs downhill along its channels and leaves by its drains, and the pools of a
 //                    row whose wet look names it (`rainWet.water`) stand where it is deep.
 //   rainfallHiss, rainfallBody, rainfallPatter
-//                    the levels of the rain's three voices, for a world that passes `sound`.
+//                    the levels of the rain's three voices, for a world that passes `sound`. Each follows how covered
+//                    the listener stands (`listener.sheltered`): the hiss and the body fall under a roof, and the
+//                    patter sounds only there.
 //
 // From the console: `rainfall.set <0..1>`.
 
@@ -31,9 +33,10 @@ import "shading"
 //                        starts at a third of it. A pool is `poolRoughness` smooth and lies level.
 //   rings                how steep the rings a drop leaves in a pool are, each `ringSize` metres across at its widest
 //                        and gone in `ringSeconds`.
-//   cover                the metres of anything overhead at which a surface is dry. Under a quarter of it the
-//                        surface is soaked, so the ground window's own roughness at a lip or on a slope dries nothing.
 //   sides                the share of the wetting an upright face takes.
+// A surface the rain cannot reach stays dry: it wets by how open it stands to the way the rain falls
+// (`1 - surface.sheltered`, the world's shelter the falling streaks draw), so leaning rain wets under an eave as far as
+// it falls.
 let rainWet = {
   roughness: 0.3
   specular: 0.06
@@ -46,7 +49,6 @@ let rainWet = {
   rings: 0.5
   ringSize: 0.3
   ringSeconds: 0.9
-  cover: 0.5
   sides: 0.45
   seed: 9173
 }
@@ -69,15 +71,12 @@ function rainFlowRing(q, seed, turn, travel) = let phase = fraction(turn) in
 let weight = 1 - abs((2 * phase) - 1) in
 mix(rainRing(q - travel * fraction(turn + 0.5), seed, turn), rainRing(q - travel * phase, seed, turn), weight)
 
-// How open a surface is to the falling rain: 1 in the open, 0 under `cover` metres of anything overhead.
-function rainOpen(overhead, cover) = 1 - smoothstep(cover * 0.25, cover, overhead)
-
 // The wet film on a row: placed after the row's own program in its `shade` list, it darkens what that program wrote
 // and moves its gloss toward the film's, by how wet the world is (the render lane named `wetLane`) and how open the
-// surface is to the sky (`surface.overhead`, the render's ground window).
-shade template wetted(wetRoughness, wetSpecular, darken, cover, sides, structural wetLane = "rainfallWet") {
+// surface is to the falling rain (`1 - surface.sheltered`).
+shade template wetted(wetRoughness, wetSpecular, darken, sides, structural wetLane = "rainfallWet") {
   surface {
-    let open = rainOpen(surface.overhead, cover)
+    let open = 1 - surface.sheltered
     let amount = saturate(lane(wetLane)) * open * mix(sides, 1, saturate(surface.normal.y))
     albedo: material.albedo * mix(1, darken, amount)
     roughness: mix(material.roughness, wetRoughness, amount)
@@ -96,7 +95,6 @@ shade template pooled(
   rings,
   ringSize,
   ringTurns,
-  cover,
   sides,
   seed,
   structural water,
@@ -108,7 +106,7 @@ shade template pooled(
   surface {
     let wetness = saturate(lane(wetLane))
     let raining = saturate(lane(rainLane))
-    let open = rainOpen(surface.overhead, cover)
+    let open = 1 - surface.sheltered
     let up = saturate(surface.normal.y)
     let amount = wetness * open * mix(sides, 1, up)
     // Water stands level over the surface's relief, so a pool follows the face's own facing, not the normal an earlier
@@ -151,7 +149,7 @@ function rainWetted(base, wet = rainWet, wetLane = "rainfallWet", rainLane = "ra
 base with {
   shade [
     base.shade ?? null,
-    wetted(wet.roughness, wet.specular, wet.darken, wet.cover, wet.sides, wetLane: wetLane),
+    wetted(wet.roughness, wet.specular, wet.darken, wet.sides, wetLane: wetLane),
     ((wet.water != null) ? pooled(
       wet.specular,
       wet.darken,
@@ -160,7 +158,6 @@ base with {
       wet.rings,
       wet.ringSize,
       clockCycles(wet.ringSeconds),
-      wet.cover,
       wet.sides,
       wet.seed,
       water: wet.water,
@@ -179,7 +176,7 @@ base with {
 //   runSeconds        the seconds a run takes to slide that distance on an upright pane.
 //   runs              the share of the lines that carry a run on an upright pane; a level pane carries none.
 //   depth             how steep a drop's sides are: at one, a drop stands a quarter of its radius tall.
-//   cover             as `rainWet`'s.
+// A pane beads as far as it stands open to the falling rain, as `rainWet`'s surfaces wet.
 let rainBeads = {
   beadSize: 0.025
   beads: 0.6
@@ -188,7 +185,6 @@ let rainBeads = {
   runSeconds: 2.5
   runs: 0.5
   depth: 1
-  cover: 0.5
   seed: 6131
 }
 
@@ -215,8 +211,8 @@ step(unit(h.y), share) * max(head, 0.4 * tail)
 // drops standing on it and the runs sliding down it, so the pane bends what shows through it. A drop stands a quarter of
 // its radius tall and a run a quarter of its half-width, as water on glass does, so at a `depth` of one a drop's rim
 // leans about 27 degrees and its crown lies flat: the bead bends the sky behind it rather than mirroring what is under
-// the pane. It follows the world's wetness (the render lane named `wetLane`) and the pane's openness to the sky (`surface.overhead`),
-// and a drop under about two pixels wide fades to flat.
+// the pane. It follows the world's wetness (the render lane named `wetLane`) and how open the pane stands to the falling
+// rain (`1 - surface.sheltered`), and a drop under about two pixels wide fades to flat.
 shade template beaded(
   beadSize,
   beads,
@@ -225,12 +221,11 @@ shade template beaded(
   runTurns,
   runs,
   depth,
-  cover,
   seed,
   structural wetLane = "rainfallWet"
 ) {
   surface {
-    let amount = saturate(lane(wetLane)) * rainOpen(surface.overhead, cover)
+    let amount = saturate(lane(wetLane)) * (1 - surface.sheltered)
     let face = surface.geometricNormal
     let fall = [0, -1, 0] + (face * face.y)
     let steep = length(fall)
@@ -261,7 +256,6 @@ function rainBeaded(base, look = rainBeads, wetLane = "rainfallWet") = base with
       clockCycles(look.runSeconds),
       look.runs,
       look.depth,
-      look.cover,
       look.seed,
       wetLane: wetLane
     )
@@ -285,10 +279,11 @@ shade template streaked(hold) {
 // is darker than the sky and glows where a lamp lights it. A drop throws most of a lamp's light onward (`phase`), so
 // the rain between the viewer and a lamp is the brightest.
 //
-// A drop lands: none falls under a roof or through the ground, which the render's ground window tells it (`reach`
-// metres round the eye, a column every `cell`). Where it lands it throws `splash` droplets up and outward for
-// `splashLife` seconds at up to `splashSpeed`. `drips` is the drops in a cubic metre under a dripping edge
-// (`rainfallDrips`) once the surfaces are wet through.
+// A drop lands: it stops on whatever it falls onto, and none falls where the world shelters it from the way the rain
+// leans, a layer of the world's shadows drawn along `velocity`, `shelter` texels a side over the streaks' cell, which
+// moving things, the viewer's own body among them, shelter as roofs do. Where it lands it throws `splash` droplets off
+// the surface for `splashLife` seconds at up to `splashSpeed`. `drips` is the drops in a cubic metre under a dripping
+// edge (`rainfallDrips`) once the surfaces are wet through.
 //
 // `drop` is the shade program a streak's light is written by (its `particle` phase), or null for the engine's own: a
 // drop's emission and scatter, spread over its streak. `streaked(hold)` is the standard's other.
@@ -303,8 +298,7 @@ template rainfall(
   phase = 0.8,
   drop = null,
   seed = 7411,
-  reach = 16,
-  cell = 0.25,
+  shelter = 512,
   splash = 3,
   splashLife = 0.16,
   splashSpeed = 1.5,
@@ -357,9 +351,10 @@ template rainfall(
   }
 
   // `sound` is the rain's voice, three levels at a downpour (1 is a patch at full scale): `hiss`, the bright rush of
-  // the drops in the open air; `body`, the low roar under it; and `patter`, the drumming on a cover, which sounds
-  // where the world places a `rainfallPatter`. The hiss and the body are heard everywhere. The world's own `audio`
-  // section chooses the listener and the master level.
+  // the drops in the open air; `body`, the low roar under it; and `patter`, the drumming on a cover. Each follows how
+  // covered the listener stands from the way the rain falls (`listener.sheltered`): under cover the hiss keeps
+  // `hissSheltered` of its level and the body `bodySheltered`, and the patter, silent in the open, sounds in full. The
+  // world's own `audio` section chooses the listener and the master level.
   if sound != null {
     state {
       world {
@@ -374,7 +369,13 @@ template rainfall(
       }
     ]
     speakers [
-      for voice in [{ name: "hiss", level: "state.rainfallHiss" }, { name: "body", level: "state.rainfallBody" }] {
+      for voice in [
+        { name: "hiss", level: "state.rainfallHiss", open: 1, sheltered: (sound.hissSheltered ?? 0.3) }
+        { name: "body", level: "state.rainfallBody", open: 1, sheltered: (sound.bodySheltered ?? 0.7) }
+        { name: "patter-low", level: "state.rainfallPatter", open: 0, sheltered: 1 }
+        { name: "patter-mid", level: "state.rainfallPatter", open: 0, sheltered: 1 }
+        { name: "patter-high", level: "state.rainfallPatter", open: 0, sheltered: 1 }
+      ] {
         {
           $type: "bed"
           name: $"rainfall-{voice.name}"
@@ -385,6 +386,8 @@ template rainfall(
             source { $type: "synth", patchId: $"rainfall-{voice.name}" }
             channel: "mix"
             gain: voice.level
+            open: voice.open
+            sheltered: voice.sheltered
           }
         }
       }
@@ -421,10 +424,6 @@ template rainfall(
       { name: "rainfallWet", value: "state.rainfallWet" }
       { name: "rainfall", value: "state.rainfall" }
     ]
-    ground {
-      reach: reach
-      cell: cell
-    }
     particles [
       {
         name: "rainfall"
@@ -438,7 +437,7 @@ template rainfall(
         phase: phase
         shade [drop]
         seed: seed
-        lands: true
+        lands { texels: shelter }
         burst { count: splash, life: splashLife, speed: splashSpeed, lift: 0.75 }
       }
     ]
@@ -456,34 +455,11 @@ template rainfall(
   ]
 }
 
-// The drumming of the rain on a cover, heard under it: three voices of drops striking at their own wandering rates,
-// full within `inner` metres of `center` and gone at `radius`. Its level is the world's `rainfallPatter` row, so the
-// world calls `rainfall` with a `sound`. A world calls it once a cover, each with its own `name`.
-template rainfallPatter(name, center, radius, inner = 0) {
-  speakers [
-    for voice in ["low", "mid", "high"] {
-      {
-        $type: "bed"
-        name: $"{name}-{voice}"
-        center: center
-        radius: radius
-        innerRadius: inner
-        feed {
-          source { $type: "synth", patchId: $"rainfall-patter-{voice}" }
-          channel: "mix"
-          gain: "state.rainfallPatter"
-        }
-      }
-    }
-  ]
-}
-
 // The drips off one edge: an eave's lip, a sill, a beam. `from` and `to` are the edge's ends in the world, and a drop
-// lets go anywhere along it and falls to `floor` under `gravity`, landing on whatever stands under it with a splash
-// of `splash` droplets. How many are in the air is the world's `rainfallDrips` row. The drops fill a box `depth` deep
-// under the edge, turned to lie along it whichever way it runs; the box must stand in the open, a ground column clear
-// of the roof it drips from, since a drop under cover has no ground to land on. A world calls it once an edge, each
-// with its own `name`.
+// lets go anywhere along it and falls toward `floor` under `gravity`, landing on whatever its view shows below the lip
+// with a splash of `splash` droplets. How many are in the air is the world's `rainfallDrips` row. The drops fill a box
+// `depth` deep under the edge, turned to lie along it whichever way it runs; they come from under the edge, so the
+// world's shelter does not hide them. A world calls it once an edge, each with its own `name`.
 template rainfallDrips(
   name,
   from,
@@ -528,7 +504,7 @@ template rainfallDrips(
         scatter: scatter
         phase: phase
         seed: seed
-        lands: true
+        lands {}
         burst { count: splash, life: splashLife, speed: splashSpeed, lift: 0.7 }
       }
     ]

@@ -318,9 +318,7 @@ public record CompiledRule(string Name, ActionTriggerMode Mode, CompiledGate Gat
             into.Add(item: new CellAccess(Key: default, RowOrdinal: pool.DomainRowOrdinal));
             into.Add(item: new CellAccess(Key: default, RowOrdinal: pool.GenerationRowOrdinal));
         }
-        foreach (var effect in Effects) {
-            effect.CollectReads(into: into);
-        }
+        RuleEffects.CollectReads(effects: Effects, into: into);
     }
     /// <summary>Enumerates the root effects in every branch the rule or its extension can run.</summary>
     public virtual IEnumerable<IRuleEffect> EffectArms() => Effects;

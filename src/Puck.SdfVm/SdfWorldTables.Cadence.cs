@@ -91,7 +91,7 @@ public sealed partial class SdfWorldTables {
         SdfWorldPackage.ShadowSlots, SdfWorldPackage.ShadowRoles, SdfWorldPackage.ShadowSlotCount, SdfWorldPackage.ShadowFadeCount,
         SdfWorldPackage.DisableSoftShadows, SdfWorldPackage.SurfaceQuality, SdfWorldPackage.MeshShadowCascades, SdfWorldPackage.MeshShadowCount,
         SdfWorldPackage.MeshShadowParameters, SdfWorldPackage.MeshShadowTexels, SdfWorldPackage.MeshShadowSlopes,
-        SdfWorldPackage.MeshShadowRoles,
+        SdfWorldPackage.MeshShadowRoles, SdfWorldPackage.MeshShadowCoverCamera, SdfWorldPackage.MeshShadowCoverTexels,
     ]);
 
     // A view's signature inputs, built once for each frame the view's passes read (InputsOf): its pass block

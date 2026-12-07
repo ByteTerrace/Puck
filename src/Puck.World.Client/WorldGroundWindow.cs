@@ -15,7 +15,7 @@ public readonly record struct WorldGroundReach(float Cell, float Top, float Bott
 /// <summary>
 /// A window of the world's ground lattice that follows a focus (<see cref="WorldGroundHeights"/>): the square of a reach
 /// either side of the focus, derived on a few workers beside the caller, nearest the focus first. The one follower every
-/// reader of the ground round a moving point shares (a minimap round its body, the renderer round its eye).
+/// reader of the ground round a moving point shares (a minimap round its body).
 /// <para>A new field, a change of what the window covers, or a focus that has moved its slack from where the window
 /// started, starts a window round the focus and stops the derivation of the one before. A window shares every tile it
 /// has in common with the last, and with any other window of its cell, through the lattice's own tiles, so a step costs

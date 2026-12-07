@@ -123,12 +123,12 @@ public sealed partial class WorldCreationInstances {
         m_rateShadowsKnown = true;
 
         foreach (var reader in frame.DisplayDemand.Observers) {
-            if (reader.Kind != SdfDisplayDemandKind.Rendered || !reader.ReadsShadows) { continue; }
+            if (!SdfMeshShadowCascades.ReadBy(frame: frame, reader: in reader)) { continue; }
             var view = reader.View;
             var cascades = SdfMeshShadowCascades.Fit(frame: frame, view: view);
-            // The distant map draws the static scene alone.
-            for (var cascade = 0; cascade < SdfMeshShadowCascades.DistantEntry; cascade++) {
-                if (cascades.Holds(index: cascade)) {
+            // The distant map draws the static scene alone; every other entry, the cover among them, draws what moves.
+            for (var cascade = 0; cascade < SdfMeshShadowCascades.MaxEntries; cascade++) {
+                if ((cascade != SdfMeshShadowCascades.DistantEntry) && cascades.Holds(index: cascade)) {
                     m_rateShadows.Add(item: (view, SdfMeshCull.OfLightBox(cascade: cascades[cascade])));
                 }
             }

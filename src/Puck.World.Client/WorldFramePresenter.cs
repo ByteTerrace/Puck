@@ -201,8 +201,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
     // The analytic occluders the world's creations cast, appended to the authored ones each frame.
     private readonly WorldCreationOccluders m_creationOccluders = new();
-    // The ground window the boot world's frames carry (render.ground).
-    private readonly WorldFrameGround m_ground = new();
+    // The shelter about the audio listener the world's shadow solution reads back, which the audio director's feeds follow.
+    private readonly SdfListenerShelter m_listenerShelter = new();
     private readonly WorldShadeFields m_shadeFields = new();
     // Per-frame scratch for the listener policy: each joined seat's resolved view-camera pose, slot-indexed.
     private readonly WorldSeatCameraPose[] m_seatCameraPoses = new WorldSeatCameraPose[PlayerRoster.MaxSlots];
@@ -2426,6 +2426,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // frame, from the produce path where render poses are already resolved. The presentation delta ages the
         // transient cue pool (visual-only clock use — audio is presentation).
         m_audio.PresentRoutedAudio(mirror: (TryRoutedView(index: out _, scene: out var audioScene, view: 0) ? audioScene.Mirror : null));
+        // The renderer's latest reading of the shelter about the listener, a frame or two behind (SdfListenerShelter).
+        m_audio.ListenerSheltered = m_listenerShelter.Sheltered;
         _ = m_audio.Publish(
             deltaSeconds: deltaSeconds,
             seats: m_seatCameraPoses,
@@ -2516,8 +2518,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 // render.lanes at the presented tick, resolved with the sky through the state mirror.
                 WorldLanes = lighting.Lanes,
                 Particles = lighting.Particles,
-                // render.ground round the first view's eye, as far as its derivation has landed.
-                Ground = m_ground.Follow(eye: ((m_frameViews.Count > 0) ? m_frameViews[0].Camera.Position : Vector3.Zero), field: m_client.StaticField, ground: m_client.Definition.Render.Ground),
+                // Where the audio listener stands, and the reading its shelter comes back in (listener.sheltered).
+                Listener = m_audio.ListenerPosition,
+                Shelter = m_listenerShelter,
                 // The lattice rows the shade programs read, at the presented state.
                 ShadeFields = m_shadeFields.Follow(definition: m_client.Definition, mirror: m_client.StateMirror),
                 // The world lanes' names, which the shade programs' lane reads find their lanes by.

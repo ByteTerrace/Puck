@@ -105,6 +105,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         (SdfMeshShadowCascades.SecondEntry, true, SdfWorldTables.WorldBinding(member: SdfWorldPackage.MeshShadowSecondExit)),
         (SdfMeshShadowCascades.DistantEntry, false, SdfWorldTables.WorldBinding(member: SdfWorldPackage.MeshShadowDistant)),
         (SdfMeshShadowCascades.DistantEntry, true, SdfWorldTables.WorldBinding(member: SdfWorldPackage.MeshShadowDistantExit)),
+        (SdfMeshShadowCascades.CoverEntry, false, SdfWorldTables.WorldBinding(member: SdfWorldPackage.MeshShadowCover)),
     ];
     // Each entry's glass extinction and the member a compute pass reads it through.
     private static readonly (int Entry, string Member)[] OpticalBindings = [

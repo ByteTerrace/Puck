@@ -69,9 +69,6 @@ public sealed partial class SdfWorldTables {
     internal IReadOnlyList<string> ParticleIdentities => m_particleIdentities;
     // The shading tail's particle bindings the emitter section was written with (m_particleShadeRevision).
     private int m_sampledParticleShadeRevision = -1;
-    // The ground window the table was last packed from.
-    private SdfGroundLattice? m_frameSampledGround;
-    private int m_groundBase;
     private IReadOnlyList<SdfShadeField>? m_frameSampledFields;
     private int m_shadeFieldBase;
     private int m_shadeCellWords;
@@ -101,7 +98,7 @@ public sealed partial class SdfWorldTables {
     /// the latest pack's last).</summary>
     /// <returns>One line.</returns>
     public string DescribeFrameSampled() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-        handler: $"frame-sampled words={(m_frameSampledRegion.ShadowBytes / sizeof(uint))} displacements={(m_frameSampledProgram?.Displacements.Count ?? 0)} form-bands={m_formBandCount} motes={FormMoteTotal} emitters={m_particleEmitters.Count} particles={ParticleTotal} ground={(m_frameSampledGround?.Columns ?? 0)}x{(m_frameSampledGround?.Rows ?? 0)} shade-fields={(m_frameSampledFields?.Count ?? 0)} moved-words={FrameSampledMoved.Words} moving-packs={FrameSampledMoved.Packs} last-moved={FrameSampledMovedWords}");
+        handler: $"frame-sampled words={(m_frameSampledRegion.ShadowBytes / sizeof(uint))} displacements={(m_frameSampledProgram?.Displacements.Count ?? 0)} form-bands={m_formBandCount} motes={FormMoteTotal} emitters={m_particleEmitters.Count} particles={ParticleTotal} shade-fields={(m_frameSampledFields?.Count ?? 0)} moved-words={FrameSampledMoved.Words} moving-packs={FrameSampledMoved.Packs} last-moved={FrameSampledMovedWords}");
 
     // Immutable frame inputs carry their revision by reference. A relocated section is refreshed at its new address.
     // Live fields instead collect their own cell windows while their source and journal are locked together.
@@ -110,7 +107,6 @@ public sealed partial class SdfWorldTables {
         var programMoved = !ReferenceEquals(objA: program, objB: m_frameSampledProgram);
         var bandsMoved = (programMoved || !ReferenceEquals(objA: frame.FormBands, objB: m_frameSampledBands));
         var particlesMoved = !ReferenceEquals(objA: frame.Particles, objB: m_frameSampledParticles);
-        var groundMoved = !ReferenceEquals(objA: frame.Ground, objB: m_frameSampledGround);
         var fieldsMoved = !ReferenceEquals(objA: frame.ShadeFields, objB: m_frameSampledFields);
         var lanesMoved = !ReferenceEquals(objA: frame.LaneKeys, objB: m_frameSampledLaneKeys);
         var fieldCount = Math.Min(val1: frame.ShadeFields.Count, val2: SdfFrameSampled.MaxFields);
@@ -129,8 +125,7 @@ public sealed partial class SdfWorldTables {
         var bandWords = (m_formBandCount * SdfFrameSampled.BandWords);
         var emitterBase = checked((bandBase + bandWords));
         var emitterWords = (m_particleEmitters.Count * SdfFrameSampled.EmitterWords);
-        var groundBase = checked((emitterBase + emitterWords));
-        var fieldBase = checked((groundBase + (frame.Ground?.Words ?? 0)));
+        var fieldBase = checked((emitterBase + emitterWords));
         var fieldWords = ((fieldCount == 0) ? 0 : checked((1 + (fieldCount * SdfFrameSampled.FieldHeaderWords))));
 
         if (fieldsMoved) {
@@ -180,17 +175,11 @@ public sealed partial class SdfWorldTables {
             moved += WriteSampled(word: emitterBase, words: scratch);
             m_sampledParticleShadeRevision = m_particleShadeRevision;
         }
-        if ((groundMoved || (groundBase != m_groundBase)) && (frame.Ground is { } ground)) {
-            var scratch = SampledScratch(words: ground.Words);
-
-            ground.Write(words: scratch);
-            moved += WriteSampled(word: groundBase, words: scratch);
-        }
         if (fieldCount > 0) {
             moved += PackShadeFields(fields: frame.ShadeFields, count: fieldCount, start: fieldBase, headerWords: fieldWords,
                 headersMoved: (fieldsMoved || (fieldBase != m_shadeFieldBase)));
         }
-        if (bandsMoved || particlesMoved || groundMoved || fieldsMoved || lanesMoved || (bandBase != m_formBandBase)) {
+        if (bandsMoved || particlesMoved || fieldsMoved || lanesMoved || (bandBase != m_formBandBase)) {
             Span<uint> header = stackalloc uint[SdfFrameSampled.TableHeaderWords];
 
             header[SdfFrameSampled.TableBandCountWord] = ((uint)m_formBandCount);
@@ -200,7 +189,6 @@ public sealed partial class SdfWorldTables {
             header[SdfFrameSampled.TableEmitterCountWord] = ((uint)m_particleEmitters.Count);
             header[SdfFrameSampled.TableEmitterBaseWord] = ((uint)emitterBase);
             header[SdfFrameSampled.TableParticleTotalWord] = ((uint)ParticleTotal);
-            header[SdfFrameSampled.TableGroundBaseWord] = ((frame.Ground is null) ? 0u : (uint)groundBase);
             header[SdfFrameSampled.TableFieldBaseWord] = ((fieldCount == 0) ? 0u : (uint)fieldBase);
             for (var lane = 0; (lane < SdfFrameSampled.LaneKeyWords); lane++) {
                 header[(SdfFrameSampled.TableLaneKeysWord + lane)] = ((lane < frame.LaneKeys.Count) ? frame.LaneKeys[lane] : 0u);
@@ -218,12 +206,10 @@ public sealed partial class SdfWorldTables {
         m_frameSampledSet = frame.Sampled;
         m_frameSampledBands = frame.FormBands;
         m_frameSampledParticles = frame.Particles;
-        m_frameSampledGround = frame.Ground;
         m_frameSampledFields = frame.ShadeFields;
         m_frameSampledLaneKeys = frame.LaneKeys;
         m_formBandBase = bandBase;
         m_sampledEmitterBase = emitterBase;
-        m_groundBase = groundBase;
         m_shadeFieldBase = fieldBase;
     }
     private Span<uint> SampledScratch(int words) {

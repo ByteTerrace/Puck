@@ -361,12 +361,12 @@ public static class SdfUpdateRateCounts {
     /// <summary>Counts each animated placed creation's pose a frame held.</summary>
     public static readonly WorkKind PlacementsHeld = new(name: "sdf.rates.placements.held", unit: "placements", workClass: WorkClass.Pacing);
     /// <summary>The counters of each entry of a world's shared shadows (<see cref="SdfWorldShadows"/>), indexed by entry
-    /// (<see cref="SdfMeshShadowCascades.NearEntry"/> through <see cref="SdfMeshShadowCascades.DistantEntry"/>): each
+    /// (<see cref="SdfMeshShadowCascades.NearEntry"/> through <see cref="SdfMeshShadowCascades.CoverEntry"/>): each
     /// upload that drew the entry's static layer whole or completed a redraw (<c>static</c>), that drew one share of a
     /// redraw spread over several frames completing nothing (<c>share</c>), that drew its moving casters over the static
     /// layer (<c>live</c>), and that drew nothing for it (<c>held</c>). They count per world, once an upload, whatever
     /// views read it.</summary>
-    public static IReadOnlyList<SdfShadowEntryCounts> ShadowEntries { get; } = [.. ((string[])["near", "far", "second", "distant"]).Select(selector: static name => new SdfShadowEntryCounts(
+    public static IReadOnlyList<SdfShadowEntryCounts> ShadowEntries { get; } = [.. SdfMeshShadowCascades.EntryNames.Select(selector: static name => new SdfShadowEntryCounts(
         Static: new WorkKind(name: $"sdf.rates.shadow-{name}.static", unit: "uploads", workClass: WorkClass.Pacing),
         Share: new WorkKind(name: $"sdf.rates.shadow-{name}.share", unit: "uploads", workClass: WorkClass.Pacing),
         Live: new WorkKind(name: $"sdf.rates.shadow-{name}.live", unit: "uploads", workClass: WorkClass.Pacing),

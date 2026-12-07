@@ -131,6 +131,10 @@ public sealed class SdfKernelInterfaces {
     /// row (bits 8 to 15) that makes a dispatch rewrite the blocks' glass flags alone, leaving their planes and bounds
     /// (<c>passes/sdf-shadow-blocks.comp.hlsl</c>).</summary>
     public const int MeshShadowBlockFlagsOnlyShift = 16;
+    /// <summary>The flag of a cascade selection's third control word (<c>passes/sdf-mesh-occlusion.comp.hlsl</c>) that
+    /// draws every glass draw into the cascade's depth as an opaque caster and none into an extinction: a layer of what
+    /// stops falling things rather than light (the cover entry). Above the argument phases the word's low bits hold.</summary>
+    public const uint MeshSelectionGlassCastsFlag = (1u << 16);
     /// <summary>The depth layer the shadow block reduction reads.</summary>
     public const string ShadowBlocksDepth = "shadowBlocksDepth";
     /// <summary>The exit layer the shadow block reduction reads.</summary>
@@ -140,6 +144,20 @@ public sealed class SdfKernelInterfaces {
     public const string ShadowBlocksOptical = "shadowBlocksOptical";
     /// <summary>The block bounds the shadow block reduction writes (<see cref="SdfWorldPackage.MeshShadowNearBlocks"/>).</summary>
     public const string ShadowBlocksWritten = "shadowBlocksRW";
+    /// <summary>The texels along each side of the square of a shadow layer the shadow window copies
+    /// (<c>passes/sdf-shadow-window.comp.hlsl</c>), which one group of the copy reads.</summary>
+    public const int ShadowWindowEdge = 32;
+    /// <summary>The bit of the shadow window's pushed index its first texel's row starts at, above the column in the
+    /// bits below it: twelve bits each, so a layer of up to 4096 texels a side.</summary>
+    public const int ShadowWindowRowShift = 12;
+    /// <summary>The bit of the shadow window's pushed index its stride less one starts at, eight bits: the layer texels
+    /// between two of the square's.</summary>
+    public const int ShadowWindowStrideShift = 24;
+    /// <summary>The depth layer the shadow window reads.</summary>
+    public const string ShadowWindowDepth = "shadowWindowDepth";
+    /// <summary>The words the shadow window writes: each texel's stored depth, as a float's bits, in row order from the
+    /// window's first texel, and a negative depth for a texel past the layer's edge.</summary>
+    public const string ShadowWindowWritten = "shadowWindowRW";
     /// <summary>The first selection mark word in the raster selection's counts, past every portal sight verdict (one a
     /// screen), the drawn-triangle words and the vertex words: on a marked frame each draw a phase emits a command for ORs
     /// its level plus one into <see cref="MeshMarkBits"/> bits, the lowest draw in the lowest bits.</summary>
@@ -260,6 +278,11 @@ public sealed class SdfKernelInterfaces {
             Read(element: ShaderValueType.Uint, name: ShadowBlocksOptical),
             Written(element: ShaderValueType.Uint, name: ShadowBlocksWritten),
         ], pushesIndex: true);
+        // The window's pushed index is its first texel (ShadowWindowRowShift); one group copies the whole window.
+        ShadowWindow = new ShaderInterface(name: "sdf-shadow-window", members: [
+            ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: ShadowWindowDepth, type: ShaderValueType.Float4),
+            Written(element: ShaderValueType.Uint, name: ShadowWindowWritten),
+        ], pushesIndex: true);
         WorldParameters = ShaderPipelineParameterLayout.ForPackage(
             config: null,
             pushesIndex: true,
@@ -356,6 +379,7 @@ public sealed class SdfKernelInterfaces {
             (IncludePath(shaderInterface: ProbeTraceRays), ProbeTraceRays),
             (IncludePath(shaderInterface: ProbeRelightRays), ProbeRelightRays),
             (IncludePath(shaderInterface: ShadowBlocks), ShadowBlocks),
+            (IncludePath(shaderInterface: ShadowWindow), ShadowWindow),
             (IncludePath(shaderInterface: OpticsParameters.Interface), OpticsParameters.Interface),
             (IncludePath(shaderInterface: World), World),
             (IncludePath(shaderInterface: MeshBake), MeshBake),
@@ -432,6 +456,9 @@ public sealed class SdfKernelInterfaces {
     /// <summary>Gets the shadow block reduction's interface: the layer pair it reads, the entry's glass extinction and
     /// the block bounds it writes.</summary>
     public ShaderInterface ShadowBlocks { get; }
+    /// <summary>Gets the shadow window's interface: the depth layer it reads and the words it copies a square of it
+    /// into, for the host to read back.</summary>
+    public ShaderInterface ShadowWindow { get; }
     /// <summary>The camera's optical tail: the bloom filters and the display pass, independent of scene and bake tables.</summary>
     public ShaderPipelineParameterLayout OpticsParameters { get; }
     /// <summary>Gets the field's instruction set's stamp, which <see cref="MeshBake"/> carries in place of

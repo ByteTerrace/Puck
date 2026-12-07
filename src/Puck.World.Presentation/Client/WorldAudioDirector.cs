@@ -172,6 +172,15 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
     /// document master gain until the <c>world.volume</c> session lever engages, the lever thereafter (see
     /// <see cref="SetMasterVolume"/>).</summary>
     public int MasterGainQ16 { get; private set; } = 65536;
+    /// <summary>Gets where the latest publish placed the listener, in world space, or <see langword="null"/> before the
+    /// first: the point a presentation asks the renderer for the listener's shelter about.</summary>
+    public Vector3? ListenerPosition { get; private set; }
+    /// <summary>Gets or sets the listener's shelter (<c>listener.sheltered</c>): the share of the world's shelter layer
+    /// about the listener that is covered, from zero in the open to one wholly covered, which a feed that names an
+    /// <see cref="WorldSpeakerFeed.Open"/> or <see cref="WorldSpeakerFeed.Sheltered"/> share scales its gain by from the
+    /// next publish. A presentation sets it from the renderer's reading; zero, the default, reads open, so an offline
+    /// mix and a world with no shelter hear every feed in the open.</summary>
+    public float ListenerSheltered { get; set; }
 
     /// <summary>Gets the synthesizer a world's <c>tunes</c> row plays through, made from the tune's audio document; the
     /// composition root supplies the machine that synthesizes it. Without one a tune plays silent and is reported.</summary>
@@ -787,6 +796,7 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
     }
     private void AdmitSpeaker(EmitterPlan plan, WorldSpeaker speaker, int index, string signatureToken) {
         plan.Gain = speaker.Feed.Gain;
+        plan.Shelter = (speaker.Feed.FollowsShelter ? speaker.Feed : null);
         plan.GainSite = new WorldValueSite(Index: index, Inner: "feed", Section: "speakers");
         Admit(plan: plan, signatureToken: signatureToken);
     }
@@ -873,6 +883,8 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
         m_babbleFiredTotal++;
     }
     private static int GainQ16(float gain) => ((int)FixedQ4816.FromDouble(value: gain).Value);
+    // A Q16 gain scaled by its feed's share at the listener's shelter, the share itself quantized to Q16.
+    private static int ShelteredGainQ16(int gainQ16, float share) => ((int)((((long)gainQ16) * GainQ16(gain: share)) >> 16));
     private bool HasPatch(string patchId) => TryFindPatch(patchId: patchId, patch: out _);
     private static string PatchHash(WorldDefinition definition, string patchId) {
         foreach (var patch in definition.Patches) {
@@ -1634,6 +1646,7 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
             y: (listener.Position.Y.Value / 65536f),
             z: (listener.Position.Z.Value / 65536f)
         );
+        ListenerPosition = listenerEye;
         var elapsedFrames = ElapsedFrames(deltaSeconds: deltaSeconds);
 
         // Gain revision gate: literal gains never re-resolve; bound gains re-resolve only when mirror revision/installs/
@@ -1832,7 +1845,7 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
                     MaxRadius: plan.MaxRadius,
                     Curve: plan.Curve,
                     FadeFrames: plan.FadeFrames,
-                    GainQ16: plan.GainQ16,
+                    GainQ16: ((plan.Shelter is { } feed) ? ShelteredGainQ16(gainQ16: plan.GainQ16, share: feed.ShareAt(sheltered: ListenerSheltered)) : plan.GainQ16),
                     Channel: plan.Channel,
                     Source: plan.Source
                 );
@@ -2409,6 +2422,9 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
         public long FadeOutRemainingFrames;
         public int GainQ16;
         public BindableScalar? Gain;
+        // The feed whose share of the gain follows the listener's shelter (WorldSpeakerFeed.ShareAt), or null for one
+        // that plays its gain wherever the listener stands.
+        public WorldSpeakerFeed? Shelter;
         public WorldValueSite GainSite;
         public bool GainInitialized;
         public AudioChannel Channel;

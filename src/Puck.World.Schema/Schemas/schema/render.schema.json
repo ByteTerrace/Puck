@@ -866,9 +866,21 @@
             "default": 0
           },
           "lands": {
-            "description": "Whether a particle lands on the world\u0027s ground window (WorldRenderGround): one below the highest surface over it, along the way it came, is not drawn, so none falls under a roof or through the ground. Absent is false: a particle is hidden only by the surfaces a view draws in front of it. In a world with no ground window nothing stands over any particle.",
-            "type": "boolean",
-            "default": false
+            "description": "How a particle lands (WorldRenderParticleLanding): it stops on the surface its view shows where it falls behind it, and none falls where the world shelters it from the way the field drifts. Absent, nothing lands: a particle is hidden only by the surfaces a view draws in front of it.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "texels": {
+                "description": "The texels along each side of the shelter\u0027s layer, a power of two from MinTexels through MaxTexels: finer follows thinner covers. Absent is 512.",
+                "type": "integer",
+                "default": 512
+              }
+            },
+            "additionalProperties": false,
+            "default": null,
+            "title": "WorldRenderParticleLanding"
           },
           "burst": {
             "description": "What a particle throws where it lands (WorldRenderParticleBurst). Absent throws nothing. Read only while Lands.",
@@ -911,7 +923,7 @@
           },
           "at": {
             "$ref": "./common.schema.json#/$defs/DocumentVector3",
-            "description": "The world position the cell stands at: every view draws that one cell, whose density is cut, holding its size, where it would pass the frame\u0027s share of particles. A particle that leaves it by one face returns by the opposite one, and one that lands is hidden only below the surface under it, since it comes from its cell and not from the sky. Absent, the field fills a cell about each view.",
+            "description": "The world position the cell stands at: every view draws that one cell, whose density is cut, holding its size, where it would pass the frame\u0027s share of particles. A particle that leaves it by one face returns by the opposite one, and one that lands takes no shelter, since it comes from its cell and not from the sky: it lands on whatever its view shows below it. Absent, the field fills a cell about each view.",
             "default": null
           },
           "accelerates": {
@@ -939,35 +951,6 @@
         "title": "WorldRenderParticles"
       },
       "default": null
-    },
-    "ground": {
-      "description": "The window of the world\u0027s ground lattice the renderer follows (WorldRenderGround), which tells a landing particle and a shading program what stands over a point. Absent derives none, and every reader finds nothing over any point.",
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "reach": {
-          "description": "How far the window reaches each way from the eye, positive. The window is derived a few metres wider, and one round the eye takes its place as the eye moves.",
-          "type": "number"
-        },
-        "cell": {
-          "description": "The edge of one column, in [0.05, 4]: finer follows smaller covers and costs more to derive and carry. Absent is a quarter of a metre.",
-          "type": "number",
-          "default": 0.25
-        },
-        "top": {
-          "description": "The height a column\u0027s search starts from: a column holds the highest surface below it. Absent is 300.",
-          "type": "number",
-          "default": 300
-        }
-      },
-      "required": [
-        "reach"
-      ],
-      "additionalProperties": false,
-      "default": null,
-      "title": "WorldRenderGround"
     },
     "shade": {
       "$ref": "./common.schema.json#/$defs/ShadeReference",

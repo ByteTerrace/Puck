@@ -27,6 +27,8 @@ public static class SdfWorldInterfaces {
     public static ShaderInterfaceLayout ProbeRelightRaysLayout { get; } = new(Recorded.ProbeRelightRays);
     /// <summary>The shadow block reduction's resources.</summary>
     public static ShaderInterfaceLayout ShadowBlocksLayout { get; } = new(Recorded.ShadowBlocks);
+    /// <summary>The shadow window's resources.</summary>
+    public static ShaderInterfaceLayout ShadowWindowLayout { get; } = new(Recorded.ShadowWindow);
 
     /// <summary>Gets the stamp the SDF kernels' interfaces carry for this build's instruction set:
     /// <see cref="SdfIsaHlsl.StampOf"/> of <see cref="SdfIsaFingerprint.Value"/>.</summary>
