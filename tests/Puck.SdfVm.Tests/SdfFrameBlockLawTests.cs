@@ -67,6 +67,8 @@ public sealed class SdfFrameBlockLawTests {
         // This fixture reads neither clock, lanes nor edges; the targeted read-flag law covers their nonzero cases.
         SdfWorldPackage.FlowClock, SdfWorldPackage.WorldLanes, SdfWorldPackage.InkEdges,
         SdfWorldPackage.ShadePrograms, SdfWorldPackage.ShadeDefault, SdfWorldPackage.ShadeView, SdfWorldPackage.ShadeIdentity, SdfWorldPackage.ShadeDemand,
+        // The view binds no programs of its own, so its gloss reads its materials' rows (row 23) and names no table.
+        SdfWorldPackage.ShadeGloss,
         // The fixture's view carries no clip, and keeps no trail, which the recorder's temporal values carry.
         SdfWorldPackage.ViewClip, SdfWorldPackage.HistoryTrail,
         // The views filter and bins passes alone read the widths, and their recorder writes them from the frame's plan

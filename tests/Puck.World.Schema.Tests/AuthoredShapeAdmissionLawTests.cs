@@ -354,7 +354,8 @@ public sealed class AuthoredShapeAdmissionLawTests {
                         Spacing: Vector3.One
                     ),
                 ],
-                scale: Vector3.One,
+                // Within its cell, so the refusal is the copy budget's and not an inner wall's.
+                scale: new Vector3(value: 0.4f),
                 type: SdfSolidPrimitive.Sphere
             )
         );
@@ -375,7 +376,8 @@ public sealed class AuthoredShapeAdmissionLawTests {
                         Spacing: Vector3.One
                     ),
                 ],
-                scale: Vector3.One,
+                // Within its cell, so the refusal is the copy budget's and not an inner wall's.
+                scale: new Vector3(value: 0.4f),
                 type: SdfSolidPrimitive.Sphere
             )
         );
