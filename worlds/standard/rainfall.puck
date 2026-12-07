@@ -109,9 +109,8 @@ shade template pooled(
   sides,
   seed,
   structural water,
-  structural flux,
-  structural streams,
-  flowStrength,
+  structural flux = ["runoffFluxX", "runoffFluxZ"],
+  structural flowStrength = 0,
   structural wetLane = "rainfallWet",
   structural rainLane = "rainfall"
 ) {
@@ -131,14 +130,16 @@ shade template pooled(
     let pool = reach * smoothstep(standing / 3, standing, depth)
     let falling = pool * raining
     let turn = clock * ringTurns
-    let drift = streams ?
-      (0 < falling ? [field(flux[0], surface.position), 0, field(flux[1], surface.position)] * flowStrength : [0, 0, 0]) :
-      [0, 0, 0]
+    let drift = (0 < flowStrength) ? (0 < falling ? [
+      field(flux[0], surface.position)
+      0
+      field(flux[1], surface.position)
+    ] * flowStrength : [0, 0, 0]) : [0, 0, 0]
     let travel = drift / max(1, length(drift))
-    let slope = 0 < falling ?
-      (0 < dot(travel, travel) ?
-        gradient(surface.position, q => rainFlowRing([q.x, 0, q.z] / ringSize, seed + uint(1), turn, travel)) :
-        gradient(surface.position, q => rainRing([q.x, 0, q.z] / ringSize, seed + uint(1), turn))) : [0, 0, 0]
+    let slope = 0 < falling ? (0 < dot(travel, travel) ? gradient(
+      surface.position,
+      q => rainFlowRing([q.x, 0, q.z] / ringSize, seed + uint(1), turn, travel)
+    ) : gradient(surface.position, q => rainRing([q.x, 0, q.z] / ringSize, seed + uint(1), turn))) : [0, 0, 0]
     // The film darkened the row by `amount`; a pool darkens it as a soaked surface whatever the film reached.
     albedo: material.albedo * (mix(1, darken, max(amount, pool)) / mix(1, darken, amount))
     roughness: mix(material.roughness, poolRoughness, pool)
@@ -152,7 +153,11 @@ shade template pooled(
 // water they stand in (`wet.water`). The row itself carries the wet film's gloss, the values the reflection pass reads to decide
 // which surfaces mirror the screen, and the program restores the row's own where the surface is dry. `wetLane` and
 // `rainLane` name the render lanes holding the wetness and how hard it rains, `rainfall`'s own.
-function rainWetted(base, wet = rainWet, wetLane = "rainfallWet", rainLane = "rainfall") = base with {
+function rainWetted(base, wet = rainWet, wetLane = "rainfallWet", rainLane = "rainfall") = let motion = {
+  flux: wet.flux ?? rainWet.flux
+  strength: wet.flowStrength ?? 0
+} in
+base with {
   roughness: wet.roughness
   specular: wet.specular
   shade [
@@ -179,9 +184,8 @@ function rainWetted(base, wet = rainWet, wetLane = "rainfallWet", rainLane = "ra
       wet.sides,
       wet.seed,
       water: wet.water,
-      flux: wet.flux ?? rainWet.flux,
-      streams: 0 < (wet.flowStrength ?? 0),
-      flowStrength: wet.flowStrength ?? 0,
+      flux: motion.flux,
+      flowStrength: motion.strength,
       wetLane: wetLane,
       rainLane: rainLane
     ) : null)
@@ -632,22 +636,27 @@ template rainfallRunoff(
             )
           ]),
           [
-          transform(
-            when: [{ field: runoffCover, comparison: Equal, value: 0 }],
-            then: [
-              { field: runoffWater, op: Add, value { row: "runoffInflow" } }
-            ]
-          )
-          flow(field: runoffWater, rate: flow, over: [runoffFallX, runoffFallZ, runoffRelief, runoffChannel, runoffCover], flux: [runoffFluxX, runoffFluxZ])
-          decay(field: runoffWater, rate: { row: "runoffSoak" })
-          transform(
-            when: [
-              { field: runoffDrain, comparison: Greater, value: 0.5 }
-            ],
-            then: [
-              { field: runoffWater, op: Set, value: 0 }
-            ]
-          )
+            transform(
+              when: [{ field: runoffCover, comparison: Equal, value: 0 }],
+              then: [
+                { field: runoffWater, op: Add, value { row: "runoffInflow" } }
+              ]
+            )
+            flow(
+              field: runoffWater,
+              rate: flow,
+              over: [runoffFallX, runoffFallZ, runoffRelief, runoffChannel, runoffCover],
+              flux: [runoffFluxX, runoffFluxZ]
+            )
+            decay(field: runoffWater, rate: { row: "runoffSoak" })
+            transform(
+              when: [
+                { field: runoffDrain, comparison: Greater, value: 0.5 }
+              ],
+              then: [
+                { field: runoffWater, op: Set, value: 0 }
+              ]
+            )
           ]
         )
       )
@@ -725,7 +734,7 @@ template rainfallRunoff(
       table runoffCover: Fixed domain(cellsOf(topology: runoff)) field(
         initial: 0,
         min: 0,
-        max: ((coverTop == null) ? 0 : (coverTop - origin[1])),
+        max: ((coverTop == null) ? 1 : (coverTop - origin[1])),
         heightScale: 1,
         simulationOnly: true,
         paint: ((coverTop == null) ? [] : [{ $type: "cover", top: coverTop }])

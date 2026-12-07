@@ -26,6 +26,10 @@ public sealed partial class WorldDocument {
         var changed = (whole ? WorldDocumentInputs.All : WorldDocumentInputs.Changed(after: candidate, before: previous));
         var solids = changed.Intersect(other: SolidInputsOf(definition: previous));
 
+        if (changed.Contains(input: WorldDocumentInput.StateWorld) && (SamplesCover(definition: previous) != SamplesCover(definition: candidate))) {
+            solids = solids.With(input: WorldDocumentInput.StateWorld);
+        }
+
         return new WorldProductPlan(
             Addons: changed.Intersect(other: (m_addonInputs ?? WorldDocumentInputs.All)),
             Changed: changed,
@@ -51,7 +55,7 @@ public sealed partial class WorldDocument {
     // an undo, a response swap, a checkpoint) keeps them without carrying them.
     private WorldDocumentInputs SolidInputsOf(WorldDefinition definition) {
         if (m_solidInputs is { } held) { return held; }
-        _ = WorldDocumentReads.Record(build: () => RequiresSolidField(definition: definition), inputs: out var requirement);
+        _ = WorldDocumentReads.Record(build: () => NeedsContactOrSightField(definition: definition), inputs: out var requirement);
 
         var inputs = requirement | (m_solids?.BuiltFrom ?? WorldDocumentInputs.None);
 
@@ -66,9 +70,15 @@ public sealed partial class WorldDocument {
 
     // The SDF solid field serves contact, line of sight, and geometry-dependent lattice paint.
     internal static bool RequiresSolidField(WorldDefinition definition) =>
+        (NeedsContactOrSightField(definition: definition) || SamplesCover(definition: definition));
+
+    private static bool NeedsContactOrSightField(WorldDefinition definition) =>
         (WorldContactSelection.RequiresField(collision: definition.Collision) ||
-         WorldTargetSelection.RequiresLineOfSight(definition: definition) ||
-         definition.FieldRegions.Any(predicate: static region => region.Paint?.Any(predicate: static fill => fill is WorldLatticeFill.Cover) == true));
+         WorldTargetSelection.RequiresLineOfSight(definition: definition));
+
+    // Only adding or removing cover's geometry reader changes the requirement. Ordinary row edits reuse the field.
+    private static bool SamplesCover(WorldDefinition definition) =>
+        definition.AuthoredState.Any(predicate: static row => row.Field?.Paint?.Any(predicate: static fill => fill is WorldLatticeFill.Cover) == true);
 
     // Builds the solid field an install's plan asks for, before install, so the warp-free evaluator's excluded-op
     // ceiling is a refusal rather than a constructor throw; a plan that keeps the field answers the live one. The

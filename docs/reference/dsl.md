@@ -1007,7 +1007,7 @@ Read `world.counters physics.fields` to see the process total for paint work. Fo
 one unit per segment tested and noise charges one per octave sampled in each column visited.
 
 A `cover` paint such as `{ $type: "cover", top: 6 }` casts upward from each column centre on the lattice's
-origin plane. It writes the fixed-point height above that plane of the first static contact solid, up to the
+origin plane. It writes the fixed-point height above that plane of the first contact solid, up to the
 world Y coordinate `top`. Open columns receive zero. A hit at the origin plane receives the least positive
 fixed-point value. Every layer of a column receives the same result. The authority paints cover at boot and
 on a reseed, in the same order as the row's other fills.

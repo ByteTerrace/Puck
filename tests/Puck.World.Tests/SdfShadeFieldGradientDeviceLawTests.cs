@@ -58,6 +58,7 @@ public sealed class SdfShadeFieldGradientDeviceLawTests {
         var differences = Dispatch(services: services, kernel: "sdf-shade-field-gradient.comp", extension: extension,
             groups: (uint)points.Length, buffers: [(fields, 4, false), (probes, 16, false)], image: (2, 1));
 
+        Assert.Equal(expected: points.Length, actual: differences.Length);
         Assert.All(collection: differences, action: difference => Assert.InRange(actual: difference.Length(), low: 0f, high: 0.001f));
     }
 }

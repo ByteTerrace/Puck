@@ -551,7 +551,8 @@ template asks for, and throw a splash where they do. `rainfallWet` is how wet th
 rainfall and carried by the render lane of the same name; `rainWetted(row)` wraps a palette row with the `wetted`
 shade program, which darkens and glosses it where it is wet and leaves it dry under cover, and with `pooled`, which
 stands water on level ground where the runoff is deep and rings it where drops fall. `rainWet` is the record of that
-look a row overrides. Its `water` names the lattice row the pools read (`runoffWater`). With a positive
+look a row overrides. Its `water` names the lattice row the pools read (`runoffWater`). A row without `water`
+uses the film alone. With a positive
 `flowStrength`, the rings travel along the X and Z rows named by `flux` (`runoffFluxX` and `runoffFluxZ` by
 default). At zero strength the rings spread where they fall. `rainfallRunoff(origin, size, ...)` is a ground
 lattice on which the rain gathers in a procedural bed's hollows, runs down its fall and its channels, and leaves by its

@@ -216,15 +216,20 @@ public sealed class FieldLattice {
             m_valueRevisions[field]++;
         }
         foreach (var fill in m_input.Paint) {
-            if (fill is not FieldFillInput.DrawMarker) {
-                ApplyPaintFill(
-                    field: fill.Field,
-                    fill: fill,
-                    trackDeltas: false,
-                    worldSeed: worldSeed,
-                    coverQuery: coverQuery
-                );
+            // Draw overwrites earlier paints and reapplies later ones. Leave column searches on a drawn row to
+            // that pass so a reseed casts only once for each cover fill that can affect the result.
+            if ((fill is FieldFillInput.DrawMarker) ||
+                ((fill is FieldFillInput.Cover) && m_input.Paint.Any(predicate: other =>
+                    (other is FieldFillInput.DrawMarker) && (other.Field == fill.Field)))) {
+                continue;
             }
+            ApplyPaintFill(
+                field: fill.Field,
+                fill: fill,
+                trackDeltas: false,
+                worldSeed: worldSeed,
+                coverQuery: coverQuery
+            );
         }
         ClearDeltas();
         m_fullResync = true;
@@ -942,8 +947,7 @@ public sealed class FieldLattice {
         }
     }
     // Mass-conserving directional transport. h_i (m_flowHeights) is snapshotted once per step: this field's own
-    // PREVIOUS-step value (Jacobi, like StepDiffuse) plus every 'over' field's LIVE value -- Flow never writes an
-    // over field, so live and snapshot agree there.
+    // previous value (Jacobi, like StepDiffuse) plus each 'over' field's value before this pass writes any rows.
     //
     // A donor's fair share toward one direction is rate * (its previous-step value / m_flowDirections) -- because
     // rate <= 1, the sum of every direction's share never exceeds a donor's own previous-step value, so a donor can

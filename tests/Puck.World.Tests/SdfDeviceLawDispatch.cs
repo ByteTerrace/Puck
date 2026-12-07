@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Gpu;
-using Puck.Shaders;
 
 namespace Puck.World.Tests;
 

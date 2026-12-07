@@ -154,7 +154,6 @@ public sealed class WorldSolidField : IContactField {
         };
         var baseContactField = ((extraField is null) ? m_field : new UnionField(a: m_field, b: extraField));
         var baseQueryField = ((extraField is null) ? ((IFieldEvaluator)evaluator) : new UnionField(a: evaluator, b: extraField));
-        StaticQuery = (extraField is null) ? evaluator : new FieldWorldQuery(field: baseQueryField);
 
         // One certified box reading of the contact field's solids, the program's and the lattice's: the sweep proves its
         // steps with it and the endpoint solve proves bodies clear with it.
@@ -199,8 +198,7 @@ public sealed class WorldSolidField : IContactField {
             gradientUp: tuning.GradientUp,
             groundedThreshold: tuning.GroundedThreshold,
             maxIterations: tuning.MaxIterations,
-            query: (m_banded is null) ? StaticQuery
-                : ((extraField is null) ? m_banded : new FieldWorldQuery(field: baseContactField)),
+            query: ((extraField is null) ? (((IWorldQuery?)m_banded) ?? evaluator) : new FieldWorldQuery(field: baseContactField)),
             sweep: ((baseBounds is null) ? null : new CertifiedFieldSweep(field: baseBounds)),
             bounds: baseBounds,
             sweepBoundsQueryBudget: FixedFieldContactSolver.DefaultSweepBoundsQueryBudget,
@@ -212,8 +210,6 @@ public sealed class WorldSolidField : IContactField {
     /// roots: geometry that never changes while this field lives and may be read from any thread, so navigation bakes
     /// against it off the authority's tick.</summary>
     public IContactField StaticField { get; }
-    /// <summary>Gets the exact query over authored static solids for geometry-dependent lattice paint.</summary>
-    internal IWorldQuery StaticQuery { get; }
     /// <summary>Gets the analytic collider census measured from the same definition, so the read-back is comparable
     /// whichever provider the world selected, carrying this field's <see cref="WorldContactCensus.SolidBakeHash"/>.</summary>
     public WorldContactCensus Census { get; }

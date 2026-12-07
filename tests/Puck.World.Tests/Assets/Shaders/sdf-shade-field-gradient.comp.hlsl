@@ -1,14 +1,14 @@
+#define SDF_VIEWS_BINNED
+#define SDF_SHADE_EMPTY
 #define sdfFrameSampled unusedFrameSampled
-#include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/isa/sdf-world.interface.hlsli"
+#include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-pixel-pass.hlsli"
 #undef sdfFrameSampled
-#include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/field/sdf-vm.hlsli"
 
 [[vk::binding(0, 3)]] StructuredBuffer<uint> sdfFrameSampled : register(t0, space3);
 [[vk::binding(1, 3)]] StructuredBuffer<float4> probes : register(t1, space3);
 [[vk::binding(2, 3)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> differences : register(u2, space3);
 
-#define SDF_SHADE_EMPTY
-#include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/isa/sdf-shade.hlsli"
+#include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-views-stage.hlsli"
 
 [numthreads(1, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID) {

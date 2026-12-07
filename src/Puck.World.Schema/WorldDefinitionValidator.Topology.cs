@@ -1047,13 +1047,13 @@ public static partial class WorldDefinitionValidator {
                                 errors.Add(item: $"{path}.flux must name two fields in X, Z order.");
                             }
 
-                            var inputs = new HashSet<string>(collection: overNames, comparer: StringComparer.Ordinal) { flow.Field };
+                            var outputs = new HashSet<string>(comparer: StringComparer.Ordinal) { flow.Field };
 
                             for (var axis = 0; (axis < flux.Count); axis++) {
                                 var fluxPath = $"{path}.flux[{axis}]";
                                 var name = flux[axis];
                                 RequireField(name: name, path: fluxPath);
-                                if ((name is not null) && !inputs.Add(item: name)) {
+                                if ((name is not null) && !outputs.Add(item: name)) {
                                     errors.Add(item: $"{fluxPath} must name a distinct output field; '{name}' is already used by this flow.");
                                 }
                             }

@@ -7706,6 +7706,20 @@
                         "null"
                       ],
                       "default": null
+                    },
+                    "flux": {
+                      "description": "The optional pair of rows receiving the signed transfers through each cell, along X and Z.",
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "default": null
                     }
                   },
                   "required": [
@@ -8195,6 +8209,27 @@
                   },
                   "additionalProperties": false,
                   "title": "WorldLatticeFillDraw"
+                },
+                {
+                  "description": "Searches upward from each column of the lattice origin plane in the authority\u0027s solid field.",
+                  "properties": {
+                    "$type": {
+                      "const": "cover"
+                    },
+                    "top": {
+                      "description": "The world Y limit of the search, in metres.",
+                      "type": "number"
+                    },
+                    "field": {
+                      "description": "Gets the filled row\u0027s name -- compile-stamped, never authored inside a trait.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "top"
+                  ],
+                  "additionalProperties": false,
+                  "title": "WorldLatticeFillCover"
                 }
               ],
               "title": "WorldLatticeFill"

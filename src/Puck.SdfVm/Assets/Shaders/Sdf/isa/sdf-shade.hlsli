@@ -1105,7 +1105,7 @@ SdfShadeStamp sdfShadeStamp(SdfMaterialData material, float3 position, float3 la
     sdfShadeSet_surface_normal(stamp, normal);
     sdfShadeSet_surface_curvature(stamp, curvature);
     sdfShadeSet_surface_footprint(stamp, footprint);
-    sdfShadeSet_surface_pixel(stamp, footprint / max(passGroup.displayPixels, 1.0e-6));
+    sdfShadeSet_surface_pixel(stamp, footprint / max(passGroup.displayPixels.x, 1.0e-6));
     sdfShadeSetEdges(stamp, sdfShadeNoEdges());
     sdfShadeSet_surface_rayDirection(stamp, ray);
     sdfShadeSet_surface_contact(stamp, contact);

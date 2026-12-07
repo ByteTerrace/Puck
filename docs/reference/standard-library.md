@@ -1108,9 +1108,10 @@ Values: `questActive`, `questDone`, `questSetAside`, `shareAccepted`, `shareComp
 | Declaration | What it does |
 |---|---|
 | `rainRing(q, seed, turn)` | One drop's ring in a pool, as a height in [-1, 1] for a slope: 'q' in ring cells, 'turn' the shading clock in ring lifetimes. |
+| `rainFlowRing(q, seed, turn, travel)` | Two offset passes take turns carrying a ring downstream. |
 | `rainOpen(overhead, cover)` | How open a surface is to the falling rain: 1 in the open, 0 under 'cover' metres of anything overhead. |
 | `wetted(dryRoughness, drySpecular, wetRoughness, wetSpecular, darken, cover, sides, wetLane = "rainfallWet")` | The wet film on a row: placed after the row's own program in its 'shade' list, it darkens what that program wrote and sets the gloss between the row's dry values and the film's, by how wet the world is (the render lane named 'wetLane') and how open the surface is to the sky ('surface.overhead', the render's ground window). |
-| `pooled(wetSpecular, darken, standing, poolRoughness, rings, ringSize, ringTurns, cover, sides, seed, water, wetLane = "rainfallWet", rainLane = "rainfall")` | The standing water on a wetted row, placed after 'wetted': level ground pools, and a pool lies flat, mirrors, and carries the rings of the drops falling in it, as many as it is raining (the render lane named 'rainLane'). |
+| `pooled(wetSpecular, darken, standing, poolRoughness, rings, ringSize, ringTurns, cover, sides, seed, water, flux = ["runoffFluxX", "runoffFluxZ"], flowStrength = 0, wetLane = "rainfallWet", rainLane = "rainfall")` | The standing water on a wetted row, placed after 'wetted': level ground pools, and a pool lies flat, mirrors, and carries the rings of the drops falling in it, as many as it is raining (the render lane named 'rainLane'). |
 | `rainWetted(base, wet = rainWet, wetLane = "rainfallWet", rainLane = "rainfall")` | A row the rain wets: 'base' with the film after its own program, and the pools after that where the look names the water they stand in ('wet.water'). |
 | `rainBead(q, seed, share, radius = 0.42)` | One bead standing on a pane, as a height in [0, 1]: 'q' in bead cells. |
 | `rainRun(across, along, turn, width, length, share, salt)` | One run sliding down a pane, as a height in [0, 1]: 'across' and 'along' are the point's metres across the pane's slope and down it, 'turn' the shading clock in slides. |
@@ -1122,7 +1123,7 @@ Values: `questActive`, `questDone`, `questSetAside`, `shareAccepted`, `shareComp
 | `rainfallRunoffFall(ends, span, cell)` | A fall as one fill: a row that starts at the fall's whole height and a stroke along the edge it falls to, whose soft edge, as wide as the lattice, ramps every cell down by its distance from that edge. |
 | `rainfallRunoffChannel(channel, base, units)` | One stroke cuts the channel into the bed and interpolates its floor between the two endpoint depths. |
 | `rainfallRunoffRect(area, value)` | A rectangle of the lattice ({ minX, minZ, maxX, maxZ }) holding 'value'. |
-| `rainfallRunoff(origin, size, cell = 0.3, fall = [0, 0], relief = 0.02, hollow = 6, hollows = 0.6, channels = [], channelDepth = 0.15, drains = [], sheltered = [], inflow = 0.00001, wetSoak = 300, drySoak = 40, flow = 0.8, stepTicks = 2, rateHz = 30, seed = 0)` | The water the rain leaves on the ground: a ground lattice of 'cell'-metre cells over the rectangle from 'origin' ([x, y, z], its minimum corner) 'size' metres across ([x, z]), on which the rain gathers, runs downhill and leaves. |
+| `rainfallRunoff(origin, size, cell = 0.3, fall = [0, 0], relief = 0.02, hollow = 6, hollows = 0.6, channels = [], channelDepth = 0.15, drains = [], coverTop = null, inflow = 0.00001, wetSoak = 300, drySoak = 40, flow = 0.8, stepTicks = 2, rateHz = 30, seed = 0)` | The water the rain leaves on the ground: a ground lattice of 'cell'-metre cells over the rectangle from 'origin' ([x, y, z], its minimum corner) 'size' metres across ([x, z]), on which the rain gathers, runs downhill and leaves. |
 
 Values: `rainWet`, `rainfallRunoffUnits`, `rainBeads`.
 

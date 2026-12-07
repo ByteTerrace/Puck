@@ -10,7 +10,7 @@ public sealed partial class WorldTick {
     // At boot the lattice constructor has seeded ordinary paint. A cover needs the compiled solids that were
     // unavailable then, so seed those lattices again in paint order. Whole-state restarts seed every lattice.
     internal void SeedLatticeFields(WorldDefinition definition, bool atBoot = false) {
-        var coverQuery = Host.Population.SolidField?.StaticQuery;
+        var coverQuery = Host.Population.SolidField?.Query;
         var seed = (definition.Generation?.WorldSeed ?? 0UL);
 
         foreach (var region in Host.Population.FieldRegions) {
@@ -79,7 +79,7 @@ public sealed partial class WorldTick {
                 reason: out fireReason
             ),
             worldSeed: worldSeed,
-            coverQuery: Host.Population.SolidField?.StaticQuery
+            coverQuery: Host.Population.SolidField?.Query
         )) {
             throw new InvalidOperationException(message: $"state row '{row.Name}' draw fill {fireReason} (a validated document must still draw when it paints).");
         }
