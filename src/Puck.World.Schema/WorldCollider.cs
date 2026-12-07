@@ -212,14 +212,20 @@ public static class WorldContactSelection {
 /// <remarks>Two colliders are equal when they share one compilation's storage: a collider is compiled once and never
 /// changed, so equal storage is equal geometry, and the comparison neither boxes nor walks the volumes.</remarks>
 public readonly struct FixedWorldCollider : IEquatable<FixedWorldCollider> {
-    private readonly FixedBodyColliderVolume[]? m_volumes;
+    // One compilation's storage: the volumes and what is derived from them once, which every copy of the collider shares.
+    private sealed class Compiled(FixedBodyColliderVolume[] volumes) {
+        public readonly FixedBodyColliderVolume[] Volumes = volumes;
+        public readonly (FixedQ4816 Radius, FixedQ4816 Top) Girth = FixedColliderBounds.Girth(volumes: volumes);
+    }
+
+    private readonly Compiled? m_compiled;
 
     /// <inheritdoc/>
-    public bool Equals(FixedWorldCollider other) => ReferenceEquals(objA: m_volumes, objB: other.m_volumes);
+    public bool Equals(FixedWorldCollider other) => ReferenceEquals(objA: m_compiled, objB: other.m_compiled);
     /// <inheritdoc/>
     public override bool Equals(object? obj) => ((obj is FixedWorldCollider other) && Equals(other: other));
     /// <inheritdoc/>
-    public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o: m_volumes);
+    public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o: m_compiled);
     /// <summary>Returns whether two colliders share one compilation.</summary>
     /// <param name="left">The first collider.</param>
     /// <param name="right">The second collider.</param>
@@ -235,11 +241,15 @@ public readonly struct FixedWorldCollider : IEquatable<FixedWorldCollider> {
     /// change a body's geometry without replacing its collider and refreshing its derived broadphase radius.</summary>
     /// <param name="Volumes">The body-local primitive volumes.</param>
     public FixedWorldCollider(ReadOnlySpan<FixedBodyColliderVolume> Volumes) {
-        m_volumes = Volumes.ToArray();
+        m_compiled = new Compiled(volumes: Volumes.ToArray());
     }
 
     /// <summary>Gets the body-local primitive volumes, empty for a default collider.</summary>
-    public ReadOnlySpan<FixedBodyColliderVolume> Volumes => m_volumes;
+    public ReadOnlySpan<FixedBodyColliderVolume> Volumes => m_compiled?.Volumes;
+    /// <summary>Gets the standing body's girth at unit scale (<see cref="FixedColliderBounds.Girth"/>): the radius of the
+    /// vertical cylinder about its foot that holds every volume and the height of their top above the foot, derived once
+    /// when the collider is compiled; both zero for a default collider.</summary>
+    public (FixedQ4816 Radius, FixedQ4816 Top) Girth => (m_compiled?.Girth ?? default);
 
     /// <summary>Compiles every kit's collider, one entry a kit row.</summary>
     /// <param name="kits">The kit rows.</param>

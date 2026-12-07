@@ -38,9 +38,9 @@ public sealed class WorldDynamicResolutionLawTests {
     public void EveryCeilingThatQuantizesToNativeReconstructsWhileDynamicResolutionIsOn(float scale) {
         var settings = new WorldRenderSettings(defaults: new WorldRenderDefaults()) { RenderScale = scale };
 
-        Assert.Equal(expected: 1d, actual: new SdfViewSnapshot { RenderScale = settings.RenderCeiling }.RenderCeiling);
+        Assert.Equal(expected: 1d, actual: (SdfViewSnapshot.None with { RenderScale = settings.RenderCeiling }).RenderCeiling);
         settings.DynamicResolution = true;
-        var view = new SdfViewSnapshot { RenderScale = settings.RenderCeiling, ResolvedRenderScale = 0.5f };
+        var view = SdfViewSnapshot.None with { RenderScale = settings.RenderCeiling, ResolvedRenderScale = 0.5f };
 
         Assert.Equal(expected: 0.875d, actual: view.RenderCeiling);
         Assert.Equal(expected: 0.5d, actual: view.RenderGrid);

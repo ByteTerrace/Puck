@@ -60,6 +60,9 @@ public sealed partial class SdfWorldResidency : IDisposable {
     // slots, and each glyph-grid provider's answer this frame; all reused, so a steady frame allocates nothing.
     private readonly List<int> m_wantedScreens = [];
     private readonly HashSet<int> m_wantedSeen = [];
+    // The screens that show a source this frame (ShowsSource), decided once by BindScreens' walk of the sources and read
+    // again when it binds the resident slots.
+    private readonly HashSet<int> m_showingSources = [];
     private (float Distance, int Screen)[] m_wantedOrder = [];
     private readonly List<(int Screen, SdfScreenDecalFrame? Decal)> m_screenDecalFrames = [];
 
@@ -1815,6 +1818,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
 
         m_wantedScreens.Clear();
         m_wantedSeen.Clear();
+        m_showingSources.Clear();
         m_screenDecalFrames.Clear();
         if (m_screenSources is { } sources) {
             var sourceScreens = sources.Screens;
@@ -1823,7 +1827,10 @@ public sealed partial class SdfWorldResidency : IDisposable {
                 var screen = sourceScreens[index];
 
                 emitterBase = Math.Max(val1: emitterBase, val2: (screen + 1));
-                if (ShowsSource(sources: sources, screen: screen, frame: frame) && m_wantedSeen.Add(item: screen)) { m_wantedScreens.Add(item: screen); }
+                if (ShowsSource(sources: sources, screen: screen, frame: frame)) {
+                    _ = m_showingSources.Add(item: screen);
+                    if (m_wantedSeen.Add(item: screen)) { m_wantedScreens.Add(item: screen); }
+                }
             }
         }
         // A provider is asked once a frame; a dictionary is walked through its own enumerator, which the interface's would
@@ -1853,7 +1860,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             var screen = tables.ScreenOfSlot(slot: slot);
 
             tables.SetScreenBound(
-                bound: ShowsSource(sources: bound, screen: screen, frame: frame),
+                bound: m_showingSources.Contains(item: screen),
                 screenIndex: screen
             );
             tables.SetScreenMapping(

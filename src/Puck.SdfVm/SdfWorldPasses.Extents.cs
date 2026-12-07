@@ -42,14 +42,14 @@ public sealed partial class SdfWorldPasses {
     }
 
     private sealed partial class Entry {
-        private SdfViewSnapshot Snapshot => (TrySnapshot(snapshot: out var snapshot) ? snapshot : default);
+        private SdfViewSnapshot Snapshot => (TrySnapshot(snapshot: out var snapshot) ? snapshot : SdfViewSnapshot.None);
         // The view's snapshot in its residency's frame, false while the instance resolves no view or its residency has
         // no frame holding one.
         private bool TrySnapshot(out SdfViewSnapshot snapshot) {
             var view = View;
             var views = view?.Residency.Frame?.Views;
 
-            snapshot = ((views is { Count: > 0 }) ? views[Math.Min(val1: view!.Value.View, val2: (views.Count - 1))] : default);
+            snapshot = ((views is { Count: > 0 }) ? views[Math.Min(val1: view!.Value.View, val2: (views.Count - 1))] : SdfViewSnapshot.None);
             return (views is { Count: > 0 });
         }
         // The ceiling the graph's storage is allocated at, which the revision covers with the fragment's choice; the grid

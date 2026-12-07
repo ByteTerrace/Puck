@@ -1,5 +1,4 @@
 using System.Numerics;
-using Puck.Physics;
 using Puck.SdfVm;
 
 namespace Puck.World.Client;
@@ -178,7 +177,7 @@ public sealed class WorldOpeningRipples {
             return (0f, 0f);
         }
 
-        var (radius, top) = FixedColliderBounds.Girth(volumes: collider.Volumes);
+        var (radius, top) = collider.Girth;
         var factor = ((float.IsFinite(f: scale) && (scale > 0f)) ? scale : 1f);
 
         return ((((float)top) * 0.5f * factor), (((float)radius) * factor));

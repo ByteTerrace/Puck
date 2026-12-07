@@ -172,7 +172,7 @@ public sealed partial class WorldScreenBinder {
                 index = 0;
                 while (entry.Indices.ContainsValue(value: index)) { index++; }
                 entry.Indices.Add(key: consumer, value: index);
-                if (index == entry.Views.Count) { entry.Views.Add(item: default); }
+                if (index == entry.Views.Count) { entry.Views.Add(item: SdfViewSnapshot.None); }
             }
             var extent = view.OutputExtent!.Value;
 

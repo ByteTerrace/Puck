@@ -9,11 +9,16 @@ using Puck.SignedDistance;
 namespace Puck.SdfVm;
 
 /// <summary>Describes one viewport slot of an SDF frame: an SDF camera render into the view's own output image, and the
-/// normalized display region a host places that output in.</summary>
+/// normalized display region a host places that output in. An immutable record that every reader of a frame shares by
+/// reference: the many per-frame readers of one field (a view's screen bindings, its scale, its cut) read it in place
+/// rather than copying the whole snapshot.</summary>
 /// <param name="Camera">The camera used to render the view.</param>
 /// <param name="Region">The view's normalized display region, which sizes its output when no host asks for an
 /// extent (the render graph's scheduled extent).</param>
-public readonly record struct SdfViewSnapshot(CameraSnapshot Camera, NormalizedRect Region) {
+public sealed record SdfViewSnapshot(CameraSnapshot Camera, NormalizedRect Region) {
+    /// <summary>Gets a view of nothing, the default camera over an empty region, which a slot that resolves no view yet
+    /// reads.</summary>
+    public static SdfViewSnapshot None { get; } = new(Camera: default, Region: default);
     /// <summary>The camera's resolved optical scatter; absent on intermediate transport views.</summary>
     public CameraBloom? Bloom { get; init; }
     /// <summary>The resolved cost gate. Off allocates no pyramid.</summary>

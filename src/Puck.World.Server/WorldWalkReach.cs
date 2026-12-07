@@ -133,7 +133,7 @@ public static class WorldWalkReach {
         }
 
         var volumes = collider.Volumes.ToArray();
-        var (fixedRadius, fixedTop) = FixedColliderBounds.Girth(volumes: volumes);
+        var (fixedRadius, fixedTop) = collider.Girth;
         var (radius, height) = ((float)fixedRadius, (float)fixedTop);
         var step = Math.Max(val1: 0f, val2: kit.Motion.StepHeight);
         var (seats, seatPoints, seatYaws) = Seats(definition: definition);

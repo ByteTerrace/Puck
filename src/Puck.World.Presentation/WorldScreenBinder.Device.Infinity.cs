@@ -542,7 +542,7 @@ public sealed partial class WorldScreenBinder {
         // When its target last fitted it (FitInfinity), on the stopwatch: a consumer is made at its first fit.
         public long FittedAt { get; set; } = System.Diagnostics.Stopwatch.GetTimestamp();
         public QualityTier Tier { get; set; }
-        public SdfViewSnapshot Viewer { get; set; }
+        public SdfViewSnapshot Viewer { get; set; } = SdfViewSnapshot.None;
         public uint Width { get; set; }
 
         public GpuWorkSample Sample { get; } = new();
