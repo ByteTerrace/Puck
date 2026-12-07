@@ -1,16 +1,32 @@
 // The waystation's sky (waystation.puck): the standard's day cycle under a full deck of soft cloud, held in the first
 // hour of the night. The deck is lit from below, as cloud over a town is, so it stays a value lighter than the
-// hillside. The cloud layer is drawn for the camera only, so the light the yard takes from the sky is the night
-// gradient's behind it: `nightLuminance` is raised to give the yard the deck's cool light, and `cloudColor` darkened by
-// the same factor so the deck shows as it did. A low moon gives the hillside its form and the wet ground its glints,
-// and the lanterns carry the place. A day a hundred times the debug world's length keeps the light still while the
-// place is iterated on. A fragment of its own, as ../still-noon.puck is, since the cycle authors `render` and an
+// hillside, and it lights the place and colours the mist (`cloudVisibility: both`): the yard takes the deck's cool light,
+// and the far ridges fade into the deck they stand against. A low moon gives the hillside its form and the wet ground its
+// glints, and the lanterns carry the place. A day a hundred times the debug world's length keeps the light still while
+// the place is iterated on. A fragment of its own, as ../still-noon.puck is, since the cycle authors `render` and an
 // array-form `state.world`.
 
 import "../../standard/skies"
 
 // The hour the lab holds, as an hour of the day.
 let waystationNight = 20
+// The deck's colour, and the glow behind it: the deck's own light at the horizon, where the clouds thin into the
+// distance, falling to a darker zenith, so the far ground and the mist meet a lit horizon rather than the night's
+// black. It hangs behind the clouds, before the night's air, and lights the place as the deck does.
+let waystationDeck = "#484E68"
+// The luminance, in nits, a colour of one shows at in the deck and the glow.
+let waystationDeckLuminance = 9
+let waystationGlow = gradient(
+  name: "deck-glow",
+  luminance: waystationDeckLuminance,
+  visibility: both,
+  stops: [
+    { elevation: -1, color: "#3A3F55" }
+    { elevation: 0, color: waystationDeck }
+    { elevation: 0.3, color: "#33374A" }
+    { elevation: 1, color: "#1E2130" }
+  ]
+)
 
 dayCycle(
   daySeconds: 86400,
@@ -20,9 +36,11 @@ dayCycle(
   cloudiness: 0.96,
   cloudScale: 5,
   cloudSoftness: 0.55,
-  cloudColor: "#484E68",
-  nightLuminance: 18,
-  moonPeak: 4,
+  cloudColor: waystationDeck,
+  cloudVisibility: both,
+  bodies: [waystationGlow],
+  nightLuminance: waystationDeckLuminance,
+  moonPeak: 10,
   starLuminance: 0
 )
 

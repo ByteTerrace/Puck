@@ -237,7 +237,9 @@ function sunDirection(h, heading, noonElevation) = [
 //
 // The cloud layer's shapes are the world's: `cloudScale` is the size of one cloud cell (a larger number draws larger
 // clouds) and `cloudSoftness` the width of each cloud's edge, from a crisp painted shape near zero to a haze.
-// `cloudColor` tints them, white unless the world says otherwise.
+// `cloudColor` tints them, white unless the world says otherwise. `cloudVisibility` says who sees them: the camera alone
+// by default, or `both`, so the deck also lights the world and colours the fog that reads the sky (a far ridge then fades
+// into the deck it stands against, and an overcast night takes the deck's light).
 //
 // Writing the row moves the time (`world.state.cell.set <clock> $value 0.5` is noon), and its advance holds the sun
 // (`world.row.set state <clock> advance {"perSecondNumerator":0,"perSecondDenominator":1}`) and runs it again (the
@@ -274,7 +276,8 @@ template dayCycle(
   otherLights = [],
   cloudScale = 2,
   cloudSoftness = 0.3,
-  cloudColor = "#FFFFFF"
+  cloudColor = "#FFFFFF",
+  cloudVisibility = camera
 ) {
   let daySun = (daystar ?? star(radius: sunRadius, distance: sunDistance, illuminance: peak, color: noonColor))
   timeline {
@@ -354,7 +357,8 @@ template dayCycle(
             softness: cloudSoftness,
             color: cloudColor,
             drift: [0.02, 0.005],
-            tier: cloudTier
+            tier: cloudTier,
+            visibility: cloudVisibility
           )
         ]
       )
