@@ -58,12 +58,19 @@ bool sdfMeshBendStill(uint record) {
     SdfMaterialFlow flow = sdfMeshBendFlow(record);
     return (sdfMeshBendStrength(record, flow, passGroup.worldLanes) <= 0.0) && (sdfMeshBendStrength(record, flow, previousLanes) <= 0.0);
 }
+// The position the preceding frame's view thinned thinned draws from (sdfMeshThinScale): its camera, the first of its
+// rows, in a pass that thins as SDF_THIN_VIEWER says.
+float4 sdfPreviousThinViewer() {
+    return float4(passGroup.previousView[0].xyz, SDF_THIN_VIEWER.w);
+}
 // A rigid draw uses the same geometry and carry in both reconstructions: its pose words and, for a draw riding its slot,
-// the slot's row stand. A pose overlay, skin, displacement or a moving bend can move it independently of them.
+// the slot's row stand. A pose overlay, skin, displacement, a moving bend or a thinning the view's move resized can move
+// it independently of them.
 bool sdfMeshDrawUnmoved(uint record) {
     uint flags = sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD);
     if ((flags & SDF_MESH_SKIN_FLAG) != 0u || sdfMeshDisplacementEntry(record) != SDF_FRAME_SAMPLED_NONE) return false;
     if (((flags & SDF_MESH_BEND_FLAG) != 0u) && !sdfMeshBendStill(record)) return false;
+    if (((flags & SDF_MESH_THIN_FLAG) != 0u) && (sdfMeshThinScale(record, SDF_THIN_VIEWER) != sdfMeshThinScale(record, sdfPreviousThinViewer()))) return false;
     uint slot = sdfMeshRecordWord(record + SDF_MESH_FRAME_SLOT_WORD);
     if (sdfViewPoseSlot(slot) != slot) return false;
     uint word = sdfMeshPreviousPoseWord(record);
@@ -105,11 +112,11 @@ uint sdfHistoryIdentityGeneration(uint identity) {
 }
 // Where a draw's index `k` stood in the preceding consumed frame: displaced by a height field's previous heights, skinned
 // under its members' previous transforms (sdfMeshSkinPose), then under the draw's previous pose and its carry, as its
-// current position is (sdfMeshWorldVertex).
+// current position is (sdfMeshWorldVertex), at the size the preceding view thinned it to.
 float3 sdfMeshPreviousPosition(uint record, uint k) {
     SdfMeshPose pose = sdfMeshPreviousPoseOf(record);
     float3 unused = float3(0.0, 1.0, 0.0);
-    float3 object = sdfMeshDisplaced(record, sdfMeshObjectPosition(record, k), true, unused);
+    float3 object = sdfMeshDisplaced(record, (sdfMeshObjectPosition(record, k) * sdfMeshThinScale(record, sdfPreviousThinViewer())), true, unused);
     if ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_SKIN_FLAG) != 0u) {
         SdfMeshSkinSlots slots = sdfMeshSkinSlotsOf(record, sdfMeshIndexAt(record, k));
         object = sdfMeshSkinPose(slots, object, unused, sdfMeshPoseScale(pose),
@@ -141,7 +148,7 @@ bool sdfPreviousPoint(uint record, SdfVisibility visibility, float3 currentPoint
     [branch]
     if (sdfMeshBends(mesh)) {
         sdfMeshBentTriangle(mesh, first, sdfMeshPreviousPoseOf(mesh), passGroup.previousView[3].w, passGroup.previousFlowLanes,
-            pa, pb, pc, na, nb, nc);
+            sdfMeshThinScale(mesh, sdfPreviousThinViewer()), pa, pb, pc, na, nb, nc);
     } else {
         pa = sdfMeshPreviousPosition(mesh, first);
         pb = sdfMeshPreviousPosition(mesh, first + 1u);

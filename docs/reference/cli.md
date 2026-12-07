@@ -127,6 +127,7 @@ The index below links each verb to the section that explains what help cannot
 | [`puck lease`](#puck-leaseshared-machine-work) |
 | [`puck lint`](#the-puck-dsl-verbs) |
 | [`puck locks`](#puck-locksrestore-lock-files) |
+| [`puck look`](#puck-looka-place-from-every-side) |
 | [`puck lsp`](#the-puck-dsl-verbs) |
 | [`puck map`](#puck-mapa-world-from-above) |
 | [`puck mcp`](../../src/Puck.Mcp/README.md) |
@@ -2097,13 +2098,13 @@ the extra shutdown ticks). Executable build reuse is reported separately.
 A worker process stays alive across its scenarios (the first boot in a process
 pays the one-time start-up; later boots are cheaper) and boots each scenario
 through the normal World composition root into a fresh native host with its own
-state directory. The CLI runs one batch per worker (`--test-batch`). The local
-Operator's `puck_test` runs the same verb on workers it keeps serving between
-calls (`--test-serve`, `TestWorkers.Held`), so a later call reuses their compiled
-code and kept evaluations. A worker retires when the World's sources change, after
-ten idle minutes, or with the adapter. Each batch on a kept worker is admitted
-as work inside that standing process: its reservation lasts for the batch alone,
-and the worker's own growth is not counted beside it (`HostReservationSink`). No authority, clock, session allocator, guest memory, client
+state directory. The CLI and the local Operator's `puck_test` run one batch per
+worker (`--test-batch`). A worker can also serve batch after batch
+(`--test-serve`, `TestWorkers.Held`), so a later run reuses its compiled code and
+kept evaluations. That stays off until other processes' admission can see a kept
+worker's batch and its build stays pinned while it runs. A directory's sweep stays
+inside the checkout it starts in. It descends into no nested checkout (a worktree
+under `.claude/worktrees`) and follows no link (`WorldCompileSession.TryCarriers`). No authority, clock, session allocator, guest memory, client
 input producer or schedule carries from one scenario to the next. Reproduction
 requires a capturable starting checkpoint. Native dependency validation,
 singleton identity in child scopes and caller ownership of supplied singleton
@@ -2390,6 +2391,35 @@ deterministic count or pass state differs, and 2 for a build, leg or reading
 refusal, including a missing GPU device or shader tool. `counters compare`
 exits 0 when every comparable count agrees, 1 on a difference, and 2 for a usage
 error or a file that is not a readable report.
+
+---
+
+## `puck look`—a place from every side
+
+`puck look <world> --attach <running World>` captures a running World through each of the world's fixed cameras and
+writes the stills, one contact sheet of them and the same sheet in five grey values. A look is judged from every side
+on settled scenes, and this takes all of them in one command.
+
+```sh
+puck look worlds/debug/labs/highland.puck --attach <process id> --cameras highland-overview,highland-cliff --out look
+```
+
+- **What it does at each camera.** It frames the camera (`view.override layout <name>`), waits for the bakes to stand
+  at their demanded detail (`world.wait residency`, up to `--settle` seconds, 90 by default) and takes a settled
+  capture. The World keeps the last camera's view.
+- **The cameras.** Every fixed camera the document authors, in order, or those `--cameras` names. A world that
+  imports the standard also holds its character cameras, so a place usually names its own.
+- **What it writes** into `--out` (`look` by default): `<camera>.png` for each still; `sheet.png`, the stills
+  box-filtered to tiles `--tile` pixels wide (640 by default), row-major in the order taken, two columns for up to
+  four stills and three beyond; and `values.png`, the same sheet with each pixel at the grey of its value band, which
+  shows a scene's value masses with its colour and detail taken away.
+- **What it prints** for each still: its tile on the sheets; its mean luma (Rec. 709 weights over the display-encoded
+  channels); the share of its pixels in each of five equal value bands, dark to light; its three strongest hues among
+  twelve named ones, each with its share of the pixels and its mean saturation (pixels under 0.15 saturation count
+  toward no hue); whether its bakes settled; and the capture's own answer. A scene with one band holding most of its
+  pixels has no value structure, and a palette is read from the hue line as numbers.
+
+Exit codes: 0 written, 1 the World or the document could not be read or no still was taken, 2 a usage error.
 
 ---
 

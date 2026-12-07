@@ -270,6 +270,9 @@ internal static class WorldDocumentMembers {
             if (type == typeof(SdfPrismProfile)) {
                 WorldDocumentRowDefaults.CanonicalizeProfile(profile: obj);
             }
+            if (type == typeof(Puck.State.StateAdvance)) {
+                WorldDocumentRowDefaults.CanonicalizeAdvanceRate(advance: obj);
+            }
             return node;
         }
         // A use's one spelling is its program's key: a key is kept and noted, and a program written inline is admitted,

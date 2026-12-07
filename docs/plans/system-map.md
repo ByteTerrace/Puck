@@ -226,10 +226,8 @@ list what looked like a duplicate and is not worth merging.
     streamed around viewers (`WorldScatterView`). Each copy's variant, scale,
     tilt and yaw are drawn from its id unless the placement's program writes
     them (`WorldScatterGenerator.TryBuild`).
-  - **Thinning.** Each presentation drops copies by their distance to its
-    nearest view (`WorldScatterView.KeptByThinning`). It keeps every copy
-    within `thinFrom` and none beyond `thinTo`; between them, a copy stays while
-    its rank is below the share of the band still ahead of it.
+  - **Thinning.** Each camera view sizes the copies it draws by their distance
+    to it (`sdfMeshThinScale`; [scatter's thinning](#scatters-thinning)).
 - **Answers:** where every copy stands, the same on the authority and in
   presentation, and what ground lies under a candidate.
 
@@ -414,92 +412,37 @@ systems that only compete for a resource apart.
 #### Scatter's thinning
 
 Thinning is scatter's answer to "at what detail": a share of the copies, by
-distance. Four other systems answer part of the same question, and it
-disagrees with each.
+distance. Each copy carries its band (`SdfMeshThin`), and every pass that draws
+or reconstructs what a camera view shows sizes it alike from that view's
+position (`sdfMeshThinScale`, the frame block's `thinViewer`): whole within
+`thinFrom`, gone past `thinTo`, and between them standing while its rank is
+below the share of the band still ahead of it, shrinking to nothing over the
+last `thinShrink` of that life. The views' occlusion step leaves out a copy at
+nothing. Four other systems answer part of the same question.
 
-**What thinning keeps of the authored density: disagree.** The generator keeps
-a copy while its rank is below the density the placement's program writes
-there (`WorldScatterGenerator.TryBuild` drops it when
-`rank >= result.Density`).
-Thinning keeps a copy while the same rank is below 1 − t, where t is how far
-through the band the copy stands (`KeptByThinning`). Two limits on one rank
-make the shown density min(d, 1 − t), where d × (1 − t) was meant:
+**What thinning keeps of the authored density: agree.** The generator keeps a
+sample while its rank is below the density the placement's program writes
+(`WorldScatterGenerator.TryBuild`), and the copy's thinning rank is that rank
+as a share of the density (`WorldScatterInstance.ThinRank`), so a band keeps
+d × (1 − t) of the authored pattern and a sparse region thins from `thinFrom`
+as a dense one does.
 
-- A sparse region keeps every copy until late in the band, then loses them
-  all over a short distance. A dense region thins from `thinFrom`.
-- Once 1 − t falls to a region's density, that region shows the same density
-  as every denser one, so the authored pattern is gone.
+**Where scatter ends: agree, one reach.** A placement with a band streams to
+`thinTo` (`WorldPlacementScatter.StreamReach`), and the validator refuses a
+`streamRadius` beside a band; a placement without one streams to
+`streamRadius`.
 
-The failing case is in the highland lab (`worlds/debug/labs/highland.puck`).
-Its tall grass thins from 26 m to 52 m, and its program scales density by the
-moisture field. Where the program writes 0.3, no copy thins before 44.2 m, and
-beyond that the dry and the wet ground show the same density. This is a cause of the
-coverage loss the open item on detail that conserves what it replaces names
-([wave](wave.md#items)).
+**What stands where thinning would drop a copy: agree.** Contact takes every
+generated copy of a solid placement (`WorldScatterContact`), and the validator
+refuses a band on a solid placement, so what collides is drawn.
 
-- **Fix:** thinning keeps a share of what the density kept. The copy carries
-  the density it was kept at, and thinning compares rank ÷ density with 1 − t.
-- **Deleted:** thinning's reading of the raw rank.
-
-**Where scatter ends: disagree.** Two authored distances answer it, and nothing
-ties them:
-
-- Streaming generates and holds each cell whose box lies within `streamRadius`
-  of the box of the cell a view stands in (`WorldScatterView.Stream`).
-- Thinning drops every copy beyond `thinTo` of the nearest view.
-
-The validator checks only that 0 ≤ `thinFrom` < `thinTo`
-(`WorldDefinitionValidator.Placements`). The failing cases:
-
-- **`thinTo` beyond `streamRadius`.** The band is cut where the streamed cells
-  end. That edge follows the cells, and the copies at it still stand at a
-  share of 1 − t. No live document writes this, and the validator accepts it.
-- **`thinTo` inside the streamed cells.** The outer cells are generated, with
-  each candidate projected onto the ground and run through the program, for
-  copies that are all dropped. The highland lab's tall grass streams every
-  12 m cell whose box lies within 52 m of the box of the view's cell, so cells
-  reach past 60 m, and thinning keeps no copy beyond 52 m.
-
-One reach answers both:
-
-- **Home:** a placement with a band streams the cells that can hold a copy
-  within `thinTo`. That is the stream test, with `thinTo` as its radius.
-- **Deleted:** `streamRadius` as a second number on a placement with a band.
-
-**What stands where thinning dropped a copy: disagree, not yet reached.**
-Contact on the authority takes every generated copy of a solid scatter
-placement: `WorldScatterContact` reads the shared `WorldScatterStore` and has
-no rank test. Each presentation draws only what thinning keeps. A solid
-placement with a band would collide with copies no view draws. A body standing
-beyond `thinFrom` of every view, such as an inhabitant seen from a distance,
-would stop against a copy that is not shown. No live document has one: the
-lab's thinned tufts are not solid, and its solid rocks have no band. The
-validator allows the combination.
-
-- **Fix:** what collides is drawn. A view does not thin a placement whose
-  copies collide.
-
-**Thinning taken as a change to the world: disagree.** Thinned copies are drawn
-as static: `WorldScatterView.LayOut` makes them with `isDynamic: false`, so
-`SdfMeshDraw.IsStatic` holds. Thinning lays the copies out again whenever a
-view moves more than half a metre (`ThinningStep`, `ThinningMoved`), adding and
-dropping the copies whose rank the new distance crosses. Each such copy
-reaches two readers:
-
-- The lighting relights the box of each static draw added or dropped
-  (`SdfMeshIrradiance.ChangedBoxes`).
-- Each is a static caster change (`SdfWorldShadows.CasterChanged`), so the
-  distant shadow map draws its rectangle again.
-
-So walking through a placement with a band relights probes and redraws
-rectangles of the distant shadows for copies whose world did not change. The
-cost is not measured.
-
-- **Home:** the lighting and the shadows read what the world holds, the
-  streamed copies. Thinning cuts only what a view draws. Whether that cut is
-  made on the CPU or in the views pass's culling is for the open item's
-  design section.
-- **Deleted:** the re-layout's changes to static draws.
+**Thinning and the world: agree.** Thinning cuts only what a view draws. The
+scatter view lays its copies out as the cells stream and never as a view moves,
+so the lighting (`SdfMeshIrradiance.ChangedBoxes`) and the distant shadow map
+(`SdfWorldShadows.CasterChanged`) read the streamed copies whole, and a shadow
+cascade thins nothing (`SdfFrameBlock.WriteShadowCamera`). One effect: a
+thinned placement that casts shadows casts them from copies a view has shrunk
+or left out, out to `thinTo`.
 
 **Beyond the stream radius: no system answers.** The far product leaves
 incidental draws out (`SdfFarProduct.Take`), and every scatter copy is

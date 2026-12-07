@@ -406,6 +406,8 @@ public static partial class WorldDocumentEmitter {
                     AppendExportFacet(
                         facetKey: facetKey,
                         names: exportNode.Names.Select(selector: name => (scope.TryQualify(qualified: out var instanceName, reference: name) ? instanceName : name)),
+                        scope: scope,
+                        span: exportNode.Span,
                         target: target
                     );
                     break;
@@ -830,7 +832,7 @@ public static partial class WorldDocumentEmitter {
             string.Equals(a: id, b: "exports", comparisonType: StringComparison.Ordinal) &&
             WorldDocumentView.IsRoot(scope: scope, target: parent)
         ) {
-            MergeExportsObject(incoming: blockObj, target: parent);
+            MergeExportsObject(incoming: blockObj, scope: scope, span: block.Span, target: parent);
             return;
         }
 
@@ -844,8 +846,9 @@ public static partial class WorldDocumentEmitter {
     }
     // Appends one facet's exported names into `target["exports"][facetKey]`. Names already exported by an earlier
     // `export` statement or `exports { }` block are not duplicated (so two templates exporting the same binding compose
-    // cleanly), while duplicates authored within a single statement or block are preserved for schema validation.
-    private static void AppendExportFacet(JsonObject target, string facetKey, IEnumerable<string> names) {
+    // cleanly), while duplicates authored within a single statement or block are preserved for schema validation. Each
+    // appended name is registered at its own pointer so a refusal of that export lands on the line that wrote it.
+    private static void AppendExportFacet(JsonObject target, string facetKey, IEnumerable<string> names, DocumentScope scope, SourceSpan span) {
         if (target["exports"] is not JsonObject exportsObj) {
             exportsObj = [];
             target["exports"] = exportsObj;
@@ -863,18 +866,21 @@ public static partial class WorldDocumentEmitter {
             }
         }
 
+        var facetPointer = DocumentJsonPointer.Child(name: facetKey, pointer: DocumentJsonPointer.Child(name: "exports", pointer: scope.CurrentPointer));
+
         foreach (var name in names) {
             if (!existing.Contains(item: name)) {
+                scope.SourceMap?.Register(jsonPointer: DocumentJsonPointer.Child(index: facetArr.Count, pointer: facetPointer), span: span);
                 facetArr.AppendNode(item: JsonValue.Create(value: name));
             }
         }
     }
     // Merges an `exports { ... }` block into `target["exports"]`, appending each facet list onto any earlier `exports`
     // block or `export` statement rather than overwriting it.
-    private static void MergeExportsObject(JsonObject target, JsonObject incoming) {
+    private static void MergeExportsObject(JsonObject target, JsonObject incoming, DocumentScope scope, SourceSpan span) {
         if (target["exports"] is not JsonObject exportsObj) {
-            target["exports"] = incoming;
-            return;
+            exportsObj = [];
+            target["exports"] = exportsObj;
         }
 
         foreach (var (facetKey, node) in incoming.ToArray()) {
@@ -886,7 +892,7 @@ public static partial class WorldDocumentEmitter {
                         names.Add(item: text);
                     }
                 }
-                AppendExportFacet(facetKey: facetKey, names: names, target: target);
+                AppendExportFacet(facetKey: facetKey, names: names, scope: scope, span: span, target: target);
             } else {
                 exportsObj[facetKey] = node?.DeepClone();
             }
@@ -1233,10 +1239,9 @@ public static partial class WorldDocumentEmitter {
                 }
             );
             if (expansionScope is not null) {
-                // The template's own expansion level ended when its statements were collected; the body's statements,
-                // a nested `use` among them, lower inside this one, so a chain of modules nests against the same
-                // DepthLimit a chain of templates does.
-                using var nesting = scope.Budget.Expand(label: $"Expanded module '{call.Name}' here.", sourcePath: scope.SourcePath, span: call.Span);
+                // Entering the module's origin re-enters its expansion level, so the body's statements, a nested `use`
+                // among them, lower beneath it and a chain of modules nests against the same DepthLimit a chain of
+                // templates does.
                 using var moduleOrigin = expansionScope.EnterOrigin();
                 var expandedModuleStatements = ExpandRootStatements(
                     statements: [.. collected.Select(selector: static pair => pair.Statement)],
@@ -1308,8 +1313,23 @@ public static partial class WorldDocumentEmitter {
             scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: $"Module arguments cannot be restored: {restoreReason}", span: statement.Span);
             return;
         }
-        if (!WorldModuleExports.TryTake(module: expanded, moduleName: statement.UseAlias ?? call.Name, exports: out _, reason: out var exportReason)) {
+        var moduleName = (statement.UseAlias ?? call.Name);
+
+        if (!WorldModuleExports.TryTake(module: expanded, moduleName: moduleName, exports: out var exports, reason: out var exportReason)) {
             scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: exportReason, span: statement.Span);
+            return;
+        }
+        if (!exports.IsEmpty && !exports.TryValidate(declared: WorldModuleExports.Declared(module: expanded), facet: out var exportFacet, index: out var exportIndex, reason: out var undeclared)) {
+            var pointer = DocumentJsonPointer.Child(index: exportIndex, pointer: DocumentJsonPointer.Child(name: WorldExports.MemberOf(facet: exportFacet)[(WorldExports.MemberName.Length + 1)..], pointer: DocumentJsonPointer.Child(name: WorldExports.MemberName, pointer: "")));
+
+            // The export belongs to the module's source, so the refusal lands on the line that wrote it.
+            using var exportOrigin = expansionScope.EnterOrigin();
+
+            scope.Diagnostics.ReportError(
+                code: PuckDiagnosticCodes.InvalidValue,
+                message: $"{moduleName}: {undeclared}",
+                span: (expandedSpans.TryGetValue(key: pointer, value: out var exportSite) ? exportSite.Span : statement.Span)
+            );
             return;
         }
         if (expanded["state"] is JsonObject state) { PublishStateNames(state: state, scope: scope); }

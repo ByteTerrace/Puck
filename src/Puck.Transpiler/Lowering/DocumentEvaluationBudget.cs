@@ -337,6 +337,19 @@ public sealed class DocumentEvaluationBudget {
     /// <param name="sourcePath">The source file owning <paramref name="span"/>, or <see langword="null"/> for the root.</param>
     /// <returns>A scope that releases the level when disposed.</returns>
     public DepthScope Expand(SourceSpan span, string? label = null, string? sourcePath = null) {
+        Admit(span: span);
+
+        return Enter(label: label, level: null, sourcePath: sourcePath, span: span);
+    }
+    /// <summary>Enters one template or module expansion, held until the returned scope is disposed.</summary>
+    /// <param name="level">The expansion, which the statements it produces carry.</param>
+    /// <returns>A scope that releases the level when disposed.</returns>
+    internal DepthScope Expand(ExpansionLevel level) {
+        Admit(span: level.Span);
+
+        return Enter(label: level.Label, level: level, sourcePath: level.SourcePath, span: level.Span);
+    }
+    private void Admit(SourceSpan span) {
         Step(span: span);
         if (m_depth >= DepthLimit) {
             throw new DocumentEvaluationException(
@@ -346,13 +359,26 @@ public sealed class DocumentEvaluationBudget {
                 Related = BuildExpansionChain(),
             };
         }
+    }
+    /// <summary>Re-enters an expansion's level while the statements it produced lower, after the expansion that
+    /// produced them has ended. The limit was checked when the expansion began, so a re-entry never refuses.</summary>
+    /// <param name="level">The expansion.</param>
+    /// <returns>A scope that releases the level when disposed, or one that does nothing when the expansion still holds
+    /// its level.</returns>
+    internal DepthScope Resume(ExpansionLevel level) => (level.Held
+        ? default
+        : Enter(label: level.Label, level: level, sourcePath: level.SourcePath, span: level.Span)
+    );
+    private DepthScope Enter(string? label, ExpansionLevel? level, string? sourcePath, SourceSpan span) {
         if (++m_depth > m_peakDepth) { m_peakDepth = m_depth; }
         var tracked = (label is not null);
 
         if (tracked) {
             m_expansionFrames.Add(item: (sourcePath, span, label!));
         }
-        return new DepthScope(budget: this, evaluation: false, tracked: tracked);
+        if (level is not null) { level.Held = true; }
+
+        return new DepthScope(budget: this, evaluation: false, level: level, tracked: tracked);
     }
 
     private DiagnosticRelated? BuildExpansionChain() {
@@ -379,12 +405,18 @@ public sealed class DocumentEvaluationBudget {
         private readonly DocumentEvaluationBudget m_budget;
         private readonly bool m_evaluation;
         private readonly bool m_tracked;
+        private readonly ExpansionLevel? m_level;
 
-        internal DepthScope(DocumentEvaluationBudget budget, bool evaluation, bool tracked = false) =>
-            (m_budget, m_evaluation, m_tracked) = (budget, evaluation, tracked);
+        /// <summary>Gets the template or module expansion this scope holds, or <see langword="null"/> for any other level.</summary>
+        internal ExpansionLevel? Level => m_level;
 
-        /// <summary>Leaves the active level.</summary>
+        internal DepthScope(DocumentEvaluationBudget budget, bool evaluation, bool tracked = false, ExpansionLevel? level = null) =>
+            (m_budget, m_evaluation, m_tracked, m_level) = (budget, evaluation, tracked, level);
+
+        /// <summary>Leaves the active level. A default scope holds none and leaves nothing.</summary>
         public void Dispose() {
+            if (m_budget is null) { return; }
+            if (m_level is not null) { m_level.Held = false; }
             if (m_evaluation) {
                 --m_budget.m_evaluationDepth;
             } else {

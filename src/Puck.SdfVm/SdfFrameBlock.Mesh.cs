@@ -42,7 +42,8 @@ public static partial class SdfFrameBlock {
     }
     /// <summary>Writes one cascade's orthographic light camera as the view a shadow cascade's raster pass draws from: the
     /// view rows the shadow pipeline's vertex stage projects with (<c>sdf-mesh-shadow.vert.hlsl</c>), the cascade's depth
-    /// interval as the near and far distances, the cascade's extent, and no jitter.</summary>
+    /// interval as the near and far distances, the cascade's extent, and no jitter. A cascade thins nothing: shadows
+    /// read the world whole, which a view's thinning (<see cref="SdfMeshThin"/>) leaves standing.</summary>
     /// <param name="block">The pass block <see cref="Write"/> filled.</param>
     /// <param name="camera">The cascade's light camera.</param>
     /// <param name="texels">The texels along each side of the cascade's depth.</param>
@@ -50,6 +51,7 @@ public static partial class SdfFrameBlock {
     /// rectangle of a cascade drawn through a viewport of its own.</param>
     public static void WriteShadowCamera(Span<byte> block, in SdfMeshShadowCamera camera, int texels, float aspect = 1f) {
         WriteVector3(block: block, offset: ViewPosition, value: camera.Position);
+        WriteVector4(block: block, offset: ThinViewer, value: Vector4.Zero);
         WriteVector3(block: block, offset: ViewRight, value: camera.Right);
         WriteVector3(block: block, offset: ViewUp, value: camera.Up);
         WriteVector3(block: block, offset: ViewForward, value: camera.Forward);

@@ -2513,7 +2513,9 @@ public static partial class DocumentLowering {
                 return null;
             }
         }
-        var expansion = scope.Budget.Expand(label: $"Expanded '{call.Name}' here.", sourcePath: scope.SourcePath, span: call.Span);
+        // The invocation holds the level until it is disposed; the scopes it hands out carry it, so a caller that
+        // collects the statements re-enters it for the lowering (DocumentScope.EnterOrigin).
+        var expansion = scope.Budget.Expand(level: new ExpansionLevel(label: $"Expanded '{call.Name}' here.", sourcePath: scope.SourcePath, span: call.Span));
         TemplateInvocation? bound = null;
 
         try {
@@ -2785,7 +2787,7 @@ public static partial class DocumentLowering {
             ? new DiagnosticRelated(Message: $"Expanded from '{templateName}' here.", SourcePath: scope.SourcePath, Span: call.Span)
             : null);
 
-        invocationScope = invocationScope.WithOriginRelated(related: useSite);
+        invocationScope = invocationScope.WithOriginRelated(related: useSite).WithLevel(level: expansion.Level!);
 
         templateSourceGuard = scope.Diagnostics.PushSource(related: useSite, sourcePath: template.DefinitionPath);
 
@@ -2851,20 +2853,6 @@ public static partial class DocumentLowering {
         (parameter.RequiredExports.Count == 0 || module.Parameters.Any(predicate: static argument => (argument.DefaultValue is null)) ||
             scope.Vocabulary.ModuleExports(name: name, required: parameter.RequiredExports, span: parameter.Span, scope: scope));
 
-    /// <summary>Flattens a template invocation into the statements it produces, each paired with the scope its
-    /// argument bindings are live in, for a section whose rows a dedicated dispatcher reads.</summary>
-    /// <param name="call">The invocation as written.</param>
-    /// <param name="scope">The invoking scope.</param>
-    /// <param name="initializeInvocation">The vocabulary's initializer, run as <see cref="ExpandTemplate"/> runs it.</param>
-    /// <returns>Each produced statement and the scope to lower it under; nothing when no template bears the name. While
-    /// the caller lowers a produced statement, the source map registers under the template's defining source, as it
-    /// does inside <see cref="ExpandTemplate"/>, so a row an imported template produced reads against that file.</returns>
-    public static IEnumerable<(StatementNode Statement, DocumentScope Scope)> ExpandTemplateStatements(CallExpressionNode call, DocumentScope scope, Action<DocumentScope, IReadOnlyList<StatementNode>>? initializeInvocation) {
-        ArgumentNullException.ThrowIfNull(call);
-        ArgumentNullException.ThrowIfNull(scope);
-
-        return TemplateStatements(call, scope, annotations: null, bindArgument: null, initializeInvocation, inRuleBody: false);
-    }
     /// <summary>Reads a node as a truth value: the condition a conditional branches on and `filter` keeps by. A boolean is
     /// itself; a number is true when non-zero, which is how a comparison's 1/0 reads; a string is true when non-empty;
     /// and a present container is true.</summary>

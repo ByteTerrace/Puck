@@ -426,6 +426,18 @@ public static partial class WorldStateHashComposition {
                     hash.Add(value: scatter.Seed);
 
                     break;
+                case WorldLatticeFill.Stroke stroke:
+                    hash.Add(value: ((byte)5));
+                    hash.AddBits(value: stroke.Value);
+                    hash.AddBits(value: stroke.Width);
+                    hash.AddBits(value: stroke.Falloff);
+                    hash.Add(value: ((uint)stroke.Points.Count));
+                    foreach (var point in stroke.Points) {
+                        hash.AddBits(value: point.X);
+                        hash.AddBits(value: point.Z);
+                    }
+
+                    break;
                 case WorldLatticeFill.Draw draw:
                     hash.Add(value: ((byte)4));
                     AppendString(

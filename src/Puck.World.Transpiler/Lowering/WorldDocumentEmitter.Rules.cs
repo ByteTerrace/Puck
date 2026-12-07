@@ -1796,6 +1796,9 @@ public static partial class WorldDocumentEmitter {
     private static bool IsChannelPosition(DocumentScope scope) =>
         DocumentLowering.MemberContext(scope) is Type type && (Nullable.GetUnderlyingType(type) ?? type) == typeof(StateChannelRef);
 
+    private static bool IsCellNamePosition(DocumentScope scope) =>
+        ReferenceEquals(DocumentLowering.MemberContext(scope), WorldDocumentVocabulary.CellNamePosition);
+
     private static JsonNode LowerBoundName(ExpressionSpelling.SyntaxNode syntax, OperandExpressionNode operand, DocumentScope scope) {
         if (syntax is ExpressionSpelling.SourceName name) {
             return IsChannelPosition(scope)
@@ -1804,6 +1807,16 @@ public static partial class WorldDocumentEmitter {
         }
         if (ExpressionSpelling.TryCompileSyntax(syntax, out var program, out _) &&
             program.Instructions is [{ Payload: InstructionPayload.State { Key: null } state }]) {
+            if ((state.Name.PoolField is not null) && IsCellNamePosition(scope)) {
+                scope.Diagnostics.ReportError(
+                    code: PuckDiagnosticCodes.InvalidValue,
+                    message: $"'{operand.Text}' reads the field '{state.Name.PoolField}' of a pool, and this member names a row, not a field of one.",
+                    span: operand.Span
+                );
+
+                return JsonValue.Create(operand.Text)!;
+            }
+
             return IsChannelPosition(scope) || state.Name.PoolField is not null
                 ? StateChannelRefJsonConverter.ToNode(state.Name)
                 : JsonValue.Create(state.Name.Spelling)!;

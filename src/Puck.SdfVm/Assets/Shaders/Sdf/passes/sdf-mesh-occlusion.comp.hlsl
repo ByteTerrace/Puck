@@ -608,9 +608,11 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         bool dynamicDraw = (a.w & SDF_MESH_DYNAMIC_FLAG) != 0u;
         uint drawAudience = ((a.w >> SDF_MESH_AUDIENCE_SHIFT) & 0xFFu);
         // Every shadow drawing is a split-exit staging (SdfWorldShadows.Stage), and none of them selects a draw that casts
-        // no shadow (SdfMeshRecord.NoShadowFlag); it keeps its history as a filtered draw does.
+        // no shadow (SdfMeshRecord.NoShadowFlag); it keeps its history as a filtered draw does. A view leaves out a draw
+        // its thinning stands at nothing (sdfMeshThinScale; a shadow drawing thins nothing) the same way.
         bool filtered = (staticOnly && dynamicDraw) || (dynamicOnly && !dynamicDraw && ((a.w & 2u) == 0u)) ||
-            ((drawAudience != 0u) && (drawAudience != audience)) || (splitExit && ((a.w & SDF_MESH_NO_SHADOW_FLAG) != 0u));
+            ((drawAudience != 0u) && (drawAudience != audience)) || (splitExit && ((a.w & SDF_MESH_NO_SHADOW_FLAG) != 0u)) ||
+            (sdfMeshThinScale(record, SDF_THIN_VIEWER) == 0.0);
         if (absent || filtered) {
             if (absent) { sdfMeshOcclusionVisibleRW[sdfOcclusionStateIndex(draw)] = uint4(0u, 0u, 0u, 0u); }
             // A draw a step leaves out emits no cluster; an absent one keeps no cluster history.

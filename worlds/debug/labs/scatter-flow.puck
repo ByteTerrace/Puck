@@ -70,9 +70,9 @@ placements {
       minSpacing: 0.45,
       cellSize: 8,
       maxPerCell: 360,
-      streamRadius: 48,
       thinFrom: 24,
       thinTo: 46,
+      thinShrink: 0.5,
       variants: [
         scatterVariant("meadow-grass", weight: 9, scaleRange: [0.82, 1.14])
         scatterVariant("meadow-flowers", weight: 1, scaleRange: [0.86, 1.12])

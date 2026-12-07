@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Puck.Maths;
 using Puck.World.Authoring;
 using Puck.World.Transpiler.Vocabulary;
 
@@ -132,6 +133,31 @@ public static class WorldDocumentRowDefaults {
         return false;
     }
 
+    /// <summary>Writes a state advance's rate in lowest terms. A rate is one number however it is spelled (the
+    /// <c>perSecond</c> argument, the numerator and denominator arguments, or an <c>advance</c> object), so
+    /// <c>1000/5000</c> and <c>0.2</c> are one advance. A rate that is not a whole numerator over a positive whole
+    /// denominator is left as written for the validator to refuse.</summary>
+    /// <param name="advance">The lowered advance object; rewritten in place.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="advance"/> is <see langword="null"/>.</exception>
+    public static void CanonicalizeAdvanceRate(JsonObject advance) {
+        ArgumentNullException.ThrowIfNull(argument: advance);
+
+        if (
+            (advance["perSecondNumerator"] is not JsonValue numeratorNode) || !numeratorNode.TryGetValue<long>(value: out var numerator) ||
+            (advance["perSecondDenominator"] is not JsonValue denominatorNode) || !denominatorNode.TryGetValue<long>(value: out var denominator) ||
+            (denominator <= 0L)
+        ) {
+            return;
+        }
+
+        var rate = new Rational(Numerator: numerator, Denominator: denominator);
+
+        // Reducing never grows either part, so the reduced rate always fits the long it came from.
+        if (((long)rate.Denominator) != denominator) {
+            advance["perSecondNumerator"] = JsonValue.Create(value: ((long)rate.Numerator));
+            advance["perSecondDenominator"] = JsonValue.Create(value: ((long)rate.Denominator));
+        }
+    }
     /// <summary>Writes a literal rotation quaternion in its one canonical sign. A quaternion and its negation are the
     /// same rotation, so the canonical one has a positive <c>w</c>, or, when <c>w</c> is zero, a positive first
     /// nonzero component of <c>x</c>, <c>y</c>, <c>z</c>. Anything other than four numbers is left as written.</summary>

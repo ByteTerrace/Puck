@@ -462,6 +462,36 @@ void sdfMeshPlaced(uint record, SdfMeshPose pose, float3 object, float3 objectNo
     position = sdfMeshCarryPoint(record, mul(object, pose.basis) + pose.origin);
     normal = sdfMeshCarryDirection(record, mul(objectNormal, pose.normals));
 }
+// The position a pass thins thinned draws from (SdfWorldPackage's thinViewer): the view's own position with w one in a
+// pass that draws or reconstructs what a camera view shows, so the raster stage, the surface it reconstructs, its
+// reprojection and its occlusion thin alike; w zero in a pass that reads the world whole (a shadow cascade).
+#ifndef SDF_THIN_VIEWER
+#define SDF_THIN_VIEWER passGroup.thinViewer
+#endif
+// The share of its own size a thinned draw (SDF_MESH_THIN_FLAG; SdfMeshThin) stands at seen from `viewer` (w one; a w of
+// zero, or a draw that is not thinned, stands whole), measured at its root, the origin its pose places. Its life in the
+// band is the stretch where its rank lies below the share of the band still ahead of it, from the near edge (whole)
+// to the distance where the two meet (gone), so a lower rank stands farther out; over the last `shrink` of that life it
+// shrinks smoothly to nothing, so no copy appears or vanishes at more than nothing. Zero past the far edge.
+float sdfMeshThinScale(uint record, float4 viewer) {
+    if ((viewer.w == 0.0) || ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_THIN_FLAG) == 0u)) {
+        return 1.0;
+    }
+    uint shares = sdfMeshRecordWord(record + SDF_MESH_THIN_WORD);
+    uint band = sdfMeshRecordWord(record + SDF_MESH_THIN_WORD + 1u);
+    float rank = (float(shares & 0xFFFFu) / 65535.0);
+    float shrink = (float(shares >> 16u) / 65535.0);
+    float nearEdge = f16tof32(band & 0xFFFFu);
+    float farEdge = f16tof32(band >> 16u);
+    float3 root = sdfMeshCarryPoint(record, sdfMeshPoseOf(record).origin);
+    float along = saturate((distance(viewer.xyz, root) - nearEdge) / max((farEdge - nearEdge), 1.0e-6));
+    float life = (((1.0 - along) - rank) / max((1.0 - rank), 1.0e-6));
+
+    if (life <= 0.0) {
+        return 0.0;
+    }
+    return ((shrink > 0.0) ? smoothstep(0.0, shrink, life) : 1.0);
+}
 // The world position and normal of a draw's vertex `vertex` as the pose kernel poses it (sdf-mesh-pose.comp.hlsl):
 // displaced by a height field's heights (sdfMeshDisplaced), skinned under its members' slots in this frame
 // (sdfMeshSkinCurrent), then placed (sdfMeshPlaced). The normal is meaningful only for a mesh that carries normals.
@@ -510,7 +540,7 @@ void sdfMeshWorldVertexOf(uint record, uint vertex, out float3 position, out flo
 
     uint section = sdfMeshVertexSection(record);
     SdfMeshPose pose = sdfMeshPoseOf(record);
-    float3 local = sdfMeshVertexPosition(section, vertex);
+    float3 local = (sdfMeshVertexPosition(section, vertex) * sdfMeshThinScale(record, SDF_THIN_VIEWER));
     float3 restNormal = sdfMeshVertexNormal(section, vertex);
     [branch]
     if (sdfMeshPosedBends(first) && (local.y > 0.0)) {
@@ -535,25 +565,28 @@ float3 sdfMeshWorldNormal(uint record, uint k) {
     sdfMeshWorldVertex(record, k, position, normal);
     return normal;
 }
-void sdfMeshBentCorner(uint record, uint index, SdfMeshPose pose, SdfMeshBendPose bend, out float3 position, out float3 normal) {
+// A bent draw's corner at its thinned size `thin` (sdfMeshThinScale), then leaning by `bend`, as sdfMeshWorldVertexOf
+// places a vertex.
+void sdfMeshBentCorner(uint record, uint index, SdfMeshPose pose, SdfMeshBendPose bend, float thin, out float3 position, out float3 normal) {
     uint section = sdfMeshVertexSection(record);
     uint vertex = sdfMeshIndexAt(record, index);
-    float3 local = sdfMeshVertexPosition(section, vertex);
+    float3 local = (sdfMeshVertexPosition(section, vertex) * thin);
     float3 restNormal = sdfMeshVertexNormal(section, vertex);
     sdfMeshBendVertex(bend, local, restNormal);
     sdfMeshPlaced(record, pose, local, restNormal, position, normal);
 }
-void sdfMeshBentTriangleBy(uint record, uint first, SdfMeshPose pose, SdfMeshBendPose bend,
+void sdfMeshBentTriangleBy(uint record, uint first, SdfMeshPose pose, SdfMeshBendPose bend, float thin,
     out float3 a, out float3 b, out float3 c, out float3 na, out float3 nb, out float3 nc) {
-    sdfMeshBentCorner(record, first, pose, bend, a, na);
-    sdfMeshBentCorner(record, first + 1u, pose, bend, b, nb);
-    sdfMeshBentCorner(record, first + 2u, pose, bend, c, nc);
+    sdfMeshBentCorner(record, first, pose, bend, thin, a, na);
+    sdfMeshBentCorner(record, first + 1u, pose, bend, thin, b, nb);
+    sdfMeshBentCorner(record, first + 2u, pose, bend, thin, c, nc);
 }
-// A bent draw's triangle under the flow at `clock` and `lanes`, sampled here: the preceding frame's, which reprojection
-// reads at its own view's flow (the current frame's lean is posed, sdfMeshPosedBend).
-void sdfMeshBentTriangle(uint record, uint first, SdfMeshPose pose, float clock, float4 lanes,
+// A bent draw's triangle under the flow at `clock` and `lanes`, sampled here, at its thinned size `thin`: the preceding
+// frame's, which reprojection reads at its own view's flow and position (the current frame's lean is posed,
+// sdfMeshPosedBend).
+void sdfMeshBentTriangle(uint record, uint first, SdfMeshPose pose, float clock, float4 lanes, float thin,
     out float3 a, out float3 b, out float3 c, out float3 na, out float3 nb, out float3 nc) {
-    sdfMeshBentTriangleBy(record, first, pose, sdfMeshBendOf(record, pose, clock, lanes), a, b, c, na, nb, nc);
+    sdfMeshBentTriangleBy(record, first, pose, sdfMeshBendOf(record, pose, clock, lanes), thin, a, b, c, na, nb, nc);
 }
 // Surface reconstruction and reprojection read a bent draw's posed lean once for the whole triangle.
 void sdfMeshWorldTriangle(uint record, uint first, out float3 a, out float3 b, out float3 c,
@@ -561,7 +594,8 @@ void sdfMeshWorldTriangle(uint record, uint first, out float3 a, out float3 b, o
     uint word = sdfMeshPosedFirst(record);
     [branch]
     if (sdfMeshPosedBends(word)) {
-        sdfMeshBentTriangleBy(record, first, sdfMeshPoseOf(record), sdfMeshPosedBend(record, word), a, b, c, na, nb, nc);
+        sdfMeshBentTriangleBy(record, first, sdfMeshPoseOf(record), sdfMeshPosedBend(record, word), sdfMeshThinScale(record, SDF_THIN_VIEWER),
+            a, b, c, na, nb, nc);
     } else {
         sdfMeshWorldVertex(record, first, a, na);
         sdfMeshWorldVertex(record, first + 1u, b, nb);

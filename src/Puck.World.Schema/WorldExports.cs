@@ -27,6 +27,10 @@ public sealed record WorldExports(
     /// <summary>The document member carrying the record.</summary>
     public const string MemberName = "exports";
 
+    /// <summary>Gets a value indicating whether the record lists no export in any facet.</summary>
+    [JsonIgnore]
+    public bool IsEmpty => ((Of(facet: WorldExportFacet.Read).Count == 0) && (Of(facet: WorldExportFacet.Action).Count == 0) && (Of(facet: WorldExportFacet.Binding).Count == 0));
+
     /// <summary>Gets the list a facet admits through, empty when unauthored.</summary>
     /// <param name="facet">The facet.</param>
     /// <returns>The authored names.</returns>
@@ -48,35 +52,43 @@ public sealed record WorldExports(
     /// list repeats an entry.</summary>
     /// <param name="declared">Every name the module declares, spelled as the composed document spells it.</param>
     /// <param name="reason">Why the record was refused, or empty on success.</param>
+    /// <param name="facet">The list holding the refused entry, or <see cref="WorldExportFacet.Read"/> on success.</param>
+    /// <param name="index">The position of the refused entry in <paramref name="facet"/>'s list, or zero on success.</param>
     /// <returns><see langword="true"/> when every export names a declaration once.</returns>
-    public bool TryValidate(IReadOnlySet<string> declared, out string reason) {
+    public bool TryValidate(IReadOnlySet<string> declared, out string reason, out WorldExportFacet facet, out int index) {
         ArgumentNullException.ThrowIfNull(argument: declared);
 
-        foreach (var facet in ((ReadOnlySpan<WorldExportFacet>)[WorldExportFacet.Read, WorldExportFacet.Action, WorldExportFacet.Binding])) {
-            var names = Of(facet: facet);
+        foreach (var candidate in ((ReadOnlySpan<WorldExportFacet>)[WorldExportFacet.Read, WorldExportFacet.Action, WorldExportFacet.Binding])) {
+            var names = Of(facet: candidate);
             var seen = new HashSet<string>(comparer: StringComparer.Ordinal);
 
-            foreach (var name in names) {
+            facet = candidate;
+
+            for (index = 0; (index < names.Count); index++) {
+                var name = names[index];
+
                 if (string.IsNullOrEmpty(value: name)) {
-                    reason = $"{MemberOf(facet: facet)} carries an empty entry; an export names a declaration.";
+                    reason = $"{MemberOf(facet: candidate)} carries an empty entry; an export names a declaration.";
 
                     return false;
                 }
 
                 if (!seen.Add(item: name)) {
-                    reason = $"{MemberOf(facet: facet)} lists '{name}' twice.";
+                    reason = $"{MemberOf(facet: candidate)} lists '{name}' twice.";
 
                     return false;
                 }
 
                 if (!declared.Contains(item: name)) {
-                    reason = $"{MemberOf(facet: facet)} names '{name}', which the module does not declare.";
+                    reason = $"{MemberOf(facet: candidate)} names '{name}', which the module does not declare.";
 
                     return false;
                 }
             }
         }
 
+        facet = WorldExportFacet.Read;
+        index = 0;
         reason = string.Empty;
 
         return true;

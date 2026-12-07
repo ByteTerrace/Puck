@@ -67,7 +67,10 @@ public sealed partial class WorldCompileSession {
     /// collides with nothing. A composition carries the worlds it declares, each a carrier sharing its file, and its
     /// own stem only when it declares a world of that name.</summary>
     /// <remarks>Nothing is compiled: each source is parsed to read what it declares. A source that does not parse
-    /// cannot say what it emits, so it carries its stem, and the door that compiles it reports why.</remarks>
+    /// cannot say what it emits, so it carries its stem, and the door that compiles it reports why. A recursive walk
+    /// stays inside the checkout it starts in: it does not descend into a directory that is another checkout's root
+    /// (one holding a <c>Puck.slnx</c>, such as a worktree under <c>.claude/worktrees</c>), whose documents belong to
+    /// another build, and it follows no link (a junction or symbolic link), whose target may lie anywhere.</remarks>
     /// <param name="directory">The directory to enumerate.</param>
     /// <param name="option">Whether subdirectories are enumerated.</param>
     /// <param name="carriers">On success, one carrier per document, in ordinal order of its path, then its name.</param>
@@ -83,14 +86,17 @@ public sealed partial class WorldCompileSession {
         var directories = new List<string> { directory };
 
         if (option == SearchOption.AllDirectories) {
-            directories.AddRange(collection: System.IO.Directory.EnumerateDirectories(
-                enumerationOptions: new EnumerationOptions {
-                    AttributesToSkip = 0,
-                    RecurseSubdirectories = true,
-                },
-                path: directory,
-                searchPattern: "*"
-            ));
+            // Hidden directories are walked; links and other checkouts are not.
+            var level = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, RecurseSubdirectories = false };
+            var pending = new Stack<string>(collection: [directory]);
+
+            while (pending.TryPop(result: out var parent)) {
+                foreach (var child in System.IO.Directory.EnumerateDirectories(enumerationOptions: level, path: parent, searchPattern: "*")) {
+                    if (File.Exists(path: Path.Combine(path1: child, path2: "Puck.slnx"))) { continue; }
+                    directories.Add(item: child);
+                    pending.Push(item: child);
+                }
+            }
         }
 
         foreach (var listed in directories) {

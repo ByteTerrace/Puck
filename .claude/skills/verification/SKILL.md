@@ -65,7 +65,7 @@ A look is verified against [the visual bar](../../../docs/game/art/README.md#the
 2. `world.view.pick <x> <y>` over every region: it names the placement, prototype and material. Pick does not report volumes yet, so check a region it passes through against the place guide's volume exhibits before calling it a hole (the gallery's dark volume exhibit is often misread as a black blob).
 3. The authored intent: the placement's `.puck` source and the state driving it (`world.state`).
 4. The view's treatment: `world.styled`, `world.exposure`, `world.lighting`.
-5. Then judge the capture (`puck_capture_frame`, settled, sun held for comparisons) against the reference, heading by heading, citing the picks.
+5. Then judge the capture (`puck_capture_frame`, settled, sun held for comparisons) against the reference, heading by heading, citing the picks. `puck look <world> --attach <World>` takes every fixed camera settled in one command, as stills, a contact sheet and a five-value sheet, and prints each still's value bands and strongest hues ([reference](../../../docs/reference/cli.md#puck-looka-place-from-every-side)): read value masses and palette from those before the detail.
 
 A change to anything temporal (the resolve, its history, jitter, reprojection, a rate or reuse decision) is also judged by a presented burst held still after settle (`puck_capture_frame` `mode: presented`, `frames` 30), compared per backend by changed pixels and the per-pixel luma range. A settled still converges its history and so hides a resolve that drops it.
 
