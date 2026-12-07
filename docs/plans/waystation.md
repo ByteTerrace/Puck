@@ -324,10 +324,6 @@ before the next.
   length (its speed times the emitter's exposure), where a drop's fixed light should spread over the path it covers.
   The rain's brightness is therefore set by `scatter` alone; the moon, the sky and the lanterns light a streak as
   they light the ground, so the balance between them, not the streak, decides whether the rain whitens.
-- **The fog does not lie before the sky.** The sky draws unfogged (`sdfAirBeforeSky`), and below the horizon it is
-  the gradient's ground, near black at night, so a fogged place whose ground ends inside the far distance shows a
-  hard dark band where its rays leave the ground. The lab closes every ray below the horizon with terrain inside the
-  far distance (the road, the valley and the range across it).
 - **A shade program reads a world lane by its number.** `shadeLane(4)` is the first lane the composed world declares,
   so the standard's `wetted` and `beaded` read the right lanes only where `rainfall`'s two are the first two.
   Failing case: a world that imports two modules which each declare a lane and each read `lanes.world0`. A program

@@ -1223,18 +1223,17 @@ Values: `travelCurves`.
 | `shadePocks(q, seed, radius = 0.18, share = 0.7, lip = 0.3, pixel = surface.footprint)` | Pocks: small impact craters on flat ground, as a height in [-1, 'lip'] for 'relief'. |
 | `shadeDomes(q, seed)` | Domes: rounded stones packed edge to edge, as a height in [0, 1] for a slope. |
 | `shadeRamp(t, stops)` | A colour ramp: 'stops' is a list of { at, color } in rising 'at', and 't' picks the colour between the two stops around it, held at the ends. |
-| `shadeBrick(p, size, mortar, seed, bevel = 0.5, pixel = surface.footprint)` | Running-bond bricks on the plane of 'p''s x and y: 'size' is a brick [width, height] and 'mortar' the joint width, all in the same units as 'p'. |
-| `shadeBrickAt(q, joint, seed, ramp = 0.5)` | The bricks in brick units: 'joint' is the mortar's width in each axis's units and 'ramp' the edge's width as a share of the mortar's. |
+| `shadeBrickAt(q, joint, seed, ramp = 0.5)` | The blocks in block units: 'joint' is the mortar's width in each axis's units and 'ramp' the edge's width as a share of the mortar's. |
+| `shadeCourses(p, size, mortar, seed, rubble = 0, bevel = 0.5, pixel = surface.footprint)` | Coursed blocks on the plane of 'p''s x and y: blocks about 'size' [length, height] with 'mortar' joints, all in 'p''s units. |
+| `shadeBrick(p, size, mortar, seed, bevel = 0.5, pixel = surface.footprint)` | Running-bond bricks ('shadeCourses' at no rubble), for a 'relief' height or a colour. |
+| `shadeCourseHeight(block, depth, rubble)` | The height, in metres, of a block 'depth' proud of its joints, from a 'shadeCourses' result; a rubble stone's face rounds a further half of 'depth' to its middle, by 'rubble'. |
+| `shadeCourse(q, towardX, towardZ)` | A point's place on the plane a face lays its courses in: along z and up y for a face toward x, along x and up y for one toward z, and x and z on a top. |
 | `plain()` |  |
 | `paint(color)` |  |
 | `relief(height, amount = 1, steepest = 1.2, world = 1)` | Relief: the surface lit as if 'height' (a function of a point, in metres) raised it along its normal, by 'amount' times. |
 | `domed(size, depth, seed, steepest = 1.2)` | Level ground set with rounded stones ('shadeDomes'), each about 'size' metres across and 'depth' metres proud of its joints, laid in the world's horizontal plane. |
-| `crackFace(scale, seed, width, filterScale = 1)` | The colour a cell-crack relief or a brick relief carries, so the pattern reads in any light rather than only as the tilt 'relief' gives a lit face. |
-| `brickFace(size, mortar, seed, filterScale = 1, mortarColor = [0.55, 0.55, 0.52])` |  |
-| `shadeCourse(q, towardX, towardZ)` | A point's place on the plane a face lays its courses in: along z and up y for a face toward x, along x and up y for one toward z, and x and z on a top. |
-| `shadeRubble(p, size, mortar, seed, bevel = 0.5, pixel = surface.footprint)` | Coursed rubble on the plane of 'p''s x and y: stones about 'size' [length, height] with 'mortar' joints, all in 'p''s units. |
-| `shadeRubbleHeight(stone, depth)` | The height, in metres, of a stone 'depth' proud of its joints whose face rounds a further half of that to its middle, from a 'shadeRubble' result. |
-| `masonry(size, mortar, depth, seed, variation = 0.22, mortarColor = [0.1, 0.1, 0.1], foot = 0.5, footDarken = 0.6, steepest = 1.2)` | Coursed rubble on every face of a wall, a parapet or a basin ('shadeRubble'), laid in the draw's own frame on the plane each face turns toward (a face toward x lays its courses along z, a top along x), so every copy of a creation carries the same courses. |
+| `crackFace(scale, seed, width, filterScale = 1)` | The colour a cell-crack relief carries, so the pattern reads in any light rather than only as the tilt 'relief' gives a lit face: 'crackFace' darkens the material in the borders of 'shadeCellBorder' at 'scale' cells a metre, a line 'width' cells wide ('masonry' carries its own colour and relief). |
+| `masonry(size, mortar, depth, seed, rubble = 1, variation = 0.22, mortarColor = [0.1, 0.1, 0.1], foot = 0.5, footDarken = 0.6, filterScale = 1, steepest = 1.2)` | Coursed blocks on every face of a wall, a parapet, a basin or a roof ('shadeCourses'): bricks at a 'rubble' of 0, coursed rubble toward 1, laid in the draw's own frame on the plane each face turns toward (a face toward x lays its courses along z, a top along x), so every copy of a creation carries the same courses. |
 | `celStep(x, threshold, softness, bands, k)` | 'bands' equal steps from 'threshold' up to 1, each 'softness' wide: 0 below the first, 1 above the last. |
 | `celSteps(x, threshold, softness, bands)` |  |
 | `celBand(cosine, visibility, threshold, softness, combined, bands = 1)` |  |

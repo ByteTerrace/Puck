@@ -69,10 +69,16 @@ prototypes {
       schema: "puck.creation.v2"
       palette [
         { color: "#9C4A32", roughness: 0.85, specular: 0.03 } with {
-          shade [
-            brickFace(reliefBrick, 0.025, 3),
-            relief(q => -0.008 * shadeBrick(q, reliefBrick, 0.025, uint(3)).x, 1)
-          ]
+          shade: masonry(
+            reliefBrick,
+            0.025,
+            0.008,
+            3,
+            rubble: 0,
+            variation: 0.25,
+            mortarColor: [0.55, 0.55, 0.52],
+            footDarken: 1
+          )
         }
       ]
       shape Box "panel" {
@@ -85,7 +91,7 @@ prototypes {
       schema: "puck.creation.v2"
       palette [
         { color: "#9C4A32", roughness: 0.85, specular: 0.03 } with {
-          shade: relief(q => -0.008 * shadeBrick(q, reliefBrick, 0.025, uint(3), bevel: 0.8).x, 1, world: 0)
+          shade: relief(q => -0.008 * shadeBrick(q, reliefBrick, 0.025, 3, bevel: 0.8).x, 1, world: 0)
         }
       ]
       shape Box "panel" {

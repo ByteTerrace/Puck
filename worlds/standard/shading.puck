@@ -117,26 +117,54 @@ function shadeRamp(t, stops) = reduce(
     saturate((t - stops[i - 1].at) / max(stops[i].at - stops[i - 1].at, 0.000001))
   )
 )
-// Running-bond bricks on the plane of `p`'s x and y: `size` is a brick [width, height] and `mortar` the joint width,
-// all in the same units as `p`. Returns [mortar coverage (1 in a joint), brick value in [0, 1)], the value the same
-// everywhere on one brick; every other course is offset by half a brick. The brick's edge ramps into the joint over
-// `bevel` times the mortar width (0.5 by default), at least the pixel floor above.
-function shadeBrick(p, size, mortar, seed, bevel = 0.5, pixel = surface.footprint) = shadeBrickAt(
-  [p.x / size.x + fraction(floor(p.y / size.y) * 0.5), p.y / size.y],
-  [mortar / size.x, mortar / size.y],
-  seed,
-  shadeBevel(bevel, pixel / max(mortar, 0.000001))
-)
-// The bricks in brick units: `joint` is the mortar's width in each axis's units and `ramp` the edge's width as a share
-// of the mortar's.
+// The blocks in block units: `joint` is the mortar's width in each axis's units and `ramp` the edge's width as a share
+// of the mortar's. A block's value is one hash of its cell and the seed, a whole number, not a noise lattice.
 function shadeBrickAt(q, joint, seed, ramp = 0.5) = [
   1 - shadeStep(
     min(min(fraction(q.x), 1 - fraction(q.x)) / joint.x, min(fraction(q.y), 1 - fraction(q.y)) / joint.y),
     0.5,
     ramp
   ),
-  0.5 + 0.5 * lattice([floor(q.x) + 0.5, floor(q.y) + 0.5, 0.5], seed)
+  unit(hash(quantize([floor(q.x), floor(q.y), seed])).x)
 ]
+// Coursed blocks on the plane of `p`'s x and y: blocks about `size` [length, height] with `mortar` joints, all in `p`'s
+// units. At a `rubble` of 0 they are running-bond bricks, every other course offset by half a brick; toward 1 they are
+// coursed rubble, the courses running thicker and thinner up the wall (a monotone warp of the height), each laying its
+// stones at its own length, from 0.7 to 1.3 of `size.x` at 1, and breaking its joints at its own offset. Returns [mortar
+// coverage (1 in a joint), the block's value in [0, 1), the same everywhere on one block, the block's pillow in [0, 1]:
+// 1 at its middle, 0 at its joints]. A joint's edge ramps over `bevel` times its width, at least the pixel floor of
+// shadeBevel.
+function shadeCourses(p, size, mortar, seed, rubble = 0, bevel = 0.5, pixel = surface.footprint) = let v = p.y / size.y in
+let y = v + ((0.3 * rubble) * sin(v * 1.7)) in
+let row = floor(y) in
+let h = hash(quantize([row, seed, 1])) in
+let blockLength = size.x * (1 + (rubble * ((0.6 * unit(h.y)) - 0.3))) in
+let x = (p.x / blockLength) + mix(fraction(row * 0.5), unit(h.x), rubble) in
+let block = shadeBrickAt(
+  [x, y],
+  [mortar / blockLength, mortar / size.y],
+  seed,
+  shadeBevel(bevel, pixel / max(mortar, 0.000001))
+) in
+let u = fraction(x) in
+let w = fraction(y) in
+[block[0], block[1], 16 * u * (1 - u) * w * (1 - w)]
+// Running-bond bricks (`shadeCourses` at no rubble), for a `relief` height or a colour.
+function shadeBrick(p, size, mortar, seed, bevel = 0.5, pixel = surface.footprint) = shadeCourses(
+  p,
+  size,
+  mortar,
+  seed,
+  0,
+  bevel,
+  pixel
+)
+// The height, in metres, of a block `depth` proud of its joints, from a `shadeCourses` result; a rubble stone's face
+// rounds a further half of `depth` to its middle, by `rubble`.
+function shadeCourseHeight(block, depth, rubble) = depth * ((0.5 * rubble * block[2]) - block[0])
+// A point's place on the plane a face lays its courses in: along z and up y for a face toward x, along x and up y for
+// one toward z, and x and z on a top.
+function shadeCourse(q, towardX, towardZ) = towardX ? [q.z, q.y, 0] : towardZ ? [q.x, q.y, 0] : [q.x, q.z, 0]
 
 shade template plain() {
   surface {
@@ -180,11 +208,10 @@ shade template domed(size, depth, seed, structural steepest = 1.2) {
   }
 }
 
-// The colour a cell-crack relief or a brick relief carries, so the pattern reads in any light rather than only as the
-// tilt `relief` gives a lit face. `crackFace` darkens the material in the borders of `shadeCellBorder` at `scale` cells
-// a metre, a line `width` cells wide; `brickFace` shades each brick of `shadeBrick` its own share of the material and
-// greys its mortar. `filterScale` scales the footprint the edge ramp widens by, as the noises' does: 1 at the pixel's own
-// sampling limit, 0 keeping the authored bevel at any distance.
+// The colour a cell-crack relief carries, so the pattern reads in any light rather than only as the tilt `relief` gives
+// a lit face: `crackFace` darkens the material in the borders of `shadeCellBorder` at `scale` cells a metre, a line
+// `width` cells wide (`masonry` carries its own colour and relief). `filterScale` scales the footprint the edge ramp
+// widens by, as the noises' does: 1 at the pixel's own sampling limit, 0 keeping the authored bevel at any distance.
 shade template crackFace(scale, seed, width, filterScale = 1) {
   surface {
     albedo: material.albedo *
@@ -192,54 +219,26 @@ shade template crackFace(scale, seed, width, filterScale = 1) {
         0.7 * shadeCellBorder(surface.position * scale, seed, width, pixel: surface.footprint * scale * filterScale))
   }
 }
-shade template brickFace(size, mortar, seed, filterScale = 1, mortarColor = [0.55, 0.55, 0.52]) {
-  surface {
-    let brick = shadeBrick(surface.position, size, mortar, seed, pixel: surface.footprint * filterScale)
-    albedo: mix(material.albedo * (0.75 + 0.5 * brick.y), mortarColor, brick.x)
-  }
-}
-
-// A point's place on the plane a face lays its courses in: along z and up y for a face toward x, along x and up y for
-// one toward z, and x and z on a top.
-function shadeCourse(q, towardX, towardZ) = towardX ? [q.z, q.y, 0] : towardZ ? [q.x, q.y, 0] : [q.x, q.z, 0]
-// Coursed rubble on the plane of `p`'s x and y: stones about `size` [length, height] with `mortar` joints, all in `p`'s
-// units. The courses run thicker and thinner up the wall (a monotone warp of the height), each course lays its stones
-// at its own length, from 0.7 to 1.3 of `size.x`, and breaks its joints at its own offset. Returns [mortar coverage (1 in
-// a joint), the stone's value in [0, 1), the stone's pillow in [0, 1]: 1 at its middle, 0 at its joints]. A joint's edge
-// ramps over `bevel` times its width, at least the pixel floor of shadeBevel.
-function shadeRubble(p, size, mortar, seed, bevel = 0.5, pixel = surface.footprint) = let v = p.y / size.y in
-let y = v + (0.3 * sin(v * 1.7)) in
-let h = hash(quantize([floor(y), seed, 0])) in
-let stoneLength = size.x * (0.7 + (0.6 * unit(h.y))) in
-let x = (p.x / stoneLength) + unit(h.x) in
-let stone = shadeBrickAt(
-  [x, y],
-  [mortar / stoneLength, mortar / size.y],
-  seed,
-  shadeBevel(bevel, pixel / max(mortar, 0.000001))
-) in
-let u = fraction(x) in
-let w = fraction(y) in
-[stone[0], stone[1], 16 * u * (1 - u) * w * (1 - w)]
-// The height, in metres, of a stone `depth` proud of its joints whose face rounds a further half of that to its middle,
-// from a `shadeRubble` result.
-function shadeRubbleHeight(stone, depth) = depth * ((0.5 * stone[2]) - stone[0])
-// Coursed rubble on every face of a wall, a parapet or a basin (`shadeRubble`), laid in the draw's own frame on the plane
-// each face turns toward (a face toward x lays its courses along z, a top along x), so every copy of a creation carries
-// the same courses. Each stone takes its own share of the material's colour, `variation` either side, and stands
-// `depth` metres proud of its joints, which take `mortarColor`: a raking light catches each course and each stone's
-// rounded face. The stone darkens toward the draw's own floor (its y = 0), by `footDarken` at it and none above `foot`
-// metres, where splash and damp gather. A joint's ramp widens with the pixel, so far courses fade to the stone's mean
-// rather than shimmer.
+// Coursed blocks on every face of a wall, a parapet, a basin or a roof (`shadeCourses`): bricks at a `rubble` of 0,
+// coursed rubble toward 1, laid in the draw's own frame on the plane each face turns toward (a face toward x lays its
+// courses along z, a top along x), so every copy of a creation carries the same courses. Each block takes its own share
+// of the material's colour, `variation` either side, and stands `depth` metres proud of its joints, which take
+// `mortarColor`: a raking light catches each course and each rubble stone's rounded face. The block darkens toward the
+// draw's own floor (its y = 0), by `footDarken` at it and none above `foot` metres, where splash and damp gather. A
+// joint's ramp widens with the pixel, scaled by `filterScale` as the noises' is, so far courses fade to the block's mean
+// rather than shimmer; the relief fades where a course spans under about two pixels, and a pixel past that pays nothing
+// for it.
 shade template masonry(
   size,
   mortar,
   depth,
   seed,
+  rubble = 1,
   variation = 0.22,
   mortarColor = [0.1, 0.1, 0.1],
   foot = 0.5,
   footDarken = 0.6,
+  filterScale = 1,
   structural steepest = 1.2
 ) {
   surface {
@@ -252,15 +251,22 @@ shade template masonry(
     let towardX = facing.x > max(facing.y, facing.z)
     let towardZ = facing.z > facing.y
     let p = surface.objectPosition
-    let stone = shadeRubble(shadeCourse(p, towardX, towardZ), size, mortar, seed)
-    let slope = gradient(
+    let pixel = surface.footprint * filterScale
+    let block = shadeCourses(shadeCourse(p, towardX, towardZ), size, mortar, seed, rubble, pixel: pixel)
+    let near = 0 < depth ? shadeFade(pixel / size.y) : 0
+    let slope = 0 < near ? gradient(
       p,
-      q => shadeRubbleHeight(shadeRubble(shadeCourse(q, towardX, towardZ), size, mortar, seed), depth)
-    )
+      q => shadeCourseHeight(
+        shadeCourses(shadeCourse(q, towardX, towardZ), size, mortar, seed, rubble, pixel: pixel),
+        depth * near,
+        rubble
+      )
+    ) : [0, 0, 0]
     let turned = drawDirection(slope)
-    albedo: mix(material.albedo * (1 - variation + (2 * variation * stone[1])), mortarColor, stone[0]) *
+    albedo: mix(material.albedo * (1 - variation + (2 * variation * block[1])), mortarColor, block[0]) *
       mix(footDarken, 1, smoothstep(0, foot, p.y))
-    normal: tilt(surface.normal, turned * -(length(slope) / max(length(turned), 0.000001)), steepest)
+    normal: 0 < near ? tilt(surface.normal, turned * -(length(slope) / max(length(turned), 0.000001)), steepest) :
+      surface.normal
   }
 }
 

@@ -169,7 +169,7 @@ shade template surfaceRidgedFace(filterScale) {
 }
 
 // The four patterns' panels under one filter, named `surface-<pattern>-<filter>`: each carries its pattern twice, as
-// colour (the face templates above and the standard's crackFace and brickFace) and as relief, both at the filter
+// colour (the face templates above, the standard's crackFace, and masonry's own colour) and as relief, both at the filter
 // `s`: the noises' `filterScale`, by which the edge patterns' footprint is multiplied.
 template surfacePatterns(filter, s) {
   prototype $"surface-fbm-{filter}" {
@@ -226,10 +226,17 @@ template surfacePatterns(filter, s) {
       schema: "puck.creation.v2"
       palette [
         surfaceBrickRow with {
-          shade [
-            brickFace(surfaceBrick, 0.025, 3, filterScale: s),
-            relief(q => -0.008 * shadeBrick(q, surfaceBrick, 0.025, uint(3), pixel: surface.footprint * s).x, 1)
-          ]
+          shade: masonry(
+            surfaceBrick,
+            0.025,
+            0.008,
+            3,
+            rubble: 0,
+            variation: 0.25,
+            mortarColor: [0.55, 0.55, 0.52],
+            footDarken: 1,
+            filterScale: s
+          )
         }
       ]
       surfacePanel()

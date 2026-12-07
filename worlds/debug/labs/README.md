@@ -450,8 +450,8 @@ end, so the firings each subject took are read there.
 [surface.puck](surface.puck): the standard's patterns (fractal noise, ridged
 noise, cell cracks, bricks) on panels facing the seat, in rows 10 m, 20 m and
 46 m north of its line, each row on its own stretch of floor. Each panel carries
-its pattern twice: as colour (the standard's `crackFace` and `brickFace`, and
-the lab's noise faces), which reads in any light, and as relief, which the sun
+its pattern twice: as colour (the standard's `crackFace`, `masonry`'s own
+colour, and the lab's noise faces), which reads in any light, and as relief, which the sun
 picks out at a grazing angle. Every pattern stands as a pair: band limited on the
 right (`filterScale` 1) and unlimited on the left (`filterScale` 0 for the
 noises, no pixel floor on the edge ramps), so shimmer reads as the difference
