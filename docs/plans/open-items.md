@@ -224,6 +224,12 @@ names, and the session names below are the last ones seen. Nothing in the
 plan depends on an earlier session: every lead works from this file and
 [the wave](wave.md).
 
+**This session (owner):** the partners are read-only researchers who build
+and run only what the lead's benchmark requests name, and the lead machine
+writes all the code. [The wave](wave.md#this-session-the-performance-campaign)
+holds the protocol, which overrides the ownership and habits below while it
+stands.
+
 | Session | Machine | Owns and use it for |
 |---|---|---|
 | `puck-mmo-desktop-rtx2060-remote` | the RTX 2060 machine | the state and arena areas end to end; each pushed tip checked against the weaker target's own bars from its clean player install once it has one (restart step 4); windowed runs and benchmarks against the RTX 2060's own bar (60 fps at 1920 by 1080), look reviews, and code of its own on its own branch ([partner machines](../../AGENTS.md#the-bars)) |

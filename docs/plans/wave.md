@@ -8,6 +8,64 @@ updates its own rows as work moves. Open work that outlives a wave lives in
 networking, cross-world composition, the `.puck` language, and general
 health.
 
+## This session: the performance campaign
+
+The owner's ruling for this session: the team finds where Puck misses its
+performance bars and fixes each cause by refactoring whatever code it takes,
+to the performance and quality goals in [AGENTS.md](../../AGENTS.md#the-bars).
+While it stands it overrides the partners' area ownership in
+[the partners](open-items.md#the-partners) and the peer-lead habits in
+[orchestration](../../.claude/skills/orchestration/SKILL.md#work-as-one-team).
+The items below stay open work: a row a partner owns waits, or the lead takes
+it. The lead deletes this section when the owner ends the mode.
+
+**Roles.**
+- **The lead machine (RTX 4070) is the only writer.** It changes code,
+  builds, tests, reads its own hardware first, and lands on
+  `pair-integration`. It develops on `pair-desktop-4070` and fast-forwards
+  `pair-integration` to it before asking for a reading, so every request
+  names a pushed integration commit.
+- **The partners (RTX 2060, Steam Machine) are read-only researchers.** They
+  change no tracked file, commit and push nothing, and start no lanes or
+  subagents. They build only what a request needs and run only what a
+  request names, so nothing of theirs can taint a reading. Between requests
+  they read the code and their own reports and send findings.
+- **No player installs this session.** The partners measure Release builds
+  from source at the requested commit, labelled developer builds.
+
+**A benchmark request** comes from the lead by message: an id (`perf-<n>`),
+one or two commits on `pair-integration`, the exact command, and what the
+reading decides. The partner:
+1. stops every World it owns and closes what else it can on the machine;
+2. fetches and fast-forwards its own pair branch to the request's commit
+   (`git merge --ff-only <commit>`; the branch holds no commits of its own),
+   so its tree is clean and stands exactly at that commit;
+3. builds the CLI at that commit and reinstalls the global `puck` (and the
+   MCP adapter when the request uses the `puck` tools), confirming that
+   `puck --version` names the commit;
+4. runs the command as written: a one-commit reading under
+   `puck lease quiet --wait 600 -- puck benchmark …`, a before-and-after
+   pair through `puck measure request --before-commit … --after-commit …`
+   and `puck measure run`, which freeze and build both sides themselves. A
+   long run goes to the background, never a foreground command with a
+   ten-minute limit;
+5. replies `[perf-<n>] done:` (or `blocked:`) with the run's `summary.md`
+   text, the conditions it recorded (adapter, backend, window, profile, the
+   quiet stamp, settledness, clock, any `DISTURBED` or partial reason), the
+   report directory's path and anything it saw go wrong, and keeps the
+   report directory until the lead releases it.
+
+A reading taken any other way carries no verdict. A run beyond a request (a
+capture, a profiler trace, a counter read at a place) is proposed to the
+lead, which sends it as a request.
+
+**A finding** names the commit it was read at, cites `file:line` and the
+report's figures, and says what was measured and what is inferred. The lead
+checks each against the code before acting on it (AGENTS.md rule 7). Each
+partner studies where its own hardware misses: the RTX 2060 for D3D12 on a
+weaker NVIDIA GPU with tight device and host memory, the Steam Machine for
+Vulkan on RADV under Linux.
+
 ## What this wave achieves
 
 By its end:
@@ -200,6 +258,7 @@ the owner column names the branch where work has begun.
 | health | Memory pressure in the mesh region's landing worker still faults the shared job (`LandingJob.PackWords`, `TryTakePackedLanding`), so sustained pressure can renew residencies one after another. The job should wait and retry | unassigned | nothing |
 | 3 | The moon's pole reads wrong from the pad: the neighbouring face (`moon-north-c`, 43 m off) rises as a dark wall around the arrival on `moon-north-d`, with a black gap between the faces where the sky shows through, on both backends. Find whether the faces fail to meet on the sphere or the pole's ground is not where the faces put it. The rest of the windowed check passes on both backends: the door's glass shows the moon, a walk through lands on `moon-north-d`, `day` and `moonBeacon` read, and the routed moon residency holds no groups until a view shows it. The world-link lab's return-route and standing-read checks remain | lead | nothing |
 | 3 | A traveller returns to an origin on another host, proven across two hosts and then across machines | RTX 2060 | nothing |
+| 3 | `world.load` cannot swap the waystation for the moon: the load refuses because the moon's population capacity (16) differs from the one the host allocated at boot (8), and asks for a restart (`WorldDocument.Apply.cs:662`). An in-process `world.transfer` to an ephemeral moon instance works. Reported by the RTX 2060; the cause past the refusal site is unread. Fix the capacity fixed at host boot at its cause | unassigned | nothing |
 | health | The collapse chain's cost is its tries, which measure the mesh's own vertices and line points against triangles (no field is sampled), about 34 M samples on the official set. Cutting those measurements does not cut the stage: a branch that removed 13 % of measures and 46 % of stray-nearest searches left the collapse stage's worker wall unchanged on a quiet cold bake (242.9 → 244.8 s), so it was dropped. A CPU trace of a World's cold bake of the official world shows why: the collapse is about 17 % of bake work, spread across many steps, and measuring is a quarter of it (`TryCollapse` ≈ half of `TryPlace`; `ListSources`, `KindOf`, `FeatureDistances` and `Prices` the rest). The 54 % of tries that refuse at the cheap turn or facing tests still pay for listing and pricing their sources first. Next: fewer tries, by ordering or pricing candidates so a refused one never reaches a try. The offline CPU audit is no stand-in for this stage, since its own field evaluation dominates | lead machine | nothing |
 | health | A step-up onto a riser met at an angle is refused for one step (`FixedStepUp.Attempt` carries only the step's planar move, so its first lowering lands on the riser's edge, normal y 0.417, and `TrySnap` reports NoLanding), and the body slides along the riser before climbing on the next step. Carry far enough to clear an edge landing; it moves hashes and changes feel, so it lands with a felt check on the tree walk | unassigned | nothing |
 | health | The CPU audit's own memory (Steam Machine, now that the CLI bakes on the platform allocator): `MeshCommand.Run` keeps every group's `Outcome.Field` evaluator and mesh (about 1.3 GB unpriced) though only `--history`, `--images` and `--field-levels` read them; `MeshCpuBake.Bake` keeps every group's `SdfMeshCpuField` until the bake ends and builds every evaluator before filtering; the audit builds the whole scene before it filters `--prototype`; `HostMemory.LowMemorySignaled` is always false on Linux though `/proc/pressure/memory` exists; and the heavy lease admitted the audit at its 2.9 GB lone-start fallback against an 8 GB peak | lead machine | nothing |
