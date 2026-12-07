@@ -383,13 +383,15 @@ public static class WorldModuleNamespace {
     /// <param name="text">The value.</param>
     /// <param name="site">The registration describing how the value carries names.</param>
     /// <param name="respell">Called once per name position.</param>
+    /// <param name="scope">The node holding the value inside a document tree, whose enclosing pool bindings
+    /// (<c>claim</c>, <c>for each</c>) name no module row; <see langword="null"/> for a value held in no tree.</param>
     /// <returns>The respelled value.</returns>
-    public static string Respell(string text, WorldNameField site, WorldNameRespelling respell) {
+    public static string Respell(string text, WorldNameField site, WorldNameRespelling respell, JsonNode? scope = null) {
         ArgumentNullException.ThrowIfNull(argument: text);
         ArgumentNullException.ThrowIfNull(argument: site);
         ArgumentNullException.ThrowIfNull(argument: respell);
 
-        return new Rewriter(names: new RespellingNames(respell: respell) { Site = site }).Rewrite(
+        return new Rewriter(names: new RespellingNames(respell: respell) { Site = site }) { Scope = scope }.Rewrite(
             kind: site.Kind,
             role: site.Role,
             text: text
@@ -926,6 +928,30 @@ public static class WorldModuleNamespace {
     }
 
     private static readonly NameSpace[] Spaces = Enum.GetValues<NameSpace>();
+
+    /// <summary>Returns the namespace a name position resolves in: its kind's, or <see langword="null"/> for a position
+    /// of <see cref="WorldNameKind.Any"/>, which resolves in whichever namespace declares the name.</summary>
+    /// <param name="kind">The position's kind.</param>
+    /// <returns>The namespace, or <see langword="null"/> for any.</returns>
+    internal static NameSpace? SpaceOfPosition(WorldNameKind kind) => ((kind == WorldNameKind.Any) ? null : SpaceOf(kind: kind));
+    /// <summary>Returns whether a set of declarations holds <paramref name="name"/> in <paramref name="space"/>, or in
+    /// any namespace when <paramref name="space"/> is <see langword="null"/>: the same resolution the rewrite maps a
+    /// name position by.</summary>
+    /// <param name="declared">The declarations, by namespace and name.</param>
+    /// <param name="space">The position's namespace, or <see langword="null"/> for any.</param>
+    /// <param name="name">The name.</param>
+    /// <returns><see langword="true"/> when a declaration resolves the name there.</returns>
+    internal static bool Declares(IReadOnlySet<(NameSpace Space, string Name)> declared, NameSpace? space, string name) {
+        if (space is { } known) {
+            return declared.Contains(item: (known, name));
+        }
+        foreach (var candidate in Spaces) {
+            if (declared.Contains(item: (candidate, name))) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     internal static NameSpace SpaceOf(WorldNameKind kind) => kind switch {
         WorldNameKind.Placement => NameSpace.Placement,

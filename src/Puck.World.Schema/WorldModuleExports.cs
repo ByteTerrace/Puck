@@ -1,21 +1,21 @@
 using Puck.Abstractions.Documents;
 using Puck.Abstractions.Machines;
-using System.Collections;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Puck.World;
 
-/// <summary>The names one imported module declares and the subset it exports, spelled as the composed document
-/// spells them (alias-prefixed under an aliased import). A reference from outside the module is admitted when it
-/// names nothing the module declares, or names something the module exports under the referencing field's
+/// <summary>The names one imported module declares, each in the namespace it lives in, and the subset it exports,
+/// spelled as the composed document spells them (alias-prefixed under an aliased import). A reference from outside the
+/// module is admitted when it resolves to nothing the module declares in the reference's namespace (a placement and a
+/// state row of one name are two names), or names something the module exports under the referencing field's
 /// facet.</summary>
 public sealed class WorldModuleSurface {
-    private readonly HashSet<string> m_declared;
+    private readonly HashSet<(WorldModuleNamespace.NameSpace Space, string Name)> m_declared;
     private readonly HashSet<string>[] m_exported;
 
-    internal WorldModuleSurface(string name, WorldExports exports, HashSet<string> declared) {
+    internal WorldModuleSurface(string name, WorldExports exports, HashSet<(WorldModuleNamespace.NameSpace Space, string Name)> declared) {
         Name = name;
         Exports = exports;
         m_declared = declared;
@@ -34,16 +34,22 @@ public sealed class WorldModuleSurface {
     /// <summary>Gets the module as the import describes it: its resolved path, with the alias it composed under.</summary>
     public string Name { get; }
 
-    /// <summary>Returns whether a reference to <paramref name="name"/> through a field of <paramref name="facet"/>
-    /// is admitted: the name is not the module's, or the module exports it under that facet.</summary>
+    /// <summary>Returns whether a reference to <paramref name="name"/> through a field of <paramref name="facet"/>,
+    /// resolving in any namespace, is admitted: no declaration of the module resolves it, or the module exports it
+    /// under that facet.</summary>
     /// <param name="name">The composed spelling.</param>
     /// <param name="facet">The referencing field's facet.</param>
     /// <returns><see langword="true"/> when the reference may stand.</returns>
-    public bool Admits(string name, WorldExportFacet facet) => (!m_declared.Contains(item: name) || m_exported[((int)facet)].Contains(item: name));
-    /// <summary>Returns whether the module declares <paramref name="name"/>.</summary>
+    public bool Admits(string name, WorldExportFacet facet) => Admits(facet: facet, name: name, space: null);
+    /// <summary>Returns whether the module declares <paramref name="name"/> in any namespace.</summary>
     /// <param name="name">The composed spelling.</param>
     /// <returns><see langword="true"/> when the module minted the name.</returns>
-    public bool Declares(string name) => m_declared.Contains(item: name);
+    public bool Declares(string name) => WorldModuleNamespace.Declares(declared: m_declared, name: name, space: null);
+
+    // A reference resolving in `space` (null for a position of any namespace): admitted unless a declaration of the
+    // module resolves it there and the module does not export the name under the facet.
+    internal bool Admits(WorldModuleNamespace.NameSpace? space, string name, WorldExportFacet facet) =>
+        (!WorldModuleNamespace.Declares(declared: m_declared, name: name, space: space) || m_exported[((int)facet)].Contains(item: name));
 }
 /// <summary>Enforces a module's export surface at compose time. <see cref="TryTake"/> consumes an imported module's
 /// <c>exports</c> member and strips it so the composed document never carries it; <see cref="TryCheckLayers"/> walks
@@ -94,63 +100,53 @@ public static class WorldModuleExports {
         return declared;
     }
 
-    // What every registered site's Rewrite asks its declared-name map: a map that answers nothing and remembers
-    // every question is the name enumeration, with no second parser over the spellings.
-    private sealed class NameProbe : IReadOnlyDictionary<string, string> {
-        public int Count => 0;
-        public IEnumerable<string> Keys => [];
-        public List<string> Seen { get; } = [];
-        public IEnumerable<string> Values => [];
-
-        public string this[string key] => throw new KeyNotFoundException();
-
-        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-
-        public bool ContainsKey(string key) => false;
-        public IEnumerator<KeyValuePair<string, string>> GetEnumerator() => Enumerable.Empty<KeyValuePair<string, string>>().GetEnumerator();
-        public bool TryGetValue(string key, [MaybeNullWhen(false)] out string value) {
-            if (key.Length > 0) {
-                Seen.Add(item: key);
-            }
-
-            value = null;
-
-            return false;
-        }
-    }
-    /// <summary>One layer's walk: what it declares, and every name it spells at a non-declaring site with the site's
-    /// node, whose JSON path is only rendered for a refusal. A walk held past its tree (<see cref="Detached"/>) keeps
-    /// the names and drops the sites, so it holds no node of the tree alive.</summary>
+    /// <summary>One layer's walk: what it declares, and every name it spells at a non-declaring site with the
+    /// namespace the position resolves in and the site's node, whose JSON path is only rendered for a refusal. A walk
+    /// held past its tree (<see cref="Detached"/>) keeps the names and drops the sites, so it holds no node of the tree
+    /// alive.</summary>
     internal sealed class Layer(string name) {
         /// <summary>Gets how a refusal names the layer.</summary>
         public string Name { get; } = name;
-        /// <summary>Gets the names the layer declares.</summary>
-        public HashSet<string> Declared { get; private init; } = new(comparer: StringComparer.Ordinal);
-        /// <summary>Gets each name the layer spells at a non-declaring site, with the site's facet and node; the node is
-        /// <see langword="null"/> on a detached walk.</summary>
-        public List<(string Name, WorldExportFacet Facet, JsonNode? Site)> References { get; private init; } = [];
+        /// <summary>Gets the names the layer declares, each in the namespace it lives in.</summary>
+        public HashSet<(WorldModuleNamespace.NameSpace Space, string Name)> Declared { get; private init; } = [];
+        /// <summary>Gets each name the layer spells at a non-declaring site, with the namespace the position resolves in
+        /// (<see langword="null"/> for any), the site's facet and node; the node is <see langword="null"/> on a detached
+        /// walk.</summary>
+        public List<(WorldModuleNamespace.NameSpace? Space, string Name, WorldExportFacet Facet, JsonNode? Site)> References { get; private init; } = [];
 
+        /// <summary>Returns whether the layer declares a name a position resolving in <paramref name="space"/> (any,
+        /// when <see langword="null"/>) reads.</summary>
+        /// <param name="space">The position's namespace, or <see langword="null"/> for any.</param>
+        /// <param name="name">The name.</param>
+        /// <returns><see langword="true"/> when the layer's own declaration resolves the name.</returns>
+        public bool Declares(WorldModuleNamespace.NameSpace? space, string name) => WorldModuleNamespace.Declares(declared: Declared, name: name, space: space);
+        /// <summary>Returns the names the layer declares, in every namespace: what its exports may name.</summary>
+        /// <returns>The names.</returns>
+        public HashSet<string> DeclaredNames() => new(collection: Declared.Select(selector: static declared => declared.Name), comparer: StringComparer.Ordinal);
         /// <summary>Returns this walk without its sites.</summary>
         /// <returns>The detached walk.</returns>
         public Layer Detached() => new(name: Name) {
             Declared = Declared,
-            References = [.. References.Select(selector: static reference => (reference.Name, reference.Facet, (JsonNode?)null))],
+            References = [.. References.Select(selector: static reference => (reference.Space, reference.Name, reference.Facet, (JsonNode?)null))],
         };
     }
 
-    private static void Collect(NameProbe probe, string text, WorldNameField field, JsonNode site, Layer layer) {
-        probe.Seen.Clear();
-        _ = WorldModuleNamespace.Rewrite(
-            text: text,
-            role: field.Role,
-            declared: probe,
-            scope: site
-        );
+    // Every name a site's value spells, read by the registry's grammar from the site's own kind (WorldModuleNamespace
+    // .Respell), so each name carries the namespace its position resolves in. A position no module declaration renames
+    // (a null kind) can name nothing a module declares, and is not a reference.
+    private static void Collect(string text, WorldNameField field, JsonNode site, Layer layer) =>
+        _ = WorldModuleNamespace.Respell(
+            respell: (_, kind, name, _) => {
+                if (kind is { } known) {
+                    layer.References.Add(item: (WorldModuleNamespace.SpaceOfPosition(kind: known), name, field.Facet, site));
+                }
 
-        foreach (var name in probe.Seen) {
-            layer.References.Add(item: (name, field.Facet, site));
-        }
-    }
+                return null;
+            },
+            scope: site,
+            site: field,
+            text: text
+        );
     private static void CollectMachineReferences(JsonObject tree, IMachineValidationCatalog catalog, Layer layer) =>
         _ = WorldModuleNamespace.TryVisitMachines(
             catalog: catalog,
@@ -162,8 +158,10 @@ public static class WorldModuleExports {
                     configuration: machine.Configuration,
                     descriptor: machine.Descriptor,
                     visitor: site => {
+                        var kind = WorldModuleNamespace.ProviderReferenceKind(role: site.Field.Role);
+
                         if (
-                            (WorldModuleNamespace.ProviderReferenceKind(role: site.Field.Role) == WorldNameKind.Any) ||
+                            (kind == WorldNameKind.Any) ||
                             (site.Value is not JsonValue value) ||
                             !value.TryGetValue<string>(value: out var text) ||
                             (text.Length == 0)
@@ -171,7 +169,7 @@ public static class WorldModuleExports {
                             return;
                         }
 
-                        layer.References.Add(item: (text, WorldExportFacet.Read, site.Value!));
+                        layer.References.Add(item: (WorldModuleNamespace.SpaceOf(kind: kind), text, WorldExportFacet.Read, site.Value!));
                     }
                 );
 
@@ -183,13 +181,7 @@ public static class WorldModuleExports {
     /// <param name="name">How a refusal names the layer.</param>
     /// <param name="catalog">The selected machine catalog used to walk provider metadata fields.</param>
     /// <returns>The walk, whose sites are nodes of <paramref name="tree"/>.</returns>
-    internal static Layer Walk(JsonObject tree, string name, IMachineValidationCatalog? catalog) => Walk(
-        catalog: catalog,
-        name: name,
-        probe: new NameProbe(),
-        tree: tree
-    );
-    private static Layer Walk(JsonObject tree, string name, NameProbe probe, IMachineValidationCatalog? catalog) {
+    internal static Layer Walk(JsonObject tree, string name, IMachineValidationCatalog? catalog) {
         var layer = new Layer(name: name);
 
         WorldModuleNamespace.Visit(
@@ -201,7 +193,7 @@ public static class WorldModuleExports {
                 }
                 if (field.Role == WorldNameRole.Declares) {
                     if (WorldModuleNamespace.TryDeclaredName(field: field, name: out var declared, value: value)) {
-                        _ = layer.Declared.Add(item: declared);
+                        _ = layer.Declared.Add(item: (WorldModuleNamespace.SpaceOf(kind: field.Kind), declared));
                     }
 
                     return;
@@ -220,7 +212,6 @@ public static class WorldModuleExports {
                                 Collect(
                                     field: field,
                                     layer: layer,
-                                    probe: probe,
                                     site: element,
                                     text: spelled
                                 );
@@ -232,7 +223,6 @@ public static class WorldModuleExports {
                         Collect(
                             field: field,
                             layer: layer,
-                            probe: probe,
                             site: value,
                             text: text
                         );
@@ -282,14 +272,14 @@ public static class WorldModuleExports {
             Bind(alias: "right", pool: obj["right"]?.ToString());
         }
         if ((kind == "release") && (obj["binding"] is { } release) && scope.TryGetValue(key: release.ToString(), value: out var releasedPool)) {
-            layer.References.Add(item: (releasedPool, WorldExportFacet.Action, release));
+            layer.References.Add(item: (WorldModuleNamespace.SpaceOf(kind: WorldNameKind.Pool), releasedPool, WorldExportFacet.Action, release));
         }
         if (kind is "setState" or "addState" or "pushState" or "removeStateCell" or "scheduleState") {
             if ((obj["state"] is JsonValue value) && value.TryGetValue<string>(value: out var text)) {
                 var separator = text.IndexOf(value: '.');
 
                 if ((separator > 0) && scope.TryGetValue(key: text[..separator], value: out var writtenPool)) {
-                    layer.References.Add(item: (writtenPool, WorldExportFacet.Action, value));
+                    layer.References.Add(item: (WorldModuleNamespace.SpaceOf(kind: WorldNameKind.Pool), writtenPool, WorldExportFacet.Action, value));
                 }
             }
         }
@@ -317,12 +307,10 @@ public static class WorldModuleExports {
         ArgumentNullException.ThrowIfNull(argument: ownBody);
         ArgumentNullException.ThrowIfNull(argument: imports);
 
-        var probe = new NameProbe();
-
         return TryCheckWalks(
             hostPath: hostPath,
-            imports: [.. imports.Select(selector: import => (import.Name, Walk(catalog: catalog, name: import.Name, probe: probe, tree: import.Tree), import.Exports))],
-            own: Walk(catalog: catalog, name: hostPath, probe: probe, tree: ownBody),
+            imports: [.. imports.Select(selector: import => (import.Name, Walk(catalog: catalog, name: import.Name, tree: import.Tree), import.Exports))],
+            own: Walk(catalog: catalog, name: hostPath, tree: ownBody),
             reason: out reason,
             refined: [],
             surfaces: out surfaces
@@ -347,7 +335,7 @@ public static class WorldModuleExports {
 
         foreach (var (name, layer, exports) in imports) {
             if (!exports.TryValidate(
-                declared: layer.Declared,
+                declared: layer.DeclaredNames(),
                 facet: out _,
                 index: out _,
                 reason: out var exportsReason
@@ -379,8 +367,8 @@ public static class WorldModuleExports {
         var modules = byName.Values.ToArray();
 
         foreach (var (layer, ownSurface) in layers) {
-            foreach (var (name, facet, site) in layer.References) {
-                if (layer.Declared.Contains(item: name)) {
+            foreach (var (space, name, facet, site) in layer.References) {
+                if (layer.Declares(name: name, space: space)) {
                     continue;
                 }
 
@@ -392,7 +380,8 @@ public static class WorldModuleExports {
                     ) ||
                         module.Admits(
                         facet: facet,
-                        name: name
+                        name: name,
+                        space: space
                     )
                     ) {
                         continue;

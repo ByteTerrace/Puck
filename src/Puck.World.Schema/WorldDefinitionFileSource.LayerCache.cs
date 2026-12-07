@@ -103,15 +103,22 @@ public static partial class WorldDefinitionFileSource {
 
         if (reader.ReadBoolean()) {
             walk = new WorldModuleExports.Layer(description);
-            walk.Declared.UnionWith(BinaryCacheEntry.ReadTexts(reader));
+            var declared = BinaryCacheEntry.ReadCount(reader);
+
+            for (var index = 0; index < declared; index++) {
+                var space = ReadSpace(reader) ?? throw new InvalidDataException("Invalid cached declaration namespace.");
+
+                walk.Declared.Add((space, reader.ReadString()));
+            }
             var count = BinaryCacheEntry.ReadCount(reader);
 
             for (var index = 0; index < count; index++) {
+                var space = ReadSpace(reader);
                 var name = reader.ReadString();
                 var facet = (WorldExportFacet)reader.ReadByte();
 
                 if (facet > WorldExportFacet.Binding) { throw new InvalidDataException("Invalid cached reference facet."); }
-                walk.References.Add((name, facet, null));
+                walk.References.Add((space, name, facet, null));
             }
         }
         return new ComposedLayer(path, null, key, json, members, walk, exports, description);
@@ -131,13 +138,29 @@ public static partial class WorldDefinitionFileSource {
         }
         writer.Write(layer.Walk is not null);
         if (layer.Walk is { } walk) {
-            WriteNames(writer, walk.Declared);
+            writer.Write(walk.Declared.Count);
+            foreach (var (space, name) in walk.Declared) {
+                WriteSpace(writer, space);
+                writer.Write(name);
+            }
             writer.Write(walk.References.Count);
-            foreach (var (name, facet, _) in walk.References) {
+            foreach (var (space, name, facet, _) in walk.References) {
+                WriteSpace(writer, space);
                 writer.Write(name);
                 writer.Write((byte)facet);
             }
         }
+    }
+    // A name's namespace as one byte, AnySpace for a position of any namespace.
+    private const byte AnySpace = byte.MaxValue;
+
+    private static void WriteSpace(BinaryWriter writer, WorldModuleNamespace.NameSpace? space) => writer.Write(space is { } known ? (byte)known : AnySpace);
+    private static WorldModuleNamespace.NameSpace? ReadSpace(BinaryReader reader) {
+        var value = reader.ReadByte();
+
+        if (value == AnySpace) { return null; }
+        if (!Enum.IsDefined((WorldModuleNamespace.NameSpace)value)) { throw new InvalidDataException("Invalid cached name namespace."); }
+        return (WorldModuleNamespace.NameSpace)value;
     }
 
     private static string ReadKey(BinaryReader reader) {
