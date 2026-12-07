@@ -43,7 +43,8 @@ internal sealed class CompilationMeasurement : IDisposable {
     private readonly long m_stampReads = CompileInputs.Process.StampReads;
     private readonly long m_recordedFacts = CompileInputs.RecordedFacts;
     private readonly TimeSpan m_keptPublishing = WorldCompileSession.KeptPublicationWork.Elapsed;
-    private readonly long[] m_sessionWork = [.. SessionWork.Select(selector: static kind => WorldBootWork.Process.Read(kind: kind))];
+    private readonly WorldBootWork m_ledger = WorldBootWork.Current;
+    private readonly long[] m_sessionWork;
     private readonly List<(string Path, long Work, long Done)> m_work = [];
     // Every distinct fact the invocation's compiles read, so the measure says what they rest on by kind.
     private readonly CompileInputLog m_facts = new();
@@ -54,6 +55,7 @@ internal sealed class CompilationMeasurement : IDisposable {
             $"compile measure: exit-drain-ms={drain.TotalMilliseconds:0.000} kept-publish-ms={publish.TotalMilliseconds:0.000} kept-published-bytes={bytes}"));
 
     public CompilationMeasurement() {
+        m_sessionWork = [.. SessionWork.Select(selector: kind => m_ledger.Read(kind: kind))];
         lock (Gate) { Active = this; }
         m_recording = CompileInputs.Record(log: m_facts);
     }
@@ -82,7 +84,7 @@ internal sealed class CompilationMeasurement : IDisposable {
             string.Join(separator: ' ', values: Enum.GetValues<CompileInputKind>().Select(selector: kind => string.Create(CultureInfo.InvariantCulture,
                 $"{kind.ToString().ToLowerInvariant()}={m_facts.Inputs.Count(predicate: input => (input.Kind == kind))}")))));
         Console.Error.WriteLine(value: ("compile measure: " + string.Join(separator: ' ', values: SessionWork.Select(selector: (kind, index) => string.Create(CultureInfo.InvariantCulture,
-            $"{kind.Name["world.boot.".Length..]}={WorldBootWork.Process.Read(kind: kind) - m_sessionWork[index]}")))));
+            $"{kind.Name["world.boot.".Length..]}={m_ledger.Read(kind: kind) - m_sessionWork[index]}")))));
         foreach (var (path, work, done) in m_work.OrderByDescending(keySelector: static entry => entry.Work).Take(count: LargestShown)) {
             Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"compile measure: evaluation-work={work} done={done} limit={DocumentEvaluationBudget.WorkLimit} share={(100d * work / DocumentEvaluationBudget.WorkLimit):0.0}% source={CliPaths.ToDisplay(fullPath: Path.GetFullPath(path: path))}"));
