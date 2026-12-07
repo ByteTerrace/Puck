@@ -1341,6 +1341,47 @@ Each packet names its owner, severity and next step; its items keep base's
 `[high]`, `[medium]` and `[low]`. An item names its defect or goal, the file
 or symbol, and its next action or check.
 
+### Module ownership and contracts
+
+Owner: the lead machine. The module model (parameterized `use`, document
+imports, `defaults` refinement) stays. What it lacks is one agreed answer to
+what a module owns and what a caller may depend on. The import export check
+resolves each reference in its own namespace (`WorldModuleExports`, the same
+`SpaceOf` the alias rewriter maps by). These remain:
+
+- `[high]` **`use … as` does not enforce exports.** The expander
+  (`WorldDocumentEmitter`, the `use` expansion) validates a module's exports
+  against its declarations, strips them, and merges the instance. A host can
+  then read `a.secret`, which the kit never exported, and it validates. This
+  needs the owner's ruling before it is built: under `use`, does a module
+  that declares no `exports` stay transparent, or become private as under
+  document imports?
+- `[medium]` **A module parameter's contract cannot promise a readable row.**
+  `Module exporting score` (`WorldModuleExports.Provides`) is satisfied by an
+  export of any facet and any kind (an exported placement `score` passes),
+  and by the last segment of a nested export. The module relying on the
+  contract then fails later, with an unrelated-looking rule refusal ("'score'
+  names no declared state row").
+  - Next: a checked contract naming the kind and the facet (read, act on or
+    bind), resolved through the same namespaces as the import check.
+- `[medium]` **Renaming an instance alias silently restarts its live rows.**
+  Reload continuity (`WorldDocument.RestoreStateRows`) matches rows by their
+  emitted name (`a$score`), so `use kit as b` in place of `as a` makes every
+  row of the instance new.
+  - Next: the reload names the rows it restarts because their names changed,
+    and an explicit rename carries them. Never guess that two similarly
+    shaped rows are one.
+- `[medium]` **One resolved module map.** For any reference, one map answers
+  which declaration it bound to, in which instance, through which export or
+  refinement. Built on the name registry (`WorldModuleNamespace`,
+  `WorldSpelledNames`), it serves the export check, editor navigation and
+  edit invalidation. Kept expansion then skips unchanged instances rather
+  than re-expanding them to rediscover their names.
+  - Proof: two instances of one kit, plus an unrelated placement sharing an
+    exported row's name, plus a one-instance edit. Required: correct
+    bindings, unchanged live state in the other instance, identical warm and
+    cold outputs, and a measured save-to-preview gain.
+
 ### The CPU frame
 
 Owner: the lead; specialists build · high · Next: the frame-thread trace on
