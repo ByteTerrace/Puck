@@ -720,10 +720,8 @@ runs is read once and its answer reused at each later use in the same part of th
 `or` and `??`, and each branch of a choice, is a part of its own). A binding inside a row fold starts fresh for every
 member. Function parameters in rule operands follow the same rule.
 An authored rule `local` evaluates once, in the rule's binding order before its gate, and its gate and effects
-share that value, even after an effect writes the cell it read. A local that reads one cell is written in place
-where no effect of the rule can write that cell's row, when the read costs no more there than the local would: a
-literal key of a fixed row (`local c = box.size`) however often the rule reads it, and any other key when the rule
-reads the local once. A local whose row an effect writes keeps its slot and its value from before the write.
+share that value. It keeps its own slot whatever it holds, since an effect may write a cell that a local read and a
+later effect still reads the local's value from before the write.
 
 ### Rotations, points and element-wise arithmetic
 
