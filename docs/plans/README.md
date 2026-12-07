@@ -154,10 +154,6 @@ Decisions: [rendering](../decisions/rendering.md),
 - [The waystation lab](waystation.md): rain over a small place at night
   (generated particles, shelter, coatings, sound), its look and
   frame steps, and where each engine gap it met lives.
-- [Field lattices](field-lattices.md): the simulation's ground lattices and
-  their delivery to the renderer: a changed cell costing a cell, paint priced
-  by its work, a lattice's water direction and its cover from the authority's
-  field.
 
 ## Runtime, delivery and machines
 

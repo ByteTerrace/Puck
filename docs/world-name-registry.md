@@ -4069,6 +4069,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `state.lattices[][field].reactions[][flow].rate{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
 | `state.lattices[][field].reactions[][flow].over` | Field | Names | Read | `WorldReaction.Flow.Over` |
 | `state.lattices[][field].reactions[][flow].spillRow` | State | Names | Action | `WorldReaction.Flow.SpillRow` |
+| `state.lattices[][field].reactions[][flow].flux` | Field | Names | Action | `WorldReaction.Flow.Flux` |
 | `state.lattices[][field].travelResistance{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
 | `state.lattices[][field].name` | Topology | Declares |  | `LatticeTopology.Name` |
 | `state.lattices[][field].origin` | State | Binding | Binding | `LatticeTopology.Origin` |
@@ -9712,6 +9713,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `state.world[].field.paint[][draw].generator.contexts[].alternatives[].token` | `GeneratorAlternative.Token` | literal text |
 | `state.world[].field.paint[][draw].generator.contexts[].alternatives[].next` | `GeneratorAlternative.Next` | a context key is local to its generator |
 | `state.world[].field.paint[][draw].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |
+| `state.world[].field.paint[][cover].field` | `WorldLatticeFill.Field` | compile-stamped from the carrying row, never authored |
 | `state.world[].verdict.gate` | `WorldVerdictTrait.Gate` | literal text |
 | `state.world[].verdict.status` | `WorldVerdictTrait.Status` | a verdict's status cell key is local to its own row |
 | `state.world[].follows.destination` | `WorldStateFollow.Destination` | a destination name |

@@ -46,7 +46,7 @@ let waystationDrains = [-15, -5, 5, 15]
 // Each drain's reach of the gutter: from halfway to the drain or yard's end on either side.
 let waystationGutterEnds = [-18.6, -10, -10, 0, 0, 10, 10, 18.6]
 rainfallRunoff(
-  origin: [-19, -0.5, -8.5],
+  origin: [-19, 0.04, -8.5],
   size: [38, 19],
   fall: [0, 0.004],
   channels: map(
@@ -62,7 +62,7 @@ rainfallRunoff(
     waystationDrains,
     x => { minX: x - 0.3, minZ: waystationGutterZ - 0.3, maxX: x + 0.3, maxZ: waystationGutterZ + 0.3 }
   ),
-  sheltered: [{ minX: -8.9, minZ: -7.5, maxX: -1.1, maxZ: -1.7 }, { minX: -8.4, minZ: -2.4, maxX: -1.6, maxZ: 0.3 }],
+  coverTop: 5.5,
   seed: 2207
 )
 
@@ -90,7 +90,7 @@ let waystationStyle = celStyle with {
 let waystationCobble = celPaint(
   rainWetted(
     { color: "#6A6F78", roughness: 0.82, specular: 0.04, shade: domed(0.16, 0.04, 5231) },
-    rainWet with { water: "runoffWater" }
+    rainWet with { water: "runoffWater", flowStrength: 64 }
   ),
   waystationStyle
 )

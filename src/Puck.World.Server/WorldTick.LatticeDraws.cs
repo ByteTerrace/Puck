@@ -1,3 +1,5 @@
+using Puck.Physics.Fields;
+
 namespace Puck.World.Server;
 
 public sealed partial class WorldTick {
@@ -5,9 +7,18 @@ public sealed partial class WorldTick {
     // boot resolver's first fill for a state-row site. Runs once at construction (the lattice is allocated by then
     // and never reallocated for the server's life), and again for one row after a Generate on it advances that
     // row's pass. Reactions then evolve the drawn cells like any other paint.
-    /// <summary>Seeds and paints every lattice row's authored draw fill through the site ladder.</summary>
-    /// <param name="definition">The definition whose lattice rows are painted.</param>
-    internal void PaintLatticeDraws(WorldDefinition definition) {
+    // At boot the lattice constructor has seeded ordinary paint. A cover needs the compiled solids that were
+    // unavailable then, so seed those lattices again in paint order. Whole-state restarts seed every lattice.
+    internal void SeedLatticeFields(WorldDefinition definition, bool atBoot = false) {
+        var coverQuery = Host.Population.SolidField?.Query;
+        var seed = (definition.Generation?.WorldSeed ?? 0UL);
+
+        foreach (var region in Host.Population.FieldRegions) {
+            if (!atBoot || region.Lattice.Input.Paint.Any(predicate: static fill => fill is FieldFillInput.Cover)) {
+                region.Lattice.Reseed(worldSeed: seed, coverQuery: coverQuery);
+            }
+        }
+
         foreach (var row in (definition.State ?? [])) {
             if (WorldLatticeFill.FindDraw(trait: row.Field) is not null) {
                 PaintLatticeDraw(
@@ -67,7 +78,8 @@ public sealed partial class WorldTick {
                 advances: out _,
                 reason: out fireReason
             ),
-            worldSeed: worldSeed
+            worldSeed: worldSeed,
+            coverQuery: Host.Population.SolidField?.Query
         )) {
             throw new InvalidOperationException(message: $"state row '{row.Name}' draw fill {fireReason} (a validated document must still draw when it paints).");
         }

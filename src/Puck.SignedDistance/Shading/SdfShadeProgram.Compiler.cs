@@ -27,15 +27,15 @@ public sealed partial class SdfShadeProgram {
         private int m_visits;
 
         public SdfShadeProgram Compile() {
-            if (source is null || source.Name is null || source.Parameters is null || source.Outputs is null) { Fail("PUCK127", "A shade definition requires a name, parameters and outputs."); }
+            if ((source is null) || (source.Name is null) || (source.Parameters is null) || (source.Outputs is null)) { Fail(code: "PUCK127", message: "A shade definition requires a name, parameters and outputs."); }
             if (source.Outputs.Count > 32) { Fail(code: "PUCK129", message: "Shade program exceeds its static capacity."); }
-            if (source.Parameters.Any(p => p is null || string.IsNullOrEmpty(p.Name) || p.Bits is null)) { Fail("PUCK127", "A shade parameter requires a name, type and bits."); }
+            if (source.Parameters.Any(predicate: p => ((p is null) || string.IsNullOrEmpty(value: p.Name) || (p.Bits is null)))) { Fail(code: "PUCK127", message: "A shade parameter requires a name, type and bits."); }
             if (source.Parameters.Select(selector: p => p.Name).Distinct(comparer: StringComparer.Ordinal).Count() != source.Parameters.Count) {
                 Fail(code: "PUCK127", message: "Duplicate shade parameter.");
             }
             foreach (var parameter in source.Parameters) { ValidateBits(parameter.Type, parameter.Bits); }
             foreach (var value in (source.Values ?? [])) {
-                if (value is null || string.IsNullOrEmpty(value.Name)) { Fail("PUCK127", "A shade value requires a name and expression."); }
+                if ((value is null) || string.IsNullOrEmpty(value: value.Name)) { Fail(code: "PUCK127", message: "A shade value requires a name and expression."); }
                 if (((uint)value.Phase) >= PhaseCount) { Fail(code: "PUCK126", message: "Unknown shade phase."); }
                 var lowered = Lower(value.Value, value.Phase, 0);
 
@@ -44,7 +44,7 @@ public sealed partial class SdfShadeProgram {
             var outputs = new List<(SdfShadePhase Phase, string Name, Node Value)>();
 
             foreach (var output in source.Outputs) {
-                if (output is null || output.Name is null) { Fail("PUCK127", "A shade output requires a name and expression."); }
+                if ((output is null) || (output.Name is null)) { Fail(code: "PUCK127", message: "A shade output requires a name and expression."); }
                 var type = OutputType(output.Phase, output.Name);
                 var node = Lower(output.Value, output.Phase, 0);
 
@@ -53,14 +53,11 @@ public sealed partial class SdfShadeProgram {
                 outputs.Add(item: (output.Phase, output.Name, node));
             }
             outputs.Sort(comparison: (a, b) => ((a.Phase != b.Phase) ? a.Phase.CompareTo(target: b.Phase) : StringComparer.Ordinal.Compare(x: a.Name, y: b.Name)));
-            Fuse(outputs);
-            CanonicalizeParameters(outputs);
+            Fuse(outputs: outputs);
+            CanonicalizeParameters(outputs: outputs);
             var phases = new SdfShadeInstruction[PhaseCount][];
             var bindings = new List<SdfShadeBinding>();
             var costs = new uint[PhaseCount];
-            var wrap = 0f;
-            var tilt = 0f;
-            var everySide = false;
 
             for (var phase = 0; (phase < PhaseCount); phase++) {
                 var instructions = new List<SdfShadeInstruction>();
@@ -68,17 +65,6 @@ public sealed partial class SdfShadeProgram {
 
                 foreach (var output in outputs.Where(predicate: o => (((int)o.Phase) == phase))) {
                     bindings.Add(item: new(output.Phase, output.Name, Emit(node: output.Value)));
-                    if ((output.Phase == SdfShadePhase.Surface) && (output.Name == "wrap")) {
-                        wrap = Math.Clamp(Upper(node: output.Value), 0f, 1f);
-                    }
-                    if ((output.Phase == SdfShadePhase.Surface) && (output.Name == "normal")) {
-                        if ((output.Value.Op == SdfShadeOp.Input) && (SdfShadeOps.Inputs[((int)output.Value.Immediate)].Name == "surface.normal")) { } else if ((output.Value.Op == SdfShadeOp.Tilt) && (output.Value.Args[0].Op == SdfShadeOp.Input) &&
-                                                                                                                                                     (SdfShadeOps.Inputs[((int)output.Value.Args[0].Immediate)].Name == "surface.normal")) {
-                            tilt = Math.Clamp(Upper(node: output.Value.Args[2]), 0f, MathF.PI);
-                        } else { everySide = true; }
-                    }
-                    // An arbitrary authored diffuse response is not proved to vanish behind the base terminator.
-                    if ((output.Phase == SdfShadePhase.Light) && (output.Name is "diffuse" or "rim" or "specular") && (Upper(node: output.Value) > 0f)) { everySide = true; }
                 }
                 phases[phase] = instructions.ToArray();
 
@@ -92,7 +78,7 @@ public sealed partial class SdfShadeProgram {
 
                     if (node.Op == SdfShadeOp.Parameter) {
                         if (!m_slots.TryGetValue(key: ((int)immediate), value: out var slot)) {
-                            if (m_parameters.Count >= MaxParameters) { Fail("PUCK129", $"Shade program exceeds {MaxParameters} live runtime slots."); }
+                            if (m_parameters.Count >= MaxParameters) { Fail(code: "PUCK129", message: $"Shade program exceeds {MaxParameters} live runtime slots."); }
                             slot = m_parameters.Count; m_slots.Add(key: ((int)immediate), value: slot); m_parameters.Add(item: source.Parameters[((int)immediate)]);
                         }
                         immediate = ((uint)slot);
@@ -146,13 +132,13 @@ public sealed partial class SdfShadeProgram {
             for (var phase = 0; (phase < phases.Length); phase++) {
                 phases[phase] = Allocate(phases[phase], ((SdfShadePhase)phase), bindings);
                 costs[phase] = 0;
-                foreach (var instruction in phases[phase]) { costs[phase] = checked(costs[phase] + WorkOf(instruction: instruction)); }
-                foreach (var instruction in straight[phase]) { straightCosts[phase] = checked(straightCosts[phase] + (WorkOf(instruction: instruction) - SdfShadeOps.DispatchWork)); }
+                foreach (var instruction in phases[phase]) { costs[phase] = checked((costs[phase] + WorkOf(instruction: instruction))); }
+                foreach (var instruction in straight[phase]) { straightCosts[phase] = checked((straightCosts[phase] + (WorkOf(instruction: instruction) - SdfShadeOps.DispatchWork))); }
             }
-            uint WorkOf(SdfShadeInstruction instruction) => checked(SdfShadeOps.Get(instruction.Op).Work + (instruction.Op == SdfShadeOp.Shape
-                ? SdfShadeCost.Shape(m_shapes.First(s => s.Relative == instruction.Immediate).Shape) : 0u));
-            if (costs.Aggregate(0UL, static (sum, cost) => checked(sum + cost)) > MaxPhaseWork) { Fail("PUCK129", $"Shade work exceeds {MaxPhaseWork} after register allocation."); }
-            if (checked((64UL * GlassInterfaces) * PixelWork(costs: costs, lights: MaxLightWalk)) > MaxWork) { Fail("PUCK129", "Shade work exceeds the dispatch bound for a complete glass group at the maximum light walk."); }
+            uint WorkOf(SdfShadeInstruction instruction) => checked((SdfShadeOps.Get(op: instruction.Op).Work + ((instruction.Op == SdfShadeOp.Shape)
+                ? SdfShadeCost.Shape(shape: m_shapes.First(predicate: s => (s.Relative == instruction.Immediate)).Shape) : 0u)));
+            if (costs.Aggregate(func: static (sum, cost) => checked((sum + cost)), seed: 0UL) > MaxPhaseWork) { Fail(code: "PUCK129", message: $"Shade work exceeds {MaxPhaseWork} after register allocation."); }
+            if (checked(((64UL * GlassInterfaces) * PixelWork(costs: costs, lights: MaxLightWalk))) > MaxWork) { Fail(code: "PUCK129", message: "Shade work exceeds the dispatch bound for a complete glass group at the maximum light walk."); }
             // Header: instruction ranges for each phase, constant and layout ranges, then the identity the constructor
             // writes. Every range is vector relative.
             const int InstructionVectors = 3;
@@ -176,7 +162,7 @@ public sealed partial class SdfShadeProgram {
             // replaces.
             const int Layout = (LayoutVector * 4);
 
-            words[3] = (uint)m_reads;
+            words[3] = ((uint)m_reads);
             for (var phase = 1; (phase < PhaseCount); phase++) { words[((phase * 4) + 3)] = AssignedOutputs(outputs: bindings, phase: ((SdfShadePhase)phase)); }
 
             words[Layout] = constantsOffset; words[(Layout + 1)] = ((uint)(m_constants.Count / 4));
@@ -218,7 +204,7 @@ public sealed partial class SdfShadeProgram {
                 for (var i = 0; (i < straight[phase].Length); i++) {
                     var op = straight[phase][i];
 
-                    if (op.Op is SdfShadeOp.Constant or SdfShadeOp.Shape) { straight[phase][i] = new(op.Op, op.Result, op.Operands.ToArray(), checked(op.Immediate + constantsOffset)); }
+                    if (op.Op is SdfShadeOp.Constant or SdfShadeOp.Shape) { straight[phase][i] = new(op.Op, op.Result, op.Operands.ToArray(), checked((op.Immediate + constantsOffset))); }
                 }
             }
             var canonical = new SdfShadeDefinition(source.Name,
@@ -227,7 +213,7 @@ public sealed partial class SdfShadeProgram {
                 Array.AsReadOnly(array: m_canonicalValues.ToArray()));
 
             return new SdfShadeProgram(canonical, words.ToArray(), parameterWords.ToArray(), m_parameters.Select(selector: p => p.Type).ToArray(),
-                phases, bindings.ToArray(), costs, new(straight, straightBindings, straightCosts), m_reads, new(EverySide: everySide, MaxTiltRadians: tilt, MaxWrap: wrap));
+                phases, bindings.ToArray(), costs, new(costs: straightCosts, outputs: straightBindings, phases: straight), m_reads);
 
             SdfShadeExpression Canonical(Node node, SdfShadeOperand[] args) => new(SdfShadeOps.Get(op: node.Op).Name,
                 ((args.Length == 0) ? null : Array.AsReadOnly(array: args.Select(selector: a => new SdfShadeExpression("value", Name: $"r{a.Index}")).ToArray())),
@@ -235,7 +221,7 @@ public sealed partial class SdfShadeProgram {
                     SdfShadeOp.Parameter => $"p{m_slots[((int)node.Immediate)]}",
                     SdfShadeOp.Input => SdfShadeOps.Inputs[((int)node.Immediate)].Name,
                     SdfShadeOp.Component or SdfShadeOp.CellsGradient => node.Immediate.ToString(provider: CultureInfo.InvariantCulture),
-                    SdfShadeOp.Field or SdfShadeOp.Lane => m_fieldNames[node.Immediate],
+                    SdfShadeOp.Field or SdfShadeOp.FieldGradient or SdfShadeOp.Lane => m_fieldNames[node.Immediate],
                     _ => null,
                 }, ((node.Op == SdfShadeOp.Constant) ? node.Type : SdfShadeType.Float),
                 ((node.Op == SdfShadeOp.Constant) ? Array.AsReadOnly(array: node.Bits.ToArray()) : null),
@@ -250,66 +236,75 @@ public sealed partial class SdfShadeProgram {
         // everywhere else: the same labels as describing the whole graph per slot, in work proportional to the cones.
         private void CanonicalizeParameters(List<(SdfShadePhase Phase, string Name, Node Value)> outputs) {
             var live = new HashSet<uint>();
-            var visited = new HashSet<Node>(ReferenceEqualityComparer.Instance);
-            var users = new Dictionary<Node, List<Node>>(ReferenceEqualityComparer.Instance);
+            var visited = new HashSet<Node>(comparer: ReferenceEqualityComparer.Instance);
+            var users = new Dictionary<Node, List<Node>>(comparer: ReferenceEqualityComparer.Instance);
             var slots = new Dictionary<uint, List<Node>>();
-            foreach (var output in outputs) { Visit(output.Value); }
+
+            foreach (var output in outputs) { Visit(node: output.Value); }
             void Visit(Node node) {
-                if (!visited.Add(node)) { return; }
+                if (!visited.Add(item: node)) { return; }
                 if (node.Op == SdfShadeOp.Parameter) {
-                    live.Add(node.Immediate);
-                    if (!slots.TryGetValue(node.Immediate, out var uses)) { slots.Add(node.Immediate, uses = []); }
-                    uses.Add(node);
+                    live.Add(item: node.Immediate);
+                    if (!slots.TryGetValue(key: node.Immediate, value: out var uses)) { slots.Add(key: node.Immediate, value: uses = []); }
+                    uses.Add(item: node);
                 }
                 foreach (var arg in node.Args) {
-                    if (!users.TryGetValue(arg, out var parents)) { users.Add(arg, parents = []); }
-                    parents.Add(node);
-                    Visit(arg);
+                    if (!users.TryGetValue(key: arg, value: out var parents)) { users.Add(key: arg, value: parents = []); }
+                    parents.Add(item: node);
+                    Visit(node: arg);
                 }
             }
-            var anonymous = new Dictionary<Node, UInt128>(ReferenceEqualityComparer.Instance);
+            var anonymous = new Dictionary<Node, UInt128>(comparer: ReferenceEqualityComparer.Instance);
+
             UInt128 Anonymous(Node node) {
-                if (anonymous.TryGetValue(node, out var found)) { return found; }
-                var args = node.Args.Select(Anonymous).ToArray();
-                if (SdfShadeOps.Get(node.Op).Commutative) { Array.Sort(args); }
-                return anonymous[node] = Key(node.Op, node.Type, node.Op == SdfShadeOp.Parameter ? 0u : node.Immediate, node.Bits, args);
+                if (anonymous.TryGetValue(key: node, value: out var found)) { return found; }
+                var args = node.Args.Select(selector: Anonymous).ToArray();
+
+                if (SdfShadeOps.Get(op: node.Op).Commutative) { Array.Sort(array: args); }
+                return anonymous[node] = Key(node.Op, node.Type, ((node.Op == SdfShadeOp.Parameter) ? 0u : node.Immediate), node.Bits, args);
             }
-            var order = live.Select(slot => {
-                var cone = new HashSet<Node>(ReferenceEqualityComparer.Instance);
-                var pending = new Stack<Node>(slots[slot]);
-                while (pending.TryPop(out var reached)) {
-                    if (!cone.Add(reached) || !users.TryGetValue(reached, out var parents)) { continue; }
-                    foreach (var parent in parents) { pending.Push(parent); }
+            var order = live.Select(selector: slot => {
+                var cone = new HashSet<Node>(comparer: ReferenceEqualityComparer.Instance);
+                var pending = new Stack<Node>(collection: slots[slot]);
+
+                while (pending.TryPop(result: out var reached)) {
+                    if (!cone.Add(item: reached) || !users.TryGetValue(key: reached, value: out var parents)) { continue; }
+                    foreach (var parent in parents) { pending.Push(item: parent); }
                 }
-                var cache = new Dictionary<Node, UInt128>(ReferenceEqualityComparer.Instance);
+                var cache = new Dictionary<Node, UInt128>(comparer: ReferenceEqualityComparer.Instance);
+
                 UInt128 Describe(Node node) {
-                    if (!cone.Contains(node)) { return Anonymous(node); }
-                    if (cache.TryGetValue(node, out var found)) { return found; }
-                    var args = node.Args.Select(Describe).ToArray();
-                    if (SdfShadeOps.Get(node.Op).Commutative) { Array.Sort(args); }
-                    var immediate = node.Op == SdfShadeOp.Parameter ? (node.Immediate == slot ? 1u : 0u) : node.Immediate;
+                    if (!cone.Contains(item: node)) { return Anonymous(node: node); }
+                    if (cache.TryGetValue(key: node, value: out var found)) { return found; }
+                    var args = node.Args.Select(selector: Describe).ToArray();
+
+                    if (SdfShadeOps.Get(op: node.Op).Commutative) { Array.Sort(array: args); }
+                    var immediate = ((node.Op == SdfShadeOp.Parameter) ? ((node.Immediate == slot) ? 1u : 0u) : node.Immediate);
+
                     return cache[node] = Key(node.Op, node.Type, immediate, node.Bits, args);
                 }
-                return (Slot: slot, Context: string.Join(';', outputs.Select(o => $"{(int)o.Phase}:{o.Name}:{Describe(o.Value):X32}")),
-                    Data: string.Join(',', source.Parameters[(int)slot].Bits.Select(b => b.ToString("X8", CultureInfo.InvariantCulture))));
+                return (Slot: slot, Context: string.Join(separator: ';', values: outputs.Select(selector: o => $"{((int)o.Phase)}:{o.Name}:{Describe(node: o.Value):X32}")),
+                    Data: string.Join(separator: ',', values: source.Parameters[((int)slot)].Bits.Select(selector: b => b.ToString(format: "X8", provider: CultureInfo.InvariantCulture))));
             }).OrderBy(p => p.Context, StringComparer.Ordinal).ThenBy(p => p.Data, StringComparer.Ordinal)
-                .Select((p, i) => (p.Slot, Index: (uint)i)).ToDictionary(p => p.Slot, p => p.Index);
-            var rewritten = new Dictionary<Node, Node>(ReferenceEqualityComparer.Instance);
+                .Select(selector: (p, i) => (p.Slot, Index: ((uint)i))).ToDictionary(elementSelector: p => p.Index, keySelector: p => p.Slot);
+            var rewritten = new Dictionary<Node, Node>(comparer: ReferenceEqualityComparer.Instance);
             // Rewritten keys name parameters by canonical slot, the lowered nodes' keys by declared slot, so the two
             // key spaces intern apart: one table would answer a rewritten parameter with the lowered node of another
             // parameter whose declared slot equals its canonical one.
             var canonical = new StructuralInterner<Node>();
+
             Node Rewrite(Node node) {
-                if (rewritten.TryGetValue(node, out var found)) { return found; }
-                var args = node.Args.Select(Rewrite).ToArray();
-                if (SdfShadeOps.Get(node.Op).Commutative && (args[0].Key > args[1].Key)) { (args[0], args[1]) = (args[1], args[0]); }
-                var key = Key(node.Op, node.Type, node.Op == SdfShadeOp.Parameter ? order[node.Immediate] : node.Immediate, node.Bits, KeysOf(args));
-                if (m_shapeDefinitions.TryGetValue(node.Key, out var shape)) { m_shapeDefinitions[key] = shape; }
+                if (rewritten.TryGetValue(key: node, value: out var found)) { return found; }
+                var args = node.Args.Select(selector: Rewrite).ToArray();
+
+                if (SdfShadeOps.Get(op: node.Op).Commutative && (args[0].Key > args[1].Key)) { (args[0], args[1]) = (args[1], args[0]); }
+                var key = Key(node.Op, node.Type, ((node.Op == SdfShadeOp.Parameter) ? order[node.Immediate] : node.Immediate), node.Bits, KeysOf(args: args));
+
+                if (m_shapeDefinitions.TryGetValue(key: node.Key, value: out var shape)) { m_shapeDefinitions[key] = shape; }
                 return rewritten[node] = canonical.Intern(key, (Node: node, Args: args), static (interned, made) => made.Node with { Args = made.Args, Key = interned });
             }
-            for (var i = 0; i < outputs.Count; i++) { var output = outputs[i]; outputs[i] = (output.Phase, output.Name, Rewrite(output.Value)); }
+            for (var i = 0; (i < outputs.Count); i++) { var output = outputs[i]; outputs[i] = (output.Phase, output.Name, Rewrite(node: output.Value)); }
         }
-
         // The node key: the structural key every SDF compiler graph interns by (StructuralKey).
         private static UInt128 Key(SdfShadeOp op, SdfShadeType type, uint immediate, uint[] bits, UInt128[] args) =>
             StructuralKey.Of(immediate: immediate, kind: ((uint)op), operands: args, type: ((uint)type), words: bits);
@@ -319,7 +314,6 @@ public sealed partial class SdfShadeProgram {
             for (var index = 0; (index < args.Length); index++) { keys[index] = args[index].Key; }
             return keys;
         }
-
         // Bounded named registers, with deterministic rematerialization instead of a GPU spill array. Canonical
         // values remain immutable: an evicted value is recomputed from its pure dependencies. The final stream,
         // including recomputation, is priced before admission.
@@ -330,8 +324,8 @@ public sealed partial class SdfShadeProgram {
         // its operands', by power of two), else the one read again latest.
         private static SdfShadeInstruction[] Allocate(SdfShadeInstruction[] instructions, SdfShadePhase phase, List<SdfShadeBinding> bindings) {
             var count = instructions.Length;
-            var slots = Enumerable.Repeat(-1, count).ToArray();
-            var owners = Enumerable.Repeat(-1, MaxRegisters).ToArray();
+            var slots = Enumerable.Repeat(count: count, element: -1).ToArray();
+            var owners = Enumerable.Repeat(count: MaxRegisters, element: -1).ToArray();
             var masks = new uint[count];
             var outputSlots = new int[count];
             var pressure = new int[count];
@@ -341,65 +335,68 @@ public sealed partial class SdfShadeProgram {
             var nextReader = new int[count];
             var emitted = new bool[count];
 
-            for (var i = 0; i < count; i++) {
+            for (var i = 0; (i < count); i++) {
                 readers[i] = [];
-                pressure[i] = Math.Max(1, instructions[i].Operands.Select(a => pressure[a.Index]).OrderDescending().Select((need, held) => need + held).DefaultIfEmpty(1).Max());
-                cost[i] = (int)Math.Min(1 << 20, SdfShadeOps.Get(instructions[i].Op).Work + instructions[i].Operands.Select(a => a.Index).Distinct().Sum(a => (long)cost[a]));
-                foreach (var operand in instructions[i].Operands.Select(a => a.Index).Distinct()) { readers[operand].Add(i); }
+                pressure[i] = Math.Max(val1: 1, val2: instructions[i].Operands.Select(selector: a => pressure[a.Index]).OrderDescending().Select(selector: (need, held) => (need + held)).DefaultIfEmpty(defaultValue: 1).Max());
+                cost[i] = ((int)Math.Min(val1: (1 << 20), val2: (SdfShadeOps.Get(op: instructions[i].Op).Work + instructions[i].Operands.Select(selector: a => a.Index).Distinct().Sum(selector: a => ((long)cost[a])))));
+                foreach (var operand in instructions[i].Operands.Select(selector: a => a.Index).Distinct()) { readers[operand].Add(item: i); }
             }
-            foreach (var output in bindings.Where(b => b.Phase == phase)) { masks[output.Value.Index] |= 1u << (int)OutputIndex(phase, output.Name); }
-            for (var i = 0; i < count; i++) { remaining[i] = readers[i].Count + ((masks[i] != 0) ? 1 : 0); }
+            foreach (var output in bindings.Where(predicate: b => (b.Phase == phase))) { masks[output.Value.Index] |= (1u << ((int)OutputIndex(phase, output.Name))); }
+            for (var i = 0; (i < count); i++) { remaining[i] = (readers[i].Count + ((masks[i] != 0) ? 1 : 0)); }
             var allocated = new List<SdfShadeInstruction>();
             var protectedValues = new HashSet<int>();
 
-            for (var cursor = 0; cursor < count; cursor++) {
+            for (var cursor = 0; (cursor < count); cursor++) {
                 if (masks[cursor] != 0) { _ = Ensure(cursor, write: true); }
             }
 
             // An operand an instruction still being gathered holds stays put; it is evicted first once free.
             void Release(int index) {
-                if ((slots[index] >= 0) && !protectedValues.Contains(index)) { owners[slots[index]] = -1; slots[index] = -1; }
+                if ((slots[index] >= 0) && !protectedValues.Contains(item: index)) { owners[slots[index]] = -1; slots[index] = -1; }
             }
             int NextRead(int index) {
                 var readersOf = readers[index];
 
                 while ((nextReader[index] < readersOf.Count) && emitted[readersOf[nextReader[index]]]) { nextReader[index]++; }
-                return (nextReader[index] < readersOf.Count) ? readersOf[nextReader[index]] : int.MaxValue;
+                return ((nextReader[index] < readersOf.Count) ? readersOf[nextReader[index]] : int.MaxValue);
             }
             int Ensure(int index, bool write) {
                 if ((slots[index] >= 0) && !write) { return slots[index]; }
-                if (allocated.Count >= MaxOps) { Fail("PUCK129", "Shade rematerialization exceeds its instruction capacity."); }
+                if (allocated.Count >= MaxOps) { Fail(code: "PUCK129", message: "Shade rematerialization exceeds its instruction capacity."); }
                 var instruction = instructions[index];
                 var newlyProtected = new List<int>();
                 var operands = new SdfShadeOperand[instruction.Operands.Count];
-                foreach (var a in Enumerable.Range(0, operands.Length).OrderByDescending(a => pressure[instruction.Operands[a].Index])) {
+
+                foreach (var a in Enumerable.Range(0, operands.Length).OrderByDescending(keySelector: a => pressure[instruction.Operands[a].Index])) {
                     var operand = instruction.Operands[a];
-                    operands[a] = new(Ensure(operand.Index, write: false), operand.Type);
-                    if (protectedValues.Add(operand.Index)) { newlyProtected.Add(operand.Index); }
+
+                    operands[a] = new(index: Ensure(operand.Index, write: false), type: operand.Type);
+                    if (protectedValues.Add(item: operand.Index)) { newlyProtected.Add(item: operand.Index); }
                 }
                 // A source can become the destination: the interpreter reads all operands before writing it.
-                foreach (var item in newlyProtected) { protectedValues.Remove(item); }
+                foreach (var item in newlyProtected) { protectedValues.Remove(item: item); }
                 var first = !emitted[index];
 
                 emitted[index] = true;
-                foreach (var operand in instruction.Operands.Select(a => a.Index).Distinct()) {
+                foreach (var operand in instruction.Operands.Select(selector: a => a.Index).Distinct()) {
                     if (first) { remaining[operand]--; }
-                    if (remaining[operand] <= 0) { Release(operand); }
+                    if (remaining[operand] <= 0) { Release(index: operand); }
                 }
-                var slot = (slots[index] >= 0) ? slots[index] : Array.IndexOf(owners, -1);
+                var slot = ((slots[index] >= 0) ? slots[index] : Array.IndexOf(array: owners, value: -1));
+
                 if (slot < 0) {
-                    slot = Enumerable.Range(0, MaxRegisters).Where(s => !protectedValues.Contains(owners[s]))
-                        .OrderBy(s => (remaining[owners[s]] <= 0) ? 0 : 1)
-                        .ThenBy(s => System.Numerics.BitOperations.Log2((uint)Math.Max(1, cost[owners[s]])))
-                        .ThenByDescending(s => NextRead(owners[s]))
-                        .DefaultIfEmpty(-1).First();
-                    if (slot < 0) { Fail("PUCK129", $"Shade expression needs more than {MaxRegisters} simultaneously held operands."); }
+                    slot = Enumerable.Range(count: MaxRegisters, start: 0).Where(predicate: s => !protectedValues.Contains(item: owners[s]))
+                        .OrderBy(keySelector: s => ((remaining[owners[s]] <= 0) ? 0 : 1))
+                        .ThenBy(keySelector: s => System.Numerics.BitOperations.Log2(value: ((uint)Math.Max(val1: 1, val2: cost[owners[s]]))))
+                        .ThenByDescending(keySelector: s => NextRead(index: owners[s]))
+                        .DefaultIfEmpty(defaultValue: -1).First();
+                    if (slot < 0) { Fail(code: "PUCK129", message: $"Shade expression needs more than {MaxRegisters} simultaneously held operands."); }
                     slots[owners[slot]] = -1;
                 }
                 owners[slot] = index; slots[index] = slot; outputSlots[index] = slot;
-                if (allocated.Count >= MaxOps) { Fail("PUCK129", "Shade rematerialization exceeds its instruction capacity."); }
-                allocated.Add(new(instruction.Op, new(slot, instruction.Result.Type), operands, instruction.Immediate, write ? masks[index] : 0u));
-                if (write && (--remaining[index] <= 0)) { Release(index); }
+                if (allocated.Count >= MaxOps) { Fail(code: "PUCK129", message: "Shade rematerialization exceeds its instruction capacity."); }
+                allocated.Add(item: new(instruction.Op, new(index: slot, type: instruction.Result.Type), operands, instruction.Immediate, (write ? masks[index] : 0u)));
+                if (write && (--remaining[index] <= 0)) { Release(index: index); }
                 return slot;
             }
             for (var binding = 0; (binding < bindings.Count); binding++) {
@@ -413,11 +410,11 @@ public sealed partial class SdfShadeProgram {
             BitConverter.SingleToUInt32Bits(value: vector.X), BitConverter.SingleToUInt32Bits(value: vector.Y),
             BitConverter.SingleToUInt32Bits(value: vector.Z), BitConverter.SingleToUInt32Bits(value: vector.W)]);
         private Node Lower(SdfShadeExpression expression, SdfShadePhase phase, int depth) {
-            if (expression is null || expression.Op is null) { Fail("PUCK127", "A shade expression requires an operation."); }
+            if ((expression is null) || (expression.Op is null)) { Fail(code: "PUCK127", message: "A shade expression requires an operation."); }
             if ((depth > 128) || (++m_visits > 100000)) { Fail(code: "PUCK129", message: "Shade expression expansion exceeds its capacity."); }
             // A height lowers over the variable of its point's type, so it has a cache of its own per type: the same
             // expression read under another point type is another graph.
-            var cache = ((m_variable is { } variable) ? VariableCache(phase, variable.Type) : m_expressionCache[((int)phase)]);
+            var cache = ((m_variable is { } variable) ? VariableCache(phase: phase, type: variable.Type) : m_expressionCache[((int)phase)]);
 
             if (cache.TryGetValue(key: expression, value: out var cached)) { return cached; }
             if (expression.Op == "value") {
@@ -428,13 +425,14 @@ public sealed partial class SdfShadeProgram {
                 return (m_variable ?? throw new SdfShadeException(code: "PUCK126", message: "A shade 'variable' is read only inside a gradient's height."));
             }
             if (expression.Op == "gradient") {
-                var gradient = LowerGradient(expression, phase, depth);
+                var gradient = LowerGradient(depth: depth, expression: expression, phase: phase);
 
                 cache[expression] = gradient;
                 return gradient;
             }
             var info = (SdfShadeOps.Table.FirstOrDefault(predicate: o => (o.Name == expression.Op))
                 ?? throw new SdfShadeException(code: "PUCK126", message: $"Unknown shade operation '{expression.Op}'."));
+
             if (!info.Evaluators.HasFlag(flag: SdfShadeEvaluators.Presentation)) { Fail(code: "PUCK126", message: $"'{info.Name}' is a spatial operation: a placement program reads it, a shade program cannot."); }
             var args = (expression.Arguments ?? []).Select(selector: a => Lower(depth: (depth + 1), expression: a, phase: phase)).ToArray();
 
@@ -468,8 +466,9 @@ public sealed partial class SdfShadeProgram {
                     }
                     type = (SdfShadeOps.IsUInt(type: args[0].Type) ? SdfShadeType.UInt : SdfShadeType.Float); break;
                 case SdfShadeOp.Field:
+                case SdfShadeOp.FieldGradient:
                 case SdfShadeOp.Lane:
-                    if (string.IsNullOrWhiteSpace(value: expression.Name)) { Fail(code: "PUCK127", message: ((info.Op == SdfShadeOp.Field) ? "A field read names its row." : "A lane read names its lane.")); }
+                    if (string.IsNullOrWhiteSpace(value: expression.Name)) { Fail(code: "PUCK127", message: ((info.Op == SdfShadeOp.Lane) ? "A lane read names its lane." : "A field read names its row.")); }
                     immediate = SdfShadeOps.NameKey(name: expression.Name!);
                     if (m_fieldNames.TryGetValue(key: immediate, value: out var named) && (named != expression.Name)) {
                         Fail(code: "PUCK127", message: $"The reads by name '{named}' and '{expression.Name}' share a key; rename one.");
@@ -485,6 +484,7 @@ public sealed partial class SdfShadeProgram {
                     type = TypeOf(info.Op, args.Select(selector: a => a.Type).ToArray());
                     try {
                         var descriptor = (expression.Shape ?? throw new SdfShadeException(code: "PUCK127", message: "shape requires a structural descriptor.")).Canonicalize();
+
                         expression = expression with { Shape = descriptor };
                         shape = descriptor.Capture();
                     } catch (ArgumentException error) { throw new SdfShadeException(code: "PUCK127", message: error.Message); }
@@ -519,16 +519,16 @@ public sealed partial class SdfShadeProgram {
             }
             if ((op == SdfShadeOp.Component) && (args[0].Op is SdfShadeOp.Vector2 or SdfShadeOp.Vector3 or SdfShadeOp.Vector4)) { return args[0].Args[immediate]; }
             if ((op is SdfShadeOp.Vector2 or SdfShadeOp.Vector3 or SdfShadeOp.Vector4) && (args[0] is { Op: SdfShadeOp.Component } first) &&
-                (first.Args[0].Type == type) && args.Select(selector: static (a, i) => (a.Op == SdfShadeOp.Component) && (a.Immediate == ((uint)i))).All(predicate: static x => x) &&
+                (first.Args[0].Type == type) && args.Select(selector: static (a, i) => ((a.Op == SdfShadeOp.Component) && (a.Immediate == ((uint)i)))).All(predicate: static x => x) &&
                 args.All(predicate: a => ReferenceEquals(objA: a.Args[0], objB: first.Args[0]))) {
                 return first.Args[0];
             }
-            if (Fold(op, type, args, immediate, out var folded)) {
+            if (Fold(args: args, bits: out var folded, immediate: immediate, op: op, type: type)) {
                 op = SdfShadeOp.Constant; bits = folded; args = []; immediate = 0;
             }
-            var key = Key(op, type, immediate, bits, KeysOf(args));
+            var key = Key(op, type, immediate, bits, KeysOf(args: args));
 
-            return m_nodes.Intern(key, (Op: op, Type: type, Args: args, Bits: bits, Immediate: immediate, Shape: shape), static (interned, made) => new(made.Op, made.Type, made.Args, made.Bits, made.Immediate, interned, made.Shape));
+            return m_nodes.Intern(key, (Op: op, Type: type, Args: args, Bits: bits, Immediate: immediate, Shape: shape), static (interned, made) => new(Args: made.Args, Bits: made.Bits, Immediate: made.Immediate, Key: interned, Op: made.Op, Shape: made.Shape, Type: made.Type));
         }
         // Makes an ordinary op typed from its operands.
         private Node Make(SdfShadeOp op, params Node[] args) => Make(op, TypeOf(op, args.Select(selector: static a => a.Type).ToArray()), args);
@@ -548,15 +548,16 @@ public sealed partial class SdfShadeProgram {
         return (((name is "albedo" or "fill" or "normal" or "diffuse" or "rim" or "color") ||
             ((phase == SdfShadePhase.Light) && (name == "specular"))) ? SdfShadeType.Float3 : SdfShadeType.Float);
     }
-
     /// <summary>Returns the outputs the program assigns in a phase, one bit an output in the phase's output order (a light
     /// phase's diffuse, rim, specular and attenuation): the default terms the stage leaves out because the phase
     /// replaces them.</summary>
     /// <param name="phase">The phase.</param>
     /// <returns>The mask, zero for a phase the program does not author.</returns>
     public uint AssignedOutputs(SdfShadePhase phase) => AssignedOutputs(outputs: Outputs, phase: phase);
+
     private static uint AssignedOutputs(IEnumerable<SdfShadeBinding> outputs, SdfShadePhase phase) =>
-        outputs.Where(predicate: o => o.Phase == phase).Aggregate(seed: 0u, func: (mask, o) => mask | (1u << (int)OutputIndex(phase: phase, name: o.Name)));
+        outputs.Where(predicate: o => (o.Phase == phase)).Aggregate(seed: 0u, func: (mask, o) => mask | (1u << ((int)OutputIndex(phase: phase, name: o.Name))));
+
     /// <summary>Returns an output's position in its phase's output order, the slot the stage reads it from.</summary>
     /// <param name="phase">The phase.</param>
     /// <param name="name">The output's name.</param>
@@ -569,8 +570,9 @@ public sealed partial class SdfShadeProgram {
         if (index < 0) { Fail(code: "PUCK126", message: $"Unknown {phase} output '{name}'."); }
         return ((uint)index);
     }
+
     private static void ValidateBits(SdfShadeType type, IReadOnlyList<uint>? bits) {
-        if (bits is null) { Fail("PUCK127", "Literal or parameter bits are required."); }
+        if (bits is null) { Fail(code: "PUCK127", message: "Literal or parameter bits are required."); }
         if (bits.Count != SdfShadeOps.Width(type: type)) { Fail(code: "PUCK127", message: "Literal or parameter has the wrong typed width."); }
         // Source constants and parameters are finite. IEEE exceptional results may arise inside arithmetic.
         if (!SdfShadeOps.IsUInt(type: type) && bits.Any(predicate: b => !float.IsFinite(f: BitConverter.UInt32BitsToSingle(value: b)))) {

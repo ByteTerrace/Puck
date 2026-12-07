@@ -183,7 +183,14 @@ public static partial class WorldDocumentEmitter {
         // A whole operand can hold null or a list of names without ever becoming operand text.
         internal bool TryReadWholeValue(OperandExpressionNode operand, out JsonNode? value) {
             value = null;
-            if ((operand.Syntax is not { } syntax) || (Syntax.Ungrouped(node: syntax) is not Syntax.SourceName { Quoted: false } name)) {
+            if (operand.Syntax is not { } syntax) { return false; }
+            var node = Syntax.Ungrouped(node: syntax);
+
+            if ((operand.Form == DocumentValueForm.Name) && (node is Syntax.Ternary choice) && TryChooseArm(choice, operand, out var arm, out var refusal)) {
+                value = refusal ?? DocumentLowering.LowerValue(expr: PuckParser.OperandSource(operand: operand, node: arm!), form: operand.Form, scope: scope);
+                return true;
+            }
+            if (node is not Syntax.SourceName { Quoted: false } name) {
                 return false;
             }
             if (name.Name == "null") { return true; }
@@ -718,8 +725,10 @@ public static partial class WorldDocumentEmitter {
         // compile-time list is Expand's (TryExpandReduce).
         private bool IsCompileTimeCall(Syntax.SourceCall call) =>
             ((IsDocumentOnlyBuiltin(name: call.Name) && call.Arguments.All(predicate: IsCompileTimeArgument)) ||
-            ((call.Name is "sum" or "count" or "any" or "all" or "minimum" or "maximum") && (call.Arguments is [{ Name: null, Value: not Syntax.SourceLambda } list]) &&
+            (IsListAggregate(call: call) && (call.Arguments[0] is var list) &&
                 IsListShaped(node: Syntax.Ungrouped(node: list.Value)) && IsCompileTime(node: list.Value)));
+        private static bool IsListAggregate(Syntax.SourceCall call) =>
+            ((call.Name is "sum" or "count" or "any" or "all" or "minimum" or "maximum") && (call.Arguments is [{ Name: null, Value: not Syntax.SourceLambda }]));
         private static bool IsDocumentOnlyBuiltin(string name) =>
             ((name != "reduce") && DocumentBuiltins.Collections.ContainsKey(key: DocumentBuiltins.Canonical(name: name)) && !Syntax.IsReservedName(name: name));
         private ExpressionNode ToCompileTime(Syntax.SyntaxNode node, OperandExpressionNode operand) => PuckParser.OperandSource(

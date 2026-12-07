@@ -767,6 +767,14 @@
       {
         "Type": "Puck.Maths.FixedDirectedRounding",
         "Name": "TryCeilingFromDouble"
+      },
+      {
+        "Type": "Puck.Maths.FixedDirectedRounding",
+        "Name": "FloorToSingle"
+      },
+      {
+        "Type": "Puck.Maths.FixedDirectedRounding",
+        "Name": "CeilingToSingle"
       }
     ],
     "Legs": [
@@ -775,6 +783,15 @@
         "Flavor": "None",
         "Subject": "FixedDirectedRounding.TryFloorFromDouble and TryCeilingFromDouble at a hand-derived ladder \u2014 the non-finite inputs, 1e300, zero and negative zero, the units, the half-raw and quarter-raw ties, 1e-30 and the smallest subnormal of both signs, 0.1, the 2^47 carrier seams and their neighbours \u2014 and at the swept raw read as an exact double",
         "Against": "each double's IEEE 754 fields read off its bits into an exact rational and floored or ceilinged at the Q16 scale in BigInteger (Oracles.Binary64Rational, FloorQuotient, CeilingQuotient); the answer is true with that raw exactly when it fits the signed 64-bit raw, false leaving zero otherwise, and a non-finite input is refused outright. The subject scales by 2^16 in double and floors there; the oracle never forms a double",
+        "Shared": "",
+        "Citation": "",
+        "Absolute": ""
+      },
+      {
+        "Kind": "Classical",
+        "Flavor": "None",
+        "Subject": "FixedDirectedRounding.FloorToSingle and CeilingToSingle at a hand-derived ladder \u2014 zero, one raw of both signs, the units, 2^24 raws and their neighbours, where binary32 first drops a raw, and the carrier's ends \u2014 and at the full swept raw",
+        "Against": "the raw's exact rational and each answer's own, read off its bits widened to a double (Oracles.Binary64Rational) and compared in BigInteger: the floor lies at or below the raw and the next binary32 above it past it, the ceiling at or above and the next below it short of it, and both equal the raw where binary32 holds it",
         "Shared": "",
         "Citation": "",
         "Absolute": ""

@@ -554,7 +554,7 @@ float sdfShadeLane(SdfShadeStamp stamp, uint key) {
 // A field read: the frame's copy of the lattice row whose key the read carries (SdfFrameSampled's shade fields), sampled
 // as the lattice samples it (FieldLattice.TrySampleBilinear): in the layer the point's height stands in, bilinear between
 // cell centres and held at the edge cells inside the lattice; zero outside it, and for a row the frame does not carry.
-precise float sdfShadeField(uint key, float3 position) {
+precise float4 sdfShadeFieldSample(uint key, float3 position, bool gradient) {
     uint words;
     uint stride;
     sdfFrameSampled.GetDimensions(words, stride);
@@ -574,17 +574,31 @@ precise float sdfShadeField(uint key, float3 position) {
         precise float3 local = (position - origin) / cell;
         if (local.x < 0.0 || local.z < 0.0 || local.x > float(columns) || local.z > float(rows)) return 0.0;
         uint layer = (local.y > 0.0) ? min(uint(local.y), layers - 1u) : 0u;
-        precise float2 at = clamp(local.xz - 0.5, 0.0, float2(columns - 1u, rows - 1u));
+        precise float2 centre = local.xz - 0.5;
+        precise float2 last = float2(columns - 1u, rows - 1u);
+        precise float2 at = clamp(centre, 0.0, last);
         uint2 low = uint2(at);
         uint2 high = min(low + 1u, uint2(columns - 1u, rows - 1u));
         precise float2 f = at - float2(low);
         uint lowRow = values + ((low.y * layers) + layer) * columns;
         uint highRow = values + ((high.y * layers) + layer) * columns;
-        precise float near = lerp(asfloat(sdfFrameSampled[lowRow + low.x]), asfloat(sdfFrameSampled[lowRow + high.x]), f.x);
-        precise float far = lerp(asfloat(sdfFrameSampled[highRow + low.x]), asfloat(sdfFrameSampled[highRow + high.x]), f.x);
-        return lerp(near, far, f.y);
+        precise float a = asfloat(sdfFrameSampled[lowRow + low.x]);
+        precise float b = asfloat(sdfFrameSampled[lowRow + high.x]);
+        precise float c = asfloat(sdfFrameSampled[highRow + low.x]);
+        precise float d = asfloat(sdfFrameSampled[highRow + high.x]);
+        precise float near = lerp(a, b, f.x);
+        precise float far = lerp(c, d, f.x);
+        precise float value = lerp(near, far, f.y);
+        if (!gradient) return float4(value, 0.0, 0.0, 0.0);
+        // Outside the first and last cell centres the held axis is flat. Y selects a discrete layer.
+        precise float dx = (centre.x >= 0.0 && centre.x < last.x) ? lerp(b - a, d - c, f.y) / cell : 0.0;
+        precise float dz = (centre.y >= 0.0 && centre.y < last.y) ? lerp(c - a, d - b, f.x) / cell : 0.0;
+        return float4(value, dx, 0.0, dz);
     }
     return 0.0;
+}
+precise float sdfShadeField(uint key, float3 position) {
+    return sdfShadeFieldSample(key, position, false).x;
 }
 // Called by the stage for every assigned output, using its base/default value and declared domain.
 precise float4 sdfShadeSanitize(float4 value, float4 fallback, float4 low, float4 high) {

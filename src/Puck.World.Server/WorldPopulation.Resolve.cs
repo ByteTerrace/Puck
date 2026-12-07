@@ -203,6 +203,7 @@ public sealed partial class WorldPopulation {
             analytic.PlaceSpaces(derivedSolids.MovingSolids.ContactSpaces, definition);
             derivedSolids = derivedSolids.WithRegions(movingSolids: analytic, regions: m_fieldRegions, tuning: tuning);
         }
+        SolidField = derivedSolids;
         m_adjacencyDefinition = definition;
         ComposeContactField();
         m_targetField = (WorldTargetSelection.RequiresLineOfSight(definition: definition)

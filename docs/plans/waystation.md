@@ -242,9 +242,9 @@ parameters. A program needs to know how wet the region is and whether its surfac
 select whose sides cost little stays a ternary; the interpreter computes both sides and gives the same values.
 
 **Authored surface.** `rainWet`, the record of the wet look (`roughness`, `specular`, `darken`, `water`, `standing`,
-`poolRoughness`, `rings`, `ringSize`, `ringSeconds`, `sides`, `seed`), overridden per row with `with`;
+`poolRoughness`, `rings`, `ringSize`, `ringSeconds`, `flux`, `flowStrength`, `sides`, `seed`), overridden per row with `with`;
 `rainfall`'s `wetSeconds` and `drySeconds`; and `rainfallRunoff`'s bed (`fall`, `relief`, `hollow`, `hollows`,
-`channels`), `drains`, `sheltered` rectangles and rates (`inflow`, `flow`, `wetSoak`, `drySoak`).
+`channels`), `drains`, `coverTop` and rates (`inflow`, `flow`, `wetSoak`, `drySoak`).
 
 **Reuses.** The shade program compiler and its composition, the world lanes, `cells`, `gradient` and `tilt`; the field
 lattice's `flow`, `transform` and `decay` reactions and its paints; the `field` read the placement programs already
@@ -303,25 +303,29 @@ before the next.
      ([rendering's P22](rendering.md#p22-light-arriving-at-a-point-in-the-air)).
    - The masonry reads as cut blocks rather than rubble, and the cel band hides its relief; the hillside up close is
      one slab with a value breakup.
-   - A lantern's pool on the cobbles is small beside its reflection.
+   - A lantern's pool on the cobbles is small beside its reflection. The engine does what wet ground does: with the
+     film dried and the standing water left in place, the lamp lights the cobbles widely, and what takes its pool is
+     the runoff standing round each lantern's base, a mirror that returns almost no diffuse at a low view, with the
+     film's darkening round it. Its power does not limit it (more than doubling it moved the pool barely), and the cel
+     band's edge lies about nine metres out at the lab's threshold. What is left is the lab's: where the yard's
+     hollows lie against the lanterns, read from captures of the lantern and cobbles views.
 9. The frame bar. The lab's route (`waystation-walk`) misses the Steam Machine's 16.7 ms bar: at the lantern view
-   the frame's `views` pass alone takes about 9.5 ms, of which the shade programs' path is about 4.8 ms (every
-   program-specialized views kernel compiles to the 256-register ceiling and runs at four waves a SIMD, where the
-   plain kernel takes 168 and six), and the screen reflections take 1.7 ms of their own. The program path is the
-   frame's first cut; the rest is the per-pixel pipeline [the frame budget](frame-budget.md) works on.
+   the frame's `views` pass took about 9.5 ms, of which the shade programs' path was about 4.8 ms, because the boot
+   unit held every program in one kernel at the 256-register ceiling. Each program now gets its own kernel at the plain
+   kernel's 168 registers ([the frame budget](frame-budget.md)'s step 0), and an unquiet reading put `views` at
+   7.3 ms; the quiet route reading is owed. The rest is the per-pixel pipeline the frame budget works on: `surface`
+   3.0, `resolve` 2.65, `views-filter` 2.1 and the screen reflections 1.7 ms at that view.
 
 ## Engine gaps it meets
 
 Each gap the lab met lives with the area that owns it, with its design:
 
-- [Rendering's P21](rendering.md#p21-a-programs-gloss-reaches-the-passes-before-views): the reflection pass and the
-  rate survey judge a surface's gloss from its palette row, not its program.
+- [Rendering's open packages](rendering.md#open-packages): the reflection pass traces a wetted row's dry pixels, since
+  a material's glossiest point is its program's, not the pixel's.
 - [P22](rendering.md#p22-light-arriving-at-a-point-in-the-air): particles are not shadowed, and a bounded medium
   takes one light sample at its centre.
 - [P23](rendering.md#p23-generated-particles-what-is-left): a full-scale particle light and a diagonal drip line, both
   to read.
-- [Field lattices](field-lattices.md): the runoff is delivered and repacked whole, its paint is capped by a count
-  that bounds nothing, its water has no direction a program can read, and its cover is authored twice.
 
 ---
 

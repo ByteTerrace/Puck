@@ -134,11 +134,9 @@ public sealed partial class WorldPopulation : IWorldCarriers {
     public int SimulatedCeiling => MaxSimulated;
     /// <summary>The number of active simulated stand-ins (indices <c>4..</c>).</summary>
     public int SimulatedCount => m_simulatedCount;
-    /// <summary>The boot-built SDF contact field when the definition selects the field provider, else
-    /// <see langword="null"/> — the seam <see cref="WorldServer"/> adopts at construction so it owns the field lifecycle
-    /// without a second boot build. A live rebuild instead receives the server's field back through
-    /// <see cref="Rebuild(WorldDefinition, WorldSolidField?)"/>.</summary>
-    public WorldSolidField? SolidField => (m_baseContactField as WorldSolidField);
+    /// <summary>Gets the authored solid field used by the world's contact and geometry queries, when compiled.
+    /// The server adopts the boot-built field and passes it back on live rebuilds.</summary>
+    public WorldSolidField? SolidField { get; private set; }
     /// <summary>The static collider inputs actually held by the analytic solver, with authored provenance.</summary>
     public IReadOnlyList<WorldDiagnosticCollider> DiagnosticColliders =>
         (MovingSolids?.DiagnosticColliders ?? []);

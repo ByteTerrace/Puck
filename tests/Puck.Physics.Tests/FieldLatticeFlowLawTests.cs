@@ -112,6 +112,23 @@ public sealed class FieldLatticeFlowLawTests {
     }
 
     [Fact]
+    public void FluxRowsRecordTheSignedBoundedTransfersOnBothFacesOfEachPair() {
+        var input = FlowFields(width: 3, depth: 2, waterHeightScale: FixedQ4816.Zero);
+        var water = input.Fields[0];
+        var fluxX = water with { Name = "fluxX", Minimum = -water.Maximum, HeightScale = FixedQ4816.Zero };
+        var lattice = new FieldLattice(input with {
+            Fields = [.. input.Fields, fluxX, fluxX with { Name = "fluxZ" }],
+            Reactions = [((FieldReactionInput.Flow)input.Reactions[0]) with { Flux = (2, 3) }],
+        });
+        // Front row runs east, back row runs west, and both transfer south where the back row is lower.
+        lattice.Restore(IntCheckpoint([8, 8, 4, 4, 8, 8], [4, 3, 2, 0, 1, 5], [1, 1, 1, 1, 1, 1], [1, 1, 1, 1, 1, 1]));
+        FieldLatticeSteps.Step(lattice);
+
+        Assert.Equal(IntCheckpoint([2, 4, 2, -2, -4, -2]).Raw[0], Snapshot(lattice, 2, lattice.CellCount));
+        Assert.Equal(IntCheckpoint([2, 2, -2, 2, 2, -2]).Raw[0], Snapshot(lattice, 3, lattice.CellCount));
+    }
+
+    [Fact]
     public void FlowConservesRawRemaindersAndRetainsTransfersIntoFullCells() {
         var input = FlowFields(width: 3, depth: 1, waterHeightScale: FixedQ4816.Zero);
         var tiny = new FieldLattice(input);

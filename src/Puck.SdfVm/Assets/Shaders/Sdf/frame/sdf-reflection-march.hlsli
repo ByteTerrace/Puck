@@ -33,9 +33,6 @@
 #include "../shade/sdf-transport.hlsli"
 #include "Shared/luma.hlsli"
 
-// The roughness up to which the screen answers a surface's whole reflection, and from which the volume answers it alone.
-static const float SdfReflectSharp = 0.3;
-static const float SdfReflectRough = 0.55;
 // The least share of the light arriving from every side that a surface's reflection of the screen returns (its glossiness
 // times the luminance of its specular lobe's directional albedo) for it to trace: below it the screen's answer moves the
 // pixel by less than one step of an eight-bit display however bright what it reflects.
@@ -52,12 +49,6 @@ static const float SdfReflectBehindPixels = 4.0;
 static const float SdfReflectNudge = 0.005;
 // The share of the screen's shorter side over which a hit fades toward the screen's edge.
 static const float SdfReflectEdge = 0.08;
-
-// The share of a surface's reflection the screen may answer at a roughness: whole to SdfReflectSharp, none from
-// SdfReflectRough.
-float sdfReflectGlossy(float roughness) {
-    return (1.0 - smoothstep(SdfReflectSharp, SdfReflectRough, roughness));
-}
 
 // What the preceding frame's history shows of a hit about a position in its pixels, the hit at `previousT` from the
 // preceding camera: the bilinear weights of the four history pixels about the position whose receiver stands no nearer

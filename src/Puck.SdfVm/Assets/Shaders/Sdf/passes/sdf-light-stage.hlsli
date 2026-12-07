@@ -173,7 +173,8 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             float revealed;
             // A program's surface phase replaces the material layers; a program that omits it (the standard's `cel`, which
             // only lights and composes) keeps the layers as its surface, so a banded material keeps its wear and flow.
-            if (sdfShadeHas(shadeBinding, 0u)) {
+            bool programmed = sdfShadeHas(shadeBinding, 0u);
+            if (programmed) {
                 sdfShadeSurfacePhase(shadeBinding, shadeStamp, shadeMaterial, normal, revealed);
             } else {
 #if defined(SDF_VIEWS_OMIT_MATERIALS)
@@ -318,7 +319,10 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
 #if !defined(SDF_VIEWS_OMIT_REFLECTION)
             if ((shadeMaterial.specular > 0.0) || (shadeMaterial.metal > 0.0)) {
                 float3 reflectDirection = reflect(p.rayDirection, normal);
-                SdfViewsScreenRead screenRead = sdfViewsScreenRead(p, surfacePoint, s.normal, s.t);
+                // A program's surface phase wrote the roughness after the reflection pass traced its envelope's; the
+                // material layers' surfaces are traced at the row's, as before.
+                float traced = (programmed ? sdfMaterialGloss(material, shadeMaterial.roughness.xxxx).x : shadeMaterial.roughness);
+                SdfViewsScreenRead screenRead = sdfViewsScreenAt(sdfViewsScreenRead(p, surfacePoint, s.normal, s.t), shadeMaterial.roughness, traced);
                 SdfReflectionShare reflectionShare = sdfViewsReflectionShare(probes, reflectDirection);
                 float3 sky = 0.0;
 
