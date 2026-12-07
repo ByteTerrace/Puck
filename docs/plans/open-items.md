@@ -2534,9 +2534,6 @@ The volume's cost and convergence:
 - [medium] A camera sample is traced and relit on the frame thread under the
   volume's gate (`SdfMeshIrradiance.CameraRadiance`), outside the budget: move
   it into the worker's batches (`camera-relights`).
-- [medium · duplicate] Each lighting capture renders a 64×64 sky map on the
-  frame thread with `SdfSkyEnvironment.Render`, the CPU twin of a GPU kernel:
-  read the kernel's map, leaving one implementation.
 - [medium] GPU probe work duplicates memory and copies: a CPU copy of the
   feedback region as large as the volume (`trace-feedback-shadow-bytes`);
   `Record` reads back `SdfMeshProbeRelight.ResultWords` though the host reads

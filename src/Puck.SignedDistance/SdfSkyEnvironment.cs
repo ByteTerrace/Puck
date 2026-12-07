@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Numerics;
 using Puck.Maths;
 using Puck.SignedDistance.Illumination;
@@ -179,6 +180,26 @@ public static partial class SdfSkyEnvironment {
         y: ((float)((Half)Math.Clamp(max: MaxRadiance, min: 0f, value: color.Y))),
         z: ((float)((Half)Math.Clamp(max: MaxRadiance, min: 0f, value: color.Z)))
     );
+    /// <summary>Reads a plane of the device's map: each texel's two little-endian words, the colour's channels as half
+    /// floats and a zero (<c>sdfSkyEnvironmentUnpack</c>, whose CPU twin this is).</summary>
+    /// <param name="plane">The plane's bytes, <see cref="Texels"/> texels of <see cref="TexelBytes"/> each, row after
+    /// row.</param>
+    /// <param name="map">Receives the map, <see cref="Texels"/> colours.</param>
+    /// <exception cref="ArgumentException"><paramref name="plane"/> holds other than <see cref="Texels"/> texels, or
+    /// <paramref name="map"/> other than <see cref="Texels"/> colours.</exception>
+    public static void Unpack(ReadOnlySpan<byte> plane, Span<Vector3> map) {
+        if ((plane.Length != (Texels * TexelBytes)) || (map.Length != Texels)) {
+            throw new ArgumentException(message: $"A map plane holds {Texels} texels of {TexelBytes} bytes; {plane.Length} bytes and {map.Length} colours were given.", paramName: nameof(plane));
+        }
+
+        for (var texel = 0; (texel < Texels); texel++) {
+            var words = plane.Slice(start: (texel * TexelBytes), length: TexelBytes);
+            var redGreen = VectorFunctions.UnpackHalf2x16(packed: BinaryPrimitives.ReadUInt32LittleEndian(source: words));
+            var blue = VectorFunctions.UnpackHalf2x16(packed: BinaryPrimitives.ReadUInt32LittleEndian(source: words[sizeof(uint)..]));
+
+            map[texel] = new Vector3(x: redGreen.X, y: redGreen.Y, z: blue.X);
+        }
+    }
     /// <summary>Renders a sky's map: each texel the layers the lighting sees, composed over black in their authored order
     /// at its centre's direction, as the texel holds it (<see cref="Quantize"/>). A disc never enters it. The reference
     /// evaluates lighting-capable procedural kinds and the stack's composition: the sky frame, each layer's
@@ -396,6 +417,22 @@ public static partial class SdfSkyEnvironment {
         }
 
         return true;
+    }
+    /// <summary>Returns whether the environment map draws any layer of a packed sky, or any of one kind: one it draws
+    /// (<see cref="IsLit"/>) at some opacity. A map that draws none is black in every texel.</summary>
+    /// <param name="block">The packed sky block.</param>
+    /// <param name="layers">Its layer table.</param>
+    /// <param name="kind">The kind of layer asked about, or <see langword="null"/> for any kind.</param>
+    /// <returns><see langword="true"/> when some layer within the block's count is drawn.</returns>
+    public static bool DrawsAny(in SdfSkyBlock block, ReadOnlySpan<SdfSkyLayer> layers, SdfSkyLayerKind? kind = null) {
+        var count = Math.Min(val1: ((int)block.LayerCount), val2: layers.Length);
+
+        for (var index = 0; (index < count); index++) {
+            ref readonly var layer = ref layers[index];
+
+            if (((kind is null) || (layer.Kind == kind)) && IsLit(layer: in layer) && (layer.Opacity > 0f)) { return true; }
+        }
+        return false;
     }
     /// <summary>Returns whether the environment map draws a layer: the lighting sees it and it is not a disc.</summary>
     /// <param name="layer">The layer.</param>

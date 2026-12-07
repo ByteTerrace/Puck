@@ -1,3 +1,4 @@
+using System.Numerics;
 using Puck.Abstractions.Collections;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
@@ -49,11 +50,15 @@ public sealed partial class SdfWorldTables {
     internal ulong? SkyEnvironmentSignature(SdfWorldResidency residency, int view, RenderGraphExternalReads? reads, in DeliveryLatch latch) {
         var known = m_skyEnvironment.ObserveSources(latch: in latch, reads: reads, residency: residency, view: view);
 
-        return (known ? BindingSignature(bound: m_skyEnvironmentBound, signature: unchecked((ulong)(m_skyEnvironment.Publication.Renders + (m_skyEnvironment.Owes ? 1 : 0)))) : null);
+        return (known ? BindingSignature(bound: m_skyEnvironmentBound, signature: m_skyEnvironment.Publication.Signature(owes: SkyEnvironmentOwes)) : null);
     }
     internal long SubmitSkyEnvironment() => m_skyEnvironment.Publish();
-    // Records the projection this frame's recording draws, which a view recorded after it reads (EnvironmentPublication).
-    internal void RecordSkyEnvironment(long frame) => m_skyEnvironment.Publication.Record(frame: frame, tainted: m_skyEnvironment.Tainted);
+    // Records the projection this frame's recording draws, which a view recorded after it reads (EnvironmentPublication),
+    // and returns the sequence its submission will carry.
+    internal long RecordSkyEnvironment(long frame) => m_skyEnvironment.Publication.Record(frame: frame, tainted: m_skyEnvironment.Tainted);
+    // The label of the sources the projection being recorded reads, which its submission carries (Publish) and so does the
+    // copy of its map back to the host (ReadSkyEnvironment).
+    internal DeliveryLabel SkyEnvironmentLabel => m_skyEnvironment.Label;
     // The projection a view of package frame `frame` samples.
     internal SdfEnvironmentSubmission? SkyEnvironmentFor(long frame) => m_skyEnvironment.Publication.Current(frame: frame);
     internal void CompleteSkyEnvironment(long sequence) => m_skyEnvironment.Publication.Complete(sequence: sequence);
@@ -72,6 +77,65 @@ public sealed partial class SdfWorldTables {
         return (sky || screens);
     }
     internal void WithdrawSkyEnvironment(long sequence) => m_skyEnvironment.Withdraw(sequence: sequence);
+
+    // The map the irradiance volume lights its probes' open rays by comes from the device's projection, copied back to the
+    // host as it completes (SdfSkyEnvironmentRecorder), never rendered again on the host.
+    //
+    // Invariant: the volume reads only a map copied from a projection the tables have not forgotten, whose sources' label
+    // the latest settle's latch allows, and it reads the sky as owed while that map is not the latest submitted projection
+    // or a projection is owed. SkyReading is the one door the volume reads the sky through. ReadSkyEnvironment holds a copy
+    // only when its sequence lies past m_skyReadingFloor, which rises with every copy held and every forgetting of the
+    // publication (ForgetSkyReading, from SkyEnvironmentPass.Forget: a refused label, an unproven submission, the tables'
+    // disposal), so a copy of a forgotten submission still in flight, or one landing after a newer one, is never held; the
+    // settle drops a held map whose label the latch refuses (SettleLightingPublications).
+    private SdfSkyReading? m_skyReading;
+    // The submission sequence at or below which no copy is held.
+    private long m_skyReadingFloor;
+    // The live environment recorders that copy the map back (SdfSkyEnvironmentRecorder): with none, no map ever arrives.
+    private int m_skyReadbacks;
+    // The decoded map a copy is read into before its reading is made; the frame thread's alone.
+    private readonly Vector3[] m_skyReadingMap = new Vector3[SdfSkyEnvironment.Texels];
+
+    // What a copy of the map is read against: the tables it lands in, the label of the projection it copied and the
+    // sequence that projection's submission carries.
+    internal readonly record struct SkyMapReading(SdfWorldTables Tables, DeliveryLabel Label, long Sequence);
+
+    // The bytes one copy of the map back to the host reads: the plane the lighting sees.
+    internal static ulong SkyReadingBytes => (ulong)(SdfSkyEnvironment.Texels * SdfSkyEnvironment.TexelBytes);
+
+    internal void AttachSkyReadback() => Interlocked.Increment(location: ref m_skyReadbacks);
+    internal void DetachSkyReadback() => Interlocked.Decrement(location: ref m_skyReadbacks);
+
+    // Reads a completed copy of a projection's map, its first plane (the layers the lighting sees, panels included), into
+    // the reading the volume lights by. On the frame thread.
+    internal void ReadSkyEnvironment(ReadOnlySpan<byte> bytes, DeliveryLabel label, long sequence) {
+        if (sequence <= m_skyReadingFloor) { return; }
+        m_skyReadingFloor = sequence;
+        SdfSkyEnvironment.Unpack(map: m_skyReadingMap, plane: bytes);
+        m_skyReading = SdfSkyReading.FromMap(label: label, map: m_skyReadingMap, publication: new ReferenceRevision(Owner: this, Revision: sequence));
+    }
+    // Forgets the map held and every copy of a submission up to `through` still in flight.
+    private void ForgetSkyReading(long through) {
+        m_skyReading = null;
+        m_skyReadingFloor = Math.Max(val1: m_skyReadingFloor, val2: through);
+    }
+    /// <summary>Returns the sky the irradiance volume lights its open rays by: the latest map copied back from the
+    /// residency's environment producer that the tables still stand behind, and whether a newer one is owed. A map is owed
+    /// while an environment recorder copies maps back and the map held is not the latest submitted projection's (none is
+    /// held, a submission is in flight, or the projection is owed for the sky the latest pack holds). With no recorder, no
+    /// map arrives, and none is owed: the views then bind the neutral environment too. On the frame thread, after the
+    /// frame's settle.</summary>
+    /// <param name="owed">Receives whether a newer map is owed.</param>
+    /// <returns>The reading, or <see langword="null"/> while none is held.</returns>
+    public SdfSkyReading? SkyReading(out bool owed) {
+        var latch = SettledLatch;
+        var reading = m_skyReading;
+
+        if ((reading is not null) && latch.IsLatched && !reading.Label.Allows(latch: in latch)) { reading = null; }
+        owed = (m_skyEnvironment.Demand && (Volatile.Read(location: ref m_skyReadbacks) > 0) &&
+            ((reading is null) || SkyEnvironmentOwes || (m_skyEnvironment.Publication.Submitted?.Sequence != reading.Publication.Revision)));
+        return reading;
+    }
 
     // Whether each shared lighting publication binds its own buffer (a submission stood that the latest settle's latch
     // allowed) or the neutral one, as the World set was last written.
@@ -104,6 +168,7 @@ public sealed partial class SdfWorldTables {
         if ((m_skyEnvironment.Publication.Submitted is not null) && !m_skyEnvironment.Publication.Allows(latch: in latch)) {
             m_skyEnvironment.Forget();
         }
+        if ((m_skyReading is { } reading) && !reading.Label.Allows(latch: in latch)) { m_skyReading = null; }
 
         var screen = (m_screenEmission.Publication.Submitted is not null);
         var sky = (m_skyEnvironment.Publication.Submitted is not null);
@@ -121,12 +186,15 @@ public sealed partial class SdfWorldTables {
     /// views' World set as the latest settle wrote it (<c>published</c> or <c>neutral</c>, the zeros a withdrawn or
     /// not-yet-submitted reduction leaves), the generation the published buffer holds (its latest submission's sequence,
     /// <c>none</c> while none stands), that submission's label (<see cref="DeliveryLabel.ToString"/>) and whether the
-    /// settle's latch allows it.</summary>
+    /// settle's latch allows it, then the generation of the sky map the irradiance volume reads (<c>sky-reading</c>, the
+    /// submission its copy back to the host came from, <c>none</c> while none is held) and whether a newer one is owed.</summary>
     /// <returns>One line, beginning <c>lighting-bind</c>.</returns>
     public string DescribeLightingBind() {
         var latch = SettledLatch;
+        var reading = SkyReading(owed: out var owed);
+        var read = ((reading is null) ? "none" : reading.Publication.Revision.ToString(provider: System.Globalization.CultureInfo.InvariantCulture));
 
-        return $"lighting-bind {Part(name: "screen-emission", bound: m_screenEmissionBound, publication: m_screenEmission.Publication, latch: in latch)} {Part(name: "sky-environment", bound: m_skyEnvironmentBound, publication: m_skyEnvironment.Publication, latch: in latch)}";
+        return $"lighting-bind {Part(name: "screen-emission", bound: m_screenEmissionBound, publication: m_screenEmission.Publication, latch: in latch)} {Part(name: "sky-environment", bound: m_skyEnvironmentBound, publication: m_skyEnvironment.Publication, latch: in latch)} sky-reading={read} sky-reading-owed={(owed ? "yes" : "no")}";
 
         static string Part(string name, bool bound, EnvironmentPublication publication, in DeliveryLatch latch) => ((publication.Submitted is { } submitted)
             ? string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
@@ -202,8 +270,14 @@ public sealed partial class SdfWorldTables {
         public EnvironmentPublication Publication { get; }
         // Whether the latest observation read a source with unfilled external content.
         public bool Tainted => m_watch.Tainted;
+        // The union of the labels of the sources the latest observation read.
+        public DeliveryLabel Label => m_watch.Label;
         public bool Demand { get; private set; }
         public bool Owes { get; private set; }
+        // Whether an observation found a panorama's image changed, or unknown, since the latest submission: the pack's
+        // decision (Prepare) sees no image, so it carries this until a projection is submitted, and the irradiance volume
+        // reading the sky between the pack and the next observation finds the projection still owed (SkyReading).
+        private bool m_imageOwed;
         public bool Projected { get; set; }
         public bool Skipped { get; private set; }
 
@@ -219,7 +293,7 @@ public sealed partial class SdfWorldTables {
             Demand = (physical || (sky.Ambient > 0f) || (sky.Reflection > 0f) || (sky.HazeExtinction > 0f) ||
                 ((sky.FogExtinction > 0f) && ((sky.AirFlags & SdfAir.FogColorAuthored) == 0)));
             m_refresh.Advance();
-            Owes = m_refresh.Owes(block: sky, layers: m_tables.m_skyLayerRecords, physical: physical);
+            Owes = m_refresh.Owes(block: sky, layers: m_tables.m_skyLayerRecords, physical: physical, imageChanged: m_imageOwed);
             if (m_refresh.Projected) { Projected = true; Skipped = m_refresh.Skipped; }
         }
         public bool ObserveSources(SdfWorldResidency residency, int view, RenderGraphExternalReads? reads, in DeliveryLatch latch) {
@@ -254,23 +328,28 @@ public sealed partial class SdfWorldTables {
                 }
             }
             CanRecord &= (known || Forced);
-            Owes = m_refresh.Owes(block: m_tables.m_skyRecord[0], layers: layers, physical: m_physical, imageChanged: ((m_watch.ChangedScreens() != UInt128.Zero) || !known || Forced));
+            m_imageOwed |= ((m_watch.ChangedScreens() != UInt128.Zero) || !known);            Owes = m_refresh.Owes(block: m_tables.m_skyRecord[0], layers: layers, physical: m_physical, imageChanged: (m_imageOwed || Forced));
             return known;
         }
         public long Publish() {
+            var owed = (Owes || Forced);
+
             m_refresh.Rendered();
             m_watch.Commit();
             Owes = false;
             Forced = false;
-            return Publication.Publish(label: m_watch.Label, tainted: m_watch.Tainted);
+            m_imageOwed = false;
+            return Publication.Publish(label: m_watch.Label, owed: owed, tainted: m_watch.Tainted);
         }
         // An unproven submission must be projected again by the next recorder.
         public void Withdraw(long sequence) {
             if (Publication.Unproven(sequence: sequence)) { Forget(); }
         }
+        // Forgets every submission made so far, and the map read back from any of them (ForgetSkyReading).
         public void Forget() {
             m_refresh.Forget();
             Owes = true;
+            m_tables.ForgetSkyReading(through: Publication.Renders);
             Publication.Forget();
         }
         public void Dispose() { Forget(); Coefficients.Dispose(); Map.Dispose(); }
@@ -302,11 +381,21 @@ public sealed partial class SdfWorldTables {
 
         // The submission a view of package frame `frame` samples: the one recorded this frame, else the latest submitted.
         public SdfEnvironmentSubmission? Current(long frame) => ((m_recordedFrame == frame) ? m_recorded : Submitted);
-        public void Record(long frame, bool tainted) {
+        // Returns the sequence the recorded submission will carry once published.
+        public long Record(long frame, bool tainted) {
             m_recorded = new SdfEnvironmentSubmission(Owner: owner, Sequence: (Renders + 1), Tainted: tainted);
             m_recordedFrame = frame;
+            return m_recorded.Value.Sequence;
         }
-        public long Publish(bool tainted, DeliveryLabel label) {
+        // The revision of what the source's buffer holds: it moves with a submission recorded while the source owed one, and
+        // never with a recording that only drew the same sources again (one the frame's binding asked for, BindingSignature),
+        // so a pass whose signature reads it (Signature) stands once its owed submission is made, rather than recording
+        // again each frame because the sequence it published moved.
+        public long Content { get; private set; }
+        // The pass's signature: the content it holds, and the content it will hold once an owed submission is made.
+        public ulong Signature(bool owes) => unchecked((ulong)(Content + (owes ? 1 : 0)));
+        public long Publish(bool tainted, DeliveryLabel label, bool owed) {
+            if (owed) { Content++; }
             Submitted = new SdfEnvironmentSubmission(Owner: owner, Sequence: ++Renders, Tainted: tainted);
             Label = label;
             m_recorded = null;

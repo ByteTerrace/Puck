@@ -210,8 +210,11 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         Assert.Equal(expected: "screen-images", actual: earlier.Details[^1].Detail);
         // The first slot already had the original details; the other two held only the three pass rows.
         var originalCounterBytes = (2UL * GpuKernelCounters.SlotBytesOf(rows: (((6 + oldLabels.Length) + 3) + 3)));
+        // Each slot the reduction first records into also makes its copy of the map back to the host, the plane the
+        // irradiance volume reads (SdfWorldTables.SkyReading): the first slot had one already.
+        var mapCopyBytes = (ulong)(SdfSkyEnvironment.Texels * SdfSkyEnvironment.TexelBytes);
 
-        Assert.Equal(expected: ((beforeBytes - originalCounterBytes) + (6UL * ((ulong)expectedBytes))), actual: rig.Node.OwnedBytes);
+        Assert.Equal(expected: (((beforeBytes - originalCounterBytes) + (6UL * ((ulong)expectedBytes))) + (2UL * mapCopyBytes)), actual: rig.Node.OwnedBytes);
         Assert.Equal(expected: rig.Node.OwnedBytes, actual: rig.Node.InstalledAccount.SteadyBytes);
         var sample = new GpuWorkSample();
 
