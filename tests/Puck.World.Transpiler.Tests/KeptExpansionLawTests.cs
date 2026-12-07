@@ -166,8 +166,6 @@ public sealed class KeptExpansionLawTests {
             writer.Write(value: WorldBootWork.Process.Read(kind: WorldBootWork.KeptMissed));
             writer.Write(value: Snapshot(compilation: compilation));
         }
-        // Give this law a completed publication even when the ordinary exit budget would drop some writes.
-        Assert.True(condition: WorldCompileSession.PublishKeptEvaluations(timeout: TimeSpan.FromSeconds(seconds: 30)));
     }
 
     private static string Snapshot(WorldCompilation compilation) => JsonSerializer.Serialize(value: new {

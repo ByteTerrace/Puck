@@ -177,6 +177,7 @@ internal static class WorldCompiler {
         diagnostics ??= new DiagnosticBag();
         sourceMap ??= new SourceMap();
         vocabulary ??= WorldDocumentVocabulary.Instance;
+        using var publishing = WorldCompileSession.BeginKeptCompile();
         return DocumentEvaluationBudget.RunLowering(lower: CompileOnStack);
 
         WorldCompilation CompileOnStack() {

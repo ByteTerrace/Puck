@@ -192,8 +192,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     /// <summary>Writes this session's compiles, composed images and layers to its directory off the thread that made them
     /// from now on, one at a time in the order they came: a long-lived host whose reload must not wait for the disk (the
     /// World) calls this once at startup. A read of the directory waits for the writes queued before it, and the process
-    /// gives them a bounded drain at exit. A session that never calls this writes its whole products as they are
-    /// held and offers its kept evaluations at exit.</summary>
+    /// gives them a bounded drain at exit. Kept evaluations use their own publication schedule in every session.</summary>
     public void DeferWrites() => Volatile.Write(location: ref m_state.DeferWrites, value: true);
     /// <summary>Compiles <paramref name="source"/> to its canonical world document through this session: its import
     /// walk reads every library through <see cref="Sources"/>, and a basis read for its enums or a test's composed
@@ -366,6 +365,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
             return true;
         }
 
+        using var publishing = BeginKeptCompile();
         var gate = m_state.Compiling.GetOrAdd(key: key, valueFactory: static _ => new Lock());
         // A cold top-level reader can wait for another reader of the same source. A nested read of a source
         // held by another thread cannot wait: an invalid composition can point back to the source we hold.

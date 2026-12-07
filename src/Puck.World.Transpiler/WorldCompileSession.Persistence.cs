@@ -94,12 +94,12 @@ public sealed partial class WorldCompileSession {
     // A deferring session's compiles, composed images and layers (DeferWrites) are written here, off the thread that made
     // them, one at a time in the order they came: a reload's compile and recomposition hold what they made in memory at
     // once (Held, WorldDefinitionFileSource) and never wait for the disk. A read of a compile or a composition waits for
-    // the writes queued before it. At exit these writes and optional kept packs share one small budget.
+    // the writes queued before it. At exit these whole products get a bounded drain of their own.
     private static readonly TimeSpan WriteReadWait = TimeSpan.FromSeconds(seconds: 10);
     private static readonly TimeSpan ExitWriteBudget = TimeSpan.FromMilliseconds(milliseconds: 50);
     private static readonly BoundedWorkQueue<Action> Writes = new(concurrency: 1, run: static write => write());
 
-    /// <summary>Reports the process exit drain duration, the process's kept record encoding time and its published
+    /// <summary>Reports the process exit drain duration, the process's kept publication time and its published
     /// kept bytes, in that order.</summary>
     public static event Action<TimeSpan, TimeSpan, long>? ExitWritesMeasured;
 
@@ -107,11 +107,11 @@ public sealed partial class WorldCompileSession {
 
     private static void DrainExitWrites() {
         var clock = Stopwatch.StartNew();
-        _ = Writes.WaitIdle(timeout: (ExitWriteBudget - clock.Elapsed));
-        // Leave the second half of the budget for the manifest and atomic rename.
-        _ = PublishKeptEvaluations(clock: clock, until: ExitWriteBudget, encodeUntil: (ExitWriteBudget / 2));
+        _ = Writes.WaitIdle(timeout: ExitWriteBudget);
+        DrainKeptWrites();
         clock.Stop();
-        ExitWritesMeasured?.Invoke(clock.Elapsed, KeptEncodingTime, Interlocked.Read(location: ref KeptBytesPublished));
+        var (elapsed, bytes) = KeptPublicationWork;
+        ExitWritesMeasured?.Invoke(clock.Elapsed, elapsed, bytes);
     }
 
     private static void WaitForWrites() {

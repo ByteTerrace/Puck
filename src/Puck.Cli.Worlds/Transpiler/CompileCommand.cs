@@ -291,7 +291,7 @@ public static partial class CompileCommand {
         var outputOption = new Option<string?>(name: "--output") { Description = "Destination JSON path, or destination directory for a source with world declarations; for a .world.json document, the path its compiled world sits beside (or the .puckb file itself)." };
         var strictOption = new Option<bool>(name: "--strict") { Description = "Treat warnings as errors." };
         var validateOption = new Option<bool>(name: "--validate") { Description = "Validate semantic engine schema rules on the emitted document. A world source validated without --output writes nothing." };
-        var measureOption = new Option<bool>(name: "--measure") { Description = "Report elapsed time, process peak working set and managed allocation for this invocation." };
+        var measureOption = new Option<bool>(name: "--measure") { Description = "Report compile time, work, allocation and kept record publication." };
         var budgetOption = CliOptions.Count(description: "With --validate, print each validated world's rule price sheet as world.budget.rules reads it in a running World: the tick's work units, its time on every device against the rules' budget, each module instance's share, and this many of the costliest lines.", minimum: 0, name: "--budget");
         var ruleCalibrationOption = new Option<string?>(name: "--rule-calibration") { Description = "With --budget, price the sheet as though every device the world authors carried this calibration (the JSON `puck bench rules --output` writes), to read what admission would say before the figures go into the device profiles." };
         var assetsOption = new Option<bool>(name: "--update-assets") { Description = "Explicitly refresh the source's asset hash lock after successful compilation and validation." };
@@ -350,6 +350,7 @@ public static partial class CompileCommand {
             }
         });
         command.SetAction(action: parseResult => {
+            using var publication = WorldCompileSession.PublishKeptAtCommandEnd();
             using var measurement = parseResult.GetValue(measureOption) ? new CompilationMeasurement() : null;
             var paths = (parseResult.GetValue(argument: pathArgument) ?? []);
             var copy = (parseResult.GetValue(option: copyOption) is { Length: > 0 } named ? named : null);
