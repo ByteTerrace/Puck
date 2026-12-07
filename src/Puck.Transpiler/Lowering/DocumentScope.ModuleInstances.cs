@@ -94,9 +94,7 @@ public sealed partial class DocumentScope {
         ArgumentNullException.ThrowIfNull(argument: reference);
         qualified = null;
 
-        var dotted = QualifiedName.Parse(text: reference);
-
-        if (!dotted.IsQualified) {
+        if (QualifiedName.ParseMember(text: reference) is not { } dotted) {
             return false;
         }
 

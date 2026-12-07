@@ -1,4 +1,6 @@
 using System.Buffers;
+using System.IO.Hashing;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -7,20 +9,25 @@ namespace Puck.Transpiler.Lowering;
 public sealed partial class DocumentKeptEvaluations {
     [ThreadStatic]
     private static List<ScalarKind>? ScalarScratch;
+    [ThreadStatic]
+    private static List<string>? TextScratch;
 
     // JSON text preserves output order and spelling. The scalar tape preserves the number kind consumers can
     // inspect and the distinction between native and JsonElement-backed values.
     private enum ScalarKind : byte { Text, Boolean, Int64, Int32, Double, Decimal, Single, UInt32, UInt64, Int16, UInt16, Byte, SByte, Element, Unsupported }
 
     private static ScalarKind ScalarOf(JsonValue scalar) {
-        if (scalar.TryGetValue<JsonElement>(value: out _)) { return ScalarKind.Element; }
+        if (scalar.TryGetValue<JsonElement>(value: out var element)) {
+            return (element.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
+                ? ScalarKind.Element : ScalarKind.Unsupported;
+        }
         if (scalar.TryGetValue<string>(value: out _)) { return ScalarKind.Text; }
         if (scalar.TryGetValue<long>(value: out _)) { return ScalarKind.Int64; }
-        if (scalar.TryGetValue<double>(value: out _)) { return ScalarKind.Double; }
+        if (scalar.TryGetValue<double>(value: out var real)) { return (double.IsFinite(d: real) ? ScalarKind.Double : ScalarKind.Unsupported); }
         if (scalar.TryGetValue<decimal>(value: out _)) { return ScalarKind.Decimal; }
         if (scalar.TryGetValue<bool>(value: out _)) { return ScalarKind.Boolean; }
         if (scalar.TryGetValue<int>(value: out _)) { return ScalarKind.Int32; }
-        if (scalar.TryGetValue<float>(value: out _)) { return ScalarKind.Single; }
+        if (scalar.TryGetValue<float>(value: out var single)) { return (float.IsFinite(f: single) ? ScalarKind.Single : ScalarKind.Unsupported); }
         if (scalar.TryGetValue<uint>(value: out _)) { return ScalarKind.UInt32; }
         if (scalar.TryGetValue<ulong>(value: out _)) { return ScalarKind.UInt64; }
         if (scalar.TryGetValue<short>(value: out _)) { return ScalarKind.Int16; }
@@ -30,13 +37,22 @@ public sealed partial class DocumentKeptEvaluations {
         return ScalarKind.Unsupported;
     }
 
-    private readonly struct EncodedValue(byte[]? json, ScalarKind[]? scalars) {
+    private readonly struct EncodedValue(byte[]? json, ScalarKind[]? scalars, string[]? texts) {
         [ThreadStatic]
         private static ArrayBufferWriter<byte>? Output;
 
-        public int Bytes => ((json?.Length ?? 0) + (scalars?.Length ?? 0));
+        public long Weight => ((json?.Length ?? 0) + (scalars?.Length ?? 0) + (8L * (texts?.Length ?? 0)));
 
-        public static EncodedValue Encode(JsonNode? node, List<ScalarKind> scalars) {
+        public void AppendTo(XxHash128 hash) {
+            AppendCount(count: (json?.Length ?? -1), hash: hash);
+            hash.Append(source: json.AsSpan());
+            AppendCount(count: (scalars?.Length ?? -1), hash: hash);
+            hash.Append(source: MemoryMarshal.AsBytes(span: scalars.AsSpan()));
+            AppendCount(count: (texts?.Length ?? 0), hash: hash);
+            foreach (var text in texts ?? []) { DocumentCatalogDigests.AppendText(text: text, hash: hash); }
+        }
+
+        public static EncodedValue Encode(JsonNode? node, List<ScalarKind> scalars, List<string> texts) {
             if (node is null) { return default; }
             var output = (Output ??= new());
 
@@ -46,19 +62,20 @@ public sealed partial class DocumentKeptEvaluations {
             node.WriteTo(writer: writer);
             writer.Flush();
             if (output.Capacity > (64 << 10)) { Output = null; }
-            return new EncodedValue(json: output.WrittenSpan.ToArray(), scalars: (scalars.Count == 0 ? null : scalars.ToArray()));
+            return new EncodedValue(json: output.WrittenSpan.ToArray(), scalars: (scalars.Count == 0 ? null : scalars.ToArray()), texts: (texts.Count == 0 ? null : texts.ToArray()));
         }
 
         public JsonNode? Decode() {
             if (json is null) { return null; }
             var reader = new Utf8JsonReader(jsonData: json);
             var scalar = 0;
+            var text = 0;
 
             _ = reader.Read();
-            return Decode(reader: ref reader, scalar: ref scalar);
+            return Decode(reader: ref reader, scalar: ref scalar, text: ref text);
         }
 
-        private JsonNode? Decode(ref Utf8JsonReader reader, ref int scalar) {
+        private JsonNode? Decode(ref Utf8JsonReader reader, ref int scalar, ref int text) {
             switch (reader.TokenType) {
                 case JsonTokenType.Null:
                     return null;
@@ -66,22 +83,22 @@ public sealed partial class DocumentKeptEvaluations {
                     var obj = new JsonObject();
 
                     while (reader.Read() && (reader.TokenType != JsonTokenType.EndObject)) {
-                        var name = reader.GetString()!;
+                        var name = texts![text++];
 
                         _ = reader.Read();
-                        obj.Add(propertyName: name, value: Decode(reader: ref reader, scalar: ref scalar));
+                        obj.Add(propertyName: name, value: Decode(reader: ref reader, scalar: ref scalar, text: ref text));
                     }
                     return obj;
                 case JsonTokenType.StartArray:
                     var array = new JsonArray();
 
                     while (reader.Read() && (reader.TokenType != JsonTokenType.EndArray)) {
-                        array.Add(item: Decode(reader: ref reader, scalar: ref scalar));
+                        array.Add(item: Decode(reader: ref reader, scalar: ref scalar, text: ref text));
                     }
                     return array;
                 default:
                     return scalars![scalar++] switch {
-                        ScalarKind.Text => JsonValue.Create(value: reader.GetString()),
+                        ScalarKind.Text => JsonValue.Create(value: texts![text++]),
                         ScalarKind.Boolean => JsonValue.Create(value: reader.GetBoolean()),
                         ScalarKind.Int64 => JsonValue.Create(value: reader.GetInt64()),
                         ScalarKind.Int32 => JsonValue.Create(value: reader.GetInt32()),

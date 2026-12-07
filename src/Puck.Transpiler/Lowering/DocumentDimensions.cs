@@ -51,12 +51,10 @@ public static class DocumentDimensions {
     /// <summary>The field key a rotation builtin's angle is lowered under: an angle, written in degrees, so a bare
     /// number is degrees and <c>rad</c> converts.</summary>
     public const string DegreesArgument = "$degrees";
-    private const int MaximumDepth = 64;
-
     private static readonly PhysicalDimension Angle = new(Angle: 1);
     // Each binding's inferred dimension, by the scope that wrote it and its expression; a scope's constants never change.
     [SideTable(reason: "memoizes the dimension inferred for each binding of a lowering scope, which lives as long as the scope")]
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DocumentScope, Dictionary<ExpressionNode, (InferredDimension Value, DocumentByNeed? Evidence)>> BoundDimensions = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DocumentScope, Dictionary<ExpressionNode, (InferredDimension Value, DocumentByNeed? Evidence, DocumentDepth Height)>> BoundDimensions = new();
 
     [ThreadStatic]
     private static HashSet<ExpressionNode>? DimensionsInProgress;
@@ -155,7 +153,7 @@ public static class DocumentDimensions {
         ArgumentNullException.ThrowIfNull(scope);
 
         return ((fieldKey is not (null or ArgumentPosition or AngleArgument)) && (DestinationOf(fieldKey: fieldKey, scope: scope)?.Degrees == true) &&
-            (Bound(expression: written, lexical: lexical, binding: null).Value is { Knowledge: DimensionKnowledge.Known } inferred) && (inferred.Dimension == Angle));
+            (Bound(expression: written, lexical: lexical, binding: null, name: "argument").Value is { Knowledge: DimensionKnowledge.Known } inferred) && (inferred.Dimension == Angle));
     }
     /// <summary>Returns whether a <c>let</c>'s annotated value is read in its unit: a free value is (<c>let reach: cm
     /// = 50</c> is half a metre), and a value of the unit's dimension stands as it is. A value of another dimension, or
@@ -216,11 +214,12 @@ public static class DocumentDimensions {
 
         var inProgress = (DimensionsInProgress ??= new HashSet<ExpressionNode>(comparer: ReferenceEqualityComparer.Instance));
 
-        if ((inProgress.Count >= MaximumDepth) || !inProgress.Add(item: expression)) {
+        if (!inProgress.Add(item: expression)) {
             return InferredDimension.Unknown;
         }
 
         try {
+            using var depth = scope.Budget.EnterEvaluation(span: expression.Span, charge: false);
             return InferCore(expression: expression, scope: scope);
         } finally {
             _ = inProgress.Remove(item: expression);
@@ -261,7 +260,7 @@ public static class DocumentDimensions {
             case CallExpressionNode call:
                 return Call(call: call, scope: scope);
             case DocumentBoundExpression bound:
-                return Bound(expression: bound.Source, lexical: bound.Scope, binding: null).Value;
+                return Bound(expression: bound.Source, lexical: bound.Scope, binding: null, name: "bound expression").Value;
             default:
                 return InferredDimension.Unknown;
         }
@@ -279,27 +278,28 @@ public static class DocumentDimensions {
             (bound is null or FunctionExpressionNode)) {
             return InferredDimension.Unknown;
         }
-        var (inferred, evidence) = Bound(expression: bound, lexical: lexical, binding: deferred);
+        var (inferred, evidence) = Bound(expression: bound, lexical: lexical, binding: deferred, name: name);
 
         DocumentKeptEvaluations.NoteDimension(name: name, deferred: deferred, evidence: evidence, value: inferred);
         return inferred;
     }
     // A binding's dimension, inferred once in the scope that wrote it: a let read many times, or one let built from
     // another read twice, costs one inference, as its value costs one evaluation.
-    private static (InferredDimension Value, DocumentByNeed? Evidence) Bound(ExpressionNode expression, DocumentScope lexical, DocumentByNeed? binding) {
+    private static (InferredDimension Value, DocumentByNeed? Evidence) Bound(ExpressionNode expression, DocumentScope lexical, DocumentByNeed? binding, string name) {
         var known = BoundDimensions.GetValue(key: lexical, createValueCallback: static _ => new(comparer: ReferenceEqualityComparer.Instance));
 
-        if (!known.TryGetValue(key: expression, value: out var inferred)) {
+        if (!known.TryGetValue(key: expression, value: out var inferred) || !lexical.Budget.ReadHeight(height: inferred.Height)) {
             var evidence = ((binding is not null) ? new DocumentByNeed(boundAt: binding.BoundAt) : null);
             using var frame = (evidence is not null)
                 ? DocumentKeptEvaluations.ByNeed(budget: lexical.Budget, binding: evidence)
                 : default;
 
-            inferred = (Infer(expression: expression, scope: lexical), evidence);
-            if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofInsertion(table: known, key: expression); }
+            using var depth = lexical.Budget.Detach(name: name, span: expression.Span);
+            inferred = (Infer(expression: expression, scope: lexical), evidence, depth.Height);
+            if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofAssignment(table: known, key: expression); }
             known[expression] = inferred;
         }
-        return inferred;
+        return (inferred.Value, inferred.Evidence);
     }
     private static InferredDimension Binary(BinaryExpressionNode binary, DocumentScope scope) => (HasRule(@operator: binary.Operator)
         ? Combine(left: Infer(expression: binary.Left, scope: scope), @operator: binary.Operator, right: Infer(expression: binary.Right, scope: scope), scope: scope, span: binary.Span)

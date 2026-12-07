@@ -177,43 +177,46 @@ internal static class WorldCompiler {
         diagnostics ??= new DiagnosticBag();
         sourceMap ??= new SourceMap();
         vocabulary ??= WorldDocumentVocabulary.Instance;
-        WorldBootWork.Count(kind: WorldBootWork.Compiles);
-        using var compilationWork = WorldBootWork.AttributeCompilation();
+        return DocumentEvaluationBudget.RunLowering(lower: CompileOnStack);
 
-        var reads = new CompileInputLog();
-        // The source itself and every library the walk parsed rather than found held in the session's parses.
-        // A document read for its enums has its own compile, counted there or served by the session.
-        var parses = 1L;
-        using var pass = CompileInputs.Pass();
-        using var recording = CompileInputs.Record(log: reads);
-        var inputPath = ((sourcePath is null) ? null : Puck.Abstractions.PuckPaths.Normalize(path: Path.GetFullPath(path: sourcePath)));
+        WorldCompilation CompileOnStack() {
+            WorldBootWork.Count(kind: WorldBootWork.Compiles);
+            using var compilationWork = WorldBootWork.AttributeCompilation();
 
-        if (inputPath is not null) {
-            CompileInputs.Note(path: inputPath, content: System.Text.Encoding.UTF8.GetBytes(s: source));
-        }
+            var reads = new CompileInputLog();
+            // The source itself and every library parsed instead of found in the session's parses.
+            var parses = 1L;
+            using var pass = CompileInputs.Pass();
+            using var recording = CompileInputs.Record(log: reads);
+            var inputPath = ((sourcePath is null) ? null : Puck.Abstractions.PuckPaths.Normalize(path: Path.GetFullPath(path: sourcePath)));
 
-        try {
-            var result = CompileRecorded(
-                allowMultiple: allowMultiple,
-                basePath: basePath,
-                parses: ref parses,
-                session: session,
-                cancellationToken: cancellationToken,
-                defaultSchema: defaultSchema,
-                diagnostics: diagnostics,
-                embeddings: embeddings,
-                imports: imports,
-                includeTests: includeTests,
-                source: source,
-                sourceMap: sourceMap,
-                sourcePath: sourcePath,
-                updateAssets: updateAssets,
-                vocabulary: vocabulary
-            );
+            if (inputPath is not null) {
+                CompileInputs.Note(path: inputPath, content: System.Text.Encoding.UTF8.GetBytes(s: source));
+            }
 
-            return result with { Inputs = reads.Inputs };
-        } finally {
-            WorldBootWork.Current.Add(amount: parses, kind: WorldBootWork.PuckParses);
+            try {
+                var result = CompileRecorded(
+                    allowMultiple: allowMultiple,
+                    basePath: basePath,
+                    parses: ref parses,
+                    session: session,
+                    cancellationToken: cancellationToken,
+                    defaultSchema: defaultSchema,
+                    diagnostics: diagnostics,
+                    embeddings: embeddings,
+                    imports: imports,
+                    includeTests: includeTests,
+                    source: source,
+                    sourceMap: sourceMap,
+                    sourcePath: sourcePath,
+                    updateAssets: updateAssets,
+                    vocabulary: vocabulary
+                );
+
+                return result with { Inputs = reads.Inputs };
+            } finally {
+                WorldBootWork.Current.Add(amount: parses, kind: WorldBootWork.PuckParses);
+            }
         }
     }
 

@@ -14,6 +14,7 @@ public sealed class DocumentBindings<TValue> {
     private const int FlattenDepth = 16;
 
     private Frame? m_top;
+    private readonly long m_created = DocumentBindingSerials.Next();
     private readonly DocumentBindings<TValue>? m_root;
     /// <summary>Initializes a new instance of the <see cref="DocumentBindings{TValue}"/> class, binding nothing.</summary>
     public DocumentBindings() { }
@@ -162,6 +163,9 @@ public sealed class DocumentBindings<TValue> {
     private void Set(string name, TValue value) {
         if (ReferenceEquals(objA: this, objB: Empty)) {
             throw new InvalidOperationException(message: "The empty bindings are shared and bind nothing.");
+        }
+        if (DocumentKeptEvaluations.Proving || DocumentKeptEvaluations.Recording) {
+            DocumentKeptEvaluations.NoteBindingWrite(serial: m_created);
         }
         if ((m_top is null) || m_top.Frozen) {
             m_top = new Frame(parent: (((m_top is not null) && (m_top.Depth >= FlattenDepth)) ? m_top.Flattened() : m_top));

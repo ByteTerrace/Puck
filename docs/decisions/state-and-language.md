@@ -628,14 +628,12 @@ the function it stands for. `InlineCall` guards expansion by declaration.
   follows the destination's rules for a direct call.
 - *Ruling.* Ergonomic is optimal, above.
 
-**Expansion and expression evaluation have depth limits.**
+**Expansion, expression evaluation and binding evaluation share a nesting budget.**
 `DocumentEvaluationBudget.Expand` counts active expansions of templates,
-loops and conditionals. `Enter` bounds nested expression evaluation, including
-inlined functions and lazy bindings. Mono AOT's probe checks the C stack in
-linear memory and the interpreter's stack. WebAssembly uses a separate
-execution stack, so the compiler also counts evaluation levels.
-[Mono stack probe](https://github.com/dotnet/runtime/blob/v11.0.0/src/mono/mono/metadata/icall.c#L1121-L1142),
-[WebAssembly AOT stack layout](https://github.com/dotnet/runtime/blob/v11.0.0/docs/design/mono/wasm-aot.md#gc-support).
+loops and conditionals. `Enter` counts nested expression evaluation and
+`Detach` adds a binding level to the same budget. Memoized bindings and
+inferred dimensions report the additional depth their evaluation reached.
+`RunLowering` reserves the stack needed to enforce those limits on every host.
 
 ### The authoring consensus
 

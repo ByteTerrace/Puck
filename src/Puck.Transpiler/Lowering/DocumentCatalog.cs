@@ -124,11 +124,7 @@ public sealed class DocumentCatalog<TValue> : DocumentCatalog {
             catalog ??= Of(scope: scope, name: Name, digest: Digest, shared: Shared).Catalog;
             DocumentKeptEvaluations.NoteWrite(catalog: catalog, write: this);
             if (Added is false) { return true; }
-            if (held is null) {
-                DocumentKeptEvaluations.NoteProofInsertion(table: store, key: Name);
-            } else {
-                DocumentKeptEvaluations.NoteProofAssignment(table: catalog.m_entries, key: Key);
-            }
+            DocumentKeptEvaluations.NoteProofAssignment(table: catalog.m_entries, key: Key);
             catalog.m_entries[Key] = Value;
             return true;
         }
@@ -149,6 +145,7 @@ public sealed class DocumentCatalog<TValue> : DocumentCatalog {
         var store = Store(scope: scope, shared: shared);
         if (!store.TryGetValue(key: name, value: out var held)) {
             held = new DocumentCatalog<TValue>(digest: digest, entries: new(comparer: StringComparer.Ordinal), name: name, shared: shared);
+            if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofInsertion(table: store, key: name); }
             store[name] = held;
         }
         return new DocumentCatalogView<TValue>(

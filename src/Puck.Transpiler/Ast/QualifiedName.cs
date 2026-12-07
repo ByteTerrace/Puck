@@ -44,6 +44,15 @@ public sealed class QualifiedName {
 
         return new QualifiedName(segments: text.Split(separator: Separator));
     }
+    /// <summary>Returns whether this spelling has a nonempty head followed by a member separator.</summary>
+    /// <param name="text">The name as written.</param>
+    /// <returns>Whether the spelling can begin a member read.</returns>
+    public static bool HasMember(string text) => (text.IndexOf(value: Separator) > 0);
+
+    /// <summary>Reads a dotted spelling with a nonempty head, or returns null for a bare or headless name.</summary>
+    /// <param name="text">The name as written.</param>
+    /// <returns>The split spelling when it can begin a member read.</returns>
+    public static QualifiedName? ParseMember(string text) => (HasMember(text: text) ? Parse(text: text) : null);
     /// <summary>Returns the name a document-grammar member-access chain over one identifier spells
     /// (<c>box.child.score</c>).</summary>
     /// <param name="expression">The expression.</param>
