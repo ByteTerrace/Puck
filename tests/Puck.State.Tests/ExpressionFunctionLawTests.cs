@@ -26,7 +26,9 @@ public sealed class ExpressionFunctionLawTests {
         public int BoundIndex(BoundKey key) => -1;
     }
 
-    private static readonly Rules.RuleCompileContext Context = new(
+    // A compile context is one compile's scope (its program graph interns without locks), and other classes evaluate
+    // through EvalPublic while this one runs, so each test thread compiles in a context of its own.
+    private static readonly ThreadLocal<Rules.RuleCompileContext> Contexts = new(valueFactory: static () => new(
         section: null,
         catalog: StateCatalog.Compile(section: null),
         tables: null,
@@ -34,7 +36,8 @@ public sealed class ExpressionFunctionLawTests {
         generators: null,
         simulationRateHz: 240,
         vocabulary: Rules.RuleVocabulary.Core
-    );
+    ));
+    private static Rules.RuleCompileContext Context => Contexts.Value!;
 
     internal static long EvalPublic(string text) => Eval(text: text);
     internal static bool TryEvalPublic(string text) => TryEval(

@@ -74,7 +74,7 @@ public abstract class GateRunLaws {
             return Path.Combine(path1: directory, path2: "Puck.Cli.dll");
         }
         public GateStepResult Puck(string cli, string repositoryRoot, IReadOnlyList<string> arguments, Action<string>? progress = null) {
-            var name = (((arguments[0] == "docs") || (arguments[0] == "shaders") || (arguments[0] == "baselines")) ? string.Join(separator: ' ', values: arguments.Take(count: 2)) : arguments[0]);
+            var name = (((arguments[0] == "docs") || (arguments[0] == "shaders") || (arguments[0] == "baselines") || (arguments[0] == "library")) ? string.Join(separator: ' ', values: arguments.Take(count: 2)) : arguments[0]);
 
             if (arguments[0] == "canary") { name = "affected canaries"; }
 
