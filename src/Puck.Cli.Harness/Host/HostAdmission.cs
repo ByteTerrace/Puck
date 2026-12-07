@@ -163,7 +163,7 @@ public static class HostAdmission {
             var cpu = (heavySuite ? Crowded(reading: reading, thresholds: thresholds) : null);
             // The peak is judged last: only a start that nothing else holds back reserves its headroom.
             var held = ((gpu is not null) || (cpu is not null) || Shortfalls(reading: reading, thresholds: thresholds, demand: null).Any());
-            var demand = starts.Judge(clock: clock, kind: peak, reading: reading, reserve: (reserve && (reserved is not null) && !held), thresholds: thresholds, within: reserved?.WithinProcessId, readingEpoch: epoch);
+            var demand = starts.Judge(clock: clock, kind: peak, reading: reading, reserve: (reserve && (reserved is not null) && !held), thresholds: thresholds, readingEpoch: epoch);
 
             // A start the idle machine could not hold is refused by name at once: no wait changes it.
             if (thresholds.NeverFits(reading: reading, ownGb: demand.LoneOwnGb, residentOwnGb: demand.LoneResidentOwnGb) is { } never) {

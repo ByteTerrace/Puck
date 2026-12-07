@@ -80,11 +80,6 @@ public sealed record WorldLaunchRequest(string Step, string Artifact) {
     /// (<see cref="Puck.Hosting.QuietReservation"/>): the reservation already drained and holds the gpu and heavy leases,
     /// so the World takes no lease of its own beneath it and passes host admission alone.</summary>
     public bool Reserved { get; init; }
-    /// <summary>Gets the id of a World process that already stands and runs this start's work (a serving test worker given
-    /// its next batch), or <see langword="null"/> for a start of its own process. Such a launch starts nothing: its admission
-    /// reserves the work's expected peak in place of that process's own growth until the launch is disposed
-    /// (<see cref="HostReservationSink"/>).</summary>
-    public int? WithinProcess { get; init; }
     /// <summary>Gets what the World is to the host admission, which sets the commit it is expected to peak at.</summary>
     public HostStartKind Kind => Shape switch {
         WorldShape.TestBatch => HostStartKind.ReproduceReplica,
@@ -324,9 +319,9 @@ public sealed class WorldLaunch : IDisposable {
     private static async Task<WorldLaunch> AdmitCoreAsync(WorldLaunchRequest request, Action<string> stage, CancellationToken cancellationToken) {
         var profile = request.PredictProfile();
         // The launch owns the start's reservation: it ends it once the World's process stands (Stood) or the launch is
-        // disposed, and a start in a process that already stands holds it until the launch is disposed.
+        // disposed.
         var standing = new StandingReservation();
-        var sink = new HostReservationSink(Receive: standing.Take, WithinProcessId: request.WithinProcess);
+        var sink = new HostReservationSink(Receive: standing.Take);
 
         if ((!request.OpensDevice && !request.HeavySuite) || request.Reserved) {
             stage.Invoke(obj: "host-admission");
@@ -484,11 +479,8 @@ public sealed class WorldLaunch : IDisposable {
     }
 
     // The World's own process stands, is marked with its profile and shows to every reader as a live start, which counts its
-    // growth from here: the reservation ends. A start inside a process that already stands has no process of its own to show,
-    // so its reservation lasts until Dispose.
-    private void Stood() {
-        if (m_request.WithinProcess is null) { m_standing?.Dispose(); }
-    }
+    // growth from here: the reservation ends.
+    private void Stood() => m_standing?.Dispose();
 
     // The reservation an admission hands a start; an admission that judges again replaces it.
     private sealed class StandingReservation : IDisposable {

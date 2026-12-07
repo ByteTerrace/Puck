@@ -9,8 +9,8 @@ namespace Puck.Mcp;
 /// path), validating every root it emits when the second is <see langword="true"/>. Calls arrive one at a time.</param>
 /// <param name="Search">Finds the standard library's declarations every term of the first argument names, at most the
 /// second argument's count of them, best first.</param>
-/// <param name="Test">Runs <c>puck test</c> over the request's test worlds in warm workers. Calls arrive one at a
-/// time.</param>
+/// <param name="Test">Runs <c>puck test</c> over the request's test worlds, each batch in a fresh worker as the CLI
+/// runs it. Calls arrive one at a time.</param>
 public sealed record OperatorLanguage(Func<string, bool, OperatorCompileAnswer> Check, Func<string, int, OperatorLibraryAnswer> Search, Func<OperatorTestRequest, OperatorTestAnswer> Test);
 
 /// <summary>One <c>puck_test</c> request.</summary>
@@ -24,10 +24,8 @@ public sealed record OperatorTestRequest(string Source, IReadOnlyList<string> Fi
 /// <summary>One <c>puck_test</c> answer.</summary>
 /// <param name="ExitCode">The verb's exit code: 0 pass, 1 fail, 2 refused.</param>
 /// <param name="Transcript">What the verb printed, its verdict lines and refusals included.</param>
-/// <param name="WarmWorkers">How many serving workers waited idle when the run began, which it ran on before starting
-/// any.</param>
 /// <param name="Refusal">Why the request was not run at all, or <see langword="null"/> when it was.</param>
-public sealed record OperatorTestAnswer(int ExitCode, string Transcript, int WarmWorkers, string? Refusal);
+public sealed record OperatorTestAnswer(int ExitCode, string Transcript, string? Refusal);
 
 /// <summary>One <c>puck_compile</c> answer.</summary>
 /// <param name="Success">Whether the source compiled and every root it emits validated with no error.</param>

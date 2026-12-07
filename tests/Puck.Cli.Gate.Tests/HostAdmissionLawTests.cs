@@ -968,40 +968,6 @@ public sealed class HostAdmissionLawTests {
         Assert.Equal(expected: HostLoadThresholds.WindowedWorldPeakGb, actual: Beside(reading: asked, epoch: before).GrowthGb);
         Assert.Equal(expected: (15.0, 1), actual: (Beside(reading: live).GrowthGb, Beside(reading: live).Growing));
     }
-    // A serving test worker given its next batch is a start inside a process that already stands: the batch's reservation
-    // stands for that worker's growth while the batch runs, so the two are never counted together, and it ends when the
-    // batch's holder disposes it, so batches run back to back never stack their peaks.
-    [Fact]
-    public void AStartInsideAStandingWorkerIsCountedOnceAndEndsWithItsBatch() {
-        var clock = new GateClock();
-        var tracker = new HostStartTracker();
-        var worker = new HostRunningStart(CpuSeconds: 1, Id: 77, Kind: HostStartKind.ReproduceReplica, PrivateGb: 0.5, StartTicks: 77);
-        var reading = Sample(commit: 10, starts: [worker]);
-
-        HostStartDemand Beside() => tracker.Judge(reading: reading, kind: HostStartKind.ReproduceReplica, thresholds: Thresholds, clock: clock, reserve: false);
-
-        var alone = Beside();
-
-        Assert.Equal(expected: 1, actual: alone.Growing);
-        Assert.True(condition: alone.GrowthGb > 0);
-
-        var batch = tracker.Judge(reading: reading, kind: HostStartKind.ReproduceReplica, thresholds: Thresholds, clock: clock, reserve: true, within: worker.Id);
-
-        Assert.Equal(expected: 0, actual: batch.Growing);
-        Assert.NotNull(batch.Held);
-
-        // While the batch runs, its reservation is the worker's growth: one growing start, the reservation's size alone.
-        var during = Beside();
-
-        Assert.Equal(expected: 1, actual: during.Growing);
-        Assert.Equal(expected: batch.OwnGb, actual: during.GrowthGb, tolerance: 1e-9);
-        batch.Held.Dispose();
-
-        var after = Beside();
-
-        Assert.Equal(expected: 1, actual: after.Growing);
-        Assert.Equal(expected: alone.GrowthGb, actual: after.GrowthGb, tolerance: 1e-9);
-    }
     [Theory]
     [InlineData(WorldShape.TestBatch, "heavy")]
     [InlineData(WorldShape.Windowed, "gpu")]

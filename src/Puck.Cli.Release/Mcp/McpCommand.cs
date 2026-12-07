@@ -206,15 +206,15 @@ public static class McpCommand {
             Searched: declarations.Count
         );
     }
-    // One puck_test run: the request's test worlds, inside the adapter's checkout, run by the verb on the adapter's held
-    // workers, with what the verb printed captured for this call alone.
-    private static OperatorTestAnswer RunTest(string checkout, Puck.Cli.Test.TestWorkers workers, OperatorTestRequest request) {
+    // One puck_test run: the request's test worlds, inside the adapter's checkout, run by the verb in fresh workers as the
+    // CLI runs them, with what the verb printed captured for this call alone.
+    private static OperatorTestAnswer RunTest(string checkout, OperatorTestRequest request) {
         var root = Path.GetFullPath(path: checkout);
         var path = Path.GetFullPath(path: (Path.IsPathFullyQualified(path: request.Source) ? request.Source : Path.Combine(path1: root, path2: request.Source)));
         var slashed = Puck.Abstractions.PuckPaths.Slashed(path: path);
 
         if (!File.Exists(path: path) && !Directory.Exists(path: path)) {
-            return new OperatorTestAnswer(ExitCode: 2, Refusal: $"no test world or directory at {slashed}", Transcript: string.Empty, WarmWorkers: 0);
+            return new OperatorTestAnswer(ExitCode: 2, Refusal: $"no test world or directory at {slashed}", Transcript: string.Empty);
         }
         // The verb builds the World of the checkout it runs in, so a test world in another checkout (a worktree nested
         // under this one included) would run against code that is not its own.
@@ -223,21 +223,20 @@ public static class McpCommand {
         if ((owner is null) || !Puck.Abstractions.PuckPaths.Comparer.Equals(x: Path.GetFullPath(path: owner), y: root) ||
             !CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repository) ||
             !Puck.Abstractions.PuckPaths.Comparer.Equals(x: Path.GetFullPath(path: repository), y: root)) {
-            return new OperatorTestAnswer(ExitCode: 2, Refusal: $"{slashed} is outside the adapter's checkout {Puck.Abstractions.PuckPaths.Slashed(path: root)}; another worktree runs its tests with its own CLI (puck test)", Transcript: string.Empty, WarmWorkers: 0);
+            return new OperatorTestAnswer(ExitCode: 2, Refusal: $"{slashed} is outside the adapter's checkout {Puck.Abstractions.PuckPaths.Slashed(path: root)}; another worktree runs its tests with its own CLI (puck test)", Transcript: string.Empty);
         }
-        var warm = workers.Idle;
         var transcript = new StringWriter();
         int exit;
 
         using (RoutedConsole.Capture(into: TextWriter.Synchronized(writer: transcript))) {
             try {
-                exit = Puck.Cli.Test.TestCommand.Run(filters: request.Filters, jobs: request.Jobs, path: path, reproduce: request.Reproduce, runner: workers);
+                exit = Puck.Cli.Test.TestCommand.Run(filters: request.Filters, jobs: request.Jobs, path: path, reproduce: request.Reproduce);
             } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)) {
                 Console.Error.WriteLine(value: $"ERROR: {exception.Message}");
                 exit = 2;
             }
         }
-        return new OperatorTestAnswer(ExitCode: exit, Refusal: null, Transcript: transcript.ToString(), WarmWorkers: warm);
+        return new OperatorTestAnswer(ExitCode: exit, Refusal: null, Transcript: transcript.ToString());
     }
 
     // The worker's standard output and error. Standard output is the protocol's alone, so a stray write from any code a
@@ -356,13 +355,11 @@ public static class McpCommand {
             var checkout = (checkoutPath ?? RepositoryPaths.FindRoot());
             var launch = ((checkout is null) ? null : new OperatorWorldLaunch(Checkout: checkout, Start: StartWorldAsync));
             // puck_compile and puck_library run this process's compiler, whose one compile session stays warm across calls.
-            // puck_test starts fresh workers for each run, as the CLI does: a worker kept between runs is not yet visible
-            // to other processes' admission, and its build can be released while it still runs.
-            var testWorkers = Puck.Cli.Test.TestWorkers.OneShot;
+            // puck_test runs each batch in a fresh worker, as the CLI does.
             var language = ((checkout is null) ? null : new OperatorLanguage(
                 Check: (source, validate) => CheckSource(checkout: checkout, source: source, validate: validate),
                 Search: (query, limit) => SearchLibrary(checkout: checkout, limit: limit, query: query),
-                Test: request => RunTest(checkout: checkout, request: request, workers: testWorkers)
+                Test: request => RunTest(checkout: checkout, request: request)
             ));
 
             // Standard output is the protocol's alone: a stray write from any code the worker runs (a compile, a launch)

@@ -10,7 +10,7 @@ public static partial class TestCommand {
     // A worker process stays alive across its legs and boots each scenario in a fresh native host. VerifyHash checks
     // every recorded tick's incremental authority hash against a full recompute during the authored run; the first
     // --workers count carries it, since every count runs the same writes, and --reproduce checks its replay instead.
-    private static bool RunBatch(TestWorkers runner, IReadOnlyList<TestWorld> worlds, string artifact, string runDirectory, int chunk, int[] indices, bool reproduce, string? cacheDirectory, TestLeg leg, bool record, bool verifyHash, bool heavy) {
+    private static bool RunBatch(IReadOnlyList<TestWorld> worlds, string artifact, string runDirectory, int chunk, int[] indices, bool reproduce, string? cacheDirectory, TestLeg leg, bool record, bool verifyHash, bool heavy) {
         var legs = new List<object>();
 
         foreach (var index in indices) {
@@ -34,19 +34,19 @@ public static partial class TestCommand {
                 VerifyHash = verifyHash,
             });
         }
-        return RunWorker(artifact: artifact, batch: Path.Combine(path1: runDirectory, path2: $"batch-{chunk}-{leg.Name}.json"), heavy: heavy, legs: legs, runner: runner);
+        return RunWorker(artifact: artifact, batch: Path.Combine(path1: runDirectory, path2: $"batch-{chunk}-{leg.Name}.json"), heavy: heavy, legs: legs);
     }
     // Writes the legs to `batch` and runs them in one worker process, its streams beside the batch file. A worker that
     // stops advancing (no leg begun or tick reported within the budgets) is cancelled. Each worker process is admitted by
     // the host before it starts, so the replicas of a --workers or --reproduce run never start into another lane's peak.
-    private static bool RunWorker(string artifact, string batch, bool heavy, IReadOnlyList<object> legs, TestWorkers runner) {
+    private static bool RunWorker(string artifact, string batch, bool heavy, IReadOnlyList<object> legs) {
         File.WriteAllText(path: batch, contents: JsonSerializer.Serialize(value: legs));
-        TestWorkers.Admitted launch;
+        WorldLaunch launch;
 
         // The wait comes before the watchdog starts: the watchdog bounds a started worker's progress, never the host's headroom.
         try {
-            launch = runner.Admit(request: new WorldLaunchRequest(Artifact: artifact, Step: "test worker") {
-                Arguments = runner.Arguments(batch: batch),
+            launch = WorldLaunch.Admit(request: new WorldLaunchRequest(Artifact: artifact, Step: "test worker") {
+                Arguments = [Puck.World.WorldTestWorker.BatchFlag, batch],
                 HeavySuite = heavy,
                 Shape = WorldShape.TestBatch,
             });
@@ -63,10 +63,11 @@ public static partial class TestCommand {
         using var error = new StreamWriter(path: (batch + ".stderr.log"));
 
         try {
-            var exitCode = runner.Run(
-                admitted: admitted,
-                batch: batch,
+            var exitCode = admitted.Run(
                 cancellationToken: watchdog.Token,
+                input: string.Empty,
+                retainOutput: false,
+                timeout: Timeout.InfiniteTimeSpan,
                 onOutput: line => {
                     ((line.Stream == CliProcessOutputStream.Stdout) ? output : error).WriteLine(value: line.Line);
                     if (line.Line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[test.batch: begin ")) {
@@ -75,7 +76,7 @@ public static partial class TestCommand {
                         line.Line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[test.batch: tick ")) {
                         watchdog.CancelAfter(delay: ProgressBudget);
                     }
-                });
+                }).ExitCode;
 
             output.Flush();
             error.Flush();

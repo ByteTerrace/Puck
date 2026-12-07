@@ -2112,10 +2112,7 @@ A worker process stays alive across its scenarios (the first boot in a process
 pays the one-time start-up; later boots are cheaper) and boots each scenario
 through the normal World composition root into a fresh native host with its own
 state directory. The CLI and the local Operator's `puck_test` run one batch per
-worker (`--test-batch`). A worker can also serve batch after batch
-(`--test-serve`, `TestWorkers.Held`), so a later run reuses its compiled code and
-kept evaluations. That stays off until other processes' admission can see a kept
-worker's batch and its build stays pinned while it runs. A directory's sweep stays
+worker (`--test-batch`), and the worker exits with its batch. A directory's sweep stays
 inside the checkout it starts in. It descends into no nested checkout (a worktree
 under `.claude/worktrees`) and follows no link (`WorldCompileSession.TryCarriers`). No authority, clock, session allocator, guest memory, client
 input producer or schedule carries from one scenario to the next. Reproduction

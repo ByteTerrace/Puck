@@ -108,13 +108,10 @@ public readonly record struct HostStartDemand(bool CommitCovered, bool PhysicalC
 public sealed class HostStartTracker {
     // A start's reservation lasts until its launch ends it (OwnedReservation): never by a hold passing or a reading showing
     // a new process.
-    // Within: the standing process a start runs in when it is not a process of its own, whose own growth the reservation
-    // stands for while it lasts.
     // EndedAt: the epoch the reservation ended at, or zero while it stands. A reading taken before then still counts it.
-    private sealed class Reservation(double gb, double residentGb, int? within) {
+    private sealed class Reservation(double gb, double residentGb) {
         public double Gb { get; } = gb;
         public double ResidentGb { get; } = residentGb;
-        public int? Within { get; } = within;
         public long EndedAt { get; set; }
     }
     // What the launch of a start disposes: it ends the reservation, once.
@@ -382,13 +379,10 @@ public sealed class HostStartTracker {
     /// <param name="thresholds">The thresholds that judge the commit headroom (with its reserve) and free physical memory.</param>
     /// <param name="clock">The clock the processes' observations are measured on.</param>
     /// <param name="reserve">Whether a covered start is admitted by this call and so reserves its peak.</param>
-    /// <param name="within">The id of the standing process the start runs in when it is not a process of its own (a serving
-    /// test worker given its next batch), or <see langword="null"/>. That process's own growth is not counted beside the
-    /// start, now or while its reservation stands: the start's peak is that growth.</param>
     /// <param name="readingEpoch">The <see cref="Epoch"/> read before <paramref name="reading"/> was taken; the default
     /// counts no reservation that has ended.</param>
     /// <returns>The start's demand.</returns>
-    public HostStartDemand Judge(HostSample reading, HostStartProfile kind, HostLoadThresholds thresholds, TimeProvider clock, bool reserve, int? within = null, long readingEpoch = long.MaxValue) {
+    public HostStartDemand Judge(HostSample reading, HostStartProfile kind, HostLoadThresholds thresholds, TimeProvider clock, bool reserve, long readingEpoch = long.MaxValue) {
         lock (m_gate) {
             var live = (reading.Starts ?? []);
             HostStartProfile[] asked = [kind, .. live.Select(static start => start.Profile), .. (reading.Holds ?? []).Select(static hold => hold.Profile)];
@@ -452,11 +446,7 @@ public sealed class HostStartTracker {
             // appears: the tree still has to grow toward the hold's expected peak, or the tracked starts inside it still have
             // to grow, whichever is more, so a start inside a hold is never counted twice. It tapers and goes idle as a start
             // does, by the tree's private bytes and CPU time.
-            // A standing process an owned start runs in grows by that start's reservation, which is counted below; its own
-            // growth would count the same bytes twice.
-            HashSet<int> covered = [.. m_reservations.Where(predicate: static held => held.Within is not null).Select(selector: static held => held.Within!.Value)];
-
-            if (within is { } host) { _ = covered.Add(item: host); }
+            HashSet<int> covered = [];
             HashSet<(int Id, long StartTicks)> holdIds = [];
 
             foreach (var hold in (reading.Holds ?? [])) {
@@ -521,7 +511,7 @@ public sealed class HostStartTracker {
             IDisposable? held = null;
 
             if (reserve && commitCovered && physicalCovered && (kind.Kind != HostStartKind.Step)) {
-                var reservation = new Reservation(gb: Math.Max(own, learned.PrivateGb), residentGb: Math.Max(residentOwn, learned.ResidentGb), within: within);
+                var reservation = new Reservation(gb: Math.Max(own, learned.PrivateGb), residentGb: Math.Max(residentOwn, learned.ResidentGb));
 
                 m_reservations.Add(item: reservation);
                 held = new OwnedReservation(reservation: reservation, tracker: this);

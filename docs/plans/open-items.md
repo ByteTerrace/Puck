@@ -4495,18 +4495,16 @@ and the GPU lease, then one built CLI; then `puck integrate` and the launch
 and process lifecycles, each as one change giving its lifecycle an explicit
 state.
 
-- [high] Warm test workers stay off: `puck_test` runs fresh workers per run
-  (`TestWorkers.OneShot`, McpCommand). A worker kept between runs
-  (`TestWorkers.Held`, `--test-serve`) reran five test worlds in 3.6 s against
-  10.8 s cold, but a review found it unsound:
-  - other processes' admission cannot see a kept worker's batch;
-  - its build can be released while it runs;
-  - a batch's stderr can race its completion line;
-  - its identity ignores the cache directory;
-  - cancellation does not reach a running batch.
-
-  Make it sound (the ownership, admission and stream design), then switch
-  `puck_test` back to `Held` and delete this item.
+- [high] **A cold test worker is fast.** Every `puck test` batch, the
+  CLI's and the Operator's `puck_test` alike, runs in a fresh worker that exits
+  with it. Five test worlds took 10.8 s cold, against 3.6 s in a worker kept
+  between runs. Warm workers are gone by the owner's ruling, because admission
+  cannot see work inside a long-lived process. A cold worker's time is mostly
+  compiling each scenario's world from nothing, and kept expansions now
+  persist across processes.
+  - Next: take that five-world reading again, cold, under `puck measure`.
+  - Then: move what each worker still derives afresh into the persisted kept
+    store, until a cold rerun nears the warm figure.
 - [high] Check the shared GPU lease (`HostStartProfile`, slots shared by
   measured headroom, an exclusive hold for timing): two warm windowed Worlds
   run side by side and a third waits its turn rather than being refused. The

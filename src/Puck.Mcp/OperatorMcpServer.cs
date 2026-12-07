@@ -358,7 +358,7 @@ public static class OperatorMcpServer {
         McpParameter.Integer(name: "jobs", description: "The most workers run at once.", maximum: 8, minimum: 1, @default: 1)
     );
     private static readonly SemaphoreSlim TestGate = new(initialCount: 1, maxCount: 1);
-    private static readonly JsonElement TestOutput = McpOutput.Schema(schema: """{"type":"object","properties":{"exitCode":{"type":"integer","description":"0 pass, 1 fail, 2 refused."},"verdict":{"type":"string","enum":["pass","fail","refused"]},"warmWorkers":{"type":"integer","description":"Serving workers that waited idle when the run began; 0 means the run started its workers cold."},"elapsedMilliseconds":{"type":"number"},"transcript":{"type":"string"},"refusal":{"type":["string","null"]}},"required":["exitCode","verdict","warmWorkers","elapsedMilliseconds","transcript"],"additionalProperties":false}""");
+    private static readonly JsonElement TestOutput = McpOutput.Schema(schema: """{"type":"object","properties":{"exitCode":{"type":"integer","description":"0 pass, 1 fail, 2 refused."},"verdict":{"type":"string","enum":["pass","fail","refused"]},"elapsedMilliseconds":{"type":"number"},"transcript":{"type":"string"},"refusal":{"type":["string","null"]}},"required":["exitCode","verdict","elapsedMilliseconds","transcript"],"additionalProperties":false}""");
 
     internal static Tool TestTool() => new() {
         Name = "puck_test",
@@ -384,7 +384,7 @@ public static class OperatorMcpServer {
             var answer = await Task.Run(function: () => language.Test(arg: request), cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
             var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds;
             var verdict = answer.ExitCode switch { 0 => "pass", 1 => "fail", _ => "refused" };
-            var text = ((answer.Refusal is { } refusal) ? $"puck_test refused: {refusal}" : $"{answer.Transcript.TrimEnd()}\npuck_test: {verdict} in {(elapsed / 1000.0).ToString(format: "F1", provider: System.Globalization.CultureInfo.InvariantCulture)} s on {((answer.WarmWorkers > 0) ? $"{answer.WarmWorkers} warm worker(s)" : "cold workers")}.");
+            var text = ((answer.Refusal is { } refusal) ? $"puck_test refused: {refusal}" : $"{answer.Transcript.TrimEnd()}\npuck_test: {verdict} in {(elapsed / 1000.0).ToString(format: "F1", provider: System.Globalization.CultureInfo.InvariantCulture)} s.");
 
             return new() {
                 Content = [new TextContentBlock { Text = text }],
@@ -392,7 +392,6 @@ public static class OperatorMcpServer {
                 StructuredContent = JsonElement.Parse(json: new System.Text.Json.Nodes.JsonObject {
                     ["exitCode"] = answer.ExitCode,
                     ["verdict"] = verdict,
-                    ["warmWorkers"] = answer.WarmWorkers,
                     ["elapsedMilliseconds"] = elapsed,
                     ["transcript"] = answer.Transcript,
                     ["refusal"] = answer.Refusal,
