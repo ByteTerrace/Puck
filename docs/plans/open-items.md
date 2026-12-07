@@ -452,48 +452,39 @@ To run a release:
 
 ### Failing tests to route
 
-- `Puck.World.Client.Tests` has four fixture mismatches. The tabletop camera
-  reconstructs its target from a direction and rounds at float precision.
-  Cadence validation now names the list index in `cadenceBy[0].curve`. The
-  in-place carry fixture exceeds its old four-entry budget but fits the current
-  sixteen-entry history. The presentation probe compares elapsed time from two
-  separately armed clocks.
-- `Puck.Maths.Tests` still lists the removed Grade member of
-  `CurvatureSplineSample` in `laws/curvature-spline.json`.
-- `Puck.SdfVm.Tests` has five steady-state allocation failures across frame
-  dressing, pass cadence, residency counting, scratch reuse and table upload.
-  The upload sample includes observer arrays from `SdfFrame.DisplayDemand`'s
-  uncached fallback. The other allocation sources still need tracing. The
-  field-bake closure reaches `SdfAppearance`, and the path to it is unverified.
-  The relocation law reads the old geometry fence after compaction can recycle
-  it. The frame-block write law omits `previousFlowLanes` from its fixture.
-- `Puck.GamingBricks.Transpiler.Tests` has a recursive string operand that
-  escapes through `DocumentEvaluationBudget.Step` as
-  `InsufficientExecutionStackException`. The missing-import law expects a null
-  partial tree. `CartridgeSource.Lower` already refuses error diagnostics from
-  that tree.
-- `Puck.Vulkan.Tests` has four device-chain laws whose recording driver omits
-  the fence required by queue drain. Two sparse submission laws expect the old
-  `VulkanException` where unknown submission now yields `DeviceLostException`.
-- `Puck.Cli.Runs.Tests` expects a presentation-only pole in the motion studio
-  to block the static collision query. Its motion plan law also expects a
-  screenshot before the camera command now scheduled for that tick.
-- `Puck.Cli.Tests` finds `library` missing from the verb reference,
-  `library reference --check` missing a check classification and `look` and
-  `map` using obsolete option names and unvalidated numeric options.
-- `Puck.Cli.Worlds.Tests` has two sample files that differ from the current
-  formatter and a mesh law pinned to a moth part's slot and triangle count.
-  The change that shifted those mesh readings is unverified.
-- `Puck.World.Server.Tests` assumes every replacing write has a matching
-  `Upsert` by name, which fails for path strokes. Three body-sweep refusals
-  compare a saved mapping epoch of zero with one after the first tick. Trace
-  the first command's epoch update against the state captured for rewind.
-- `Puck.World.Tests` has five cull lever cases whose recorder collects the
-  request and omits the accepted receipt that now writes the echo.
-- Recheck the irradiance laws in the GPU pass. Previous failures included
-  reflection mismatches (`WindowLow`'s arity, `Layout.Of`, `RefreshLighting`),
-  the 8,192-probe arrival batch against the fixture's 1–500 bound, and
-  `Trace` waiting for `!Settling` after it stopped tracking history fill.
+Every test project passes its non-GPU laws in a whole-solution Release run.
+What remains:
+
+- **GPU device laws in `Puck.World.Tests`: 24 of 73 fail, on both
+  backends.** By class:
+  - `SurfaceEncoderUploadDeviceLawTests` (6): a null reference in
+    `DirectXGpuRecorder.TransitionImageLayout` reached from
+    `SurfaceEncoder.ReadSdr`;
+  - `SdfSkyEnvironmentDeviceLawTests` (6): a binding key (134) the run's
+    table lacks;
+  - `SdfReactivityDeviceLawTests` (2): a history value of 4e17, which may be an
+    unwritten read;
+  - `SdfCompositeAtmosphereDeviceLawTests` (2): far coverage reads 65000
+    where 0.375 is expected;
+  - `SdfFieldDeviceLawTests` (2): `cell-displace Border` misses its reference
+    by 0.013 on Vulkan;
+  - `WorldSkyCostGpuLawTests` (2): a muted gradient keeps its evaluation;
+  - `WorldTimelineLeverGpuLawTests` (2);
+  - `SdfIrradianceEraDeviceLawTests` (1);
+  - `ImportedImageConversionDeviceLawTests` (1).
+
+  Decide each from the code: a render defect, or a fixture that drifted from
+  its pass's interface.
+- **Load-dependent laws.** These pass alone and failed under a whole-solution
+  run's load:
+  - World.Server's
+    `ATickWaitTheRateCannotCompleteBeforeTheAnswerIsDueIsRefusedBeforeItArms`;
+  - SdfVm's `BounceAroundBafflesReachesTheFarRoomWhoseProbesWereRelitFirst`,
+    `AFailedBackgroundSubmissionIsContainedAndTheViewRendersAgain` and
+    `ADipInsideTheCeilingRendersEveryFrameWithoutABuildOrAnAllocation`.
+
+  A law whose verdict depends on load is made deterministic: bounded by
+  frames or a virtual clock, never by wall time or a worker's pace.
 
 ### Verification debts
 
