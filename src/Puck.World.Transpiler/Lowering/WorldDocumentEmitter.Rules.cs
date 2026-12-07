@@ -137,7 +137,37 @@ public static partial class WorldDocumentEmitter {
                 }
             }
 
-            scope.Annotations["CurrentRule"] = obj;
+            // A rule is lowered once as written. When that finds locals the rule may write in place (InlinableLocals), it
+            // is lowered again with each of their reads written as the read the local holds, quietly, since the first
+            // lowering reported everything; the second replaces the first only when it refuses nothing and no read of
+            // those locals is left, so a printed rule, which spells the reads in place, lowers to the same document.
+            var errorsBefore = scope.Diagnostics.Count(predicate: static diagnostic => (diagnostic.Severity == DiagnosticSeverity.Error));
+            var (effects, locals) = LowerStatements(target: obj, inlined: null, quiet: null);
+
+            if ((scope.Diagnostics.Count(predicate: static diagnostic => (diagnostic.Severity == DiagnosticSeverity.Error)) == errorsBefore) &&
+                (InlinableLocals(rule: obj, effects: effects, locals: locals, localNames: localNames, scope: scope) is { Count: > 0 } inlined)) {
+                var quiet = new DiagnosticBag();
+                var retry = new JsonObject { ["name"] = ruleName };
+                (JsonArray Effects, JsonArray? Locals) inPlace;
+
+                if (obj["poolForEach"] is { } iteration) {
+                    retry["poolForEach"] = iteration.DeepClone();
+                }
+                scope.Annotations[InlinedRuleLocalsAnnotation] = inlined;
+                try {
+                    inPlace = LowerStatements(target: retry, inlined: inlined, quiet: quiet);
+                } finally {
+                    _ = scope.Annotations.Remove(key: InlinedRuleLocalsAnnotation);
+                }
+                if (!quiet.HasErrors && !ReadsAnyLocal(names: inlined.Keys, nodes: [retry, inPlace.Effects, inPlace.Locals])) {
+                    obj = retry;
+                    (effects, locals) = inPlace;
+                }
+                scope.Annotations["CurrentRule"] = obj;
+            }
+
+            (JsonArray Effects, JsonArray? Locals) LowerStatements(JsonObject target, IReadOnlyDictionary<string, ExpressionSpelling.SyntaxNode>? inlined, DiagnosticBag? quiet) {
+            scope.Annotations["CurrentRule"] = target;
 
             var effects = new JsonArray();
             JsonArray? locals = null;
@@ -145,18 +175,21 @@ public static partial class WorldDocumentEmitter {
             if (scopeContext?.Locals is { Count: > 0 } parentLocals) {
                 locals = [];
                 foreach (var l in parentLocals) {
-                    locals.AppendNode(item: l.DeepClone());
+                    if (!Inlined(local: l)) {
+                        locals.AppendNode(item: l.DeepClone());
+                    }
                 }
             }
 
-            foreach (var (stmt, stmtScope) in body) {
+            foreach (var (stmt, writtenScope) in body) {
+                var stmtScope = ((quiet is null) ? writtenScope : writtenScope.WithDiagnostics(diagnostics: quiet));
                 using var origin = stmtScope.EnterOrigin();
 
                 switch (stmt) {
                     case WhenStatementNode when1:
                         var ruleGate = LowerPredicate(
                             node: when1.Predicate,
-                            ruleObj: obj,
+                            ruleObj: target,
                             scope: stmtScope
                         );
 
@@ -168,7 +201,9 @@ public static partial class WorldDocumentEmitter {
                             jsonPointer: DocumentJsonPointer.Child(name: "gate", pointer: rulePointer),
                             span: when1.Span
                         );
-                        obj["gate"] = CombineGates(existing: (obj["gate"] as JsonObject), newGate: ruleGate);
+                        target["gate"] = CombineGates(existing: (target["gate"] as JsonObject), newGate: ruleGate);
+                        break;
+                    case LocalStatementNode local when ((inlined is not null) && inlined.ContainsKey(key: DocumentLowering.ResolveLocalName(local: local, scope: stmtScope))):
                         break;
                     case LocalStatementNode local:
                         locals ??= [];
@@ -185,13 +220,13 @@ public static partial class WorldDocumentEmitter {
                             jsonPointer: DocumentJsonPointer.Child(name: "decision", pointer: rulePointer),
                             span: decision.Span
                         );
-                        obj["decision"] = LowerDecisionBlock(
+                        target["decision"] = LowerDecisionBlock(
                             decision: decision,
                             scope: stmtScope
                         );
                         break;
                     case PropertyNode { Name: "forEach", Value: CallExpressionNode sweep }:
-                        obj["forEach"] = LowerSweepSource(scope: stmtScope, sweep: sweep);
+                        target["forEach"] = LowerSweepSource(scope: stmtScope, sweep: sweep);
                         break;
                     case PropertyNode { Name: "locals" } prop: {
                             var loweredLocals = ((explicitLocalsByProp is not null) && explicitLocalsByProp.TryGetValue(key: prop, value: out var cached)
@@ -200,22 +235,23 @@ public static partial class WorldDocumentEmitter {
 
                             if (loweredLocals is JsonArray arr) {
                                 locals ??= [];
-                                var items = arr.ToList();
-
-                                arr.Clear();
-                                foreach (var item in items) {
+                                // The pre-lowered declarations stay whole for a second lowering of the rule; each lands as a copy.
+                                foreach (var item in arr) {
+                                    if (Inlined(local: item)) {
+                                        continue;
+                                    }
                                     scope.SourceMap?.Register(
                                         jsonPointer: DocumentJsonPointer.Child(index: locals.Count, pointer: DocumentJsonPointer.Child(name: "locals", pointer: rulePointer)),
                                         span: prop.Span
                                     );
-                                    locals.AppendNode(item: item);
+                                    locals.AppendNode(item: item?.DeepClone());
                                 }
                             } else {
                                 DocumentLowering.AssignMember(
                                     key: prop.Name,
                                     scope: stmtScope,
                                     span: prop.Span,
-                                    target: obj,
+                                    target: target,
                                     value: loweredLocals
                                 );
                             }
@@ -240,7 +276,7 @@ public static partial class WorldDocumentEmitter {
                                     key: prop.Name,
                                     scope: stmtScope,
                                     span: prop.Span,
-                                    target: obj,
+                                    target: target,
                                     value: loweredEffects
                                 );
                             }
@@ -256,7 +292,7 @@ public static partial class WorldDocumentEmitter {
                             key: prop.Name,
                             scope: stmtScope,
                             span: prop.Span,
-                            target: obj,
+                            target: target,
                             value: loweredProp
                         );
                         break;
@@ -264,7 +300,7 @@ public static partial class WorldDocumentEmitter {
                         AppendExpandedEffect(
                             effects: effects,
                             pointer: DocumentJsonPointer.Child(name: "effects", pointer: rulePointer),
-                            ruleObj: obj,
+                            ruleObj: target,
                             scope: stmtScope,
                             statement: stmt
                         );
@@ -278,6 +314,12 @@ public static partial class WorldDocumentEmitter {
                         );
                         break;
                 }
+            }
+
+            return (effects, locals);
+
+            bool Inlined(JsonNode? local) => ((inlined is not null) && (local is JsonObject declaration) &&
+                (declaration["name"]?.ToString() is { } name) && inlined.ContainsKey(key: name));
             }
 
             if (scopeContext?.Gate is not null) {
@@ -379,6 +421,151 @@ public static partial class WorldDocumentEmitter {
         scope: scope,
         value: property.Value
     );
+    // The locals a rule lowered as written may write in place, each with the syntax of the read it holds; null for none.
+    // A local is taken once, before the gate, and the effects run in order with each seeing the writes before it, so its
+    // read written in place answers what the local does only where no effect of the rule can write a row the read reads;
+    // this is the one judge of that, over the lowered rule, which a printed rule lowers to the same way. A local
+    // qualifies when it holds one read of a row's cell and nothing else, no effect writes that row or a row its key reads
+    // (an effect that writes anything but a named row, or a decision, keeps every local), and the read costs no more
+    // where it is read than the local would: a literal key of a fixed row is read through a planned slot, the price of a
+    // read of the local, and any other read qualifies only when the rule reads the local once.
+    private static Dictionary<string, ExpressionSpelling.SyntaxNode>? InlinableLocals(JsonObject rule, JsonArray effects, JsonArray? locals, IReadOnlySet<string> localNames, DocumentScope scope) {
+        if ((locals is not { Count: > 0 }) || rule.ContainsKey(propertyName: "decision")) {
+            return null;
+        }
+        Dictionary<string, string>? familyOf = null;
+        var written = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+        if (!CollectWrittenRows(effects: effects, into: written, root: Root)) {
+            return null;
+        }
+        Dictionary<string, ExpressionSpelling.SyntaxNode>? inlined = null;
+        Dictionary<string, List<string>>? readRows = null;
+
+        foreach (var node in locals) {
+            if ((node is not JsonObject local) || (local["name"]?.ToString() is not { Length: > 0 } name) ||
+                (local["expression"] is not JsonObject expression) || (expression["subprograms"] is JsonArray { Count: > 0 }) ||
+                (expression["instructions"] is not JsonArray { Count: 1 } instructions) || (instructions[0] is not JsonObject instruction) ||
+                (instruction["op"]?.ToString() != "Operand") || (instruction["name"] is not JsonValue rowName) ||
+                !rowName.TryGetValue<string>(value: out var row) || row.Contains(value: '.') ||
+                instruction.Any(predicate: static pair => (pair.Key is not ("op" or "name" or "key")))) {
+                continue;
+            }
+            var rows = new List<string> { Root(name: row) };
+            var planned = !row.Contains(value: '[');
+
+            switch (instruction["key"]) {
+                case null:
+                    break;
+                case JsonValue literal when literal.TryGetValue<string>(value: out _):
+                    break;
+                case JsonObject { Count: 1 } bound when (bound["channel"]?.ToString() is "each" or "member"):
+                    planned = false;
+                    break;
+                case JsonObject { Count: 2 } keyLocal when ((keyLocal["channel"]?.ToString() == "local") &&
+                    (keyLocal["arguments"] is JsonArray { Count: 1 } arguments) && (arguments[0]?.ToString() is { } keyName)):
+                    planned = false;
+                    if (readRows?.TryGetValue(key: keyName, value: out var keyRows) == true) {
+                        rows.AddRange(collection: keyRows);
+                    }
+                    break;
+                default:
+                    continue;
+            }
+            if (rows.Any(predicate: written.Contains) || (!planned && (LocalReads(name: name, nodes: [rule, effects, locals]) != 1))) {
+                continue;
+            }
+            var operand = PuckParser.CreateOperand(form: DocumentValueForm.Expression, text: WorldExpressionJson.SourceText(locals: localNames, node: expression));
+
+            if ((operand.Syntax is not { } syntax) || (operand.Atoms.Count != 0)) {
+                continue;
+            }
+            (inlined ??= new Dictionary<string, ExpressionSpelling.SyntaxNode>(comparer: StringComparer.Ordinal))[name] = syntax;
+            (readRows ??= new Dictionary<string, List<string>>(comparer: StringComparer.Ordinal))[name] = rows;
+        }
+        return inlined;
+
+        // A row spelled by its family's member, by a selection of one (`fam[$member]`) or by the family's name is the family.
+        string Root(string name) {
+            var bracket = name.IndexOf(value: '[');
+            var root = ((bracket < 0) ? name : name[..bracket]);
+
+            if (familyOf is null) {
+                familyOf = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
+                foreach (var family in GetOrCreateStateFamilies(scope: scope).Values) {
+                    foreach (var member in family.MemberNames) {
+                        familyOf[member] = family.Name;
+                    }
+                }
+            }
+            return (familyOf.TryGetValue(key: root, value: out var owner) ? owner : root);
+        }
+    }
+    // Adds the rows a list of effects can write; false when one can write something no row name says (a pool, a body,
+    // a transform, a generator, a placement), so no row is known to be left alone.
+    private static bool CollectWrittenRows(JsonArray? effects, HashSet<string> into, Func<string, string> root) {
+        foreach (var node in (effects ?? [])) {
+            if (node is not JsonObject effect) {
+                return false;
+            }
+            switch (effect["$type"]?.ToString()) {
+                case "setState" or "addState" or "scheduleState" or "removeStateCell" or "pushState":
+                    if ((effect["state"] is not JsonValue state) || !state.TryGetValue<string>(value: out var row)) {
+                        return false;
+                    }
+                    _ = into.Add(item: root(arg: row));
+                    break;
+                case "if":
+                    if (!CollectWrittenRows(effects: (effect["then"] as JsonArray), into: into, root: root) ||
+                        !CollectWrittenRows(effects: (effect["else"] as JsonArray), into: into, root: root)) {
+                        return false;
+                    }
+                    break;
+                case "transaction":
+                    if (!CollectWrittenRows(effects: (effect["effects"] as JsonArray), into: into, root: root)) {
+                        return false;
+                    }
+                    break;
+                case "emitCue":
+                    break;
+                default:
+                    return false;
+            }
+        }
+        return true;
+    }
+    // How many times lowered rule JSON reads a local, by its `local` channel or its `$local:` spelling.
+    private static int LocalReads(string name, JsonNode?[] nodes) {
+        var reads = 0;
+
+        foreach (var node in nodes) {
+            Visit(node: node);
+        }
+        return reads;
+
+        void Visit(JsonNode? node) {
+            switch (node) {
+                case JsonObject channel when ((channel["channel"]?.ToString() == "local") && (channel["arguments"] is JsonArray { Count: 1 } arguments) && (arguments[0]?.ToString() == name)):
+                    reads++;
+                    break;
+                case JsonObject container:
+                    foreach (var (_, child) in container) {
+                        Visit(node: child);
+                    }
+                    break;
+                case JsonArray list:
+                    foreach (var child in list) {
+                        Visit(node: child);
+                    }
+                    break;
+                case JsonValue text when (text.TryGetValue<string>(value: out var spelled) && (spelled == $"{RuleFacts.LocalPrefix}{name}")):
+                    reads++;
+                    break;
+            }
+        }
+    }
+    private static bool ReadsAnyLocal(IEnumerable<string> names, JsonNode?[] nodes) =>
+        names.Any(predicate: name => (LocalReads(name: name, nodes: nodes) > 0));
     private static JsonObject LowerLocal(LocalStatementNode local, DocumentScope scope) {
         var program = BindOperand(operand: local.Expression, scope: scope);
         var lowered = new JsonObject {

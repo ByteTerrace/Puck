@@ -1,0 +1,46 @@
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  world {
+    table stationOf[2] as s capacity(1) {
+      at = s
+    }
+    table cursorOf[2] capacity(2) {
+      near = 11
+      far = 51
+    }
+    table stepOf[2] capacity(2) {
+      near = 0
+      far = 0
+    }
+    table box {
+      near = 3
+      far = 5
+    }
+    slot total = 0
+    slot other = 0
+  }
+}
+
+rule "planned" {
+  when box.near > 1
+  total = box.near * box.near + box.near
+}
+
+rule "written" {
+  local c = box.near
+  box.far = c + 1
+  total = c
+}
+
+rule "member-once" {
+  forEach: stationOf
+  stepOf[$member]["near"] = cursorOf[$member]["near"] + 1
+}
+
+rule "member-twice" {
+  local m = cursorOf[$member]["far"]
+  forEach: stationOf
+  stepOf[$member]["far"] = m * m
+}

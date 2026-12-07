@@ -111,6 +111,12 @@ public static partial class WorldDocumentEmitter {
     private static IReadOnlySet<string>? RuleLocalsOf(DocumentScope scope) =>
         scope.Annotations.GetValueOrDefault(RuleLocalsAnnotation) as IReadOnlySet<string>;
 
+    private const string InlinedRuleLocalsAnnotation = "InlinedRuleLocals";
+    // The rule locals the rule being lowered writes in place, each with the syntax of the read it stands for
+    // (InlinableLocals decides which).
+    private static IReadOnlyDictionary<string, Syntax.SyntaxNode>? InlinedRuleLocalsOf(DocumentScope scope) =>
+        scope.Annotations.GetValueOrDefault(InlinedRuleLocalsAnnotation) as IReadOnlyDictionary<string, Syntax.SyntaxNode>;
+
     internal static IDisposable BindRuleLocals(DocumentScope scope, IReadOnlySet<string> names) {
         var previous = RuleLocalsOf(scope);
         scope.Annotations[RuleLocalsAnnotation] = names;
@@ -510,6 +516,9 @@ public static partial class WorldDocumentEmitter {
             return bound;
         }
         private Syntax.SyntaxNode WriteName(Syntax.SourceName name, DocumentValueForm form, OperandExpressionNode operand) {
+            if ((form != DocumentValueForm.Name) && (InlinedLocal(name: name) is { } inlined)) {
+                return Write(inlined, form, operand);
+            }
             if (name.Quoted) {
                 return form == DocumentValueForm.Expression && !Syntax.IsBareName(name.Name) ? LocalRead(name) : name;
             }
@@ -548,6 +557,11 @@ public static partial class WorldDocumentEmitter {
             }
             return form == DocumentValueForm.Expression ? LocalRead(name) : name;
         }
+        // The read a rule local stands for where the rule writes it in place (InlinedRuleLocals), or null: the local's
+        // own syntax, written wherever the local's name is read as if the author had spelled the read there.
+        private Syntax.SyntaxNode? InlinedLocal(Syntax.SourceName name) =>
+            (!name.Quoted && (name.Name != m_binder) && IsRuleLocal(name: name.Name, scope: scope) &&
+                (InlinedRuleLocalsOf(scope)?.TryGetValue(name.Name, out var inlined) == true)) ? inlined : null;
         private Syntax.SyntaxNode LocalRead(Syntax.SourceName name) =>
             name.Name != m_binder && IsRuleLocal(name: name.Name, scope: scope)
                 ? new Syntax.SourceName($"{Puck.State.RuleFacts.LocalPrefix}{name.Name}")
@@ -604,6 +618,9 @@ public static partial class WorldDocumentEmitter {
             }
         }
         private Syntax.SyntaxNode WriteIndexKey(Syntax.SyntaxNode key, OperandExpressionNode operand) {
+            if ((key is Syntax.SourceName local) && (InlinedLocal(name: local) is { } inlined)) {
+                return WriteIndexKey(inlined, operand);
+            }
             if (key is Syntax.SourceName { Quoted: false } name && !IsRuntimeName(name.Name)) {
                 if (BoundLocalArgument(name.Name, scope) is { } argument) {
                     return argument is Syntax.SourceName { Quoted: false, Name: ['$', ..] } ? argument : new Syntax.SourceGroup(argument);
