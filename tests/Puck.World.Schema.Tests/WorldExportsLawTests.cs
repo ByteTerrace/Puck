@@ -32,6 +32,25 @@ public sealed class WorldExportsLawTests {
         Assert.Contains(actualString: reason, comparisonType: StringComparison.OrdinalIgnoreCase, expectedSubstring: "action");
     }
 
+    // A placement and a state row of one name are two names, so a reference resolves only in its own namespace: one
+    // module's private placement `score` neither hides nor refuses a read of another module's exported row `score`, and
+    // a host's own placement `secret` does not admit a read of a module's private row `secret`. The mutation proof: a
+    // walk that drops the namespace refuses the first read and admits the second.
+    [Fact]
+    public void AReferenceResolvesInItsOwnNamespace() {
+        var placement = Host(body: """{"placements":{"rows":[{"id":"score","prototype":"post","position":[0,0,0]}]}}""");
+        var row = Host(body: """{"state":{"world":[{"name":"score","kind":"Int","value":5}]}}""");
+        var reader = Host(body: """{"state":{"world":[{"name":"seen","kind":"Int","value":0}]},"rules":[{"name":"copy","effects":[{"$type":"setState","state":"seen","fromState":"score"}]}]}""");
+
+        Assert.True(condition: WorldModuleExports.TryCheckLayers(hostPath: "host", ownBody: reader, imports: [("a", placement, new WorldExports()), ("b", row, new WorldExports(Reads: ["score"]))], surfaces: out _, reason: out var reason), userMessage: reason);
+
+        var secret = Host(body: """{"state":{"world":[{"name":"secret","kind":"Int","value":1}]}}""");
+        var masked = Host(body: """{"placements":{"rows":[{"id":"secret","prototype":"post","position":[0,0,0]}]},"state":{"world":[{"name":"seen","kind":"Int","value":0}]},"rules":[{"name":"copy","effects":[{"$type":"setState","state":"seen","fromState":"secret"}]}]}""");
+
+        Assert.False(condition: WorldModuleExports.TryCheckLayers(hostPath: "host", ownBody: masked, imports: [("c", secret, new WorldExports())], surfaces: out _, reason: out reason));
+        Assert.Contains(actualString: reason, comparisonType: StringComparison.Ordinal, expectedSubstring: "'secret'");
+    }
+
     private static JsonObject Host(string body) => ((JsonObject)JsonNode.Parse(json: body)!);
     private static JsonObject Module(string exports) => ((JsonObject)JsonNode.Parse(json: $$"""
         {
