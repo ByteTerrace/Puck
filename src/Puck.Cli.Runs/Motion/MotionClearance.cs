@@ -75,11 +75,8 @@ public sealed class MotionClearance : IMotionClearance {
         }
 
         var usable = WorldPlacementStamper.Queryable(definition: definition, placements: definition.Placements);
-        var presentation = new WorldPresentationField();
 
-        presentation.Rebuild(definition: definition, faces: []);
-        presentation.Adopt(wait: Puck.Abstractions.Waiting.WaitDeadline.In(budget: TimeSpan.FromMinutes(minutes: 10)));
-        if (presentation.Field is not { } field) {
+        if (WorldPresentationField.Of(definition: definition, wait: Puck.Abstractions.Waiting.WaitDeadline.In(budget: TimeSpan.FromMinutes(minutes: 10))) is not { } field) {
             error = $"'{fullPath}': the world built no presentation query field";
 
             return false;

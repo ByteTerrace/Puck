@@ -109,7 +109,7 @@ public static class WorldRenderRoot {
             root: out var rootName,
             scene: out var scene,
             set: out var set,
-            sources: binder.Mappings.Sources.Instances,
+            sourceSet: binder.Mappings.Sources,
             synthesized: synthesized,
             views: definition.Views
         )) {

@@ -985,7 +985,7 @@ public static partial class WorldDocumentEmitter {
     // An interaction binds the instance on each of its sides as `left` and `right`, so a pool field its effects
     // name is written `left.field` exactly as a rule writes a claimed instance's.
     private static T WithInteractionSides<T>(DocumentScope scope, Func<T> lower) {
-        var bindings = GetPoolBindings(scope: scope);
+        var bindings = PoolBindings(scope: scope).Names;
         var left = bindings.Add(item: "left");
         var right = bindings.Add(item: "right");
 
@@ -1006,7 +1006,7 @@ public static partial class WorldDocumentEmitter {
         if ((DocumentLowering.MemberContext(scope: scope) is not Type model) || ((model != typeof(WorldInteractionsSection)) && (model != typeof(WorldInteraction)))) {
             return false;
         }
-        var bindings = GetPoolBindings(scope: scope);
+        var bindings = PoolBindings(scope: scope).Names;
 
         if (bindings.Contains(item: "left") && bindings.Contains(item: "right")) {
             return false;
@@ -1111,11 +1111,20 @@ public static partial class WorldDocumentEmitter {
             var isolated = scope.SourceMap?.PushIsolatedEntries();
 
             try {
-                DocumentLowering.ExpandTemplate(
+                var context = (scope.Annotations.GetValueOrDefault(key: PlacementRowKey) is not null ||
+                    scope.Annotations.GetValueOrDefault(key: PrototypeRowKey) is true ||
+                    scope.Annotations.GetValueOrDefault(key: "CurrentRule") is not null ||
+                    scope.Annotations.GetValueOrDefault(key: RuleLocalsAnnotation) is not null ||
+                    scope.RuleBinders.Count != 0)
+                    ? null : $"{WorldDocumentView.IsRoot(scope: scope, target: target)}:{scope.Annotations.GetValueOrDefault(key: "IncludeTests") is not false}:{TemplatePoolBindings(scope: scope)}";
+
+                DocumentLowering.ExpandTemplateOverlay(
                     call: call,
+                    context: context,
+                    entries: isolated,
+                    overlay: ref overlay,
                     scope: scope,
-                    sink: ProcessStatement,
-                    target: overlay
+                    sink: ProcessStatement
                 );
             } finally {
                 isolated?.Dispose();
@@ -1123,6 +1132,9 @@ public static partial class WorldDocumentEmitter {
             }
         }
     }
+    [ThreadStatic]
+    private static Dictionary<string, string>? OverlayMemberNames;
+
     // Lands an overlay in its target as lowering its body in place would have left both: each member assigned as it was
     // written (DocumentLowering.AssignMembers), and each source-map entry the body registered under the target's pointer
     // registered again where its node lands, a row appended to an array the target held moved by that array's length.
@@ -1132,10 +1144,14 @@ public static partial class WorldDocumentEmitter {
         // Where each entry's node lands is read before the merge moves anything, since a row's place depends on the rows
         // the target held before it.
         if ((entries is { Count: > 0 }) && (scope.SourceMap is not null)) {
+            var names = (OverlayMemberNames ??= new(comparer: StringComparer.Ordinal));
+            var lookup = names.GetAlternateLookup<ReadOnlySpan<char>>();
+
             landed = new(capacity: entries.Count);
             foreach (var (source, origin) in entries) {
-                if (Landing(source: source) is { } landing) { landed.Add(item: (landing, origin)); }
+                if (Landing(source: source, names: lookup) is { } landing) { landed.Add(item: (landing, origin)); }
             }
+            names.Clear();
         }
         DocumentLowering.AssignMembers(incoming: overlay, scope: scope, target: target);
         if (landed is null) { return; }
@@ -1147,7 +1163,7 @@ public static partial class WorldDocumentEmitter {
         // holds after that array's rows; null for an entry that names no node of the overlay. Only the first array the
         // path passes that the target holds moves (a row appended there is new beneath it), so the pointer is the
         // entry's own with that one index replaced.
-        string? Landing(string source) {
+        string? Landing(string source, Dictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> names) {
             if (!source.StartsWith(value: pointer, comparisonType: StringComparison.Ordinal) || ((source.Length > pointer.Length) && (source[pointer.Length] != '/'))) {
                 return null;
             }
@@ -1164,7 +1180,12 @@ public static partial class WorldDocumentEmitter {
 
                 switch (node) {
                     case JsonObject members: {
-                            var name = (segment.Contains(value: '~') ? DocumentJsonPointer.Unescape(value: segment.ToString()) : segment.ToString());
+                            if (!names.TryGetValue(key: segment, value: out var name)) {
+                                var encoded = segment.ToString();
+
+                                name = (segment.Contains(value: '~') ? DocumentJsonPointer.Unescape(value: encoded) : encoded);
+                                names.Dictionary.Add(key: encoded, value: name);
+                            }
 
                             if (!members.TryGetPropertyValue(jsonNode: out var member, propertyName: name)) { return null; }
                             below = (below as JsonObject)?[name];
@@ -1182,9 +1203,11 @@ public static partial class WorldDocumentEmitter {
                 }
                 at = end;
             }
-            return ((moved is { } shift)
-                ? string.Concat(str0: source[..shift.Start], str1: shift.Index.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), str2: source[shift.End..])
-                : source);
+            if (moved is not { } shift) { return source; }
+            Span<char> ordinal = stackalloc char[11];
+
+            _ = shift.Index.TryFormat(destination: ordinal, charsWritten: out var length, provider: System.Globalization.CultureInfo.InvariantCulture);
+            return string.Concat(str0: source.AsSpan(start: 0, length: shift.Start), str1: ordinal[..length], str2: source.AsSpan(start: shift.End));
         }
     }
     internal static bool ReadModuleExports(string name, IReadOnlyList<string> required, SourceSpan span, DocumentScope scope) {

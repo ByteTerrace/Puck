@@ -208,7 +208,7 @@ public sealed partial class WorldScreenBinder {
         if (spans.Count == 0) {
             return WorldViewAccess.Open;
         }
-        available &= FramesShared(feed: feed);
+        available &= FramesShared(feed: feed, infinity: infinity);
 
         return new WorldViewAccess(
             Available: available,
@@ -220,7 +220,7 @@ public sealed partial class WorldScreenBinder {
         var latch = DeliveryLatch.Capture();
 
         WalkRoute(available: ref available, feed: feed, infinity: infinity, latch: in latch, spans: null);
-        return (available && FramesShared(feed: feed));
+        return (available && FramesShared(feed: feed, infinity: infinity));
     }
     // The frame door: a view drawn from a residency another stream feeds (the World's own for a home view, a routed
     // scene's for a window) is available only while every frame that residency may draw this frame is covered by the
@@ -235,26 +235,44 @@ public sealed partial class WorldScreenBinder {
     // admitted: the graph host pauses a view it refuses, and every resolution of a session view reads availability first
     // (TryResolveView, ResolveInstanceView, SessionResidencyOf). The verdict is taken once a frame, after capturing the
     // residency's frame for it.
-    private bool FramesShared(SessionFeed? feed) {
+    private bool FramesShared(SessionFeed? feed, InfinityEntry? infinity) {
         for (var current = feed; current is not null; current = current.ParentFeed) {
             if ((current.Home || (current.Route.Window is not null)) && !FrameShared(feed: current)) { return false; }
+            if (!InfinityFramesShared(current.ParentInfinity)) { return false; }
         }
-        return true;
+        return InfinityFramesShared(infinity);
     }
+
+    private bool InfinityFramesShared(InfinityEntry? entry) => entry?.Endpoint is null ||
+        FrameShared(ref entry.FrameSharedAt, ref entry.FrameShared, feed: null, infinity: entry);
+
+    private bool CoversInfinityFrames(InfinityEntry entry) {
+        if (entry.Hosted?.Observation?.Proof is not { SharesAuthority: true } proof ||
+            !ReferenceEquals(entry.Endpoint, WholeEndpointOf(entry.Hosted)) ||
+            InfinityResidencyOf(entry) is not { } residency) { return false; }
+        if (m_hasFrameContext) { _ = residency.HostFrame(context: in m_frameContext); }
+        return Covers(residency.CapturedFrame) && Covers(residency.PackedFrame);
+
+        bool Covers(SdfFrame? frame) => frame is null ||
+            (frame.Settings.Delivery is WorldFrameDelivery delivery && proof.Names(frame: delivery) && proof.CoversWhole(frame: delivery));
+    }
+
     private bool m_bindingFrame;
 
-    private bool FrameShared(SessionFeed feed) {
-        // A capture the verdict forces may read availability again; it reads the verdict being taken's predecessor,
-        // which the verdict replaces before anything draws.
-        if (m_bindingFrame || (feed.FrameSharedAt == m_frameSerial)) { return feed.FrameShared; }
+    private bool FrameShared(SessionFeed feed) =>
+        FrameShared(ref feed.FrameSharedAt, ref feed.FrameShared, feed, infinity: null);
+
+    private bool FrameShared(ref long at, ref bool shared, SessionFeed? feed, InfinityEntry? infinity) {
+        // A capture can ask about its own availability while it fits views. Only the outer verdict may publish.
+        if (m_bindingFrame || at == m_frameSerial) { return shared; }
         m_bindingFrame = true;
         try {
-            feed.FrameShared = CoversDrawnFrames(feed: feed);
+            shared = feed is not null ? CoversDrawnFrames(feed) : CoversInfinityFrames(infinity!);
+            at = m_frameSerial;
+            return shared;
         } finally {
             m_bindingFrame = false;
         }
-        feed.FrameSharedAt = m_frameSerial;
-        return feed.FrameShared;
     }
     // Whether the proofs a routed feed draws under cover every frame its residency may draw this frame: the feed's own,
     // from its first delivery for a window joined to its world's endpoint or its own world's frame, from the start of
@@ -273,7 +291,7 @@ public sealed partial class WorldScreenBinder {
         if (DrawnResidencyOf(feed: feed) is not { } residency) { return Refuse(reason: "no residency"); }
         if (m_hasFrameContext) { _ = residency.HostFrame(context: in m_frameContext); }
         feed.DoorRefusal = null;
-        feed.JudgedFrame = Judge(frame: residency.Frame);
+        feed.JudgedFrame = Judge(frame: residency.CapturedFrame);
         if (!feed.JudgedFrame.Covered) { return false; }
         feed.JudgedPacked = Judge(frame: residency.PackedFrame);
         if (!feed.JudgedPacked.Covered) {
@@ -460,22 +478,24 @@ public sealed partial class WorldScreenBinder {
         _ = route.SettleAccess(access: AccessOf(observation: observation), admission: observation?.Token);
         return route;
     }
-    private static WorldViewerAccess SettledAccess(WorldObservedSession? hosted) {
+    private static WorldViewerAccess SettledAccess(WorldObservedSession? hosted, WorldSessionAccess ownerAccess) {
         var access = new WorldViewerAccess();
 
-        _ = access.Settle(admission: hosted?.Observation?.Token, level: LayerAccessOf(hosted: hosted));
+        _ = access.Settle(admission: hosted?.Observation?.Token, level: InheritedAccess(hosted, ownerAccess));
         return access;
     }
+    private static WorldSessionAccess InheritedAccess(WorldObservedSession? hosted, WorldSessionAccess ownerAccess) =>
+        LayerAccessOf(hosted) is var access && access < ownerAccess ? access : ownerAccess;
     // An infinity layer with no hosted session shows its own world's sky, which no session gates.
     private static WorldSessionAccess LayerAccessOf(WorldObservedSession? hosted) => ((hosted is null)
         ? WorldSessionAccess.Everything
         : AccessOf(observation: hosted.Observation));
     // The access an observation gives its viewer now: everything its world holds, what it discloses, or nothing.
-    private static WorldSessionAccess AccessOf(WorldObservationAdmission? observation) => ((observation is null)
+    private static WorldSessionAccess AccessOf(WorldObservationAdmission? observation) => ((observation is not { Ended: false, CanObserve: true })
         ? WorldSessionAccess.None
         : ((observation.Proof is { SharesAuthority: true })
             ? WorldSessionAccess.Everything
-            : (observation.CanObserve ? WorldSessionAccess.Disclosed : WorldSessionAccess.None)));
+            : WorldSessionAccess.Disclosed));
     // Whether a viewer with this access may be shown its world's far product, or have one named or built from what it is
     // delivered: only one its authority proves is handed the world's whole scene, since the product holds every static
     // placement of the world, which a session handed less may not be shown. A viewer handed less draws its world as its

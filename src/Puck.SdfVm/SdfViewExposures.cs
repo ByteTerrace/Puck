@@ -245,7 +245,7 @@ public sealed class SdfViewExposures {
                 _ = m_views[index].Camera.TryReplace(irradiance: irradiance, value: (held with { TransitionAt = null }));
             }
         }
-        if (!view.HasDisplayDemand) {
+        if (!frame.DisplayDemand.Reads(index)) {
             var source = view.Elsewhere ? "elsewhere" : "undisplayed";
             m_views[index].SampleSource = source;
             m_views[index].MeterSource = source;

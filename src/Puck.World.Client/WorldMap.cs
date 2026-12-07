@@ -37,7 +37,6 @@ public readonly record struct WorldMapBody(string Label, Vector3 Position, float
 /// frame keeps its cores.</param>
 public sealed record WorldMapRequest(float MinX, float MinZ, float MaxX, float MaxZ, int Pixels = 512, float Top = 300f, float Bottom = -100f,
     string? Field = null, bool Scatter = true, int Workers = 2);
-
 /// <summary>
 /// A world from above: one map product that a person, a test, an agent or the player's minimap reads. The relief is the
 /// world's ground as its own ground query answers it (<see cref="IWorldQuery.TryGroundHeight"/>), shaded by height,
@@ -50,14 +49,15 @@ public sealed record WorldMapRequest(float MinX, float MinZ, float MaxX, float M
 public sealed class WorldMap {
     // The ground no body can stand on: past this slope the walker kit refuses a step.
     private const float WalkableDegrees = 46f;
+
     private static readonly Vector3 Light = Vector3.Normalize(value: new Vector3(x: -1f, y: 1.6f, z: -1f));
     private static readonly uint[] Palette = [
         0xFF4FB3E8u, 0xFF3CC08Au, 0xFFE8735Au, 0xFFF4EAC8u, 0xFFB86BE0u, 0xFF6E8CF0u,
         0xFFE0C04Au, 0xFF52D6C8u, 0xFFF08CC0u, 0xFF8AD052u, 0xFFD9733Eu, 0xFFA0A0FFu,
     ];
 
-    private WorldMap(int width, int height, float cell, WorldMapRequest request, byte[] rgba, IReadOnlyList<string> legend) {
-        (Width, Height, Cell, Request, Rgba, Legend) = (width, height, cell, request, rgba, legend);
+    private WorldMap(int width, int height, float cell, WorldMapRequest request, WorldGroundHeights ground, byte[] rgba, IReadOnlyList<string> legend) {
+        (Width, Height, Cell, Request, Ground, Rgba, Legend) = (width, height, cell, request, ground, rgba, legend);
     }
 
     /// <summary>Gets the image's width, in pixels.</summary>
@@ -66,6 +66,8 @@ public sealed class WorldMap {
     public int Height { get; }
     /// <summary>Gets the edge of one pixel, in metres.</summary>
     public float Cell { get; }
+    /// <summary>Gets the ground heights the map's relief was drawn from, which may have been still landing.</summary>
+    public WorldGroundHeights Ground { get; }
     /// <summary>Gets the request the map answers.</summary>
     public WorldMapRequest Request { get; }
     /// <summary>Gets the pixels, four bytes each (red, green, blue, alpha), row by row from the north edge.</summary>
@@ -81,7 +83,6 @@ public sealed class WorldMap {
     /// <summary>Writes the image as a PNG.</summary>
     /// <param name="path">The file to write.</param>
     public void WritePng(string path) => PngEncoder.Write(height: Height, path: path, rgba: Rgba, width: Width);
-
     /// <summary>Returns a world's fixed cameras (those with no anchor), each with the eye and aim point its rig resolves
     /// to, compiled as the World compiles a camera rig (<see cref="WorldCameraRigCompiler"/>).</summary>
     /// <param name="definition">The world.</param>
@@ -99,6 +100,7 @@ public sealed class WorldMap {
             try {
                 var rig = WorldCameraRigCompiler.Compile(anchors: anchors, definition: definition, domains: domains, mirror: client.StateMirror, program: program);
                 var anchor = new Puck.SdfVm.SdfAnchor(Orientation: Quaternion.Identity, Position: Vector3.Zero);
+
                 var (eye, target, _) = rig.Resolve(anchor: in anchor);
 
                 cameras.Add(item: new WorldMapCamera(Eye: eye, FieldOfView: 1f, Name: camera.Name, Target: target));
@@ -121,14 +123,13 @@ public sealed class WorldMap {
         var points = definition.SpawnPoints.Select(selector: static spawn => spawn.Position.Value).Concat(second: cameras.Select(selector: static camera => camera.Eye)).ToList();
 
         if (points.Count == 0) { points.Add(item: Vector3.Zero); }
-        var (minX, maxX) = (points.Min(selector: static p => p.X) - margin, points.Max(selector: static p => p.X) + margin);
-        var (minZ, maxZ) = (points.Min(selector: static p => p.Z) - margin, points.Max(selector: static p => p.Z) + margin);
-        var growX = MathF.Max(x: 0f, y: (least - (maxX - minX)) / 2f);
-        var growZ = MathF.Max(x: 0f, y: (least - (maxZ - minZ)) / 2f);
+        var (minX, maxX) = ((points.Min(selector: static p => p.X) - margin), (points.Max(selector: static p => p.X) + margin));
+        var (minZ, maxZ) = ((points.Min(selector: static p => p.Z) - margin), (points.Max(selector: static p => p.Z) + margin));
+        var growX = MathF.Max(x: 0f, y: ((least - (maxX - minX)) / 2f));
+        var growZ = MathF.Max(x: 0f, y: ((least - (maxZ - minZ)) / 2f));
 
         return ((minX - growX), (minZ - growZ), (maxX + growX), (maxZ + growZ));
     }
-
     /// <summary>Draws a world's map over its presentation query field (<see cref="WorldPresentationField"/>): the solid
     /// scene a camera, a probe and a pick ask, whose parts the workers query at once.</summary>
     /// <param name="definition">The world.</param>
@@ -139,10 +140,8 @@ public sealed class WorldMap {
     /// <returns>The map.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">The request's rectangle is empty or its pixels lie outside 16 to 4096.</exception>
-    public static WorldMap Draw(WorldDefinition definition, WorldQueryField field, WorldMapRequest request, IReadOnlyList<WorldMapCamera> cameras, IReadOnlyList<WorldMapBody>? bodies = null) {
-        ArgumentNullException.ThrowIfNull(argument: field);
-        return Draw(cameras: cameras, definition: definition, ground: ((field.Responding is { } responding) ? [field.Fixed, responding] : [field.Fixed]), request: request, bodies: bodies);
-    }
+    public static WorldMap Draw(WorldDefinition definition, WorldQueryField field, WorldMapRequest request, IReadOnlyList<WorldMapCamera> cameras, IReadOnlyList<WorldMapBody>? bodies = null) =>
+        Draw(cameras: cameras, definition: definition, ground: GroundOf(field: field), request: request, bodies: bodies);
     /// <summary>Draws a world's map over ground queries, the highest answer at each point standing.</summary>
     /// <param name="definition">The world.</param>
     /// <param name="ground">The ground queries, which the workers query at once.</param>
@@ -152,37 +151,78 @@ public sealed class WorldMap {
     /// <returns>The map.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">The request's rectangle is empty or its pixels lie outside 16 to 4096.</exception>
-    public static WorldMap Draw(WorldDefinition definition, IReadOnlyList<IWorldQuery> ground, WorldMapRequest request, IReadOnlyList<WorldMapCamera> cameras, IReadOnlyList<WorldMapBody>? bodies = null) {
-        ArgumentNullException.ThrowIfNull(argument: definition);
-        ArgumentNullException.ThrowIfNull(argument: ground);
+    public static WorldMap Draw(WorldDefinition definition, IReadOnlyList<IWorldQuery> ground, WorldMapRequest request, IReadOnlyList<WorldMapCamera> cameras, IReadOnlyList<WorldMapBody>? bodies = null) =>
+        Draw(cameras: cameras, definition: definition, ground: WorldGroundHeights.Derive(grid: GridOf(request: request), ground: ground, workers: Workers(request: request).MaxDegreeOfParallelism), request: request, bodies: bodies);
+    /// <summary>Returns the ground queries of a presentation query field: its fixed part, then its responding part.</summary>
+    /// <param name="field">The field.</param>
+    /// <returns>The queries.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="field"/> is <see langword="null"/>.</exception>
+    public static IReadOnlyList<IWorldQuery> GroundOf(WorldQueryField field) {
+        ArgumentNullException.ThrowIfNull(argument: field);
+
+        return ((field.Responding is { } responding) ? [field.Fixed, responding] : [field.Fixed]);
+    }
+    /// <summary>Returns the ground lattice a map request draws: a column per pixel, the pixels square, as many along the
+    /// longer side as the request asks.</summary>
+    /// <param name="request">The request.</param>
+    /// <returns>The lattice.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="request"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">The request's rectangle is empty or its pixels lie outside 16 to 4096.</exception>
+    public static WorldGroundGrid GridOf(WorldMapRequest request) {
         ArgumentNullException.ThrowIfNull(argument: request);
-        ArgumentNullException.ThrowIfNull(argument: cameras);
         if (!((request.MaxX > request.MinX) && (request.MaxZ > request.MinZ))) { throw new ArgumentException(message: "The map's rectangle is empty.", paramName: nameof(request)); }
         if ((request.Pixels < 16) || (request.Pixels > 4096)) { throw new ArgumentException(message: "A map is 16 to 4096 pixels along its longer side.", paramName: nameof(request)); }
 
         var cell = (MathF.Max(x: (request.MaxX - request.MinX), y: (request.MaxZ - request.MinZ)) / request.Pixels);
-        var width = Math.Max(val1: 1, val2: (int)MathF.Ceiling(x: ((request.MaxX - request.MinX) / cell)));
-        var height = Math.Max(val1: 1, val2: (int)MathF.Ceiling(x: ((request.MaxZ - request.MinZ) / cell)));
-        var heights = Heights(ground: ground, request: request, cell: cell, width: width, height: height);
-        var canvas = new Canvas(width: width, height: height);
+
+        return new WorldGroundGrid(
+            Bottom: request.Bottom,
+            Cell: cell,
+            Height: Math.Max(val1: 1, val2: ((int)MathF.Ceiling(x: ((request.MaxZ - request.MinZ) / cell)))),
+            MinX: request.MinX,
+            MinZ: request.MinZ,
+            Top: request.Top,
+            Width: Math.Max(val1: 1, val2: ((int)MathF.Ceiling(x: ((request.MaxX - request.MinX) / cell))))
+        );
+    }
+    /// <summary>Draws a world's map over ground heights already derived, or still landing: a column whose tile has not
+    /// landed draws as the void.</summary>
+    /// <param name="definition">The world.</param>
+    /// <param name="ground">The ground's heights over the request's lattice (<see cref="GridOf"/>).</param>
+    /// <param name="request">What the map covers and draws.</param>
+    /// <param name="cameras">The fixed cameras to draw.</param>
+    /// <param name="bodies">The live bodies to draw, or none.</param>
+    /// <returns>The map.</returns>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">The heights stand on another lattice than the request draws.</exception>
+    public static WorldMap Draw(WorldDefinition definition, WorldGroundHeights ground, WorldMapRequest request, IReadOnlyList<WorldMapCamera> cameras, IReadOnlyList<WorldMapBody>? bodies = null) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+        ArgumentNullException.ThrowIfNull(argument: ground);
+        ArgumentNullException.ThrowIfNull(argument: cameras);
+        if (ground.Grid != GridOf(request: request)) { throw new ArgumentException(message: "The ground's lattice is not the one the request draws.", paramName: nameof(ground)); }
+
+        var (cell, width, height) = (ground.Grid.Cell, ground.Grid.Width, ground.Grid.Height);
+        // A copy, since tiles may still be landing.
+        var heights = ground.Heights.ToArray();
+        var canvas = new Canvas(height: height, width: width);
         var legend = new List<string>();
 
-        Relief(canvas: canvas, heights: heights, cell: cell);
-        if (request.Field is { } field) { TintByField(canvas: canvas, definition: definition, field: field, request: request, cell: cell, heights: heights, legend: legend); }
+        Relief(canvas: canvas, cell: cell, heights: heights);
+        if (request.Field is { } field) { TintByField(canvas: canvas, cell: cell, definition: definition, field: field, heights: heights, legend: legend, request: request); }
 
-        var map = new WorldMap(cell: cell, height: height, legend: legend, request: request, rgba: canvas.Pixels, width: width);
+        var map = new WorldMap(cell: cell, ground: ground, height: height, legend: legend, request: request, rgba: canvas.Pixels, width: width);
 
-        if (request.Scatter) { DrawScatter(canvas: canvas, definition: definition, map: map, legend: legend); }
+        if (request.Scatter) { DrawScatter(canvas: canvas, definition: definition, legend: legend, map: map); }
         DrawPlacements(canvas: canvas, definition: definition, map: map);
-        DrawRoutes(canvas: canvas, definition: definition, map: map, legend: legend);
+        DrawRoutes(canvas: canvas, definition: definition, legend: legend, map: map);
         foreach (var camera in cameras) {
             var eye = map.PixelOf(point: camera.Eye);
             var ahead = new Vector2(x: (camera.Target.X - camera.Eye.X), y: (camera.Target.Z - camera.Eye.Z));
             var reach = MathF.Max(x: (ahead.Length() / cell), y: (12f / cell));
-            var turn = MathF.Atan2(y: ahead.Y, x: ahead.X);
+            var turn = MathF.Atan2(x: ahead.X, y: ahead.Y);
             var half = (camera.FieldOfView / 2f);
 
-            foreach (var side in (ReadOnlySpan<float>)[-half, half]) {
+            foreach (var side in ((ReadOnlySpan<float>)[-half, half])) {
                 canvas.Line(color: 0xFFF0E04Cu, from: eye, to: (eye + (new Vector2(x: MathF.Cos(x: (turn + side)), y: MathF.Sin(x: (turn + side))) * reach)));
             }
             canvas.Disc(center: eye, color: 0xFFF0E04Cu, radius: 3f);
@@ -193,20 +233,20 @@ public sealed class WorldMap {
             var yaw = float.DegreesToRadians(degrees: spawn.YawDegrees);
             var facing = new Vector2(x: (0f - MathF.Sin(x: yaw)), y: (0f - MathF.Cos(x: yaw)));
 
-            canvas.Line(color: 0xFF101010u, from: at, to: (at + (facing * 12f)), thick: true);
+            canvas.Line(color: 0xFF101010u, from: at, thick: true, to: (at + (facing * 12f)));
             canvas.Disc(center: at, color: 0xFF101010u, radius: 6.5f);
             canvas.Disc(center: at, color: 0xFFFFD34Du, radius: 5f);
             legend.Add(item: Mark(kind: "spawn", label: spawn.Id, world: spawn.Position.Value, pixel: at, color: 0xFFFFD34Du));
         }
         foreach (var body in (bodies ?? [])) {
             for (var k = 1; (k < body.Trail.Count); k++) {
-                canvas.Line(color: 0xFFE040E0u, from: map.PixelOf(point: body.Trail[k - 1]), to: map.PixelOf(point: body.Trail[k]), thick: true);
+                canvas.Line(color: 0xFFE040E0u, from: map.PixelOf(point: body.Trail[(k - 1)]), to: map.PixelOf(point: body.Trail[k]), thick: true);
             }
             var at = map.PixelOf(point: body.Position);
             var yaw = float.DegreesToRadians(degrees: body.YawDegrees);
             var facing = new Vector2(x: (0f - MathF.Sin(x: yaw)), y: (0f - MathF.Cos(x: yaw)));
 
-            canvas.Line(color: 0xFFFFFFFFu, from: at, to: (at + (facing * 14f)), thick: true);
+            canvas.Line(color: 0xFFFFFFFFu, from: at, thick: true, to: (at + (facing * 14f)));
             canvas.Disc(center: at, color: 0xFFFFFFFFu, radius: 7f);
             canvas.Disc(center: at, color: 0xFFE040E0u, radius: 5.5f);
             legend.Add(item: Mark(kind: "body", label: body.Label, world: body.Position, pixel: at, color: 0xFFE040E0u));
@@ -217,31 +257,6 @@ public sealed class WorldMap {
 
     private static string Mark(string kind, string label, Vector3 world, Vector2 pixel, uint color) => string.Create(provider: CultureInfo.InvariantCulture,
         handler: $"{kind} {label} world=({world.X:F1}, {world.Y:F1}, {world.Z:F1}) pixel=({pixel.X:F0}, {pixel.Y:F0}) color=#{(color & 0xFFFFFFu):X6}");
-
-    // The ground's height at every pixel's centre, the highest any query answers and NaN where none does, sampled row by
-    // row across the workers.
-    private static float[] Heights(IReadOnlyList<IWorldQuery> ground, WorldMapRequest request, float cell, int width, int height) {
-        var heights = new float[width * height];
-        var probeUp = FixedQ4816.FromDouble(value: request.Top);
-        var probeDown = FixedQ4816.FromDouble(value: (0.0 - request.Bottom));
-
-        Parallel.For(fromInclusive: 0, toExclusive: height, parallelOptions: Workers(request: request), body: row => {
-            var z = FixedQ4816.FromDouble(value: (request.MinZ + ((row + 0.5) * cell)));
-
-            for (var column = 0; (column < width); column++) {
-                var origin = FixedPosition.FromLocal(local: new FixedVector3(X: FixedQ4816.FromDouble(value: (request.MinX + ((column + 0.5) * cell))), Y: FixedQ4816.Zero, Z: z));
-                var best = float.NaN;
-
-                foreach (var query in ground) {
-                    if (query.TryGroundHeight(groundY: out var groundY, position: origin, probeDown: probeDown, probeUp: probeUp) && !(((float)groundY) <= best)) { best = (float)groundY; }
-                }
-                heights[(row * width) + column] = best;
-            }
-        });
-
-        return heights;
-    }
-
     // The ground's paint: green low to sand high across the heights shown, lit from the north-west, greyed where too
     // steep to walk, with a contour every 2 m (5 m once the range passes 40 m) and the void where no ground answers.
     private static void Relief(Canvas canvas, float[] heights, float cell) {
@@ -254,23 +269,24 @@ public sealed class WorldMap {
         if (float.IsInfinity(f: low)) { (low, high) = (0f, 1f); }
         var range = MathF.Max(x: (high - low), y: 0.001f);
         var step = ((range > 40f) ? 5f : 2f);
+
         var (width, height) = (canvas.Width, canvas.Height);
 
         for (var row = 0; (row < height); row++) {
             for (var column = 0; (column < width); column++) {
-                var h = heights[(row * width) + column];
+                var h = heights[((row * width) + column)];
 
-                if (float.IsNaN(f: h)) { canvas.Set(column: column, row: row, color: 0xFF1A1620u); continue; }
+                if (float.IsNaN(f: h)) { canvas.Set(color: 0xFF1A1620u, column: column, row: row); continue; }
                 var east = At(column: Math.Min(val1: (column + 1), val2: (width - 1)), row: row);
                 var west = At(column: Math.Max(val1: (column - 1), val2: 0), row: row);
                 var south = At(column: column, row: Math.Min(val1: (row + 1), val2: (height - 1)));
                 var north = At(column: column, row: Math.Max(val1: (row - 1), val2: 0));
                 var normal = Vector3.Normalize(value: new Vector3(x: ((west - east) / (2f * cell)), y: 1f, z: ((north - south) / (2f * cell))));
-                var slope = float.RadiansToDegrees(radians: MathF.Acos(x: Math.Clamp(value: normal.Y, min: -1f, max: 1f)));
+                var slope = float.RadiansToDegrees(radians: MathF.Acos(x: Math.Clamp(max: 1f, min: -1f, value: normal.Y)));
                 var t = ((h - low) / range);
-                var color = ((t < 0.5f) ? Vector3.Lerp(value1: Rgb(0x3E6B48u), value2: Rgb(0xA7B46Au), amount: (t * 2f)) : Vector3.Lerp(value1: Rgb(0xA7B46Au), value2: Rgb(0xE8DDBFu), amount: ((t * 2f) - 1f)));
+                var color = ((t < 0.5f) ? Vector3.Lerp(value1: Rgb(rgb: 0x3E6B48u), value2: Rgb(rgb: 0xA7B46Au), amount: (t * 2f)) : Vector3.Lerp(value1: Rgb(rgb: 0xA7B46Au), value2: Rgb(rgb: 0xE8DDBFu), amount: ((t * 2f) - 1f)));
 
-                if (slope > WalkableDegrees) { color = Vector3.Lerp(value1: color, value2: Rgb(0x6E6A78u), amount: 0.75f); }
+                if (slope > WalkableDegrees) { color = Vector3.Lerp(value1: color, value2: Rgb(rgb: 0x6E6A78u), amount: 0.75f); }
                 color *= (0.55f + (0.6f * MathF.Max(x: 0f, y: Vector3.Dot(vector1: normal, vector2: Light))));
                 if ((MathF.Floor(x: (h / step)) != MathF.Floor(x: (east / step))) || (MathF.Floor(x: (h / step)) != MathF.Floor(x: (south / step)))) { color *= 0.72f; }
                 canvas.Set(column: column, row: row, color: Pack(color: color));
@@ -278,12 +294,11 @@ public sealed class WorldMap {
         }
 
         float At(int column, int row) {
-            var value = heights[(row * canvas.Width) + column];
+            var value = heights[((row * canvas.Width) + column)];
 
             return (float.IsNaN(f: value) ? low : value);
         }
     }
-
     // A field lattice row as a blue wash over the relief: none where it reads zero, deep where it reads one.
     private static void TintByField(Canvas canvas, WorldDefinition definition, string field, WorldMapRequest request, float cell, float[] heights, List<string> legend) {
         var lattices = WorldScatterFields.Lattices(definition: definition);
@@ -296,18 +311,17 @@ public sealed class WorldMap {
             found = true;
             for (var y = 0; (y < canvas.Height); y++) {
                 for (var x = 0; (x < canvas.Width); x++) {
-                    var h = heights[(y * canvas.Width) + x];
+                    var h = heights[((y * canvas.Width) + x)];
                     var point = new FixedVector3(X: FixedQ4816.FromDouble(value: (request.MinX + ((x + 0.5) * cell))), Y: FixedQ4816.FromDouble(value: (float.IsNaN(f: h) ? 0f : h)), Z: FixedQ4816.FromDouble(value: (request.MinZ + ((y + 0.5) * cell))));
 
                     if (lattices[region].Lattice.TrySampleBilinear(field: row, value: out var value, worldPosition: in point)) {
-                        canvas.Blend(column: x, row: y, color: 0xFFE8A040u, share: (0.65f * Math.Clamp(value: (float)value, min: 0f, max: 1f)));
+                        canvas.Blend(column: x, row: y, color: 0xFFE8A040u, share: (0.65f * Math.Clamp(max: 1f, min: 0f, value: ((float)value))));
                     }
                 }
             }
         }
         legend.Add(item: (found ? $"field {field} tinted blue by value" : $"field {field} is no field lattice row of this world"));
     }
-
     // Every scatter copy in the map's rectangle as a dot its footprint wide (a pixel at least), coloured by prototype.
     private static void DrawScatter(Canvas canvas, WorldDefinition definition, WorldMap map, List<string> legend) {
         if (!WorldScatterGenerator.Declares(definition: definition)) { return; }
@@ -325,7 +339,7 @@ public sealed class WorldMap {
             var variants = (definition.Placements[placement].Scatter?.Variants ?? []);
             // A cover denser than the map can resolve washes the ground in its colour instead of hiding the relief.
             var spacing = ((definition.Placements[placement].Scatter?.MinSpacing ?? 1f) / map.Cell);
-            var share = Math.Clamp(value: ((spacing * spacing) / 9f), min: 0.08f, max: 1f);
+            var share = Math.Clamp(max: 1f, min: 0.08f, value: ((spacing * spacing) / 9f));
             // Each cell is a pure function of the definition, the cell and the fields, so the cells generate at once
             // and draw in the generator's order.
             var keys = new List<WorldScatterCellKey>();
@@ -339,14 +353,14 @@ public sealed class WorldMap {
                     var prototype = ((instance.Variant < variants.Count) ? variants[instance.Variant].PrototypeId : definition.Placements[placement].PrototypeId);
 
                     if (!colors.TryGetValue(key: prototype, value: out var color)) {
-                        color = Palette[colors.Count % Palette.Length];
+                        color = Palette[(colors.Count % Palette.Length)];
                         colors[prototype] = color;
                     }
                     counts[prototype] = (counts.GetValueOrDefault(key: prototype) + 1);
                     // Half a metre a unit of scale: a copy's own bounds are the generator's conservative reach, far wider
                     // than what it draws.
-                    var radius = ((0.5f * (float)instance.Scale) / map.Cell);
-                    var center = new Vector3(x: (float)instance.Position.X, y: (float)instance.Position.Y, z: (float)instance.Position.Z);
+                    var radius = ((0.5f * ((float)instance.Scale)) / map.Cell);
+                    var center = new Vector3(x: ((float)instance.Position.X), y: ((float)instance.Position.Y), z: ((float)instance.Position.Z));
 
                     canvas.Disc(center: map.PixelOf(point: center), color: color, radius: MathF.Max(x: 0.6f, y: radius), share: share);
                 }
@@ -356,7 +370,6 @@ public sealed class WorldMap {
             legend.Add(item: string.Create(provider: CultureInfo.InvariantCulture, handler: $"scatter {prototype} copies={counts[prototype]} color=#{(color & 0xFFFFFFu):X6}"));
         }
     }
-
     // Each placement that is no scatter, at its origin, as a small white square.
     private static void DrawPlacements(Canvas canvas, WorldDefinition definition, WorldMap map) {
         var frames = definition.PlacementFrames;
@@ -369,7 +382,6 @@ public sealed class WorldMap {
             canvas.Square(center: at, color: 0xFFF2F2F2u, half: 1.5f);
         }
     }
-
     // Each route's path through its posed spawns and walked points.
     private static void DrawRoutes(Canvas canvas, WorldDefinition definition, WorldMap map, List<string> legend) {
         foreach (var route in definition.Routes) {
@@ -381,13 +393,13 @@ public sealed class WorldMap {
                         WorldRouteStep.PoseBody { Point: { } at } => at.Value,
                         WorldRouteStep.PoseBody { Spawn: { } spawn } => WorldDefinitionRows.FindSpawnPoint(id: spawn, spawnPoints: definition.SpawnPoints)?.Position.Value,
                         WorldRouteStep.Go { Point: { } at } => at.Value,
-                        _ => (Vector3?)null,
+                        _ => ((Vector3?)null),
                     };
 
                     if (point is not { } next) { continue; }
                     var pixel = map.PixelOf(point: next);
 
-                    if (last is { } from) { canvas.Line(color: 0xFFF08A30u, from: from, to: pixel, thick: true); }
+                    if (last is { } from) { canvas.Line(color: 0xFFF08A30u, from: from, thick: true, to: pixel); }
                     canvas.Disc(center: pixel, color: 0xFFF08A30u, radius: 2.5f);
                     last = pixel;
                 }
@@ -395,14 +407,13 @@ public sealed class WorldMap {
             legend.Add(item: $"route {route.Name} drawn orange");
         }
     }
-
     private static ParallelOptions Workers(WorldMapRequest request) => new() { MaxDegreeOfParallelism = Math.Clamp(value: request.Workers, min: 1, max: Environment.ProcessorCount) };
     private static Vector3 Rgb(uint rgb) => new(x: (((rgb >> 16) & 0xFFu) / 255f), y: (((rgb >> 8) & 0xFFu) / 255f), z: ((rgb & 0xFFu) / 255f));
     // A colour as the canvas takes it, 0xFFRRGGBB.
     private static uint Pack(Vector3 color) {
-        var c = Vector3.Clamp(value1: color, min: Vector3.Zero, max: Vector3.One) * 255f;
+        var c = (Vector3.Clamp(value1: color, min: Vector3.Zero, max: Vector3.One) * 255f);
 
-        return (0xFF000000u | (((uint)c.X) << 16) | (((uint)c.Y) << 8) | ((uint)c.Z));
+        return 0xFF000000u | (((uint)c.X) << 16) | (((uint)c.Y) << 8) | ((uint)c.Z);
     }
 
     // The pixels in red-green-blue-alpha byte order, which every mark writes from a 0xFFRRGGBB colour, and the few marks
@@ -410,49 +421,48 @@ public sealed class WorldMap {
     private sealed class Canvas(int width, int height) {
         public int Width { get; } = width;
         public int Height { get; } = height;
-        public byte[] Pixels { get; } = new byte[width * height * 4];
+        public byte[] Pixels { get; } = new byte[((width * height) * 4)];
 
         public void Set(int column, int row, uint color) {
-            if (((uint)column >= (uint)Width) || ((uint)row >= (uint)Height)) { return; }
+            if ((((uint)column) >= ((uint)Width)) || (((uint)row) >= ((uint)Height))) { return; }
             var at = (((row * Width) + column) * 4);
 
-            (Pixels[at], Pixels[at + 1], Pixels[at + 2], Pixels[at + 3]) = ((byte)(color >> 16), (byte)(color >> 8), (byte)color, 0xFF);
+            (Pixels[at], Pixels[(at + 1)], Pixels[(at + 2)], Pixels[(at + 3)]) = (((byte)(color >> 16)), ((byte)(color >> 8)), ((byte)color), 0xFF);
         }
         public void Blend(int column, int row, uint color, float share) {
-            if (((uint)column >= (uint)Width) || ((uint)row >= (uint)Height) || (share <= 0f)) { return; }
+            if ((((uint)column) >= ((uint)Width)) || (((uint)row) >= ((uint)Height)) || (share <= 0f)) { return; }
             var at = (((row * Width) + column) * 4);
 
             for (var channel = 0; (channel < 3); channel++) {
-                var over = ((color >> (16 - (8 * channel))) & 0xFFu);
+                var over = (color >> (16 - (8 * channel))) & 0xFFu;
 
-                Pixels[at + channel] = (byte)MathF.Round(x: ((Pixels[at + channel] * (1f - share)) + (over * share)));
+                Pixels[(at + channel)] = ((byte)MathF.Round(x: ((Pixels[(at + channel)] * (1f - share)) + (over * share))));
             }
-            Pixels[at + 3] = 0xFF;
+            Pixels[(at + 3)] = 0xFF;
         }
         public void Disc(Vector2 center, uint color, float radius, float share = 1f) {
-            var reach = (int)MathF.Ceiling(x: radius);
+            var reach = ((int)MathF.Ceiling(x: radius));
 
             for (var dy = -reach; (dy <= reach); dy++) {
                 for (var dx = -reach; (dx <= reach); dx++) {
-                    var distance = new Vector2(x: ((MathF.Floor(x: center.X) + dx + 0.5f) - center.X), y: ((MathF.Floor(x: center.Y) + dy + 0.5f) - center.Y)).Length();
+                    var distance = new Vector2(x: (((MathF.Floor(x: center.X) + dx) + 0.5f) - center.X), y: (((MathF.Floor(x: center.Y) + dy) + 0.5f) - center.Y)).Length();
 
-                    if (distance <= (radius + 0.5f)) { Blend(column: ((int)MathF.Floor(x: center.X) + dx), row: ((int)MathF.Floor(x: center.Y) + dy), color: color, share: (share * Math.Clamp(value: ((radius + 0.5f) - distance), min: 0f, max: 1f))); }
+                    if (distance <= (radius + 0.5f)) { Blend(column: (((int)MathF.Floor(x: center.X)) + dx), row: (((int)MathF.Floor(x: center.Y)) + dy), color: color, share: (share * Math.Clamp(max: 1f, min: 0f, value: ((radius + 0.5f) - distance)))); }
                 }
             }
         }
         public void Square(Vector2 center, uint color, float half) {
-            for (var row = (int)MathF.Floor(x: (center.Y - half)); (row <= (int)MathF.Floor(x: (center.Y + half))); row++) {
-                for (var column = (int)MathF.Floor(x: (center.X - half)); (column <= (int)MathF.Floor(x: (center.X + half))); column++) { Set(column: column, row: row, color: color); }
+            for (var row = ((int)MathF.Floor(x: (center.Y - half))); (row <= ((int)MathF.Floor(x: (center.Y + half)))); row++) {
+                for (var column = ((int)MathF.Floor(x: (center.X - half))); (column <= ((int)MathF.Floor(x: (center.X + half)))); column++) { Set(color: color, column: column, row: row); }
             }
         }
         public void Line(Vector2 from, Vector2 to, uint color, bool thick = false) {
-            var steps = (int)MathF.Ceiling(x: MathF.Max(x: MathF.Abs(x: (to.X - from.X)), y: MathF.Abs(x: (to.Y - from.Y))));
+            var steps = ((int)MathF.Ceiling(x: MathF.Max(x: MathF.Abs(x: (to.X - from.X)), y: MathF.Abs(x: (to.Y - from.Y)))));
 
             for (var k = 0; (k <= steps); k++) {
-                var at = Vector2.Lerp(value1: from, value2: to, amount: ((steps == 0) ? 0f : ((float)k / steps)));
+                var at = Vector2.Lerp(amount: ((steps == 0) ? 0f : (((float)k) / steps)), value1: from, value2: to);
 
-                if (thick) { Disc(center: at, color: color, radius: 1f); }
-                else { Set(column: (int)MathF.Floor(x: at.X), row: (int)MathF.Floor(x: at.Y), color: color); }
+                if (thick) { Disc(center: at, color: color, radius: 1f); } else { Set(column: ((int)MathF.Floor(x: at.X)), row: ((int)MathF.Floor(x: at.Y)), color: color); }
             }
         }
     }

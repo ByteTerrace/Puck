@@ -195,7 +195,7 @@ must work before the lapse is closed.
 
 1. **Content-keyed scene products** (the overlay in
    [decision 10](../streaming-and-memory.md#decision-10-a-world-is-resident-once-and-an-instance-is-an-overlay-on-it)).
-   Today meshes, regions, the tier board and trace geometry are keyed by
+   Today meshes, regions and trace geometry are keyed by
    content. The leap extends the key to every per-residency product the cost
    table above lists: draw tables, irradiance and its feedback, shadow
    cascades. Each product's key is computed from the inputs its build reads,
@@ -566,7 +566,7 @@ For the lead. None was run by this lane.
 - `WorldImageClasses`: kept as the one way two sessions present one mirror. It
   is decided on the authority from each view's own class and ordered through
   the outbox, so it needs no statement about content.
-- `SdfMeshRegionStore`, `SdfMeshLibrary` and its tier board,
+- `SdfMeshRegionStore`, `SdfMeshLibrary`,
   `SdfMeshIrradianceScene.GeometryKey`: the content-keyed stores that hold a
   world's content once across residencies. They are why a second residency is
   an overlay and not a second copy.

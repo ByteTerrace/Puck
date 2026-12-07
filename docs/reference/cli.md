@@ -393,8 +393,14 @@ and contacts the supplied host. `wasm build` exports the Rust guest variants
 in `wasm/builds.json` through the addon loader's counted cache; its `dist` outputs
 are ignored exports. `world prepare` also writes a prewarmed `derived` store into
 its output, holding only what the prepared worlds reference: the AGB BIOS when a
-machine of the `advanced-gaming-brick` engine takes the bundled firmware, and each
-Rust addon guest variant an addon row's module path names. A world that references
+machine of the `advanced-gaming-brick` engine takes the bundled firmware, each
+Rust addon guest variant an addon row's module path names, and the map's ground of
+each world that shows its map (a screen or HUD frame naming the `worldMap`
+producer). That ground is derived from the field a World presents the world with
+(`WorldPresentationField.Of`), over the lattice the map producer draws, so the
+player's minimap reads it at its first boot. It takes the highland about five
+seconds on twelve threads. A world whose field reads values no key names (a
+sampled field) is skipped and named, and its player derives the ground. A world that references
 neither needs no `clang`, `ld.lld` or Rust toolchain; one that does needs them at
 prepare time. `prewarm --output <player>` prepares every BIOS and addon variant the
 engine can derive, for a player executable directory; the artifact producer
@@ -428,9 +434,9 @@ compiled, copied or validated, and `player.json` lists the shipped ones under
 `packages`. A file the composition reads that lies in no package ships as itself.
 `--worlds-only` stops after `worlds/`, with no engine publish, cache or boot, and
 leaves the folder marked incomplete. The verb also exports the composed worlds' specialized shading kernels into
-`derived/` as `world prepare` does, prewarms the AGB BIOS and Rust addon guests
-those worlds reference there (so a world that references them needs the toolchains
-above), and prepares every file a machine of the
+`derived/` as `world prepare` does, prewarms the AGB BIOS, the Rust addon guests
+and the map grounds those worlds reference there (so a world that references the
+first two needs the toolchains above), and prepares every file a machine of the
 package can mount from its content folders into `cache/derived/`. It then boots
 the published engine itself, windowed, with `--cache-dir cache`. Every boot
 waits for its bakes to settle where it spawns and then at each spawn point the
@@ -2428,7 +2434,7 @@ Exit codes: 0 written, 1 the World or the document could not be read or no still
 `puck map <world>` draws a world from above as a PNG and prints one legend line for each mark, headless and
 deterministically from the world's own documents, so a person, a test or an agent can read what is where without a
 screenshot. A running World draws the same map with its live bodies (`world.map`), and the `worldMap` image producer
-shows it round a body on a screen.
+shows it round a body on a screen or in a HUD panel (the standard's `minimapPanel`, in `maps.puck`).
 
 ```sh
 puck map worlds/debug/labs/highland.puck --out .claude/scratch/highland.png --field moisture
@@ -2443,8 +2449,17 @@ puck map worlds/debug/labs/highland.puck --out .claude/scratch/highland.png --fi
 - **The rectangle** defaults to the spawn points and fixed cameras, padded 40 m; `--bounds minX,minZ,maxX,maxZ` names
   one. `--pixels` sets the longer side (default 512). North (-Z) is up.
 
-The legend names each mark's world position, its pixel and its colour, and each scattered prototype's count. The
-highland basin at 512 pixels takes under a minute on the Steam Machine.
+The ground's heights are one derived product (`WorldGroundHeights`) that `puck map`, `world.map` and the `worldMap`
+producer share. It is derived in tiles of 32 columns. Each tile first proves the air over its columns empty with the
+field's box bounds, so each column's ground probe starts just above its own ground. The heights are cached across runs
+under the solid field's key and the map's rectangle and pixels. A second map of a world whose solid field has not
+changed reads its ground back at once, and a change to only a look (a colour, a paint) keeps the key. A player package
+carries the minimap's ground prewarmed (`world prepare`, above), and the map builds the same field a World presents
+(`WorldPresentationField.Of`, its screen faces included), so the tools and a World share one key. The output's
+second line says which happened: either the ground came from the cache, or how many box bounds, probes and field
+samples the derivation took and how many regions the field's index recorded. The highland basin's 386-by-372 map
+derives in under five seconds on the Steam Machine's twelve threads. Scatter copies cost more than the ground, since
+each is a ground projection of its own; `--no-scatter` leaves them out.
 
 ## `puck motion`—tick-pinned motion stills and contact sheets
 

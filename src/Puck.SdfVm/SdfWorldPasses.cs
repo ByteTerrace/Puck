@@ -111,36 +111,48 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// <summary>Finds the first reported view residency still preparing or baking its geometry. A newly held view
     /// owes its first program before its GPU work has asked the bake for anything. Read on the host pump.</summary>
     /// <returns>The pending view residency, or <see langword="null"/> once all reported views settle.</returns>
-    public SdfWorldResidency? FirstPendingViewBake() {
-        lock (m_gate) {
-            foreach (var residency in m_residencies.Keys) {
-                if (ReferenceEquals(residency, m_host) || residency.IsReleased || residency.StandsParked) { continue; }
-                var bake = residency.MeshPathBake;
-                if (residency.SourceWaiting is not null || bake.Program is null || bake.StillPending || bake.Filling) {
-                    return residency;
-                }
+    public SdfWorldResidency? FirstPendingViewBake(RenderGraphRuntime runtime) {
+        foreach (var residency in ReadResidencies(runtime)) {
+            if (ReferenceEquals(residency, m_host)) { continue; }
+            if (residency.SourceWaiting is not null || residency.BakeUnsettled || residency.MeshPathBake.Filling) {
+                return residency;
             }
-            return null;
         }
+        return null;
     }
 
-    /// <summary>Names geometry still owed by a displayed contributor. A newly scheduled render owes its geometry
-    /// before its first submission; a waiting view with no produced image contributes nothing yet. Read on the host pump.</summary>
-    /// <param name="runtime">The render graph, including standing and deferred contributors.</param>
+    /// <summary>Enumerates active residencies shown by the schedule or served in the background before a view reads them.</summary>
+    public IReadOnlyList<SdfWorldResidency> ReadResidencies(RenderGraphRuntime runtime) {
+        ArgumentNullException.ThrowIfNull(runtime);
+        var readers = new HashSet<SdfWorldResidency>(comparer: ReferenceEqualityComparer.Instance);
+        lock (m_gate) {
+            if (runtime.Latest is { } schedule) {
+                foreach (var row in schedule.Instances) {
+                    if (row.Status is RenderGraphInstanceStatus.Unread or RenderGraphInstanceStatus.Unnamed) { continue; }
+                    if (!row.IsRoot && row.LatestFrame < 0 && row.Status == RenderGraphInstanceStatus.Waiting) { continue; }
+                    if (m_entries.TryGetValue(row.Instance, out var entry) && entry.Residency is { IsReleased: false, StandsParked: false } residency) {
+                        readers.Add(residency);
+                    }
+                }
+            }
+            foreach (var residency in m_residencies.Keys) {
+                if (residency.IsReleased || residency.StandsParked || residency.SightLetGo) { continue; }
+                if (residency.OwesPreparation) { readers.Add(residency); }
+            }
+        }
+        return [.. readers];
+    }
+
+    /// <summary>Names geometry still owed by a scheduled or preparing residency. Read on the host pump.</summary>
+    /// <param name="runtime">The render graph with the latest schedule.</param>
     /// <returns>A pending residency's reason, or null when all required geometry is resident.</returns>
     public string? PendingMeshesIn(RenderGraphRuntime runtime) {
         ArgumentNullException.ThrowIfNull(runtime);
-        if (runtime.Latest is not { } schedule) { return "the render graph has no schedule"; }
-        lock (m_gate) {
-            foreach (var row in schedule.Instances) {
-                if (row.Status is RenderGraphInstanceStatus.Unread or RenderGraphInstanceStatus.Unnamed) { continue; }
-                if (!row.IsRoot && row.LatestFrame < 0 && row.Status is RenderGraphInstanceStatus.Waiting) { continue; }
-                if (m_entries.TryGetValue(row.Instance, out var entry) && entry.Residency is { MeshResidencyPending: { } pending } residency) {
-                    return $"residency '{residency.Name}' through '{row.Instance}': {pending}";
-                }
-            }
-            return null;
+        if (runtime.Latest is null) { return "the render graph has no schedule"; }
+        foreach (var residency in ReadResidencies(runtime)) {
+            if (residency.MeshResidencyPending is { } pending) { return $"residency '{residency.Name}': {pending}"; }
         }
+        return null;
     }
 
     /// <inheritdoc/>
@@ -675,17 +687,9 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         }
     }
 
-    /// <summary>The seconds a park's bytes count as given back before the device's retirement has disposed them, so one
-    /// pressing excess parks only as many residencies as it needs.</summary>
-    public const double ParkSettleSeconds = 1d;
-
-    // The device bytes parked residencies gave back within the last ParkSettleSeconds, with when, on the selector's clock.
-    private readonly Queue<(long At, long Bytes)> m_parkedRecently = new();
-
     // Parks at most one residency a frame (SdfWorldResidency.Park): of the residencies that hold tables, the host among
     // them, the one no reader has asked for longest, once that is SdfWorldResidency.PressedParkAfter while the
-    // device's pool stands past its limit (SdfResidencySelector.Excess, less what parks in the last ParkSettleSeconds gave
-    // back and the retirement has yet to dispose) or while the sight has let the world go (SdfWorldResidency.SightLetGo),
+    // device's pool stands past its limit after the bytes still retiring, or while the sight has let the world go,
     // and SdfWorldResidency.IdleParkSeconds otherwise, when its meshes are no longer making their arrival
     // (SdfWorldResidency.MeshesFirstArriving). The pool's limit follows
     // the system's budget for the process, so a world nobody looks at gives its fixed storage back before the system
@@ -695,26 +699,18 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // keep (SdfWorldResidency.Want) like any other world's. Runs after every residency began its frame and before
     // any is captured, so no residency it parks has begun a preparation.
     private void ParkUnobserved() {
-        SdfResidencySelector? selector = null;
+        SdfWorldTables? live = null;
 
         foreach (var residency in m_residencies.Keys) {
-            if (residency.Tables is { } tables) { selector = tables.Grant.Selector; break; }
+            if (residency.Tables is { } tables) { live = tables; break; }
         }
-        if (selector is null) { return; }
-
-        var now = selector.Time.GetTimestamp();
-        var settle = ((long)(ParkSettleSeconds * selector.Time.TimestampFrequency));
-        var pending = 0L;
-
-        while ((m_parkedRecently.Count > 0) && ((now - m_parkedRecently.Peek().At) > settle)) { _ = m_parkedRecently.Dequeue(); }
-        foreach (var (_, bytes) in m_parkedRecently) { pending += bytes; }
-
-        var pressed = (selector.Excess > pending);
+        if (live is null) { return; }
+        var pressed = live.Grant.Selector.Excess > live.PendingRetiredBytes;
         SdfWorldResidency? candidate = null;
         var longest = 0d;
 
         foreach (var residency in m_residencies.Keys) {
-            if (residency.IsReleased || (residency.Tables is null)) { continue; }
+            if (residency.IsReleased || residency.MeshPathBake.HasSharedDemand || (residency.Tables is null)) { continue; }
 
             // A world the sight has let go (SdfWorldResidency.SightLetGo) is behind glass no rendering view sees or is led
             // to: nothing will show it before a view's approach wants it again, which wakes it, so it parks on the pressed
@@ -741,7 +737,6 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         var parked = candidate.ParkableBytes;
 
         if (candidate.Park()) {
-            m_parkedRecently.Enqueue(item: (now, parked));
             // A park hands the residency's tables to the device's retirement: named on stderr, so a frame that pays for the
             // release can be read against it.
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,

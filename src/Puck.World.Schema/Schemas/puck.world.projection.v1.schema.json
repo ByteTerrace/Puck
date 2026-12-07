@@ -20727,7 +20727,7 @@
         "Text": "A fixed-cell text run \u2014 the authored Text string, or (when Binding names one) the live-resolved binding\u0027s text form.",
         "Gauge": "A fill-bar readout of a bound binding\u0027s normalized 0..1 value (0 when unbound).",
         "Plot": "A scrolling recent series in an authored range, with an optional reference line.",
-        "Frame": "A sampled frame: the element rect shows the frame a WorldFrameSource produces (camera/view/probe/capture) \u2014 the picture-in-picture element kind (e.g. a face-cam overlay)."
+        "Frame": "A sampled frame: the element rect shows the frame a WorldFrameSource produces (a view, a probe, or an image producer such as a camera, a capture or the world map): a face cam, a minimap."
       }
     },
     "WorldHudStyleToken": {
@@ -20970,7 +20970,7 @@
         },
         "source": {
           "$ref": "#/$defs/WorldFrameSource",
-          "description": "A Frame element\u0027s sampled frame \u2014 the same WorldFrameSource vocabulary a screen row or probe socket plugs into (camera/view/probe/capture). Required for Frame; refused on every other kind. Omitted from the wire when null.",
+          "description": "A Frame element\u0027s sampled frame \u2014 the same WorldFrameSource vocabulary a screen row or probe socket plugs into: a view, a probe, or any image producer (a camera, a capture, a map, a pattern), each read through the image a screen showing it reads. Required for Frame; refused on every other kind. Omitted from the wire when null.",
           "default": null
         },
         "fit": {

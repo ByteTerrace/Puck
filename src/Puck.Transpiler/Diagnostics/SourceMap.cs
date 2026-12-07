@@ -17,6 +17,7 @@ public sealed record SourceOrigin(SourceSpan Span, string? SourcePath, string? M
 /// <summary>Maintains bidirectional mapping between canonical JSON pointers and source AST origins.</summary>
 public sealed class SourceMap {
     private Dictionary<string, SourceOrigin> m_pathToOrigin = new(comparer: StringComparer.Ordinal);
+    private IsolatedEntries? m_isolated;
     private string? m_sourcePath;
     private string? m_moduleInstancePath;
 
@@ -35,6 +36,8 @@ public sealed class SourceMap {
     /// <summary>Restores a previously captured pointer map.</summary>
     public void Restore(IReadOnlyDictionary<string, SourceOrigin> snapshot) {
         ArgumentNullException.ThrowIfNull(snapshot);
+        DocumentKeptEvaluations.NoteSourceMap(entries: m_isolated);
+        if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteUnheld(); }
         m_pathToOrigin.Clear();
         foreach (var entry in snapshot) { m_pathToOrigin[entry.Key] = entry.Value; }
     }
@@ -46,15 +49,23 @@ public sealed class SourceMap {
         var own = new Dictionary<string, SourceOrigin>(comparer: StringComparer.Ordinal);
 
         m_pathToOrigin = own;
-        return new IsolatedEntries(entries: own, owner: this, previous: previous);
+        return m_isolated = new IsolatedEntries(entries: own, owner: this, previous: previous, outer: m_isolated);
     }
     /// <summary>A fresh pointer map pushed by <see cref="PushIsolatedEntries"/>.</summary>
     public sealed class IsolatedEntries : IDisposable {
         private SourceMap? m_owner;
         private readonly Dictionary<string, SourceOrigin> m_previous;
+        private readonly IsolatedEntries? m_outer;
 
-        internal IsolatedEntries(SourceMap owner, Dictionary<string, SourceOrigin> entries, Dictionary<string, SourceOrigin> previous) =>
-            (m_owner, Entries, m_previous) = (owner, entries, previous);
+        internal IsolatedEntries(SourceMap owner, Dictionary<string, SourceOrigin> entries, Dictionary<string, SourceOrigin> previous, IsolatedEntries? outer) =>
+            (m_owner, Entries, m_previous, m_outer) = (owner, entries, previous, outer);
+
+        internal bool Inside(IReadOnlyDictionary<string, SourceOrigin> entries) {
+            for (var current = this; current is not null; current = current.m_outer) {
+                if (ReferenceEquals(objA: current.Entries, objB: entries)) { return true; }
+            }
+            return false;
+        }
 
         /// <summary>Gets the registrations made while the scope stood, by normalized pointer, in the order they were
         /// first made.</summary>
@@ -62,7 +73,10 @@ public sealed class SourceMap {
 
         /// <summary>Restores the enclosing pointer map.</summary>
         public void Dispose() {
-            if (Interlocked.Exchange(location1: ref m_owner, value: null) is { } current) { current.m_pathToOrigin = m_previous; }
+            if (Interlocked.Exchange(location1: ref m_owner, value: null) is { } current) {
+                current.m_pathToOrigin = m_previous;
+                current.m_isolated = m_outer;
+            }
         }
     }
     /// <summary>Temporarily supplies source provenance for registrations made inside a lowering scope.</summary>
@@ -107,15 +121,16 @@ public sealed class SourceMap {
     public void Register(string jsonPointer, SourceOrigin origin) {
         ArgumentNullException.ThrowIfNull(origin);
         if (string.IsNullOrEmpty(value: jsonPointer) || (origin.Span.Line <= 0)) { return; }
-        // A kept evaluation's record holds no registration to replay, so one that registers is not kept.
-        if (Lowering.DocumentKeptEvaluations.Recording) { Lowering.DocumentKeptEvaluations.Taint(); }
+        DocumentKeptEvaluations.NoteSourceMap(entries: m_isolated);
         var pointer = NormalizePointer(pointer: jsonPointer);
+        if (DocumentKeptEvaluations.Proving) { TrackWrite(pointer: pointer); }
 
         if (origin.DefinesNode && (origin.ValueSpan is null) && m_pathToOrigin.TryGetValue(key: pointer, value: out var previous)) {
             origin = origin with { ValueSpan = previous.ValueSpan, ValueForm = previous.ValueForm };
         }
         m_pathToOrigin[pointer] = origin;
     }
+    private void TrackWrite(string pointer) => DocumentKeptEvaluations.NoteProofAssignment(table: m_pathToOrigin, key: pointer);
     /// <summary>Attempts to resolve a JSON pointer path to its originating source text span.</summary>
     public bool TryGetSpan(string jsonPointer, out SourceSpan span) {
         if (TryGetOrigin(jsonPointer: jsonPointer, origin: out var origin)) {
@@ -131,6 +146,7 @@ public sealed class SourceMap {
     /// <param name="includeValues">Whether authored values can locate a finding without defining an editable node.</param>
     /// <returns>True when an origin is registered at or above the pointer.</returns>
     public bool TryGetOrigin(string jsonPointer, out SourceOrigin origin, bool includeValues = false) {
+        DocumentKeptEvaluations.NoteSourceMap(entries: m_isolated);
         var pointer = NormalizePointer(pointer: jsonPointer);
 
         while (true) {

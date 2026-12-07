@@ -412,6 +412,7 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
             ReleaseSlotSession(slot: slot);
             m_darkMoved |= (slot.RefusedSession is not null);
             slot.RefusedSession = null;
+            slot.AttemptedSession = null;
             slot.Why = null;
             slot.Reported = null;
         }
@@ -511,7 +512,6 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
         DisposeCamera();
         ReleaseProbeFeeds();
         DisposeViewExports();
-        DisposeFrameCaptures();
         DisposeParkedCaptures();
         RetireCameraTargetDevice();
         ReleaseViewResidencies();
@@ -537,7 +537,6 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
         RetireCameraTargetDevice();
         m_renderAdapterLuid = null;
 
-        NotifyFrameCapturesDeviceLost();
         DisposeParkedCaptures();
     }
     /// <summary>Reconciles the binder's runtime source machinery to a mutated screen list — the live-application half of
@@ -710,6 +709,7 @@ public sealed partial class WorldScreenBinder : IDisposable, IWorldScreenPresent
         // The source and reason of the session the slot's authority refused, while it observes nothing; an admitted
         // observation clears it. Its glass shows the session's fallback colour meanwhile (DarkSessionScreens).
         public (WorldScreenSource.Session Source, string Why)? RefusedSession { get; set; }
+        public WorldObservedSession? AttemptedSession { get; set; }
         // Why the slot does not show the destination its session declares (WorldObservedSession.Why), or null while it does.
         public string? Why { get; set; }
         // The source and reason last reported to the author (Report), so each is said once until it changes.

@@ -150,14 +150,8 @@ keeps showing it.
 
 ### A session replaced at the same level keeps the previous residency
 
-Confirmed in the code. The epoch moves when the observation object changes, but
-the residency's guard is not told about the observation at all:
-
-`src/Puck.World.Presentation/WorldScreenBinder.Availability.cs:434`
-
-```csharp
-            return ((access != WorldSessionAccess.None) && (access < Source));
-```
+The epoch moves when the observation object changes. The residency's guard,
+`WorldScreenBinder.ContentAccess.Settle`, compares access levels.
 
 A second session at the same level compares equal, so the frame source, the
 residency and the jobs they started stay. What the second session is then shown

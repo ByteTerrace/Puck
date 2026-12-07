@@ -10,6 +10,7 @@ using Puck.Hosting;
 using Puck.Launcher;
 using Puck.Recording.Document;
 using Puck.Testing;
+using Puck.World.Client;
 using Xunit;
 
 namespace Puck.World.Tests;
@@ -148,9 +149,10 @@ public sealed class WorldRecordingCommandModuleLawTests {
 
             m_source = sourceType.GetConstructors().Single().Invoke(parameters: [document, bootSourcePath]);
 
+            var client = ClientFixtures.Client(definition: Fixtures.BuildDocument());
             var highlights = highlightsType.GetConstructors().Single().Invoke(parameters: [
                 Capture,
-                ClientFixtures.Client(definition: Fixtures.BuildDocument()),
+                client,
                 Directory.PathOf(name: "highlights"),
             ]);
             var module = ((ICommandModule)moduleType.GetConstructors().Single().Invoke(parameters: [
@@ -165,6 +167,8 @@ public sealed class WorldRecordingCommandModuleLawTests {
                 }),
                 highlights,
                 Pacing,
+                client,
+                new WorldPresentationProbe(),
             ]));
 
             Registry = new CommandRegistry(modules: [module]);
@@ -336,7 +340,7 @@ public sealed class WorldRecordingCommandModuleLawTests {
 
         Assert.False(condition: empty.Loaded);
         Assert.Null(@object: empty.Document);
-        Assert.Equal(expected: string.Empty, actual: empty.ResolvedOrigin);
+        Assert.Equal(actual: empty.ResolvedOrigin, expected: string.Empty);
 
         var missing = InvokeTryLoadFromCommand(spec: "missing-preset");
 

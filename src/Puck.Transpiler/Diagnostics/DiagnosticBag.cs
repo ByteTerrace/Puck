@@ -245,6 +245,7 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
     /// <param name="span">The source the placeholder stands for.</param>
     public void MarkRefused(SourceSpan span) {
         if (span.Line <= 0) { return; }
+        if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteUnheld(); }
         m_refused.Add(item: (m_activeSourcePath, span, m_diagnostics.Count));
     }
     /// <summary>Reports an existing diagnostic instance, unless the bag already holds an equal one or it judges a
@@ -253,6 +254,8 @@ public sealed class DiagnosticBag : IReadOnlyList<Diagnostic> {
     /// <exception cref="ArgumentNullException"><paramref name="diagnostic"/> is <see langword="null"/>.</exception>
     public void Report(Diagnostic diagnostic) {
         ArgumentNullException.ThrowIfNull(diagnostic);
+        if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteUnheld(); }
+        DocumentKeptEvaluations.Taint();
         Reported++;
         if ((diagnostic.SourcePath is null) && (m_activeSourcePath is not null)) {
             diagnostic = (diagnostic with {

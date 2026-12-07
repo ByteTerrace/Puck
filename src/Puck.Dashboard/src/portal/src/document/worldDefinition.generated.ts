@@ -10478,7 +10478,7 @@ export type WorldHudElement = {
    */
   template?: string | null;
   /**
-   * A Frame element's sampled frame — the same WorldFrameSource vocabulary a screen row or probe socket plugs into (camera/view/probe/capture). Required for Frame; refused on every other kind. Omitted from the wire when null.
+   * A Frame element's sampled frame — the same WorldFrameSource vocabulary a screen row or probe socket plugs into: a view, a probe, or any image producer (a camera, a capture, a map, a pattern), each read through the image a screen showing it reads. Required for Frame; refused on every other kind. Omitted from the wire when null.
    */
   source?: WorldFrameSource | null;
   /**

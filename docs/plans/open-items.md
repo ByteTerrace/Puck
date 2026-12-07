@@ -1132,25 +1132,16 @@ measured.**
 Unranked work beside the queue; the windowed checks owed are
 [the verification debts](#verification-debts).
 
-**A HUD frame cannot show an uploaded image producer**, so the player's
-minimap (the `worldMap` producer, the one map product) shows only on a screen,
-such as the highland's survey screen on its outpost cabin. A HUD `Frame`
-element resolves camera, view, probe and capture sources
-(`WorldScreenBinder.TryAcquireFrame`); an uploaded producer (`testPattern`,
-`qr`, `color`, `worldMap`) becomes a render-graph source instance only when a
-screen shows it (`WorldSourceInstances.Of` over the screen rows), and nothing
-samples it for the overlay. The fix gives a retained HUD producer source its
-source instance (joined to `WorldScreenMappingSet.Sources` as routed sources
-are), schedules it as a root the overlay reads, and samples it by its instance
-name (`WorldViewNames.Source`) in `TryAcquireFrame`; then the standard gains a
-minimap panel over `worldMap`.
-
-**The map product is drawn every time it is asked for.** `puck map`, `world.map`
-and the `worldMap` producer each sample the ground a probe a pixel
-(`IWorldQuery.TryGroundHeight`), which the highland's relief makes about a
-millisecond a probe; a minimap waits minutes for its first image beside a
-running World. A derived product's cache (keyed by the field's inputs and the
-request) and starting each probe near its neighbour's height close it.
+**The ground heights' probes still converge slowly on steep ground.** Each
+column of `WorldGroundHeights` starts its probe within a column's edge of its
+block's highest ground. On the highland it still takes about fifteen field
+samples to converge, since a vertical probe beside a slope steps by its
+distance to the slope rather than to the ground. That is about three quarters
+of the derivation. A probe that brackets the surface and closes the bracket by
+secant steps, with a box bound proving the air above the root empty, would cut
+it to a few. So would starting from a neighbouring column's height, proved the
+same way. Failing case: `puck map worlds/debug/labs/highland.puck --pixels 400
+--no-scatter` reports 14.9 samples a probe.
 
 **An authored smooth radius past half a metre is clamped without a word.**
 `ShapeDocument.SmoothRadius` clamps to `ShapeDocument.MaxSmooth` (0.5 m),
@@ -2027,7 +2018,7 @@ says how one is reproduced and profiled.
   so authors split objects into prototypes; every text run bakes as its own
   group; one non-union blend makes the whole creation one scope; folds are
   cheaper than copies but cannot swing, slide, carry panels or always collide.
-- [medium · unconfirmed] `SdfWorldResidency.ReconcileGlyphAtlas` swaps the
+- [medium · unconfirmed] `SdfWorldTables.ReconcileGlyphAtlas` swaps the
   atlas texture apart from the program naming its identity
   (`SdfProgram.GlyphAtlas`), so a bake between could store old pixels under the
   new key. Confirm the order inside `SdfWorldResidency.Prepare`, else bind both
@@ -2467,8 +2458,9 @@ The volume's cost and convergence:
   Vulkan keeps its high-water mark; reclaim it safely, and unify the arena
   with `SdfMeshRegionArena`'s keyed placement over shared free ranges.
 - [medium] A world's session copy shares few trace geometries with the world
-  (328 of 1,954 on the 2060's route): find why its scene names other meshes
-  (`SdfMeshLibrary.TiersOf`) and make one world's scenes name one set.
+  (328 of 1,954 on the 2060's route). Compare the trace geometry keys after
+  both scenes take demand from `SdfDisplayDemand` and find what still
+  separates meshes of equal content.
 - [low] `SdfMeshProbeScenes.RecordOwed` and `SdfMeshRegionStore.RecordOwed`
   each keep an upload slot ring: one type both record through.
 - [medium] Full relight, selection, metering and hit-cache paths need CPU and
@@ -3791,17 +3783,20 @@ rigid solver's interface in `Puck.Physics`, and D12 is the physics lane's.
 Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 `roles` module re-check.
 
+- [low] Toggling an earlier rule with a pool binding from `if 0` to `if 1` makes
+  a later, unchanged template's proof miss. `RefusePoolBindingRowCollision` reads
+  the catalog count for its write key (`src/Puck.World.Transpiler/Lowering/WorldDocumentEmitter.Rules.cs:1499`).
+  Key the binding by its authored path, span and alias, preserving the diagnostics
+  for distinct template invocations that expand the same rule.
+- [low] Inserting a comment above a template and call moves both spans and makes
+  the unchanged expansion miss (`src/Puck.Transpiler/Lowering/DocumentKeptEvaluations.cs:1327`).
+  Use relative spans in both digests and relocate the kept entries and member
+  origins on replay.
 - [medium] Cost pairs two documents cannot share (static placements against
   one creation, `wall - opening` against its box tiling, a mirrored pair
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
   for any `e` but a whole-number literal) need a cost corpus over bake groups
   and the work sheet.
-- [medium] The printer drops a comment written inside an expression, between one
-  `let … in` and the next, so it refuses to format such a source (PUCK145), and
-  `PrinterTriviaTests` and `ProjectionLawTests` cannot read it. An author documenting
-  one step of a long `let` chain has to move the comment above the declaration.
-  Keep comment trivia wherever a `let … in` chain or another multi-line expression can
-  break, and print it there.
 - [low] A cell addressed by names and literal keys (`row[near]`, `box.size`) lowers
   to one operand read, so a `let … in` or a rule `local` bound to one could be written
   in place wherever it is read, saving the slot. Today both spellings keep the slot

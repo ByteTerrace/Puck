@@ -87,7 +87,7 @@ public sealed class WorldInfinityViewScene : ISdfFrameDresser {
         // The layer's one frame, written again for each capture from the inner dresser's. Its march ends at the layer's
         // far distance, while its bake plans the world at the world's own (SdfFrame.PlanDistance), as every residency
         // of the world does.
-        return m_frameWriter.Write(content: (dressed.Content with { Views = m_fittedViews }),
+        return m_frameWriter.Write(content: (dressed.WithViews(m_fittedViews)),
             settings: (dressed.Settings with { FarDistance = m_spec.FarDistance, PlanDistance = dressed.PlanDistance }));
     }
 

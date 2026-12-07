@@ -11,17 +11,8 @@ using Puck.World.Transpiler.Embeddings;
 namespace Puck.World.Transpiler.Lowering;
 
 public static partial class WorldDocumentEmitter {
-    // Each reads the document's state section as the statements lowered so far wrote it (WorldDocumentView.Member).
-    internal static string? FindDefaultSpace(WorldDocumentLayers state) =>
-        ((state.CountRows(name: "spaces") == 1) ? state.Rows(name: "spaces").First()?["name"]?.ToString() : null);
-    internal static string? FindRowSpace(WorldDocumentLayers state, string rowName) {
-        foreach (var row in state.Rows(name: "world")) {
-            if ((row is JsonObject obj) && string.Equals(a: obj["name"]?.ToString(), b: rowName, comparisonType: StringComparison.Ordinal)) {
-                return obj["space"]?.ToString();
-            }
-        }
-        return null;
-    }
+    internal static string? FindRowSpace(DocumentScope scope, string rowName) =>
+        WorldDocumentView.Row(array: "world", field: "space", name: rowName, scope: scope, section: "state")?.ToString();
 
     private static int ReadDimensions(JsonNode? node) {
         if (node is JsonValue v) {
@@ -49,23 +40,16 @@ public static partial class WorldDocumentEmitter {
         );
     }
 
-    internal static EmbeddingIdentity? FindSpaceIdentity(WorldDocumentLayers state, string? spaceName) =>
-        ((FindSpace(spaceName: spaceName, state: state) is { } space) ? ReadSpaceIdentity(space: space) : null);
+    private static JsonObject? ResolveSpace(DocumentScope scope, ref string? name) {
+        var declaration = FindSpace(scope: scope, spaceName: name);
+
+        if (string.IsNullOrEmpty(value: name)) { name = declaration?["name"]?.ToString(); }
+        return declaration;
+    }
 
     // The lowered declaration of the named space, or of the only one declared when no name is given.
-    internal static JsonObject? FindSpace(WorldDocumentLayers state, string? spaceName) {
-        if (string.IsNullOrEmpty(value: spaceName)) {
-            return (((state.CountRows(name: "spaces") == 1) && (state.Rows(name: "spaces").First() is JsonObject defaultObj)) ? defaultObj : null);
-        }
-
-        foreach (var node in state.Rows(name: "spaces")) {
-            if ((node is JsonObject obj) && string.Equals(a: obj["name"]?.ToString(), b: spaceName, comparisonType: StringComparison.Ordinal)) {
-                return obj;
-            }
-        }
-
-        return null;
-    }
+    internal static JsonObject? FindSpace(DocumentScope scope, string? spaceName) =>
+        WorldDocumentView.Row(array: "spaces", name: (string.IsNullOrEmpty(value: spaceName) ? null : spaceName), scope: scope, section: "state") as JsonObject;
 
     /// <summary>Reads the metric a lowered document's <c>state.spaces</c> entry declares and, for a euclidean space, its
     /// scale.</summary>
@@ -88,9 +72,8 @@ public static partial class WorldDocumentEmitter {
     // as many components as the space it lands in has dimensions. A literal with no space to hold it against — none
     // named and more than one declared — is held to its encoding alone.
     internal static bool TryAdmitVectorLiteral(string text, string? space, DocumentScope scope, SourceSpan span) {
-        var state = WorldDocumentView.Member(name: "state", scope: scope);
         string? error;
-        var declaration = FindSpace(spaceName: space, state: state);
+        var declaration = FindSpace(spaceName: space, scope: scope);
         var metric = ((declaration is null) ? VectorMetric.Euclidean : ReadSpaceMetric(space: declaration).Metric);
         var admitted = (((declaration is not null) && (ReadSpaceIdentity(space: declaration) is { Dimensions: > 0 } info))
             ? StateVector.TryParseBase64Url(dimensions: info.Dimensions, error: out error, metric: metric, text: text, vector: out _)
@@ -109,14 +92,9 @@ public static partial class WorldDocumentEmitter {
         base64 = "";
         var resolvedSpace = space;
 
-        var state = WorldDocumentView.Member(name: "state", scope: scope);
-
-        if (string.IsNullOrEmpty(value: resolvedSpace)) {
-            resolvedSpace = FindDefaultSpace(state: state);
-        }
-
+        var declaration = ResolveSpace(scope: scope, name: ref resolvedSpace);
         if (!string.IsNullOrEmpty(value: resolvedSpace) &&
-            (FindSpace(spaceName: resolvedSpace, state: state) is { } declaration) &&
+            (declaration is not null) &&
             (ReadSpaceMetric(space: declaration).Metric == VectorMetric.Euclidean)) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.VectorOperandMismatch,
@@ -162,19 +140,14 @@ public static partial class WorldDocumentEmitter {
             return false;
         }
 
-        // Check if space is stale against document declaration
-        {
-            foreach (var spNode in state.Rows(name: "spaces")) {
-                if ((spNode is JsonObject spObj) && string.Equals(a: spObj["name"]?.ToString(), b: resolvedSpace, comparisonType: StringComparison.Ordinal)) {
-                    if (lockFile.IsSpaceStale(identity: ReadSpaceIdentity(space: spObj), spaceName: resolvedSpace)) {
-                        scope.Diagnostics.ReportError(
-                            code: PuckDiagnosticCodes.EmbeddingLockStale,
-                            message: DiagnosticText.Compose(fix: "Run 'puck embed lock <path>' again to refresh the lock file", problem: $"The embedding lock was made for a different definition of the space '{resolvedSpace}' (its model, revision or dimensions changed)"),
-                            span: span
-                        );
-                        return false;
-                    }
-                }
+        foreach (var spaceRow in WorldDocumentView.RowsNamed(array: "spaces", name: resolvedSpace, scope: scope, section: "state")) {
+            if (lockFile.IsSpaceStale(identity: ReadSpaceIdentity(space: spaceRow), spaceName: resolvedSpace)) {
+                scope.Diagnostics.ReportError(
+                    code: PuckDiagnosticCodes.EmbeddingLockStale,
+                    message: DiagnosticText.Compose(fix: "Run 'puck embed lock <path>' again to refresh the lock file", problem: $"The embedding lock was made for a different definition of the space '{resolvedSpace}' (its model, revision or dimensions changed)"),
+                    span: span
+                );
+                return false;
             }
         }
 
@@ -402,7 +375,7 @@ public static partial class WorldDocumentEmitter {
     // spelling, the base64url of its components quantized by the space's scale (StateSpace.TryQuantize's rule: each value
     // divided by the scale, rounded half to even, exactly).
     private static JsonNode? LowerEuclideanPoint(ArrayExpressionNode point, string context, string spaceName, DocumentScope scope) {
-        if ((FindSpace(spaceName: spaceName, state: WorldDocumentView.Member(name: "state", scope: scope)) is not { } declaration) ||
+        if ((FindSpace(spaceName: spaceName, scope: scope) is not { } declaration) ||
             (ReadSpaceMetric(space: declaration) is not { Metric: VectorMetric.Euclidean, ScaleRaw: > 0L } metric)) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.VectorOperandMismatch,
@@ -589,7 +562,6 @@ public static partial class WorldDocumentEmitter {
         IReadOnlyList<(StateCellEntryNode Cell, DocumentScope Scope)> textCells,
         StateModifierNode embedsMod,
         JsonObject textRowObj,
-        WorldDocumentLayers state,
         DocumentScope scope,
         ref long totalVectorBytes
     ) {
@@ -622,10 +594,7 @@ public static partial class WorldDocumentEmitter {
             spaceName = ResolveNameArgument(expr: spaceArg.Value, scope: scope);
         }
 
-        if (string.IsNullOrEmpty(value: spaceName)) {
-            spaceName = FindDefaultSpace(state: state);
-        }
-
+        var declaration = ResolveSpace(scope: scope, name: ref spaceName);
         if (string.IsNullOrEmpty(value: spaceName)) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.EmbeddingSpaceUnknown,
@@ -635,9 +604,7 @@ public static partial class WorldDocumentEmitter {
             return null;
         }
 
-        var spaceInfo = FindSpaceIdentity(spaceName: spaceName, state: state);
-
-        if (!spaceInfo.HasValue) {
+        if (declaration is null) {
             scope.Diagnostics.ReportError(
                 code: PuckDiagnosticCodes.EmbeddingSpaceUnknown,
                 message: $"Embedding space '{spaceName}' declared on companion row '{companionName}' was not found in 'spaces'.",
@@ -645,6 +612,7 @@ public static partial class WorldDocumentEmitter {
             );
             return null;
         }
+        var spaceInfo = ReadSpaceIdentity(space: declaration);
 
         var companionObj = new JsonObject {
             ["name"] = companionName,
@@ -683,7 +651,7 @@ public static partial class WorldDocumentEmitter {
 
         int? capInt = (((textRowObj["capacity"] is JsonValue cv) && cv.TryGetValue<int>(value: out var ci)) ? ci : null);
 
-        ValidateVectorCeilings(companionName!, capInt, cellsArr.Count, spaceInfo.Value.Dimensions, scope, embedsMod.Span, ref totalVectorBytes);
+        ValidateVectorCeilings(companionName!, capInt, cellsArr.Count, spaceInfo.Dimensions, scope, embedsMod.Span, ref totalVectorBytes);
 
         return companionObj;
     }
@@ -1050,13 +1018,11 @@ public static partial class WorldDocumentEmitter {
                     string? leftRowSpace = null;
                     string? rightRowSpace = null;
 
-                    if (WorldDocumentView.Member(name: "state", scope: scope) is { IsEmpty: false } state) {
-                        if (left is VectorOperand.Cell lc) {
-                            leftRowSpace = FindRowSpace(rowName: lc.Name.Spelling, state: state);
-                        }
-                        if (right is VectorOperand.Cell rc) {
-                            rightRowSpace = FindRowSpace(rowName: rc.Name.Spelling, state: state);
-                        }
+                    if (left is VectorOperand.Cell lc) {
+                        leftRowSpace = FindRowSpace(rowName: lc.Name.Spelling, scope: scope);
+                    }
+                    if (right is VectorOperand.Cell rc) {
+                        rightRowSpace = FindRowSpace(rowName: rc.Name.Spelling, scope: scope);
                     }
 
                     if (left is VectorOperand.Embed leftEmbed) {

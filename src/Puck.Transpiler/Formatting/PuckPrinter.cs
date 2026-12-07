@@ -83,7 +83,7 @@ public static partial class PuckPrinter {
 
         return writer.ToString();
     }
-    /// <summary>Returns <paramref name="expression"/> printed as an author would write it.</summary>
+    /// <summary>Returns <paramref name="expression"/> in source spelling, without its layout or comment trivia.</summary>
     /// <param name="expression">The expression to print.</param>
     /// <returns>The printed expression, with no trailing newline.</returns>
     public static string PrintExpression(ExpressionNode expression) {
@@ -91,7 +91,7 @@ public static partial class PuckPrinter {
 
         var writer = new Writer(wraps: false);
 
-        writer.Value(expression: expression);
+        writer.Value(expression: (ExpressionNode)Canonical.Expression.Of(expression));
 
         return writer.ToString();
     }
@@ -704,7 +704,6 @@ public static partial class PuckPrinter {
                         m_builder.Append(' ').Append(declaration.Name);
                         InlineGap(function.Trivia.BeforeToken, level);
                         ParenthesizedList(function.Parameters, level, function.Trivia, WriteParameter);
-                        InlineGap(function.Trivia.AfterToken, level);
 
                         var body = function.Body;
 
@@ -712,7 +711,7 @@ public static partial class PuckPrinter {
                             m_builder.Append(value: ": ").Append(value: annotated.Unit);
                             body = annotated.Value;
                         }
-                        m_builder.Append(value: " = ");
+                        Join("=", function.Trivia.TokenLink(0), level, level);
                         Expression(
                             expression: body,
                             level: level
@@ -721,7 +720,9 @@ public static partial class PuckPrinter {
                         break;
                     }
                 case LetNode declaration: {
-                        m_builder.Append(value: "let ").Append(value: declaration.Name);
+                        m_builder.Append("let");
+                        Gap(declaration.Trivia.AfterToken, level, space: true);
+                        m_builder.Append(declaration.Name);
 
                         var value = declaration.Value;
 
@@ -730,7 +731,7 @@ public static partial class PuckPrinter {
                             value = annotated.Value;
                         }
 
-                        m_builder.Append(value: " = ");
+                        Join("=", declaration.Trivia.TokenLink(0), level, level);
                         Expression(
                             expression: value,
                             level: level
@@ -1589,14 +1590,8 @@ public static partial class PuckPrinter {
                 name: property.Name
             );
 
-            m_builder.Append(name);
-            InlineGap(property.Trivia.BeforeToken, level);
-            if (property.Value is not (ArrayExpressionNode or ObjectExpressionNode) || property.Trivia.AfterToken.Count > 0) {
-                m_builder.Append(':');
-            }
-            InlineGap(property.Trivia.AfterToken, level);
-            m_builder.Append(' ');
-            Expression(property.Value, level);
+            var colon = property.Value is not (ArrayExpressionNode or ObjectExpressionNode) || property.Trivia.AfterToken.Count > 0;
+            NamedValue(name, property.Value, property.Trivia, level, colon);
         }
         private void Row(RowRefNode row) {
             if (row.Operand is { } operand) {

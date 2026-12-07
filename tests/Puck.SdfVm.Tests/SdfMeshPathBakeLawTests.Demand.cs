@@ -26,7 +26,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
             var bake = bakeRun.Bake;
             var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: views) { FarDistance = 100f };
 
-            bake.Demand.Observe(frame: frame, height: 1080);
+            bake.Demand.Observe(demand: SdfDisplayDemand.Capture(frame: frame, height: 1080));
             // Both coarse lattices are bounded on the pool before either is sampled, so the take that chooses between
             // them is the one made once both offer their lattices.
             var batch = bakeRun.TakeOffered(frame: frame);
@@ -50,7 +50,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
         var nearDresser = nearRun.Dresser;
         var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: [ViewAt(eye: new Vector3(x: 8f, y: 1.2f, z: 1f))]) { FarDistance = 100f };
 
-        near.Demand.Observe(frame: frame, height: 1080);
+        near.Demand.Observe(demand: SdfDisplayDemand.Capture(frame: frame, height: 1080));
         Drive(bake: near, dresser: nearDresser, frame: frame, materials: materials, shapes: Shapes);
 
         var expected = m_baked.Value.Run.Dresser.Dress(frame: m_baked.Value.Frame).DressedDraws();
@@ -76,7 +76,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
 
         Assert.Equal(expected: 0f, actual: demand.Priority(center: Vector3.Zero, half: Vector3.UnitZ));
         Assert.True(condition: float.IsPositiveInfinity(f: demand.Distance(center: Vector3.Zero, half: Vector3.UnitZ)));
-        demand.Observe(frame: frame, height: 1000);
+        demand.Observe(demand: SdfDisplayDemand.Capture(frame: frame, height: 1000));
         Assert.Equal(expected: 1, actual: demand.Count);
         Assert.Equal(expected: Vector3.Zero, actual: demand.Point(index: 0));
 

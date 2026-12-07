@@ -10,7 +10,10 @@ public enum TriviaKind {
 /// <summary>One comment or blank line, in the order the author wrote it.</summary>
 /// <param name="Kind">Whether the piece is a comment or a blank line.</param>
 /// <param name="Text">The comment's own text including its delimiters; empty for a blank line.</param>
-public sealed record TriviaPiece(TriviaKind Kind, string Text);
+public sealed record TriviaPiece(TriviaKind Kind, string Text) {
+    // Token gaps may contain both inline comments and comments that start their own line.
+    internal bool OnNewLine { get; init; }
+}
 /// <summary>What a node carries for the printer rather than for the document: the comments and blank lines around
 /// it, and whether its author spread it over several lines. Lowering never reads it, and it never changes what a
 /// source means.</summary>
@@ -30,6 +33,9 @@ public sealed record SyntaxTrivia {
     public IReadOnlyList<TriviaPiece> BeforeToken { get; init; } = [];
     /// <summary>The comments immediately after an operator or separator.</summary>
     public IReadOnlyList<TriviaPiece> AfterToken { get; init; } = [];
+    // Constructs with more than one separator keep each separator's gaps in token order.
+    internal IReadOnlyDictionary<int, SyntaxTrivia>? TokenLinks { get; init; }
+    internal SyntaxTrivia? Group { get; init; }
     /// <summary>The original spelling of an operand whose comments are inside its expression.</summary>
     public string? CommentedOperand { get; init; }
     /// <summary>The comment the author left on the node's own last line, or <see langword="null"/>.</summary>
@@ -53,10 +59,14 @@ public sealed record SyntaxTrivia {
         (Header.Count == 0) &&
         (BeforeToken.Count == 0) &&
         (AfterToken.Count == 0) &&
+        (TokenLinks is null) &&
+        (Group is null) &&
         (CommentedOperand is null) &&
         (Trailing is null) &&
         (Opening is null) &&
         !Separated &&
         !MultiLine
     );
+
+    internal SyntaxTrivia TokenLink(int index) => TokenLinks?.GetValueOrDefault(index) ?? None;
 }

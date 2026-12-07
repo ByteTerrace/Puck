@@ -297,17 +297,19 @@ public sealed class WorldRootGraph {
     /// <param name="root">The instance the overlay draws over, replaced with <see cref="OverlayInstance"/>.</param>
     /// <exception cref="WorldRootGraphRefusedException">The set with the overlay's instance fails validation.</exception>
     /// <param name="views">The views whose HUD demand declares an image read.</param>
-    public void AppendOverlay(IReadOnlyList<WorldView> views, ref RenderGraphInstanceSet set, ref IReadOnlyList<RenderGraphRuntimeGraph?> graphs, ref string root) {
+    /// <param name="frames">The source instances HUD frames show, each of which the overlay reads.</param>
+    public void AppendOverlay(IReadOnlyList<WorldView> views, IReadOnlyList<string> frames, ref RenderGraphInstanceSet set, ref IReadOnlyList<RenderGraphRuntimeGraph?> graphs, ref string root) {
         if ((OverlayPlan is not { } plan) || (m_overlayPipeline is not { } pipeline)) {
             return;
         }
         var reads = new List<RenderGraphRead> { new(Producer: root) };
         var samplesScene = false;
+
         foreach (var view in views) {
-            if (!view.Demand.HasFlag(WorldViewDemand.Overlay)) { continue; }
-            if (view.Name == root) { samplesScene = true; }
-            else { reads.Add(new RenderGraphRead(Producer: view.Name)); }
+            if (!view.Demand.HasFlag(flag: WorldViewDemand.Overlay)) { continue; }
+            if (view.Name == root) { samplesScene = true; } else { reads.Add(item: new RenderGraphRead(Producer: view.Name)); }
         }
+        foreach (var frame in frames) { reads.Add(item: new RenderGraphRead(Producer: frame)); }
         if (!RenderGraphInstanceSet.TryCreate(
             instances: [
                 .. set.Instances,

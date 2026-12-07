@@ -2182,26 +2182,32 @@ them retire. Nothing drains a queue.
 ## HUD frame elements
 
 A HUD `Frame` element (`WorldHudElementKind.Frame`) shows a live frame inside
-the banded overlay—the same `WorldFrameSource` vocabulary a screen samples (a
-`producer`, a `view`, a `probe`), never a pipeline of its own; the camera and
-capture producers are the ones it shows.
-`WorldScreenBinder.DeclareFrameSource`/`TryAcquireFrame` take an explicit
-enclosing SEAT (the owning identity panel's slot for a player-scope panel,
-or seat 1 for a world-scope one) alongside the source, since a bare `camera`
-source (no authored `seat`) means "this panel's own seat"—the seat argument
-is what resolves that, not a value baked into the source record. They are the
-registry every non-screen consumer of a `WorldFrameSource` shares: the former
-opens a non-camera producer's underlying feed the first time anything asks
-for it (idempotent—a view a retained frame names is shown directly by the
-display, so it renders at its refresh; a probe reads whatever its own kernel
-publishes, a capture opens through the same ladder a declared screen's capture
-source uses); a `camera` source declares nothing here at all—it instead
-rides `RetainFrameSource`/`ReleaseFrameSource`'s reference-counted table,
-whose membership is one of the inputs `ReconcileCameraDemand`
-(`WorldScreenBinder.FrameSources.cs`) recomputes camera demand from every
+the banded overlay. It uses the same `WorldFrameSource` vocabulary a screen
+samples (a `producer`, a `view`, a `probe`) and never a pipeline of its own:
+a camera, a capture, the world map (the standard's `minimapPanel`) or any
+other image producer.
+
+While the HUD's structure names a producer or probe source,
+`WorldScreenBinder.NameFrameSource` joins it to the source instances the render
+graph runs (`WorldScreenMappingSet.ReconcileFrames`). It is the same instance a
+screen showing that source reads (`WorldSourceInstances.InstanceOf`), so a HUD
+frame and a screen showing one source show one image, opened by the same
+producers. The overlay instance reads each of them by name
+(`WorldSourceInstances.Frames`, `WorldRootGraph.AppendOverlay`), and
+`TryAcquireFrame` samples it on the render thread once per produced frame.
+`ForgetFrameSource` lets it go when the structure no longer names it. A view
+is a view instance of its own, registered while a visible panel retains it.
+
+Every one of these calls takes an explicit enclosing seat alongside the
+source: the owning identity panel's slot for a player-scope panel, or seat 1
+for a world-scope one. A bare `camera` source (no authored `seat`) means "this
+panel's own seat", so its instance names that seat
+(`WorldSourceInstances.InSeat`). A camera's device opens only while a visible
+panel retains the source (`RetainFrameSource`/`ReleaseFrameSource`): that
+table is one of the inputs `ReconcileCameraDemand`
+(`WorldScreenBinder.FrameSources.cs`) recomputes camera demand from on every
 produced frame, alongside every camera-bound screen slot and retained probe
-socket—see the seated-camera section above; the latter (`TryAcquireFrame`)
-reads the current frame, render-thread-side, once per produced frame. `WorldOverlayFrameSources` (`Puck.Overlays.IOverlayFrameSources`)
+socket (see the seated-camera section above). `WorldOverlayFrameSources` (`Puck.Overlays.IOverlayFrameSources`)
 is the integer-keyed adapter the compositor addresses: `WorldHudFeed.BuildPanel`
 resolves each of a `Frame` element's ranked source candidates to a key on the structure rebuild (world
 panels at seat 1, a joined seat's own panel at its own seat), and the

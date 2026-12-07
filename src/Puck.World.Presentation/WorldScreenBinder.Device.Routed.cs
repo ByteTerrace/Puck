@@ -134,7 +134,7 @@ public sealed partial class WorldScreenBinder {
         var source = scene.FrameSource;
         var name = RoutedViewName(scene: scene);
         var residency = new SdfWorldResidency(
-            capturePackingDomain: scene.Mirror,
+            capturePackingDomain: (Func<object>)(() => scene.Mirror),
             dynamicTransformCapacity: Math.Max(
                 val1: source.DynamicTransformCapacity,
                 val2: m_viewDynamicTransformCapacity
@@ -168,6 +168,7 @@ public sealed partial class WorldScreenBinder {
             width: ((uint)m_viewDisplayWidth)
         );
 
+        residency.FollowShaderReload(publisher: host);
         var identity = scene.Name;
 
         // The sight judges a routed scene from its first frame, as it judges the world's own: one no rendering view sees or
@@ -217,11 +218,7 @@ public sealed partial class WorldScreenBinder {
             )) {
                 UnregisterViewWork(name: RoutedViewName(scene: scene));
                 residency.Dispose();
-                CountRoutedResidency(
-                    created: 0,
-                    identity: scene.Name,
-                    released: 1
-                );
+                _ = m_routedResidencyCounts.Remove(key: scene.Name);
             }
         }
 
@@ -230,11 +227,7 @@ public sealed partial class WorldScreenBinder {
     private void ReleaseRoutedResidencies() {
         foreach (var (scene, residency) in m_routedResidencies) {
             residency.Dispose();
-            CountRoutedResidency(
-                created: 0,
-                identity: scene.Name,
-                released: 1
-            );
+            _ = m_routedResidencyCounts.Remove(key: scene.Name);
         }
 
         m_routedResidencies.Clear();

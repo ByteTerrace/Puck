@@ -20,7 +20,7 @@ public static class WorldHostCommand {
 
     /// <summary>Creates the <c>world host</c> verb.</summary>
     /// <returns>The verb.</returns>
-    public static Command Create() => new(name: "host", description: "Build a host release, and run the programs a hosting machine runs from one: its bootstrap, its services and its guest commands.") {
+    public static Command Create() => new(description: "Build a host release, and run the programs a hosting machine runs from one: its bootstrap, its services and its guest commands.", name: "host") {
         Build(), Fetch(), Install(), Serve(), Tls(), Guard(), Probe(), Request(),
     };
 
@@ -29,12 +29,12 @@ public static class WorldHostCommand {
         var output = CliOptions.Output(description: "The host release folder; it must be missing or empty.", required: true);
         var extensions = new Option<string[]>(name: "--extension") { AllowMultipleArgumentsPerToken = true, Description = "A world extension project installed into extensions/<name>/, such as src/Puck.World.Azure for a deployment's store, sign-in and telemetry. Repeatable." };
         var tlsFront = new Option<bool>(name: "--tls-front") { Description = "Carry the TLS front (Caddy, pinned by its archive's digest) at tls/caddy, for a deployment that exposes the hosted MCP front." };
-        var command = new Command(name: "build", description: "Assemble a host release folder for this machine's runtime: the CLI (which carries the silo) published self-contained, its launcher, the packages the primary world reads with its composed hosted documents, and the named world extensions. `puck publish --channel server` turns it into a release.") {
+        var command = new Command(description: "Assemble a host release folder for this machine's runtime: the CLI (which carries the silo) published self-contained, its launcher, the packages the primary world reads with its composed hosted documents, and the named world extensions. `puck publish --channel server` turns it into a release.", name: "build") {
             package, output, extensions, tlsFront,
         };
 
         command.SetAction(action: parse => RunBuild(
-            extensions: parse.GetValue(option: extensions) ?? [],
+            extensions: (parse.GetValue(option: extensions) ?? []),
             output: Path.GetFullPath(path: parse.GetRequiredValue(option: output)),
             package: Path.GetFullPath(path: parse.GetRequiredValue(argument: package)),
             tlsFront: parse.GetValue(option: tlsFront)
@@ -50,7 +50,7 @@ public static class WorldHostCommand {
         if (tlsFront && (System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier != "linux-x64")) {
             return CliExit.Refuse(verb: Verb, what: "--tls-front", why: "carries the linux-x64 front, and this machine's runtime is another.");
         }
-        if (!WorldPrepareCommand.TryResolvePrimary(primary: package, entry: out var entry, reason: out var refusal)) {
+        if (!WorldPrepareCommand.TryResolvePrimary(entry: out var entry, primary: package, reason: out var refusal)) {
             return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: package), why: refusal);
         }
         // The hosted documents land in the primary package's directory (WorldHostLayout.DocumentDirectory), so the
@@ -83,11 +83,12 @@ public static class WorldHostCommand {
             // package's directory: the documents' machine content paths resolve beside it, as they do in the repository.
             shipment.Lay(destination: Path.Combine(path1: output, path2: WorldHostLayout.WorldsDirectory), tree: tree, verb: Verb);
             WorldPrepareCommand.WriteDocuments(composed: composed, output: Path.Combine(path1: output, path2: WorldHostLayout.DocumentDirectory(primary: package)));
-            // The silo reads its prewarmed products from the shipping directory beside the executable.
-            PlayerDerivedProducts.Prepare(output: output, agbBios: composed.Needs.AgbBios, guests: [.. composed.Needs.Guests]);
+            // The silo reads its prewarmed products from the shipping directory beside the executable; it presents nothing,
+            // so it carries no map's ground.
+            PlayerDerivedProducts.Prepare(output: output, agbBios: composed.Needs.AgbBios, guests: [.. composed.Needs.Guests], maps: []);
             WorldPrepareCommand.PrepareShading(output: output, sets: composed.ShadeSets);
             if (tlsFront && OperatingSystem.IsLinux()) { FetchTlsFront(output: output); }
-        } catch (Exception exception) when (exception is InvalidOperationException or IOException or HttpRequestException or InvalidDataException) {
+        } catch (Exception exception) when ((exception is InvalidOperationException or IOException or HttpRequestException or InvalidDataException)) {
             Console.Error.WriteLine(value: $"{Verb}: {exception.Message}");
             return 1;
         }
@@ -99,7 +100,7 @@ public static class WorldHostCommand {
         Console.WriteLine(value: $"{Verb}: fetching the TLS front from {TlsFrontUrl}.");
         using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(minutes: 5) };
         var archive = Puck.Abstractions.Retry.RetryAsync(action: () => client.GetByteArrayAsync(requestUri: TlsFrontUrl), attempts: 6, delay: TimeSpan.FromSeconds(seconds: 10),
-            retryable: static exception => exception is HttpRequestException or TaskCanceledException).GetAwaiter().GetResult();
+            retryable: static exception => (exception is HttpRequestException or TaskCanceledException)).GetAwaiter().GetResult();
 
         if (ContentPin.Compute(content: archive).Hex != TlsFrontSha256) { throw new InvalidDataException(message: $"{TlsFrontUrl} does not match its pinned digest."); }
         using var tar = new TarReader(archiveStream: new GZipStream(mode: CompressionMode.Decompress, stream: new MemoryStream(buffer: archive)));
@@ -110,7 +111,7 @@ public static class WorldHostCommand {
 
             _ = Directory.CreateDirectory(path: Path.GetDirectoryName(path: path)!);
             entry.ExtractToFile(destinationFileName: path, overwrite: false);
-            File.SetUnixFileMode(path: path, mode: UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+            File.SetUnixFileMode(mode: UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute, path: path);
             return;
         }
         throw new InvalidDataException(message: $"{TlsFrontUrl} holds no caddy executable.");
@@ -119,7 +120,7 @@ public static class WorldHostCommand {
         var tree = new Argument<string>(name: "tree") { Description = "The signed release tree (`puck channel push` signed its server channel)." };
         var to = new Option<string>(name: "--to") { Description = "The install root.", Required = true };
         var source = new Option<string?>(name: "--source") { Description = "The address the tree is published at; absent, the tree itself." };
-        var command = new Command(name: "fetch", description: "Install a signed host release's payload for this machine's runtime into an install root exactly as a hosting machine does: the installer the release carries, fetched by its pin, installs the release's signed manifest by its pin. Prints the installed version's directory.") { tree, to, source };
+        var command = new Command(description: "Install a signed host release's payload for this machine's runtime into an install root exactly as a hosting machine does: the installer the release carries, fetched by its pin, installs the release's signed manifest by its pin. Prints the installed version's directory.", name: "fetch") { tree, to, source };
 
         command.SetAction(action: async (parse, token) => {
             var root = Path.GetFullPath(path: parse.GetRequiredValue(argument: tree));
@@ -129,7 +130,7 @@ public static class WorldHostCommand {
 
                 Console.Out.WriteLine(value: await release.InstallAsync(cancellationToken: token, installRoot: parse.GetRequiredValue(option: to)).ConfigureAwait(continueOnCapturedContext: false));
                 return 0;
-            } catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException or HttpRequestException or UnauthorizedAccessException) {
+            } catch (Exception exception) when ((exception is IOException or InvalidDataException or InvalidOperationException or HttpRequestException or UnauthorizedAccessException)) {
                 Console.Error.WriteLine(value: $"world host fetch: {exception.Message}");
                 return 1;
             }
@@ -137,7 +138,7 @@ public static class WorldHostCommand {
         return command;
     }
     private static Command Install() {
-        var command = new Command(name: "install", description: $"A hosting machine's bootstrap, run as root from the version its installer installed under {WorldHostLayout.InstallRoot}, with the protected bootstrap (base64 JSON) on standard input: read the retained inputs it pins, check the boot guard under the release lock, write the configuration and credentials, start the sandboxed units and wait for private health (and the TLS front). Exit 0 the candidate is ready, 1 refused or not ready.");
+        var command = new Command(description: $"A hosting machine's bootstrap, run as root from the version its installer installed under {WorldHostLayout.InstallRoot}, with the protected bootstrap (base64 JSON) on standard input: read the retained inputs it pins, check the boot guard under the release lock, write the configuration and credentials, start the sandboxed units and wait for private health (and the TLS front). Exit 0 the candidate is ready, 1 refused or not ready.", name: "install");
 
         command.SetAction(action: async (parse, token) => {
             if (!OperatingSystem.IsLinux()) { return CliExit.Refuse(verb: "world host install", what: "this machine", why: "is not Linux; a hosting machine runs its units under systemd."); }
@@ -145,7 +146,7 @@ public static class WorldHostCommand {
                 var encoded = (await Console.In.ReadToEndAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false)).Trim();
 
                 return await WorldHostInstall.RunAsync(bootstrap: WorldHostBootstrap.Decode(value: encoded), cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
-            } catch (Exception exception) when (exception is not OperationCanceledException) {
+            } catch (Exception exception) when ((exception is not OperationCanceledException)) {
                 Console.Error.WriteLine(value: $"world host install refused: {exception.Message}");
                 return 1;
             }
@@ -156,7 +157,7 @@ public static class WorldHostCommand {
         var silo = new Option<string>(name: "--silo") { Description = "The silo document.", Required = true };
         var mcp = new Option<string?>(name: "--mcp") { Description = "The remote MCP configuration, for a host that exposes the MCP front." };
         var extensions = new Option<string?>(name: "--extensions-dir") { Description = "The one extensions directory to search; absent, the release's own." };
-        var command = new Command(name: "serve", description: "Run the silo a hosting machine serves, with its installed world extensions; its unit runs this.") { silo, mcp, extensions };
+        var command = new Command(description: "Run the silo a hosting machine serves, with its installed world extensions; its unit runs this.", name: "serve") { silo, mcp, extensions };
 
         command.SetAction(action: (parse, token) => Puck.World.Silo.WorldSiloApplication.RunAsync(cancellationToken: token, args: [
             "--silo", parse.GetRequiredValue(option: silo),
@@ -167,7 +168,7 @@ public static class WorldHostCommand {
     }
     private static Command Tls() {
         var machine = new Option<string>(name: "--machine") { Description = "The machine record.", Required = true };
-        var command = new Command(name: "tls", description: "Keep the MCP front's TLS state in the owner's store, and report readiness to systemd once the front may start; its unit runs this.") { machine };
+        var command = new Command(description: "Keep the MCP front's TLS state in the owner's store, and report readiness to systemd once the front may start; its unit runs this.", name: "tls") { machine };
 
         command.SetAction(action: async (parse, token) => {
             if (!OperatingSystem.IsLinux()) { return CliExit.Refuse(verb: "world host tls", what: "this machine", why: "is not Linux."); }
@@ -180,12 +181,12 @@ public static class WorldHostCommand {
     }
     private static Command Guard() {
         var request = new Argument<string>(name: "request") { Description = "The base64 JSON guard request." };
-        var command = new Command(name: "guard", description: $"Refuse a delayed effect whose release operation is no longer current; the caller holds {WorldHostLayout.ReleaseLock}. Exit 0 the effect may run, 1 refused.") { request };
+        var command = new Command(description: $"Refuse a delayed effect whose release operation is no longer current; the caller holds {WorldHostLayout.ReleaseLock}. Exit 0 the effect may run, 1 refused.", name: "guard") { request };
 
         command.SetAction(action: async (parse, token) => {
             try {
                 return await WorldHostGuest.GuardAsync(cancellationToken: token, request: parse.GetRequiredValue(argument: request)).ConfigureAwait(continueOnCapturedContext: false);
-            } catch (Exception exception) when (exception is not OperationCanceledException) {
+            } catch (Exception exception) when ((exception is not OperationCanceledException)) {
                 Console.Error.WriteLine(value: $"world release guest guard refused: {exception.Message}");
                 return 1;
             }
@@ -193,7 +194,7 @@ public static class WorldHostCommand {
         return command;
     }
     private static Command Probe() {
-        var command = new Command(name: "probe", description: "Print the machine's engine, whether its silo runs, its release status and its private health as one JSON object.");
+        var command = new Command(description: "Print the machine's engine, whether its silo runs, its release status and its private health as one JSON object.", name: "probe");
 
         command.SetAction(action: (parse, token) => WorldHostGuest.ProbeAsync(cancellationToken: token));
         return command;
@@ -202,7 +203,7 @@ public static class WorldHostCommand {
         var method = new Argument<string>(name: "method") { Description = "The HTTP method." };
         var path = new Argument<string>(name: "path") { Description = "The release-control route." };
         var timeout = CliOptions.Count(defaultValue: 30, description: "Seconds the request may take, 1 to 3600.", maximum: 3600, minimum: 1, name: "--timeout-seconds");
-        var command = new Command(name: "request", description: "Send one release-control request to the silo on loopback and print its body; a refusal's body goes to standard error. Exit 0 success, 1 failure.") { method, path, timeout };
+        var command = new Command(description: "Send one release-control request to the silo on loopback and print its body; a refusal's body goes to standard error. Exit 0 success, 1 failure.", name: "request") { method, path, timeout };
 
         command.SetAction(action: (parse, token) => WorldHostGuest.RequestAsync(cancellationToken: token, method: parse.GetRequiredValue(argument: method), path: parse.GetRequiredValue(argument: path), timeoutSeconds: parse.GetValue(option: timeout)));
         return command;

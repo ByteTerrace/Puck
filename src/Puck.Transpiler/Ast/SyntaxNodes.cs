@@ -341,6 +341,7 @@ public abstract record ExpressionNode(int Offset = 0, int Length = 0, int Line =
 ) {
     /// <summary>Gets whether explicit parentheses make this value an expression when used as a cell key.</summary>
     public bool Parenthesized { get; init; }
+    internal (int Open, int Close)? Group { get; init; }
 }
 /// <summary>A literal scalar value (string, integer, float, boolean, or null) with optional unit suffix.</summary>
 /// <param name="Value">The parsed raw value object.</param>
@@ -524,9 +525,6 @@ public sealed partial record ChainExpressionNode(
     Line,
     Column
 ) {
-    /// <summary>Gets the comments around each operator, one entry per operator: its <see cref="SyntaxTrivia.BeforeToken"/>
-    /// and <see cref="SyntaxTrivia.AfterToken"/>.</summary>
-    public IReadOnlyList<SyntaxTrivia> Links { get; init; } = [];
     /// <summary>Returns the left-associated operation the operator at <paramref name="index"/> stands for, over the
     /// value of the run before it: the node the parser would have built for that operator, with its span.</summary>
     /// <param name="index">The operator's index.</param>
@@ -541,7 +539,7 @@ public sealed partial record ChainExpressionNode(
         Operator: Operators[index],
         Right: Operands[index + 1]
     ) {
-        Trivia = ((index < Links.Count) ? Links[index] : SyntaxTrivia.None),
+        Trivia = Trivia.TokenLink(index),
     };
     /// <summary>Returns the run as the left-associated operations it stands for, for a consumer that reads two
     /// operands at a time. The result nests as deep as the run is long.</summary>
@@ -554,7 +552,7 @@ public sealed partial record ChainExpressionNode(
         }
         var outer = (BinaryExpressionNode)folded;
 
-        return (outer with { Parenthesized = Parenthesized, Trivia = (Trivia with { AfterToken = outer.Trivia.AfterToken, BeforeToken = outer.Trivia.BeforeToken }) });
+        return (outer with { Parenthesized = Parenthesized, Trivia = (Trivia with { AfterToken = outer.Trivia.AfterToken, BeforeToken = outer.Trivia.BeforeToken, TokenLinks = null }) });
     }
 }
 /// <summary>A run of one prefix operator written over one operand, two or more: <c>not not ready</c>, <c>- -x</c>. It

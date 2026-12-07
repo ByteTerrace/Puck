@@ -10,43 +10,57 @@ namespace Puck.World;
 // Infinity layers use the same admitted mirrors, scene emitters, nested screens and residency retirement as session
 // screens. A plan owns at most eight scenes; the cameras showing it add fitted outputs, never another scene or session.
 public sealed partial class WorldScreenBinder {
-    private readonly Dictionary<(WorldSessionMirror Mirror, int Depth), InfinityRoot> m_infinityRoots = [];
+    private readonly Dictionary<(WorldSessionMirror Mirror, int Depth, object? Viewer), InfinityRoot> m_infinityRoots = [];
     private Dictionary<string, InfinityOutput> m_infinityOutputs = new(comparer: StringComparer.Ordinal);
     private Dictionary<string, InfinityOutput> m_infinityOutputsPrev = new(comparer: StringComparer.Ordinal);
     // Scratch for the roots and consumers one reconcile retires; the binder runs on the presentation thread alone.
-    private readonly List<(WorldSessionMirror Mirror, int Depth)> m_staleInfinityRoots = [];
+    private readonly List<(WorldSessionMirror Mirror, int Depth, object? Viewer)> m_staleInfinityRoots = [];
     private readonly List<string> m_deadInfinityConsumers = [];
 
     private int m_infinityEpoch;
 
     // A routed scene's root is named by the scene, a name spelled only when the root is made.
-    private InfinityRoot InfinityRootOf(WorldSessionMirror mirror, string instance, int depth, string? name, WorldRoutedScene? routed = null) {
-        var key = (mirror, depth);
+    // `access` is what the root's own world is handed through the mirror it is drawn from (RootAccessOf), which a far layer
+    // of that world inherits.
+    private InfinityRoot InfinityRootOf(WorldSessionMirror mirror, string instance, int depth, string? name, WorldSessionAccess access,
+        WorldRoutedScene? routed = null, SessionFeed? feed = null) {
+        // A shared transport mirror can be seen by several admissions. Each plans under its own proof.
+        var viewer = (object?)feed ?? (routed is { Endpoint: null } ? routed : null);
+        var key = (mirror, depth, viewer);
 
         if (!m_infinityRoots.TryGetValue(key: key, value: out var root)) {
             root = new InfinityRoot(depth: depth, instance: instance, mirror: mirror, name: (name ?? RoutedViewName(scene: routed!)));
             m_infinityRoots.Add(key: key, value: root);
         }
+        root.Access = access;
+        var delivery = feed ?? (routed?.Key as SharedGroup)?.Lead;
+        root.Delivery = ReferenceEquals(delivery?.Mirror, mirror) ? delivery : null;
+        root.MirrorAccess = root.Delivery?.Content.Mirror ?? WorldSessionAccess.Everything;
         root.Epoch = m_infinityEpoch;
         FollowInfinity(root: root);
         return root;
     }
+    // What a root's world is handed through the mirror it is drawn from: the boot world and a routed scene of an endpoint
+    // (a seat presented there, or a window its authority proves is handed the whole scene) everything; a scene several
+    // sessions share by scene identity, and a session screen's own session, what their sessions disclose.
+    private static WorldSessionAccess RootAccessOf(WorldRoutedScene scene) => ((scene.Endpoint is not null) ? WorldSessionAccess.Everything : WorldSessionAccess.Disclosed);
+    private static WorldSessionAccess RootAccessOf(SessionFeed feed) => AccessOf(observation: feed.Observation);
     private void ReconcileInfinityRoots() {
         m_infinityEpoch++;
         PublishFarProducts();
         if (Observations.BootEndpoint is { } boot) {
-            _ = InfinityRootOf(boot.Mirror, WorldDefinitionLoader.BootInstanceName, 0, WorldViewGraphs.WorldInstance);
+            _ = InfinityRootOf(boot.Mirror, WorldDefinitionLoader.BootInstanceName, 0, WorldViewGraphs.WorldInstance, WorldSessionAccess.Everything);
         }
         if (Presenter is { } presenter) {
             foreach (var scene in presenter.RoutedScenes) {
                 if (presenter.Presents(scene: scene)) {
-                    _ = InfinityRootOf(scene.Mirror, scene.Authority, 0, name: null, routed: scene);
+                    _ = InfinityRootOf(scene.Mirror, scene.Authority, 0, name: null, access: RootAccessOf(scene: scene), routed: scene);
                 }
             }
         }
         EnsureFeeds();
         foreach (var feed in m_feeds) {
-            _ = InfinityRootOf(feed.Mirror, feed.InstanceName, feed.Depth, feed.RegistrationName);
+            _ = InfinityRootOf(feed.Mirror, feed.InstanceName, feed.Depth, feed.RegistrationName, RootAccessOf(feed: feed), feed: feed);
         }
         m_staleInfinityRoots.Clear();
         foreach (var (key, root) in m_infinityRoots) {
@@ -116,6 +130,10 @@ public sealed partial class WorldScreenBinder {
     }
     private bool InfinityInputsMoved(InfinityRoot root) {
         if ((root.FarVersion != m_farVersion) && root.Plan.Views.Any(predicate: static view => view.Spec.FarProduct)) { return true; }
+        // A root whose own access moved moves whether its world's far layers may draw the product.
+        if (root.PlannedAccess != root.Access) { return true; }
+        if (root.PlannedMirrorAccess != root.MirrorAccess ||
+            !ReferenceEquals(root.PlannedAdmission, root.Delivery?.Hosted.Token)) { return true; }
         foreach (var row in root.Skies) {
             if (!ReferenceEquals(objA: row.Mirror.Definition.Render?.Sky, objB: row.Sky)) { return true; }
         }
@@ -123,8 +141,10 @@ public sealed partial class WorldScreenBinder {
             var hosted = Observations.Infinity(layer: row.Layer, owner: row.Owner);
 
             if (!ReferenceEquals(objA: hosted?.Token, objB: row.Hosted?.Token)
+                || !ReferenceEquals(hosted?.Mirror, row.Hosted?.Mirror)
                 || !ReferenceEquals(objA: hosted?.Observation?.Token, objB: row.Observation?.Token)
                 || (row.Available != (hosted?.Observation is { Ended: false }))
+                || !ReferenceEquals(row.Endpoint, WholeEndpointOf(hosted))
                 // A proof that comes or goes keeps the admission's token, and moves whether a far view may draw the product.
                 || (row.Whole != SeesWhole(access: AccessOf(observation: hosted?.Observation)))) {
                 return true;
@@ -136,12 +156,19 @@ public sealed partial class WorldScreenBinder {
         root.Skies.Clear();
         root.Observations.Clear();
         root.FarWants.Clear();
+        root.PlannedAccess = root.Access;
+        root.PlannedMirrorAccess = root.MirrorAccess;
+        root.PlannedAdmission = root.Delivery?.Hosted.Token;
         root.Skies.Add(item: (root.Mirror, root.Mirror.Definition.Render?.Sky));
-        var owners = new Dictionary<string, (WorldSessionMirror Mirror, string Instance)>(comparer: StringComparer.Ordinal);
+        // Each layer's owner: the world whose sky declares it, the mirror that world is drawn from, and what that mirror is
+        // handed, which a far layer of the owner's own world inherits (it opens no session of its own).
+        var owners = new Dictionary<string, InfinitySource>(comparer: StringComparer.Ordinal);
         var sources = new Dictionary<string, InfinitySource>(comparer: StringComparer.Ordinal);
         var roots = WorldInfinityViewSpecs.Of(root.Mirror.Definition.Render?.Sky);
 
-        foreach (var spec in roots) { owners[WorldViewNames.Sky(layer: spec.Name)] = (root.Mirror, root.Instance); }
+        foreach (var spec in roots) {
+            owners[WorldViewNames.Sky(layer: spec.Name)] = new(root.Mirror, root.Instance, root.Delivery?.Hosted, root.Access);
+        }
         var plan = WorldInfinityViewPlan.Resolve(roots, Children, depth);
 
         foreach (var view in plan.Views) {
@@ -150,34 +177,36 @@ public sealed partial class WorldScreenBinder {
                 ? source.Mirror?.Definition.Render?.Sky?.Layers?.OfType<WorldRenderSkyLayer.Far>()
                     .FirstOrDefault(predicate: layer => (layer.Name == view.Spec.Name))?.Prototypes
                 : null);
-            var ready = ((source.Mirror is not null) && ((source.Hosted is null) || (source.Hosted.Observation is { Ended: false })));
+            var ready = source.Mirror is not null && source.Owner != WorldSessionAccess.None &&
+                (source.Hosted is null || AccessOf(source.Hosted.Observation) != WorldSessionAccess.None) &&
+                (view.Parent is not null || view.Spec.Kind != InfinityViewKind.Far || root.MirrorAccess <= source.Owner);
             var asks = (ready && view.Spec.FarProduct);
             // A view asking for its world's far product draws it only while its session is proven handed that world's
             // whole scene (SeesWhole); handed less, it draws its world as its session delivers it, as any view does, and
             // neither names nor builds a product.
-            var whole = (asks && SeesWhole(access: LayerAccessOf(hosted: source.Hosted)));
+            var whole = (asks && SeesWhole(access: LayerAccessOf(hosted: source.Hosted)) && SeesWhole(access: source.Owner));
             var planned = ((asks && !whole) ? (view with { Spec = (view.Spec with { FarProduct = false }) }) : view);
             // A view drawing its world's far product draws the product once it is built. Until then it draws its
             // fallback while the presentation holds a residency of that world anyway, the product's source (FarSourceOf),
             // and only otherwise the world whole, its own residency then the source.
             if (whole) { root.FarWants[source.Instance!] = source.Hosted; }
 
-            var far = (whole ? FarProductOf(instance: source.Instance!) : null);
+            var far = (whole ? FarProductOf(instance: source.Instance!, mirror: source.Mirror!) : null);
             var waits = (whole && (far is null) && FarWaits(hosted: source.Hosted, instance: source.Instance!));
 
             if (asks) {
                 Console.Out.WriteLine(value: $"[world.far: {root.Name}/{planned.Name} shows '{source.Instance}' {((far is not null) ? "from its far product" : (waits ? "once its far product is built" : (whole ? "whole until its far product is built" : "whole as its session delivers it, which is handed less than its whole scene")))}]");
             }
 
-            if (root.Entries.TryGetValue(key: planned.Name, value: out var held)
-                && (!ready || waits || !ReferenceEquals(objA: held.Mirror, objB: source.Mirror) || !ReferenceEquals(objA: held.Hosted?.Token, objB: source.Hosted?.Token)
-                    || (held.Planned.Spec != planned.Spec) || !held.Prototypes.SequenceEqual(second: (prototypes ?? []))
-                    || !ReferenceEquals(objA: held.Far, objB: far))) {
+            var content = ready && !waits
+                ? ContentOf(root, planned, source.Mirror!, source.Hosted, prototypes, far)
+                : (InfinityContent?)null;
+            if (root.Entries.TryGetValue(key: planned.Name, value: out var held) && held.Identity != content) {
                 _ = root.Entries.Remove(key: planned.Name);
                 LeaveInfinity(entry: held, root: root);
             }
-            if (ready && !waits && !root.Entries.ContainsKey(key: planned.Name)) {
-                root.Entries.Add(key: planned.Name, value: JoinInfinity(root, planned, source.Mirror!, source.Instance!, source.Hosted, prototypes, far));
+            if (content is { } key && !root.Entries.ContainsKey(key: planned.Name)) {
+                root.Entries.Add(key: planned.Name, value: JoinInfinity(root, planned, source, prototypes, key));
             }
         }
         foreach (var (name, entry) in root.Entries.ToArray()) {
@@ -200,14 +229,15 @@ public sealed partial class WorldScreenBinder {
 
         InfinitySource Source(string name, InfinityViewSpec spec) {
             if (sources.TryGetValue(key: name, value: out var cached)) { return cached; }
-            if (!owners.TryGetValue(key: name, value: out var owner)) { return default; }
+            if (!owners.TryGetValue(key: name, value: out var owner) || owner.Instance is not { } ownerInstance) { return default; }
             if (spec.Kind == InfinityViewKind.Far) {
-                cached = new InfinitySource(Hosted: null, Instance: owner.Instance, Mirror: owner.Mirror);
+                cached = owner;
             } else {
-                var hosted = Observations.Infinity(layer: spec.Name, owner: owner.Instance);
+                var hosted = Observations.Infinity(layer: spec.Name, owner: ownerInstance);
 
-                root.Observations.Add(item: new InfinityObservation(owner.Instance, spec.Name, hosted,
-                    hosted?.Observation, (hosted?.Observation is { Ended: false }), SeesWhole(access: AccessOf(observation: hosted?.Observation))));
+                root.Observations.Add(item: new InfinityObservation(ownerInstance, spec.Name, hosted,
+                    hosted?.Observation, (hosted?.Observation is { Ended: false }), SeesWhole(access: AccessOf(observation: hosted?.Observation)),
+                    WholeEndpointOf(hosted)));
                 cached = ((hosted is { InstanceName: { } instance, Observation: { Ended: false } })
                     ? new InfinitySource(hosted.Mirror, instance, hosted)
                     : default);
@@ -223,7 +253,10 @@ public sealed partial class WorldScreenBinder {
             root.Skies.Add(item: (mirror, mirror.Definition.Render?.Sky));
             var children = WorldInfinityViewSpecs.Of(mirror.Definition.Render?.Sky);
 
-            foreach (var child in children) { owners[WorldViewNames.NestedSky(name, child.Name)] = (mirror, source.Instance!); }
+            foreach (var child in children) {
+                owners[WorldViewNames.NestedSky(name, child.Name)] = spec.Kind == InfinityViewKind.Far
+                    ? source : source with { Owner = LayerAccessOf(hosted: source.Hosted) };
+            }
             return children;
         }
     }
@@ -234,21 +267,23 @@ public sealed partial class WorldScreenBinder {
     // every holder's consumers'. JoinInfinity and LeaveInfinity are the only doors an entry enters or leaves a root by.
     private readonly Dictionary<InfinityContent, InfinityEntry> m_infinityContents = [];
 
-    private static InfinityContent ContentOf(InfinityRoot root, WorldInfinityView planned, WorldSessionMirror mirror,
+    private InfinityContent ContentOf(InfinityRoot root, WorldInfinityView planned, WorldSessionMirror mirror,
         WorldObservedSession? hosted, IReadOnlyList<string>? prototypes, SdfFarProduct? far) => new(
             Far: far,
             Mirror: mirror,
             Hosted: hosted?.Token,
             Spec: planned.Spec,
+            RootAccess: root.Access,
+            Viewer: SeesWhole(root.Access) ? null : root,
+            Endpoint: InfinityEndpointOf(planned, hosted, far),
             Prototypes: string.Join(separator: '\n', values: (prototypes ?? [])),
+            Path: planned.Name,
             ScreenDepth: (((planned.Spec.Kind == InfinityViewKind.World) && (mirror.Definition.Screens.Count != 0)) ? (root.Depth + planned.Depth) : -1));
     // The entry of a planned layer's content, made by the first root that plans it and joined by every other.
-    private InfinityEntry JoinInfinity(InfinityRoot root, WorldInfinityView planned, WorldSessionMirror mirror,
-        string instance, WorldObservedSession? hosted, IReadOnlyList<string>? prototypes, SdfFarProduct? far) {
-        var content = ContentOf(far: far, hosted: hosted, mirror: mirror, planned: planned, prototypes: prototypes, root: root);
-
+    private InfinityEntry JoinInfinity(InfinityRoot root, WorldInfinityView planned, InfinitySource source,
+        IReadOnlyList<string>? prototypes, InfinityContent content) {
         if (!m_infinityContents.TryGetValue(key: content, value: out var entry)) {
-            entry = CreateInfinity(root, planned, mirror, instance, hosted, prototypes, far);
+            entry = CreateInfinity(root, planned, source, prototypes, content);
             entry.Identity = content;
             m_infinityContents.Add(key: content, value: entry);
         }
@@ -270,28 +305,19 @@ public sealed partial class WorldScreenBinder {
     // A layer's entry. A layer that draws its world's far product composes that product alone, and the world's own session
     // emitter only dresses its frames with that world's sky, lights and exposure, holding none of the world (no prototype,
     // so no placement, body, stamp or screen); it films no camera screen and measures no envelope.
-    private InfinityEntry CreateInfinity(InfinityRoot root, WorldInfinityView planned, WorldSessionMirror mirror,
-        string instance, WorldObservedSession? hosted, IReadOnlyList<string>? prototypes, SdfFarProduct? far) {
+    private InfinityEntry CreateInfinity(InfinityRoot root, WorldInfinityView planned, InfinitySource source,
+        IReadOnlyList<string>? prototypes, InfinityContent content) {
+        var mirror = content.Mirror;
+        var instance = source.Instance!;
+        var far = content.Far;
         var name = ((root.Name == WorldViewGraphs.WorldInstance) ? planned.Name : ((root.Name + Puck.State.GeneratedName.Joiner) + planned.Name));
-        var emitter = new WorldSessionSceneEmitter(mirror: mirror, effectiveCameraName: null, domains: m_domains, jobs: m_stamps.Jobs,
-            onlyPrototypes: ((far is not null)
-                ? FarDresserPrototypes
-                : ((planned.Spec.Kind == InfinityViewKind.Far) ? new HashSet<string>(collection: (prototypes ?? []), comparer: StringComparer.Ordinal) : null))) {
-            SkyLayers = SkyLayers,
-            Session = Settings,
-        };
-        var entry = new InfinityEntry(current: Current, emitter: emitter, hosted: hosted, instance: instance, mirror: mirror, name: name, planned: planned, prototypes: (prototypes ?? []), root: root) {
+        var entry = new InfinityEntry(current: Current, hosted: source.Hosted, instance: instance, mirror: mirror, name: name,
+            planned: planned, prototypes: (prototypes ?? []), ownerAccess: planned.Spec.Kind == InfinityViewKind.Far ? source.Owner : WorldSessionAccess.Everything) {
             Far = far,
+            Endpoint = content.Endpoint,
         };
 
-        // The shown world's air and keyed looks read the height of the cameras the layer is fitted to, not its default camera.
-        emitter.ViewPointOf = entry.FirstViewPoint;
-        var scene = new WorldInfinityViewScene(emitter, () => entry.Views, planned.Spec) {
-            FitSkyViews = (views, sky, width, height) => FilmInfinity(entry: entry, height: height, sky: sky, views: views, width: width),
-        };
-
-        entry.Source = new SdfCompositionFrameSource(dresser: scene, emitters: ((far is not null) ? [new WorldFarProductEmitter(product: far)] : [emitter]), storage: SdfCompositionFrameSource.ProcessStorage);
-        entry.Scene = scene;
+        if (entry.Endpoint is null) { MakeInfinitySource(entry: entry); }
         if ((far is null) && (planned.Spec.Kind == InfinityViewKind.World)) {
             var screens = new WorldNestedScreens<SessionFeed>(definition: () => mirror.Definition,
                 depth: (root.Depth + planned.Depth), head: name, shares: SharesProducer, world: instance);
@@ -301,7 +327,7 @@ public sealed partial class WorldScreenBinder {
                 () => ((entry.Views.Count == 0) ? null : entry.Views[0].Camera), null, null) { Infinity = entry });
             m_accessBindingsVersion++;
         }
-        if ((far is null) && (Observations.EnvelopeOf(instance: instance) is { } envelope)) {
+        if ((far is null) && entry.Emitter is { } emitter && (Observations.EnvelopeOf(instance: instance) is { } envelope)) {
             entry.Envelope = envelope.Configure(
                 measure: candidate => ((entry.Hosted is not { } session) ? emitter.MeasureCandidate(candidate: candidate)
                     : ((session.Observation?.Disclose(arg: candidate) is { } disclosed) ? emitter.MeasureCandidate(candidate: disclosed) : default)));
@@ -310,7 +336,43 @@ public sealed partial class WorldScreenBinder {
         m_infinityEntriesMoved = true;
         return entry;
     }
+    private void MakeInfinitySource(InfinityEntry entry) {
+        var spec = entry.Planned.Spec;
+        var emitter = new WorldSessionSceneEmitter(mirror: entry.Mirror, effectiveCameraName: null, domains: m_domains, jobs: m_stamps.Jobs,
+            onlyPrototypes: entry.Far is not null
+                ? FarDresserPrototypes
+                : spec.Kind == InfinityViewKind.Far ? new HashSet<string>(entry.Prototypes, StringComparer.Ordinal) : null) {
+            SkyLayers = SkyLayers,
+            Session = Settings,
+            ViewPointOf = entry.FirstViewPoint,
+        };
+        var scene = new WorldInfinityViewScene(emitter, () => entry.Views, spec) {
+            FitSkyViews = (views, sky, width, height) => FilmInfinity(entry: entry, height: height, sky: sky, views: views, width: width),
+        };
+        entry.Emitter = emitter;
+        entry.Scene = scene;
+        entry.Source = new SdfCompositionFrameSource(dresser: scene,
+            emitters: entry.Far is { } far ? [new WorldFarProductEmitter(product: far)] : [emitter],
+            storage: SdfCompositionFrameSource.ProcessStorage);
+    }
+
+    private static WorldAuthorityEndpoint? WholeEndpointOf(WorldObservedSession? hosted) =>
+        hosted?.Observation is { Ended: false, CanObserve: true, Window: { } endpoint, Proof.SharesAuthority: true } ? endpoint : null;
+
+    private WorldAuthorityEndpoint? InfinityEndpointOf(WorldInfinityView planned, WorldObservedSession? hosted, SdfFarProduct? far) =>
+        far is null && planned.Spec.Kind == InfinityViewKind.World && Presenter is not null ? WholeEndpointOf(hosted) : null;
+
     private SdfWorldResidency? InfinityResidencyOf(InfinityEntry entry) {
+        if (entry.Endpoint is not null) {
+            // An endpoint exposes the whole authority's scene. Charge that access before selecting or creating the
+            // residency, then CoversInfinityFrames checks both of the actual frame deliveries before it can draw.
+            if (!entry.Content.MayMake(access: entry.Access.Level, product: true) ||
+                !ReferenceEquals(entry.Endpoint, WholeEndpointOf(entry.Hosted))) { return null; }
+            if (ReferenceEquals(entry.Endpoint, Observations.BootEndpoint)) { return ViewHost; }
+            return ViewHost is { } viewHost && entry.Windows.Values.FirstOrDefault(static window => window.Index >= 0) is { } window
+                ? RoutedResidencyOf(host: viewHost, scene: window.Scene)
+                : null;
+        }
         if (entry.Residency is { } held) { return held; }
         if ((m_viewPipelines is null) || (entry.Source is not { } source) || !entry.Content.MayMake(access: entry.Access.Level, product: (entry.Far is not null))) { return null; }
         entry.Content.Made(product: (entry.Far is not null));
@@ -324,13 +386,19 @@ public sealed partial class WorldScreenBinder {
             screenSources: new InfinityScreenSources(entry: entry));
 
         entry.Residency = residency;
+        if (ViewHost is { } host) { residency.FollowShaderReload(publisher: host); }
         RegisterViewWork(lifetime: residency.WorkLifetime, name: entry.Name, transforms: source.MovedTransforms, work: residency.Work);
         return residency;
     }
     private bool TryResolveInfinityView(string name, out SdfWorldView view) {
         view = default;
         if (!m_infinityOutputs.TryGetValue(key: name, value: out var output) || (InfinityResidencyOf(entry: output.Entry) is not { } residency)) { return false; }
-        view = new SdfWorldView(Residency: residency, View: output.Index);
+        var entry = output.Entry;
+        var index = entry.Endpoint is null ? output.Index
+            : ReferenceEquals(entry.Endpoint, Observations.BootEndpoint) ? entry.HostIndices.GetValueOrDefault(output.Index, -1)
+            : entry.Windows.GetValueOrDefault(output.Index)?.Index ?? -1;
+        if (index < 0) { return false; }
+        view = new SdfWorldView(Residency: residency, View: index);
         return true;
     }
     private void ReleaseInfinity(InfinityEntry entry) {
@@ -342,7 +410,9 @@ public sealed partial class WorldScreenBinder {
         }
         entry.Access.Close();
         entry.Envelope?.Dispose();
-        entry.Emitter.Dispose();
+        foreach (var window in entry.Windows.Values) { window.Dispose(); }
+        entry.Windows.Clear();
+        entry.Emitter?.Dispose();
         if (entry.Residency is { } residency) {
             UnregisterViewWork(name: entry.Name);
             residency.Dispose();
@@ -384,6 +454,14 @@ public sealed partial class WorldScreenBinder {
         public string Name { get; } = name;
 
         public int Epoch { get; set; }
+        // What the root's world is handed through its mirror (RootAccessOf), as the latest reconcile set it and as the
+        // plan was made at.
+        public WorldSessionAccess Access { get; set; } = WorldSessionAccess.Everything;
+        public WorldSessionAccess PlannedAccess { get; set; } = WorldSessionAccess.Everything;
+        public SessionFeed? Delivery { get; set; }
+        public WorldSessionAccess MirrorAccess { get; set; }
+        public WorldSessionAccess PlannedMirrorAccess { get; set; }
+        public object? PlannedAdmission { get; set; }
 
         public int NestingDepth { get; set; } = -1;
         // The far products' version the plan was made at (m_farVersion).
@@ -412,12 +490,11 @@ public sealed partial class WorldScreenBinder {
             return plan;
         }
     }
-    private sealed class InfinityEntry(InfinityRoot root, WorldInfinityView planned, WorldSessionMirror mirror, string instance,
-        WorldObservedSession? hosted, string name, WorldSessionSceneEmitter emitter, IReadOnlyList<string> prototypes,
-        Func<WorldObservedSession?, WorldObservedSession?> current) {
-        // The root that made the entry, which names it and holds its nested cameras' consumers.
-        public InfinityRoot Root { get; } = root;
-        // Every root that plans the entry's content (JoinInfinity), the maker among them while it does.
+    private sealed class InfinityEntry(WorldInfinityView planned, WorldSessionMirror mirror, string instance,
+        WorldObservedSession? hosted, string name, IReadOnlyList<string> prototypes,
+        Func<WorldObservedSession?, WorldObservedSession?> current, WorldSessionAccess ownerAccess) {
+        // A current root supplies the nested camera plan as long as the entry has readers.
+        public InfinityRoot Root => Roots[0];
         public List<InfinityRoot> Roots { get; } = [];
         public InfinityContent Identity { get; set; }
         public WorldInfinityView Planned { get; } = planned;
@@ -426,7 +503,12 @@ public sealed partial class WorldScreenBinder {
         // The layer's session as the last collect published it.
         public WorldObservedSession? Hosted => current(arg: hosted);
         public string Name { get; } = name;
-        public WorldSessionSceneEmitter Emitter { get; } = emitter;
+        public WorldSessionSceneEmitter? Emitter { get; set; }
+        public long FrameSharedAt = -1L;
+        public bool FrameShared;
+        public WorldAuthorityEndpoint? Endpoint { get; init; }
+        public Dictionary<int, WorldRoutedWindow> Windows { get; } = [];
+        public Dictionary<int, int> HostIndices { get; } = [];
         public IReadOnlyList<string> Prototypes { get; } = prototypes;
         public List<SdfViewSnapshot> Views { get; } = [];
         // Where the first consuming camera stands in the shown world, or null before a consumer fits the layer.
@@ -439,8 +521,9 @@ public sealed partial class WorldScreenBinder {
         public SdfFarProduct? Far { get; init; }
         // The layer's access to its destination and what its residency may render (ContentAccess), both settled once a
         // frame (SettleSessionRoutes) and first as the entry is made.
-        public WorldViewerAccess Access { get; } = SettledAccess(hosted: hosted);
-        public ContentAccess Content { get; } = new(level: LayerAccessOf(hosted: hosted), mirror: mirror);
+        public WorldSessionAccess AccessLevel => InheritedAccess(Hosted, ownerAccess);
+        public WorldViewerAccess Access { get; } = SettledAccess(hosted, ownerAccess);
+        public ContentAccess Content { get; } = new(level: InheritedAccess(hosted, ownerAccess), mirror: mirror);
         public WorldNestedScreens<SessionFeed>? Screens { get; set; }
         public SdfCompositionFrameSource? Source { get; set; }
         // The dresser Source composes through, whose frames claim their programs until the entry is released.
@@ -474,11 +557,15 @@ public sealed partial class WorldScreenBinder {
             return fit;
         }
     }
-    private readonly record struct InfinitySource(WorldSessionMirror? Mirror, string? Instance, WorldObservedSession? Hosted);
+    // Owner: what the declaring world's mirror is handed, which gates a far layer's product; Everything for a layer that
+    // opens a session of its own, whose session gates it (Hosted).
+    private readonly record struct InfinitySource(WorldSessionMirror? Mirror, string? Instance, WorldObservedSession? Hosted, WorldSessionAccess Owner = WorldSessionAccess.Everything);
     private readonly record struct InfinityObservation(string Owner, string Layer, WorldObservedSession? Hosted,
-        WorldObservationAdmission? Observation, bool Available, bool Whole);
+        WorldObservationAdmission? Observation, bool Available, bool Whole, WorldAuthorityEndpoint? Endpoint);
     private readonly record struct InfinityOutput(InfinityEntry Entry, int Index);
-    private readonly record struct InfinityContent(SdfFarProduct? Far, WorldSessionMirror Mirror, object? Hosted, InfinityViewSpec Spec, string Prototypes, int ScreenDepth);
+    private readonly record struct InfinityContent(SdfFarProduct? Far, WorldSessionMirror Mirror, object? Hosted, InfinityViewSpec Spec,
+        WorldSessionAccess RootAccess, InfinityRoot? Viewer,
+        WorldAuthorityEndpoint? Endpoint, string Prototypes, string Path, int ScreenDepth);
     private sealed class InfinityScreenSources(InfinityEntry entry) : ISdfScreenSources {
         public IReadOnlyList<int> Screens => ScreensOf(definition: entry.Mirror.Definition);
 

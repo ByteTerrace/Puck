@@ -52,6 +52,17 @@ public readonly record struct SdfScreenBrightness(float Luminance, float Adaptat
     /// no adaptation.</summary>
     public static SdfScreenBrightness Default => new(Adaptation: 0f, Luminance: SdfScreenEmission.DefaultLuminance, WindowAdaptation: 0f);
 }
+/// <summary>A captured view's mapping from each screen slot to the instance it shows.</summary>
+public interface ISdfViewScreens {
+    static ISdfViewScreens Empty { get; } = new NoScreens();
+
+    string? InstanceOf(int screen);
+
+    private sealed class NoScreens : ISdfViewScreens {
+        public string? InstanceOf(int screen) => null;
+    }
+}
+
 /// <summary>
 /// What each diegetic screen an <see cref="SdfWorldResidency"/> renders shows: the render-graph instance whose image it
 /// samples in each view, a source's or a view's, the mapping its face is drawn from, and the light it casts into the

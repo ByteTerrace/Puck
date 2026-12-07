@@ -484,7 +484,7 @@ Values: `flashlightCarry`, `flashlightLength`, `flashlightRadius`.
 | `groundSurface(color)` | Flat turf and relieved patches share one world-space material, including the noise phase at their seam. |
 | `rockCutNormal(c)` |  |
 | `rockCutRotation(c)` |  |
-| `mossyRock(id, colors = limestoneRock)` | A stylized boulder: a chunky block and a lower shoulder bevelled by flat cuts into broad planes and chamfers, seated about a quarter of its height into the ground. |
+| `mossyRock(id, colors = limestoneRock, stone = [0.9, 0.6, 0.7], mottling = 0.55, mossFrom = 0.36, mossEdge = 0.22)` | A stylized boulder: a chunky block and a lower shoulder bevelled by flat cuts into broad planes and chamfers, seated about a quarter of its height into the ground. |
 | `canopy(low, high, seed, scale, turn, crease, drift)` | The canopy colours a whole crown as one mass, never one value per lobe: the lit middle value darkens toward 'low' on faces turned down and in the creases where lobes meet, and lightens toward 'high' on faces turned up, broken by soft world-space patches about 1 / 'scale' metres across so neighbouring trees never band alike. |
 | `canopySurface(leaves, seed)` |  |
 | `leanTurn(lean)` | A tree's rows are written in a tree frame a half turn about up from its creation's, as a terrain sector's are (terrain.puck): treePoint is where a row's point stands in the creation once tipped by 'lean' (radians about the tree frame's Z, through the foot). |
@@ -796,6 +796,12 @@ Values: `barkUpright`.
 
 Values: `brickVideo`, `advancedBrickVideo`, `deckVideo`, `deckDeviceName`, `devicePadKit`, `deviceRoute`, `heldDeviceRoute`, `deckRoute`.
 
+## maps.puck
+
+| Declaration | What it does |
+|---|---|
+| `minimapPanel(id, span = 90, size = 0.3, body = 0)` | A HUD panel, for a 'hud' section's 'panels', showing the world from above round body 'body' (an entity index, 0 the first) in the window's top-right corner: 'span' metres across, north up, every other live body a dot and 'body' an arrow pointing the way it faces. |
+
 ## market.puck
 
 | Declaration | What it does |
@@ -902,6 +908,8 @@ Values: `screenStandby`, `panelTilt`, `panelGlassHalf`, `panelGlassAt`, `panelGl
 | `quadraticPoint(a, b, c, t)` | A quadratic Bezier's point at t in [0, 1], for controls of any dimension (arrays add element-wise). |
 | `cubicWeights(t)` | The cubic Bernstein weights at t: what each of a cubic Bezier's four control points contributes to its point there. |
 | `cubicFit(first, last, points, params, stiffness)` | The four control points of the cubic Bezier from 'first' to 'last' that passes nearest 'points', each taken at its parameter in 'params' (in [0, 1], one for each point), for controls of any dimension. |
+| `coursePoint(points, i, t)` | The point at share 't' (0 to 1) along span 'i', from 'points[i]' to 'points[i + 1]', of the smooth course 'course' draws through 'points'. |
+| `course(points, steps)` | A smooth course through 'points' (vectors of any dimension): the Catmull-Rom curve through them, the end points repeated, sampled 'steps' times a span and closed with the last point. |
 | `loopItem(items, i)` | The item of a list at index i read round the list as a loop, so -1 is the last and the length is the first. |
 | `indexed(items)` | A list's items, each with its place in the list as 'index'. |
 | `vectorLength(v)` | Vectors of any dimension: the length and the unit vector (the zero vector stays zero). |
@@ -1146,9 +1154,10 @@ Values: `travelCurves`.
 | `scatterVariant(prototype, weight = 1, scaleRange = [1, 1], materialOffset = 0)` | Weighted prototype variant entry accepted in a scatter block's 'variants' list, with optional per-variant scale range and zero-bake palette 'materialOffset'. |
 | `scatterRandom(stream = 0)` | A seeded number in [0, 1) for the sample a scatter program is evaluating: one hash of the sample's id and its placement's seed, offset by 'stream', so each stream (a scale, a yaw, a palette pick) draws independently and the authority and every presentation draw the same value. |
 | `terrainBandScatterDensity(band, breakup = terrainBreakup, slope = surface.slope, altitude = surface.altitude, curvature = surface.curvature, position = surface.position, footprint = surface.footprint)` | Evaluates a 'terrainBand' record (slope, periodic altitude, curvature, and breakup) as a spatial density mask in [0, 1], matching 'terrainMaterial' so placement and ground appearance share one authored rule. |
-| `groundScatter(bounds, minSpacing, cellSize = 32, streamRadius = 96, program = { density: 1 }, variants = [], alignToSurface = 0.5, randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, seed = 0, stateTable = "", maxPerCell = 256)` | Emits a planar surface- or slab-following procedural scatter block inside a placement. |
-| `radialScatter(radius, minSpacing, altitudeMin = -4, altitudeMax = 12, cellSize = 32, streamRadius = 96, program = { density: 1 }, variants = [], alignToSurface = 1, randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, seed = 0, stateTable = "", maxPerCell = 256)` | Emits a spherical/radial procedural scatter block (for moons and round bodies) inside a placement. |
-| `volumeScatter(bounds, minSpacing, cellSize = 32, streamRadius = 96, program = { density: 1 }, variants = [], randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, seed = 0, stateTable = "", maxPerCell = 256)` | Emits a full 3D volumetric progressive blue-noise scatter block inside a placement. |
+| `scatterShared(streamRadius, thinFrom, thinTo, thinShrink, seed, stateTable, variants, program)` | The fields every scatter block below shares: how far it streams and how a view thins it, then its seed, state table, variants and program. |
+| `groundScatter(bounds, minSpacing, cellSize = 32, streamRadius = 0, program = { density: 1 }, variants = [], alignToSurface = 0.5, randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, thinShrink = 0, seed = 0, stateTable = "", maxPerCell = 256)` | Emits a planar surface- or slab-following procedural scatter block inside a placement. |
+| `radialScatter(radius, minSpacing, altitudeMin = -4, altitudeMax = 12, cellSize = 32, streamRadius = 0, program = { density: 1 }, variants = [], alignToSurface = 1, randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, thinShrink = 0, seed = 0, stateTable = "", maxPerCell = 256)` | Emits a spherical/radial procedural scatter block (for moons and round bodies) inside a placement. |
+| `volumeScatter(bounds, minSpacing, cellSize = 32, streamRadius = 0, program = { density: 1 }, variants = [], randomYaw = 360, maxTiltDegrees = 0, thinFrom = 0, thinTo = 0, thinShrink = 0, seed = 0, stateTable = "", maxPerCell = 256)` | Emits a full 3D volumetric progressive blue-noise scatter block inside a placement. |
 
 ## sealed.puck
 
@@ -1299,7 +1308,7 @@ Values: `sizeTunnelRock`, `sizeTunnelRockDeep`, `sizeTunnelFloor`, `sizeTunnelTr
 | `sunIlluminance(clock, peak = 100000)` | The sun's illuminance through the day, keyed every hour on 'clock': what 'dayCycle' keys the light named 'key' by. |
 | `nightStars(clock)` | The stars' opacity through the day, keyed on 'clock' at the hours of 'daySkyHours': what 'dayCycle' keys its star layer by. |
 | `sunDirection(h, heading, noonElevation)` | The direction the sun's light travels at clock hour 'h': due east of 'heading' degrees at six, 'noonElevation' degrees up at noon. |
-| `dayCycle(clock = "day", daySeconds = 1440, start = 10, noonElevation = 60, heading = 0, peak = 100000, noonColor = "#FFF0DC", horizonColor = "#FFB278", cloudiness = 0.25, cloudTier = low, daystar = null, sunDistance = 15000, sunRadius = 140, softness = 0.2, illuminance = null, moonPeak = 0.25, moonColor = "#C8D4FF", moonAngularRadius = 0.11, nightLuminance = 2, starLuminance = 2, starDensity = 48, starBrightness = 1.2, starSeed = 7, starOpacity = 0, bodies = [], space = [], airOpacity = 1, cloudOpacity = 1, otherLights = [])` | The time of day as one clock: a sun that circles the world once a day, and the sky about it ('clearDay''s gradient, disc and clouds, and stars that come out at night behind them), all on a state clock whose row of the same name holds the day's phase, advancing one day every 'daySeconds'. |
+| `dayCycle(clock = "day", daySeconds = 1440, start = 10, noonElevation = 60, heading = 0, peak = 100000, noonColor = "#FFF0DC", horizonColor = "#FFB278", cloudiness = 0.25, cloudTier = low, daystar = null, sunDistance = 15000, sunRadius = 140, softness = 0.2, illuminance = null, moonPeak = 0.25, moonColor = "#C8D4FF", moonAngularRadius = 0.11, nightLuminance = 2, starLuminance = 2, starDensity = 48, starBrightness = 1.2, starSeed = 7, starOpacity = 0, bodies = [], space = [], airOpacity = 1, cloudOpacity = 1, otherLights = [], cloudScale = 2, cloudSoftness = 0.3)` | The time of day as one clock: a sun that circles the world once a day, and the sky about it ('clearDay''s gradient, disc and clouds, and stars that come out at night behind them), all on a state clock whose row of the same name holds the day's phase, advancing one day every 'daySeconds'. |
 | `clearDayAir()` | A clear day's air: a light fog in-scattering the sky, thin enough that terrain 500 to 750 m out keeps about two thirds of its light and a 6 km draw distance fades to sky. |
 | `overcastAir()` | An overcast day's air: a denser fog in-scattering the sky. |
 
@@ -1346,6 +1355,7 @@ Values: `styledMark`, `celStyle`, `celHardStyle`, `continuousStyle`, `plainLook`
 | `sectorTurn(q)` |  |
 | `sectorYaw(compass)` |  |
 | `terrainMass(label, foot, peak, radial, across, offset = 0, sink = 0.3, exponent = 2, material = 0)` | One wall mass: an ellipsoid (exponent 2) or a cliffier superellipsoid sunk below the floor plane, so that the floor plane cuts it at 'foot' from the ring's centre and it rises to 'peak' above that plane. |
+| `terrainPeak(label, foot, peak, radial, across, offset = 0, taper = 0.2, material = 0)` | A straight-flanked mass in the sector frame, where terrainMass is a dome: a prism 'across' to each side along the ring and 'radial' deep, its near edge 'foot' from the centre, standing 'peak' over the floor. |
 | `terrainBasin(label, lateral, radial, y, radii)` | A bowl cut into the masses composed before it (a lake's basin): an ellipsoid of half-extents 'radii' centred 'lateral' along the ring and 'radial' out from its centre at height 'y'. |
 | `terrainCut(cut)` | A trough or channel cut into the masses composed before it: a box of half-extents 'half' at 'position', turned by the quaternion 'rotation' and rounded by 'rounding', its cut face wearing 'material'. |
 | `terrainFloorCut(top, below = 10, reach = 2000)` | The floor plane's cut through a sector: everything composed before it is intersected with the slab from 'below' under the floor plane up to 'top', so the masses' buried halves neither bake nor size the sector's lattice. |
@@ -1366,6 +1376,8 @@ Values: `styledMark`, `celStyle`, `celHardStyle`, `continuousStyle`, `plainLook`
 | `terrainWrap(value, period)` |  |
 | `terrainMask(i, use, slope, altitude, curvature, breakup, jitter, footprint, amount, slopeLo, slopeHi, slopeWidth, altitudeLo, altitudeHi, altitudeWidth, period, curvatureLo, curvatureHi, curvatureWidth)` |  |
 | `terrain(color0, color1, color2, color3, amount, roughness, specular, slopeLo, slopeHi, slopeWidth, altitudeLo, altitudeHi, altitudeWidth, period, curvatureLo, curvatureHi, curvatureWidth, scale, jitter, variation, seed, radius = 0, count = 4, use0 = 7, use1 = 7, use2 = 7, use3 = 7, world = 0, radial = 0)` |  |
+| `terrainJoints(width, seed, joint = 0.3, variation = 0.1, line = 0.14, steep = 40)` | Columnar jointing, as cooled lava cracks: the surface's plan position picks a polygonal cell 'width' metres across, the same up the whole height of a face, so a steep face reads as standing columns and a level top as their ends. |
+| `terrainPatch(color, frequency, seed, lo, hi, amount = 1, flat = 24, flatWidth = 6)` | A patch of ground paint: 'color' laid at 'amount' where a lattice of 'frequency' cells a metre (seeded 'seed') rises from 'lo' to 'hi', on what lies flatter than 'flat' degrees (soft over 'flatWidth'). |
 | `terrainBand(color, amount = 1, roughness = 0.95, specular = 0.02, slope = [0 - terrainOpen, terrainOpen], slopeWidth = 6, altitude = [ 0 - terrainOpen terrainOpen ], altitudeWidth = 2, period = 0, curvature = [0 - terrainOpen, terrainOpen], curvatureWidth = 0.02)` |  |
 | `terrainMaterial(base, bands, breakup = terrainBreakup, world = 0, radial = 0, radius = 0)` | Lays bands (one to four terrainBand records, the first lowest) and a breakup on a palette row, after whatever program the row already runs: a cel style's light response keeps working, and a surface treatment the row carries is the material the bands lay over. |
 | `terrainPadded(bands)` | The bands padded to four with empty ones, so every column the program reads has four entries. |

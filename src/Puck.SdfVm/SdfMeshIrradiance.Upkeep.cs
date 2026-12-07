@@ -182,6 +182,7 @@ public sealed partial class SdfMeshIrradiance {
                 Counters.Count(kind: RefillSteps);
                 if (index >= composed) {
                     m_refillOwed = false;
+                    SettleGeometryPayments();
                     return;
                 }
             }

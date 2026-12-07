@@ -145,39 +145,42 @@ public static partial class PuckPrinter {
 
         // A run of one operator level as its operands and operators: a chain's own, or a binary operation's left spine
         // of the same level.
-        private static (List<ExpressionNode> Operands, List<string> Operators) FlattenChain(ExpressionNode run) {
-            if (run is ChainExpressionNode chain) { return ([.. chain.Operands], [.. chain.Operators]); }
+        private static (IReadOnlyList<ExpressionNode> Operands, IReadOnlyList<string> Operators, IReadOnlyList<SyntaxTrivia> Links) FlattenChain(ExpressionNode run) {
+            if (run is ChainExpressionNode chain) { return (chain.Operands, chain.Operators, []); }
             var binary = (BinaryExpressionNode)run;
             var precedence = Precedence(@operator: binary);
             var operands = new List<ExpressionNode> { binary.Right };
             var operators = new List<string> { binary.Operator };
+            var links = new List<SyntaxTrivia> { binary.Trivia };
             var current = binary.Left;
 
             while (current is BinaryExpressionNode link && !link.Parenthesized && Precedence(link) == precedence &&
                 !ExpressionOperators.IsComparisonChain(link.Operator, operators[^1])) {
                 operands.Add(item: link.Right);
                 operators.Add(item: link.Operator);
+                links.Add(link.Trivia);
                 current = link.Left;
             }
             operands.Add(item: current);
             operands.Reverse();
             operators.Reverse();
+            links.Reverse();
 
-            return (operands, operators);
+            return (operands, operators, links);
         }
         // `a + b + c`, one operator level read left to right, as one operand a line with each operator ending the
         // line before the operand it joins. The parentheses are the flat printer's, operand by operand.
         private void BrokenChain(ExpressionNode run, int level) {
             var precedence = Precedence(@operator: run);
-            var (operands, operators) = FlattenChain(run: run);
+            var (operands, operators, links) = FlattenChain(run: run);
             Operand(
                 level: level,
                 operand: operands[0],
                 parenthesize: GroupsOnLeft(operands[0], operators[0])
             );
             for (var index = 1; (index < operands.Count); index++) {
-                m_builder.Append(value: ' ').Append(value: operators[(index - 1)]);
-                Break(level: (level + 1));
+                var link = run is ChainExpressionNode ? run.Trivia.TokenLink(index - 1) : links[index - 1];
+                Join(operators[index - 1], link, index == 1 ? level : level + 1, level + 1, broken: true);
                 Operand(
                     level: (level + 1),
                     operand: operands[index],
@@ -186,7 +189,7 @@ public static partial class PuckPrinter {
             }
         }
         // `c ? a : d ? b : e` as one arm a line, `c ? a :`, with the last line the final otherwise.
-        private void BrokenConditional(ConditionalExpressionNode conditional, int level) {
+        private void Conditional(ConditionalExpressionNode conditional, int level, bool broken) {
             var arm = conditional;
             var armLevel = level;
 
@@ -196,22 +199,24 @@ public static partial class PuckPrinter {
                     operand: arm.Condition,
                     parenthesize: (Precedence(@operator: arm.Condition) <= PuckParser.ConditionalLevel)
                 );
-                m_builder.Append(value: " ? ");
+                var trueLink = arm.Trivia.TokenLink(0);
+                var trueLevel = broken ? level + 1 : Math.Max(armLevel, PartLevel(trueLink.AfterToken, level));
+                Join("?", trueLink, armLevel, trueLevel);
                 Operand(
-                    level: (level + 1),
+                    level: trueLevel,
                     operand: arm.WhenTrue,
                     parenthesize: (Precedence(@operator: arm.WhenTrue) <= PuckParser.ConditionalLevel)
                 );
-                m_builder.Append(value: " :");
-                Break(level: (level + 1));
-                armLevel = (level + 1);
-                if ((arm.WhenFalse is ConditionalExpressionNode next) && !next.Parenthesized) {
+                var falseLink = arm.Trivia.TokenLink(1);
+                armLevel = broken ? level + 1 : Math.Max(armLevel, PartLevel(falseLink.AfterToken, level));
+                Join(":", falseLink, trueLevel, armLevel, broken);
+                if ((broken || armLevel > level) && arm.WhenFalse is ConditionalExpressionNode { Parenthesized: false } next) {
                     arm = next;
 
                     continue;
                 }
                 Operand(
-                    level: (level + 1),
+                    level: armLevel,
                     operand: arm.WhenFalse,
                     parenthesize: (Precedence(@operator: arm.WhenFalse) < PuckParser.ConditionalLevel)
                 );
