@@ -73,12 +73,15 @@
         <ProjectReference Include="../Puck.Transpiler/Puck.Transpiler.csproj" />
         <ProjectReference Include="../Puck.World.Transpiler/Puck.World.Transpiler.csproj" />
     </ItemGroup>
-    <!-- The pinned SDK normally reuses build deps during publish. CI reuses portable IL for a RID-specific
-         publish, so that manifest names the wrong runtime asset paths. Regenerate only publish metadata,
-         in the publish directory, preserving the portable build and avoiding another C# compilation.
+    <!-- The pinned SDK normally reuses build deps during publish. A RID-specific publish here shares the portable build's
+         output path (AppendRuntimeIdentifierToOutputPath=false), so the build's manifest may be a portable one: a portable
+         build into that path leaves it, and the build's dependency file is up to date by its inputs, which carry no runtime
+         identifier, so a building publish keeps it too. That manifest names runtimes/<rid>/ asset paths the RID-specific
+         publish flattens away, and the World fails to load them at start. Regenerate only publish metadata, in the publish
+         directory, whether or not the publish builds, preserving the portable build and avoiding another C# compilation.
          Revalidate this SDK hook when updating global.json. -->
     <Target Name="PuckUsePublishDependencyFile" AfterTargets="_ComputeUseBuildDependencyFile"
-            Condition="'$(NoBuild)' == 'true' and '$(RuntimeIdentifier)' != '' and '$(AppendRuntimeIdentifierToOutputPath)' == 'false'">
+            Condition="'$(RuntimeIdentifier)' != '' and '$(AppendRuntimeIdentifierToOutputPath)' == 'false'">
         <PropertyGroup>
             <_UseBuildDependencyFile>false</_UseBuildDependencyFile>
             <PublishDepsFilePath Condition="'$(PublishDepsFilePath)' == ''">$(PublishDir)$(ProjectDepsFileName)</PublishDepsFilePath>

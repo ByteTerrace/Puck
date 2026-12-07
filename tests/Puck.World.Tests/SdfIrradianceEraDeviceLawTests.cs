@@ -84,12 +84,21 @@ public sealed class SdfIrradianceEraDeviceLawTests {
         Assert.True(condition: (rows.All(predicate: static row => (row == Vector4.Zero)) || residency.Exposures.Describe()[0].Contains(value: "camera=camera-trace", comparisonType: StringComparison.Ordinal)), userMessage: Reason());
 
         // The lighting stands from here: the new era's first relight makes a table of its own, which the views bind once
-        // the old one is unbound, and the old one is never bound again.
+        // the old one is unbound, and the old one is never bound again. The old one stays bound until the probe service
+        // retires it at that relight's take (SdfMeshProbeGpuWork) and a preparation unbinds it; until then the era's
+        // start has ended the publication, so the views read no volume through it.
+        var unbound = false;
+
         residency.Until(step: () => {
             Produce();
             var bound = residency.Tables!.MeshIrradianceTable;
 
-            Assert.False(condition: ReferenceEquals(objA: bound, objB: ended), userMessage: Reason());
+            if (ReferenceEquals(objA: bound, objB: ended)) {
+                Assert.False(condition: unbound, userMessage: Reason());
+                Assert.False(condition: residency.MeshIrradianceParameters.Enabled, userMessage: Reason());
+                return false;
+            }
+            unbound = true;
             return (bound is not null);
         }, reason: Reason);
         // The device's camera sample of the new era lands under the reach the era started, which nothing has moved since.
@@ -102,11 +111,12 @@ public sealed class SdfIrradianceEraDeviceLawTests {
     }
 
     // A white unit sphere seen from 5 m, a point light beside it, and a bounded medium between them whose centre the
-    // device's camera sample reads; indirect light at the high tier, lit by the lights alone.
+    // device's camera sample reads; indirect light at the high tier, lit by the lights alone. The light casts shadows, so
+    // the volume traces it (SdfLight.IsTraced) and each step of its weight is a lighting change the volume relights under.
     private static SdfFrame Scene() {
         var lights = new SdfLights();
 
-        lights.Set(index: 0, light: new SdfLight(Color: Vector3.One, Direction: new Vector3(x: 2f, y: 2f, z: -2f), Kind: SdfLightKind.Point, Param: 40f, Shadows: false, Weight: SdfPhotometry.PositionalWeight(candela: 2000f)));
+        lights.Set(index: 0, light: new SdfLight(Color: Vector3.One, Direction: new Vector3(x: 2f, y: 2f, z: -2f), Kind: SdfLightKind.Point, Param: 40f, Shadows: true, Weight: SdfPhotometry.PositionalWeight(candela: 2000f)));
         lights.Count = 1;
         lights.ShadowSlots.Configure(fadeCapacity: 0, slots: 0);
 

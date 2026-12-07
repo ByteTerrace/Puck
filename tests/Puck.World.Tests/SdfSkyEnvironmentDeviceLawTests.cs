@@ -18,8 +18,8 @@ namespace Puck.World.Tests;
 /// (<see cref="SdfSkyEnvironment.Project"/>) within 1e-4 of the first coefficient's largest channel, for the default look's
 /// gradient, a four-stop sky with a bright disc and a covering cloud layer, neither of which the map holds, and a tilted
 /// sky frame under a second, turned gradient the lighting alone sees, masked to a cone and multiplied over the first,
-/// two analytic panels, and every lighting-capable procedural kind. The noise keeps partial coverage over a constant
-/// midrange backdrop, and the pattern uses a midrange palette: their
+/// two analytic panels, and every lighting-capable procedural kind. The noise and the clouds keep partial coverage over a
+/// constant midrange backdrop, and the pattern uses a midrange palette: their
 /// threshold and angular edges amplify input rounding, so one output half step is not a bound on arbitrary near-zero
 /// procedural radiance. The half-step comparison holds these authored fixtures' reference agreement.
 /// The map counts one sky evaluation per lit layer inside its mask and the kind's directional domain, plus two plane texels
@@ -65,7 +65,7 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
             ("tilted cone", tilted, (SdfSkyEnvironment.Texels + tintDirections)),
             ("panels", Panels(), (3L * SdfSkyEnvironment.Texels)),
             ("stars", Lit(parameters: new SdfSkyStars { Brightness = 2f, Density = 16f }), upperHemisphere),
-            ("clouds", Lit(parameters: new SdfSkyClouds { Coverage = .6f }), upperHemisphere),
+            ("clouds", Lit(parameters: new SdfSkyClouds { Coverage = .6f }, withBackdrop: true), (upperHemisphere + SdfSkyEnvironment.Texels)),
             ("aurora", Lit(parameters: aurora), auroraDirections),
             ("noise", Lit(parameters: new SdfSkyNoise { Coverage = .5f }, withBackdrop: true), (2L * SdfSkyEnvironment.Texels)),
             ("pattern", Lit(parameters: new SdfSkyPattern { ColorA = new Vector3(value: .25f), ColorB = new Vector3(value: .75f) }), SdfSkyEnvironment.Texels),
@@ -157,7 +157,9 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
 
         sky.ClearLayers();
         if (withBackdrop) {
-            // Keep the noise's threshold and partial opacity observable while avoiding a near-zero output-ULP oracle.
+            // Keep a threshold's partial opacity observable (the noise's coverage, the clouds' thickness) while avoiding a
+            // near-zero output-ULP oracle: over black, a texel the threshold barely opens holds a subnormal half whose one
+            // step lies below the float rounding of the fractal sum it thresholds.
             var backdrop = new SdfSkyGradient { Count = 1u, Color0 = new Vector3(value: .25f) };
 
             sky.Add(label: "backdrop", parameters: backdrop, visibility: SdfSkyVisibility.Lighting);
@@ -267,6 +269,9 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
             BinaryPrimitives.WriteUInt32LittleEndian(destination: blockBytes.AsSpan(start: ((int)parameters.BlockOffsetOf(member: SdfKernelInterfaces.ScreenEmissionMask))), value: 3u);
         }
         using var mappings = services.BufferFactory.CreateHostVisible(data: mappingBytes, name: default, usage: GpuBufferUsage.Storage);
+        // The kernel's interface also declares the field program's tables (a shade program may read them); this law's
+        // sky reads none, so each binds a zeroed buffer, as an unbound sampled image binds the filler view.
+        using var fillerBuffer = services.BufferFactory.CreateHostVisible(data: new byte[256], name: default, usage: GpuBufferUsage.Storage);
         using var filler = services.SurfaceTransferFactory.CreateUpload();
         var fillerView = filler.Upload(pixels: (screenPixels.IsEmpty ? new byte[] { 0, 0, 0, 255 } : screenPixels),
             format: GpuPixelFormat.R8G8B8A8Unorm, width: ((uint)screenWidth), height: ((uint)screenHeight));
@@ -331,7 +336,7 @@ public sealed partial class SdfSkyEnvironmentDeviceLawTests {
                                     descriptorSetHandle: set, samplerHandle: sampler);
                             }
                         } else {
-                            var storage = buffers[binding.Binding];
+                            var storage = (buffers.TryGetValue(key: binding.Binding, value: out var listed) ? listed : fillerBuffer);
 
                             services.Bindings.WriteBuffer(binding: binding.Binding, bufferHandle: storage.BufferHandle, bufferSize: storage.SizeBytes, descriptorSetHandle: set, elementStride: binding.ElementStride, kind: binding.Kind);
                         }

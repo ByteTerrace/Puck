@@ -94,39 +94,35 @@ public static partial class WorldFactsCompiler {
         ArgumentNullException.ThrowIfNull(argument: context);
         ArgumentNullException.ThrowIfNull(argument: rule);
 
-        return RuleCompiler.Compile(
+        var compiled = RuleCompiler.Compile(
             context: context,
-            extension: new DecisionExtension(world: context, rule: rule),
+            extension: rule.Decision is null ? null : new DecisionExtension(world: context, rule: rule),
             requireEffects: (rule.Decision is null),
             rule: rule
         );
+        return rule.Decision is null ? new CompiledWorldFactsRule(compiled, decision: null) : compiled;
     }
     // The choice policy only a world evaluates, compiled beside the library's rule: a decision's options and onNoChoice
     // fire effects of their own and read the rule's locals on the decision's schedule, so they are declared before the
     // rule's bound reads are placed.
     private sealed class DecisionExtension(WorldRule rule, WorldFactsCompileContext world) : RuleExtension {
-        public override void Declare(CompiledRule asWritten, RuleCompileContext context, RuleExtensionNeeds needs) {
-            ArgumentNullException.ThrowIfNull(argument: needs);
+        private string? m_policyIdentity;
 
-            if (CompileDecision(context: world, rule: rule) is not { } decision) {
-                return;
-            }
-
-            needs.AddEffects(effects: decision.OnNoChoice);
-            foreach (var option in decision.Options) {
-                needs.AddEffects(effects: option.Effects);
-            }
-        }
-        public override CompiledRule Extend(CompiledRule placed, RuleCompileContext context) {
+        public override CompiledRule Extend(CompiledRule placed, RuleCompileContext context, RuleExtensionNeeds needs) {
             ArgumentNullException.ThrowIfNull(argument: placed);
 
             var compiled = placed;
             var decision = CompileDecision(
+                checkReads: needs.CheckReads,
                 context: world,
+                policyIdentity: ref m_policyIdentity,
                 rule: rule
             );
 
             if (decision is not null) {
+                needs.CheckAuthoredLocals = true;
+                needs.AddEffects(decision.OnNoChoice);
+                foreach (var option in decision.Options) { needs.AddEffects(option.Effects); }
                 if (compiled.MaxFirings > 0) {
                     throw new RuleException(detail: "'maxFirings' bounds a rule's sweep, and a decision chooses per binding on its own period", refusal: RuleRefusal.EffectKindInadmissible, ruleName: rule.Name);
                 }
@@ -945,6 +941,32 @@ public static partial class WorldFactsCompiler {
             placement: null,
             write: WorldDocumentWrite.UpsertHudPanel
         );
+    }
+    // An aim's edit: the aim it names, the body it acts for, and a move's members, each compiled.
+    internal static IRuleEffect ResolveAimEdit(WorldAimEdit edit, string aim, StateChannelRef key, WorldAimTarget target, IReadOnlyList<ExpressionProgram?> members, string verb, string ruleName, WorldFactsCompileContext context) {
+        var index = -1;
+
+        for (var at = 0; (at < context.Definition.Aims.Count); at++) {
+            if (string.Equals(a: context.Definition.Aims[at]?.Id, b: aim, comparisonType: StringComparison.Ordinal)) { index = at; break; }
+        }
+        if (index < 0) {
+            throw new RuleException(detail: $"'{verb}' names aim '{aim}', which no aims row declares", refusal: WorldRuleRefusal.PlacementInvalid, ruleName: ruleName);
+        }
+        if ((edit == WorldAimEdit.Place) && (context.Definition.Aims[index]?.Rest is null)) {
+            throw new RuleException(detail: $"'{verb}' names aim '{aim}', which rests no creation", refusal: WorldRuleRefusal.PlacementInvalid, ruleName: ruleName);
+        }
+        if ((edit == WorldAimEdit.Move) && members.All(predicate: static member => (member is null))) {
+            throw new RuleException(detail: $"'{verb}' moves nothing: name at least one of x, y, z, yawDegrees and scale", refusal: RuleRefusal.EffectSourceAmbiguous, ruleName: ruleName);
+        }
+
+        var address = context.ResolveBodyAddress(reference: key, ruleName: ruleName, verb: verb);
+        var compiled = new CompiledProgram?[members.Count];
+
+        for (var at = 0; (at < members.Count); at++) {
+            compiled[at] = CompilePointAxis(axis: members[at], context: context, ruleName: ruleName, verb: verb);
+        }
+
+        return new WorldAimEditEffect(aim: index, body: (address.Key, address.KeyFrom), describe: $"{verb} {aim} body:{key}", edit: edit, members: compiled, target: target);
     }
     internal static IRuleEffect ResolveUpsertPlacement(WorldEffect.UpsertPlacement effect, string ruleName, WorldFactsCompileContext context) {
         if (

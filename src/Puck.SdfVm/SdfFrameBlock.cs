@@ -65,7 +65,15 @@ public static partial class SdfFrameBlock {
     private static readonly int DisableSoftShadows = Offset(member: SdfWorldPackage.DisableSoftShadows);
     private static readonly int FarDistance = Offset(member: SdfWorldPackage.FarDistance);
     private static readonly int FrustumOffset = Offset(member: SdfWorldPackage.FrustumOffset);
+    private static readonly int GridCursor = Offset(member: SdfWorldPackage.GridCursor);
+    private static readonly int GridCursorColor = Offset(member: SdfWorldPackage.GridCursorColor);
+    private static readonly int GridMark = Offset(member: SdfWorldPackage.GridMark);
+    private static readonly int GridMarkColor = Offset(member: SdfWorldPackage.GridMarkColor);
     private static readonly int GridFlags = Offset(member: SdfWorldPackage.GridFlags);
+    private static readonly int GridMajorEvery = Offset(member: SdfWorldPackage.GridMajorEvery);
+    private static readonly int GridObjectColor = Offset(member: SdfWorldPackage.GridObjectColor);
+    private static readonly int GridReach = Offset(member: SdfWorldPackage.GridReach);
+    private static readonly int GridWorldColor = Offset(member: SdfWorldPackage.GridWorldColor);
     private static readonly int GridLineWidth = Offset(member: SdfWorldPackage.GridLineWidth);
     private static readonly int GridObjectFrame = Offset(member: SdfWorldPackage.GridObjectFrame);
     private static readonly int GridObjectOrigin = Offset(member: SdfWorldPackage.GridObjectOrigin);
@@ -112,6 +120,8 @@ public static partial class SdfFrameBlock {
     private static readonly int HistoryTrail = Offset(member: SdfWorldPackage.HistoryTrail);
     private static readonly int ScreenCount = Offset(member: SdfWorldPackage.ScreenCount);
     private static readonly int StampFade = Offset(member: SdfWorldPackage.StampFade);
+    private static readonly int Preview = Offset(member: SdfWorldPackage.Preview);
+    private static readonly int PreviewTint = Offset(member: SdfWorldPackage.PreviewTint);
     private static readonly int PoseOverlay = Offset(member: SdfWorldPackage.PoseOverlay);
     private static readonly int ShadowSlots = Offset(member: SdfWorldPackage.ShadowSlots);
     private static readonly int ShadowSlotCount = Offset(member: SdfWorldPackage.ShadowSlotCount);
@@ -397,6 +407,14 @@ public static partial class SdfFrameBlock {
         WriteSingle(block: block, offset: (GridWorldFrame + sizeof(float)), value: grid.WorldFrame.Y);
         WriteSingle(block: block, offset: (GridWorldFrame + (2 * sizeof(float))), value: grid.WorldFrame.Z);
         WriteSingle(block: block, offset: (GridWorldFrame + (3 * sizeof(float))), value: grid.WorldFrame.W);
+        WriteSingle(block: block, offset: GridMajorEvery, value: grid.Look.MajorEvery);
+        WriteSingle(block: block, offset: GridReach, value: grid.Look.Reach);
+        WriteVector4(block: block, offset: GridWorldColor, value: grid.Look.WorldColor);
+        WriteVector4(block: block, offset: GridObjectColor, value: grid.Look.ObjectColor);
+        WriteVector4(block: block, offset: GridCursor, value: grid.Cursor);
+        WriteVector4(block: block, offset: GridCursorColor, value: grid.Look.CursorColor);
+        WriteVector4(block: block, offset: GridMark, value: grid.Mark);
+        WriteVector4(block: block, offset: GridMarkColor, value: grid.Look.MarkColor);
         WriteVector4(block: block, offset: FieldPlane, value: tables.Field.Plane);
         WriteVector4(block: block, offset: FieldStyle, value: tables.Field.Style);
         WriteVector4(block: block, offset: FieldScope, value: tables.Field.Scope);
@@ -415,6 +433,8 @@ public static partial class SdfFrameBlock {
         WriteFlag(block: block, offset: GeometryOnly, value: quality.GeometryOnly);
         WriteSingle(block: block, offset: ScreenFidelity, value: Math.Clamp(max: 1f, min: 0f, value: snapshot.ScreenFidelity));
         WriteVector3(block: block, offset: StampFade, value: new System.Numerics.Vector3(x: snapshot.StampFade.FirstSlot, y: snapshot.StampFade.SlotCount, z: snapshot.StampFade.Opacity));
+        WriteVector4(block: block, offset: Preview, value: new Vector4(x: snapshot.Preview.FirstSlot, y: snapshot.Preview.SlotCount, z: snapshot.Preview.Opacity, w: snapshot.Preview.TintShare));
+        WriteVector3(block: block, offset: PreviewTint, value: snapshot.Preview.Tint);
         // A disabled overlay writes zeros, which no slot falls inside (sdfViewPoseSlot). The fourth word is the first vertex
         // of the pose set the upload posed through the view's overlay (SdfMeshPosed).
         var overlay = ((snapshot.PoseOverlay.SlotCount > 0) ? snapshot.PoseOverlay : default);

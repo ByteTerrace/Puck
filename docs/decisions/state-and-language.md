@@ -112,7 +112,8 @@ proposals can change arena values before the firing commits.
 A rule `local` is a slot the evaluator fills before the gate, or when the
 firing opens, and lowering always emits it as written. A `let` read more than
 once, or inside a fold, keeps its binding too. The rule compiler alone places a
-*bound read*, one pass for both spellings (`RuleCompiler.CompilePlaced`), because
+*bound read* across authored locals, lexical bindings, and direct uses
+(`RuleCompiler.CompilePlaced`), because
 only it holds the facts that decide whether a read may move: every arm's write
 set (`IRuleEffect.CollectWrites`, which reaches every cell of a row that evicts),
 the rows an arena recomputes from a written row (`StateCatalog.DerivedRows`), how
@@ -122,13 +123,13 @@ one read of a fixed document row's cell, under a literal key or the binding's ow
 absent and never faults, and no write lands between the setup and any read, so
 it answers the same at every use. A `local` or a `let` holding one bound read,
 and a `local` or a `let` holding another binding (an alias, propagated first),
-compile alike: the compiler writes every such read in place (the canonical
-program both spellings reach), then gives a read one slot, ahead of every
-authored local, where its uses cost more than that slot's fill and loads
-(`CompiledRule.CostBreakdown`, which runs a fold's body once per cell its row can
-hold). Each read is priced across all its uses, in an order fixed by row and key,
-and a slot is taken only when the check does not rise and the check or the total
-falls. The price is therefore a function of the meaning, never of the spelling,
+compile alike. The compiler prices a layout that reads in place, the authored
+slots, and layouts that share reads in slots. It tries reads in row and key
+order. `CompiledRule.CostBreakdown` prices the resulting program, including
+the cost of a fold body for each cell its row can hold and the phase where each
+local runs. A slot for a read the check already needs can add a load to that
+check when it reduces total work. A slot for a read only the firing needs must
+keep the check at or below its former price. The price follows the meaning,
 and it must be: the tick allowance carries rules by price
 (`RuleTickAllowance`, `WorldRuleHost.Spread`), so a unit between two spellings of
 one rule would change which rules fire on a metered tick. A local over a read
@@ -136,17 +137,18 @@ that can be absent or fault (a computed key, a family selection) is not a `let`'
 meaning: absence idles the rule at its setup, where the `let`'s read refuses its
 effect, so it keeps its slot. A substituted read is the local's own compiled
 operand, never reprinted syntax, so no enclosing binder captures it, and a
-consumer that answers absence (`??`, `isAbsent`) reads it as the local's own read
-does, an unheld cell as zero; a `let` whose program answers absence is never
-given a slot. A key binding that reads a local's slot keeps it, and so does a
-document project's own compile beside the rule (`RuleExtension`, a world's
-decision), which declares what it reads and writes against the rule as written
-and is compiled once, over the rule as placed. Placement runs after composition
-and after every authored local compiled, so a malformed local is refused first.
-Every price follows the path its evaluation takes: a literal read is free only
-where the arena plans its slot (`StateCatalog.PlansReads`), a key fact prices
-its own resolution (`IRuleKey.ResolveCost`), and a live row the rule selects
-before its gate is priced with the check.
+consumer that answers absence (`??`, `isAbsent`) reads an authored local's
+unheld cell as zero. A lexical read carries the initializer's absence provenance
+to its own consumer. Only a use that reads zero for an unheld cell can share a
+rule slot. A key binding keeps the local ordinal it addresses. `RuleExtension`
+keeps every local ordinal visible to its declaration and declares its additional
+write and restore reach and the phase that evaluates its locals. Its final
+compile runs once and the compiler checks the returned effects against that
+reach. Placement runs after composition and the authored locals' validation.
+A literal read of the sole cell of a slot row uses its position. A literal key
+in a keyed row pays for the slot map lookup a cold or invalid plan needs. A key
+fact prices its own resolution (`IRuleKey.ResolveCost`). A live zone selector
+with a pre-gate check carries any lexical initializers needed by that check.
 `ExpressionOperators` supplies operator spelling, arity, kinds and cost to
 the parser, compiler, folder, printer and evaluator. The world decompiler
 prints programs as source through `ExpressionSpelling`. The cartridge format

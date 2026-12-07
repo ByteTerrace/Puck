@@ -300,6 +300,21 @@ public static partial class RuleCompiler {
         }
     }
 
+    internal static void CollectExtensionWrites(IEnumerable<IRuleEffect> arms, StateCatalog catalog, List<CellAccess> writes) {
+        var start = writes.Count;
+        foreach (var effect in arms) {
+            MarkEvictingWrites(effect, catalog);
+            effect.CollectWrites(writes);
+        }
+        // A host effect can report its own addresses without using RuleEffect's addressed-write helper.
+        for (var index = start; index < writes.Count; index++) {
+            var write = writes[index];
+            if ((uint)write.RowOrdinal < (uint)catalog.Rows.Count && catalog.Rows[write.RowOrdinal].Evicts) {
+                writes[index] = write with { Key = default, Reach = CellReach.Key, IsSet = true };
+            }
+        }
+    }
+
     // Builds the refusal detail for a 'valueSeconds' that is not an exact whole engine-tick count — names the
     // authored value, the arithmetic that proves it inexact, and the nearest exact durations on either side. One
     // engine tick is 1/50400 s, which itself has no terminating decimal spelling, so the seconds gloss is
@@ -580,34 +595,38 @@ public static partial class RuleCompiler {
             seconds: effect.DelaySeconds,
             verb: "scheduleState"
         );
+        var state = effect.State;
+        var stateKey = effect.Key;
 
-        if (TryResolveInstanceField(binding: out var binding, context: context, field: out var field, reference: effect.State)) {
-            if ((effect.Key is not null) || (field.Kind != CellKind.Int)) {
-                throw new RuleException(detail: $"'scheduleState' requires an unkeyed kind=Int pool field; '{effect.State}' is {StateSpelling.Kind(kind: field.Kind)}", refusal: RuleRefusal.StateCellUnaddressable, ruleName: ruleName);
+        ResolveDot(context: context, key: ref stateKey, name: ref state);
+
+        if (TryResolveInstanceField(binding: out var binding, context: context, field: out var field, reference: state)) {
+            if ((stateKey is not null) || (field.Kind != CellKind.Int)) {
+                throw new RuleException(detail: $"'scheduleState' requires an unkeyed kind=Int pool field; '{state}' is {StateSpelling.Kind(kind: field.Kind)}", refusal: RuleRefusal.StateCellUnaddressable, ruleName: ruleName);
             }
-            return new InstanceFieldScheduleEffect(pool: binding.Pool, field: field, bindingSlot: binding.Slot, delayTicks: ticks, describe: $"scheduleState {effect.State} after {effect.DelaySeconds.ToString(provider: CultureInfo.InvariantCulture)}s");
+            return new InstanceFieldScheduleEffect(pool: binding.Pool, field: field, bindingSlot: binding.Slot, delayTicks: ticks, describe: $"scheduleState {state} after {effect.DelaySeconds.ToString(provider: CultureInfo.InvariantCulture)}s");
         }
-        if (TryResolveStaticInstanceField(cell: effect.Key, context: context, field: out var staticField, handle: out var handle, pool: out var pool, reference: effect.State)) {
+        if (TryResolveStaticInstanceField(cell: stateKey, context: context, field: out var staticField, handle: out var handle, pool: out var pool, reference: state)) {
             if (staticField.Kind != CellKind.Int) {
-                throw new RuleException(detail: $"'scheduleState' requires a kind=Int pool field; '{effect.State}' is {StateSpelling.Kind(kind: staticField.Kind)}", refusal: RuleRefusal.StateCellUnaddressable, ruleName: ruleName);
+                throw new RuleException(detail: $"'scheduleState' requires a kind=Int pool field; '{state}' is {StateSpelling.Kind(kind: staticField.Kind)}", refusal: RuleRefusal.StateCellUnaddressable, ruleName: ruleName);
             }
-            return new InstanceFieldScheduleEffect(pool: pool!, field: staticField, handle: handle, delayTicks: ticks, describe: $"scheduleState {effect.State} after {effect.DelaySeconds.ToString(provider: CultureInfo.InvariantCulture)}s");
+            return new InstanceFieldScheduleEffect(pool: pool!, field: staticField, handle: handle, delayTicks: ticks, describe: $"scheduleState {state} after {effect.DelaySeconds.ToString(provider: CultureInfo.InvariantCulture)}s");
         }
-        if (effect.State.PoolField is not null) {
-            _ = ResolveOperand(context: context, cell: effect.Key, operand: effect.State, site: new OperandSite(AllowText: false, FieldLabel: "state", KeyFieldLabel: "key", RuleName: ruleName, Verb: "scheduleState"));
+        if (state.PoolField is not null) {
+            _ = ResolveRead(context: context, cell: stateKey, operand: state, site: new OperandSite(AllowText: false, FieldLabel: "state", KeyFieldLabel: "key", RuleName: ruleName, Verb: "scheduleState"));
             throw new UnreachableException();
         }
-        var stateName = effect.State.Spelling;
+        var stateName = state.Spelling;
         var row = (context.FindRow(name: stateName)
             ?? throw new RuleException(
-            detail: $"'scheduleState' names no state row '{effect.State}'{RowSuggestion(context: context, name: stateName)}",
+            detail: $"'scheduleState' names no state row '{state}'{RowSuggestion(context: context, name: stateName)}",
             refusal: RuleRefusal.StateRowUnknown,
             ruleName: ruleName
         ));
 
         if (row.Kind != CellKind.Int) {
             throw new RuleException(
-                detail: $"'scheduleState' requires a kind=Int row; '{effect.State}' is {StateSpelling.Kind(kind: row.Kind)}",
+                detail: $"'scheduleState' requires a kind=Int row; '{state}' is {StateSpelling.Kind(kind: row.Kind)}",
                 refusal: RuleRefusal.StateCellUnaddressable,
                 ruleName: ruleName
             );
@@ -615,7 +634,7 @@ public static partial class RuleCompiler {
 
         var destination = ResolveDestination(
             context: context,
-            key: effect.Key,
+            key: stateKey,
             row: row,
             ruleName: ruleName,
             verb: "scheduleState"
@@ -623,7 +642,7 @@ public static partial class RuleCompiler {
 
         return new ScheduleStateEffect(
             delayTicks: ticks,
-            describe: $"scheduleState {effect.State}.{destination.Spelling} after {effect.DelaySeconds.ToString(provider: CultureInfo.InvariantCulture)}s",
+            describe: $"scheduleState {state}.{destination.Spelling} after {effect.DelaySeconds.ToString(provider: CultureInfo.InvariantCulture)}s",
             key: destination.Key,
             keyFrom: destination.KeyFrom,
             rowOrdinal: ResolveRowOrdinal(
@@ -675,6 +694,7 @@ public static partial class RuleCompiler {
                 ruleName: ruleName
             );
         }
+        ResolveDot(context: context, key: ref key, name: ref rowName);
         if (TryResolveInstanceField(binding: out var instance, context: context, field: out var field, reference: rowName)) {
             return ResolveInstanceWrite(binding: instance, context: context, expression: expression, field: field, fromKey: fromKey, fromState: fromState, key: key, ruleName: ruleName, text: text, value: value, valueSeconds: valueSeconds, vector: vector, verb: verb, write: write);
         }
@@ -701,18 +721,16 @@ public static partial class RuleCompiler {
             return new StaticInstanceFieldWriteEffect(describe: $"{verb} {rowName}", field: staticField, handle: staticHandle, pool: staticPool!, source: staticSource, text: text, write: write);
         }
         if (rowName.PoolField is not null) {
-            _ = ResolveOperand(context: context, cell: key, operand: rowName, site: new OperandSite(AllowText: true, FieldLabel: "state", KeyFieldLabel: "key", RuleName: ruleName, Verb: verb));
+            _ = ResolveRead(context: context, cell: key, operand: rowName, site: new OperandSite(AllowText: true, FieldLabel: "state", KeyFieldLabel: "key", RuleName: ruleName, Verb: verb));
             throw new UnreachableException();
         }
-
-        SplitMemberField(key: ref key, name: ref rowName);
 
         // A live destination selects one row of a zone table or a declared family per firing; the selection's first
         // candidate stands for the whole set at compile time, because every member shares its kind and shape. A family of
         // slots is written by its member index at its one cell (`turn[$member] = 1`).
         if (!TryResolveLiveRow(
             context: context,
-            name: rowName.Spelling,
+            reference: rowName,
             row: out var liveRow,
             ruleName: ruleName,
             where: verb

@@ -51,7 +51,7 @@ public enum WorldStateConversion : byte {
 /// interlocked.
 /// </para>
 /// </summary>
-public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSource, IWorldScatterState {
+public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSource, IWorldScatterState, IWorldCellReader {
     /// <summary>The stable counter-source name.</summary>
     public const string SourceName = "presentation.mirror";
 
@@ -560,6 +560,20 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
         );
 
         return (value is not null);
+    }
+    /// <inheritdoc/>
+    /// <remarks>Reads the cell's stored truth from the underlying state view as of the latest delivered tick, with no
+    /// slot: a reader that wants the eased value of a cell it reads every frame registers a slot instead.</remarks>
+    public bool TryRead(string row, string? key, out CellValue value) {
+        value = default;
+
+        if (string.IsNullOrEmpty(value: row) || !m_view.TryResolveRow(ordinal: out var ordinal, rowName: row) ||
+            !m_view.TryRead(engineTick: Volatile.Read(location: ref m_engineTick), key: key.AsSpan(), ordinal: ordinal, sample: out var sample, target: true, tick: Volatile.Read(location: ref m_tick))) {
+            return false;
+        }
+
+        value = sample.Value;
+        return true;
     }
     /// <summary>Returns a state row's version (<see cref="IWorldStateView.RowVersion"/>), by name.</summary>
     /// <param name="rowName">The declared state row's name.</param>

@@ -83,7 +83,7 @@ void sdfAirSegment(SdfSkyBlock sky, float originY, float directionY, float nearD
 }
 // The atmosphere along a ray from the eye at `origin` along the unit `direction` to the ray distance `distance`: the air
 // above the medium's surface and the water below it, in the order the ray crosses them. `fog` includes the fog: a
-// surface's ray, never the sky's.
+// surface's ray, and the sky's only below the horizon (sdfAirBeforeSkyAlong).
 SdfAir sdfAirAlong(float3 origin, float3 direction, float distance, bool fog) {
     SdfSkyBlock sky = sdfSky[0];
     SdfAir air;
@@ -112,10 +112,18 @@ SdfAir sdfAirAlong(float3 origin, float3 direction, float distance, bool fog) {
 
     return air;
 }
-// Whether the sky share of a pixel passes through any of the atmosphere: the haze and the medium lie before the sky, the
-// fog does not.
-bool sdfAirBeforeSky() {
-    return ((sdfSky[0].HazeExtinction > 0.0) || (sdfSky[0].MediumExtinction > 0.0));
+// Whether the sky share of a pixel along unit `direction` passes through any of the atmosphere: the haze and the medium
+// lie before the sky everywhere, and the fog below the horizon (sdfAirBeforeSkyAlong).
+bool sdfAirBeforeSky(float3 direction) {
+    return ((sdfSky[0].HazeExtinction > 0.0) || (sdfSky[0].MediumExtinction > 0.0) || (direction.y < 0.0));
+}
+// The atmosphere before the sky along a ray from the eye at `origin` along unit `direction`, out to `farDistance`: the
+// haze and the medium, which lie before the sky everywhere, and below the horizon the fog too, where the sky stands for
+// the ground past the far distance, which the fog lies before as it lies before any surface; so a fogged place's far
+// ground and the sky under its horizon fade alike into the horizon (sdfAirSkyDirection). KEEP IN SYNC with
+// SdfAirRay.BeforeSky.
+SdfAir sdfAirBeforeSkyAlong(float3 origin, float3 direction, float farDistance) {
+    return sdfAirAlong(origin, direction, farDistance, (direction.y < 0.0));
 }
 // The Henyey-Greenstein phase times 4 pi (SdfAir.Phase), one for an isotropic medium.
 float sdfAirPhase(float cosine, float anisotropy) {
@@ -161,6 +169,17 @@ bool sdfAirFogReadsSky() {
 // lighting sees: the haze always does, the fog unless its colour is authored.
 bool sdfAirInScatterReadsSky(float3 kinds) {
     return ((kinds.y > 0.0) || ((kinds.x > 0.0) && sdfAirFogReadsSky()));
+}
+// The direction the air reads the sky along for a ray along unit `direction`: the ray's own above the horizon, and the
+// horizon in the ray's heading below it, since the air a downward ray crosses is lit by the sky over it, not by the ground
+// the environment holds under the horizon; so far ground fades into the horizon it meets, with no edge where the ray
+// crosses it. A ray straight down reads the horizon toward +X.
+float3 sdfAirSkyDirection(float3 direction) {
+    if (direction.y >= 0.0) { return direction; }
+
+    float across = length(direction.xz);
+
+    return ((across > 1.0e-4) ? float3((direction.x / across), 0.0, (direction.z / across)) : float3(1.0, 0.0, 0.0));
 }
 // The colours the kinds in-scatter toward the eye along `direction`, which their weights scale: the fog's, the sky the
 // lighting sees there (`ambient`, already lit by the air light) or its authored colour, and, where its anisotropy is

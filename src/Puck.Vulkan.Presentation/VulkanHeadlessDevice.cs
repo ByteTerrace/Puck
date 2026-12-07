@@ -122,14 +122,21 @@ public sealed class VulkanHeadlessDevice : IVulkanDeviceContext, IGpuDeviceConte
         }
     }
 
-    /// <summary>Destroys the device, its instance and its service provider. Safe to call more than once.</summary>
+    /// <summary>Waits for the device, a lost one counting as idle, disposes every object owners retired to it (<see cref="GpuDeviceRetirement.Drain"/>),
+    /// then destroys the device, its instance and its service provider. Safe to call more than once.</summary>
+    /// <exception cref="AggregateException">A retired object's disposal threw; the device is destroyed regardless.</exception>
     public void Dispose() {
         if (m_disposed) {
             return;
         }
 
         m_disposed = true;
-        TearDown(device: LogicalDevice, instance: Instance, provider: m_provider);
+        try {
+            LogicalDevice.TryWaitIdle();
+            Services.Retirement.Drain();
+        } finally {
+            TearDown(device: LogicalDevice, instance: Instance, provider: m_provider);
+        }
     }
     /// <inheritdoc/>
     public void RefreshMemoryReading() { }

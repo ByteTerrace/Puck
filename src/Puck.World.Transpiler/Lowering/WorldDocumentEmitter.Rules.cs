@@ -83,7 +83,7 @@ public static partial class WorldDocumentEmitter {
                 _ = bindingPools.TryGetValue(key: poolBinding, value: out previousPool);
                 bindingPools[poolBinding] = resolvedPool;
                 assignedPool = true;
-                RefusePoolBindingRowCollision(alias: poolBinding, scope: scope, span: rule.Span);
+                RecordPoolBinding(alias: poolBinding, scope: scope, span: rule.Span);
                 obj["poolForEach"] = new JsonObject { ["pool"] = resolvedPool, ["binding"] = poolBinding };
             }
 
@@ -1413,7 +1413,7 @@ public static partial class WorldDocumentEmitter {
     ) {
         var bindings = PoolBindings(scope: scope);
 
-        RefusePoolBindingRowCollision(alias: alias, scope: scope, span: span);
+        RecordPoolBinding(alias: alias, scope: scope, span: span);
         var added = bindings.Names.Add(item: alias);
         string? previous = null;
 
@@ -1509,7 +1509,9 @@ public static partial class WorldDocumentEmitter {
 
     private static DocumentCatalogView<RecordedPoolBinding> RecordedPoolBindings(DocumentScope scope) =>
         DocumentCatalog<RecordedPoolBinding>.Of(encoding: PoolBindingEncoding, scope: scope);
-    private static void RefusePoolBindingRowCollision(string alias, DocumentScope scope, SourceSpan span) {
+    // Records a pool binding where it opens, so ValidatePoolBindingCollisions can refuse it at its own span once every
+    // state row and pool, imported ones included, is declared.
+    private static void RecordPoolBinding(string alias, DocumentScope scope, SourceSpan span) {
         var recorded = RecordedPoolBindings(scope: scope);
 
         recorded.Set(key: recorded.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -1561,8 +1563,11 @@ public static partial class WorldDocumentEmitter {
                 : null);
 
             scope.Diagnostics.ReportError(
-                code: PuckDiagnosticCodes.StateDeclarationBehaviorConflict,
-                message: $"pool binding '{entry.Alias}' conflicts with a state row of the same name; choose a distinct binding so '{entry.Alias}[key]' is unambiguous",
+                code: PuckDiagnosticCodes.StateDeclarationDuplicateName,
+                message: DiagnosticText.Compose(
+                    fix: "Rename the binding",
+                    problem: $"The pool binding '{entry.Alias}' takes the name of a declared state row or pool, so '{entry.Alias}.name' could read either the binding's field or the row's cell"
+                ),
                 span: entry.Span
             );
         }
@@ -1852,7 +1857,10 @@ public static partial class WorldDocumentEmitter {
             if ((state.Name.PoolField is not null) && IsCellNamePosition(scope)) {
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.InvalidValue,
-                    message: $"'{operand.Text}' reads the field '{state.Name.PoolField}' of a pool, and this member names a row, not a field of one.",
+                    message: DiagnosticText.Compose(
+                        fix: "Name the row alone",
+                        problem: $"'{operand.Text}' reads a cell or a pool binding's field, and this member names a row"
+                    ),
                     span: operand.Span
                 );
 
@@ -1866,8 +1874,9 @@ public static partial class WorldDocumentEmitter {
         return JsonValue.Create(ExpressionSpelling.PrintSyntax(syntax, static _ => string.Empty))!;
     }
     // A StateChannelRef member has one structural representation even when a binding or interpolation computed
-    // its spelling. Dots in a name position denote pool fields, never ordinary row names. Keys and expressions
-    // retain their separate grammars; their dotted reads need not mean a pool field.
+    // its spelling. A dot in a name position is a dotted reference, never part of a row's name (no row name holds a
+    // dot): the rule compiler reads it as a live pool binding's field or a declared row's cell (RuleCompiler.ResolveDot).
+    // Keys and expressions keep their own grammars.
     internal static JsonNode? NormalizeChannelReference(JsonNode? value) {
         if (value is JsonArray array) {
             for (var index = 0; (index < array.Count); index++) {

@@ -820,6 +820,30 @@ public static partial class WorldFactsVocabulary {
                 effectType: typeof(WorldEffect.UpsertPlacement)
             ),
             new WorldFactsEffectArm(
+                compile: static (effect, ruleName, context) => WorldFactsCompiler.ResolveAimEdit(
+                    aim: ((WorldEffect.AimPlace)effect).Aim, context: context, edit: WorldAimEdit.Place, key: ((WorldEffect.AimPlace)effect).Key,
+                    members: [], ruleName: ruleName, target: WorldAimTarget.Aimed, verb: "aimPlace"),
+                discriminator: "aimPlace",
+                effectType: typeof(WorldEffect.AimPlace)
+            ),
+            new WorldFactsEffectArm(
+                compile: static (effect, ruleName, context) => WorldFactsCompiler.ResolveAimEdit(
+                    aim: ((WorldEffect.AimRemove)effect).Aim, context: context, edit: WorldAimEdit.Remove, key: ((WorldEffect.AimRemove)effect).Key,
+                    members: [], ruleName: ruleName, target: ((WorldEffect.AimRemove)effect).Target, verb: "aimRemove"),
+                discriminator: "aimRemove",
+                effectType: typeof(WorldEffect.AimRemove)
+            ),
+            new WorldFactsEffectArm(
+                compile: static (effect, ruleName, context) => {
+                    var move = ((WorldEffect.AimMove)effect);
+
+                    return WorldFactsCompiler.ResolveAimEdit(aim: move.Aim, context: context, edit: WorldAimEdit.Move, key: move.Key,
+                        members: [move.X, move.Y, move.Z, move.YawDegrees, move.Scale], ruleName: ruleName, target: move.Target, verb: "aimMove");
+                },
+                discriminator: "aimMove",
+                effectType: typeof(WorldEffect.AimMove)
+            ),
+            new WorldFactsEffectArm(
                 compile: static (effect, ruleName, context) => WorldFactsCompiler.ResolveRemovePlacement(
                     context: context,
                     effect: ((WorldEffect.RemovePlacement)effect),

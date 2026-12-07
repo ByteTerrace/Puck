@@ -146,6 +146,7 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
         m_owedEmit = null;
 
         var held = (fixedToo ? null : m_field?.Fixed);
+        var heldOwners = ((held is null) ? null : m_field?.FixedOwners);
         SdfProgramBuilder? builder = null;
 
         if (held is null) {
@@ -170,6 +171,7 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
             definition: definition,
             faces: faces,
             fixedPart: held,
+            heldOwners: heldOwners,
             respondingBuilder: respondingBuilder
         ), inputs: out var read) with { Document = definition, Faces = faces, Inputs = read, KeptFixed = (held is not null) });
         Adopt();
@@ -224,7 +226,9 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
     // their contact lowering, and its screens, over whatever the caller emitted into the builder), then the responding
     // part, each a program and its evaluator. A refusal is returned for the adopting thread to report, with the placements
     // the field excluded.
-    private static Build BuildParts(SdfProgramBuilder? builder, SdfFieldEvaluator? fixedPart, WorldDefinition definition, IReadOnlyList<WorldScreen> faces, SdfProgramBuilder respondingBuilder) {
+    private static Build BuildParts(SdfProgramBuilder? builder, SdfFieldEvaluator? fixedPart, IReadOnlyDictionary<ulong, string>? heldOwners, WorldDefinition definition, IReadOnlyList<WorldScreen> faces, SdfProgramBuilder respondingBuilder) {
+        // The placement each of the fixed part's instances stands for: the held part's, else filled as the part is emitted.
+        var fixedOwners = heldOwners;
         var excluded = new List<(WorldPlacement Placement, string Reason)>();
 
         try {
@@ -258,7 +262,10 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
             }
 
             if (fixedPart is null) {
-                WorldPlacementStamper.EmitContact(builder: builder!, definition: definition, placements: fixedPlacements!);
+                var emitted = new Dictionary<ulong, string>(capacity: fixedPlacements!.Count);
+
+                fixedOwners = emitted;
+                WorldPlacementStamper.EmitContact(builder: builder!, definition: definition, owners: emitted, placements: fixedPlacements!);
                 // The faces the caller reconciled this delivery against, so the field's screen slabs are the ones its frame
                 // composes, less the glass of every door.
                 WorldStaticSceneEmit.Emit(
@@ -271,14 +278,16 @@ public sealed class WorldPresentationField(Action<WorldQueryField?>? publish = n
             }
 
             SdfFieldEvaluator? respondingPart = null;
+            Dictionary<ulong, string>? respondingOwners = null;
 
             if (responding is { Count: > 0 }) {
                 respondingBuilder.Clear();
-                WorldPlacementStamper.EmitContact(builder: respondingBuilder, definition: definition, placements: responding);
+                respondingOwners = new Dictionary<ulong, string>(capacity: responding.Count);
+                WorldPlacementStamper.EmitContact(builder: respondingBuilder, definition: definition, owners: respondingOwners, placements: responding);
                 respondingPart = WorldQueryField.PartOf(builder: respondingBuilder);
             }
 
-            return new Build(Excluded: excluded, Field: new WorldQueryField(fixedPart: fixedPart, responding: respondingPart), Refusal: null);
+            return new Build(Excluded: excluded, Field: new WorldQueryField(fixedOwners: fixedOwners, fixedPart: fixedPart, responding: respondingPart, respondingOwners: respondingOwners), Refusal: null);
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             // An instruction the contact evaluator does not interpret, or a placement bound to a live value its world has
             // not delivered.

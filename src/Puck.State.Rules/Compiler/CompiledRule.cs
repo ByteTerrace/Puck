@@ -318,16 +318,17 @@ public record CompiledRule(string Name, ActionTriggerMode Mode, CompiledGate Gat
             into.Add(item: new CellAccess(Key: default, RowOrdinal: pool.DomainRowOrdinal));
             into.Add(item: new CellAccess(Key: default, RowOrdinal: pool.GenerationRowOrdinal));
         }
-        foreach (var effect in Effects) {
-            effect.CollectReads(into: into);
-        }
+        RuleEffects.CollectReads(effects: Effects, into: into);
     }
+    /// <summary>Enumerates the root effects in every branch the rule or its extension can run.</summary>
+    public virtual IEnumerable<IRuleEffect> EffectArms() => Effects;
+
     /// <summary>Appends every state cell one evaluation writes.</summary>
     /// <param name="into">The write set being collected.</param>
-    public virtual void CollectWrites(List<CellAccess> into) {
+    public void CollectWrites(List<CellAccess> into) {
         ArgumentNullException.ThrowIfNull(argument: into);
 
-        foreach (var effect in Effects) {
+        foreach (var effect in EffectArms()) {
             effect.CollectWrites(into: into);
         }
     }

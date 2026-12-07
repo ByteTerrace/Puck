@@ -64,7 +64,7 @@ let barSlots = [
 // builds its ring from these entries and adds its own sectors (the debug world set's are ../debug/pad-kit.puck).
 let actEntries = [
   { id: "console", command: "console", sources: null }
-  { id: "build", command: "player.build", sources: null }
+  { id: "build", command: "body.press", text: "build", sources: null }
   { id: "stop", command: "body.stop", sources: null }
 ]
 

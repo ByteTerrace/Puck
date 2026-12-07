@@ -6,7 +6,8 @@ namespace Puck.Abstractions.Gpu;
 /// thread (<see cref="Retire"/>) and never waits; whatever submits each frame polls the retirement after its batch
 /// (<see cref="Poll"/>), which queues one timeline checkpoint behind everything submitted so far and disposes each object
 /// once its checkpoint has completed; the device's owner releases everything at a device loss and at teardown
-/// (<see cref="Drain"/>), before the device is recreated or destroyed. <see cref="GpuDeviceServices.Retirement"/> holds the
+/// (<see cref="Drain"/>), before the device is recreated or destroyed, and a device context that creates its own services
+/// drains them itself as it is disposed. <see cref="GpuDeviceServices.Retirement"/> holds the
 /// one instance of a device, which survives a device recreated in place.
 /// <para>
 /// The invariant is that an object is disposed only after a checkpoint queued after its retirement has completed, or

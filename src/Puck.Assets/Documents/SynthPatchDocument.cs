@@ -18,6 +18,15 @@ public enum SynthOscillator {
     /// character.</summary>
     Noise,
 }
+/// <summary>Specifies which part of a voice's spectrum its filter passes.</summary>
+public enum SynthFilter {
+    /// <summary>Passes what lies below the cutoff.</summary>
+    LowPass,
+    /// <summary>Passes a band about the cutoff, narrower as the resonance rises.</summary>
+    BandPass,
+    /// <summary>Passes what lies above the cutoff.</summary>
+    HighPass,
+}
 /// <summary>
 /// The <c>puck.synthesizer-patch.v1</c> document — one deterministic synth PATCH as data: the parameter set a world voice synth
 /// renders a creature/phenomenon sound from, integer end to end (no wall-clock, RNG seeds arrive per-trigger, no
@@ -56,6 +65,13 @@ public enum SynthOscillator {
 /// <param name="DurationFrames">The voice's total length in audio frames, 1..<see cref="MaxFrames"/>; null = loop
 /// until released.</param>
 /// <param name="PitchFromCueArgument">Whether a valid numeric cue argument overrides the base pitch in millihertz.</param>
+/// <param name="Filter">The part of the spectrum the voice's filter passes (null = no filter: the voice sounds as its
+/// oscillator and envelope make it). It travels with <paramref name="FilterCutoffMillihertz"/>.</param>
+/// <param name="FilterCutoffMillihertz">The filter's cutoff in millihertz, 1..<see cref="MaxFilterCutoffMillihertz"/>.
+/// Required with a <paramref name="Filter"/> and refused without one.</param>
+/// <param name="FilterResonanceThousandths">The filter's resonance (its Q) in thousandths,
+/// <see cref="MinFilterResonanceThousandths"/>..<see cref="MaxFilterResonanceThousandths"/>: the lowest is flat to the
+/// cutoff and a higher one rings there (null = the lowest). Refused without a <paramref name="Filter"/>.</param>
 public sealed record SynthPatchDocument(
     string? Schema,
     string? Name,
@@ -71,7 +87,10 @@ public sealed record SynthPatchDocument(
     int? VibratoDepthMillihertz = null,
     int? VibratoRateMillihertz = null,
     int? DurationFrames = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool PitchFromCueArgument = false
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool PitchFromCueArgument = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] SynthFilter? Filter = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? FilterCutoffMillihertz = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? FilterResonanceThousandths = null
 ) {
     /// <summary>The version tag every saved document carries.</summary>
     public const string CurrentSchema = "puck.synthesizer-patch.v1";
@@ -83,6 +102,14 @@ public sealed record SynthPatchDocument(
     /// 48000 Hz mixer — a contract invariant of the runtime unit, not a tunable (a pitch beyond it cannot be
     /// rendered at the mixer rate).</summary>
     public const int MaxPitchMillihertz = 24_000_000;
+    /// <summary>The highest filter cutoff the schema admits, in millihertz: a sixth of the 48000 Hz mixer rate, below
+    /// which the voice filter is stable at every admitted resonance.</summary>
+    public const int MaxFilterCutoffMillihertz = 8_000_000;
+    /// <summary>The lowest filter resonance the schema admits, in thousandths: the flattest response, with no peak at
+    /// the cutoff.</summary>
+    public const int MinFilterResonanceThousandths = 707;
+    /// <summary>The highest filter resonance the schema admits, in thousandths.</summary>
+    public const int MaxFilterResonanceThousandths = 50_000;
 
     /// <summary>Unknown members preserved across a round-trip — the data-side plugin extensibility posture. Null
     /// when the document carries no unknown members. A settable (not <c>init</c>)
@@ -102,6 +129,7 @@ public static class SynthPatchCanonicalizer {
         "schema", "name", "oscillator", "dutyThousandths", "polynomial", "attackFrames", "decayFrames",
         "sustainThousandths", "releaseFrames", "pitchMillihertz", "sweepMillihertzPerFrame",
         "vibratoDepthMillihertz", "vibratoRateMillihertz", "durationFrames",
+        "filter", "filterCutoffMillihertz", "filterResonanceThousandths",
     };
 
     private static void ValidateRange(List<DocumentValidationError> errors, int max, int min, string path, int? value) {
@@ -152,6 +180,9 @@ public static class SynthPatchCanonicalizer {
             DutyThousandths = ((oscillator == SynthOscillator.Pulse)
             ? (document.DutyThousandths ?? 500)
             : null),
+            FilterResonanceThousandths = ((document.Filter is null)
+            ? document.FilterResonanceThousandths
+            : (document.FilterResonanceThousandths ?? SynthPatchDocument.MinFilterResonanceThousandths)),
             Name = (string.IsNullOrWhiteSpace(value: document.Name)
             ? "patch"
             : document.Name.Trim()),
@@ -274,6 +305,46 @@ public static class SynthPatchCanonicalizer {
             path: "durationFrames",
             value: document.DurationFrames
         );
+
+        if (
+            (document.Filter is { } filter) &&
+            !Enum.IsDefined(value: filter)
+        ) {
+            errors.Add(item: new(
+                Message: $"'{((int)filter)}' is not a defined filter kind.",
+                Path: "filter"
+            ));
+        }
+
+        ValidateRange(
+            errors: errors,
+            max: SynthPatchDocument.MaxFilterCutoffMillihertz,
+            min: 1,
+            path: "filterCutoffMillihertz",
+            value: document.FilterCutoffMillihertz
+        );
+        ValidateRange(
+            errors: errors,
+            max: SynthPatchDocument.MaxFilterResonanceThousandths,
+            min: SynthPatchDocument.MinFilterResonanceThousandths,
+            path: "filterResonanceThousandths",
+            value: document.FilterResonanceThousandths
+        );
+
+        // A filter is its kind and its cutoff. A kind with no cutoff passes nothing definable, and a cutoff or a
+        // resonance with no kind names a filter the voice does not have.
+        if ((document.Filter is not null) != (document.FilterCutoffMillihertz is not null)) {
+            errors.Add(item: new(
+                Message: "a filter and its cutoff travel together: declare both or neither.",
+                Path: "filter"
+            ));
+        }
+        if ((document.Filter is null) && (document.FilterResonanceThousandths is not null)) {
+            errors.Add(item: new(
+                Message: "a resonance needs a filter.",
+                Path: "filterResonanceThousandths"
+            ));
+        }
 
         // The vibrato pair travels together: a depth with no rate (or a rate with no depth) has no renderable
         // meaning, and inventing the missing half would be a silent rewrite.

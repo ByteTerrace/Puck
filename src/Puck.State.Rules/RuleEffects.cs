@@ -4,6 +4,22 @@ namespace Puck.State.Rules;
 /// compilation, a search judge's admission and the rule compiler's placement of bound reads read a rule's rewinds
 /// through.</summary>
 public static class RuleEffects {
+    /// <summary>Appends every state cell an evaluation of each effect of a list reads.</summary>
+    /// <param name="effects">The effect list.</param>
+    /// <param name="into">The read set being collected.</param>
+    public static void CollectReads(ReadOnlySpan<IRuleEffect> effects, List<CellAccess> into) {
+        foreach (var effect in effects) {
+            effect.CollectReads(into: into);
+        }
+    }
+    /// <summary>Appends every state cell an evaluation of each effect of a list writes.</summary>
+    /// <param name="effects">The effect list.</param>
+    /// <param name="into">The write set being collected.</param>
+    public static void CollectWrites(ReadOnlySpan<IRuleEffect> effects, List<CellAccess> into) {
+        foreach (var effect in effects) {
+            effect.CollectWrites(into: into);
+        }
+    }
     /// <summary>Returns whether an effect list, or any arm nested in it, carries a <see cref="RewindGroupEffect"/>.</summary>
     /// <param name="effects">The effect list.</param>
     /// <returns><see langword="true"/> when some effect at any depth is a rewind.</returns>

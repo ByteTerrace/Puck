@@ -201,6 +201,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
 
     // The analytic occluders the world's creations cast, appended to the authored ones each frame.
     private readonly WorldCreationOccluders m_creationOccluders = new();
+    // The ground window the boot world's frames carry (render.ground).
+    private readonly WorldFrameGround m_ground = new();
+    private readonly WorldShadeFields m_shadeFields = new();
     // Per-frame scratch for the listener policy: each joined seat's resolved view-camera pose, slot-indexed.
     private readonly WorldSeatCameraPose[] m_seatCameraPoses = new WorldSeatCameraPose[PlayerRoster.MaxSlots];
     private readonly Vector3[] m_lastSeatAnchorPosition = new Vector3[PlayerRoster.MaxSlots];
@@ -1953,6 +1956,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         var quality = ViewQuality();
 
         m_views.Clear();
+        m_previewCopies.Clear();
         m_anticipatedViews.Clear();
         m_engagedViews.Clear();
         BeginRoutedViews();
@@ -2195,6 +2199,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
             // own package. A layout transition dips only the grid inside that ceiling (ResolvedRenderScale), which
             // allocates and rebuilds nothing, so a view at a native ceiling, which reconstructs nothing, does not dip.
             var fade = m_roster.Seat(slot: slot)!.View.Fade;
+            var editing = SeatEdits(slot: slot);
             var seatView = WorldCameraLook.Dress(program: m_seatProgram[slot], view: new SdfViewSnapshot(
                 Camera: camera,
                 Region: region
@@ -2210,7 +2215,10 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 CutRevision = ViewCut(index: m_views.Count, source: m_seatCameraRigs[slot]!, revision: m_roster.Seat(slot: slot)!.View.CutRevision),
                 Source = m_seatCameraRigs[slot],
                 Elsewhere = (presentedElsewhere is not null),
-                Grid = SeatGrid(slot: slot),
+                Grid = editing.Grid,
+                // The seat's preview of what it would place, drawn in this view alone: a view of another world's scene
+                // draws none, since the copy stands in this one.
+                Preview = ((presentedElsewhere is null) ? editing.Preview : default),
                 Bloom = bloom,
                 BloomQuality = m_settings.BloomQuality,
                 Quality = quality,
@@ -2427,6 +2435,8 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // A view clock measures the frame's first view: one environment resolves the frame, so seats sharing a split
         // screen share it.
         m_client.StateMirror.ViewPoint = ((m_frameViews.Count > 0) ? m_frameViews[0].Camera.Position : null);
+        // The previews the seats' views asked for stand in the scene from its next emission.
+        m_emitter.NotePreviews(previews: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_previewCopies));
 
         var lighting = m_environment.Resolve(
             definition: m_client.PresentationDefinition,
@@ -2504,6 +2514,11 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 Clock = m_client.StateMirror.Presented,
                 // render.lanes at the presented tick, resolved with the sky through the state mirror.
                 WorldLanes = lighting.Lanes,
+                Particles = lighting.Particles,
+                // render.ground round the first view's eye, as far as its derivation has landed.
+                Ground = m_ground.Follow(eye: ((m_frameViews.Count > 0) ? m_frameViews[0].Camera.Position : Vector3.Zero), field: m_client.StaticField, ground: m_client.Definition.Render.Ground),
+                // The lattice rows the shade programs read, at the presented state.
+                ShadeFields = m_shadeFields.Follow(definition: m_client.Definition, mirror: m_client.StateMirror),
             },
             // Off the live definition: a world.row.set render lands on the next frame, like the lighting.
             settings: WorldRenderSettings.FrameSettingsOf(definition: m_client.Definition, environment: in lighting, indirectTier: m_settings.IndirectTier, levers: m_settings,

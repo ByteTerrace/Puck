@@ -163,6 +163,20 @@ public static partial class WorldDefinitionFileSource {
     private static bool SpellsVocabulary(ComposedLayer layer) => layer.Members.Any(predicate: static member => member.Name.StartsWith(value: '$'));
     // A document's identity as its documentId member writes it, or null when it writes none.
     private static string? DocumentIdOf(JsonNode? node) => (((node is JsonValue value) && value.TryGetValue<string>(value: out var id)) ? id : null);
+    // Why a defaults import the refusal names is a module, binding only its exports, and not the world this document
+    // refines: the two write different documentIds. Empty when the refusal names no such import.
+    private static string RefinementHint(List<WorldImport> entries, List<Slot> imports, string? ownId, bool[] refines, string refusal) {
+        for (var index = 0; (index < imports.Count); index++) {
+            if (
+                entries[index].Defaults && !refines[index] && (ownId is not null) &&
+                (DocumentIdOf(node: imports[index].Member(name: "documentId")) is { } importId) &&
+                refusal.Contains(value: imports[index].Description, comparisonType: StringComparison.Ordinal)
+            ) {
+                return $" {imports[index].Description} is a defaults import of the world '{importId}', and this document writes the documentId '{ownId}', so it composes that world as a module and reaches only its exports. A document refines the world it imports as defaults, and reads its private names, only when it writes that world's documentId or none.";
+            }
+        }
+        return string.Empty;
+    }
 
     // The composed document `previous` held (`composedJson`), with each member a layer shaped afresh writes differently
     // merged again from every layer that writes it. `imports` and `own` are this composition's layers; `held` holds, by
@@ -520,6 +534,7 @@ public static partial class WorldDefinitionFileSource {
             // A held walk names no site, so a refusal it reaches is checked again from the layers' trees, which name it.
             if (!Check(live: false, refusal: out reason)) {
                 _ = Check(live: true, refusal: out reason);
+                reason += RefinementHint(entries: entries, imports: imports, ownId: ownId, refines: refines, refusal: reason);
 
                 return false;
             }

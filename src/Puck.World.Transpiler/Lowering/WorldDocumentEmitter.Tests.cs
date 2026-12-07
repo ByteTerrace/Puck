@@ -779,7 +779,7 @@ public static partial class WorldDocumentEmitter {
             return;
         }
 
-        foreach (var (addressed, cell, bound) in GivenLines(items: given.Cells, bound: null, scope: scope, world: null)) {
+        foreach (var (addressed, cell, bound) in ExpandedLines<TestGivenNode>(items: given.Cells, bound: null, scope: scope, world: null)) {
             if (ResolveTarget(
                 keyword: "given",
                 scope: scope,
@@ -923,53 +923,27 @@ public static partial class WorldDocumentEmitter {
             cells.AppendNode(item: new JsonObject { ["key"] = key, ["value"] = value });
         }
     }
-    // A test's given lines with every `for` expanded: each line once per element, with the names that iteration
-    // binds (null outside every loop).
-    private static IEnumerable<(string? World, TestGivenNode Cell, Dictionary<string, JsonNode?>? Bound)> GivenLines(IReadOnlyList<TestGivenItemNode> items, string? world, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
+    // A test's given or expect lines with every `for` expanded: each line once per element, with the names that
+    // iteration binds (null outside every loop).
+    private static IEnumerable<(string? World, TLine Line, Dictionary<string, JsonNode?>? Bound)> ExpandedLines<TLine>(IReadOnlyList<SyntaxNode> items, string? world, Dictionary<string, JsonNode?>? bound, DocumentScope scope) where TLine : SyntaxNode {
         foreach (var item in items) {
             switch (item) {
-                case TestGivenNode cell:
-                    yield return (world, cell, bound);
-
-                    break;
-                case TestGivenWorldNode addressed:
-                    foreach (var cell in addressed.Cells) {
-                        yield return (addressed.World, cell, bound);
+                case ITestWorldNode addressed:
+                    foreach (var line in addressed.Entries.OfType<TLine>()) {
+                        yield return (addressed.World, line, bound);
                     }
 
                     break;
-                case TestGivenForNode loop:
-                    foreach (var iteration in LoopBindings(bound: bound, index: loop.Index, item: loop.Item, scope: scope, sequence: loop.Sequence, span: loop.Span)) {
-                        foreach (var line in GivenLines(bound: iteration, items: loop.Body, scope: scope, world: world)) {
+                case ITestLoopNode { Item: { } name } loop:
+                    foreach (var iteration in LoopBindings(bound: bound, index: loop.Index, item: name, scope: scope, sequence: loop.Sequence, span: item.Span)) {
+                        foreach (var line in ExpandedLines<TLine>(bound: iteration, items: loop.Entries, scope: scope, world: world)) {
                             yield return line;
                         }
                     }
 
                     break;
-            }
-        }
-    }
-    // A test's expect lines with every `for` expanded: each line once per element, with the names that iteration binds
-    // (null outside every loop).
-    private static IEnumerable<(string? World, TestExpectationNode Expectation, Dictionary<string, JsonNode?>? Bound)> ExpectLines(IReadOnlyList<TestExpectItemNode> items, string? world, Dictionary<string, JsonNode?>? bound, DocumentScope scope) {
-        foreach (var item in items) {
-            switch (item) {
-                case TestExpectationNode expectation:
-                    yield return (world, expectation, bound);
-
-                    break;
-                case TestExpectWorldNode addressed:
-                    foreach (var expectation in addressed.Expectations) {
-                        yield return (addressed.World, expectation, bound);
-                    }
-
-                    break;
-                case TestExpectForNode loop:
-                    foreach (var iteration in LoopBindings(bound: bound, index: loop.Index, item: loop.Item, scope: scope, sequence: loop.Sequence, span: loop.Span)) {
-                        foreach (var line in ExpectLines(bound: iteration, items: loop.Body, scope: scope, world: world)) {
-                            yield return line;
-                        }
-                    }
+                case TLine line:
+                    yield return (world, line, bound);
 
                     break;
             }
@@ -1268,7 +1242,7 @@ public static partial class WorldDocumentEmitter {
         var foreign = new List<WorldTestForeign>();
         var line = 0;
 
-        foreach (var (addressed, expectation, bound) in ExpectLines(bound: null, items: expectations.Expectations, scope: scope, world: null)) {
+        foreach (var (addressed, expectation, bound) in ExpandedLines<TestExpectationNode>(bound: null, items: expectations.Expectations, scope: scope, world: null)) {
             line++;
 
             if ((addressed is not null) && (targets[0].World is null)) {

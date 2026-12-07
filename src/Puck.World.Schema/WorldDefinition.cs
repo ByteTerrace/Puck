@@ -100,7 +100,8 @@ public sealed partial record WorldDefinition(
     IReadOnlyList<WorldMachine>? MachinesRaw = null,
     IReadOnlyList<RuleGroupDeclaration>? RuleGroupsRaw = null,
     IReadOnlyList<CellSetRow>? SetsRaw = null,
-    WorldEditorDefaults? EditorRaw = null,
+    IReadOnlyList<WorldAim>? AimsRaw = null,
+    IReadOnlyList<WorldMarks>? MarksRaw = null,
     WorldTimelineSection? TimelineRaw = null,
     IReadOnlyList<WorldConsoleCommand>? CommandsRaw = null,
     IReadOnlyList<WorldScopedReplay>? ReplaysRaw = null,
@@ -330,9 +331,12 @@ public sealed partial record WorldDefinition(
     /// <summary>Named cell sets a rule addresses as one.</summary>
     [JsonPropertyName("sets"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<CellSetRow>? SetsRaw { get { WorldDocumentReads.Note(input: WorldDocumentInput.Sets); return field; } init; } = SetsRaw;
-    /// <summary>The in-world editor's settings, such as its camera's feel.</summary>
-    [JsonPropertyName("editor"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public WorldEditorDefaults? EditorRaw { get { WorldDocumentReads.Note(input: WorldDocumentInput.Editor); return field; } init; } = EditorRaw;
+    /// <summary>What each body's aim meets and where a creation would rest there (<see cref="WorldAim"/>).</summary>
+    [JsonPropertyName("aims"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<WorldAim>? AimsRaw { get { WorldDocumentReads.Note(input: WorldDocumentInput.Aims); return field; } init; } = AimsRaw;
+    /// <summary>What a seat's view draws over the world for its own body (<see cref="WorldMarks"/>).</summary>
+    [JsonPropertyName("marks"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<WorldMarks>? MarksRaw { get { WorldDocumentReads.Note(input: WorldDocumentInput.Marks); return field; } init; } = MarksRaw;
     /// <summary>The world's named presentation clocks.</summary>
     [JsonPropertyName("timeline"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorldTimelineSection? TimelineRaw { get { WorldDocumentReads.Note(input: WorldDocumentInput.Timeline); return field; } init; } = TimelineRaw;
@@ -670,6 +674,12 @@ public sealed partial record WorldDefinition(
     /// <summary>Gets the routes a seat plays through the world (<see cref="WorldRoute"/>) — ABSENT resolves to none.</summary>
     [JsonIgnore]
     public IReadOnlyList<WorldRoute> Routes => (RoutesRaw ?? []);
+    /// <summary>Gets the world's aims (<see cref="WorldAim"/>), or none.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<WorldAim> Aims => (AimsRaw ?? []);
+    /// <summary>Gets the world's seat marks, or none.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<WorldMarks> Marks => (MarksRaw ?? []);
     /// <summary>Gets the declared probe rows — ABSENT resolves to none.</summary>
     [JsonIgnore]
     public IReadOnlyList<WorldProbe> Probes => (ProbesRaw ?? []);

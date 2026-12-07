@@ -7,9 +7,24 @@ namespace Puck.World;
 public static partial class WorldDefinitionValidator {
     private static void ValidateRenderResolution(WorldDefinition definition, List<string> errors) {
         // Every program the world uses, once: its uses name these rows, so a program 135 creations share admits once.
+        var fields = new HashSet<string>(comparer: StringComparer.Ordinal);
+
         foreach (var (key, program) in (definition.ShadesRaw ?? new Dictionary<string, SdfShadeDefinition>())) {
             try { _ = SdfShadeProgram.Compile(program); }
             catch (SdfShadeException error) { errors.Add($"shades['{key}']: {error.Code}: {error.Message}"); }
+            // A field read names a row of a field region, which the renderer carries for it.
+            foreach (var field in SdfShadeOps.FieldsOf(definition: program)) {
+                var (region, row) = SdfSpatialProgram.SplitField(field: field);
+
+                if (!definition.FieldRegions.Any(predicate: lattice => (((region is null) || (lattice.Name == region)) && lattice.Fields.Any(predicate: f => (f.Name == row))))) {
+                    errors.Add(item: $"shades['{key}']: field('{field}') names no row of a field region{((region is null) ? string.Empty : $" '{region}'")}.");
+                } else {
+                    fields.Add(item: field);
+                }
+            }
+        }
+        if (fields.Count > SdfShadeOps.MaxFields) {
+            errors.Add(item: $"The world's shade programs read {fields.Count} field rows; a frame carries at most {SdfShadeOps.MaxFields}.");
         }
         ValidateShadowCoverage(definition.Render.ShadowCoverage, errors);
         ValidateNested(definition.Render.Nested, "render.nested", errors);
@@ -19,6 +34,8 @@ public static partial class WorldDefinitionValidator {
         }
         ValidateIndirect(definition: definition, errors: errors);
         ValidateRenderLanes(definition: definition, errors: errors);
+        ValidateRenderParticles(definition: definition, errors: errors);
+        ValidateRenderGround(ground: definition.Render.Ground, errors: errors);
         ValidateSkyFieldScale(definition.Render.SkyFieldScale, "render.skyFieldScale", errors);
         RequireRange(definition.Render.RenderScale, 0.125f, 1f, "render.renderScale", errors);
         if (definition.Render.DistantShadows?.Refusal(path: "render.distantShadows") is { } distant) { errors.Add(item: distant); }
@@ -116,6 +133,78 @@ public static partial class WorldDefinitionValidator {
         }
         for (var index = 0; (index < lanes.Count); index++) {
             JudgeScalar(WorldValueFields.RenderLane, lanes[index].Value, definition, $"render.lanes[{index}].value", errors);
+        }
+    }
+    private static void ValidateRenderParticles(WorldDefinition definition, List<string> errors) {
+        if (definition.Render.Particles is not { } emitters) { return; }
+        if (emitters.Count > WorldRenderParticles.MaxEmitters) {
+            errors.Add(item: DiagnosticText.Capacity(
+                capacity: WorldRenderParticles.MaxEmitters,
+                fix: $"Remove {(emitters.Count - WorldRenderParticles.MaxEmitters)} of them, or let two fields that drift alike share one emitter",
+                noun: "emitters",
+                used: [.. emitters.Select(selector: static emitter => emitter.Name)],
+                what: "render.particles"
+            ));
+        }
+
+        var names = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+        for (var index = 0; (index < emitters.Count); index++) {
+            var emitter = emitters[index];
+            var path = $"render.particles[{index}]";
+
+            if (string.IsNullOrWhiteSpace(value: emitter.Name)) {
+                errors.Add(item: $"{path}.name is empty.");
+            } else if (!names.Add(item: emitter.Name)) {
+                errors.Add(item: $"{path}.name '{emitter.Name}' names two emitters.");
+            }
+
+            var extent = emitter.Extent.Value;
+
+            if (!float.IsFinite(f: (extent.X + extent.Y + extent.Z)) || !(MathF.Min(x: extent.X, y: MathF.Min(x: extent.Y, y: extent.Z)) > 0f)) {
+                errors.Add(item: $"{path}.extent ({extent.X}, {extent.Y}, {extent.Z}) must be finite and positive on every axis.");
+            }
+            if ((emitter.Velocity is { } velocity) && !float.IsFinite(f: velocity.Value.LengthSquared())) {
+                errors.Add(item: $"{path}.velocity must be finite.");
+            }
+            if ((emitter.At is { } at) && !float.IsFinite(f: at.Value.LengthSquared())) {
+                errors.Add(item: $"{path}.at must be finite.");
+            }
+            if (emitter.Accelerates && !((emitter.Velocity?.Value.LengthSquared() ?? 0f) > 0f)) {
+                errors.Add(item: $"{path}.accelerates gathers speed along the velocity's fastest axis: give {path}.velocity, or remove it.");
+            }
+            RequireRange(value: emitter.Width, min: 0f, max: 16f, name: $"{path}.width", errors: errors, minExclusive: true);
+            RequireRange(value: emitter.SpeedSpread, min: 0f, max: 1f, name: $"{path}.speedSpread", errors: errors);
+            RequireRange(value: emitter.Exposure, min: 0f, max: 1f, name: $"{path}.exposure", errors: errors);
+            RequireRange(value: emitter.Fade, min: 0f, max: 1f, name: $"{path}.fade", errors: errors, minExclusive: true);
+            if (!(MathF.Abs(x: emitter.Phase) < 1f)) {
+                errors.Add(item: $"{path}.phase {emitter.Phase} must lie strictly between -1 and 1.");
+            }
+            JudgeScalar(WorldValueFields.ParticleDensity, emitter.Density, definition, $"{path}.density", errors);
+            JudgeScalar(WorldValueFields.ParticleLuminance, emitter.Luminance, definition, $"{path}.luminance", errors);
+            JudgeColor(emitter.Scatter, definition, $"{path}.scatter", errors);
+            JudgeColor(emitter.Emission, definition, $"{path}.emission", errors);
+            if (emitter.Burst is { } burst) {
+                if (!emitter.Lands) { errors.Add(item: $"{path}.burst is thrown where a particle lands: set {path}.lands, or remove the burst."); }
+                if ((burst.Count < 1) || (burst.Count > WorldRenderParticleBurst.MaxCount)) {
+                    errors.Add(item: $"{path}.burst.count {burst.Count} must lie in 1 to {WorldRenderParticleBurst.MaxCount}.");
+                }
+                RequireRange(value: burst.Life, min: 0f, max: 4f, name: $"{path}.burst.life", errors: errors, minExclusive: true);
+                RequireRange(value: burst.Speed, min: 0f, max: 64f, name: $"{path}.burst.speed", errors: errors);
+                RequireRange(value: burst.Lift, min: 0f, max: 1f, name: $"{path}.burst.lift", errors: errors);
+                RequireRange(value: burst.Gravity, min: 0f, max: 256f, name: $"{path}.burst.gravity", errors: errors);
+            }
+        }
+    }
+    private static void ValidateRenderGround(WorldRenderGround? ground, List<string> errors) {
+        if (ground is null) { return; }
+        RequireRange(value: ground.Reach, min: 0f, max: 1024f, name: "render.ground.reach", errors: errors, minExclusive: true);
+        RequireRange(value: ground.Cell, min: 0.05f, max: 4f, name: "render.ground.cell", errors: errors);
+        if (!float.IsFinite(f: ground.Top) || !(ground.Top > WorldRenderGround.Bottom)) {
+            errors.Add(item: $"render.ground.top {ground.Top} must be finite and above {WorldRenderGround.Bottom}, where a column's search gives up.");
+        }
+        if (float.IsFinite(f: ground.Reach) && (ground.Cell > 0f) && (((2f * ground.Reach) / ground.Cell) > WorldRenderGround.MaxColumns)) {
+            errors.Add(item: $"render.ground asks {MathF.Ceiling(x: ((2f * ground.Reach) / ground.Cell))} columns a side (twice its reach of {ground.Reach} over its cell of {ground.Cell}), past the {WorldRenderGround.MaxColumns} a window holds: shorten the reach or widen the cell.");
         }
     }
     private static void ValidateShadowCoverage(WorldRenderShadowCoverage? coverage, List<string> errors) {

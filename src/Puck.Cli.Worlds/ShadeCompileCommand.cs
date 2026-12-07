@@ -110,7 +110,8 @@ public static class ShadeCompileCommand {
     }
 
     // Writes one kernel tree a program: the deployed kernels, with the program's specialized kernels in their place, so
-    // kernel-statistics --directory reads the kernels a World runs once that program's specialization lands.
+    // kernel-statistics --directory reads the kernels a World runs once that program's specialization lands. The
+    // program's generated include lies beside them, the HLSL those kernels were compiled from.
     private static void WriteTrees(string directory, IReadOnlyList<(SdfKernel Kernel, ShaderOutputPlan Plan)> plans, IReadOnlyList<SdfShadeProgram> programs, IReadOnlyList<(ShaderOutputPlan Plan, ShaderOutputResult Result)> results) {
         var extension = (plans[0].Plan.Target == ShaderTarget.Spirv) ? ".spv" : ".dxil";
 
@@ -120,6 +121,7 @@ public static class ShadeCompileCommand {
 
             if ((index % SdfShadeKernels.Specialized.Count) == 0) {
                 Directory.CreateDirectory(programDirectory);
+                File.WriteAllText(Path.Combine(programDirectory, SdfShadeHlsl.FileName), SdfShadeHlsl.Specialize([program]));
                 foreach (var deployed in Directory.EnumerateFiles(SdfKernelSet.DefaultDirectory, "*" + extension)) {
                     File.Copy(deployed, Path.Combine(programDirectory, Path.GetFileName(deployed)), overwrite: true);
                 }

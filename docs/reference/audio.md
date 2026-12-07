@@ -12,6 +12,13 @@ per-block input: listener pose, emitter table, seeded synth triggers), and
 at when its host has an audio device; a headless or offscreen host gives its
 machines rate zero, and they synthesize nothing).
 
+A `puck.synthesizer-patch.v1` patch sets its voice's filter with `filter`
+(`LowPass`, `BandPass` or `HighPass`), `filterCutoffMillihertz` and
+`filterResonanceThousandths` (`SynthPatchDocument`); a patch that names none
+sounds unfiltered. A looping voice is triggered once, when its emitter
+arrives, and a mixer that joins later is given the loops already standing
+(`WorldAudioDirector.AttachMixer`).
+
 This is presentation-adjacent state: it carries no replay/hash contract of
 its own, and its own byte-identity proofs (when they exist) are
 self-referential—two fresh runs agreeing, never a pinned historical value.
@@ -273,7 +280,13 @@ needs no device and answers in a headless World too. `audio.mix`
 reads what the director last handed the mixer: whether a mixer is attached, the
 live transient cues, and from the latest published snapshot the emitters in the
 mix, the synth triggers and a count per emitter kind, so a music layer joining
-reads as its bed emitter arriving.
+reads as its bed emitter arriving. `audio.mix.render <seconds> <output.wav>`
+renders that mix to a WAV file through a mixer of its own
+(`WorldAudioDirector.TryMixOffline`), so the world's synthesized voices can be
+measured or heard where no device plays: a headless World, or a platform with
+no audio backend. It echoes the peak and RMS level. Sources a device drains (a
+machine, a tune, speech) are silent in the file. With no seat joined, as in a
+World an agent boots, the `focus` listener stands at the world's origin.
 The quarantined script `experimental/tests/Puck.World.Canaries/voice-babble`
 describes a check of the playback wiring end to
 end: triggering an identity's babble fires four DISTINCT syllable triggers

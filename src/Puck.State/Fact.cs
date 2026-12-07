@@ -70,6 +70,10 @@ public readonly struct Fact : IEquatable<Fact> {
         kind: kind,
         outcome: Outcome.Finite(raw: value)
     );
+    /// <summary>Creates a finite <see cref="CellKind.Bool"/> fact: one when <paramref name="value"/> holds, zero
+    /// otherwise.</summary>
+    /// <param name="value">The truth.</param>
+    public static Fact Finite(bool value) => Finite(kind: CellKind.Bool, value: (value ? 1L : 0L));
     /// <summary>Creates the positive-infinity fact in a cell encoding.</summary>
     /// <param name="kind">The encoding a finite reading of the same channel would carry.</param>
     public static Fact Forever(CellKind kind) => new(

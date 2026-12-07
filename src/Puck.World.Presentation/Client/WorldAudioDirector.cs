@@ -1366,11 +1366,63 @@ public sealed partial class WorldAudioDirector : IWorldAudioLever, IWorldAudioFr
                 Volatile.Write(location: ref m_mixer, value: mixer);
                 Volatile.Write(location: ref m_machineBindingsDirty, value: true);
                 ApplyMixerBindingsLocked();
+                StartStandingLoopsLocked(mixer: mixer);
                 foreach (var playback in m_textSpeech.Values) {
                     mixer.SetSource(key: playback.Key, source: playback.Source);
                 }
             }
         }
+    }
+    // A looping voice is triggered once, when its emitter arrives, and the trigger rides a few published snapshots.
+    // A mixer that joins after those (a device that opened late, an offline render) would never sound it, so a joining
+    // mixer is given every loop whose trigger has already gone by. A loop still waiting on its trigger is left to it.
+    private void StartStandingLoopsLocked(AudioMixer mixer) {
+        foreach (var plan in m_plan) {
+            if (
+                !plan.IsLoopingSynth ||
+                plan.NeedsArrivalTrigger ||
+                (plan.Source.Id is not { } patchId) ||
+                mixer.Synth.Sounds(emitterId: plan.Id) ||
+                m_pendingTriggers.Exists(match: pending => (pending.Trigger.EmitterId == plan.Id)) ||
+                !TryFindPatch(patchId: patchId, patch: out var patch)
+            ) {
+                continue;
+            }
+
+            _ = mixer.Synth.Trigger(patch: in patch, seed: plan.SynthSeed, gainQ16: 65536, emitterId: plan.Id);
+        }
+    }
+    /// <summary>Mixes the latest published snapshot through a mixer of the caller's own, outside the device: the
+    /// world's synthesized voices as they stand, held still for as many blocks as the caller asks. A machine's, a
+    /// tune's and a speech source's samples are drained once, by the device's mixer, so they are silent here.</summary>
+    /// <param name="mixer">The caller's mixer, which is given the world's patches and every standing loop it does not
+    /// sound yet.</param>
+    /// <param name="stereoInterleaved">The block to fill, at most <see cref="AudioMixer.MaxBlockFrames"/> frames.</param>
+    /// <returns><see langword="false"/> when nothing has been published yet; the block is then untouched.</returns>
+    public bool TryMixOffline(AudioMixer mixer, Span<short> stereoInterleaved) {
+        ArgumentNullException.ThrowIfNull(argument: mixer);
+
+        if (!m_hasPublished) {
+            return false;
+        }
+
+        lock (m_gate) {
+            mixer.MasterGainQ16 = MasterGainQ16;
+            foreach (var (id, patch) in m_patchSet) {
+                mixer.RegisterPatch(id: id, patch: in patch);
+            }
+
+            StartStandingLoopsLocked(mixer: mixer);
+        }
+
+        return m_buffer.Read(
+            state: new MixReadState(Mixer: mixer, StereoInterleaved: stereoInterleaved),
+            read: static (scoped in AudioSnapshot snapshot, long _, scoped MixReadState state) => {
+                state.Mixer.MixBlock(snapshot: snapshot, stereoInterleaved: state.StereoInterleaved);
+
+                return true;
+            }
+        );
     }
     /// <summary>The deterministic <c>audio.emitters</c> listing: one segment per derived emitter — id, key, kind,
     /// source token, channel, last published gain, and radii (never live poses).</summary>

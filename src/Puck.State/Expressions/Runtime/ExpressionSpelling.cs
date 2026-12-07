@@ -245,8 +245,8 @@ public static partial class ExpressionSpelling {
     // ":-6" inside a reserved name is a signed offset segment, never a subtraction: a name cannot end in a colon.
     private static bool IsSignedSegment(string text, int index) =>
         (((index + 1) < text.Length) && (text[index] == '-') && char.IsAsciiDigit(c: text[(index + 1)]));
-    // Typed lexical field access's one rule: an unreserved name splits at its FIRST dot into a binding and field, and admits no
-    // second one. The reserved ($) exclusion is the caller's job (ParsePrimary checks it before calling; a public
+    // A dotted reference's one spelling rule: an unreserved name splits at its FIRST dot into the name before it (a binding
+    // or a row, which the rule compiler decides) and the name after it, and admits no second one. The reserved ($) exclusion is the caller's job (ParsePrimary checks it before calling; a public
     // caller rewriting text, not compiling it, does the same) — but that exclusion only covers a name whose ROW half
     // starts with '$' ("$each" itself never reaches here). A key half starting with '$' ("row.$each") is a dynamic
     // field wearing reserved syntax and is refused the same as a trailing or repeated dot. False with `error` empty means "no dot to split"; false
@@ -902,6 +902,20 @@ public static partial class ExpressionSpelling {
                 length: length,
                 startIndex: index
             );
+            // Document indices can be printed through the channel grammar. A source index can
+            // also carry lexical declarations; in that case respell reserved names inside it.
+            if (StateChannelRef.IsLiveZoneSpelling(name)) {
+                if (TryParse(name[RuleFacts.LiveZonePrefix.Length..^1], out var zone, out _) &&
+                    TryPrintSource(new ExpressionProgram([Instruction.Operand(StateChannelRef.OfCall(
+                        new ChannelCall("zones", [new ChannelArgument.Zone(zone)])))]), out var selection)) {
+                    into.Append(selection);
+                    index += length;
+                } else {
+                    into.Append(RuleFacts.LiveZonePrefix);
+                    index += RuleFacts.LiveZonePrefix.Length;
+                }
+                continue;
+            }
             var before = (index - 1);
             var after = (index + length);
 
@@ -2257,8 +2271,9 @@ public static partial class ExpressionSpelling {
                         string? key = null;
                         StateChannelRef? typedName = null;
 
-                        // An unreserved, unquoted "a.b" is a lexical pool-field read. Ordinary keyed state uses
-                        // the unambiguous bracket form "a[b]"; reserved and backquoted names keep their dots.
+                        // An unreserved, unquoted "a.b" is a dotted reference: the rule compiler reads it as a live
+                        // pool binding's field or a declared row's cell (RuleCompiler.ResolveDot). Reserved and
+                        // backquoted names keep their dots.
                         if (
                             !quoted &&
                             (channel is null) &&

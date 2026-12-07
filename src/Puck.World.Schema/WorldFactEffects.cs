@@ -162,6 +162,70 @@ public sealed class WorldDocumentEffect : WorldFactEffect {
     /// <inheritdoc/>
     public override RuleWork Cost(IRuleCostContext context) => m_cost;
 }
+/// <summary>What an aim's edit does.</summary>
+public enum WorldAimEdit : byte {
+    /// <summary>Puts down what the aim rests (<see cref="WorldEffect.AimPlace"/>).</summary>
+    Place,
+    /// <summary>Removes a placement the aim names (<see cref="WorldEffect.AimRemove"/>).</summary>
+    Remove,
+    /// <summary>Moves, turns or scales a placement the aim names (<see cref="WorldEffect.AimMove"/>).</summary>
+    Move,
+}
+/// <summary>An aim's edit of the document as a body's own: the row it writes is derived when the firing preflights,
+/// from the aim the body's seat sent with that tick's input, and is admitted and journaled under the principal that
+/// drives the body, as one unit with the firing's other document rows.</summary>
+public sealed class WorldAimEditEffect : WorldFactEffect {
+    private readonly EffectSource[] m_sources;
+
+    /// <summary>The position of the body's index among the sources.</summary>
+    public const int BodySource = 0;
+
+    /// <summary>Initializes the effect.</summary>
+    /// <param name="edit">What the edit does.</param>
+    /// <param name="aim">The aim's index in the document's <c>aims</c>.</param>
+    /// <param name="target">Which placement a removal or move acts on.</param>
+    /// <param name="body">The body's literal key, or the live indirection that computes it.</param>
+    /// <param name="members">A move's new x, y, z, yaw and scale, each compiled or <see langword="null"/> to keep the
+    /// placement's own.</param>
+    /// <param name="describe">The authored spelling, for the rules read-back.</param>
+    public WorldAimEditEffect(WorldAimEdit edit, int aim, WorldAimTarget target, (CellKey Key, CompiledCellRef? KeyFrom) body, IReadOnlyList<CompiledProgram?> members, string describe)
+        : base(describe: describe, reach: WorldDisclosureReach.Bodies) {
+        ArgumentNullException.ThrowIfNull(argument: members);
+
+        Aim = aim;
+        Edit = edit;
+        Target = target;
+
+        var sources = new List<EffectSource> { EffectSource.Key(keyFrom: body.KeyFrom, literal: body.Key) };
+        var positions = new int[members.Count];
+
+        for (var index = 0; (index < members.Count); index++) {
+            positions[index] = ((members[index] is { } program) ? sources.Count : -1);
+            if (members[index] is { } member) { sources.Add(item: EffectSource.Expression(kind: CellKind.Fixed, program: member)); }
+        }
+        MemberSources = positions;
+        m_sources = [.. sources];
+    }
+
+    /// <summary>Gets the aim's index in the document's <c>aims</c>.</summary>
+    public int Aim { get; }
+    /// <summary>Gets what the edit does.</summary>
+    public WorldAimEdit Edit { get; }
+    /// <summary>Gets the position among the sources of each of a move's x, y, z, yaw and scale, or -1 for one kept.</summary>
+    public IReadOnlyList<int> MemberSources { get; }
+    /// <summary>Gets which placement a removal or move acts on.</summary>
+    public WorldAimTarget Target { get; }
+    /// <inheritdoc/>
+    public override EffectSource[] Sources => m_sources;
+    /// <summary>Gets what firing needs: the row is committed with the firing, as one unit with its other rows.</summary>
+    public override EffectNeeds Needs => (EffectNeeds.Irreversible | EffectNeeds.Transactional);
+    /// <inheritdoc/>
+    public override bool SubmitsMutation => true;
+
+    /// <inheritdoc/>
+    // The document write every mutation pays, a held creation's solid at a few shapes' scale, and the aim's solve.
+    public override RuleWork Cost(IRuleCostContext context) => ((WorldPlacementEffectCost.DocumentCost + 512L) + WorldAimFacts.SolveCost);
+}
 /// <summary>Emits a gameplay cue.</summary>
 public sealed class WorldCueEffect : WorldFactEffect {
     /// <summary>Initializes the effect.</summary>

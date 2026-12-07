@@ -352,7 +352,6 @@ public static class WorldPostBuildWiring {
                 (echo.RebuildOrigin is WorldRebuildOrigin.File { Path: var origin })
             ) {
                 definitionSource.SourcePath = origin;
-                editorSeats.Reconcile(world: WorldInstanceHost.BootInstanceName, placements: server.Definition.Placements);
                 // The rendering host resolves views.graphs sources against this same moved directory from here
                 // on — presentation-only, so a headless boot has no runtime to rebase.
                 graphHost?.Rebase(documentDirectory: WorldDocumentPaths.DirectoryOf(documentPath: origin));
@@ -439,7 +438,6 @@ public static class WorldPostBuildWiring {
                     audio: audioDirector,
                     authority: capture.Snapshot,
                     bindingBar: bindingBarVisibility,
-                    editor: editorSeats,
                     pacing: pacing,
                     render: renderSettings
                 );

@@ -332,12 +332,16 @@ a library of sky and air presets (`clearDay`, `overcast`, `starryNight`, `polarN
 `overcastAir`) a world expands inside its `render.sky` and `render.atmosphere` blocks, and the day cycle
 (`dayCycle`), which a world expands at the top of a fragment of its own: a state clock whose row holds the day's phase,
 and on it the `key` light's direction, colour and illuminance and a clear sky that turns to night
-(`worlds/gallery/day.puck` is the worked example).
+(`worlds/gallery/day.puck` is the worked example). Its clouds are drawn for the camera alone unless the world passes
+`cloudVisibility: both`, which lets the deck light the place and colour the fog that reads the sky; the volume relights
+for the deck's light, never for its drift (`worlds/debug/labs/waystation-sky.puck` is the worked example).
 
-`editor.puck` authors build mode: the `editor` section (the grid, snapping, editor-camera feel, the build toggle every
-resting page carries, the read-only label and the build bar) and the `editor` binding overlay, whose context row
-selects its build page while a seat builds. A world without the section has no build controls, and the editor verbs
-refuse by name. The controls document
+`editor.puck` authors build mode whole, as rules over each seat's cells keyed by its body: the `build` channel and its
+toggle on every resting page, the tool's channels and rules (grid, snapping, holding, placing, picking, taking,
+removing, selecting, nudging, turning and scaling, each edit the seat's own through the `aimPlace`, `aimRemove` and
+`aimMove` effects), the `build` aim the rules and marks read, the marks a building seat sees, its over-the-shoulder
+`build-view` framing, and the build page the seat's `building` cell selects, its label reading what the seat holds.
+The controls document
 authors the cursor, icon and badge tables, binding bar, trigger pages and play
 wheel, and lists the default context sets. `pad-kit.puck` is a library of source
 lists, the bar's slot list (`barSlots`), shared ring definitions and the play
@@ -539,6 +543,26 @@ glacier's meltwater, a lake at its sill, falls, a river and an aquifer that leve
 `fallsFlowLayer` and `lakeFlowLayer` are palette `flow` layers, and `foliage.puck`'s `meadowWind` runs the same layer in
 world space over the meadow's grass. `kits.puck`'s `swimHold` is the hold a kit leads its list with to swim where a world has a medium. The
 prior-art debug world's [water](../../experimental/debug-world/debug.md#water) is the worked example.
+
+`rainfall.puck` is a library: `rainfall(...)` authors how hard it rains as one state row, `rainfall`, from 0 (dry) to 1
+(a downpour), the `rainfall.set` command that writes it, and the falling streaks as a `render.particles` emitter whose
+density a rule derives from the row. The streaks land on the render's ground window (`render.ground`), which the
+template asks for, and throw a splash where they do. `rainfallWet` is how wet the open surfaces are, eased toward the
+rainfall and carried by the render lane of the same name; `rainWetted(row)` wraps a palette row with the `wetted`
+shade program, which darkens and glosses it where it is wet and leaves it dry under cover, and with `pooled`, which
+stands water on level ground where the runoff is deep and rings it where drops fall. `rainWet` is the record of that
+look a row overrides; its `water` names the lattice row the pools read (`runoffWater`), and a row whose look names none
+carries the film alone and pays nothing for the pools. `rainfallRunoff(origin, size, ...)` is that water: a ground
+lattice on which the rain gathers in a procedural bed's hollows, runs down its fall and its channels, and leaves by its
+drains, soaking away once the rain stops; the pools stand where it stands, read with the shade language's `field`.
+`rainBeaded(row)` does the same for a glass row: beads standing on the
+pane and runs sliding down it, bending what shows through. `rainfall(mist: { clear, downpour })` binds the world's fog
+to the rain, and `rainfallDrips(name, from, to)` drips one edge, an eave's lip or a sill, for as long as the surfaces
+stay wet. `rainfall(sound: { hiss, body, patter })` gives the rain its voice, a hiss and a low roar heard everywhere,
+and `rainfallPatter(name, center, radius)` the drumming under a cover; the patches are under `patches/`, and the world's
+own `audio` section sets the listener and the master level. The two shade programs read render lanes 4 and 5, so `rainfall`'s lanes must be the world's first two. A
+world imports it and calls it once; the
+[waystation lab](../debug/labs/README.md#waystation) is the worked example.
 
 `camera.puck` is a library. `cameraFeel()` authors the shared input feel (pointer, stick and gyro), the `camera-boom`
 response, the zoom bounds/step in `views.seatControl.boom` and the `views.builtinTransition` envelope (seconds and render-scale dip) of the built-in seat ladder; `chaseCamera(rig, ...)` authors a seated body's whole

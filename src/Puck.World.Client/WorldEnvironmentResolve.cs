@@ -69,6 +69,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
     private int[] m_skyLayerIndex = [];
 
     private PresentedTick m_tick;
+    private IReadOnlyList<SdfParticleEmitter> m_particles = [];
     private SdfExposure m_exposure = SdfExposure.Default;
     private Vector4 m_lanes;
 
@@ -170,7 +171,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
         ApplyShadows(lights: lights, mirror: mirror);
         ApplyDiscLight(lights: lights, sky: sky);
         ApplySources(lights: lights, mirror: mirror, sky: sky);
-        return new WorldResolvedEnvironment(Indirect: m_indirect, Lights: lights, Sky: sky, Exposure: m_exposure, Lanes: m_lanes) { Occluders = occluders };
+        return new WorldResolvedEnvironment(Indirect: m_indirect, Lights: lights, Sky: sky, Exposure: m_exposure, Lanes: m_lanes) { Occluders = occluders, Particles = m_particles };
     }
     // An occluder row's place among the lights, which lights nothing (its pinned light's weight is zero), and its sphere,
     // which joins the occluders: the old row's radius and weight, darkening out to three of its radii.
@@ -238,6 +239,7 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
         );
         WriteIndirect(mirror, definition.Render.Indirect);
         m_lanes = Lanes(mirror: mirror, lanes: definition.Render.Lanes);
+        m_particles = Particles(mirror: mirror, emitters: definition.Render.Particles);
         m_exposure = WorldRenderExposure.Held(
             exposure: definition.Render.Exposure,
             state: (Resolver: this, Mirror: mirror),
@@ -271,6 +273,75 @@ public sealed partial class WorldEnvironmentResolve : IDisposable {
         }
 
         return new Vector4(x: values[0], y: values[1], z: values[2], w: values[3]);
+    }
+
+    // The world's particle emitters (render.particles), each bindable resolved through the one binding path. The frame's
+    // particles are shared out by need: an emitter that wants no more than an even share of what is left takes what it
+    // wants, and the rest split what remains. One held to less keeps its density in a smaller cell about each view, or,
+    // anchored, keeps its cell at a lower density. The list the last resolution published is kept while every emitter
+    // resolves as it did, so the frame's sampled table stands.
+    private IReadOnlyList<SdfParticleEmitter> Particles(WorldStateMirror mirror, IReadOnlyList<WorldRenderParticles>? emitters) {
+        if (emitters is not { Count: > 0 }) { return []; }
+
+        var resolved = new SdfParticleEmitter[Math.Min(val1: emitters.Count, val2: SdfParticleEmitter.MaxEmitters)];
+        Span<double> wants = stackalloc double[resolved.Length];
+        Span<double> grants = stackalloc double[resolved.Length];
+
+        for (var index = 0; (index < resolved.Length); index++) {
+            var half = emitters[index].Extent.Value;
+
+            wants[index] = (((double)Scalar(fallback: 0f, field: WorldValueFields.ParticleDensity, mirror: mirror, scalar: emitters[index].Density, site: new WorldValueSite(Index: index, Section: "render.particles"))) * 8d * half.X * half.Y * half.Z);
+            grants[index] = -1d;
+        }
+
+        var left = ((double)SdfParticleEmitter.MaxParticles);
+        var open = resolved.Length;
+
+        // Each round grants every emitter that fits an even share of what is left; a round that grants none leaves only
+        // emitters that want more than the share, which then take it.
+        for (var granted = true; (granted && (open > 0));) {
+            var share = (left / open);
+
+            granted = false;
+            for (var index = 0; (index < resolved.Length); index++) {
+                if ((grants[index] >= 0d) || (wants[index] > share)) { continue; }
+                grants[index] = Math.Max(val1: wants[index], val2: 0d);
+                left -= grants[index];
+                open--;
+                granted = true;
+            }
+        }
+        for (var index = 0; (index < resolved.Length); index++) {
+            if (grants[index] < 0d) { grants[index] = (left / open); }
+        }
+
+        for (var index = 0; (index < resolved.Length); index++) {
+            var emitter = emitters[index];
+            var site = new WorldValueSite(Index: index, Section: "render.particles");
+            var half = emitter.Extent.Value;
+            var wanted = grants[index];
+
+            if ((wanted < wants[index]) && (emitter.At is null)) { half *= ((float)Math.Cbrt(d: (wanted / wants[index]))); }
+            resolved[index] = new SdfParticleEmitter {
+                Accelerates = emitter.Accelerates,
+                Anchor = emitter.At?.Value,
+                Count = ((int)Math.Round(a: wanted)),
+                Emission = (Rgb(color: emitter.Emission, fallback: Vector3.One, mirror: mirror) * Scalar(fallback: 0f, field: WorldValueFields.ParticleLuminance, mirror: mirror, scalar: emitter.Luminance, site: site)),
+                Exposure = emitter.Exposure,
+                Burst = ((emitter.Burst is { } burst) ? new SdfParticleBurst(Count: burst.Count, Gravity: burst.Gravity, Life: burst.Life, Lift: burst.Lift, Speed: burst.Speed) : default),
+                Fade = emitter.Fade,
+                HalfExtent = half,
+                Lands = emitter.Lands,
+                Phase = emitter.Phase,
+                Scatter = Rgb(color: emitter.Scatter, fallback: Vector3.Zero, mirror: mirror),
+                Seed = emitter.Seed,
+                SpeedSpread = emitter.SpeedSpread,
+                Velocity = (emitter.Velocity?.Value ?? Vector3.Zero),
+                Width = emitter.Width,
+            };
+        }
+
+        return (m_particles.SequenceEqual(second: resolved) ? m_particles : resolved);
     }
 
     internal static WorldAnchor? RangedAnchor(WorldRenderLight light) => light switch {
@@ -1234,4 +1305,8 @@ public readonly record struct WorldResolvedEnvironment(SdfLights Lights, SdfSky 
     /// other call, as <see cref="Lights"/> is, and a consumer may append the creations' occluders to it before the frame
     /// takes it.</summary>
     public SdfOccluders Occluders { get; init; } = SdfOccluders.Empty;
+    /// <summary>Gets the particle emitters render.particles authors, resolved at the presented tick, which the frame
+    /// carries as <see cref="SdfFrame.Particles"/>; the same list from call to call while no emitter resolves
+    /// differently.</summary>
+    public IReadOnlyList<SdfParticleEmitter> Particles { get; init; } = [];
 }

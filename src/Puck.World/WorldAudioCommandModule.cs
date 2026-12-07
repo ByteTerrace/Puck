@@ -33,6 +33,59 @@ namespace Puck.World;
 internal sealed class WorldAudioCommandModule(WorldServer server, IServerLink link, WorldAudioDirector director, Audio.WorldAudioRenderService device) : ICommandModule {
     private static readonly CommandForms VoiceBabbleForms = CommandForms.Of(verb: "voice.babble", "<identityId> <syllableCount> <utteranceOrdinal>");
     private static readonly CommandForms WorldVolumeForms = CommandForms.Of(verb: "world.volume", $"<level 0..{Puck.World.Authoring.CreationSoundDocument.MaxLevel}>");
+    private static readonly CommandForms MixRenderForms = CommandForms.Of(verb: "audio.mix.render", $"<seconds 0..{MixRenderMaxSeconds}> <output.wav>");
+    private const float MixRenderMaxSeconds = 600f;
+
+    // Renders the mix as it stands through a mixer of the verb's own, so it works where no device plays (a headless
+    // World, a platform with no audio backend) and never disturbs a device that does. It reads the latest published
+    // snapshot on the thread that publishes it, so the mix holds still for the whole file.
+    private CommandResult MixRenderHandler(CommandContext context, WireArgs args) {
+        if (
+            (args.Count != 2) ||
+            !args.TryFloat(index: 0, value: out var seconds) ||
+            !(seconds > 0f) ||
+            (seconds > MixRenderMaxSeconds)
+        ) {
+            return MixRenderForms.Refuse();
+        }
+
+        var frames = ((long)MathF.Round(x: (seconds * Puck.Audio.Mixing.AudioMixer.SampleRate)));
+        var mixer = new Puck.Audio.Mixing.AudioMixer();
+        var peak = 0;
+        var squares = 0.0;
+        var mixed = 0L;
+
+        try {
+            var path = Puck.Abstractions.PuckPaths.Normalize(path: args[1].ToString());
+
+            if (Path.GetDirectoryName(path: path) is { Length: > 0 } directory) {
+                Directory.CreateDirectory(path: directory);
+            }
+            using (var output = File.Create(path: path)) {
+                Audio.WorldWaveFile.Write(output: output, frames: frames, fill: block => {
+                    if (!director.TryMixOffline(mixer: mixer, stereoInterleaved: block)) {
+                        return 0;
+                    }
+                    foreach (var sample in block) {
+                        peak = Math.Max(val1: peak, val2: Math.Abs(value: ((int)sample)));
+                        squares += (((double)sample) * sample);
+                    }
+                    mixed += (block.Length / 2);
+
+                    return (block.Length / 2);
+                });
+            }
+
+            return ((mixed == 0L)
+                ? CommandResult.Error(output: "[audio.mix.render: nothing has been published to mix yet]")
+                : new CommandResult(Output: string.Create(
+                    provider: CultureInfo.InvariantCulture,
+                    handler: $"[audio.mix.render: '{path}' frames={mixed} peak={(peak / 32768f):0.####} rms={(Math.Sqrt(d: (squares / (mixed * 2L))) / 32768.0):0.####} voices={mixer.Synth.ActiveVoiceCount}]"
+                )));
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or ArgumentException or OverflowException or NotSupportedException)) {
+            return CommandResult.Error(output: $"[audio.mix.render: {exception.Message}]");
+        }
+    }
     // The count-based identity-babble debug/test trigger. HUD text instead uses WorldHudSpeechFeed and the
     // sample-frame TextSpeechSource. <identityId> <syllableCount> <utteranceOrdinal>. Echoes its OWN confirmation (never
     // voice.state's bracket text) so the two verbs' occurrences are never conflated by a piped proof.
@@ -239,6 +292,14 @@ internal sealed class WorldAudioCommandModule(WorldServer server, IServerLink li
             name: "audio.mix",
             description: "Echoes what the audio director last handed the mixer (beside audio.state's device facts and audio.emitters' derived table): whether a mixer is attached, the live transient cues (a rule's cue, a music transition, an embellishment), and from the latest published snapshot the emitters in the mix, the synth triggers riding it, the loudest emitter's gain and a count per emitter kind, so a music layer joining or leaving the mix reads as its bed emitter arriving or going. snapshot=none before the first publish. A query — always echoes.",
             handler: MixHandler
+        );
+        yield return CommandDefinition.WithWireArgs(
+            audience: CommandAudience.Host,
+            bindability: CommandBindability.Unbindable,
+            name: "audio.mix.render",
+            description: $"Renders the world's synthesized mix as it stands to a WAV file, with no audio device: {MixRenderForms.Spelling} mixes the latest published snapshot (the listener, the emitters and their gains held still) for that long through a mixer of its own and echoes the frames, the peak and RMS level (1 is full scale) and the voices sounding. A machine's, a tune's and a speech source's samples are drained by the device alone and are silent in the file.",
+            forms: MixRenderForms,
+            handler: MixRenderHandler
         );
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,

@@ -256,7 +256,7 @@ public static partial class ExpressionSpelling {
             return new FoldCall(name, family.Name, lambda.Binder, ResolveSyntax(lambda.Body, lambda.Binder));
         }
         if (IsReduceSugar(name) && arguments.Count >= 1) {
-            return ResolveSyntaxReduction(name, arguments);
+            return ResolveSyntaxReduction(name, arguments, binder);
         }
         if (name is "boardShift" or "boardRay" or "boardImage" or "boardSlide") {
             var values = name == "boardSlide" ? 2 : 1;
@@ -283,6 +283,8 @@ public static partial class ExpressionSpelling {
             var argument = arguments[index].Value;
             if (ChannelSpelling.TakesExpressionAt(call.Name, index)) {
                 bound.Add(ChannelSpelling.ExpressionArgument(EmitProgram(ResolveSyntax(argument, binder))));
+            } else if (ZoneArgument(argument, binder) is { } zone) {
+                bound.Add(zone);
             } else {
                 ChannelSpelling.AddWords(bound, ArgumentWord(argument));
             }
@@ -298,11 +300,11 @@ public static partial class ExpressionSpelling {
         }
     }
 
-    private static SyntaxNode ResolveSyntaxReduction(string name, IReadOnlyList<SourceArgument> arguments) {
+    private static SyntaxNode ResolveSyntaxReduction(string name, IReadOnlyList<SourceArgument> arguments, string? binder) {
         if (arguments[0].Name is not null) { throw new SyntaxException($"'{name}' needs a row before its options"); }
         var reduced = new List<ChannelArgument> {
             new ChannelArgument.Word(name),
-            ChannelSpelling.Argument(ArgumentWord(arguments[0].Value)),
+            ZoneArgument(arguments[0].Value, binder) ?? ChannelSpelling.Argument(ArgumentWord(arguments[0].Value)),
         };
         ChannelArgument? low = null;
         ChannelArgument? high = null;
@@ -322,6 +324,11 @@ public static partial class ExpressionSpelling {
         if (low is not null) { reduced.Add(new ChannelArgument.Word("between")); reduced.Add(low); reduced.Add(high!); }
         return ReadState(StateChannelRef.OfCall(new ChannelCall("reduce", reduced)));
     }
+
+    private static ChannelArgument.Zone? ZoneArgument(SyntaxNode node, string? binder) =>
+        node is SourceIndex { Target: SourceName { Quoted: false, Name: "$zones" }, Index: var index }
+            ? new ChannelArgument.Zone(EmitProgram(ResolveSyntax(index, binder)))
+            : null;
 
     private static string ArgumentWord(SyntaxNode node) => node switch {
         SourceName name => name.Name,

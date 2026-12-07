@@ -70,7 +70,7 @@ public sealed partial class WorldRigidAssets {
         var seed = (definition.Generation?.WorldSeed ?? 0UL);
         var frames = definition.PlacementFrames;
 
-        if (ReferenceEquals(objA: m_staticFrames, objB: frames) && ReferenceEquals(objA: m_staticDefinition, objB: definition) && ReferenceEquals(objA: m_staticRows, objB: placements) && ReferenceEquals(objA: m_staticCreations, objB: definition.Creations) && (m_staticSeed == seed) && (m_staticScope == scope) && SameOverlays(overlays: overlays)) { return; }
+        if (ReferenceEquals(objA: m_staticFrames, objB: frames) && ReferenceEquals(objA: m_staticDefinition, objB: definition) && ReferenceEquals(objA: m_staticRows, objB: placements) && ReferenceEquals(objA: m_staticCreations, objB: definition.Creations) && (m_staticSeed == seed) && (m_staticScope == scope) && SameOverlays(overlays: overlays) && (m_previewAssetsReconciled == PreviewAssetsVersion)) { return; }
         // Copies carry the scope and the seed places them, so a change of either starts every row again.
         var keeps = ((m_staticSeed == seed) && (m_staticScope == scope));
 
@@ -96,6 +96,7 @@ public sealed partial class WorldRigidAssets {
         foreach (var overlay in overlays) {
             rebuilt += ReconcileRows(creations: definition, met: met, next: next, overlay: overlay.Audience, rows: overlay.Definition, placements: overlay.Definition.Placements, scope: scope, seed: seed, variants: variants);
         }
+        AdmitPreviewAssets(definition: definition, variants: variants);
         m_staticRowsMet = next;
         m_staticRowsNext = met;
         m_staticVariants.Clear();

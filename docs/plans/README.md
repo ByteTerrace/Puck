@@ -151,6 +151,9 @@ Decisions: [rendering](../decisions/rendering.md),
 - [The water feature](water.md): engine gaps (depth over the bed, a moving
   cutter, the particle pool), the hydrology lab, its definition of done and
   its lanes.
+- [The waystation lab](waystation.md): rain over a small place at night
+  (generated particles, the ground window, coatings, sound), its steps and the
+  engine gaps it meets.
 
 ## Runtime, delivery and machines
 

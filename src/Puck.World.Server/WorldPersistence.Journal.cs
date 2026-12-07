@@ -217,8 +217,9 @@ public sealed partial class WorldPersistence {
         ) {
             return RefuseUndo(connectionId: connectionId, correlationId: correlationId, refusal: $"{verb} refused: {stageReason}");
         }
-        // An undone cut and a redone fill or attachment put material back into the world, judged as a fresh edit is.
-        if (!Host.Document.TryKeepClear(candidate: restoredDocument, edits: toggled.Select(selector: index => ((WorldMutation?)journal[index].Mutation, redo)), reason: out var clearReason)) {
+        // An undone cut and a redone fill or attachment put material back into the world, judged as a fresh edit is. A
+        // source edit among the toggled entries carries no construction edit to judge.
+        if (!Host.Document.TryKeepClear(candidate: restoredDocument, edits: toggled.Select(selector: index => (journal[index].MutationOrNone, redo)), reason: out var clearReason)) {
             stage.Dispose();
 
             return RefuseUndo(connectionId: connectionId, correlationId: correlationId, refusal: $"{verb} refused: {clearReason}");

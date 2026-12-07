@@ -23,6 +23,10 @@ uint sdfGlassSkyFilterPack(float3 filter) {
 
     return (steps.r | (steps.g << 10u) | (steps.b << 20u) | SdfGlassSkyFilterWritten);
 }
+// The filter's channels over its largest, or zero for a word that holds none.
+float3 sdfGlassSkyFilterChannels(uint word) {
+    return (float3(float(word & 1023u), float((word >> 10u) & 1023u), float((word >> 20u) & 1023u)) / 1023.0);
+}
 // The factor a sky share behind the glass is tinted by: the filter's chroma at unit luminance, or one for a word that
 // holds none.
 float3 sdfGlassSkyTint(uint word) {
@@ -30,7 +34,7 @@ float3 sdfGlassSkyTint(uint word) {
         return float3(1.0, 1.0, 1.0);
     }
 
-    float3 normalized = (float3(float(word & 1023u), float((word >> 10u) & 1023u), float((word >> 20u) & 1023u)) / 1023.0);
+    float3 normalized = sdfGlassSkyFilterChannels(word);
     float luminance = dot(normalized, PuckRec709Luminance);
 
     return ((luminance > 1.0e-6) ? (normalized / luminance) : float3(1.0, 1.0, 1.0));

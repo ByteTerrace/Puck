@@ -222,8 +222,11 @@
     "sets": {
       "$ref": "./schema/sets.schema.json"
     },
-    "editor": {
-      "$ref": "./schema/editor.schema.json"
+    "aims": {
+      "$ref": "./schema/aims.schema.json"
+    },
+    "marks": {
+      "$ref": "./schema/marks.schema.json"
     },
     "timeline": {
       "$ref": "./schema/timeline.schema.json"

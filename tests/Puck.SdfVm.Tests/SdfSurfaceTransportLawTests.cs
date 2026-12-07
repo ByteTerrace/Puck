@@ -150,7 +150,7 @@ public sealed class SdfSurfaceTransportLawTests {
             var pixel = SdfSurfaceTransport.Filter(samples: [.. samples.Select(selector: sample => SdfSurfaceTransport.Sample(air: air, sample: sample))], weights: weights);
 
             Near(
-                actual: SdfSurfaceTransport.Composite(colors: colors, farDistance: FarDistance, media: [], pixel: pixel, sky: Sky, skyAir: air.Along(distance: FarDistance, fog: false)),
+                actual: SdfSurfaceTransport.Composite(colors: colors, farDistance: FarDistance, media: [], pixel: pixel, sky: Sky, skyAir: air.BeforeSky(farDistance: FarDistance)),
                 expected: SdfSurfaceTransport.Expected(air: air, colors: colors, farDistance: FarDistance, media: [], samples: samples, sky: Sky, weights: weights),
                 tolerance: 1e-4f
             );
@@ -162,7 +162,7 @@ public sealed class SdfSurfaceTransportLawTests {
         var span = air.Along(distance: 40f, fog: true);
 
         Near(
-            actual: SdfSurfaceTransport.Composite(colors: colors, farDistance: FarDistance, media: [], pixel: through, sky: Sky, skyAir: air.Along(distance: FarDistance, fog: false)),
+            actual: SdfSurfaceTransport.Composite(colors: colors, farDistance: FarDistance, media: [], pixel: through, sky: Sky, skyAir: air.BeforeSky(farDistance: FarDistance)),
             expected: ((((span.Transmittance * Vector3.One) + (span.Fog * colors.Fog)) + (span.Haze * colors.Haze)) + (span.Medium * colors.Medium))
         );
 
@@ -235,7 +235,7 @@ public sealed class SdfSurfaceTransportLawTests {
         weights: SdfSurfaceTransport.BilinearWeights(outputWidth: OutputWidth, pixel: pixel, renderWidth: Row.Length)
     );
     private static Vector3 Composite(SdfSurfaceSample pixel, SdfMediumSpan[] media) =>
-        SdfSurfaceTransport.Composite(colors: Colors(air: Air), farDistance: FarDistance, media: media, pixel: pixel, sky: Sky, skyAir: Air.Along(distance: FarDistance, fog: false));
+        SdfSurfaceTransport.Composite(colors: Colors(air: Air), farDistance: FarDistance, media: media, pixel: pixel, sky: Sky, skyAir: Air.BeforeSky(farDistance: FarDistance));
     private static Vector3 Expected(int pixel, SdfMediumSpan[] media) => SdfSurfaceTransport.Expected(
         air: Air,
         colors: Colors(air: Air),

@@ -243,13 +243,14 @@ public static class SdfSurfaceTransport {
     public static float SurfaceDistance(SdfSurfaceSample pixel) =>
         (((pixel.Coverage > 0f) && (pixel.InverseDistance > 0f)) ? ((pixel.Coverage * InverseDistanceScale) / pixel.InverseDistance) : 0f);
     /// <summary>Returns the composite's color for a resolved pixel: its surface share, the lit color with each atmosphere
-    /// kind's in-scatter by its weight, and its sky share, the sky through the haze and the medium to the far distance,
+    /// kind's in-scatter by its weight, and its sky share, the sky through the haze and the medium to the far distance
+    /// (and the fog below the horizon, <see cref="SdfAirRay.BeforeSky"/>),
     /// each under the bounded media clipped at its own end and composited farthest entry first, from the camera's
     /// eye.</summary>
     /// <param name="pixel">The resolved pixel.</param>
     /// <param name="colors">Each atmosphere kind's in-scatter colour in the pixel's direction.</param>
-    /// <param name="skyAir">The atmosphere along the pixel's ray to the far distance, without the fog
-    /// (<see cref="SdfAirRay.Along"/>).</param>
+    /// <param name="skyAir">The atmosphere before the sky along the pixel's ray to the far distance
+    /// (<see cref="SdfAirRay.BeforeSky"/>): the fog only below the horizon.</param>
     /// <param name="sky">The sky's composed runs in the pixel's direction.</param>
     /// <param name="farDistance">The ray distance every march ends at, where the sky share's media end.</param>
     /// <param name="media">The bounded media on the pixel's ray.</param>
@@ -265,7 +266,7 @@ public static class SdfSurfaceTransport {
             (colors.Haze * Math.Clamp(value: pixel.Haze, max: coverage, min: 0f))) +
             (colors.Medium * Math.Clamp(value: pixel.Medium, max: coverage, min: 0f))
         );
-        var skyShare = ((1f - coverage) * (((skyAir.Transmittance * sky) + (skyAir.Haze * colors.Haze)) + (skyAir.Medium * colors.Medium)));
+        var skyShare = ((1f - coverage) * ((((skyAir.Transmittance * sky) + (skyAir.Fog * colors.Fog)) + (skyAir.Haze * colors.Haze)) + (skyAir.Medium * colors.Medium)));
         var distance = SurfaceDistance(pixel: pixel);
         var surfaceEnd = ((distance > 0f) ? distance : farDistance);
 
@@ -303,7 +304,7 @@ public static class SdfSurfaceTransport {
         }
 
         var sum = Vector3.Zero;
-        var skyAir = air.Along(distance: farDistance, fog: false);
+        var skyAir = air.BeforeSky(farDistance: farDistance);
 
         for (var index = 0; (index < samples.Length); index++) {
             var alone = Sample(air: in air, sample: samples[index]);

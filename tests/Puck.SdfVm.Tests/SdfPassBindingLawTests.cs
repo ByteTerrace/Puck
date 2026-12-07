@@ -28,11 +28,14 @@ public sealed class SdfPassBindingLawTests {
     // does not hold. The resolve reads no sky: the composite applies the air.
     private static readonly SdfKernel[] ReflectionKernels = [SdfKernel.ViewsReflections, SdfKernel.GlassReflections];
     private static readonly (string Table, SdfKernel[] Readers)[] Readers = [
-        (SdfKernelInterfaces.Lights, [SdfKernel.ViewsProbes, SdfKernel.GlassProbes, SdfKernel.ViewsFilter, .. GlassKernels, .. ViewsKernels]),
-        (SdfKernelInterfaces.Sky, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.SkyEnvironment, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
+        // The particle pass lights each particle by the scene's lights, the air's directional lights in the sky block and
+        // the environment map overhead (sdfParticleIncident), and takes the air's transmittance from the sky block on the
+        // way to the eye (sdf-particles.comp.hlsl).
+        (SdfKernelInterfaces.Lights, [SdfKernel.ViewsProbes, SdfKernel.GlassProbes, SdfKernel.ViewsFilter, SdfKernel.Particles, .. GlassKernels, .. ViewsKernels]),
+        (SdfKernelInterfaces.Sky, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.SkyEnvironment, SdfKernel.Particles, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.SkyLayers, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.SkyEnvironment, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.SkyCoefficients, [.. GlassKernels, .. ViewsKernels]),
-        (SdfKernelInterfaces.SkyEnvironment, [SdfKernel.Composite, SdfKernel.SkyEnvironmentReduce, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
+        (SdfKernelInterfaces.SkyEnvironment, [SdfKernel.Composite, SdfKernel.SkyEnvironmentReduce, SdfKernel.Particles, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
     ];
 
     private static ShaderInterfaceGroupLayout Group(ShaderInterfaceLayout layout, ShaderInterfaceGroup group) =>

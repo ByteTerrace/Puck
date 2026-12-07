@@ -40,8 +40,12 @@ public static partial class WorldPlacementStamper {
     /// <param name="definition">The world supplying creations and placement frames.</param>
     /// <param name="placements">The placements; a row that is no static stamp (<see cref="IsStaticStamp"/>) emits
     /// nothing.</param>
-    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    public static void EmitContact(SdfProgramBuilder builder, WorldDefinition definition, IReadOnlyList<WorldPlacement> placements) {
+    /// <param name="owners">Receives, for every bounded copy emitted, the id of the placement the copy is of by the part
+    /// key of the copy's instance (<see cref="SdfInstanceRange.Part"/>), so a reader of the built field names the
+    /// placement an instance stands for; <see langword="null"/> keys no instance.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="builder"/>, <paramref name="definition"/> or
+    /// <paramref name="placements"/> is <see langword="null"/>.</exception>
+    public static void EmitContact(SdfProgramBuilder builder, WorldDefinition definition, IReadOnlyList<WorldPlacement> placements, Dictionary<ulong, string>? owners = null) {
         ArgumentNullException.ThrowIfNull(argument: builder);
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: placements);
@@ -55,7 +59,17 @@ public static partial class WorldPlacementStamper {
             if ((WorldDefinitionRows.FindCreation(creations: definition.Creations, id: placement.ShownPrototypeId) is not { } creation) || !IsStaticStamp(creation: creation, placement: placement)) {
                 continue;
             }
-            WorldSolidContact.Emit(builder: builder, document: creation.EngineDocument, stamp: WorldPlacementStamp.Resolve(definition, placement, worldSeed: seed), margin: (placement.Solid?.Margin ?? 0f), material: material);
+
+            var stamp = WorldPlacementStamp.Resolve(definition, placement, worldSeed: seed);
+            var id = placement.Id;
+
+            WorldSolidContact.Emit(builder: builder, document: creation.EngineDocument, stamp: stamp, margin: (placement.Solid?.Margin ?? 0f), material: material,
+                objectOf: ((owners is null) ? null : copy => ObjectKey(id: id, kind: "contact", ordinal: copy)));
+            if (owners is not null) {
+                for (var copy = 0; (copy < stamp.Instances.Length); copy++) {
+                    owners[SdfProgramBuilder.PartKey(objectKey: ObjectKey(id: id, kind: "contact", ordinal: copy), ordinal: 0)] = id;
+                }
+            }
         }
     }
     /// <summary>Retains the static placements the contact evaluator can read. An unsupported placement excludes only

@@ -47,10 +47,13 @@ public readonly record struct StateBinding(string Row, string? Key, bool Target)
             return false;
         }
 
-        resolved = bodyIndex.ToString(provider: CultureInfo.InvariantCulture);
+        resolved = ((bodyIndex < BodyKeys.Length) ? BodyKeys[bodyIndex] : bodyIndex.ToString(provider: CultureInfo.InvariantCulture));
 
         return true;
     }
+
+    // The keys of the bodies a world most often has, spelled once: a presentation binding resolves one every frame.
+    private static readonly string[] BodyKeys = [.. Enumerable.Range(start: 0, count: 1024).Select(selector: static index => index.ToString(provider: CultureInfo.InvariantCulture))];
     /// <summary>Parses the state arm of the binding grammar: <c>state.&lt;row&gt;</c> (the row's slot cell) or
     /// <c>state.&lt;row&gt;.&lt;key&gt;</c>, either with an optional trailing <c>.$target</c>. Any other token —
     /// including a literal — is not a state binding. <c>state.bodyState.&lt;slot&gt;</c> reads the reading body's own

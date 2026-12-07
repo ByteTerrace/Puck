@@ -683,15 +683,21 @@ The lab and the moon may run on two hosts: the lab declares its own namespace
 the address the moon's own admission rows vouch for the lab at (the `endpoint`
 of the pin naming `lab-world-link`, which `puck world federate` writes),
 through the same reservation a door to another host takes. A lab no row
-vouches for, or one that does not answer, sends it through the frame's
-fallback. On two hosts the lab's door glass and sky show nothing of the moon:
-a window or sky view observes only a world its own host runs, and starting a
-copy of the moon beside the moon's own authority would show it past that
-authority's admission, so the lab refuses it by name until the moon's host
-relays what they show ([remote content](../../../docs/plans/remote-content.md),
-step 7). One that came
-by no door (a seat booted on the moon, a body that climbed through
-the sky seam) takes the frame's fallback, the debug world. The moon's day,
+vouches for, or one that does not answer, sends it to the frame's fallback,
+the debug world. One that came by no door (a seat booted on the moon, a body
+that climbed through the sky seam) is offered there too. The debug world
+lands a body it minted itself and one the moon minted. It is designed to
+refuse a body this lab minted, which reaches it through the moon and not from
+its own world
+([the arrival door](../../../docs/decisions/worlds-and-federation.md#every-arrival-is-decided-by-custody-records-at-one-door)):
+the frame then turns the body back as a mirror and it stays on the moon, the
+refusal named on `world.portal`. The same holds at the moon's seam. Until
+that door is built the debug world lands such a body. On two hosts the lab's
+door glass and sky show nothing of the moon: a window or sky view observes
+only a world its own host runs, and starting a copy of the moon beside the
+moon's own authority would show it past that authority's admission, so the lab
+refuses it by name until the moon's host relays what they show
+([remote content](../../../docs/plans/remote-content.md), step 7). The moon's day,
 beacon, sky and seam read its home only while something runs it, and a read
 starts no world: booting the lab starts the moon, through its door and sky, but
 not the debug world. On the moon the day runs from its authored start, the
@@ -880,3 +886,35 @@ Places: `hero`, `cliff-foot`, `hollow`, `terrace` and `ruins` (`debug.go <place>
 --reproduce --jobs 1`): the lab with its override table running on the clock, a walker crossing the boulders' collision
 cells in the boulder field and at the cliff's foot, and the `moisture` field edited mid-run so the replay restores the
 edited lattice.
+
+### Waystation
+
+[waystation.puck](waystation.puck) is rain over a small place at night: a way-keeper's station on a mountain road (its
+design, its steps and what is still to build are [the waystation plan](../../../docs/plans/waystation.md)). A cobbled
+yard lies on a shelf cut into a hillside, with a stone hut, a glass-roofed porch, three lanterns and a trough.
+
+- The rain is the standard's `rainfall` (`../../standard/rainfall.puck`): one state row, `rainfall`, from 0 (dry) to 1
+  (a downpour), and a particle emitter (`render.particles`) whose density a rule derives from it. `rainfall.set <0..1>`
+  sets it. The streaks are generated, never stored, and take the sky's and the lanterns' light. They land on the
+  ground window (`render.ground`) and splash, and none falls under the hut's roof or the porch's glass.
+- Every row of the place is `rainWetted`: dark and glossy in the open and dry under cover (`surface.overhead`). The
+  cobbles (`domed` stones) pool on the level, with rings where drops fall; the other rows shed their water and carry
+  the wet film alone. The surfaces soak in seconds and dry in minutes after `rainfall.set 0` (`rainfallWet`).
+- The porch's low edge and the hut's back eave drip (`rainfallDrips`): drops let fall from the lip, gathering speed,
+  and they go on after the rain stops until the surfaces dry. The porch's glass roof is `rainBeaded`, best seen from
+  `waystation-under-glass`; the window under it stays clear. The mist follows the rain (`rainfallFog`).
+- The rain has a voice: a hiss and a low roar everywhere and a drumming under the porch's glass, all silent at
+  `rainfall.set 0`. `audio.mix.render 4 <file.wav>` writes what the listener hears where the machine has no audio
+  device.
+- The sky is the standard's day cycle held in the first hour of the night under a full cloud deck, with a low moon
+  for the hillside's form and the glints on the wet ground (`waystation-sky.puck`); `lab.sky.active` lets it run.
+
+Places: `hero`, `porch`, `road-west` and `trough` (`debug.go <place>`); cameras: `waystation-overview`,
+`waystation-porch`, `waystation-under-glass`, `waystation-lantern`, `waystation-cobbles`, `waystation-eaves`,
+`waystation-trough` and `waystation-window`.
+
+Its benchmark route is `waystation-walk`: across the cobbles in the downpour, under the porch's glass, out past the
+eaves to the trough, and back to the lantern as the rain stops and returns
+(`puck benchmark --world worlds/debug/labs/waystation.puck --route waystation-walk`). Its determinism proof is
+[waystation-tests.puck](waystation-tests.puck) (`puck test worlds/debug/labs/waystation-tests.puck --reproduce`):
+the rain's rows after it stops, thins and returns.

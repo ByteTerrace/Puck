@@ -35,14 +35,14 @@ public sealed partial class SdfIrradianceRelightLawTests : SdfMeshIrradianceTest
         lights.ShadowSlots.Configure(fadeCapacity: 0, slots: 0);
         return lights;
     }
-    private static uint[] Locked(SdfFrame frame, SdfIndirectTier tier) {
+    // The words a lighting-converged staging of `frame` leaves in the volume's table.
+    private static uint[] Converged(SdfMeshIrradiance volume, SdfFrame frame, SdfIndirectTier tier) {
         var words = Array.Empty<uint>();
 
-        using var volume = new SdfMeshIrradiance();
-
-        _ = volume.Stage(bakePending: false, frame: (frame with { ConvergesLighting = true }), tier: tier, write: memory => words = memory.ToArray());
+        _ = Converge(frame: (frame with { ConvergesLighting = true }), tier: tier, volume: volume, write: memory => words = memory.ToArray());
         return words;
     }
+    private uint[] Locked(SdfFrame frame, SdfIndirectTier tier) => Converged(frame: frame, tier: tier, volume: Volume());
 
     /// <summary>A budget of a few traces a frame, spent, leaves the worker waiting for the next grant rather than listing
     /// the unfunded window again and again under either presentation clock; an explicit lighting-converged frame then
@@ -52,7 +52,7 @@ public sealed partial class SdfIrradianceRelightLawTests : SdfMeshIrradianceTest
     [InlineData(false)]
     [InlineData(true)]
     [Theory]
-    public async Task ASpentTraceBudgetWaitsUnderEitherClockUntilLightingConverges(bool tickLocked) {
+    public void ASpentTraceBudgetWaitsUnderEitherClockUntilLightingConverges(bool tickLocked) {
         const int PerFrame = 25;
         var arrival = Frame() with { TickLocked = tickLocked, IndirectBounces = 0, IndirectBudget = new SdfIndirectBudget(RelightPerFrame: 0, TracePerFrame: PerFrame, Age: 0f) };
         var view = arrival.Views[0];
@@ -84,10 +84,9 @@ public sealed partial class SdfIrradianceRelightLawTests : SdfMeshIrradianceTest
         // MostBankedFrames of it unspent from the frames before: no more traces than the frames granted and the bank.
         Assert.InRange(actual: (volume.Counters.Read(kind: SdfMeshIrradiance.Traced) - arrived), low: 1L, high: ((long)PerFrame * (staged + SdfMeshIrradiance.MostBankedFrames)));
 
-        var words = Array.Empty<uint>();
-        var locked = Task.Run(() => volume.Stage(bakePending: false, frame: (frame with { ConvergesLighting = true }), tier: SdfIndirectTier.Medium, write: memory => words = memory.ToArray()), TestContext.Current.CancellationToken);
+        // A worker that never yielded would hold every converging staging at its yield, which the liveness bound ends.
+        var words = Converged(frame: frame, tier: SdfIndirectTier.Medium, volume: volume);
 
-        Assert.True(condition: (await Task.WhenAny(locked, Task.Delay(delay: TimeSpan.FromSeconds(value: 120d), cancellationToken: TestContext.Current.CancellationToken)) == locked), userMessage: "the lockstep frame waited on a worker that never yielded");
         Assert.Equal(expected: Locked(frame: frame, tier: SdfIndirectTier.Medium), actual: words);
     }
 

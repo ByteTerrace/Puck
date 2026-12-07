@@ -103,6 +103,9 @@ let t = c.x / size in
 let bowl = max(1 - (t * t), 0) in
 let rise = max(1 - ((t - 1) * (t - 1) * 4), 0) in
 shadeFade(pixel / (2 * radius)) * step(c.z, share) * ((lip * rise * rise) - (bowl * bowl))
+// Domes: rounded stones packed edge to edge, as a height in [0, 1] for a slope. Each cell of `cells(q, seed)` is one
+// stone, highest at its feature point and falling to the crease it shares with its neighbours.
+function shadeDomes(q, seed) = let c = cells(q, seed) in 1 - min(c.x * c.x * 2.2, 1)
 // A colour ramp: `stops` is a list of { at, color } in rising `at`, and `t` picks the colour between the two stops
 // around it, held at the ends.
 function shadeRamp(t, stops) = reduce(
@@ -166,6 +169,17 @@ shade template relief(height, amount = 1, structural steepest = 1.2, structural 
   }
 }
 
+// Level ground set with rounded stones (`shadeDomes`), each about `size` metres across and `depth` metres proud of its
+// joints, laid in the world's horizontal plane. The stones flatten where one spans under about two pixels, and a pixel
+// past that pays nothing for them. It writes the normal only, as `relief` does.
+shade template domed(size, depth, seed, structural steepest = 1.2) {
+  surface {
+    let near = shadeFade(surface.footprint / size)
+    let slope = 0 < near ? gradient(surface.position, q => shadeDomes([q.x, 0, q.z] / size, seed)) : [0, 0, 0]
+    normal: 0 < near ? tilt(surface.normal, slope * -(depth * near), steepest) : surface.normal
+  }
+}
+
 // The colour a cell-crack relief or a brick relief carries, so the pattern reads in any light rather than only as the
 // tilt `relief` gives a lit face. `crackFace` darkens the material in the borders of `shadeCellBorder` at `scale` cells
 // a metre, a line `width` cells wide; `brickFace` shades each brick of `shadeBrick` its own share of the material and
@@ -182,6 +196,71 @@ shade template brickFace(size, mortar, seed, filterScale = 1, mortarColor = [0.5
   surface {
     let brick = shadeBrick(surface.position, size, mortar, seed, pixel: surface.footprint * filterScale)
     albedo: mix(material.albedo * (0.75 + 0.5 * brick.y), mortarColor, brick.x)
+  }
+}
+
+// A point's place on the plane a face lays its courses in: along z and up y for a face toward x, along x and up y for
+// one toward z, and x and z on a top.
+function shadeCourse(q, towardX, towardZ) = towardX ? [q.z, q.y, 0] : towardZ ? [q.x, q.y, 0] : [q.x, q.z, 0]
+// Coursed rubble on the plane of `p`'s x and y: stones about `size` [length, height] with `mortar` joints, all in `p`'s
+// units. The courses run thicker and thinner up the wall (a monotone warp of the height), each course lays its stones
+// at its own length, from 0.7 to 1.3 of `size.x`, and breaks its joints at its own offset. Returns [mortar coverage (1 in
+// a joint), the stone's value in [0, 1), the stone's pillow in [0, 1]: 1 at its middle, 0 at its joints]. A joint's edge
+// ramps over `bevel` times its width, at least the pixel floor of shadeBevel.
+function shadeRubble(p, size, mortar, seed, bevel = 0.5, pixel = surface.footprint) = let v = p.y / size.y in
+let y = v + (0.3 * sin(v * 1.7)) in
+let h = hash(quantize([floor(y), seed, 0])) in
+let stoneLength = size.x * (0.7 + (0.6 * unit(h.y))) in
+let x = (p.x / stoneLength) + unit(h.x) in
+let stone = shadeBrickAt(
+  [x, y],
+  [mortar / stoneLength, mortar / size.y],
+  seed,
+  shadeBevel(bevel, pixel / max(mortar, 0.000001))
+) in
+let u = fraction(x) in
+let w = fraction(y) in
+[stone[0], stone[1], 16 * u * (1 - u) * w * (1 - w)]
+// The height, in metres, of a stone `depth` proud of its joints whose face rounds a further half of that to its middle,
+// from a `shadeRubble` result.
+function shadeRubbleHeight(stone, depth) = depth * ((0.5 * stone[2]) - stone[0])
+// Coursed rubble on every face of a wall, a parapet or a basin (`shadeRubble`), laid in the draw's own frame on the plane
+// each face turns toward (a face toward x lays its courses along z, a top along x), so every copy of a creation carries
+// the same courses. Each stone takes its own share of the material's colour, `variation` either side, and stands
+// `depth` metres proud of its joints, which take `mortarColor`: a raking light catches each course and each stone's
+// rounded face. The stone darkens toward the draw's own floor (its y = 0), by `footDarken` at it and none above `foot`
+// metres, where splash and damp gather. A joint's ramp widens with the pixel, so far courses fade to the stone's mean
+// rather than shimmer.
+shade template masonry(
+  size,
+  mortar,
+  depth,
+  seed,
+  variation = 0.22,
+  mortarColor = [0.1, 0.1, 0.1],
+  foot = 0.5,
+  footDarken = 0.6,
+  structural steepest = 1.2
+) {
+  surface {
+    let n = surface.geometricNormal
+    let facing = [
+      abs(dot(n, normalize(drawDirection([1, 0, 0]))))
+      abs(dot(n, normalize(drawDirection([0, 1, 0]))))
+      abs(dot(n, normalize(drawDirection([0, 0, 1]))))
+    ]
+    let towardX = facing.x > max(facing.y, facing.z)
+    let towardZ = facing.z > facing.y
+    let p = surface.objectPosition
+    let stone = shadeRubble(shadeCourse(p, towardX, towardZ), size, mortar, seed)
+    let slope = gradient(
+      p,
+      q => shadeRubbleHeight(shadeRubble(shadeCourse(q, towardX, towardZ), size, mortar, seed), depth)
+    )
+    let turned = drawDirection(slope)
+    albedo: mix(material.albedo * (1 - variation + (2 * variation * stone[1])), mortarColor, stone[0]) *
+      mix(footDarken, 1, smoothstep(0, foot, p.y))
+    normal: tilt(surface.normal, turned * -(length(slope) / max(length(turned), 0.000001)), steepest)
   }
 }
 

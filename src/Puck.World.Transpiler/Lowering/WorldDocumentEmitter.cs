@@ -306,63 +306,26 @@ public static partial class WorldDocumentEmitter {
                 }
                 break;
 
-            case RecordDeclarationNode recordNode: {
+            case RecordDeclarationNode or StatePoolDeclarationNode or StatePairPoolDeclarationNode: {
                     if (!WorldDocumentView.IsRoot(scope: scope, target: target)) {
+                        var keyword = statement switch {
+                            RecordDeclarationNode => "record",
+                            StatePoolDeclarationNode => "pool",
+                            _ => "pairPool",
+                        };
+
                         ReportUnrecognizedSectionStatement(
-                            admitted: "document members (write 'record' directly at the document root or inside 'state { }')",
+                            admitted: $"document members (write '{keyword}' directly at the document root or inside 'state {{ }}')",
                             scope: scope,
                             section: (string.IsNullOrEmpty(value: scope.CurrentPointer) ? "block" : scope.CurrentPointer.TrimStart(trimChar: '/')),
-                            stmt: recordNode
+                            stmt: statement
                         );
                         break;
                     }
                     var state = ((target["state"] as JsonObject) ?? new JsonObject());
 
                     target["state"] = state;
-                    var records = ((state["records"] as JsonArray) ?? new JsonArray());
-
-                    state["records"] = records;
-                    records.Add(item: LowerRecordDeclaration(declaration: recordNode, pointer: DocumentJsonPointer.Child(index: records.Count, pointer: "/state/records"), scope: scope, state: state));
-                    break;
-                }
-
-            case StatePoolDeclarationNode poolNode: {
-                    if (!WorldDocumentView.IsRoot(scope: scope, target: target)) {
-                        ReportUnrecognizedSectionStatement(
-                            admitted: "document members (write 'pool' directly at the document root or inside 'state { }')",
-                            scope: scope,
-                            section: (string.IsNullOrEmpty(value: scope.CurrentPointer) ? "block" : scope.CurrentPointer.TrimStart(trimChar: '/')),
-                            stmt: poolNode
-                        );
-                        break;
-                    }
-                    var state = ((target["state"] as JsonObject) ?? new JsonObject());
-
-                    target["state"] = state;
-                    var pools = ((state["pools"] as JsonArray) ?? new JsonArray());
-
-                    state["pools"] = pools;
-                    pools.Add(item: LowerPoolDeclaration(declaration: poolNode, scope: scope));
-                    break;
-                }
-
-            case StatePairPoolDeclarationNode pairPoolNode: {
-                    if (!WorldDocumentView.IsRoot(scope: scope, target: target)) {
-                        ReportUnrecognizedSectionStatement(
-                            admitted: "document members (write 'pairPool' directly at the document root or inside 'state { }')",
-                            scope: scope,
-                            section: (string.IsNullOrEmpty(value: scope.CurrentPointer) ? "block" : scope.CurrentPointer.TrimStart(trimChar: '/')),
-                            stmt: pairPoolNode
-                        );
-                        break;
-                    }
-                    var state = ((target["state"] as JsonObject) ?? new JsonObject());
-
-                    target["state"] = state;
-                    var pairPools = ((state["pairPools"] as JsonArray) ?? new JsonArray());
-
-                    state["pairPools"] = pairPools;
-                    pairPools.Add(item: LowerPairPoolDeclaration(declaration: pairPoolNode, scope: scope));
+                    _ = TryLowerStateDeclaration(scope: scope, state: state, statePointer: "/state", statement: statement);
                     break;
                 }
 

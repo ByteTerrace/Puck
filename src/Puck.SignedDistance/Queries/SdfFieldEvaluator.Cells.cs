@@ -65,6 +65,8 @@ public sealed partial class SdfFieldEvaluator {
         for (var z = (firstZ - 2); (z <= (firstZ + 2)); z++) {
             for (var y = (firstY - 2); (y <= (firstY + 2)); y++) {
                 for (var x = (firstX - 2); (x <= (firstX + 2)); x++) {
+                    // The nearest feature's own cell, which bounds nothing.
+                    if ((x == firstX) && (y == firstY) && (z == firstZ)) { continue; }
                     var reach = new FixedVector3(
                         X: FixedQ4816.Max(x: (FixedQ4816.Abs(value: (fraction.X - (FixedQ4816.FromInteger(value: x) + Half))) - spread), y: FixedQ4816.Zero),
                         Y: FixedQ4816.Max(x: (FixedQ4816.Abs(value: (fraction.Y - (FixedQ4816.FromInteger(value: y) + Half))) - spread), y: FixedQ4816.Zero),
@@ -75,9 +77,6 @@ public sealed partial class SdfFieldEvaluator {
                     var delta = CellFeatureDelta(cx: cx, cy: cy, cz: cz, fraction: fraction, randomness: randomness, seed: seed, x: x, y: y, z: z);
                     var apart = (delta - firstDelta);
                     var separation = apart.Length;
-
-                    // The nearest feature itself, which bounds nothing.
-                    if (separation == FixedQ4816.Zero) { continue; }
                     var distance = (FixedVector3.Dot(left: (delta + firstDelta), right: apart) / (separation + separation));
 
                     if (distance < border) {

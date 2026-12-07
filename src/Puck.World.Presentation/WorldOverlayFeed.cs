@@ -26,7 +26,7 @@ public sealed class WorldOverlayFeed {
     // WorldBindingBarAuthoring instance changes (a document delivery or profile switch), never every frame — the
     // resolved document graph is reference-stable while nothing changes, so reference equality is the change key.
     private readonly WorldBindingBarControl m_bindingBar;
-    private readonly WorldEditorSeats m_editor;
+    private readonly WorldSeatLabels m_labels;
     private readonly WorldSeatBindings m_bindings;
     private readonly GamepadManager? m_gamepads;
     // Each seat's chord hints and the member badges they slice, recomposed every frame like the slots: a badge
@@ -74,11 +74,10 @@ public sealed class WorldOverlayFeed {
     /// (a non-Windows host) — the bar then themes for the unknown family.</param>
     /// <param name="icons">The boot document's resolved icon table (badges and bound-action icons alike).</param>
     /// <param name="viewports">Each seat's published viewport for the frame just dressed.</param>
-    /// <param name="editor">Each seat's editor state, whose read-only answer badges the build page's label.</param>
     /// <exception cref="ArgumentNullException">A required argument is <see langword="null"/>.</exception>
-    public WorldOverlayFeed(PlayerRoster roster, WorldSeatBindings bindings, WorldBindingBarControl bindingBar, InputRouter router, BindingBarStore store, GamepadManager? gamepads, WorldIconTable icons, WorldSeatViewports viewports, WorldEditorSeats editor) {
-        ArgumentNullException.ThrowIfNull(argument: editor);
+    public WorldOverlayFeed(PlayerRoster roster, WorldSeatBindings bindings, WorldBindingBarControl bindingBar, InputRouter router, BindingBarStore store, GamepadManager? gamepads, WorldIconTable icons, WorldSeatViewports viewports) {
         ArgumentNullException.ThrowIfNull(argument: bindings);
+        m_labels = new WorldSeatLabels(bindings: bindings);
         ArgumentNullException.ThrowIfNull(argument: bindingBar);
         ArgumentNullException.ThrowIfNull(argument: icons);
         ArgumentNullException.ThrowIfNull(argument: roster);
@@ -87,7 +86,6 @@ public sealed class WorldOverlayFeed {
         ArgumentNullException.ThrowIfNull(argument: viewports);
 
         m_viewports = viewports;
-        m_editor = editor;
         m_bindings = bindings;
         m_bindingBar = bindingBar;
         m_gamepads = gamepads;
@@ -150,16 +148,6 @@ public sealed class WorldOverlayFeed {
         }
     }
 
-    // The read-only label the editor section of the world a seat is routed to authors, or null where it authors none.
-    private string? ReadOnlyLabel(int slot) {
-        m_bindings.GetRoutedState(
-            definition: out var routed,
-            slot: slot,
-            state: out _
-        );
-
-        return routed.EditorRaw?.ReadOnlyLabel;
-    }
     // The primary player's family drives the glyph theme; the first connected pad stands in until per-player
     // family routing exists.
     private GamepadType ResolveFamily() {
@@ -357,9 +345,7 @@ public sealed class WorldOverlayFeed {
                     start: 0
                 ),
                 Label: ((barText && authoring.PageLabel)
-                ? ((m_bindings.IsBuilding(slot: slot) && m_editor.IsReadOnly(slot: slot) && (ReadOnlyLabel(slot: slot) is { } readOnly))
-                    ? readOnly
-                    : (view.Label ?? view.PageId))
+                ? m_labels.Of(label: (view.Label ?? view.PageId), slot: slot)
                 : string.Empty),
                 Modifiers: m_modifiers[viewIndex].AsMemory(
                     length: modifierCount,

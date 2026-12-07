@@ -360,6 +360,92 @@ public sealed partial class SdfFieldEvaluator {
         return true;
     }
 
+    /// <summary>Names the instance whose own field is least at a point: each instance that can change the field there
+    /// is walked alone from the far seed, and the one answering the least distance is returned with that distance. The
+    /// instances asked are those the point's region keeps (its tape), or, before a walk has recorded the region, every
+    /// instance whose packed bound sphere reaches the point. Where the field is a hard union of its instances the
+    /// answer is the instance whose solid holds or lies nearest the point, so a reader that met a surface learns which
+    /// instance the surface is (<see cref="SdfInstanceRange.Part"/> names it across programs). The instructions outside
+    /// every instance are never named: a caller that needs to know the surface is an instance's compares the distance
+    /// with the field's own (<see cref="TryDistance(FixedPosition, out FixedQ4816, out int)"/>).</summary>
+    /// <param name="position">The world-space point.</param>
+    /// <param name="instance">The instance on success; default on failure.</param>
+    /// <param name="distance">The instance's own signed distance at the point on success; zero on failure.</param>
+    /// <returns><see langword="false"/> when the evaluator keeps no parts (it was not built to), the point leaves its
+    /// frame, or no instance can change the field at the point.</returns>
+    public bool TryNearestInstance(FixedPosition position, out SdfInstanceRange instance, out FixedQ4816 distance) {
+        instance = default;
+        distance = FixedQ4816.Zero;
+
+        if ((m_parts is not { } tables) || !TryWorldPoint(position: position, worldPosition: out var point)) {
+            return false;
+        }
+
+        var ranges = tables.Ranges;
+        var powerWork = new PowerWork();
+        var walked = 0L;
+        var found = -1;
+
+        if ((m_regions is not null) && TryRegionTape(point: point, tape: out var tape)) {
+            // The instances a row of the tape belongs to, each asked once: a tape's ranges stand in stream order, so the
+            // rows of one instance are met together.
+            var asked = -1;
+
+            for (var at = 0; (at < tape.Length); at += 2) {
+                for (var row = tape[at]; (row < tape[(at + 1)]);) {
+                    var index = tables.InstanceOfRow[row];
+
+                    if (index < 0) {
+                        row++;
+                        continue;
+                    }
+                    if (index != asked) {
+                        asked = index;
+                        Ask(index: index, distance: ref distance);
+                    }
+                    row = Math.Max(val1: (row + 1), val2: ranges[index].End);
+                }
+            }
+        } else {
+            for (var index = 0; (index < ranges.Length); index++) {
+                if ((ranges[index].End > ranges[index].First) && !SphereMisses(instance: ranges[index], point: point, radius: tables.Radii[index])) {
+                    Ask(index: index, distance: ref distance);
+                }
+            }
+        }
+
+        void Ask(int index, ref FixedQ4816 distance) {
+            var primer = PointPrimer.None;
+            var (own, _) = WalkPoints(end: ranges[index].End, first: ranges[index].First, powerWork: ref powerWork, primer: ref primer, reaches: [], walked: ref walked, worldPosition: point);
+
+            if ((found < 0) || (own < distance)) {
+                found = index;
+                distance = own;
+            }
+        }
+
+        PointWork.Add(amount: walked, kind: (m_marksRegions ? PointMarkedInstructions : PointInstructions));
+        powerWork.Publish();
+        if (found < 0) {
+            distance = FixedQ4816.Zero;
+            return false;
+        }
+
+        instance = ranges[found];
+        return true;
+    }
+    // Whether a static, live instance's packed bound sphere lies wholly clear of a point, widened as SphereMisses over a
+    // box is; an unmaskable or dynamic instance proves nothing.
+    private static bool SphereMisses(SdfInstanceRange instance, float radius, FixedVector3 point) {
+        if (instance.IsDynamic || !(radius >= 0f) || (radius >= SdfProgram.UnmaskableBoundRadius)) { return false; }
+
+        var (x, y, z) = ((((double)point.X) - instance.Center.X), (((double)point.Y) - instance.Center.Y), (((double)point.Z) - instance.Center.Z));
+        var magnitude = (Math.Max(val1: Math.Abs(value: instance.Center.X), val2: Math.Max(val1: Math.Abs(value: instance.Center.Y), val2: Math.Abs(value: instance.Center.Z))) + radius);
+        var reach = ((radius + 0.001) + (magnitude * 1e-6));
+
+        return ((((x * x) + (y * y)) + (z * z)) > (reach * reach));
+    }
+
     // An evaluator of the instructions outside every instance and the included instances, which keep their ranges so it
     // culls them by certificate as this evaluator does, regional as the presentation field is.
     private static SdfFieldEvaluator Restricted(PartTables tables, bool[] included) {

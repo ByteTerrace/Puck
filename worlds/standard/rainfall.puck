@@ -1,0 +1,717 @@
+// Rainfall: how hard it rains, as one state row, and the pieces of a rain shower that read it. A world imports this and
+// calls `rainfall(...)` once.
+//
+// `rainfall` runs from 0 (dry) to 1 (a downpour). Each piece of the shower reads a row of its own that a rule derives
+// from it, so a world that wants a piece to follow something else writes that piece's row instead:
+//   rainfallStreaks  the falling streaks in each cubic metre of air.
+//   rainfallWet      how wet the open surfaces are, 0 to 1: it rises to `rainfall` in `wetSeconds` and falls back in
+//                    `drySeconds`, and the world's render lane `rainfallWet` carries it to the wetted rows.
+//   rainfallFog      the fog's density, for a world that passes `mist`: it runs between the mist's `clear` and
+//                    `downpour` densities as the rain gathers and clears.
+//   rainfallDrips    the drops in each cubic metre under a dripping edge (`rainfallDrips(...)`): they follow the
+//                    wetness, so an eave drips on for a while after the rain stops.
+//   runoffWater      the water standing on the ground, a lattice row of `rainfallRunoff(...)`: the rain gathers in
+//                    the bed's hollows, runs downhill along its channels and leaves by its drains, and the pools of a
+//                    row whose wet look names it (`rainWet.water`) stand where it is deep.
+//   rainfallHiss, rainfallBody, rainfallPatter
+//                    the levels of the rain's three voices, for a world that passes `sound`.
+//
+// From the console: `rainfall.set <0..1>`.
+
+import "shading"
+
+// The wet look: what a wetted row turns into where the rain reaches it.
+//   roughness, specular  the wet film's, which the row itself carries (see `rainWetted`).
+//   darken               the share of its colour a soaked surface keeps.
+//   water                the lattice row of standing water the row's pools stand in, `rainfallRunoff`'s `runoffWater`,
+//                        or null for a row that sheds its water and pools nowhere.
+//   standing             the depth of water, metres, at which level ground in the open reads as a pool; its edge
+//                        starts at a third of it. A pool is `poolRoughness` smooth and lies level.
+//   rings                how steep the rings a drop leaves in a pool are, each `ringSize` metres across at its widest
+//                        and gone in `ringSeconds`.
+//   cover                the metres of anything overhead at which a surface is dry. Under a quarter of it the
+//                        surface is soaked, so the ground window's own roughness at a lip or on a slope dries nothing.
+//   sides                the share of the wetting an upright face takes.
+let rainWet = {
+  roughness: 0.3
+  specular: 0.06
+  darken: 0.55
+  water: null
+  standing: 0.002
+  poolRoughness: 0.07
+  rings: 0.5
+  ringSize: 0.3
+  ringSeconds: 0.9
+  cover: 0.5
+  sides: 0.45
+  seed: 9173
+}
+
+// The units a metre of `rainfallRunoff`'s rows hold: a millimetre of water is one unit, and the pools read it back in
+// metres.
+let rainfallRunoffUnits = 1000
+
+// One drop's ring in a pool, as a height in [-1, 1] for a slope: `q` in ring cells, `turn` the shading clock in ring
+// lifetimes. Each cell of `cells` holds one ring that starts at its feature point at its own moment of the lifetime,
+// widens to 0.45 of a cell and flattens as it goes, so it is gone before it meets its neighbour's.
+function rainRing(q, seed, turn) = let c = cells(q, seed) in
+let phase = fraction(turn + (c.z * 7.31)) in
+let d = (c.x - (phase * 0.45)) / 0.08 in
+let window = max(1 - (d * d), 0) in
+(1 - phase) * (1 - phase) * window * window * sin(d * 3.1)
+
+// How open a surface is to the falling rain: 1 in the open, 0 under `cover` metres of anything overhead.
+function rainOpen(overhead, cover) = 1 - smoothstep(cover * 0.25, cover, overhead)
+
+// The wet film on a row: placed after the row's own program in its `shade` list, it darkens what that program wrote
+// and sets the gloss between the row's dry values and the film's, by how wet the world is (render lane `lane`, 4 the
+// first a world declares) and how open the surface is to the sky (`surface.overhead`, the render's ground window).
+shade template wetted(dryRoughness, drySpecular, wetRoughness, wetSpecular, darken, cover, sides, structural lane = 4) {
+  surface {
+    let open = rainOpen(surface.overhead, cover)
+    let amount = saturate(shadeLane(lane)) * open * mix(sides, 1, saturate(surface.normal.y))
+    albedo: material.albedo * mix(1, darken, amount)
+    roughness: mix(dryRoughness, wetRoughness, amount)
+    specular: mix(drySpecular, wetSpecular, amount)
+  }
+}
+
+// The standing water on a wetted row, placed after `wetted`: level ground pools, and a pool lies flat, mirrors, and
+// carries the rings of the drops falling in it, as many as it is raining (render lane `rainLane`, the world's second).
+// It costs a noise and a cell pattern a pixel, so only a row that can pool carries it (`rainWetted`).
+shade template pooled(
+  wetSpecular,
+  darken,
+  standing,
+  poolRoughness,
+  rings,
+  ringSize,
+  ringTurns,
+  cover,
+  sides,
+  seed,
+  structural water,
+  structural lane = 4,
+  structural rainLane = 5
+) {
+  surface {
+    let wetness = saturate(shadeLane(lane))
+    let raining = saturate(shadeLane(rainLane))
+    let open = rainOpen(surface.overhead, cover)
+    let up = saturate(surface.normal.y)
+    let amount = wetness * open * mix(sides, 1, up)
+    // Water stands level over the surface's relief, so a pool follows the face's own facing, not the normal an earlier
+    // program tilted (cobbles' domes stand in it).
+    let level = smoothstep(0.92, 0.995, saturate(surface.geometricNormal.y))
+    // Each costly term sits behind the condition that shows it, so a pixel reads the standing water only on level
+    // ground in the open, and pays for the rings only in a pool while it rains.
+    let reach = level * open
+    let depth = 0 < reach ? field(water, surface.position) / rainfallRunoffUnits : 0
+    let pool = reach * smoothstep(standing / 3, standing, depth)
+    let falling = pool * raining
+    let turn = clock * ringTurns
+    let slope = 0 < falling ? gradient(surface.position, q => rainRing([q.x, 0, q.z] / ringSize, seed + uint(1), turn)) :
+      [0, 0, 0]
+    // The film darkened the row by `amount`; a pool darkens it as a soaked surface whatever the film reached.
+    albedo: material.albedo * (mix(1, darken, max(amount, pool)) / mix(1, darken, amount))
+    roughness: mix(material.roughness, poolRoughness, pool)
+    specular: mix(material.specular, max(wetSpecular, 0.08), pool)
+    normal: 0 < pool ? tilt(normalize(mix(surface.normal, [0, 1, 0], pool)), slope * -(rings * ringSize * falling), 0.7) :
+      surface.normal
+  }
+}
+
+// A row the rain wets: `base` with the film after its own program, and the pools after that where the look names the
+// water they stand in (`wet.water`). The row itself carries the wet film's gloss, the values the reflection pass reads to decide
+// which surfaces mirror the screen, and the program restores the row's own where the surface is dry. `lane` and
+// `rainLane` are the render lanes holding the wetness and how hard it rains: `rainfall` declares `rainfallWet` and
+// `rainfall`, which are lanes 4 and 5 where they are the world's first two.
+function rainWetted(base, wet = rainWet, lane = 4, rainLane = 5) = base with {
+  roughness: wet.roughness
+  specular: wet.specular
+  shade [
+    base.shade ?? null,
+    wetted(
+      base.roughness ?? 0.5,
+      base.specular ?? 0.04,
+      wet.roughness,
+      wet.specular,
+      wet.darken,
+      wet.cover,
+      wet.sides,
+      lane: lane
+    ),
+    ((wet.water != null) ? pooled(
+      wet.specular,
+      wet.darken,
+      wet.standing,
+      wet.poolRoughness,
+      wet.rings,
+      wet.ringSize,
+      clockCycles(wet.ringSeconds),
+      wet.cover,
+      wet.sides,
+      wet.seed,
+      water: wet.water,
+      lane: lane,
+      rainLane: rainLane
+    ) : null)
+  ]
+}
+
+// The look of rain on a pane: drops standing on the glass and runs sliding down it.
+//   beadSize, beads   a bead cell's size in metres, and the share of the cells that hold a bead.
+//   runWidth          the pitch of the runs across the pane's slope, metres; a run's head is two thirds of it wide.
+//   runLength         the distance between one run's head and the next down the same line.
+//   runSeconds        the seconds a run takes to slide that distance on an upright pane.
+//   runs              the share of the lines that carry a run on an upright pane; a level pane carries none.
+//   depth             how steep a drop's sides are: at one, a drop stands a quarter of its radius tall.
+//   cover             as `rainWet`'s.
+let rainBeads = {
+  beadSize: 0.025
+  beads: 0.6
+  runWidth: 0.05
+  runLength: 0.9
+  runSeconds: 2.5
+  runs: 0.5
+  depth: 1
+  cover: 0.5
+  seed: 6131
+}
+
+// One bead standing on a pane, as a height in [0, 1]: `q` in bead cells. A share of the cells of `cells` hold one,
+// a dome about the cell's feature point. The pane cuts the cells where it lies, so the beads come in every size up
+// to `radius` cells.
+function rainBead(q, seed, share, radius = 0.42) = let c = cells(q, seed) in
+let t = c.x / radius in
+step(c.z, share) * max(1 - (t * t), 0)
+
+// One run sliding down a pane, as a height in [0, 1]: `across` and `along` are the point's metres across the pane's
+// slope and down it, `turn` the shading clock in slides. A share of the lines `width` apart carry a run: a head two
+// thirds of the line wide, a `length` apart down the line, and a tail thinning behind it over half that length.
+// A line's runs slide once or twice a `turn`, each line from its own start.
+function rainRun(across, along, turn, width, length, share, salt) = let line = floor(across / width) in
+let h = hash(quantize([line, salt, 0])) in
+let x = (across - ((line + 0.3 + (0.4 * unit(h.x))) * width)) / (width / 3) in
+let behind = (1 - fraction((along / length) - (turn * (1 + floor(unit(h.z) * 2))) + (unit(h.x) * 7))) * length in
+let head = max(1 - (x * x) - ((behind * behind) / ((width * width) / 9)), 0) in
+let tail = max(1 - (x * x * 4), 0) * max(1 - (behind / (length / 2)), 0) in
+step(unit(h.y), share) * max(head, 0.4 * tail)
+
+// The beading of a pane: placed after the pane's own program in its `shade` list, it tilts the glass's normal by the
+// drops standing on it and the runs sliding down it, so the pane bends what shows through it. A drop stands a quarter of
+// its radius tall and a run a quarter of its half-width, as water on glass does, so at a `depth` of one a drop's rim
+// leans about 27 degrees and its crown lies flat: the bead bends the sky behind it rather than mirroring what is under
+// the pane. It follows the world's wetness (render lane `lane`) and the pane's openness to the sky (`surface.overhead`),
+// and a drop under about two pixels wide fades to flat.
+shade template beaded(beadSize, beads, runWidth, runLength, runTurns, runs, depth, cover, seed, structural lane = 4) {
+  surface {
+    let amount = saturate(shadeLane(lane)) * rainOpen(surface.overhead, cover)
+    let face = surface.geometricNormal
+    let fall = [0, -1, 0] + (face * face.y)
+    let steep = length(fall)
+    let down = fall / max(steep, 0.0001)
+    let side = cross(face, down)
+    let turn = clock * runTurns
+    let slope = gradient(
+      surface.position,
+      q => max(
+        (0.105 * beadSize) * rainBead(q / beadSize, seed, beads) * shadeFade(surface.footprint / beadSize),
+        (runWidth / 12) *
+          rainRun(dot(q, side), dot(q, down), turn, runWidth, runLength, runs * steep, 17) *
+          shadeFade(surface.footprint / (runWidth / 3))
+      )
+    )
+    normal: tilt(surface.normal, slope * -(depth * amount), 1.2)
+  }
+}
+
+// A pane the rain beads: `base`, a glass row, with the beading after its own program. `lane` is the render lane
+// holding the wetness, as `rainWetted`'s.
+function rainBeaded(base, look = rainBeads, lane = 4) = base with {
+  shade [base.shade ?? null, beaded(
+      look.beadSize,
+      look.beads,
+      look.runWidth,
+      look.runLength,
+      clockCycles(look.runSeconds),
+      look.runs,
+      look.depth,
+      look.cover,
+      look.seed,
+      lane: lane
+    )
+  ]
+}
+
+// The falling rain: streaks filling a cell about each view, falling at a large drop's terminal speed and leaning with
+// the wind. `downpour` is the streaks in a cubic metre at a `rainfall` of one. A streak is as long as a drop travels
+// in `exposure` seconds and returns `scatter` of the light that reaches it, so it shows against what is darker than
+// the sky and glows where a lamp lights it. A drop throws most of a lamp's light onward (`phase`), so the rain between
+// the viewer and a lamp is the brightest.
+//
+// A drop lands: none falls under a roof or through the ground, which the render's ground window tells it (`reach`
+// metres round the eye, a column every `cell`). Where it lands it throws `splash` droplets up and outward for
+// `splashLife` seconds at up to `splashSpeed`. `drips` is the drops in a cubic metre under a dripping edge
+// (`rainfallDrips`) once the surfaces are wet through.
+template rainfall(
+  start = 1,
+  downpour = 3,
+  velocity = [-1.4, -9.5, 0.8],
+  extent = [16, 10, 16],
+  width = 0.006,
+  exposure = 0.035,
+  scatter = "#DDE6F2",
+  phase = 0.6,
+  seed = 7411,
+  reach = 16,
+  cell = 0.25,
+  splash = 3,
+  splashLife = 0.16,
+  splashSpeed = 1.5,
+  wetSeconds = 8,
+  drySeconds = 180,
+  mist = null,
+  drips = 150,
+  sound = null
+) {
+  state {
+    world {
+      slot rainfall = start bounds(0.0..1.0)
+      slot rainfallStreaks = (start * downpour) bounds(0.0..64.0)
+      slot rainfallWet = start bounds(0.0..1.0)
+      slot rainfallDrips = (start * drips) bounds(0.0..4096.0)
+      // The world's seconds, and the second the eased rows last moved at: their difference is the time a tick covers,
+      // whatever the world's tick rate.
+      slot rainfallSeconds: Fixed = 0 advance(perSecond: 1)
+      slot rainfallEased: Fixed = 0
+    }
+  }
+
+  // The surfaces soak toward `rainfall` at a rate that would wet them through in `wetSeconds`, and dry toward it at
+  // one that would dry them in `drySeconds`. The mist, where the world asks for one, gathers and clears with the rain
+  // in its own seconds.
+  rule "rainfall-ease" {
+    local step = rainfallSeconds - rainfallEased
+    when step > 0
+    mode: Level
+    if rainfallWet < rainfall {
+      rainfallWet = minimum(rainfall, rainfallWet + (step / wetSeconds))
+    } else {
+      rainfallWet = maximum(rainfall, rainfallWet - (step / drySeconds))
+    }
+    rainfallDrips = rainfallWet * drips
+    if mist != null {
+      if rainfallMist < rainfall {
+        rainfallMist = minimum(rainfall, rainfallMist + (step / (mist.gatherSeconds ?? 20)))
+      } else {
+        rainfallMist = maximum(rainfall, rainfallMist - (step / (mist.clearSeconds ?? 60)))
+      }
+      rainfallFog = mist.clear + (rainfallMist * (mist.downpour - mist.clear))
+    }
+    if sound != null {
+      rainfallHiss = rainfall * (sound.hiss ?? 0.3)
+      rainfallBody = rainfall * (sound.body ?? 0.6)
+      rainfallPatter = rainfall * (sound.patter ?? 0.2)
+    }
+    rainfallEased = rainfallSeconds
+  }
+
+  // `sound` is the rain's voice, three levels at a downpour (1 is a patch at full scale): `hiss`, the bright rush of
+  // the drops in the open air; `body`, the low roar under it; and `patter`, the drumming on a cover, which sounds
+  // where the world places a `rainfallPatter`. The hiss and the body are heard everywhere. The world's own `audio`
+  // section chooses the listener and the master level.
+  if sound != null {
+    state {
+      world {
+        slot rainfallHiss = (start * (sound.hiss ?? 0.3)) bounds(0.0..8.0)
+        slot rainfallBody = (start * (sound.body ?? 0.6)) bounds(0.0..8.0)
+        slot rainfallPatter = (start * (sound.patter ?? 0.2)) bounds(0.0..8.0)
+      }
+    }
+    patches [
+      for voice in ["hiss", "body", "patter-low", "patter-mid", "patter-high"] {
+        { name: $"rainfall-{voice}", source: $"patches/rainfall-{voice}.patch.json", hash: auto }
+      }
+    ]
+    speakers [
+      for voice in [{ name: "hiss", level: "state.rainfallHiss" }, { name: "body", level: "state.rainfallBody" }] {
+        {
+          $type: "bed"
+          name: $"rainfall-{voice.name}"
+          center [0, 0, 0]
+          radius: 1000000
+          innerRadius: 999999
+          feed {
+            source { $type: "synth", patchId: $"rainfall-{voice.name}" }
+            channel: "mix"
+            gain: voice.level
+          }
+        }
+      }
+    ]
+  }
+
+  // `mist` is the fog the rain raises: { clear, downpour } are the fog's density per metre with no rain and in a
+  // downpour, and `gatherSeconds` and `clearSeconds` how long it takes to follow. The world's fog reads `rainfallFog`.
+  if mist != null {
+    state {
+      world {
+        slot rainfallMist = start bounds(0.0..1.0)
+        slot rainfallFog = (mist.clear + (start * (mist.downpour - mist.clear))) bounds(0.0..1.0)
+      }
+    }
+    render {
+      atmosphere {
+        fog {
+          density: "state.rainfallFog"
+        }
+      }
+    }
+  }
+
+  rule "rainfall-streaks" {
+    local target = rainfall * downpour
+    when rainfallStreaks != target
+    mode: Level
+    rainfallStreaks = target
+  }
+
+  render {
+    lanes [
+      { name: "rainfallWet", value: "state.rainfallWet" }
+      { name: "rainfall", value: "state.rainfall" }
+    ]
+    ground {
+      reach: reach
+      cell: cell
+    }
+    particles [
+      {
+        name: "rainfall"
+        extent: extent
+        velocity: velocity
+        speedSpread: 0.25
+        width: width
+        exposure: exposure
+        density: "state.rainfallStreaks"
+        scatter: scatter
+        phase: phase
+        seed: seed
+        lands: true
+        burst { count: splash, life: splashLife, speed: splashSpeed, lift: 0.75 }
+      }
+    ]
+  }
+
+  commands [
+    {
+      name: "rainfall.set"
+      help: "Sets how hard it rains, from 0 (dry) to 1 (a downpour)."
+      parameters [{ name: "amount", kind: Number }]
+      lines [
+        "world.state.cell.set rainfall $value {amount}"
+      ]
+    }
+  ]
+}
+
+// The drumming of the rain on a cover, heard under it: three voices of drops striking at their own wandering rates,
+// full within `inner` metres of `center` and gone at `radius`. Its level is the world's `rainfallPatter` row, so the
+// world calls `rainfall` with a `sound`. A world calls it once a cover, each with its own `name`.
+template rainfallPatter(name, center, radius, inner = 0) {
+  speakers [
+    for voice in ["low", "mid", "high"] {
+      {
+        $type: "bed"
+        name: $"{name}-{voice}"
+        center: center
+        radius: radius
+        innerRadius: inner
+        feed {
+          source { $type: "synth", patchId: $"rainfall-patter-{voice}" }
+          channel: "mix"
+          gain: "state.rainfallPatter"
+        }
+      }
+    }
+  ]
+}
+
+// The drips off one edge: an eave's lip, a sill, a beam. `from` and `to` are the edge's ends in the world, and a drop
+// lets go anywhere along it and falls to `floor` under `gravity`, landing on whatever stands under it with a splash
+// of `splash` droplets. How many are in the air is the world's `rainfallDrips` row. The drops fill a box `depth` deep
+// under the edge, which lies along world X or Z; the box must stand in the open, a ground column clear of the roof it
+// drips from, since a drop under cover has no ground to land on. A world calls it once an edge, each with its own
+// `name`.
+template rainfallDrips(
+  name,
+  from,
+  to,
+  floor = 0,
+  depth = 0.06,
+  gravity = 9.81,
+  width = 0.01,
+  exposure = 0.03,
+  scatter = "#DDE6F2",
+  phase = 0.6,
+  seed = 0,
+  splash = 2,
+  splashLife = 0.14,
+  splashSpeed = 1.1
+) {
+  let top = minimum(from[1], to[1])
+  let fall = top - floor
+
+  render {
+    particles [
+      {
+        name: name
+        at [((from[0] + to[0]) / 2), ((top + floor) / 2), ((from[2] + to[2]) / 2)]
+        extent [
+          maximum((absolute(to[0] - from[0]) / 2), (depth / 2))
+          (fall / 2)
+          maximum((absolute(to[2] - from[2]) / 2), (depth / 2))
+        ]
+        // A drop let fall crosses `fall` in the time its mean speed gives: the square root of half of gravity times
+        // the fall.
+        velocity [0, (0 - squareRoot((gravity * fall) / 2)), 0]
+        accelerates: true
+        speedSpread: 0.2
+        width: width
+        exposure: exposure
+        fade: 0.02
+        density: "state.rainfallDrips"
+        scatter: scatter
+        phase: phase
+        seed: seed
+        lands: true
+        burst { count: splash, life: splashLife, speed: splashSpeed, lift: 0.7 }
+      }
+    ]
+  }
+}
+
+// A fall as one fill: a row that starts at the fall's whole height and a stroke along the edge it falls to, whose soft
+// edge, as wide as the lattice, ramps every cell down by its distance from that edge. `ends` are the edge's ends, laid a
+// cell past the lattice so every cell's nearest point on it lies square to it.
+function rainfallRunoffFall(ends, span, cell) = {
+  $type: "stroke"
+  value: 0
+  points: ends
+  width: cell / 10
+  falloff: span
+}
+// A channel cut into the bed as strokes `step` metres long at most, each deeper toward the channel's `to` end than the
+// last, from `base` metres of bed.
+function rainfallRunoffChannel(channel, step, base, units) = let run = squareRoot(
+  ((channel.to[0] - channel.from[0]) * (channel.to[0] - channel.from[0])) +
+    ((channel.to[1] - channel.from[1]) * (channel.to[1] - channel.from[1]))
+) in
+let count = maximum(1, ceiling(run / step)) in
+map(
+  range(0, count),
+  i => {
+    $type: "stroke"
+    value: units * (base - (channel.depth[0] + ((channel.depth[1] - channel.depth[0]) * ((i + 0.5) / count))))
+    points [
+      [
+        (channel.from[0] + ((channel.to[0] - channel.from[0]) * (i / count)))
+        0
+        (channel.from[1] + ((channel.to[1] - channel.from[1]) * (i / count)))
+      ]
+      [
+        (channel.from[0] + ((channel.to[0] - channel.from[0]) * ((i + 1) / count)))
+        0
+        (channel.from[1] + ((channel.to[1] - channel.from[1]) * ((i + 1) / count)))
+      ]
+    ]
+    width: channel.width
+  }
+)
+// A rectangle of the lattice ({ minX, minZ, maxX, maxZ }) holding `value`.
+function rainfallRunoffRect(area, value) = area with { $type: "rect", value: value }
+
+// The water the rain leaves on the ground: a ground lattice of `cell`-metre cells over the rectangle from `origin`
+// ([x, y, z], its minimum corner) `size` metres across ([x, z]), on which the rain gathers, runs downhill and leaves.
+// The water stands on a bed that is the sum of four rows, each authored alone:
+//   runoffFallX, runoffFallZ  the ground's fall: it rises `fall[0]` metres a metre east and `fall[1]` a metre south.
+//   runoffRelief              the ground stands `relief` metres proud, but for hollows sunk to its foot where patchy
+//                             noise `hollow` cells across passes `hollows` (higher leaves fewer and smaller). A hollow
+//                             is a basin with a rim, so water stands in it as a pool, as deep as its rim stands over its
+//                             low side, while the ground between them sheds its water down the fall.
+//   runoffChannel             each of `channels`, { from: [x, z], to: [x, z], width, depth: [atFrom, atTo] }, cut
+//                             into the bed `depth` metres deep, at most `channelDepth`, in steps `channelStep` metres
+//                             long, so a gutter that deepens toward its drain carries the water there. The humps stop
+//                             at a channel's edge.
+// Each `drains` rectangle ({ minX, minZ, maxX, maxZ }) takes away the water that reaches it, and no rain falls on a
+// `sheltered` one (a roof's footprint). A drain takes only what its channel brings it, a share a step from each cell
+// beside it, so a large catchment wants several. In a downpour the rain adds `inflow` metres of water a second to every
+// open cell (the default is a heavy shower's 36 mm an hour), a share of it as `rainfall` runs; a cell gives `flow` of
+// its water a step to its lower neighbours; and standing
+// water soaks away, halving in `wetSoak` seconds while it rains and in `drySoak` once it has stopped. Every row is in
+// `rainfallRunoffUnits` a metre and is simulation state, stepped every `stepTicks` ticks of a world running at
+// `rateHz`. A world calls it once, beside `rainfall`.
+template rainfallRunoff(
+  origin,
+  size,
+  cell = 0.3,
+  fall = [0, 0],
+  relief = 0.02,
+  hollow = 6,
+  hollows = 0.6,
+  channels = [],
+  channelDepth = 0.15,
+  channelStep = 1.5,
+  drains = [],
+  sheltered = [],
+  inflow = 0.00001,
+  wetSoak = 300,
+  drySoak = 40,
+  flow = 0.8,
+  stepTicks = 2,
+  rateHz = 30,
+  seed = 0
+) {
+  let units = rainfallRunoffUnits
+  let width = ceiling(size[0] / cell)
+  let depth = ceiling(size[1] / cell)
+  let stepSeconds = stepTicks / rateHz
+  // The lattice's edges, and the whole height each fall rises across it.
+  let left = origin[0]
+  let right = origin[0] + (cell * width)
+  let near = origin[2]
+  let far = origin[2] + (cell * depth)
+  let east = absolute(fall[0]) * (right - left)
+  let south = absolute(fall[1]) * (far - near)
+  // The share of its water a cell soaks away in a step, while it rains and after.
+  let wetShare = 1 - power(0.5, (stepSeconds / wetSoak))
+  let dryShare = 1 - power(0.5, (stepSeconds / drySoak))
+
+  state {
+    lattices [
+      field(
+        name: "runoff",
+        origin: origin,
+        cellSize: cell,
+        width: width,
+        depth: depth,
+        layers: 1,
+        stepEveryTicks: stepTicks,
+        reactions: [
+          transform(
+            when: [
+              { field: runoffCover, comparison: Less, value: 0.5 }
+            ],
+            then: [
+              { field: runoffWater, op: Add, value { row: "runoffInflow" } }
+            ]
+          )
+          flow(field: runoffWater, rate: flow, over: [runoffFallX, runoffFallZ, runoffRelief, runoffChannel])
+          decay(field: runoffWater, rate: { row: "runoffSoak" })
+          transform(
+            when: [
+              { field: runoffDrain, comparison: Greater, value: 0.5 }
+            ],
+            then: [
+              { field: runoffWater, op: Set, value: 0 }
+            ]
+          )
+        ]
+      )
+    ]
+    world {
+      table runoffWater: Fixed domain(cellsOf(topology: runoff)) field(
+        initial: 0,
+        min: 0,
+        max: 0.1 * units,
+        heightScale: 1 / units,
+        simulationOnly: true
+      )
+      table runoffFallX: Fixed domain(cellsOf(topology: runoff)) field(
+        initial: east * units,
+        min: 0,
+        max: (east + 0.01) * units,
+        heightScale: 1 / units,
+        simulationOnly: true,
+        paint: ((fall[0] == 0) ? [] : [
+          rainfallRunoffFall(
+            [[((fall[0] < 0) ? right : left), 0, (near - cell)], [((fall[0] < 0) ? right : left), 0, (far + cell)]],
+            right - left,
+            cell
+          )
+        ])
+      )
+      table runoffFallZ: Fixed domain(cellsOf(topology: runoff)) field(
+        initial: south * units,
+        min: 0,
+        max: (south + 0.01) * units,
+        heightScale: 1 / units,
+        simulationOnly: true,
+        paint: ((fall[1] == 0) ? [] : [
+          rainfallRunoffFall(
+            [[(left - cell), 0, ((fall[1] < 0) ? far : near)], [(right + cell), 0, ((fall[1] < 0) ? far : near)]],
+            far - near,
+            cell
+          )
+        ])
+      )
+      table runoffRelief: Fixed domain(cellsOf(topology: runoff)) field(
+        initial: relief * units,
+        min: 0,
+        max: relief * units,
+        heightScale: 1 / units,
+        simulationOnly: true,
+        paint: concat(
+          [{ $type: "noise", value: 0, frequency: hollow, threshold: hollows, octaves: 2, seed: seed }],
+          map(
+            channels,
+            c => {
+              $type: "stroke"
+              value: 0
+              points [[c.from[0], 0, c.from[1]], [c.to[0], 0, c.to[1]]]
+              width: c.width + cell
+            }
+          )
+        )
+      )
+      table runoffChannel: Fixed domain(cellsOf(topology: runoff)) field(
+        initial: channelDepth * units,
+        min: 0,
+        max: channelDepth * units,
+        heightScale: 1 / units,
+        simulationOnly: true,
+        paint: flatMap(channels, c => rainfallRunoffChannel(c, channelStep, channelDepth, units))
+      )
+      table runoffDrain: Fixed domain(cellsOf(topology: runoff)) field(
+        initial: 0,
+        min: 0,
+        max: 1,
+        simulationOnly: true,
+        paint: map(drains, d => rainfallRunoffRect(d, 1))
+      )
+      table runoffCover: Fixed domain(cellsOf(topology: runoff)) field(
+        initial: 0,
+        min: 0,
+        max: 1,
+        simulationOnly: true,
+        paint: map(sheltered, s => rainfallRunoffRect(s, 1))
+      )
+      // The water a step adds to an open cell, and the share of its water a cell loses to soaking each step.
+      slot runoffInflow = 0.0 bounds(0.0..1000.0)
+      slot runoffSoak = 0.0 bounds(0.0..1.0)
+    }
+  }
+
+  // A step adds the rain that fell in it, and soaks away the share that halves the water in the soak's seconds.
+  rule "rainfall-runoff" {
+    when $tick >= 0
+    mode: Level
+    runoffInflow = rainfall * inflow * units * stepSeconds
+    if rainfall > 0.02 {
+      runoffSoak = wetShare
+    } else {
+      runoffSoak = dryShare
+    }
+  }
+}

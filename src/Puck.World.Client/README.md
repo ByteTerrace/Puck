@@ -362,14 +362,20 @@ Rigid creation copies share one local bake and palette. Each live copy owns one 
   while that state condition holds; `SyncSeat` recomposes the seat the tick a
   gated overlay's own condition flips (a per-overlay signature compared
   against the routed definition, never a per-tick poll).
-- `WorldEditorBindings.cs`—the build layer: the `editor` section's authored
-  toggle composed beneath every resting page (the build page, its context row
-  and the build bar are the world's own data, the standard's `editor.puck`).
-  `WorldEditorSeats.cs` holds each seat's grid and snapping over the
-  document's `editor` section, its captured reference and current placement,
-  and folds seat 1's moved values back for `world.save`;
-  `WorldEditorGeometry.cs` turns them into the `GridOverlayState` a building
-  seat's view carries and the `SnapReference` the placement verbs snap to.
+- `WorldFramePresenter.Editor.cs`—each seat's marks (`marks`): the first row
+  that holds for its body, read from its routed mirror, gives its lattice,
+  cursor and mark rings and ghost, and every aim the row names is solved once a
+  frame along the seat's live aim (`WorldAimEvaluation.Solve` over the seat's
+  presented surfaces), so the ghost stands where the authority's solve of the
+  same aim lands. Without a holding row, a seat whose page binds the
+  construction tool's verbs sees its held module posed by
+  `WorldSocketMount.TryMount` and judged by `WorldSocketMount.Meets`.
+  `WorldRigidAssets.Previews.cs` draws a ghost as one rigid copy of the
+  creation's own template that no world holds (`SdfMeshInstance.Preview`), which
+  only the view whose `SdfViewSnapshot.Preview` range holds its slot rasters,
+  casting no shadow. `WorldEditorSeats.cs` holds each seat's construction tool
+  (module, turn, brush), whether its view drew marks this frame, and the height
+  its following lattice rides.
 - `WorldAffordances.cs`—the process command vocabulary check every binding
   document validates against.
 - `CommandVocabulary.cs`—the command-name string constants

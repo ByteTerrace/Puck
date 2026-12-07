@@ -83,7 +83,7 @@ public sealed partial class WorldCursorFeed : IDisposable {
         var explaining = ((m_hoverPicker is { } held) && m_explain.Holds(picker: held));
 
         m_explain.Poll(picker: picker, slot: slot);
-        var continuous = (m_bindings.IsBuilding(slot: slot) || (EditorSeats?.InspectorEnabled(slot: slot) ?? false) || (pane?.Destination == SourceDestination.Passthrough));
+        var continuous = ((EditorSeats?.Marked(slot: slot) ?? false) || (EditorSeats?.InspectorEnabled(slot: slot) ?? false) || (pane?.Destination == SourceDestination.Passthrough));
 
         if ((picker is not null) && !continuous && !m_explain.Holds(picker: picker)) { picker = null; }
         PickInstance = (((picker is not null) || HoldsCapturedView) ? m_pointerInstance : null);

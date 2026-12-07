@@ -28,7 +28,7 @@ public enum SdfFormBandSide : byte {
 /// <see cref="Roughness"/> times the lattice noise at that point; the kernels derive it from these fields with one
 /// formula (<c>sdfFormBandFront</c>), so the cut, the edge and every mote's birth agree to the bit. A mote is generated,
 /// never stored: its surface point, its birth and its path are closed forms of <see cref="Seed"/>, its index and the
-/// elapsed time (<c>passes/sdf-motes.comp.hlsl</c>).
+/// elapsed time, drawn by the particle pass as one of its births (<c>passes/sdf-particles.comp.hlsl</c>).
 /// </para>
 /// </summary>
 [StructLayout(LayoutKind.Auto)]
