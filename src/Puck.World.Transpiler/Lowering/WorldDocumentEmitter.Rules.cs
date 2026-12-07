@@ -6,6 +6,7 @@ using Puck.Transpiler.Ast;
 using Puck.Transpiler.Lowering;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Parsing;
+using static Puck.Assets.BinaryCacheEntry;
 
 namespace Puck.World.Transpiler.Lowering;
 
@@ -1486,13 +1487,24 @@ public static partial class WorldDocumentEmitter {
         return DocumentCatalogDigests.Texts(texts: bindings.Names.Order(comparer: StringComparer.Ordinal)
             .SelectMany(selector: name => new[] { name, bindings.Pools.GetValueOrDefault(key: name) })).ToString("x32");
     }
-    private sealed record RecordedPoolBinding(string Alias, SourceSpan Span, string? SourcePath, DiagnosticRelated? OriginRelated);
+    internal sealed record RecordedPoolBinding(string Alias, SourceSpan Span, string? SourcePath, DiagnosticRelated? OriginRelated);
 
     // Every pool binding the document wrote, judged against its rows once it has lowered.
-    private static DocumentCatalogView<RecordedPoolBinding> RecordedPoolBindings(DocumentScope scope) =>
-        DocumentCatalog<RecordedPoolBinding>.Of(name: "RecordedPoolBindings", scope: scope, digest: static entry =>
+    internal static readonly DocumentCatalogEncoding<RecordedPoolBinding> PoolBindingEncoding = new(
+        name: "RecordedPoolBindings", digest: static entry =>
             DocumentCatalogDigests.Texts(texts: new[] { entry.Alias, entry.SourcePath, entry.Span.ToString() }
-                .Concat(second: entry.OriginRelated?.Chain().SelectMany(selector: link => new[] { link.Message, link.SourcePath, link.Span.ToString() }) ?? [])));
+                .Concat(second: entry.OriginRelated?.Chain().SelectMany(selector: link => new[] { link.Message, link.SourcePath, link.Span.ToString() }) ?? [])),
+        write: static (writer, entry) => {
+            writer.Write(value: entry.Alias);
+            entry.Span.Write(writer: writer);
+            WriteOptionalText(writer: writer, text: entry.SourcePath);
+            DiagnosticRelated.WriteChain(writer: writer, related: entry.OriginRelated);
+        },
+        read: static reader => new RecordedPoolBinding(reader.ReadString(), SourceSpan.Read(reader: reader),
+            ReadOptionalText(reader: reader), DiagnosticRelated.ReadChain(reader: reader)));
+
+    private static DocumentCatalogView<RecordedPoolBinding> RecordedPoolBindings(DocumentScope scope) =>
+        DocumentCatalog<RecordedPoolBinding>.Of(encoding: PoolBindingEncoding, scope: scope);
     private static void RefusePoolBindingRowCollision(string alias, DocumentScope scope, SourceSpan span) {
         var recorded = RecordedPoolBindings(scope: scope);
 

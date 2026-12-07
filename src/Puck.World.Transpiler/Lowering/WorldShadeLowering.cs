@@ -77,11 +77,16 @@ internal sealed class WorldShadeLowering {
 
     [SideTable(reason: "indexes the free names of each callable examined by shade lowering")]
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DocumentEvaluationBudget, Compilation> Compilations = new();
-    private const string ShadePrograms = "ShadePrograms";
+    internal static readonly DocumentCatalogEncoding<ProgramJson> ShadePrograms = new(
+        name: "ShadePrograms",
+        digest: static program => DocumentCatalogDigests.Text(text: ShadeReference.KeyOf(definition: program.Definition)),
+        write: static (writer, program) => program.Write(writer: writer),
+        read: static reader => new ProgramJson(definition: JsonSerializer.Deserialize(
+            json: reader.ReadString(), jsonTypeInfo: CreationJsonContext.Document.SdfShadeDefinition) ??
+            throw new InvalidDataException(message: "A kept shade program has no definition.")));
 
     private static DocumentCatalogView<ProgramJson> Programs(DocumentScope scope) =>
-        DocumentCatalog<ProgramJson>.Of(name: ShadePrograms, scope: scope, shared: true, digest: static program =>
-            DocumentCatalogDigests.Text(text: ShadeReference.KeyOf(definition: program.Definition)));
+        DocumentCatalog<ProgramJson>.Of(encoding: ShadePrograms, scope: scope, shared: true);
     private static DocumentCatalogView<string> LoweredPrograms(DocumentScope scope) =>
         DocumentCatalog<string>.Of(name: "LoweredShadePrograms", scope: scope, shared: true, digest: DocumentCatalogDigests.Text);
 
@@ -89,7 +94,7 @@ internal sealed class WorldShadeLowering {
     /// were first lowered; empty when it lowered none. No document holds them: the canonical walk places a clone of each
     /// its document keeps (<see cref="WorldDocumentMembers"/>), so none of the document's own walks reads a program.</summary>
     internal static IReadOnlyDictionary<string, ProgramJson> ProgramsOf(DocumentEvaluationBudget budget) =>
-        DocumentCatalog<ProgramJson>.SharedEntries(budget: budget, name: ShadePrograms);
+        DocumentCatalog<ProgramJson>.SharedEntries(budget: budget, name: ShadePrograms.Name);
 
     /// <summary>A program's document form: its JSON, held once for every compilation that lowers the program, and what
     /// placing it in a compilation's output charges. The JSON is canonical as serialized: the document's canonical walks
@@ -113,6 +118,8 @@ internal sealed class WorldShadeLowering {
         /// <summary>Returns the program's JSON for one document to place.</summary>
         /// <returns>A node no other document holds.</returns>
         public JsonNode Place() => m_node.DeepClone();
+
+        internal void Write(BinaryWriter writer) => writer.Write(value: m_node.ToJsonString());
     }
 
     // Each admitted program's JSON, derived once: SdfShadeProgram.Compile answers equal source content with one held

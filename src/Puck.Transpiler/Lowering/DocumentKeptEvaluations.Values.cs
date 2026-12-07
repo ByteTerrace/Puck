@@ -3,6 +3,7 @@ using System.IO.Hashing;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using static Puck.Assets.BinaryCacheEntry;
 
 namespace Puck.Transpiler.Lowering;
 
@@ -42,6 +43,26 @@ public sealed partial class DocumentKeptEvaluations {
         private static ArrayBufferWriter<byte>? Output;
 
         public long Weight => ((json?.Length ?? 0) + (scalars?.Length ?? 0) + (8L * (texts?.Length ?? 0)));
+
+        public void Write(BinaryWriter writer) {
+            writer.Write(value: json is not null);
+            if (json is null) { return; }
+            writer.Write(value: json.Length);
+            writer.Write(buffer: json);
+            writer.Write(value: scalars?.Length ?? 0);
+            writer.Write(buffer: MemoryMarshal.AsBytes(span: scalars.AsSpan()));
+            writer.Write(value: texts?.Length ?? 0);
+            foreach (var text in texts ?? []) { writer.Write(value: text); }
+        }
+
+        public static EncodedValue Read(BinaryReader reader) {
+            if (!reader.ReadBoolean()) { return default; }
+            var json = reader.ReadBytes(count: ReadCount(reader: reader));
+            var scalars = new ScalarKind[ReadCount(reader: reader)];
+
+            reader.BaseStream.ReadExactly(buffer: MemoryMarshal.AsBytes(span: scalars.AsSpan()));
+            return new EncodedValue(json: json, scalars: (scalars.Length == 0 ? null : scalars), texts: ReadTexts(reader: reader));
+        }
 
         public void AppendTo(XxHash128 hash) {
             AppendCount(count: (json?.Length ?? -1), hash: hash);

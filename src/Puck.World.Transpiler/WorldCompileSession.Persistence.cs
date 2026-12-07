@@ -13,12 +13,18 @@ public sealed partial class WorldCompileSession {
     // from a damaged entry can only fail to hold, and a damaged entry whose facts happen to hold fails its digest after.
     private T? ReadPersisted<T>(string key, Func<BinaryReader, T> read, string? identity = null, Func<BinaryReader, bool>? stands = null) where T : class {
         identity ??= CompilerIdentity;
-        if (EntryPath(identity: identity, key: key) is not { } path) { return null; }
+        return (EntryPath(identity: identity, key: key) is { } path && File.Exists(path: path)
+            ? ReadPersistedEntry(path: path, identity: identity, key: key, read: read, stands: stands)
+            : null);
+    }
+
+    private static T? ReadPersistedEntry<T>(string path, string identity, string key, Func<BinaryReader, T> read, Func<BinaryReader, bool>? stands = null,
+        long maxBytes = MaxPersistedBytes) where T : class {
         try {
-            if (!File.Exists(path: path)) { return null; }
             byte[] bytes;
 
-            using (var file = new FileStream(path: path, mode: FileMode.Open, access: FileAccess.Read, share: FileShare.Read, bufferSize: 4096)) {
+            using (var file = new FileStream(path: path, mode: FileMode.Open, access: FileAccess.Read, share: (FileShare.Read | FileShare.Delete), bufferSize: 4096)) {
+                if ((file.Length > maxBytes) || (file.Length > Array.MaxLength)) { return null; }
                 if (stands is not null) {
                     using var prefix = new BinaryReader(file, Encoding.UTF8, leaveOpen: true);
                     Span<byte> magic = stackalloc byte[Magic.Length];
@@ -46,22 +52,26 @@ public sealed partial class WorldCompileSession {
             // A served entry is used now, so the directory's retention keeps it over entries no read wants.
             Puck.Abstractions.CacheRetention.Stamp(path: path);
             return value;
-        } catch (Exception exception) when ((exception is IOException or InvalidDataException or UnauthorizedAccessException or FormatException or ArgumentException or OverflowException)) {
+        } catch (Exception exception) when ((exception is IOException or InvalidDataException or UnauthorizedAccessException or FormatException or ArgumentException or OverflowException or System.Text.Json.JsonException)) {
             return null;
         }
     }
-    // Hash while writing the atomic file; no entry-sized staging buffer or copy is needed. Only ScheduleWrite calls it.
+    // Hash while writing the atomic file, without an entry-sized staging buffer.
     private void WritePersisted(string key, Action<BinaryWriter> write, string identity) {
         if (EntryPath(identity: identity, key: key) is not { } path) { return; }
+        WritePersistedEntry(path: path, key: key, write: write, identity: identity);
+    }
+
+    private static void WritePersistedEntry(string path, string key, Action<BinaryWriter> write, string identity) {
         try {
-            AtomicFile.Write(path: path, write: stream => {
+            AtomicFile.WriteVerifiedCache(path: path, state: (key, write, identity), write: static (stream, entry) => {
                 using var hashing = new Puck.Abstractions.IdentityKeyStream(inner: stream);
 
                 using (var writer = new BinaryWriter(hashing, Encoding.UTF8, leaveOpen: true)) {
                     writer.Write(buffer: Magic);
-                    writer.Write(value: identity);
-                    writer.Write(value: key);
-                    write(writer);
+                    writer.Write(value: entry.identity);
+                    writer.Write(value: entry.key);
+                    entry.write(writer);
                 }
                 stream.Write(buffer: hashing.Key());
             });

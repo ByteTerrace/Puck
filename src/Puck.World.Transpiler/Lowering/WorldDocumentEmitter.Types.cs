@@ -4,12 +4,15 @@ using System.Text.Json.Nodes;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Lowering;
+using Puck.Transpiler.Units;
+using static Puck.Assets.BinaryCacheEntry;
 
 namespace Puck.World.Transpiler.Lowering;
 
 public static partial class WorldDocumentEmitter {
     // An inherited enum comes from an import. That layer supplies its runtime definition.
-    internal sealed record EnumDefinition(string Name, IReadOnlyList<string> Members, bool Inherited = false, ImportNode? Import = null);
+    internal sealed record EnumDefinition(string Name, IReadOnlyList<string> Members, bool Inherited = false, EnumImport? Import = null);
+    internal sealed record EnumImport(string Path, string? Alias, SourceSpan Span);
     internal sealed record RecordFieldDefinition(string Name, string TypeName, IReadOnlyList<StateModifierNode> Modifiers, ExpressionNode? Default, SourceSpan Span);
     internal sealed record RecordDefinition(string Name, IReadOnlyList<RecordFieldDefinition> Fields);
 
@@ -21,14 +24,35 @@ public static partial class WorldDocumentEmitter {
 
     // The enums, records, derived state and record pools the scope's document declares. An enum's and a record pool's
     // value a kept evaluation may ask about; a record's and a derived row's hold syntax no fact asks about.
-    internal static DocumentCatalogView<EnumDefinition> GetOrCreateEnums(DocumentScope scope) =>
-        DocumentCatalog<EnumDefinition>.Of(digest: static definition => DocumentCatalogDigests.Texts(texts: [
+    internal static readonly DocumentCatalogEncoding<EnumDefinition> Enums = new(
+        name: "WorldEnums", digest: static definition => DocumentCatalogDigests.Texts(texts: [
             definition.Name,
             (definition.Inherited ? "inherited" : "declared"),
             definition.Import?.Path,
             definition.Import?.Alias,
             .. definition.Members,
-        ]), name: "WorldEnums", scope: scope);
+        ]),
+        write: static (writer, definition) => {
+            writer.Write(value: definition.Name);
+            writer.Write(value: definition.Inherited);
+            writer.Write(value: definition.Import is not null);
+            if (definition.Import is { } import) {
+                writer.Write(value: import.Path);
+                WriteOptionalText(writer: writer, text: import.Alias);
+                import.Span.Write(writer: writer);
+            }
+            writer.Write(value: definition.Members.Count);
+            foreach (var member in definition.Members) { writer.Write(value: member); }
+        },
+        read: static reader => {
+            var name = reader.ReadString();
+            var inherited = reader.ReadBoolean();
+            var import = (reader.ReadBoolean() ? new EnumImport(reader.ReadString(), ReadOptionalText(reader: reader), SourceSpan.Read(reader: reader)) : null);
+            return new EnumDefinition(Name: name, Members: ReadTexts(reader: reader), Inherited: inherited, Import: import);
+        });
+
+    internal static DocumentCatalogView<EnumDefinition> GetOrCreateEnums(DocumentScope scope) =>
+        DocumentCatalog<EnumDefinition>.Of(encoding: Enums, scope: scope);
     internal static DocumentCatalogView<RecordDefinition> GetOrCreateRecords(DocumentScope scope) =>
         DocumentCatalog<RecordDefinition>.Of(name: "WorldRecords", scope: scope);
     internal static DocumentCatalogView<OperandExpressionNode> GetOrCreateDerivedState(DocumentScope scope) =>
@@ -110,8 +134,14 @@ public static partial class WorldDocumentEmitter {
         if (!string.IsNullOrEmpty(value: name)) { _ = DocumentCatalog<bool>.Of(digest: DocumentNames.Digest, name: catalogName, scope: scope).Add(item: name); }
     }
     // The unit each clock the document's timeline declares reads its keys' `at` in, known before the timeline lowers.
-    internal static DocumentCatalogView<Puck.Transpiler.Units.FieldUnit> DeclaredClockUnits(DocumentScope scope) =>
-        DocumentCatalog<Puck.Transpiler.Units.FieldUnit>.Of(digest: static unit => DocumentCatalogDigests.Text(text: unit.ToString()), name: "DeclaredClockUnits", scope: scope);
+    internal static readonly DocumentCatalogEncoding<FieldUnit> ClockUnits = new(
+        name: "DeclaredClockUnits",
+        digest: static unit => DocumentCatalogDigests.Text(text: unit.ToString()),
+        write: static (writer, unit) => DocumentKeptEvaluations.WriteUnit(writer: writer, unit: unit),
+        read: static reader => (DocumentKeptEvaluations.ReadUnit(reader: reader) ?? throw new InvalidDataException(message: "A kept clock has no field unit.")));
+
+    internal static DocumentCatalogView<FieldUnit> DeclaredClockUnits(DocumentScope scope) =>
+        DocumentCatalog<FieldUnit>.Of(encoding: ClockUnits, scope: scope);
 
     // Indexes all declarations (enums, records, pools, pairPools, derived state, state.world rows & families,
     // timeline clocks, and inherited state) AFTER expansion, so declarations inside `if`, `for`, or templates and
@@ -302,7 +332,7 @@ public static partial class WorldDocumentEmitter {
     }
 
     // Binds an enum's members: each qualified member, and each bare member no other name in the scope spells.
-    private static void RegisterEnum(EnumDeclarationNode enumNode, DocumentScope scope, bool inherited, ImportNode? import = null) {
+    private static void RegisterEnum(EnumDeclarationNode enumNode, DocumentScope scope, bool inherited, EnumImport? import = null) {
         GetOrCreateEnums(scope: scope)[enumNode.Name] = new EnumDefinition(Name: enumNode.Name, Members: [.. enumNode.Members.Select(selector: static member => member.Name)], Inherited: inherited, Import: import);
         for (var i = 0; (i < enumNode.Members.Count); i++) {
             var member = enumNode.Members[i].Name;

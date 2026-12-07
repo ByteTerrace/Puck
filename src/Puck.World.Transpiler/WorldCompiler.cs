@@ -251,7 +251,7 @@ internal static class WorldCompiler {
         var declaration = WorldSourceDeclaration.Of(document: document);
         var walkedImports = false;
         // One budget for the whole compile: the import walk charges it first and the lowering goes on charging it.
-        var budget = new DocumentEvaluationBudget { CancellationToken = cancellationToken, Kept = session.Kept };
+        var budget = new DocumentEvaluationBudget { CancellationToken = cancellationToken, Kept = session.Kept, KeptPersistence = session.OpenKept(vocabulary: vocabulary) };
 
         if (effectiveImports == ImportHandling.Validate) {
             var withModules = ModuleResolver.ImportModules(
@@ -311,6 +311,8 @@ internal static class WorldCompiler {
         );
 
         WorldBootWork.Current.Add(amount: budget.KeptServed, kind: WorldBootWork.KeptServed);
+        WorldBootWork.Current.Add(amount: budget.KeptRecorded, kind: WorldBootWork.KeptRecorded);
+        WorldBootWork.Current.Add(amount: budget.KeptMissed, kind: WorldBootWork.KeptMissed);
         WorldBootWork.Current.Add(amount: budget.KeptWork, kind: WorldBootWork.KeptWork);
         if (!allowMultiple && (worlds.Count > 1)) {
             diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: "This source emits several worlds. Compile them to individual documents before selecting one for this consumer.", span: document.Span);
@@ -503,7 +505,7 @@ internal static class WorldCompiler {
                             Name: name,
                             Members: [.. members.Select(static member => member?.ToString() ?? string.Empty)],
                             Inherited: true,
-                            Import: import
+                            Import: (import is null ? null : new WorldDocumentEmitter.EnumImport(import.Path, import.Alias, import.Span))
                         );
                     }
                 }

@@ -23,6 +23,8 @@ public static partial class CompileCommand {
             WorldBootWork.Compiles,
             WorldBootWork.PuckCacheHits,
             WorldBootWork.KeptServed,
+            WorldBootWork.KeptRecorded,
+            WorldBootWork.KeptMissed,
             WorldBootWork.KeptWork,
             WorldBootWork.PuckParses,
             WorldBootWork.DocumentsRead,

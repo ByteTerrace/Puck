@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Puck.Testing;
 using Puck.Transpiler.Ast;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Lowering;
@@ -12,6 +14,89 @@ using Xunit;
 namespace Puck.World.Transpiler.Tests;
 
 public sealed class KeptExpansionLawTests {
+    private const string DiskSource = """
+        let appearance = "warm"
+        template child(value) { description: $"{value}-{sum(range(0, 16))}" }
+        template parent() { child(appearance) }
+        template independent() { title: $"stable-{sum(range(0, 16))}" }
+        template counters() { state { world { slot Counter[0..2] = 0 } } }
+        counters()
+        metadata { parent() independent() }
+        """;
+
+    [Fact]
+    public async Task ANewProcessProvesKeptExpansionsAgainAfterAnEdit() {
+        using var files = new TemporaryDirectory();
+        var root = files.WriteText(name: "root.puck", text: DiskSource);
+        var first = await CompileInChild(directory: files.RootPath);
+        var warm = await CompileInChild(directory: files.RootPath);
+
+        Assert.Equal(expected: first.Output, actual: warm.Output);
+        Assert.True(condition: warm.Served > first.Served);
+        Assert.True(condition: warm.Recorded < first.Recorded);
+
+        var edited = DiskSource.Replace(oldValue: "\"warm\"", newValue: "\"cool\"", comparisonType: StringComparison.Ordinal);
+        File.WriteAllText(path: root, contents: edited);
+        var changed = await CompileInChild(directory: files.RootPath);
+        var fresh = new WorldCompileSession().Compile(source: edited, sourcePath: root, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(condition: changed.Served > first.Served);
+        Assert.True(condition: changed.Recorded > warm.Recorded);
+        Assert.True(condition: changed.Missed > warm.Missed);
+        Assert.NotEqual(expected: first.Output, actual: changed.Output);
+        Assert.Equal(expected: Snapshot(compilation: fresh), actual: changed.Output);
+    }
+
+    private static async Task<(long Served, long Recorded, long Missed, string Output)> CompileInChild(string directory) {
+        var info = new ProcessStartInfo(fileName: "dotnet") {
+            CreateNoWindow = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
+        };
+        foreach (var argument in new[] { typeof(KeptExpansionLawTests).Assembly.Location, "--filter-method",
+                $"{typeof(KeptExpansionLawTests).FullName}.{nameof(CompileChild)}", "--explicit", "only" }) {
+            info.ArgumentList.Add(item: argument);
+        }
+        var cancellation = TestContext.Current.CancellationToken;
+        using var process = Process.Start(startInfo: info)!;
+        var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken: cancellation);
+        var stderr = process.StandardError.ReadToEndAsync(cancellationToken: cancellation);
+        await process.StandardInput.WriteLineAsync(buffer: directory.AsMemory(), cancellationToken: cancellation);
+        process.StandardInput.Close();
+        await process.WaitForExitAsync(cancellationToken: cancellation);
+        var printed = $"{await stdout}{await stderr}";
+        Assert.True(condition: (process.ExitCode == 0), userMessage: printed);
+        Assert.Contains(expectedSubstring: "succeeded: 1", actualString: printed);
+
+        using var reader = new BinaryReader(input: File.OpenRead(path: Path.Combine(directory, "result")));
+        return (reader.ReadInt64(), reader.ReadInt64(), reader.ReadInt64(), reader.ReadString());
+    }
+
+    [Fact(Explicit = true)]
+    public async Task CompileChild() {
+        // The parent waits for process exit, including the compile cache's ordinary exit drain.
+        var cancellation = TestContext.Current.CancellationToken;
+        var directory = (await Console.In.ReadLineAsync(cancellationToken: cancellation))!;
+        Puck.Assets.DerivedBytes.DefaultDirectory = Path.Combine(directory, "derived");
+        var compilation = new WorldCompileSession(directory: Path.Combine(directory, "compilations")).CompileFile(
+            path: Path.Combine(directory, "root.puck"), cancellationToken: cancellation);
+        Assert.True(condition: compilation.Success, userMessage: compilation.Diagnostics.FormatReport(filePath: "root.puck"));
+
+        using var writer = new BinaryWriter(output: File.Create(path: Path.Combine(directory, "result")));
+        writer.Write(value: compilation.KeptServed);
+        writer.Write(value: WorldBootWork.Process.Read(kind: WorldBootWork.KeptRecorded));
+        writer.Write(value: WorldBootWork.Process.Read(kind: WorldBootWork.KeptMissed));
+        writer.Write(value: Snapshot(compilation: compilation));
+    }
+
+    private static string Snapshot(WorldCompilation compilation) => JsonSerializer.Serialize(value: new {
+        Json = compilation.RequireJson().ToJsonString(),
+        Origins = compilation.SourceMap.Snapshot().OrderBy(keySelector: static entry => entry.Key, comparer: StringComparer.Ordinal),
+        Work = compilation.EvaluationWork,
+    });
+
     [Fact]
     public void ABindingChainUsesTheReadersActiveEvaluationDepth() {
         var source = new StringBuilder("let f00 = 1\n");

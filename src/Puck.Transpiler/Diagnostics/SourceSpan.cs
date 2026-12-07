@@ -15,6 +15,16 @@ public readonly record struct SourceSpan(int Offset, int Length, int Line, int C
         Offset: 0
     );
 
+    /// <summary>Writes the four coordinates of this span to a binary cache entry.</summary>
+    public void Write(BinaryWriter writer) {
+        writer.Write(value: Offset);
+        writer.Write(value: Length);
+        writer.Write(value: Line);
+        writer.Write(value: Column);
+    }
+    /// <summary>Reads a span written by <see cref="Write"/>.</summary>
+    public static SourceSpan Read(BinaryReader reader) => new(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
+
     /// <summary>Combines two spans into a single bounding span.</summary>
     public static SourceSpan Combine(SourceSpan start, SourceSpan end) {
         var offset = Math.Min(

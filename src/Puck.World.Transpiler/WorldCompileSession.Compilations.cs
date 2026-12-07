@@ -1,7 +1,6 @@
 using System.Text.Json.Nodes;
 using Puck.Assets;
 using Puck.Transpiler.Diagnostics;
-using Puck.Transpiler.Lowering;
 using Puck.World.Transpiler.Lowering;
 
 namespace Puck.World.Transpiler;
@@ -138,26 +137,13 @@ public sealed partial class WorldCompileSession {
     // A document as its compact JSON text, which parses back to a tree writing the same text.
     private static void WriteJson(BinaryWriter writer, JsonNode? node) => BinaryCacheEntry.WriteOptionalText(text: node?.ToJsonString(), writer: writer);
     private static JsonNode? ReadJson(BinaryReader reader) => ((BinaryCacheEntry.ReadOptionalText(reader: reader) is { } text) ? JsonNode.Parse(json: text) : null);
-    private static void WriteSpan(BinaryWriter writer, SourceSpan span) {
-        writer.Write(value: span.Offset);
-        writer.Write(value: span.Length);
-        writer.Write(value: span.Line);
-        writer.Write(value: span.Column);
-    }
-    private static SourceSpan ReadSpan(BinaryReader reader) => new(Offset: reader.ReadInt32(), Length: reader.ReadInt32(), Line: reader.ReadInt32(), Column: reader.ReadInt32());
     private static void WriteSourceMap(BinaryWriter writer, SourceMap map) {
         var entries = map.Snapshot();
 
         writer.Write(value: entries.Count);
         foreach (var (pointer, origin) in entries) {
             writer.Write(value: pointer);
-            WriteSpan(span: origin.Span, writer: writer);
-            BinaryCacheEntry.WriteOptionalText(text: origin.SourcePath, writer: writer);
-            BinaryCacheEntry.WriteOptionalText(text: origin.ModuleInstancePath, writer: writer);
-            writer.Write(value: origin.DefinesNode);
-            writer.Write(value: (origin.ValueSpan is not null));
-            if (origin.ValueSpan is { } value) { WriteSpan(span: value, writer: writer); }
-            writer.Write(value: ((byte)origin.ValueForm));
+            origin.Write(writer: writer);
         }
     }
     private static SourceMap ReadSourceMap(BinaryReader reader) {
@@ -166,17 +152,7 @@ public sealed partial class WorldCompileSession {
 
         for (var index = 0; (index < count); index++) {
             var pointer = reader.ReadString();
-            var span = ReadSpan(reader: reader);
-            var sourcePath = BinaryCacheEntry.ReadOptionalText(reader: reader);
-            var moduleInstancePath = BinaryCacheEntry.ReadOptionalText(reader: reader);
-            var definesNode = reader.ReadBoolean();
-            SourceSpan? value = (reader.ReadBoolean() ? ReadSpan(reader: reader) : null);
-
-            entries[pointer] = new SourceOrigin(ModuleInstancePath: moduleInstancePath, SourcePath: sourcePath, Span: span) {
-                DefinesNode = definesNode,
-                ValueForm = ((DocumentValueForm)reader.ReadByte()),
-                ValueSpan = value,
-            };
+            entries[pointer] = SourceOrigin.Read(reader: reader);
         }
 
         var map = new SourceMap();
@@ -188,36 +164,18 @@ public sealed partial class WorldCompileSession {
         writer.Write(value: diagnostic.Code);
         writer.Write(value: diagnostic.Message);
         writer.Write(value: ((byte)diagnostic.Severity));
-        WriteSpan(span: diagnostic.Span, writer: writer);
+        diagnostic.Span.Write(writer: writer);
         BinaryCacheEntry.WriteOptionalText(text: diagnostic.SourcePath, writer: writer);
 
-        var links = (diagnostic.Related?.Chain().ToArray() ?? []);
-
-        writer.Write(value: links.Length);
-        foreach (var link in links) {
-            BinaryCacheEntry.WriteOptionalText(text: link.SourcePath, writer: writer);
-            WriteSpan(span: link.Span, writer: writer);
-            writer.Write(value: link.Message);
-        }
+        DiagnosticRelated.WriteChain(writer: writer, related: diagnostic.Related);
     }
     private static Diagnostic ReadDiagnostic(BinaryReader reader) {
         var code = reader.ReadString();
         var message = reader.ReadString();
         var severity = ((DiagnosticSeverity)reader.ReadByte());
-        var span = ReadSpan(reader: reader);
+        var span = SourceSpan.Read(reader: reader);
         var sourcePath = BinaryCacheEntry.ReadOptionalText(reader: reader);
-        var links = new (string? SourcePath, SourceSpan Span, string Message)[reader.ReadInt32()];
-
-        for (var index = 0; (index < links.Length); index++) {
-            links[index] = (BinaryCacheEntry.ReadOptionalText(reader: reader), ReadSpan(reader: reader), reader.ReadString());
-        }
-
-        DiagnosticRelated? related = null;
-
-        // The chain is written innermost first; each link is built over the one that encloses it.
-        for (var index = (links.Length - 1); (index >= 0); index--) {
-            related = new DiagnosticRelated(Message: links[index].Message, Next: related, SourcePath: links[index].SourcePath, Span: links[index].Span);
-        }
+        var related = DiagnosticRelated.ReadChain(reader: reader);
         return new Diagnostic(Code: code, Message: message, Severity: severity, Span: span) { Related = related, SourcePath = sourcePath };
     }
     private static void WriteTestWorlds(BinaryWriter writer, IReadOnlyList<WorldTestWorld> tests) {

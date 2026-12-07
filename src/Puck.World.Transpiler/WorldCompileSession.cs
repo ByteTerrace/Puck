@@ -74,6 +74,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
         public Lock PersistLock { get; } = new();
         public PuckSourceTable Sources { get; } = sources;
         public Puck.Transpiler.Lowering.DocumentKeptEvaluations Kept { get; } = new();
+        public KeptFiles? KeptIndex;
     }
     // An editor buffer's latest compile: the text and vocabulary it compiled, and the compilation, whose diagnostics are
     // the session's own copy.

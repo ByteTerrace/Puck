@@ -880,7 +880,7 @@ public sealed partial class DocumentKeptEvaluations {
     // kept. `scope` is where the declaration's names resolve (the document's constants), `calling` where the call stands
     // (its expansions), and `body` a call's body scope, where its reads of its own parameters (bound at `boundAt`) are
     // proved; a call's record begins at `boundAt`, so its parameters are bindings it made.
-    internal (JsonObject Value, ExpansionStamp? Stamp) Expand(DocumentLowering.TemplateInvocation invocation, CallExpressionNode call, DocumentScope calling, JsonObject overlay, SourceMap.IsolatedEntries? entries, string context, Func<JsonNode?> evaluate, bool proving, bool stamping) {
+    internal (JsonObject Value, ExpansionStamp? Stamp) Expand(DocumentLowering.TemplateInvocation invocation, CallExpressionNode call, DocumentScope calling, JsonObject overlay, SourceMap.IsolatedEntries? entries, string context, Func<JsonNode?> evaluate, bool proving, ReplayExpansion replay, bool stamping) {
         var scope = invocation.Scope;
         var origin = scope.SourceMap?.CaptureOrigin(span: call.Span);
         if (Digests.Of(node: call) is not { } site) { return (proving ? overlay : (JsonObject)evaluate()!, null); }
@@ -898,7 +898,7 @@ public sealed partial class DocumentKeptEvaluations {
 
         var (value, record, digest, height) = Through(kind: 'T', declaration: invocation.Template, scope: scope, body: scope, definition: invocation.Definition,
             boundAt: invocation.BoundAt, keyed: false, calling: calling, fieldKey: null, position: position,
-            arguments: [], evaluate: static evaluation => evaluation(), evaluation: evaluate, overlay: overlay, entries: entries, inputs: inputs, materialize: !proving);
+            arguments: [], evaluate: static evaluation => evaluation(), evaluation: evaluate, overlay: overlay, entries: entries, inputs: inputs, materialize: !proving, replay: replay);
         return ((JsonObject?)value ?? overlay, (stamping && (record is not null))
             ? new ExpansionStamp(Key: digest, Result: record.ResultDigest, Height: (height.Evaluation, height.Expansion, height.Bindings), Position: position, ReadsOutput: record.ReadsOutput)
             : null);
@@ -907,7 +907,7 @@ public sealed partial class DocumentKeptEvaluations {
     /// <summary>Returns a declaration's reusable identity, including its source, or null when it carries a live binding.</summary>
     public static UInt128? SyntaxDigest(SyntaxNode declaration) => Digests.Of(node: declaration);
 
-    private (JsonNode? Value, Kept? Record, UInt128 Digest, DocumentDepth Height) Through<T>(char kind, SyntaxNode declaration, DocumentScope scope, DocumentScope? body, long boundAt, bool keyed, DocumentScope calling, string? fieldKey, object? position, JsonNode?[] arguments, Func<T, JsonNode?> evaluate, T evaluation, JsonObject? overlay = null, SourceMap.IsolatedEntries? entries = null, string?[]? inputs = null, DocumentScope? definition = null, CallSpelling? spelling = null, bool materialize = true) {
+    private (JsonNode? Value, Kept? Record, UInt128 Digest, DocumentDepth Height) Through<T>(char kind, SyntaxNode declaration, DocumentScope scope, DocumentScope? body, long boundAt, bool keyed, DocumentScope calling, string? fieldKey, object? position, JsonNode?[] arguments, Func<T, JsonNode?> evaluate, T evaluation, JsonObject? overlay = null, SourceMap.IsolatedEntries? entries = null, string?[]? inputs = null, DocumentScope? definition = null, CallSpelling? spelling = null, bool materialize = true, ReplayExpansion? replay = null) {
         var budget = scope.Budget;
         definition ??= scope;
 
@@ -921,7 +921,13 @@ public sealed partial class DocumentKeptEvaluations {
             return EvaluateUnkept();
         }
 
-        if (m_kept.TryGetValue(key: key, value: out var variants)) {
+        if (!m_kept.TryGetValue(key: key, value: out var variants) &&
+            (OnDisk(key: key, budget: budget) is { } disk)) {
+            variants = ReadRecords(disk: disk, declaration: declaration, replay: replay);
+            if (variants.Length > 0) { m_kept.Set(key: key, value: variants); }
+            else { variants = null; }
+        }
+        if (variants is not null) {
             foreach (var variant in variants) {
                 // A fresh by-need invocation has no argument memo. Repeated probes in the compile that recorded it
                 // would evaluate the arguments speculatively and often discard that work again.
@@ -931,6 +937,7 @@ public sealed partial class DocumentKeptEvaluations {
                     return (Serve(scope: scope, declaration: ((declaration is ExpressionNode && body is not null) ? declaration : null), kept: variant, height: height, materialize: materialize), variant, key.Digest, height);
                 }
             }
+            budget.CountKeptMiss();
             if ((variants[0].ArgumentTrial != 0) && (variants[0].ArgumentTrial == budget.Serial)) { return EvaluateUnkept(); }
             // A key whose every variant fails again and again (a call in a loop, keyed by an argument as written whose
             // value each iteration changes) would record a variant only to evict it unserved; past the limit it is
@@ -942,10 +949,13 @@ public sealed partial class DocumentKeptEvaluations {
                     return EvaluateUnkept();
                 }
             }
-        }
+        } else if (budget.KeptPersistence is not null) { budget.CountKeptMiss(); }
         var unkeptKey = (overlay is null ? declared : key.Digest);
         if ((overlay is not null) && BackOff(declared: unkeptKey)) { return EvaluateUnkept(); }
         var (value, record) = Record(argumentsAt: ((body is not null) ? boundAt : long.MinValue), budget: budget, unkeptKey: unkeptKey, evaluate: evaluate, evaluation: evaluation, key: key, keyed: keyed, scope: scope, definition: definition, variants: variants, overlay: overlay, entries: entries?.Entries);
+        if ((record is not null) && (OnDisk(key: key, budget: budget) is { } persist)) {
+            Publish(disk: persist, declaration: declaration, record: record);
+        }
         return (value, record, key.Digest, record?.Height ?? default);
 
         (JsonNode?, Kept?, UInt128, DocumentDepth) EvaluateUnkept() => (materialize ? evaluate(evaluation) : null, null, default, default);
