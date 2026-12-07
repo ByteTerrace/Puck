@@ -43,12 +43,15 @@ public sealed class SdfIrradianceWindowLawTests : SdfMeshIrradianceTestBase {
         const BindingFlags Private = (BindingFlags.Instance | BindingFlags.NonPublic);
         var finest = SdfMeshIrradiance.LevelsOf(tier: tier)[0];
         var volume = Volume();
-        var layout = typeof(SdfMeshIrradiance).GetNestedType(name: "Layout", bindingAttr: BindingFlags.NonPublic)!.GetMethod(name: "Of", bindingAttr: (BindingFlags.Static | BindingFlags.Public))!.Invoke(obj: null, parameters: [tier, 0, 60f, Frame().IndirectLevels]);
+        var layout = typeof(SdfMeshIrradiance).GetNestedType(name: "Layout", bindingAttr: BindingFlags.NonPublic)!.GetMethod(name: "Of", bindingAttr: (BindingFlags.Static | BindingFlags.Public))!.Invoke(obj: null, parameters: [tier, 0, 60f, Frame().IndirectLevels, Frame().IndirectWindow]);
         var windowLow = typeof(SdfMeshIrradiance).GetMethod(name: "WindowLow", bindingAttr: Private)!;
         var camera = typeof(SdfMeshIrradiance).GetField(name: "m_camera", bindingAttr: Private)!;
         var cameras = typeof(SdfMeshIrradiance).GetField(name: "m_viewCameras", bindingAttr: Private)!;
         var low = default((int X, int Y, int Z));
         var moves = 0;
+
+        // The look-ahead a staged frame hands the volume (Stage), as the standard authors it.
+        typeof(SdfMeshIrradiance).GetField(name: "m_lookAhead", bindingAttr: Private)!.SetValue(obj: volume, value: Frame().IndirectWindow.LookAhead);
 
         void Step(Vector3 position, Vector3 forward, bool resizing) {
             camera.SetValue(obj: volume, value: position);

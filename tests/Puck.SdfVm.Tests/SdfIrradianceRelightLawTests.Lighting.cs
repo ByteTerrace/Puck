@@ -217,7 +217,7 @@ public sealed partial class SdfIrradianceRelightLawTests : SdfMeshIrradianceTest
         // Exercise production capture invalidation independently of volume tracing.
         const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
         var layoutType = typeof(SdfMeshIrradiance).GetNestedType("Layout", BindingFlags.NonPublic)!;
-        var layout = layoutType.GetMethod("Of", BindingFlags.Static | BindingFlags.Public)!.Invoke(null, [SdfIndirectTier.Medium, 0, frame.FarDistance, frame.IndirectLevels]);
+        var layout = layoutType.GetMethod("Of", BindingFlags.Static | BindingFlags.Public)!.Invoke(null, [SdfIndirectTier.Medium, 0, frame.FarDistance, frame.IndirectLevels, frame.IndirectWindow]);
         var refresh = typeof(SdfMeshIrradiance).GetMethod("RefreshLighting", Private)!;
         var version = typeof(SdfMeshIrradiance).GetField("m_lightingVersion", Private)!;
         refresh.Invoke(volume, [frame, layout, frame.Lights]);
