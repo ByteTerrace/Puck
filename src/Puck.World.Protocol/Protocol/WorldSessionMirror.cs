@@ -382,6 +382,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     private sealed class SynchronizedStateView(WorldSessionMirror owner) : IWorldStateView {
         public WorldPresentationManifest Manifest { get { lock (owner.m_followGate) { return owner.m_stateView.Manifest; } } }
 
+        public WorldFieldCells? FieldCells(string region, string row) => owner.m_stateView.FieldCells(region: region, row: row);
         public bool TryResolveRow(string rowName, out int ordinal) {
             lock (owner.m_followGate) { return owner.m_stateView.TryResolveRow(ordinal: out ordinal, rowName: rowName); }
         }

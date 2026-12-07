@@ -14,9 +14,7 @@ namespace Puck.World.Client;
 /// A field row (a lattice row whose domain names one of <see cref="WorldDefinition.FieldRegions"/>) is read otherwise:
 /// its live cells are simulation state the snapshot carries (<see cref="WorldSnapshot.FieldCells"/>), never document
 /// cells, so the view keeps the cells its owner hands it through <see cref="ApplyFieldCells"/> and reads the row's cell
-/// <c>i</c> as lattice cell <c>i</c> (z, then layer, then x), a Fixed value. Those cells are a field's one truth on
-/// the client, and every presentation consumer, a field's brick and a pass's array alike, reads them through the state
-/// mirror as it reads any other row.
+/// <c>i</c> as lattice cell <c>i</c> (z, then layer, then x). A field's direct readers take the same view by name.
 /// </para>
 /// <para>
 /// A sink that receives documents from an authority builds its view with the delivering constructor, and the view is
@@ -31,6 +29,7 @@ public sealed class WorldDocumentStateView : IWorldStateView {
     private ulong m_sectionMoves;
 
     private readonly Func<WorldDefinition> m_definition;
+    private readonly Lock m_gate = new();
     // The store a delivered document's values are bound to, and the document Adopt last bound to it; both null for a
     // view over a document its caller owns.
     private readonly WorldLiveValues? m_values;
@@ -56,6 +55,7 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         ArgumentNullException.ThrowIfNull(argument: delivered);
         ArgumentNullException.ThrowIfNull(argument: clock);
 
+        m_gate = (gate ?? m_gate);
         m_definition = () => m_delivered!;
         m_values = new WorldLiveValues(
             clock: () => {
@@ -108,13 +108,11 @@ public sealed class WorldDocumentStateView : IWorldStateView {
 
         return adopted;
     }
-    // The delivered field cells, one raw Q48.16 array per declared field over the lattice they were delivered on; the
-    // field each document ordinal names (-1 for a row that is no field) and the ordinal each field's row holds, both
-    // resolved against the definition last shaped for.
-    private long[][] m_cells = [];
+    // The delivered field cells, indexed both by named address and by document ordinal.
+    private WorldFieldCells[] m_cells = [];
+    private ulong m_fieldDelivery;
     private int[] m_fieldOfOrdinal = [];
     private readonly Dictionary<(string Region, string Field), int> m_fieldAddresses = [];
-    private WorldFieldLatticeDefinition[] m_latticeOfField = [];
     private int[] m_ordinalOfField = [];
     // The delivered action-state register file of every entity index (raw Q48.16 presented values, the slots of one
     // body contiguous), the catalog ordinal each slot's lane row holds, and which slots a delivery moved since the
@@ -136,6 +134,13 @@ public sealed class WorldDocumentStateView : IWorldStateView {
 
     /// <inheritdoc/>
     public WorldPresentationManifest Manifest => WorldPresentationManifest.Of(definition: m_definition());
+
+    /// <inheritdoc/>
+    public WorldFieldCells? FieldCells(string region, string row) {
+        using var scope = m_gate.EnterScope();
+        _ = Shape();
+        return m_fieldAddresses.TryGetValue(key: (region, row), value: out var field) ? m_cells[field] : null;
+    }
     /// <summary>Gets the most body-state rows one <see cref="TakeMovedBodyState"/> names.</summary>
     public static int MaxMovedBodyState => StateCapacity.MaxBodySlots;
 
@@ -276,8 +281,8 @@ public sealed class WorldDocumentStateView : IWorldStateView {
                 Max: row.Max,
                 Min: row.Min,
                 Motion: WorldStateMotion.Still,
-                Value: ((((uint)element) < ((uint)cells.Length))
-                    ? CellValue.Fixed(rawBits: cells[element])
+                Value: ((((uint)element) < ((uint)cells.Count))
+                    ? CellValue.Fixed(rawBits: cells.ReadRaw(cell: element))
                     : default)
             );
 
@@ -335,8 +340,8 @@ public sealed class WorldDocumentStateView : IWorldStateView {
             var cells = m_cells[field];
 
             for (var index = 0; (index < elements.Length); index++) {
-                var number = ((index < cells.Length)
-                    ? ((double)FixedQ4816.FromRawBits(value: cells[index]))
+                var number = ((index < cells.Count)
+                    ? ((double)FixedQ4816.FromRawBits(value: cells.ReadRaw(cell: index)))
                     : 0d
                 );
 
@@ -394,10 +399,12 @@ public sealed class WorldDocumentStateView : IWorldStateView {
             return 0;
         }
 
+        using var scope = m_gate.EnterScope();
         _ = Shape();
 
-        Span<bool> changed = stackalloc bool[StateCapacity.MaxRows];
         Span<bool> valueChanged = stackalloc bool[StateCapacity.MaxRows];
+        valueChanged.Clear();
+        var delivery = ++m_fieldDelivery;
         var count = 0;
 
         for (var index = 0; (index < deltas.Length); index++) {
@@ -431,26 +438,10 @@ public sealed class WorldDocumentStateView : IWorldStateView {
                 continue;
             }
 
-            var cells = m_cells[field];
-
-            if (
-                (((uint)delta.Cell) >= ((uint)cells.Length)) ||
-                (cells[delta.Cell] == delta.Raw)
-            ) {
-                continue;
-            }
-
-            cells[delta.Cell] = delta.Raw;
-            changed[field] = true;
-        }
-
-        for (var field = 0; (field < m_cells.Length); field++) {
-            if (
-                changed[field] &&
-                (m_ordinalOfField[field] >= 0) &&
-                !valueChanged[m_ordinalOfField[field]]
-            ) {
-                moved[count++] = m_ordinalOfField[field];
+            var ordinal = m_ordinalOfField[field];
+            if (m_cells[field].Write(cell: delta.Cell, raw: delta.Raw, delivery: delivery) && ordinal >= 0 && !valueChanged[ordinal]) {
+                moved[count++] = ordinal;
+                valueChanged[ordinal] = true;
             }
         }
 
@@ -666,8 +657,7 @@ public sealed class WorldDocumentStateView : IWorldStateView {
 
         var regions = document.FieldRegions;
         var fieldCount = regions.Sum(selector: static region => region.Fields.Count);
-        var cells = new long[fieldCount][];
-        var latticeOfField = new WorldFieldLatticeDefinition[fieldCount];
+        var cells = new WorldFieldCells[fieldCount];
         var addresses = new Dictionary<(string Region, string Field), int>();
         var rows = document.State;
 
@@ -679,18 +669,15 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         var field = 0;
 
         foreach (var region in regions) {
-            var cellCount = checked(((region.Lattice.Width * region.Lattice.Layers) * region.Lattice.Depth));
-
             for (var local = 0; (local < region.Fields.Count); local++, field++) {
                 var name = region.Fields[local].Name;
 
-                latticeOfField[field] = region.Lattice;
                 // An unrelated region changing shape never discards this region's delivered cells. A sender decides
                 // whether a replacement keeps them all by the same rule (WorldFieldsSection.KeepsCells).
                 cells[field] = ((m_fieldAddresses.TryGetValue(key: (region.Name, name), value: out var previous) &&
-                    (m_latticeOfField[previous] == region.Lattice))
+                    (m_cells[previous].Lattice == region.Lattice))
                     ? m_cells[previous]
-                    : new long[cellCount]);
+                    : new WorldFieldCells(lattice: region.Lattice, gate: m_gate));
                 addresses.Add(key: (region.Name, name), value: field);
                 if (document.StateCatalog.TryResolve(handle: out var handle, lane: StateLane.Document, name: name) &&
                     (handle.Ordinal < rows.Count)) {
@@ -700,7 +687,6 @@ public sealed class WorldDocumentStateView : IWorldStateView {
             }
         }
         m_cells = cells;
-        m_latticeOfField = latticeOfField;
         m_fieldAddresses.Clear();
         foreach (var address in addresses) { m_fieldAddresses.Add(key: address.Key, value: address.Value); }
 

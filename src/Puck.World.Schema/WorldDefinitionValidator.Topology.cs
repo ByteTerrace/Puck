@@ -1059,10 +1059,6 @@ public static partial class WorldDefinitionValidator {
 
         var paint = (fields.Paint ?? []);
 
-        if (paint.Count > WorldFieldCapacity.MaxPaint) {
-            errors.Add(item: $"fields.paint declares {paint.Count} rows, exceeding the {WorldFieldCapacity.MaxPaint}-row ceiling.");
-        }
-
         var drawnFields = new HashSet<string>(comparer: StringComparer.Ordinal);
 
         for (var index = 0; (index < paint.Count); index++) {
@@ -1192,8 +1188,18 @@ public static partial class WorldDefinitionValidator {
 
                     break;
                 case WorldLatticeFill.Stroke stroke:
-                    if (!TopologyCompilation.FitsFixed(value: stroke.Value)) {
-                        errors.Add(item: $"{path} must carry a finite value.");
+                    if (stroke.Value is { } value && !TopologyCompilation.FitsFixed(value: value)) {
+                        errors.Add(item: $"{path}.value must be finite and fit fixed point.");
+                    }
+                    if (stroke.Values is { } values) {
+                        if (values.Count != stroke.Points.Count) {
+                            errors.Add(item: $"{path}.values needs one value per point (was {values.Count} for {stroke.Points.Count} points).");
+                        }
+                        if (values.Any(static pointValue => !TopologyCompilation.FitsFixed(value: pointValue))) {
+                            errors.Add(item: $"{path}.values must be finite and fit fixed point.");
+                        }
+                    } else if (stroke.Value is null) {
+                        errors.Add(item: $"{path} needs a constant value or one value per point.");
                     }
                     if (stroke.Points.Count < 2) {
                         errors.Add(item: $"{path}.points needs at least two points (was {stroke.Points.Count}).");

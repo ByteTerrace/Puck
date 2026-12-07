@@ -1120,9 +1120,9 @@ Values: `questActive`, `questDone`, `questSetAside`, `shareAccepted`, `shareComp
 | `rainfallPatter(name, center, radius, inner = 0)` | The drumming of the rain on a cover, heard under it: three voices of drops striking at their own wandering rates, full within 'inner' metres of 'center' and gone at 'radius'. |
 | `rainfallDrips(name, from, to, floor = 0, depth = 0.06, gravity = 9.81, width = 0.01, exposure = 0.03, scatter = "#DDE6F2", phase = 0.6, seed = 0, splash = 2, splashLife = 0.14, splashSpeed = 1.1)` | The drips off one edge: an eave's lip, a sill, a beam. |
 | `rainfallRunoffFall(ends, span, cell)` | A fall as one fill: a row that starts at the fall's whole height and a stroke along the edge it falls to, whose soft edge, as wide as the lattice, ramps every cell down by its distance from that edge. |
-| `rainfallRunoffChannel(channel, step, base, units)` | A channel cut into the bed as strokes 'step' metres long at most, each deeper toward the channel's 'to' end than the last, from 'base' metres of bed. |
+| `rainfallRunoffChannel(channel, base, units)` | One stroke cuts the channel into the bed and interpolates its floor between the two endpoint depths. |
 | `rainfallRunoffRect(area, value)` | A rectangle of the lattice ({ minX, minZ, maxX, maxZ }) holding 'value'. |
-| `rainfallRunoff(origin, size, cell = 0.3, fall = [0, 0], relief = 0.02, hollow = 6, hollows = 0.6, channels = [], channelDepth = 0.15, channelStep = 1.5, drains = [], sheltered = [], inflow = 0.00001, wetSoak = 300, drySoak = 40, flow = 0.8, stepTicks = 2, rateHz = 30, seed = 0)` | The water the rain leaves on the ground: a ground lattice of 'cell'-metre cells over the rectangle from 'origin' ([x, y, z], its minimum corner) 'size' metres across ([x, z]), on which the rain gathers, runs downhill and leaves. |
+| `rainfallRunoff(origin, size, cell = 0.3, fall = [0, 0], relief = 0.02, hollow = 6, hollows = 0.6, channels = [], channelDepth = 0.15, drains = [], sheltered = [], inflow = 0.00001, wetSoak = 300, drySoak = 40, flow = 0.8, stepTicks = 2, rateHz = 30, seed = 0)` | The water the rain leaves on the ground: a ground lattice of 'cell'-metre cells over the rectangle from 'origin' ([x, y, z], its minimum corner) 'size' metres across ([x, z]), on which the rain gathers, runs downhill and leaves. |
 
 Values: `rainWet`, `rainfallRunoffUnits`, `rainBeads`.
 

@@ -20,7 +20,10 @@ public sealed partial class SdfWorldTables {
     // field moved in that pack, and the words of its next write.
     private SdfProgram? m_frameSampledProgram;
     private SdfSampledSet? m_frameSampledSet;
-    private SdfSampledSnapshot?[] m_frameSampledCurrent = [];
+    private uint[] m_displacementOffsets = [];
+    private SdfSampledSnapshot?[] m_displacementCurrent = [];
+    private SdfSampledSnapshot?[] m_displacementPrevious = [];
+    private int m_displacementsEnd;
     private bool m_frameSampledMoving;
     private uint[] m_frameSampledWords = [];
     // One more each time a pack moved a word of the table: the cadence signature folds it as geometry, so a frame whose
@@ -39,14 +42,21 @@ public sealed partial class SdfWorldTables {
     private int m_formBandCount;
     private int m_formBandSlotCount;
     private bool m_formBandRowsOwed;
+    private long m_formBandDrawRevision;
     private uint[] m_formBandRows = [];
     private int[] m_formBandRowCounts = [];
     // The particle emitters the table was last packed from, and the live ones among them in the table's order.
     private IReadOnlyList<SdfParticleEmitter>? m_frameSampledParticles;
     private readonly List<SdfParticleEmitter> m_particleEmitters = [];
+    private int m_sampledEmitterBase;
     // The ground window the table was last packed from.
     private SdfGroundLattice? m_frameSampledGround;
+    private int m_groundBase;
     private IReadOnlyList<SdfShadeField>? m_frameSampledFields;
+    private int m_shadeFieldBase;
+    private int m_shadeCellWords;
+    private readonly ShadeFieldCursor?[] m_shadeCursors = new ShadeFieldCursor?[SdfFrameSampled.MaxFields];
+    private readonly GpuUploadRuns m_shadeRuns = new(capacity: GpuRegion.MaxCopyRuns);
     private IReadOnlyList<uint>? m_frameSampledLaneKeys;
 
     /// <summary>Gets the words of the frame's sampled table the latest frame's pack moved, which its upload owes each ring
@@ -71,161 +81,228 @@ public sealed partial class SdfWorldTables {
     /// the latest pack's last).</summary>
     /// <returns>One line.</returns>
     public string DescribeFrameSampled() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-        handler: $"frame-sampled words={(m_frameSampledRegion.ShadowBytes / sizeof(uint))} displacements={m_frameSampledCurrent.Length} form-bands={m_formBandCount} motes={FormMoteTotal} emitters={m_particleEmitters.Count} particles={ParticleTotal} ground={(m_frameSampledGround?.Columns ?? 0)}x{(m_frameSampledGround?.Rows ?? 0)} shade-fields={(m_frameSampledFields?.Count ?? 0)} moved-words={FrameSampledMoved.Words} moving-packs={FrameSampledMoved.Packs} last-moved={FrameSampledMovedWords}");
+        handler: $"frame-sampled words={(m_frameSampledRegion.ShadowBytes / sizeof(uint))} displacements={(m_frameSampledProgram?.Displacements.Count ?? 0)} form-bands={m_formBandCount} motes={FormMoteTotal} emitters={m_particleEmitters.Count} particles={ParticleTotal} ground={(m_frameSampledGround?.Columns ?? 0)}x{(m_frameSampledGround?.Rows ?? 0)} shade-fields={(m_frameSampledFields?.Count ?? 0)} moved-words={FrameSampledMoved.Words} moving-packs={FrameSampledMoved.Packs} last-moved={FrameSampledMovedWords}");
 
-    // Packs the frame's sampled table: a word per handle of the frame's program, then each displacement's header and its
-    // values this frame and the frame before. A pack whose program and set match the last and whose fields stood still
-    // writes nothing.
+    // Immutable frame inputs carry their revision by reference. A relocated section is refreshed at its new address.
+    // Live fields instead collect their own cell windows while their source and journal are locked together.
     private void PackFrameSampled(SdfFrame frame) {
         var program = frame.Program;
-        var set = frame.Sampled;
-        var displacements = program.Displacements;
         var programMoved = !ReferenceEquals(objA: program, objB: m_frameSampledProgram);
-        var bands = frame.FormBands;
-        var particles = frame.Particles;
-        var ground = frame.Ground;
-        var fields = frame.ShadeFields;
-        var laneKeys = frame.LaneKeys;
+        var bandsMoved = programMoved || !ReferenceEquals(objA: frame.FormBands, objB: m_frameSampledBands);
+        var particlesMoved = !ReferenceEquals(objA: frame.Particles, objB: m_frameSampledParticles);
+        var groundMoved = !ReferenceEquals(objA: frame.Ground, objB: m_frameSampledGround);
+        var fieldsMoved = !ReferenceEquals(objA: frame.ShadeFields, objB: m_frameSampledFields);
+        var lanesMoved = !ReferenceEquals(objA: frame.LaneKeys, objB: m_frameSampledLaneKeys);
+        var fieldCount = Math.Min(val1: frame.ShadeFields.Count, val2: SdfFrameSampled.MaxFields);
 
         FrameSampledMovedWords = 0;
-        if (!programMoved && ReferenceEquals(objA: set, objB: m_frameSampledSet) && !m_frameSampledMoving && ReferenceEquals(objA: bands, objB: m_frameSampledBands) &&
-            ReferenceEquals(objA: particles, objB: m_frameSampledParticles) && ReferenceEquals(objA: ground, objB: m_frameSampledGround) &&
-            ReferenceEquals(objA: fields, objB: m_frameSampledFields) && ReferenceEquals(objA: laneKeys, objB: m_frameSampledLaneKeys)) { return; }
-
-        var handles = program.SampledFields.Count;
-        var words = (SdfFrameSampled.TableHeaderWords + handles);
-
-        // Instances that carry one displacement share its handle, so its entry is written once, at its first binding: the
-        // program numbers handles in the order their first bindings come (SdfProgram.Displacements), so a binding is first
-        // exactly when its handle passes every handle before it.
-        var nextHandle = 0;
-
-        foreach (var binding in displacements) {
-            if (binding.Handle < nextHandle) { continue; }
-            nextHandle = (binding.Handle + 1);
-            words = checked(words + SdfFrameSampled.HeaderWords + (2 * binding.Displacement.Values.Count));
-        }
-
-        var bandCount = SortFormBands(bands: bands, program: program, slotBands: out var slotBands);
-        var bandBase = words;
-
-        words = checked(words + (bandCount * SdfFrameSampled.BandWords));
-        m_particleEmitters.Clear();
-        for (var index = 0; ((index < particles.Count) && (m_particleEmitters.Count < SdfParticleEmitter.MaxEmitters)); index++) {
-            if (particles[index].IsLive) { m_particleEmitters.Add(item: particles[index]); }
-        }
-
-        var emitterBase = words;
-
-        words = checked(words + (m_particleEmitters.Count * SdfFrameSampled.EmitterWords));
-
-        var groundBase = words;
-
-        words = checked(words + (ground?.Words ?? 0));
-
-        // The shade fields: their count, their headers, then each one's values.
-        var fieldCount = Math.Min(val1: fields.Count, val2: SdfFrameSampled.MaxFields);
-        var fieldBase = words;
-
-        if (fieldCount > 0) {
-            words = checked(words + 1 + (fieldCount * SdfFrameSampled.FieldHeaderWords));
-            for (var index = 0; (index < fieldCount); index++) { words = checked(words + fields[index].Values.Length); }
-        }
-        if (programMoved || (m_frameSampledCurrent.Length != displacements.Count)) { m_frameSampledCurrent = new SdfSampledSnapshot?[displacements.Count]; }
-        if (m_frameSampledWords.Length < words) { m_frameSampledWords = new uint[words]; }
-
-        var span = m_frameSampledWords.AsSpan(start: 0, length: words);
-        var floats = MemoryMarshal.Cast<uint, float>(span: span);
-        var at = (SdfFrameSampled.TableHeaderWords + handles);
-        var moving = false;
-
-        span.Fill(value: SdfFrameSampled.None);
-        span[SdfFrameSampled.TableBandCountWord] = (uint)bandCount;
-        span[SdfFrameSampled.TableBandBaseWord] = (uint)bandBase;
-        span[SdfFrameSampled.TableMoteTotalWord] = PackFormBands(words: span.Slice(start: bandBase, length: (bandCount * SdfFrameSampled.BandWords)), count: bandCount);
-        FormMoteTotal = (int)span[SdfFrameSampled.TableMoteTotalWord];
-        span[SdfFrameSampled.TableSlotBandCountWord] = (uint)slotBands;
-        span[SdfFrameSampled.TableEmitterCountWord] = (uint)m_particleEmitters.Count;
-        span[SdfFrameSampled.TableEmitterBaseWord] = (uint)emitterBase;
-        ParticleTotal = 0;
-        for (var index = 0; (index < m_particleEmitters.Count); index++) {
-            var count = Math.Clamp(value: m_particleEmitters[index].Count, min: 0, max: (SdfParticleEmitter.MaxParticles - ParticleTotal));
-
-            m_particleEmitters[index].Write(words: span.Slice(start: (emitterBase + (index * SdfFrameSampled.EmitterWords)), length: SdfFrameSampled.EmitterWords), count: count, first: ParticleTotal);
-            ParticleTotal += count;
-        }
-        span[SdfFrameSampled.TableParticleTotalWord] = (uint)ParticleTotal;
-        span[SdfFrameSampled.TableGroundBaseWord] = ((ground is null) ? 0u : ((uint)groundBase));
-        ground?.Write(words: span.Slice(start: groundBase, length: ground.Words));
-        span[SdfFrameSampled.TableFieldBaseWord] = ((fieldCount == 0) ? 0u : ((uint)fieldBase));
-        for (var lane = 0; (lane < SdfFrameSampled.LaneKeyWords); lane++) {
-            span[(SdfFrameSampled.TableLaneKeysWord + lane)] = ((lane < laneKeys.Count) ? laneKeys[lane] : 0u);
-        }
-        if (fieldCount > 0) {
-            var valuesWord = (fieldBase + 1 + (fieldCount * SdfFrameSampled.FieldHeaderWords));
-
-            span[fieldBase] = (uint)fieldCount;
-            for (var index = 0; (index < fieldCount); index++) {
-                var field = fields[index];
-
-                field.WriteHeader(header: span.Slice(start: (fieldBase + 1 + (index * SdfFrameSampled.FieldHeaderWords)), length: SdfFrameSampled.FieldHeaderWords), valuesWord: valuesWord);
-                field.Values.CopyTo(destination: floats.Slice(start: valuesWord, length: field.Values.Length));
-                valuesWord += field.Values.Length;
+        if (programMoved) { ShapeDisplacements(program: program); }
+        if (bandsMoved) { m_formBandCount = SortFormBands(bands: frame.FormBands, program: program, slotBands: out m_formBandSlotCount); }
+        if (particlesMoved) {
+            m_particleEmitters.Clear();
+            for (var index = 0; index < frame.Particles.Count && m_particleEmitters.Count < SdfParticleEmitter.MaxEmitters; index++) {
+                if (frame.Particles[index].IsLive) { m_particleEmitters.Add(item: frame.Particles[index]); }
             }
         }
-        nextHandle = 0;
-        for (var index = 0; (index < displacements.Count); index++) {
-            var binding = displacements[index];
 
-            if (binding.Handle < nextHandle) { continue; }
-            nextHandle = (binding.Handle + 1);
+        var bandBase = m_displacementsEnd;
+        var bandWords = m_formBandCount * SdfFrameSampled.BandWords;
+        var emitterBase = checked(bandBase + bandWords);
+        var emitterWords = m_particleEmitters.Count * SdfFrameSampled.EmitterWords;
+        var groundBase = checked(emitterBase + emitterWords);
+        var fieldBase = checked(groundBase + (frame.Ground?.Words ?? 0));
+        var fieldWords = (fieldCount == 0) ? 0 : checked(1 + (fieldCount * SdfFrameSampled.FieldHeaderWords));
 
-            var count = binding.Displacement.Values.Count;
-            var now = set[binding.Handle];
-            var before = (m_frameSampledCurrent[index] ?? now);
-
-            span[(SdfFrameSampled.TableHeaderWords + binding.Handle)] = (uint)at;
-            binding.Displacement.WriteHeader(header: span.Slice(start: at, length: SdfFrameSampled.HeaderWords));
-            at += SdfFrameSampled.HeaderWords;
-            now.Values.CopyTo(destination: floats.Slice(start: at, length: count));
-            before.Values.CopyTo(destination: floats.Slice(start: (at + count), length: count));
-            at += (2 * count);
-            moving |= !ReferenceEquals(objA: before, objB: now);
-            m_frameSampledCurrent[index] = now;
+        if (fieldsMoved) {
+            m_shadeCellWords = 0;
+            for (var index = 0; index < fieldCount; index++) {
+                m_shadeCellWords = checked(m_shadeCellWords + frame.ShadeFields[index].CellCount);
+                m_shadeCursors[index] ??= new ShadeFieldCursor();
+            }
+            Array.Clear(m_shadeCursors, fieldCount, m_shadeCursors.Length - fieldCount);
         }
-
-        var bytes = (words * sizeof(uint));
-
-        if (bytes > m_frameSampledRegion.ShadowBytes) {
+        var words = checked(fieldBase + fieldWords + m_shadeCellWords);
+        if (((long)words * sizeof(uint)) > m_frameSampledRegion.ShadowBytes) {
             Retire(replaced: m_frameSampledRegion.Grow(byteCount: (sizeof(uint) * GpuCapacity.Grown(current: (m_frameSampledRegion.ShadowBytes / sizeof(uint)),
                 required: words, ceiling: (m_frameSampledRegion.MostBytes / sizeof(uint)), divisor: 2))), carryingRegion: m_frameSampledRegion);
             m_bindingRevision++;
         }
 
-        var held = MemoryMarshal.Cast<byte, uint>(span: m_frameSampledRegion.Contents);
         var moved = 0;
-
-        for (var word = 0; (word < words); word++) {
-            if ((word >= held.Length) || (held[word] != span[word])) { moved++; }
+        if (programMoved || !ReferenceEquals(objA: frame.Sampled, objB: m_frameSampledSet) || m_frameSampledMoving) {
+            moved += PackDisplacements(frame: frame, programMoved: programMoved);
         }
-        if (m_frameSampledRegion.Write(bytes: MemoryMarshal.AsBytes(span: span), offset: 0)) { m_frameSampledRevision++; }
+        if (bandsMoved || bandBase != m_formBandBase) {
+            var scratch = SampledScratch(words: bandWords);
+            FormMoteTotal = (int)PackFormBands(words: scratch, count: m_formBandCount);
+            moved += WriteSampled(word: bandBase, words: scratch);
+            m_formBandRowsOwed = m_formBandCount > 0;
+        }
+        if (particlesMoved || emitterBase != m_sampledEmitterBase) {
+            var scratch = SampledScratch(words: emitterWords);
+            ParticleTotal = 0;
+            for (var index = 0; index < m_particleEmitters.Count; index++) {
+                var count = Math.Clamp(value: m_particleEmitters[index].Count, min: 0, max: (SdfParticleEmitter.MaxParticles - ParticleTotal));
+
+                m_particleEmitters[index].Write(words: scratch.Slice(start: (index * SdfFrameSampled.EmitterWords), length: SdfFrameSampled.EmitterWords),
+                    count: count, first: ParticleTotal);
+                ParticleTotal += count;
+            }
+            moved += WriteSampled(word: emitterBase, words: scratch);
+        }
+        if ((groundMoved || groundBase != m_groundBase) && frame.Ground is { } ground) {
+            var scratch = SampledScratch(words: ground.Words);
+            ground.Write(words: scratch);
+            moved += WriteSampled(word: groundBase, words: scratch);
+        }
+        if (fieldCount > 0) {
+            moved += PackShadeFields(fields: frame.ShadeFields, count: fieldCount, start: fieldBase, headerWords: fieldWords,
+                headersMoved: fieldsMoved || fieldBase != m_shadeFieldBase);
+        }
+        if (bandsMoved || particlesMoved || groundMoved || fieldsMoved || lanesMoved || bandBase != m_formBandBase) {
+            Span<uint> header = stackalloc uint[SdfFrameSampled.TableHeaderWords];
+            header[SdfFrameSampled.TableBandCountWord] = (uint)m_formBandCount;
+            header[SdfFrameSampled.TableBandBaseWord] = (uint)bandBase;
+            header[SdfFrameSampled.TableMoteTotalWord] = (uint)FormMoteTotal;
+            header[SdfFrameSampled.TableSlotBandCountWord] = (uint)m_formBandSlotCount;
+            header[SdfFrameSampled.TableEmitterCountWord] = (uint)m_particleEmitters.Count;
+            header[SdfFrameSampled.TableEmitterBaseWord] = (uint)emitterBase;
+            header[SdfFrameSampled.TableParticleTotalWord] = (uint)ParticleTotal;
+            header[SdfFrameSampled.TableGroundBaseWord] = frame.Ground is null ? 0u : (uint)groundBase;
+            header[SdfFrameSampled.TableFieldBaseWord] = fieldCount == 0 ? 0u : (uint)fieldBase;
+            for (var lane = 0; lane < SdfFrameSampled.LaneKeyWords; lane++) {
+                header[SdfFrameSampled.TableLaneKeysWord + lane] = lane < frame.LaneKeys.Count ? frame.LaneKeys[lane] : 0u;
+            }
+            moved += WriteSampled(word: 0, words: header);
+        }
+
         FrameSampledMovedWords = moved;
-        if (moved > 0) { FrameSampledMoved = ((FrameSampledMoved.Words + moved), (FrameSampledMoved.Packs + 1)); }
+        if (moved > 0) {
+            m_frameSampledRevision++;
+            FrameSampledMoved = (FrameSampledMoved.Words + moved, FrameSampledMoved.Packs + 1);
+        }
+
         m_frameSampledProgram = program;
-        m_frameSampledSet = set;
-        m_frameSampledBands = bands;
-        m_frameSampledParticles = particles;
-        m_frameSampledGround = ground;
-        m_frameSampledFields = fields;
-        m_frameSampledLaneKeys = laneKeys;
+        m_frameSampledSet = frame.Sampled;
+        m_frameSampledBands = frame.FormBands;
+        m_frameSampledParticles = frame.Particles;
+        m_frameSampledGround = frame.Ground;
+        m_frameSampledFields = frame.ShadeFields;
+        m_frameSampledLaneKeys = frame.LaneKeys;
         m_formBandBase = bandBase;
-        m_formBandCount = bandCount;
-        m_formBandSlotCount = slotBands;
-        m_formBandRowsOwed = (bandCount > 0);
-        // A field that moved this pack owes its previous values again at the next, when this pack's become them.
-        m_frameSampledMoving = moving;
-        if (moving || programMoved) { m_displacementRevision++; }
-        if (moved > 0) { NoteDisplacedRows(); }
+        m_sampledEmitterBase = emitterBase;
+        m_groundBase = groundBase;
+        m_shadeFieldBase = fieldBase;
+    }
+
+    private Span<uint> SampledScratch(int words) {
+        if (m_frameSampledWords.Length < words) { m_frameSampledWords = new uint[words]; }
+        return m_frameSampledWords.AsSpan(start: 0, length: words);
+    }
+
+    private int WriteSampled(int word, ReadOnlySpan<uint> words) =>
+        m_frameSampledRegion.WriteCount(offset: (long)word * sizeof(uint), bytes: MemoryMarshal.AsBytes(words));
+
+    // A program gives each distinct displacement one handle. Multiple draw bindings can share that entry.
+    private void ShapeDisplacements(SdfProgram program) {
+        var count = program.SampledFields.Count;
+        m_displacementOffsets = new uint[count];
+        m_displacementCurrent = new SdfSampledSnapshot?[count];
+        m_displacementPrevious = new SdfSampledSnapshot?[count];
+        Array.Fill(array: m_displacementOffsets, value: SdfFrameSampled.None);
+        var word = SdfFrameSampled.TableHeaderWords + count;
+
+        foreach (var binding in program.Displacements) {
+            if (m_displacementOffsets[binding.Handle] != SdfFrameSampled.None) { continue; }
+            m_displacementOffsets[binding.Handle] = (uint)word;
+            word = checked(word + SdfFrameSampled.HeaderWords + (2 * binding.Displacement.Values.Count));
+        }
+        m_displacementsEnd = word;
+    }
+
+    private int PackDisplacements(SdfFrame frame, bool programMoved) {
+        var moved = programMoved ? WriteSampled(word: SdfFrameSampled.TableHeaderWords, words: m_displacementOffsets) : 0;
+        var currentMoved = false;
+        var catchingUp = false;
+        var nextHandle = 0;
+
+        foreach (var binding in frame.Program.Displacements) {
+            var handle = binding.Handle;
+            if (handle < nextHandle) { continue; }
+            nextHandle = handle + 1;
+            var word = (int)m_displacementOffsets[handle];
+            if (programMoved) {
+                Span<uint> header = SampledScratch(words: SdfFrameSampled.HeaderWords);
+                binding.Displacement.WriteHeader(header: header);
+                moved += WriteSampled(word: word, words: header);
+            }
+            var now = frame.Sampled[handle];
+            var before = m_displacementCurrent[handle] ?? now;
+            var valuesWord = word + SdfFrameSampled.HeaderWords;
+            if (!ReferenceEquals(now, m_displacementCurrent[handle])) {
+                var changed = WriteSampled(word: valuesWord, words: MemoryMarshal.Cast<float, uint>(now.Values));
+                moved += changed;
+                currentMoved |= changed != 0;
+            }
+            if (!ReferenceEquals(before, m_displacementPrevious[handle])) {
+                moved += WriteSampled(word: valuesWord + now.Values.Length, words: MemoryMarshal.Cast<float, uint>(before.Values));
+            }
+            m_displacementCurrent[handle] = now;
+            m_displacementPrevious[handle] = before;
+            catchingUp |= !ReferenceEquals(before, now);
+        }
+        m_frameSampledMoving = catchingUp;
+        if (programMoved || currentMoved) { m_displacementRevision++; }
+        if (currentMoved) { NoteDisplacedRows(); }
+        return moved;
+    }
+
+    private sealed class ShadeFieldCursor {
+        public readonly GpuRowCursor Rows = new();
+        public SdfShadeField? Field;
+        public int Word;
+    }
+
+    private int PackShadeFields(IReadOnlyList<SdfShadeField> fields, int count, int start, int headerWords, bool headersMoved) {
+        var moved = 0;
+        var valueWord = start + headerWords;
+
+        if (headersMoved) {
+            var headers = SampledScratch(words: headerWords);
+            headers[0] = (uint)count;
+            for (var index = 0; index < count; index++) {
+                var field = fields[index];
+                field.WriteHeader(header: headers.Slice(start: (1 + (index * SdfFrameSampled.FieldHeaderWords)), length: SdfFrameSampled.FieldHeaderWords),
+                    valuesWord: valueWord);
+                valueWord += field.CellCount;
+            }
+            moved += WriteSampled(word: start, words: headers);
+            valueWord = start + headerWords;
+        }
+
+        for (var index = 0; index < count; index++) {
+            var field = fields[index];
+            var cursor = m_shadeCursors[index]!;
+            var source = field.Values;
+            using var read = source.EnterRead();
+            var revision = source.Revision;
+            var relocated = cursor.Word != valueWord || !ReferenceEquals(cursor.Field, field);
+
+            if (relocated || revision != cursor.Rows.Serial) {
+                _ = cursor.Rows.Collect(reader: source.Changes, through: revision, table: field, rows: field.CellCount,
+                    revision: revision, into: m_shadeRuns, force: relocated);
+                var values = MemoryMarshal.Cast<float, uint>(source.Values);
+                for (var run = 0; run < m_shadeRuns.Count; run++) {
+                    var cell = m_shadeRuns.Start(index: run);
+                    moved += WriteSampled(word: valueWord + cell, words: values.Slice(start: cell, length: m_shadeRuns.Length(index: run)));
+                }
+                cursor.Rows.Commit();
+                cursor.Field = field;
+                cursor.Word = valueWord;
+            }
+            valueWord += field.CellCount;
+        }
+        return moved;
     }
     // Copies the frame's live form bands into the scratch, at most SdfFormBand.MaxBands of them: the bands keyed by slots
     // first, in the order of their first slots, the order the kernels search them in (sdfFormBandOf), then the bands keyed
@@ -302,8 +379,9 @@ public sealed partial class SdfWorldTables {
     // points from: up to SdfFrameSampled.BandRowCapacity of them, a group's drawn tier before its kept floor. Runs after
     // the frame's draws are staged, so a row named is the row the kernels read this frame (sdfMeshRecord).
     private void PackFormBandRows() {
-        if (!m_formBandRowsOwed) { return; }
+        if (m_formBandCount == 0 || (!m_formBandRowsOwed && m_formBandDrawRevision == MeshRevision)) { return; }
         m_formBandRowsOwed = false;
+        m_formBandDrawRevision = MeshRevision;
 
         var count = m_formBandCount;
         var capacity = SdfFrameSampled.BandRowCapacity;

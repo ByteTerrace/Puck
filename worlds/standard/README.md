@@ -554,7 +554,8 @@ stands water on level ground where the runoff is deep and rings it where drops f
 look a row overrides; its `water` names the lattice row the pools read (`runoffWater`), and a row whose look names none
 carries the film alone and pays nothing for the pools. `rainfallRunoff(origin, size, ...)` is that water: a ground
 lattice on which the rain gathers in a procedural bed's hollows, runs down its fall and its channels, and leaves by its
-drains, soaking away once the rain stops; the pools stand where it stands, read with the shade language's `field`.
+drains, soaking away once the rain stops. Each channel is a stroke whose floor interpolates between the depths
+in its `depth: [atFrom, atTo]` pair. Shade programs read the standing water with `field`.
 `rainBeaded(row)` does the same for a glass row: beads standing on the
 pane and runs sliding down it, bending what shows through. `rainfall(mist: { clear, downpour })` binds the world's fog
 to the rain, and `rainfallDrips(name, from, to)` drips one edge, an eave's lip or a sill, for as long as the surfaces

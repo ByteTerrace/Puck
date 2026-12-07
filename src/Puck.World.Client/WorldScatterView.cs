@@ -17,7 +17,7 @@ internal readonly record struct ScatterTemplate(SdfMeshTemplateRange Range, int 
 /// A presentation's view of its world's streamed scatter: the cells around every active view, read from the world's one
 /// <see cref="WorldScatterStore"/> (shared with an authority in the same process), drawn as pooled
 /// <see cref="SdfMeshInstance"/> rows. Field rows the programs read are restored into the view's own fixed-point
-/// lattices when a row's mirror value moves, so a cell is generated from the same values the authority holds and lands in
+/// lattices when a delivered row moves, so a cell is generated from the same values the authority holds and lands in
 /// the store under the same stamp. A cell whose stamp moved stays drawn until its regenerated cell swaps in. Cells
 /// missing from the store are generated across the job pool between one frame's update and the next, reading lattices
 /// that stay unchanged until the fork is joined. State overrides are applied when copies are laid out, using the
@@ -32,22 +32,24 @@ public sealed class WorldScatterView {
         // Each instance's pick target, made the first time it is drawn and again only when an override changes its variant.
         public readonly WorldPickTarget?[] Targets = new WorldPickTarget?[cell.Instances.Length];
     }
-    // One lattice with its fields' delivered rows: each field's row binding (null for a field no row names), the mirror
-    // change it last restored, and the raw values a restore writes, which start at the compiled initial values.
+    // Each lattice keeps the latest delivered revision of the rows the scatter programs sample.
     private sealed class DeliveredLattice {
         public readonly FieldLattice Lattice;
-        public readonly StateBinding?[] Rows;
-        public readonly int[] Restored;
+        public readonly string Region;
+        public readonly string?[] Rows;
+        public readonly (WorldFieldCells? Cells, ulong Version)[] Restored;
         public readonly long[][] Raw;
         public readonly FieldLattice.Checkpoint Checkpoint;
 
-        public DeliveredLattice(FieldLattice lattice, WorldFieldsSection region) {
+        public DeliveredLattice(FieldLattice lattice, WorldFieldsSection region, HashSet<(string? Region, string Row)> reads) {
             Lattice = lattice;
-            Rows = new StateBinding?[lattice.FieldCount];
-            Restored = new int[lattice.FieldCount];
+            Region = region.Name;
+            Rows = new string?[lattice.FieldCount];
+            Restored = new (WorldFieldCells?, ulong)[lattice.FieldCount];
             Raw = new long[lattice.FieldCount][];
             foreach (var row in region.Fields) {
-                if (lattice.TryFieldIndex(field: out var field, name: row.Name)) { Rows[field] = new StateBinding(Key: null, Row: row.Name, Target: false); }
+                if ((reads.Contains((region.Name, row.Name)) || reads.Contains((null, row.Name))) &&
+                    lattice.TryFieldIndex(field: out var field, name: row.Name)) { Rows[field] = row.Name; }
             }
             for (var field = 0; (field < Raw.Length); field++) {
                 Raw[field] = new long[lattice.CellCount];
@@ -195,11 +197,16 @@ public sealed class WorldScatterView {
         var store = WorldScatterStore.Of(definition: definition);
         var generator = store.Generator;
         var lattices = WorldScatterFields.Lattices(definition: definition);
+        var reads = new HashSet<(string? Region, string Row)>();
+        foreach (var placement in generator.Placements) {
+            if (generator.Placement(placement: placement).Scatter?.Program is not { } program) { continue; }
+            foreach (var field in SdfSpatialProgram.Of(definition: program).Fields) { reads.Add(SdfSpatialProgram.SplitField(field: field)); }
+        }
 
         m_store = store;
         m_lattices = new DeliveredLattice[lattices.Length];
         for (var index = 0; (index < lattices.Length); index++) {
-            m_lattices[index] = new DeliveredLattice(lattice: lattices[index].Lattice, region: definition.FieldRegions[index]);
+            m_lattices[index] = new DeliveredLattice(lattice: lattices[index].Lattice, region: definition.FieldRegions[index], reads: reads);
         }
         m_fields = new WorldScatterFields(regions: lattices);
         m_overrideVersions = new ulong[definition.Placements.Count];
@@ -229,18 +236,15 @@ public sealed class WorldScatterView {
             var restore = false;
 
             for (var field = 0; (field < delivered.Rows.Length); field++) {
-                // A row the mirror holds no number for (one kept to the simulation) keeps the compiled initial values.
-                if ((delivered.Rows[field] is not { } binding) || (mirror.SlotOf(binding: in binding, conversion: WorldStateConversion.Row) is var slot && (slot < 0))) { continue; }
-                var changed = mirror.Changed(slot: slot);
-
-                if (changed == delivered.Restored[field]) { continue; }
-                var values = mirror.RowValues(slot: slot);
-
-                if (values.Length < lattice.CellCount) { continue; }
+                if (delivered.Rows[field] is not { } row ||
+                    mirror.FieldCells(region: delivered.Region, row: row) is not { } cells || cells.Count != lattice.CellCount) { continue; }
+                using var read = cells.EnterRead();
+                var version = (Cells: cells, Version: cells.Version);
+                if (version == delivered.Restored[field]) { continue; }
                 var raw = delivered.Raw[field];
 
-                for (var cell = 0; (cell < raw.Length); cell++) { raw[cell] = FixedQ4816.FromDouble(value: values[cell]).Value; }
-                delivered.Restored[field] = changed;
+                for (var cell = 0; (cell < raw.Length); cell++) { raw[cell] = cells.ReadRaw(cell: cell); }
+                delivered.Restored[field] = version;
                 restore = true;
             }
             if (!restore) { continue; }

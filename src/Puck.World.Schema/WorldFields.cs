@@ -188,7 +188,8 @@ public sealed record WorldFieldsSection(
             (a.Value == b.Value) &&
             (a.Width == b.Width) &&
             (a.Falloff == b.Falloff) &&
-            a.Points.SequenceEqual(second: b.Points)
+            a.Points.SequenceEqual(second: b.Points) &&
+            ((a.Values is null) ? (b.Values is null) : (b.Values is not null && a.Values.SequenceEqual(second: b.Values)))
         ),
         _ => false,
     };
@@ -513,10 +514,11 @@ public sealed record WorldFieldsSection(
                 ),
                 WorldLatticeFill.Stroke stroke => new FieldFillInput.Stroke(
                     field,
-                    FixedQ4816.FromDouble(value: stroke.Value),
+                    FixedQ4816.FromDouble(value: stroke.Value.GetValueOrDefault()),
                     [.. stroke.Points.Select(selector: static point => new FixedVector2(X: FixedQ4816.FromDouble(value: point.X), Y: FixedQ4816.FromDouble(value: point.Z)))],
                     FixedQ4816.FromDouble(value: (stroke.Width / 2f)),
-                    FixedQ4816.FromDouble(value: stroke.Falloff)
+                    FixedQ4816.FromDouble(value: stroke.Falloff),
+                    stroke.Values?.Select(selector: static value => FixedQ4816.FromDouble(value: value)).ToArray()
                 ),
                 WorldLatticeFill.Draw => new FieldFillInput.DrawMarker(Field: field),
                 _ => throw new InvalidOperationException(message: "fields.paint carries an unknown fill kind."),
@@ -722,18 +724,24 @@ public abstract record WorldLatticeFill {
     /// <param name="Seed">The hash seed, folded with the world seed.</param>
     public sealed record Scatter(float Value, int Spacing, int Radius = 1, uint Seed = 0u) : WorldLatticeFill;
     /// <summary>A stroke along a path: every cell whose XZ centre lies within half of <paramref name="Width"/> of the
-    /// polyline through <paramref name="Points"/> takes <paramref name="Value"/>, and a cell within
+    /// polyline through <paramref name="Points"/> takes the value at its nearest point, and a cell within
     /// <paramref name="Falloff"/> beyond that edge moves toward it by the share of the falloff it lies inside, so a way,
     /// a stream or a hedge paints as one continuous band with a soft edge. Distances are exact in Q48.16, so the fill is
     /// bit-identical everywhere.</summary>
-    /// <param name="Value">The value written along the stroke's core.</param>
+    /// <param name="Value">The constant value along the stroke's core when no point values are supplied.</param>
     /// <param name="Points">The path's points in world units, at least two; only X and Z are read.</param>
     /// <param name="Width">The core's whole width, in world units; positive.</param>
     /// <param name="Falloff">The soft edge's width beyond each side of the core, in world units; zero for a hard
     /// edge.</param>
-    public sealed record Stroke(float Value, IReadOnlyList<Vector3> Points, float Width, float Falloff = 0f) : WorldLatticeFill {
+    /// <param name="Values">Optional values, one per point. Each segment interpolates between its endpoints in Q48.16.</param>
+    public sealed record Stroke(IReadOnlyList<Vector3> Points, float Width,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Value = null, float Falloff = 0f,
+        IReadOnlyList<float>? Values = null) : WorldLatticeFill {
         /// <summary>Gets the path's points in world units, only X and Z read.</summary>
         public IReadOnlyList<Vector3> Points { get => field; init => field = (OwnedLists.Freeze(items: value) ?? []); } = (OwnedLists.Freeze(items: Points) ?? []);
+        /// <summary>Gets the optional values at the path's points.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<float>? Values { get => field; init => field = OwnedLists.Freeze(items: value); } = OwnedLists.Freeze(items: Values);
     }
     /// <summary>Every cell drawn from a numeric authored-randomness source — the per-cell lattice draw. The fill is
     /// one pass of the row's own draw stream (seeded through the same ladder as a state-row site, under the row's
@@ -952,8 +960,6 @@ public static class WorldFieldCapacity {
     public const int MaxFields = 8;
     /// <summary>The most layers along +Y.</summary>
     public const int MaxLayers = 128;
-    /// <summary>The most paint rows a section may declare.</summary>
-    public const int MaxPaint = 256;
     /// <summary>The most reactions a section may declare.</summary>
     public const int MaxReactions = 64;
     /// <summary>The most cells a height-bearing lattice spans along X or Z: a height field's baked reference

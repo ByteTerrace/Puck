@@ -62,11 +62,6 @@ public sealed class WorldSessionFollowLawTests {
             )],
         });
     }
-    private static StateBinding Whole(string row) => new(
-        Key: null,
-        Row: row,
-        Target: false
-    );
     private static WorldSessionMirror Session(WorldDefinition definition) {
         var session = new WorldSessionMirror(placeholder: definition);
 
@@ -78,15 +73,8 @@ public sealed class WorldSessionFollowLawTests {
     [Fact]
     public void ASnapshotsFieldCellsReachAFollowedSessionsFieldRows() {
         var session = Session(definition: Document());
-        var state = session.FollowState();
-        // The manifest registers the height field's row whole, which its brick reads.
-        var bump = state.SlotOf(
-            binding: Whole(row: "bump"),
-            conversion: WorldStateConversion.Row
-        );
-
-        Assert.True(condition: (bump >= 0));
-        Assert.Equal(expected: new double[(Width * Depth)], actual: state.RowValues(slot: bump).ToArray());
+        var cells = Assert.IsType<WorldFieldCells>(session.FollowState().FieldCells(region: "world", row: "bump"));
+        using (cells.EnterRead()) { Assert.Equal(expected: new float[(Width * Depth)], actual: cells.Values.ToArray()); }
 
         session.DeliverSnapshot(snapshot: new WorldSnapshot(
             Tick: 1UL,
@@ -95,9 +83,7 @@ public sealed class WorldSessionFollowLawTests {
             Entries: ReadOnlyMemory<EntitySnapshot>.Empty,
             FieldCells: new[] { new FieldCellDelta(Region: "world", FieldName: "bump", Cell: 5, Field: 1, Raw: One), new FieldCellDelta(Region: "world", FieldName: "bump", Cell: 2, Field: 1, Raw: (One / 2L)) }
         ), stream: default);
-        state = session.FollowState();
-
-        Assert.Equal(expected: [0d, 0d, 0.5d, 0d, 0d, 1d, 0d, 0d], actual: state.RowValues(slot: bump).ToArray());
+        using (cells.EnterRead()) { Assert.Equal(expected: [0f, 0f, 0.5f, 0f, 0f, 1f, 0f, 0f], actual: cells.Values.ToArray()); }
     }
     // A snapshot entry's action state reaches the followed mirror's bodyState rows, as it reaches the local one.
     [Fact]

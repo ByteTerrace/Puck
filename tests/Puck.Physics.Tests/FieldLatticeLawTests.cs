@@ -59,6 +59,17 @@ public sealed class FieldLatticeLawTests {
         Reactions: [],
         Paint: [fill]
     );
+    [Fact]
+    public void AStrokeInterpolatesTheNearestSegmentsEndpointValuesExactly() {
+        static FixedVector2 At(int x) => new(X: FixedQ4816.FromInteger(value: x), Y: FixedQ4816.FromRawBits(value: 32_768));
+        var lattice = new FieldLattice(input: FilledFields(width: 5, depth: 1, fill: new FieldFillInput.Stroke(
+            Field: 0, Value: FixedQ4816.Zero, Points: [At(x: 0), At(x: 2), At(x: 4)],
+            HalfWidth: FixedQ4816.FromRawBits(value: 16_384), Falloff: FixedQ4816.Zero,
+            Values: [FixedQ4816.Zero, FixedQ4816.One, FixedQ4816.FromRawBits(value: 32_768)])));
+
+        Assert.Equal(expected: [16_384L, 49_152L, 57_344L, 40_960L, 0L],
+            actual: Enumerable.Range(start: 0, count: lattice.CellCount).Select(cell => lattice.Value(cell: cell, field: 0).Value).ToArray());
+    }
     private static FieldLatticeInput MediumFields(FixedQ4816 initial, FixedQ4816 heightScale, int width = 4, int depth = 4) => new(
         Lattice: new FieldLatticeTopology(
             Origin: FixedVector3.Zero,
