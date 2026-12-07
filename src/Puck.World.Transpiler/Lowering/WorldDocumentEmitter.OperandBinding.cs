@@ -70,7 +70,7 @@ public static partial class WorldDocumentEmitter {
     // Whether `name` is something the rule knows only as it runs: the lambda binder in flight (`binder`), a pool binding,
     // or one of the rule's locals.
     private static bool IsRuntimeRead(string name, DocumentScope scope, string? binder = null) =>
-        ((name == binder) || GetPoolBindings(scope: scope).Contains(item: name) || IsRuleLocal(name: name, scope: scope));
+        ((name == binder) || PoolBindings(scope: scope).Names.Contains(item: name) || IsRuleLocal(name: name, scope: scope));
     // Whether `name` can never be a compile-time constant in a rule operand: a reserved `$` binding, a runtime read,
     // derived state, or a template parameter whose argument reads a local.
     private static bool IsUnbindableName(string name, DocumentScope scope, string? binder = null) =>
@@ -563,7 +563,7 @@ public static partial class WorldDocumentEmitter {
             }
             var target = Write(access.Target, DocumentValueForm.Name, operand);
             if (form is DocumentValueForm.Expression or DocumentValueForm.Key &&
-                (access.Target is Syntax.SourceName row && !GetPoolBindings(scope: scope).Contains(row.Name) ||
+                (access.Target is Syntax.SourceName row && !PoolBindings(scope: scope).Names.Contains(row.Name) ||
                     access.Target is Syntax.SourceAtom ||
                     form == DocumentValueForm.Expression && InstanceName(access.Target) is not null)) {
                 return new Syntax.SourceIndex(target, new Syntax.SourceName(access.Member));

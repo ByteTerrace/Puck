@@ -374,15 +374,12 @@ public static partial class WorldDocumentEmitter {
             rowObj["enum"] = tableEnum;
         }
 
-        var state = WorldDocumentView.Member(name: "state", scope: scope);
-
         var (spaceName, spaceInfo) = ResolveVectorSpace(
             declarationKind: "row",
             kind: table.Kind,
             missingDeclContext: "table",
             modifiers: table.Modifiers,
             name: table.Name,
-            state: state,
             rowObj: rowObj,
             scope: scope,
             span: table.Span
@@ -511,7 +508,7 @@ public static partial class WorldDocumentEmitter {
             var embedsMod = table.Modifiers.FirstOrDefault(predicate: m => string.Equals(a: m.Name, b: "embeds", comparisonType: StringComparison.OrdinalIgnoreCase));
 
             if (embedsMod is not null) {
-                companionRow = CreateEmbedsCompanionRow(embedsMod: embedsMod, scope: scope, state: state, textRowObj: rowObj, textCells: written, totalVectorBytes: ref totalVectorBytes);
+                companionRow = CreateEmbedsCompanionRow(embedsMod: embedsMod, scope: scope, textRowObj: rowObj, textCells: written, totalVectorBytes: ref totalVectorBytes);
             }
         }
 
@@ -600,15 +597,12 @@ public static partial class WorldDocumentEmitter {
             rowObj["enum"] = slotEnum;
         }
 
-        var state = WorldDocumentView.Member(name: "state", scope: scope);
-
         var (spaceName, spaceInfo) = ResolveVectorSpace(
             declarationKind: "slot",
             kind: slot.Kind,
             missingDeclContext: "slot",
             modifiers: slot.Modifiers,
             name: slot.Name,
-            state: state,
             rowObj: rowObj,
             scope: scope,
             span: slot.Span
@@ -2145,7 +2139,6 @@ public static partial class WorldDocumentEmitter {
         string missingDeclContext,
         SourceSpan span,
         JsonObject rowObj,
-        WorldDocumentLayers state,
         DocumentScope scope
     ) {
         if (kind != "Vector") {
@@ -2159,10 +2152,7 @@ public static partial class WorldDocumentEmitter {
             spaceName = ResolveNameArgument(expr: spaceMod.Arguments[0].Value, scope: scope);
         }
 
-        if (string.IsNullOrEmpty(value: spaceName)) {
-            spaceName = FindDefaultSpace(state: state);
-        }
-
+        var declaration = ResolveSpace(scope: scope, name: ref spaceName);
         EmbeddingIdentity? spaceInfo = null;
 
         if (string.IsNullOrEmpty(value: spaceName)) {
@@ -2173,8 +2163,9 @@ public static partial class WorldDocumentEmitter {
             );
         } else {
             rowObj["space"] = spaceName;
-            spaceInfo = FindSpaceIdentity(spaceName: spaceName, state: state);
-            if (!spaceInfo.HasValue) {
+            if (declaration is not null) {
+                spaceInfo = ReadSpaceIdentity(space: declaration);
+            } else {
                 scope.Diagnostics.ReportError(
                     code: PuckDiagnosticCodes.EmbeddingSpaceUnknown,
                     message: $"Embedding space '{spaceName}' declared on {missingDeclContext} '{name}' was not found in 'spaces'.",

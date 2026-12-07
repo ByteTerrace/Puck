@@ -7,6 +7,7 @@ using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Text;
 using Puck.Abstractions;
+using Puck.Maths;
 
 namespace Puck.Assets;
 
@@ -361,6 +362,8 @@ public sealed partial class CodeClosure {
         private static readonly int[] OperandBytes = [4, 4, 4, 8, 4, 0, 0, 8, 0, 4, 4, 0, 4, 4, 2, 1, 1, 4, 1];
 
         private readonly SortedDictionary<string, UInt128> m_members = new(comparer: StringComparer.Ordinal);
+        private readonly StringBuilder m_text = new();
+        private readonly IdentityKeyBuilder m_memberHash = new();
         private readonly HashSet<(Module, MethodDefinitionHandle)> m_methodsSeen = [];
         private readonly Queue<(Module, MethodDefinitionHandle)> m_methods = new();
         private readonly HashSet<(Module, TypeDefinitionHandle)> m_typesSeen = [];
@@ -624,7 +627,7 @@ public sealed partial class CodeClosure {
         private void HashLayout(Module module, TypeDefinitionHandle type, bool touchedOnly) {
             var reader = module.Metadata;
             var definition = reader.GetTypeDefinition(handle: type);
-            var text = new StringBuilder();
+            var text = m_text.Clear();
             var layout = definition.GetLayout();
             var key = LayoutName(module, type);
             var baseName = (definition.BaseType.IsNil ? string.Empty : Quiet(name: () => TypeName(handle: definition.BaseType, module: module)));
@@ -638,7 +641,8 @@ public sealed partial class CodeClosure {
                 text.Append(value: '\n').Append(value: (int)field.Attributes).Append(value: ' ').Append(value: module.NameOf(field: handle)).Append(value: ' ').Append(value: Quiet(name: () => field.DecodeSignature(genericContext: null, provider: this))).Append(value: ' ').Append(value: field.GetOffset());
             }
 
-            m_members[key] = XxHash128.HashToUInt128(source: Encoding.UTF8.GetBytes(s: text.ToString()));
+            m_memberHash.Append(text: text);
+            m_members[key] = m_memberHash.KeyAndReset();
         }
         // A record's synthesized equality, hash and printing read every field, and run through the runtime where the walk
         // does not follow, so a record the closure makes counts its whole layout.
@@ -656,7 +660,7 @@ public sealed partial class CodeClosure {
         private void HashMethod(Module module, MethodDefinitionHandle method) {
             var reader = module.Metadata;
             var definition = reader.GetMethodDefinition(handle: method);
-            var text = new StringBuilder();
+            var text = m_text.Clear();
             var signature = Quiet(name: () => MethodSignature(signature: definition.DecodeSignature(genericContext: null, provider: this)));
             var key = (module.Name + "!" + module.FullName(handle: definition.GetDeclaringType()) + "." + module.NameOf(method: method) + signature);
 
@@ -676,11 +680,16 @@ public sealed partial class CodeClosure {
                 Instructions(module: module, reader: body.GetILReader(), text: text);
             }
 
-            if (include) { m_members[key] = XxHash128.HashToUInt128(source: Encoding.UTF8.GetBytes(s: text.ToString())); }
+            if (include) {
+                m_memberHash.Append(text: text);
+                m_members[key] = m_memberHash.KeyAndReset();
+            }
         }
         // The method's instructions, each token operand written as the entity it names and followed into the closure, each
         // other operand as its bytes.
         private void Instructions(Module module, BlobReader reader, StringBuilder text) {
+            const string HexDigits = "0123456789ABCDEF";
+
             while (reader.RemainingBytes > 0) {
                 int value = reader.ReadByte();
                 var code = OpCodesByValue[unchecked((ushort)((value == 0xFE) ? (0xFE00 | reader.ReadByte()) : value))];
@@ -691,7 +700,11 @@ public sealed partial class CodeClosure {
                 } else {
                     var bytes = ((code.OperandType == OperandType.InlineSwitch) ? (4 * (int)reader.ReadUInt32()) : OperandBytes[(int)code.OperandType]);
 
-                    text.Append(value: Convert.ToHexString(inArray: reader.ReadBytes(byteCount: bytes)));
+                    for (var index = 0; index < bytes; index++) {
+                        var operand = reader.ReadByte();
+
+                        text.Append(value: HexDigits[operand >> 4]).Append(value: HexDigits[operand & 15]);
+                    }
                 }
                 text.Append(value: '\n');
             }

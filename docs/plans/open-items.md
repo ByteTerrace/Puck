@@ -3791,6 +3791,15 @@ rigid solver's interface in `Puck.Physics`, and D12 is the physics lane's.
 Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 `roles` module re-check.
 
+- [low] Toggling an earlier rule with a pool binding from `if 0` to `if 1` makes
+  a later, unchanged template's proof miss. `RefusePoolBindingRowCollision` reads
+  the catalog count for its write key (`src/Puck.World.Transpiler/Lowering/WorldDocumentEmitter.Rules.cs:1499`).
+  Key the binding by its authored path, span and alias, preserving the diagnostics
+  for distinct template invocations that expand the same rule.
+- [low] Inserting a comment above a template and call moves both spans and makes
+  the unchanged expansion miss (`src/Puck.Transpiler/Lowering/DocumentKeptEvaluations.cs:1327`).
+  Use relative spans in both digests and relocate the kept entries and member
+  origins on replay.
 - [medium] Cost pairs two documents cannot share (static placements against
   one creation, `wall - opening` against its box tiling, a mirrored pair
   against a `symmetry` fold, union shape order, `x += e` against `x = x + e`
