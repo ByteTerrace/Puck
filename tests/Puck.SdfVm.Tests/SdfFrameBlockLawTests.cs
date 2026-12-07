@@ -173,6 +173,7 @@ public sealed class SdfFrameBlockLawTests {
                     ScreenFidelity = 0.75f,
                     StampFade = new SdfStampFade(FirstSlot: 41, Opacity: 0.5f, SlotCount: 368),
                     PoseOverlay = new SdfPoseOverlay(FirstSlot: 12, SlotCount: 3, OverlaySlot: 200),
+                    Preview = new SdfPreview(FirstSlot: 17, Opacity: 0.5f, SlotCount: 5, Tint: new Vector3(x: 0.6f, y: 0.7f, z: 0.8f), TintShare: 0.25f),
                 },
             ],
             Time: 7f

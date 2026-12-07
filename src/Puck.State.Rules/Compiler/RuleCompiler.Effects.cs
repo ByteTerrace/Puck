@@ -300,6 +300,21 @@ public static partial class RuleCompiler {
         }
     }
 
+    internal static void CollectExtensionWrites(IEnumerable<IRuleEffect> arms, StateCatalog catalog, List<CellAccess> writes) {
+        var start = writes.Count;
+        foreach (var effect in arms) {
+            MarkEvictingWrites(effect, catalog);
+            effect.CollectWrites(writes);
+        }
+        // A host effect can report its own addresses without using RuleEffect's addressed-write helper.
+        for (var index = start; index < writes.Count; index++) {
+            var write = writes[index];
+            if ((uint)write.RowOrdinal < (uint)catalog.Rows.Count && catalog.Rows[write.RowOrdinal].Evicts) {
+                writes[index] = write with { Key = default, Reach = CellReach.Key, IsSet = true };
+            }
+        }
+    }
+
     // Builds the refusal detail for a 'valueSeconds' that is not an exact whole engine-tick count — names the
     // authored value, the arithmetic that proves it inexact, and the nearest exact durations on either side. One
     // engine tick is 1/50400 s, which itself has no terminating decimal spelling, so the seconds gloss is
@@ -594,7 +609,7 @@ public static partial class RuleCompiler {
             return new InstanceFieldScheduleEffect(pool: pool!, field: staticField, handle: handle, delayTicks: ticks, describe: $"scheduleState {effect.State} after {effect.DelaySeconds.ToString(provider: CultureInfo.InvariantCulture)}s");
         }
         if (effect.State.PoolField is not null) {
-            _ = ResolveOperand(context: context, cell: effect.Key, operand: effect.State, site: new OperandSite(AllowText: false, FieldLabel: "state", KeyFieldLabel: "key", RuleName: ruleName, Verb: "scheduleState"));
+            _ = ResolveRead(context: context, cell: effect.Key, operand: effect.State, site: new OperandSite(AllowText: false, FieldLabel: "state", KeyFieldLabel: "key", RuleName: ruleName, Verb: "scheduleState"));
             throw new UnreachableException();
         }
         var stateName = effect.State.Spelling;
@@ -701,7 +716,7 @@ public static partial class RuleCompiler {
             return new StaticInstanceFieldWriteEffect(describe: $"{verb} {rowName}", field: staticField, handle: staticHandle, pool: staticPool!, source: staticSource, text: text, write: write);
         }
         if (rowName.PoolField is not null) {
-            _ = ResolveOperand(context: context, cell: key, operand: rowName, site: new OperandSite(AllowText: true, FieldLabel: "state", KeyFieldLabel: "key", RuleName: ruleName, Verb: verb));
+            _ = ResolveRead(context: context, cell: key, operand: rowName, site: new OperandSite(AllowText: true, FieldLabel: "state", KeyFieldLabel: "key", RuleName: ruleName, Verb: verb));
             throw new UnreachableException();
         }
 
@@ -712,7 +727,7 @@ public static partial class RuleCompiler {
         // slots is written by its member index at its one cell (`turn[$member] = 1`).
         if (!TryResolveLiveRow(
             context: context,
-            name: rowName.Spelling,
+            reference: rowName,
             row: out var liveRow,
             ruleName: ruleName,
             where: verb

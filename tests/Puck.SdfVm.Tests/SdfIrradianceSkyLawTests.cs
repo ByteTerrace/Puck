@@ -50,7 +50,7 @@ public sealed class SdfIrradianceSkyLawTests : SdfMeshIrradianceTestBase {
         };
         var volume = Volume();
 
-        _ = volume.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.Medium, write: _ => { });
+        _ = Converge(frame: frame, tier: SdfIndirectTier.Medium, volume: volume, write: static _ => { });
 
         const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
         var point = new Vector3(x: 0f, y: 1.6f, z: 0.1f);
@@ -121,9 +121,9 @@ public sealed class SdfIrradianceSkyLawTests : SdfMeshIrradianceTestBase {
         var relit = Array.Empty<uint>();
         var fresh = Array.Empty<uint>();
 
-        _ = history.Stage(bakePending: false, frame: first, tier: SdfIndirectTier.Medium, write: _ => { });
-        _ = history.Stage(bakePending: false, frame: second, tier: SdfIndirectTier.Medium, write: memory => relit = memory.ToArray());
-        _ = Volume().Stage(bakePending: false, frame: second, tier: SdfIndirectTier.Medium, write: memory => fresh = memory.ToArray());
+        _ = Converge(frame: first, tier: SdfIndirectTier.Medium, volume: history, write: static _ => { });
+        _ = Converge(frame: second, tier: SdfIndirectTier.Medium, volume: history, write: memory => relit = memory.ToArray());
+        _ = Converge(frame: second, tier: SdfIndirectTier.Medium, volume: Volume(), write: memory => fresh = memory.ToArray());
 
         Assert.NotEmpty(collection: fresh);
         Assert.Equal(expected: fresh, actual: relit);

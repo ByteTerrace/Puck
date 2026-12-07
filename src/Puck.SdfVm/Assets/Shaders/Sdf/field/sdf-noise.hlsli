@@ -170,6 +170,10 @@ precise float sdfCellBorderFrom(float3 q, uint seed, float randomness, float fir
     // One loop over the cells in z/y/x order, x fastest, as sdfCellNearest's.
     [loop] for (uint visit = 0u; visit < 125u; visit++) {
         int3 offset = firstCell + (int3(int(visit % 5u), int((visit / 5u) % 5u), int(visit / 25u)) - 2);
+        // The nearest feature's own cell, which bounds nothing, is known by its cell. A zero separation from its
+        // recomputed offset cannot name it: sdfCellNearest is not precise, a compiler may round its feature differently
+        // from this loop's, and a feature a rounding apart from itself bounds the cell at an arbitrary plane.
+        if (all(offset == firstCell)) { continue; }
         float3 reach = max(abs(f - (float3(offset) + 0.5)) - spread, 0.0);
         if (((length(reach) - nearest) * 0.5) >= border) { continue; }
         uint3 hash = sdfPcg3d(asuint(cell + offset) ^ uint3(seed, seed ^ SDF_NOISE_SEED_STREAM_Y, seed ^ SDF_NOISE_SEED_STREAM_Z));
@@ -177,8 +181,6 @@ precise float sdfCellBorderFrom(float3 q, uint seed, float randomness, float fir
         float3 delta = f - (float3(offset) + feature);
         float3 apart = delta - firstDelta;
         float separation = dot(apart, apart);
-        // The nearest feature itself, which bounds nothing.
-        if (separation <= 0.0) { continue; }
         float inverse = rsqrt(separation);
         float distance = 0.5 * (dot(delta, delta) - first) * inverse;
         if (distance < border) { border = distance; gradient = apart * inverse; }

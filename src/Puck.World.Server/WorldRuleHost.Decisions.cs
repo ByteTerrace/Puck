@@ -253,7 +253,7 @@ public sealed partial class WorldRuleHost : IWorldPersistedDecisions, IJournalPa
         prelude.Key = key;
         prelude.Before = state;
 
-        var bound = m_evaluator.EvaluateBindings(rule: rule);
+        var bound = m_evaluator.EvaluateBindings(rule: rule, deferred: false);
 
         if (bound != BindingsResult.Bound) {
             return ((bound == BindingsResult.Faulted)
@@ -337,7 +337,8 @@ public sealed partial class WorldRuleHost : IWorldPersistedDecisions, IJournalPa
                 ? FireDecisionEffects(
                     applied: out applied,
                     effects: policy.OnNoChoice,
-                    ruleName: rule.Name,
+                    rule: rule,
+                    state: ref state,
                     stepTicks: stepTicks
                 )
                 : RuleOutcome.Idle);
@@ -421,7 +422,8 @@ public sealed partial class WorldRuleHost : IWorldPersistedDecisions, IJournalPa
             return FireDecisionEffects(
             applied: out applied,
             effects: policy.OnNoChoice,
-            ruleName: rule.Name,
+                rule: rule,
+                state: ref state,
             stepTicks: stepTicks
         );
         }
@@ -441,7 +443,8 @@ public sealed partial class WorldRuleHost : IWorldPersistedDecisions, IJournalPa
             applied: out applied,
             continuation: continuation,
             effects: rule.Effects,
-            ruleName: rule.Name,
+            rule: rule,
+            state: ref state,
             stepTicks: stepTicks
         );
     }
@@ -575,15 +578,24 @@ public sealed partial class WorldRuleHost : IWorldPersistedDecisions, IJournalPa
     }
 
     // A decision's own effect sequence is one firing, exactly as a rule's is.
-    private RuleOutcome FireDecisionEffects(IRuleEffect[] effects, string ruleName, ulong stepTicks, out bool applied, IFiringContinuation? continuation = null) => m_evaluator.FireEffects(
-        applied: out applied,
-        continuation: continuation,
-        effects: effects,
-        prelude: m_decisionPrelude,
-        ruleName: ruleName,
-        stepTicks: stepTicks,
-        tick: Tick
-    );
+    private RuleOutcome FireDecisionEffects(IRuleEffect[] effects, CompiledWorldFactsRule rule, ref DecisionBinding state, ulong stepTicks, out bool applied, IFiringContinuation? continuation = null) {
+        var bound = m_evaluator.EvaluateBindings(rule: rule, deferred: true);
+        if (bound != BindingsResult.Bound) {
+            state = m_decisionPrelude!.Before;
+            applied = false;
+            return bound == BindingsResult.Faulted ? RuleOutcome.Faulted : RuleOutcome.Idle;
+        }
+
+        return m_evaluator.FireEffects(
+            applied: out applied,
+            continuation: continuation,
+            effects: effects,
+            prelude: m_decisionPrelude,
+            ruleName: rule.Name,
+            stepTicks: stepTicks,
+            tick: Tick
+        );
+    }
     private static ulong DrainDecisionTicks(ulong value, ulong step) => ((value > step)
         ? (value - step)
         : 0

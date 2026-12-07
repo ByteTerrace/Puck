@@ -391,6 +391,34 @@ public static class WorldValueFields {
     public static WorldValueField NetLocalTimeRate { get; } = new(typeof(WorldPlacementNet), nameof(WorldPlacementNet.LocalTimeRate), WorldValueDomain.Finite);
     /// <summary>A net opening's condition: nonzero parts the net.</summary>
     public static WorldValueField NetOpeningBy { get; } = new(typeof(WorldNetOpening), nameof(WorldNetOpening.By), WorldValueDomain.Finite);
+    // An aim's numbers are read on the authority and in the seat's view alike (WorldAimEvaluation.Cells.Number), each
+    // converted to fixed point, which saturates, so every finite number has a meaning.
+    /// <summary>An aim's condition: positive holds the aim for the body.</summary>
+    public static WorldValueField AimWhen { get; } = new(typeof(WorldAim), nameof(WorldAim.When), WorldValueDomain.Finite);
+    /// <summary>The degrees an aim's rest adds to its template's yaw, or the yaw itself; any angle wraps to a turn.</summary>
+    public static WorldValueField AimRestYawDegrees { get; } = new(typeof(WorldAimRest), nameof(WorldAimRest.YawDegrees), WorldValueDomain.Finite);
+    /// <summary>An aim's rest's uniform scale; zero or less takes the template's.</summary>
+    public static WorldValueField AimRestScale { get; } = new(typeof(WorldAimRest), nameof(WorldAimRest.Scale), WorldValueDomain.Finite);
+    /// <summary>An aim's rest's snap condition: positive snaps the position to the lattice and the yaw to its step.</summary>
+    public static WorldValueField AimRestSnap { get; } = new(typeof(WorldAimRest), nameof(WorldAimRest.Snap), WorldValueDomain.Finite);
+    /// <summary>The angle an aim's rest snaps its yaw to, in degrees; zero or less leaves the yaw free.</summary>
+    public static WorldValueField AimRestAngleStepDegrees { get; } = new(typeof(WorldAimRest), nameof(WorldAimRest.AngleStepDegrees), WorldValueDomain.Finite);
+    /// <summary>An aim's rest's surface condition: positive stands the creation on the surface it meets.</summary>
+    public static WorldValueField AimRestSurface { get; } = new(typeof(WorldAimRest), nameof(WorldAimRest.Surface), WorldValueDomain.Finite);
+    /// <summary>An aim's rest's own-yaw condition: positive makes its yaw degrees the yaw itself.</summary>
+    public static WorldValueField AimRestOwnYaw { get; } = new(typeof(WorldAimRest), nameof(WorldAimRest.OwnYaw), WorldValueDomain.Finite);
+    // A seat's marks read their numbers through the same cells as its aims (WorldFramePresenter's editor marks).
+    /// <summary>A marks row's condition: positive draws the row for the seat's body.</summary>
+    public static WorldValueField MarksWhen { get; } = new(typeof(WorldMarks), nameof(WorldMarks.When), WorldValueDomain.Finite);
+    /// <summary>A marks lattice's condition: positive draws the lattice.</summary>
+    public static WorldValueField MarksLatticeShown { get; } = new(typeof(WorldMarksLattice), nameof(WorldMarksLattice.Shown), WorldValueDomain.Finite);
+    /// <summary>A marks lattice's mode (<see cref="WorldMarksLatticeMode"/>): its reader truncates the number and clamps it
+    /// to the modes, so every finite number names one.</summary>
+    public static WorldValueField MarksLatticeMode { get; } = new(typeof(WorldMarksLattice), nameof(WorldMarksLattice.Mode), WorldValueDomain.Finite);
+    /// <summary>A marks lattice's fixed plane height, in metres.</summary>
+    public static WorldValueField MarksLatticePlaneY { get; } = new(typeof(WorldMarksLattice), nameof(WorldMarksLattice.PlaneY), WorldValueDomain.Finite);
+    /// <summary>A marks ghost's refusal condition: positive reads the ghost refused.</summary>
+    public static WorldValueField MarksGhostRefused { get; } = new(typeof(WorldMarksGhost), nameof(WorldMarksGhost.Refused), WorldValueDomain.Finite);
 
     /// <summary>Returns the field a model member declares.</summary>
     /// <param name="owner">The model type that declares the member.</param>
@@ -540,6 +568,18 @@ public static class WorldValueFields {
         TurnPhase,
         NetLocalTimeRate,
         NetOpeningBy,
+        AimWhen,
+        AimRestYawDegrees,
+        AimRestScale,
+        AimRestSnap,
+        AimRestAngleStepDegrees,
+        AimRestSurface,
+        AimRestOwnYaw,
+        MarksWhen,
+        MarksLatticeShown,
+        MarksLatticeMode,
+        MarksLatticePlaneY,
+        MarksGhostRefused,
     ];
 
     // Built on first lookup, once every field and All have initialized.

@@ -22,14 +22,14 @@ public sealed class SdfIrradianceRowsLawTests : SdfMeshIrradianceTestBase {
         var volume = Volume();
 
         Publish(reverse: false);
-        _ = volume.Stage(frame: Current(), tier: SdfIndirectTier.Medium, write: static _ => { }, bakePending: false);
+        _ = Converge(frame: Current(), tier: SdfIndirectTier.Medium, volume: volume, write: static _ => { });
         using var first = volume.DiagnosticScene(frame: Current());
 
         Assert.NotNull(@object: first);
         var builds = volume.Counters.Read(kind: SdfMeshIrradiance.Scenes);
 
         Publish(reverse: true);
-        _ = volume.Stage(frame: Current(), tier: SdfIndirectTier.Medium, write: static _ => { }, bakePending: false);
+        _ = Converge(frame: Current(), tier: SdfIndirectTier.Medium, volume: volume, write: static _ => { });
         using var second = volume.DiagnosticScene(frame: Current());
 
         Assert.Same(actual: second, expected: first);

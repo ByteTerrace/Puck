@@ -468,6 +468,7 @@ public static partial class RuleCompiler {
         StateRowDeclaration? row = null;
 
         if (!TryResolveLiveRow(
+            argument: call.Arguments[1],
             context: context,
             name: tokens[2],
             row: out var live,
