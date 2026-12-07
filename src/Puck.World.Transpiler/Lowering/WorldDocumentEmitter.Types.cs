@@ -53,7 +53,7 @@ public static partial class WorldDocumentEmitter {
         return cache;
     }
     // A block's statements as its expansion left them, with the serial they were derived at: a kept evaluation that
-    // began after did not see the reads the expansion made (DocumentKeptEvaluations.NoteDerived).
+    // began after did not see the reads the expansion made (DocumentKeptEvaluations.NoteMadeAt).
     private sealed record ExpandedBlock(List<(StatementNode Statement, DocumentScope Scope)> Statements, long DerivedAt);
     // Each block's expansion in a scope, by the block and the scope's identity.
     private static readonly DocumentAnnotation<Dictionary<(BlockNode Block, DocumentScope Scope), ExpandedBlock>> ExpandedBlocksCache =
@@ -64,10 +64,10 @@ public static partial class WorldDocumentEmitter {
         var key = (block, scope);
 
         if (cache.TryGetValue(key: key, value: out var cached)) {
-            DocumentKeptEvaluations.NoteDerived(serial: cached.DerivedAt);
+            DocumentKeptEvaluations.NoteMadeAt(serial: cached.DerivedAt);
             return cached.Statements;
         }
-        var derivedAt = DocumentKeptEvaluations.DerivationSerial();
+        var derivedAt = DocumentKeptEvaluations.MadeNow();
         var expanded = expander(block.Statements, scope).ToList();
 
         cache[key] = new ExpandedBlock(DerivedAt: derivedAt, Statements: expanded);

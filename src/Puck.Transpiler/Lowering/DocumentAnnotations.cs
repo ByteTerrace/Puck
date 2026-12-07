@@ -14,7 +14,7 @@ public enum DocumentAnnotationKind : byte {
     Context,
     /// <summary>State whose readers prove what they read through a door of their own (the document view's row facts,
     /// the kept evaluations' own expansion and origin ledgers, the template door's pool bindings), or a cache whose
-    /// entries say when they were derived (<see cref="DocumentKeptEvaluations.NoteDerived"/>). A read records
+    /// entries say when they were derived (<see cref="DocumentKeptEvaluations.NoteMadeAt"/>). A read records
     /// nothing.</summary>
     Ledger,
 }

@@ -510,7 +510,11 @@ public sealed partial class DocumentKeptEvaluations {
             frame.Tainted = true;
         }
     }
-    internal static void NoteBindingWrite(long serial) {
+    /// <summary>Notes a use of state made at <paramref name="serial"/> that no record can hold (a write to a binding frame,
+    /// a read of a cache entry derived from reads of its own): an evaluation being recorded that began after it is not
+    /// kept, since it did not make that state or see the reads that made it, and a proof that uses it fails.</summary>
+    /// <param name="serial">The serial taken on the thread's clock when the state was made (<see cref="MadeNow"/>).</param>
+    public static void NoteMadeAt(long serial) {
         if (Proving && !DocumentBindingSerials.MadeSince(serial: serial, since: ProofSince)) { throw new Unproven(); }
         var threshold = long.MaxValue;
 
@@ -518,6 +522,9 @@ public sealed partial class DocumentKeptEvaluations {
             if (!DocumentBindingSerials.MadeSince(serial: serial, since: frame.Since)) { frame.Tainted = true; }
         }
     }
+    /// <summary>Takes the serial state made now is stamped with, for <see cref="NoteMadeAt"/>.</summary>
+    /// <returns>The serial.</returns>
+    public static long MadeNow() => DocumentBindingSerials.Next();
     /// <summary>Notes a lookup of a name: what it found, or that it found nothing, in a frame each evaluation being
     /// recorded did not make, is one of its reads. The evaluation can prove the lookup only through its declaration's
     /// constants and the frames it made above them.</summary>
@@ -643,23 +650,6 @@ public sealed partial class DocumentKeptEvaluations {
             }
         }
     }
-    /// <summary>Notes a read of a value derived at <paramref name="serial"/> (a cache entry): an evaluation being recorded
-    /// that began after it did not see the reads it was derived from, so it is not kept, and a proof that reads it
-    /// fails.</summary>
-    /// <param name="serial">The serial taken on the thread's clock when the value was derived
-    /// (<see cref="DerivationSerial"/>).</param>
-    public static void NoteDerived(long serial) {
-        if (Proving && !DocumentBindingSerials.MadeSince(serial: serial, since: ProofSince)) { throw new Unproven(); }
-        var threshold = long.MaxValue;
-
-        for (var frame = Visible(frame: Top, threshold: ref threshold); (frame is not null); frame = Visible(frame: frame.Parent, threshold: ref threshold)) {
-            if (!DocumentBindingSerials.MadeSince(serial: serial, since: frame.Since)) { frame.Tainted = true; }
-        }
-    }
-    /// <summary>Takes the serial a value derived now is stamped with, for <see cref="NoteDerived"/>.</summary>
-    /// <returns>The serial.</returns>
-    public static long DerivationSerial() => DocumentBindingSerials.Next();
-
     // A file the compile read, as a kept evaluation's proof asks it again: the current answer CompileInputs gives the
     // same question, which proving records as the compile's read (CompileInputs.Answer).
     internal sealed record InputFact(CompileInput Question) : IDocumentFact {
