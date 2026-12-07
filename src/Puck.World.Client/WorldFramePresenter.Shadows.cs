@@ -31,6 +31,7 @@ public sealed partial class WorldFramePresenter {
         m_binder.MachinesChanged -= m_audio.InvalidateMachineBindings;
         m_client.DeliveredState -= AdvanceShadows;
         m_environment.Dispose();
+        m_ground.Dispose();
         m_adjacencies.Dispose();
         foreach (var scene in m_routedScenes.Values) { scene.Dispose(); }
         // The composition's claim and the frames' claims on the programs they carry (SdfProgram.Exchange).

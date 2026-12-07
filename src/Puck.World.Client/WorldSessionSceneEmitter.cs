@@ -53,6 +53,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     public void Dispose() {
         m_shadowObservation.Dispose();
         m_environment.Dispose();
+        m_ground.Dispose();
         m_frameWriter.Release();
     }
     /// <summary>Reads the last presented slot census of this session when it presents the queried authority, matched by
@@ -138,6 +139,9 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     // the residency holds keeps its environment through the next dress, as the boot presentation's does.
     private readonly WorldValueDomainGuard m_domains;
     private readonly WorldEnvironmentResolve m_environment;
+    // The ground window the destination's frames carry (its render.ground), round this scene's camera.
+    private readonly WorldFrameGround m_ground = new();
+    private readonly WorldShadeFields m_shadeFields = new();
     private readonly Func<WorldShadowSettings>? m_shadowSettings;
 
     /// <inheritdoc/>
@@ -451,6 +455,12 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
                 // The destination's own presented tick, never the viewer's, so its sky and media show its authority's time.
                 Clock = m_mirror.FollowState().Presented,
                 WorldLanes = environment.Lanes,
+                Particles = environment.Particles,
+                // The destination's render.ground round this scene's camera; its field is asked for only where the
+                // destination authors a window.
+                Ground = m_ground.Follow(eye: camera.Position, field: ((m_mirror.Definition.Render.Ground is null) ? null : QueryField()), ground: m_mirror.Definition.Render.Ground),
+                // The destination's lattice rows its shade programs read, at its presented state.
+                ShadeFields = m_shadeFields.Follow(definition: m_mirror.Definition, mirror: m_mirror.FollowState()),
                 DynamicTransforms = transforms,
                 MovedTransforms = moved,
                 Lights = environment.Lights,

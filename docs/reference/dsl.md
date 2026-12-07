@@ -891,6 +891,13 @@ render {
 palette [{ color: "#E8F0F4", emissive: 40, emissiveLane: "fallsFlow" }]
 ```
 
+A shade program reads a world lane by its number (`lanes.world0` is render lane 4, the first the composed world
+declares), so a standard shade template takes the number as a structural parameter.
+
+`render.ground { reach, cell, top }` keeps the highest surface over each column within `reach` metres of the eye in
+the frame. A particle emitter that `lands` stops on it, and a shade program reads `surface.overhead`, the metres of
+anything standing over its point (zero in the open, and everywhere in a world with no `render.ground`).
+
 Imports compose at load, so no single file knows the whole lane list. Each document declares the lanes it uses, the
 rows merge across imports by name, and the load (`WorldRenderLaneNames`) numbers the composed list from render lane 4
 in its order and replaces every name a creation's lane member writes with that index before the document is read. A
@@ -963,14 +970,31 @@ element of compile-time data), enter as constants.
 Only slope makes relief. `floor`, `step`, `quantize`, a comparison and a cell's id are flat on both sides of their
 jump, so a pattern built from hard steps gets no relief and reads as painted on. Carve an edge by ramping across it:
 the standard edge helpers (`shadeCellBorder`, `shadeBrick`) ramp over a `bevel` the author sets, never narrower than
-two display pixels' footprint, so the groove has a slope wider than a pixel and does not alias.
+two display pixels' footprint, so the groove has a slope wider than a pixel and does not alias. `domed(size, depth,
+seed)` is level ground set with rounded stones (`shadeDomes`), a normal-only program placed like `relief`.
 
 The standard noise (`shadeFbm`, `shadeRidged`, `shadeTurbulence`) band-limits itself the same way: each octave fades
 out as its features approach a pixel, by `shadeFade` of `pixel * filterScale * lacunarity^i` cells a pixel, so distant
 noise converges on its mean instead of shimmering. `pixel` is the footprint in the pattern's own units, so a point scaled
 by 4 passes `pixel: surface.footprint * 4`, as the edge helpers do. `filterScale` is 1 by default, blurs sooner above it,
-and keeps every octave at any distance at 0. The shade language has no branch that skips work, so a faded octave still
-runs its lattice, and the fade costs a smoothstep and a multiply an octave.
+and keeps every octave at any distance at 0. The fade multiplies, so a faded octave still runs its lattice, and the fade
+costs a smoothstep and a multiply an octave.
+
+A conditional skips work. In a shade phase, `condition ? whenTrue : whenFalse` with a runtime condition computes, in a
+specialized program, the values only one side reads under a branch on the condition, once those values cost more than
+a few arithmetic operations (`SdfShadeHlsl.LazySides`); the interpreter computes both sides, and the results agree. A
+term that shows on part of a surface goes behind the condition that shows it, as the standard's `pooled` puts a pool's
+rings behind `0 < falling` and `domed` its stones behind `0 < near`, so a pixel elsewhere pays for neither. The
+condition goes outside a `gradient`, around the whole slope.
+
+A shade program reads a field lattice's row with `field("row", point)`, or `field("region", "row", point)` where two
+regions hold rows of one name: the row's value at the point in its own units, bilinear between cell centres in the
+layer the point's height stands in, and zero outside the lattice, as a placement program's read gives it. The renderer
+carries every row the world's shade programs read in the frame's sampled table (`SdfFrameSampled.TableFieldBaseWord`),
+at most `SdfShadeOps.MaxFields` of them, copied from the delivered state whenever a value moves, and a read finds its
+row by a key hashed from the name it writes (`SdfShadeOps.FieldKey`). Validation refuses a name no field region holds.
+A read has no derivative, so it stays outside a `gradient`. The standard's `pooled` stands its pools where
+`rainfallRunoff`'s water is deep.
 
 ## One function, a value and a shade program
 

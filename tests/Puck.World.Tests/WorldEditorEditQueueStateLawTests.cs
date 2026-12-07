@@ -19,6 +19,9 @@ namespace Puck.World.Tests;
 /// </summary>
 public sealed class WorldEditorEditQueueStateLawTests {
     private static readonly WorldDefinition Basis = Fixtures.BuildDocument();
+    // The verbs an edit names its verdict by; the queue carries them as labels.
+    private const string NudgeVerb = "aimMove";
+    private const string PlaceVerb = "aimPlace";
 
     // A world as an endpoint reads it: its activation, the install its delivered document reflects, and its rows.
     private sealed class World {
@@ -82,7 +85,7 @@ public sealed class WorldEditorEditQueueStateLawTests {
         Mutation: new WorldMutation.UpsertPlacement(Placement: row, Principal: principal),
         Row: row,
         Source: source,
-        Verb: WorldEditorCommandModule.NudgeCommand
+        Verb: NudgeVerb
     );
     // An offer whose composer writes a fixed row whatever the base, as a law drives the queue directly.
     private static WorldEditorEditQueue.Admission Offer(WorldEditorEditQueue queue, Sent sent, WorldEditorEditQueue.Source source, WorldPlacement row, Principal principal) => sent.Of(admission: queue.Offer(
@@ -93,7 +96,7 @@ public sealed class WorldEditorEditQueueStateLawTests {
         },
         id: row.Id,
         source: source,
-        verb: WorldEditorCommandModule.NudgeCommand
+        verb: NudgeVerb
     ));
     // A document that carries nothing but its version.
     private static WorldDeliveredDocument At(WorldDocumentVersion version) => new(Definition: Basis, Lifetime: 0, Version: version);
@@ -159,7 +162,7 @@ public sealed class WorldEditorEditQueueStateLawTests {
             },
             id: "a",
             source: source,
-            verb: WorldEditorCommandModule.NudgeCommand
+            verb: NudgeVerb
         );
         _ = queue.OfferNew(
             compose: (WorldDeliveredDocument document, Func<string, WorldPlacement?> latest, Func<string, bool> taken, Func<string, string> mint, out CommandResult refusal) => {
@@ -169,7 +172,7 @@ public sealed class WorldEditorEditQueueStateLawTests {
                 return null;
             },
             source: source,
-            verb: WorldEditorCommandModule.PlaceCommand
+            verb: PlaceVerb
         );
         Assert.Equal(actual: basis, expected: moved);
         Assert.Equal(actual: minted, expected: "a2");
@@ -253,7 +256,7 @@ public sealed class WorldEditorEditQueueStateLawTests {
             },
             id: "a",
             source: source,
-            verb: WorldEditorCommandModule.NudgeCommand
+            verb: NudgeVerb
         );
 
         refusal!.Join();
@@ -305,7 +308,7 @@ public sealed class WorldEditorEditQueueStateLawTests {
             },
             id: "a",
             source: far,
-            verb: WorldEditorCommandModule.NudgeCommand
+            verb: NudgeVerb
         );
         Assert.Equal(actual: basis, expected: moved);
 

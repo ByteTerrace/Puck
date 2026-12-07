@@ -49,12 +49,12 @@ public sealed class ShadowQualityLawTests {
         Assert.Same(expected: authored, actual: definition.Render);
 
         var saved = WorldSessionLevers.Fold(definition: definition, settings: settings, pacing: pacing, audio: audio,
-            bindingBar: bindingBar, editor: new WorldEditorSeats());
+            bindingBar: bindingBar);
 
         Assert.Equal(expected: expected, actual: WorldShadowSettings.From(render: saved.Render));
         Assert.Equal(expected: expected, actual: new WorldRenderSettings(defaults: saved.Render).ShadowSlots);
         Assert.Same(expected: saved.Render, actual: WorldSessionLevers.Fold(definition: saved, settings: settings,
-            pacing: pacing, audio: audio, bindingBar: bindingBar, editor: new WorldEditorSeats()).Render);
+            pacing: pacing, audio: audio, bindingBar: bindingBar).Render);
     }
     [Fact]
     public void SwitchingPresetsInstallsAllFourShadowFieldsInExactlyOneSettingsChange() {
@@ -77,7 +77,7 @@ public sealed class ShadowQualityLawTests {
             Assert.Equal(expected: new WorldShadowSettings(preset.ShadowLights, preset.ShadowFadeSlots, preset.ShadowFadeTicks, preset.ShadowOverflow),
                 actual: settings.ShadowSlots);
             var saved = WorldSessionLevers.Fold(definition: definition, settings: settings, pacing: pacing,
-                audio: audio, bindingBar: bindingBar, editor: new WorldEditorSeats());
+                audio: audio, bindingBar: bindingBar);
 
             Assert.True(condition: WorldDefinitionLoader.TryLoad(utf8: WorldDefinitionSerialization.Serialize(definition: saved),
                 sourceName: "s60-fix-presets.world.json", definition: out _, reason: out var reason), userMessage: reason);
@@ -103,7 +103,7 @@ public sealed class ShadowQualityLawTests {
             Assert.Equal(expected: tier, actual: settings.Shadows);
             Assert.Equal(expected: resolution, actual: WorldFramePresenter.ShadowResolutionOf(tier: tier));
             Assert.Equal(expected: tier, actual: WorldSessionLevers.Fold(definition: definition, settings: settings, pacing: pacing,
-                audio: audio, bindingBar: bindingBar, editor: new WorldEditorSeats()).Render.Shadows);
+                audio: audio, bindingBar: bindingBar).Render.Shadows);
         }
         _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => settings.Shadows = ((ShadowTier)4));
     }

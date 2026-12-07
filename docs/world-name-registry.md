@@ -881,6 +881,19 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `render.lanes[].value` | State | Binding | Binding | `WorldRenderLane.Value` |
 | `render.lanes[].value.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `render.lanes[].value{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.particles[].extent` | State | Binding | Binding | `WorldRenderParticles.Extent` |
+| `render.particles[].velocity` | State | Binding | Binding | `WorldRenderParticles.Velocity` |
+| `render.particles[].density` | State | Binding | Binding | `WorldRenderParticles.Density` |
+| `render.particles[].density.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.particles[].density{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.particles[].scatter` | State | Binding | Binding | `WorldRenderParticles.Scatter` |
+| `render.particles[].scatter.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.particles[].emission` | State | Binding | Binding | `WorldRenderParticles.Emission` |
+| `render.particles[].emission.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.particles[].luminance` | State | Binding | Binding | `WorldRenderParticles.Luminance` |
+| `render.particles[].luminance.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.particles[].luminance{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `render.particles[].at` | State | Binding | Binding | `WorldRenderParticles.At` |
 | `render.screenStandby.color` | State | Binding | Binding | `WorldScreenStandby.Color` |
 | `screens[].origin` | State | Binding | Binding | `WorldScreen.Origin` |
 | `screens[].right` | State | Binding | Binding | `WorldScreen.Right` |
@@ -1583,6 +1596,94 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
+| `kits.rows[].actions{*}.onPress.effects[][aimPlace].key` | State | Key | Read | `WorldEffect.AimPlace.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimRemove].key` | State | Key | Read | `WorldEffect.AimRemove.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].key` | State | Key | Read | `WorldEffect.AimMove.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x` | State | Expression | Read | `WorldEffect.AimMove.X` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y` | State | Expression | Read | `WorldEffect.AimMove.Y` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z` | State | Expression | Read | `WorldEffect.AimMove.Z` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees` | State | Expression | Read | `WorldEffect.AimMove.YawDegrees` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale` | State | Expression | Read | `WorldEffect.AimMove.Scale` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
 | `kits.rows[].actions{*}.onPress.effects[][removePlacement].id` | Placement | Names | Action | `WorldEffect.RemovePlacement.Id` |
 | `kits.rows[].actions{*}.onPress.effects[][poseCell].key` | State | Key | Read | `WorldEffect.PoseCell.Key` |
 | `kits.rows[].actions{*}.onPress.effects[][poseCell].topology` | Topology | Names | Read | `WorldEffect.PoseCell.Topology` |
@@ -2240,6 +2341,94 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimPlace].key` | State | Key | Read | `WorldEffect.AimPlace.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimRemove].key` | State | Key | Read | `WorldEffect.AimRemove.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].key` | State | Key | Read | `WorldEffect.AimMove.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x` | State | Expression | Read | `WorldEffect.AimMove.X` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y` | State | Expression | Read | `WorldEffect.AimMove.Y` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z` | State | Expression | Read | `WorldEffect.AimMove.Z` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees` | State | Expression | Read | `WorldEffect.AimMove.YawDegrees` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale` | State | Expression | Read | `WorldEffect.AimMove.Scale` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
 | `kits.rows[].actions{*}.onRelease.effects[][removePlacement].id` | Placement | Names | Action | `WorldEffect.RemovePlacement.Id` |
 | `kits.rows[].actions{*}.onRelease.effects[][poseCell].key` | State | Key | Read | `WorldEffect.PoseCell.Key` |
 | `kits.rows[].actions{*}.onRelease.effects[][poseCell].topology` | Topology | Names | Read | `WorldEffect.PoseCell.Topology` |
@@ -2897,6 +3086,94 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimPlace].key` | State | Key | Read | `WorldEffect.AimPlace.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimRemove].key` | State | Key | Read | `WorldEffect.AimRemove.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].key` | State | Key | Read | `WorldEffect.AimMove.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x` | State | Expression | Read | `WorldEffect.AimMove.X` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y` | State | Expression | Read | `WorldEffect.AimMove.Y` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z` | State | Expression | Read | `WorldEffect.AimMove.Z` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees` | State | Expression | Read | `WorldEffect.AimMove.YawDegrees` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale` | State | Expression | Read | `WorldEffect.AimMove.Scale` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
 | `kits.rows[].actions{*}.onFact[].effects[][removePlacement].id` | Placement | Names | Action | `WorldEffect.RemovePlacement.Id` |
 | `kits.rows[].actions{*}.onFact[].effects[][poseCell].key` | State | Key | Read | `WorldEffect.PoseCell.Key` |
 | `kits.rows[].actions{*}.onFact[].effects[][poseCell].topology` | Topology | Names | Read | `WorldEffect.PoseCell.Topology` |
@@ -4304,6 +4581,94 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `rules[].effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `rules[].effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
+| `rules[].effects[][aimPlace].key` | State | Key | Read | `WorldEffect.AimPlace.Key` |
+| `rules[].effects[][aimRemove].key` | State | Key | Read | `WorldEffect.AimRemove.Key` |
+| `rules[].effects[][aimMove].key` | State | Key | Read | `WorldEffect.AimMove.Key` |
+| `rules[].effects[][aimMove].x` | State | Expression | Read | `WorldEffect.AimMove.X` |
+| `rules[].effects[][aimMove].x{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].effects[][aimMove].x{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].effects[][aimMove].x{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].effects[][aimMove].x{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].effects[][aimMove].x{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].x{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].x{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].x{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].x{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].effects[][aimMove].x{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].effects[][aimMove].x{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].effects[][aimMove].x{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].effects[][aimMove].x{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].x{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].x{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].x{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].y` | State | Expression | Read | `WorldEffect.AimMove.Y` |
+| `rules[].effects[][aimMove].y{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].effects[][aimMove].y{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].effects[][aimMove].y{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].effects[][aimMove].y{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].effects[][aimMove].y{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].y{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].y{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].y{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].y{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].effects[][aimMove].y{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].effects[][aimMove].y{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].effects[][aimMove].y{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].effects[][aimMove].y{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].y{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].y{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].y{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].z` | State | Expression | Read | `WorldEffect.AimMove.Z` |
+| `rules[].effects[][aimMove].z{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].effects[][aimMove].z{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].effects[][aimMove].z{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].effects[][aimMove].z{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].effects[][aimMove].z{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].z{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].z{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].z{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].z{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].effects[][aimMove].z{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].effects[][aimMove].z{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].effects[][aimMove].z{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].effects[][aimMove].z{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].z{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].z{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].z{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].yawDegrees` | State | Expression | Read | `WorldEffect.AimMove.YawDegrees` |
+| `rules[].effects[][aimMove].yawDegrees{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].effects[][aimMove].yawDegrees{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].effects[][aimMove].yawDegrees{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].effects[][aimMove].yawDegrees{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].effects[][aimMove].yawDegrees{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].yawDegrees{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].yawDegrees{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].yawDegrees{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].yawDegrees{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].effects[][aimMove].yawDegrees{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].effects[][aimMove].yawDegrees{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].effects[][aimMove].yawDegrees{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].scale` | State | Expression | Read | `WorldEffect.AimMove.Scale` |
+| `rules[].effects[][aimMove].scale{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].effects[][aimMove].scale{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].effects[][aimMove].scale{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].effects[][aimMove].scale{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].effects[][aimMove].scale{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].scale{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].scale{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].scale{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].scale{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].effects[][aimMove].scale{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].effects[][aimMove].scale{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].effects[][aimMove].scale{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
 | `rules[].effects[][removePlacement].id` | Placement | Names | Action | `WorldEffect.RemovePlacement.Id` |
 | `rules[].effects[][poseCell].key` | State | Key | Read | `WorldEffect.PoseCell.Key` |
 | `rules[].effects[][poseCell].topology` | Topology | Names | Read | `WorldEffect.PoseCell.Topology` |
@@ -4979,6 +5344,94 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
+| `rules[].decision.options[].effects[][aimPlace].key` | State | Key | Read | `WorldEffect.AimPlace.Key` |
+| `rules[].decision.options[].effects[][aimRemove].key` | State | Key | Read | `WorldEffect.AimRemove.Key` |
+| `rules[].decision.options[].effects[][aimMove].key` | State | Key | Read | `WorldEffect.AimMove.Key` |
+| `rules[].decision.options[].effects[][aimMove].x` | State | Expression | Read | `WorldEffect.AimMove.X` |
+| `rules[].decision.options[].effects[][aimMove].x{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.options[].effects[][aimMove].x{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.options[].effects[][aimMove].x{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.options[].effects[][aimMove].x{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.options[].effects[][aimMove].x{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].x{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].x{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].x{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].x{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.options[].effects[][aimMove].x{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.options[].effects[][aimMove].x{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.options[].effects[][aimMove].x{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.options[].effects[][aimMove].x{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].x{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].x{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].x{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].y` | State | Expression | Read | `WorldEffect.AimMove.Y` |
+| `rules[].decision.options[].effects[][aimMove].y{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.options[].effects[][aimMove].y{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.options[].effects[][aimMove].y{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.options[].effects[][aimMove].y{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.options[].effects[][aimMove].y{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].y{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].y{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].y{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].y{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.options[].effects[][aimMove].y{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.options[].effects[][aimMove].y{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.options[].effects[][aimMove].y{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.options[].effects[][aimMove].y{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].y{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].y{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].y{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].z` | State | Expression | Read | `WorldEffect.AimMove.Z` |
+| `rules[].decision.options[].effects[][aimMove].z{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.options[].effects[][aimMove].z{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.options[].effects[][aimMove].z{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.options[].effects[][aimMove].z{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.options[].effects[][aimMove].z{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].z{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].z{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].z{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].z{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.options[].effects[][aimMove].z{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.options[].effects[][aimMove].z{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.options[].effects[][aimMove].z{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.options[].effects[][aimMove].z{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].z{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].z{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].z{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees` | State | Expression | Read | `WorldEffect.AimMove.YawDegrees` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].scale` | State | Expression | Read | `WorldEffect.AimMove.Scale` |
+| `rules[].decision.options[].effects[][aimMove].scale{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.options[].effects[][aimMove].scale{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.options[].effects[][aimMove].scale{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.options[].effects[][aimMove].scale{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.options[].effects[][aimMove].scale{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].scale{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].scale{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].scale{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].scale{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.options[].effects[][aimMove].scale{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.options[].effects[][aimMove].scale{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.options[].effects[][aimMove].scale{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.options[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.options[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.options[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
 | `rules[].decision.options[].effects[][removePlacement].id` | Placement | Names | Action | `WorldEffect.RemovePlacement.Id` |
 | `rules[].decision.options[].effects[][poseCell].key` | State | Key | Read | `WorldEffect.PoseCell.Key` |
 | `rules[].decision.options[].effects[][poseCell].topology` | Topology | Names | Read | `WorldEffect.PoseCell.Topology` |
@@ -5677,6 +6130,94 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
+| `rules[].decision.onNoChoice[][aimPlace].key` | State | Key | Read | `WorldEffect.AimPlace.Key` |
+| `rules[].decision.onNoChoice[][aimRemove].key` | State | Key | Read | `WorldEffect.AimRemove.Key` |
+| `rules[].decision.onNoChoice[][aimMove].key` | State | Key | Read | `WorldEffect.AimMove.Key` |
+| `rules[].decision.onNoChoice[][aimMove].x` | State | Expression | Read | `WorldEffect.AimMove.X` |
+| `rules[].decision.onNoChoice[][aimMove].x{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.onNoChoice[][aimMove].x{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.onNoChoice[][aimMove].x{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.onNoChoice[][aimMove].x{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.onNoChoice[][aimMove].x{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].x{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].x{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].x{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].x{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.onNoChoice[][aimMove].x{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.onNoChoice[][aimMove].x{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.onNoChoice[][aimMove].x{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.onNoChoice[][aimMove].x{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].x{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].x{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].x{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].y` | State | Expression | Read | `WorldEffect.AimMove.Y` |
+| `rules[].decision.onNoChoice[][aimMove].y{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.onNoChoice[][aimMove].y{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.onNoChoice[][aimMove].y{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.onNoChoice[][aimMove].y{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.onNoChoice[][aimMove].y{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].y{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].y{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].y{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].y{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.onNoChoice[][aimMove].y{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.onNoChoice[][aimMove].y{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.onNoChoice[][aimMove].y{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.onNoChoice[][aimMove].y{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].y{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].y{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].y{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].z` | State | Expression | Read | `WorldEffect.AimMove.Z` |
+| `rules[].decision.onNoChoice[][aimMove].z{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.onNoChoice[][aimMove].z{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.onNoChoice[][aimMove].z{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.onNoChoice[][aimMove].z{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.onNoChoice[][aimMove].z{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].z{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].z{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].z{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].z{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.onNoChoice[][aimMove].z{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.onNoChoice[][aimMove].z{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.onNoChoice[][aimMove].z{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.onNoChoice[][aimMove].z{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].z{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].z{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].z{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees` | State | Expression | Read | `WorldEffect.AimMove.YawDegrees` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].scale` | State | Expression | Read | `WorldEffect.AimMove.Scale` |
+| `rules[].decision.onNoChoice[][aimMove].scale{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.onNoChoice[][aimMove].scale{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.onNoChoice[][aimMove].scale{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.onNoChoice[][aimMove].scale{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.onNoChoice[][aimMove].scale{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].scale{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].scale{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].scale{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].scale{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `rules[].decision.onNoChoice[][aimMove].scale{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `rules[].decision.onNoChoice[][aimMove].scale{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `rules[].decision.onNoChoice[][aimMove].scale{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `rules[].decision.onNoChoice[][aimMove].scale{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].scale{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `rules[].decision.onNoChoice[][aimMove].scale{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `rules[].decision.onNoChoice[][aimMove].scale{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
 | `rules[].decision.onNoChoice[][removePlacement].id` | Placement | Names | Action | `WorldEffect.RemovePlacement.Id` |
 | `rules[].decision.onNoChoice[][poseCell].key` | State | Key | Read | `WorldEffect.PoseCell.Key` |
 | `rules[].decision.onNoChoice[][poseCell].topology` | Topology | Names | Read | `WorldEffect.PoseCell.Topology` |
@@ -6317,6 +6858,94 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.arguments[]…` | | | | re-enters `SdfShadeExpression` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.scatter.variants[].prototypeId` | Prototype | Names | Read | `WorldScatterPrototypeVariant.PrototypeId` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.scatter.stateTable` | State | Names | Read | `WorldPlacementScatter.StateTable` |
+| `interactions.interactions[].effects[][aimPlace].key` | State | Key | Read | `WorldEffect.AimPlace.Key` |
+| `interactions.interactions[].effects[][aimRemove].key` | State | Key | Read | `WorldEffect.AimRemove.Key` |
+| `interactions.interactions[].effects[][aimMove].key` | State | Key | Read | `WorldEffect.AimMove.Key` |
+| `interactions.interactions[].effects[][aimMove].x` | State | Expression | Read | `WorldEffect.AimMove.X` |
+| `interactions.interactions[].effects[][aimMove].x{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `interactions.interactions[].effects[][aimMove].x{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `interactions.interactions[].effects[][aimMove].x{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `interactions.interactions[].effects[][aimMove].x{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `interactions.interactions[].effects[][aimMove].x{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].x{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].x{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].x{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].x{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `interactions.interactions[].effects[][aimMove].x{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `interactions.interactions[].effects[][aimMove].x{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `interactions.interactions[].effects[][aimMove].x{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `interactions.interactions[].effects[][aimMove].x{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].x{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].x{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].x{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].y` | State | Expression | Read | `WorldEffect.AimMove.Y` |
+| `interactions.interactions[].effects[][aimMove].y{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `interactions.interactions[].effects[][aimMove].y{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `interactions.interactions[].effects[][aimMove].y{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `interactions.interactions[].effects[][aimMove].y{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `interactions.interactions[].effects[][aimMove].y{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].y{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].y{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].y{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].y{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `interactions.interactions[].effects[][aimMove].y{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `interactions.interactions[].effects[][aimMove].y{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `interactions.interactions[].effects[][aimMove].y{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `interactions.interactions[].effects[][aimMove].y{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].y{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].y{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].y{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].z` | State | Expression | Read | `WorldEffect.AimMove.Z` |
+| `interactions.interactions[].effects[][aimMove].z{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `interactions.interactions[].effects[][aimMove].z{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `interactions.interactions[].effects[][aimMove].z{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `interactions.interactions[].effects[][aimMove].z{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `interactions.interactions[].effects[][aimMove].z{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].z{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].z{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].z{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].z{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `interactions.interactions[].effects[][aimMove].z{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `interactions.interactions[].effects[][aimMove].z{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `interactions.interactions[].effects[][aimMove].z{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `interactions.interactions[].effects[][aimMove].z{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].z{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].z{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].z{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees` | State | Expression | Read | `WorldEffect.AimMove.YawDegrees` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].scale` | State | Expression | Read | `WorldEffect.AimMove.Scale` |
+| `interactions.interactions[].effects[][aimMove].scale{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `interactions.interactions[].effects[][aimMove].scale{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `interactions.interactions[].effects[][aimMove].scale{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `interactions.interactions[].effects[][aimMove].scale{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `interactions.interactions[].effects[][aimMove].scale{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].scale{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].scale{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].scale{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].scale{subprograms}{instructions}[board].topology` | Topology | Names | Read | `InstructionPayload.Board.Topology` |
+| `interactions.interactions[].effects[][aimMove].scale{subprograms}{instructions}[fold].family` | State | Names | Read | `InstructionPayload.Fold.Family` |
+| `interactions.interactions[].effects[][aimMove].scale{subprograms}{instructions}[state].name` | State | Names | Read | `InstructionPayload.State.Name` |
+| `interactions.interactions[].effects[][aimMove].scale{subprograms}{instructions}[state].key` | State | Key | Read | `InstructionPayload.State.Key` |
+| `interactions.interactions[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
+| `interactions.interactions[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[cell].name` | State | Names | Read | `VectorOperand.Cell.Name` |
+| `interactions.interactions[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[cell].key` | State | Key | Read | `VectorOperand.Cell.Key` |
 | `interactions.interactions[].effects[][removePlacement].id` | Placement | Names | Action | `WorldEffect.RemovePlacement.Id` |
 | `interactions.interactions[].effects[][poseCell].key` | State | Key | Read | `WorldEffect.PoseCell.Key` |
 | `interactions.interactions[].effects[][poseCell].topology` | Topology | Names | Read | `WorldEffect.PoseCell.Topology` |
@@ -6673,17 +7302,54 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `sets[].set[any].items[]…` | | | | re-enters `CellSetExpression` |
 | `sets[].set[both].items[]…` | | | | re-enters `CellSetExpression` |
 | `sets[].set[not].item…` | | | | re-enters `CellSetExpression` |
-| `editor.grid.pitch` | State | Binding | Binding | `WorldEditorGrid.Pitch` |
-| `editor.bar.iconRow` | State | Binding | Binding | `WorldBindingBarAuthoring.IconRow` |
-| `editor.bar.layoutCell` | State | Binding | Binding | `WorldBindingBarAuthoring.LayoutCell` |
-| `editor.bar.modelCell` | State | Binding | Binding | `WorldBindingBarAuthoring.ModelCell` |
-| `editor.bar.visible[all].predicates[]…` | | | | re-enters `OverlayPredicate` |
-| `editor.bar.visible[any].predicates[]…` | | | | re-enters `OverlayPredicate` |
-| `editor.bar.visible[not].predicate…` | | | | re-enters `OverlayPredicate` |
-| `editor.bar.visible[speaking].subject[placement].placementId` | Placement | Names | Read | `OverlaySubject.Placement.PlacementId` |
-| `editor.bar.visible[near].subject[placement].placementId` | Placement | Names | Read | `OverlaySubject.Placement.PlacementId` |
-| `editor.bar.visible[near].of[placement].placementId` | Placement | Names | Read | `OverlaySubject.Placement.PlacementId` |
-| `editor.bar.visible[state].binding` | State | Binding | Binding | `OverlayPredicate.State.Binding` |
+| `aims[].when` | State | Binding | Binding | `WorldAim.When` |
+| `aims[].when.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `aims[].when{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `aims[].rest.yawDegrees` | State | Binding | Binding | `WorldAimRest.YawDegrees` |
+| `aims[].rest.yawDegrees.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `aims[].rest.yawDegrees{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `aims[].rest.scale` | State | Binding | Binding | `WorldAimRest.Scale` |
+| `aims[].rest.scale.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `aims[].rest.scale{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `aims[].rest.pitch` | State | Binding | Binding | `WorldAimRest.Pitch` |
+| `aims[].rest.pitch[].clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `aims[].rest.pitch[]{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `aims[].rest.snap` | State | Binding | Binding | `WorldAimRest.Snap` |
+| `aims[].rest.snap.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `aims[].rest.snap{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `aims[].rest.angleStepDegrees` | State | Binding | Binding | `WorldAimRest.AngleStepDegrees` |
+| `aims[].rest.angleStepDegrees.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `aims[].rest.angleStepDegrees{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `aims[].rest.surface` | State | Binding | Binding | `WorldAimRest.Surface` |
+| `aims[].rest.surface.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `aims[].rest.surface{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `aims[].rest.ownYaw` | State | Binding | Binding | `WorldAimRest.OwnYaw` |
+| `aims[].rest.ownYaw.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `aims[].rest.ownYaw{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `marks[].when` | State | Binding | Binding | `WorldMarks.When` |
+| `marks[].when.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `marks[].when{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `marks[].lattice.shown` | State | Binding | Binding | `WorldMarksLattice.Shown` |
+| `marks[].lattice.shown.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `marks[].lattice.shown{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `marks[].lattice.mode` | State | Binding | Binding | `WorldMarksLattice.Mode` |
+| `marks[].lattice.mode.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `marks[].lattice.mode{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `marks[].lattice.pitch` | State | Binding | Binding | `WorldMarksLattice.Pitch` |
+| `marks[].lattice.pitch[].clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `marks[].lattice.pitch[]{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `marks[].lattice.planeY` | State | Binding | Binding | `WorldMarksLattice.PlaneY` |
+| `marks[].lattice.planeY.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `marks[].lattice.planeY{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `marks[].lattice.look.color` | State | Binding | Binding | `WorldMarksLatticeLook.Color` |
+| `marks[].lattice.look.referenceColor` | State | Binding | Binding | `WorldMarksLatticeLook.ReferenceColor` |
+| `marks[].cursor.color` | State | Binding | Binding | `WorldMarksRing.Color` |
+| `marks[].mark.color` | State | Binding | Binding | `WorldMarksRing.Color` |
+| `marks[].ghost.color` | State | Binding | Binding | `WorldMarksGhost.Color` |
+| `marks[].ghost.refusedColor` | State | Binding | Binding | `WorldMarksGhost.RefusedColor` |
+| `marks[].ghost.refused` | State | Binding | Binding | `WorldMarksGhost.Refused` |
+| `marks[].ghost.refused.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `marks[].ghost.refused{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `timeline.clocks[].name` | Clock | Declares |  | `WorldClock.Name` |
 | `timeline.clocks[].state` | State | Names | Read | `WorldClock.State` |
 | `timeline.clocks[].view.origin` | State | Binding | Binding | `WorldClockView.Origin` |
@@ -6770,6 +7436,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `render.sky.keys[].layers{*}[view].destination` | `WorldRenderSkyLayer.View.Destination` | a destination name |
 | `render.sky.keys[].layers{*}[far].name` | `WorldRenderSkyLayer.Far.Name` | a sky layer name a section key addresses |
 | `render.lanes[].name` | `WorldRenderLane.Name` | a render lane's name, which a creation's lane members write |
+| `render.particles[].name` | `WorldRenderParticles.Name` | a particle emitter's name |
 | `render.devices[].name` | `WorldDeviceProfile.Name` | a device profile's name, which a host selects the profile by (WorldDeviceProfiles.Find) |
 | `render.devices[].match` | `WorldDeviceProfile.Match` | a device match pattern |
 | `render.devices[].rules.build` | `RuleCostCalibration.Build` | what measured a rule cost calibration |
@@ -7284,6 +7951,89 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.mount.socket` | `WorldPlacementMount.Socket` | a socket name |
 | `kits.rows[].actions{*}.onPress.effects[][upsertPlacement].placement.mount.plug` | `WorldPlacementMount.Plug` | a socket name |
+| `kits.rows[].actions{*}.onPress.effects[][aimPlace].aim` | `WorldEffect.AimPlace.Aim` | an aim id |
+| `kits.rows[].actions{*}.onPress.effects[][aimRemove].aim` | `WorldEffect.AimRemove.Aim` | an aim id |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].aim` | `WorldEffect.AimMove.Aim` | an aim id |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].x{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].y{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].z{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onPress.effects[][aimMove].scale{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `kits.rows[].actions{*}.onPress.effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onPress.effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `kits.rows[].actions{*}.onPress.effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -7768,6 +8518,89 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.mount.socket` | `WorldPlacementMount.Socket` | a socket name |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.mount.plug` | `WorldPlacementMount.Plug` | a socket name |
+| `kits.rows[].actions{*}.onRelease.effects[][aimPlace].aim` | `WorldEffect.AimPlace.Aim` | an aim id |
+| `kits.rows[].actions{*}.onRelease.effects[][aimRemove].aim` | `WorldEffect.AimRemove.Aim` | an aim id |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].aim` | `WorldEffect.AimMove.Aim` | an aim id |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].x{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].y{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].z{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onRelease.effects[][aimMove].scale{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `kits.rows[].actions{*}.onRelease.effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onRelease.effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `kits.rows[].actions{*}.onRelease.effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -8252,6 +9085,89 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.mount.socket` | `WorldPlacementMount.Socket` | a socket name |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.mount.plug` | `WorldPlacementMount.Plug` | a socket name |
+| `kits.rows[].actions{*}.onFact[].effects[][aimPlace].aim` | `WorldEffect.AimPlace.Aim` | an aim id |
+| `kits.rows[].actions{*}.onFact[].effects[][aimRemove].aim` | `WorldEffect.AimRemove.Aim` | an aim id |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].aim` | `WorldEffect.AimMove.Aim` | an aim id |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].x{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].y{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].z{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `kits.rows[].actions{*}.onFact[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `kits.rows[].actions{*}.onFact[].effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `kits.rows[].actions{*}.onFact[].effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `kits.rows[].actions{*}.onFact[].effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -9106,6 +10022,89 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
 | `rules[].effects[][upsertPlacement].placement.mount.socket` | `WorldPlacementMount.Socket` | a socket name |
 | `rules[].effects[][upsertPlacement].placement.mount.plug` | `WorldPlacementMount.Plug` | a socket name |
+| `rules[].effects[][aimPlace].aim` | `WorldEffect.AimPlace.Aim` | an aim id |
+| `rules[].effects[][aimRemove].aim` | `WorldEffect.AimRemove.Aim` | an aim id |
+| `rules[].effects[][aimMove].aim` | `WorldEffect.AimMove.Aim` | an aim id |
+| `rules[].effects[][aimMove].x{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].effects[][aimMove].x{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].effects[][aimMove].x{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].x{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].x{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].x{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].x{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].x{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].x{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].effects[][aimMove].x{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].effects[][aimMove].x{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].x{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].x{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].x{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].x{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].x{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].y{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].effects[][aimMove].y{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].effects[][aimMove].y{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].y{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].y{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].y{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].y{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].y{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].y{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].effects[][aimMove].y{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].effects[][aimMove].y{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].y{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].y{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].y{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].y{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].y{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].z{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].effects[][aimMove].z{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].effects[][aimMove].z{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].z{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].z{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].z{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].z{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].z{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].z{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].effects[][aimMove].z{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].effects[][aimMove].z{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].z{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].z{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].z{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].z{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].z{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].yawDegrees{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].effects[][aimMove].yawDegrees{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].effects[][aimMove].yawDegrees{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].yawDegrees{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].yawDegrees{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].yawDegrees{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].yawDegrees{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].yawDegrees{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].yawDegrees{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].effects[][aimMove].yawDegrees{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].scale{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].effects[][aimMove].scale{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].effects[][aimMove].scale{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].scale{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].scale{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].scale{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].scale{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].scale{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].scale{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].effects[][aimMove].scale{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `rules[].effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `rules[].effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `rules[].effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -9607,6 +10606,89 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.mount.socket` | `WorldPlacementMount.Socket` | a socket name |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.mount.plug` | `WorldPlacementMount.Plug` | a socket name |
+| `rules[].decision.options[].effects[][aimPlace].aim` | `WorldEffect.AimPlace.Aim` | an aim id |
+| `rules[].decision.options[].effects[][aimRemove].aim` | `WorldEffect.AimRemove.Aim` | an aim id |
+| `rules[].decision.options[].effects[][aimMove].aim` | `WorldEffect.AimMove.Aim` | an aim id |
+| `rules[].decision.options[].effects[][aimMove].x{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.options[].effects[][aimMove].x{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.options[].effects[][aimMove].x{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].x{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].x{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].x{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].x{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].x{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].x{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.options[].effects[][aimMove].x{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.options[].effects[][aimMove].x{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].x{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].x{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].x{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].x{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].x{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].y{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.options[].effects[][aimMove].y{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.options[].effects[][aimMove].y{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].y{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].y{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].y{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].y{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].y{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].y{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.options[].effects[][aimMove].y{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.options[].effects[][aimMove].y{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].y{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].y{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].y{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].y{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].y{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].z{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.options[].effects[][aimMove].z{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.options[].effects[][aimMove].z{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].z{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].z{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].z{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].z{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].z{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].z{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.options[].effects[][aimMove].z{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.options[].effects[][aimMove].z{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].z{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].z{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].z{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].z{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].z{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].scale{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.options[].effects[][aimMove].scale{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.options[].effects[][aimMove].scale{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].scale{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].scale{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].scale{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].scale{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].scale{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].scale{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.options[].effects[][aimMove].scale{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.options[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.options[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.options[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.options[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `rules[].decision.options[].effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `rules[].decision.options[].effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `rules[].decision.options[].effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -10126,6 +11208,89 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.mount.socket` | `WorldPlacementMount.Socket` | a socket name |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.mount.plug` | `WorldPlacementMount.Plug` | a socket name |
+| `rules[].decision.onNoChoice[][aimPlace].aim` | `WorldEffect.AimPlace.Aim` | an aim id |
+| `rules[].decision.onNoChoice[][aimRemove].aim` | `WorldEffect.AimRemove.Aim` | an aim id |
+| `rules[].decision.onNoChoice[][aimMove].aim` | `WorldEffect.AimMove.Aim` | an aim id |
+| `rules[].decision.onNoChoice[][aimMove].x{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.onNoChoice[][aimMove].x{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.onNoChoice[][aimMove].x{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].x{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].x{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].x{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].x{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].x{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].x{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.onNoChoice[][aimMove].x{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.onNoChoice[][aimMove].x{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].x{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].x{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].x{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].x{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].x{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].y{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.onNoChoice[][aimMove].y{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.onNoChoice[][aimMove].y{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].y{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].y{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].y{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].y{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].y{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].y{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.onNoChoice[][aimMove].y{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.onNoChoice[][aimMove].y{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].y{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].y{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].y{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].y{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].y{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].z{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.onNoChoice[][aimMove].z{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.onNoChoice[][aimMove].z{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].z{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].z{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].z{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].z{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].z{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].z{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.onNoChoice[][aimMove].z{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.onNoChoice[][aimMove].z{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].z{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].z{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].z{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].z{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].z{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].scale{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.onNoChoice[][aimMove].scale{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.onNoChoice[][aimMove].scale{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].scale{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].scale{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].scale{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].scale{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].scale{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].scale{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `rules[].decision.onNoChoice[][aimMove].scale{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `rules[].decision.onNoChoice[][aimMove].scale{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].scale{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].scale{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `rules[].decision.onNoChoice[][aimMove].scale{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `rules[].decision.onNoChoice[][aimMove].scale{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `rules[].decision.onNoChoice[][aimMove].scale{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `rules[].decision.onNoChoice[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `rules[].decision.onNoChoice[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `rules[].decision.onNoChoice[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -10620,6 +11785,89 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][upsertPlacement].placement.scatter.program.outputs[].value.name` | `SdfShadeExpression.Name` | a stamp member or a parameter or value local to its shade program |
 | `interactions.interactions[].effects[][upsertPlacement].placement.mount.socket` | `WorldPlacementMount.Socket` | a socket name |
 | `interactions.interactions[].effects[][upsertPlacement].placement.mount.plug` | `WorldPlacementMount.Plug` | a socket name |
+| `interactions.interactions[].effects[][aimPlace].aim` | `WorldEffect.AimPlace.Aim` | an aim id |
+| `interactions.interactions[].effects[][aimRemove].aim` | `WorldEffect.AimRemove.Aim` | an aim id |
+| `interactions.interactions[].effects[][aimMove].aim` | `WorldEffect.AimMove.Aim` | an aim id |
+| `interactions.interactions[].effects[][aimMove].x{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `interactions.interactions[].effects[][aimMove].x{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `interactions.interactions[].effects[][aimMove].x{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].x{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].x{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].x{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].x{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].x{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].x{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `interactions.interactions[].effects[][aimMove].x{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `interactions.interactions[].effects[][aimMove].x{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].x{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].x{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].x{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].x{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].x{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].y{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `interactions.interactions[].effects[][aimMove].y{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `interactions.interactions[].effects[][aimMove].y{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].y{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].y{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].y{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].y{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].y{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].y{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `interactions.interactions[].effects[][aimMove].y{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `interactions.interactions[].effects[][aimMove].y{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].y{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].y{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].y{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].y{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].y{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].z{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `interactions.interactions[].effects[][aimMove].z{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `interactions.interactions[].effects[][aimMove].z{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].z{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].z{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].z{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].z{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].z{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].z{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `interactions.interactions[].effects[][aimMove].z{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `interactions.interactions[].effects[][aimMove].z{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].z{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].z{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].z{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].z{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].z{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].yawDegrees{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].scale{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `interactions.interactions[].effects[][aimMove].scale{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `interactions.interactions[].effects[][aimMove].scale{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].scale{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].scale{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].scale{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].scale{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].scale{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].scale{subprograms}{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
+| `interactions.interactions[].effects[][aimMove].scale{subprograms}{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
+| `interactions.interactions[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].scale{subprograms}{instructions}[vector].left[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
+| `interactions.interactions[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
+| `interactions.interactions[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[embed].space` | `VectorOperand.Embed.Space` | an embedding space |
+| `interactions.interactions[].effects[][aimMove].scale{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `interactions.interactions[].effects[][poseCell].expression{instructions}[board].index` | `InstructionPayload.Board.Index` | a direction or symmetry element local to its topology |
 | `interactions.interactions[].effects[][poseCell].expression{instructions}[fold].binder` | `InstructionPayload.Fold.Binder` | a lexical fold binding |
 | `interactions.interactions[].effects[][poseCell].expression{instructions}[vector].left[embed].text` | `VectorOperand.Embed.Text` | embedding input text |
@@ -10977,23 +12225,19 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `ruleGroups[].trigger[timerElapsed].state` | `WorldPredicate.TimerElapsed.State` | a per-body slot name |
 | `ruleGroups[].trigger[held].channel` | `WorldPredicate.Held.Channel` | logical input channels |
 | `sets[].set[family].name` | `CellSetExpression.Family.Name` | a family name is local to the document that declares the range |
-| `editor.toggle.sources` | `BindingPageEntryDefinition.Sources` | input source identifiers |
-| `editor.toggle.command` | `BindingPageEntryDefinition.Command` | console command text |
-| `editor.toggle.label` | `BindingPageEntryDefinition.Label` | literal text |
-| `editor.toggle.id` | `BindingPageEntryDefinition.Id` | a binding entry id |
-| `editor.toggle.text` | `BindingPageEntryDefinition.Text` | literal text |
-| `editor.toggle.activator.sequence` | `BindingActivatorDefinition.Sequence` | input source identifiers |
-| `editor.bar.slotSet` | `WorldBindingBarAuthoring.SlotSet` | input source identifiers |
-| `editor.bar.banks[].id` | `WorldBindingBarBank.Id` | a binding bar bank id |
-| `editor.bar.banks[].pageId` | `WorldBindingBarBank.PageId` | a binding page id |
-| `editor.bar.layouts{*}.tables{*}[].source` | `WorldBindingBarSlotPlacement.Source` | an input source id |
-| `editor.bar.layouts{*}.banks{*}.pieces[].table` | `WorldBindingBarPiece.Table` | a key of the layout's own tables |
-| `editor.bar.layout` | `WorldBindingBarAuthoring.Layout` | a bar layout name |
-| `editor.bar.visible[state].text` | `OverlayPredicate.State.Text` | literal text |
-| `editor.bar.visible[reading].name` | `OverlayPredicate.Reading.Name` | a presentation reading's source name, in the readings vocabulary |
-| `editor.readOnlyLabel` | `WorldEditorDefaults.ReadOnlyLabel` | literal text |
-| `editor.mode.family` | `WorldEditorMode.Family` | a seat mode family name |
-| `editor.mode.activeState` | `WorldEditorMode.ActiveState` | a seat mode state token |
+| `aims[].id` | `WorldAim.Id` | an aim id |
+| `aims[].rest.creation` | `WorldAimRest.Creation` | a creation id or a Text cell binding |
+| `aims[].rest.like` | `WorldAimRest.Like` | a placement id or a Text cell binding |
+| `aims[].rest.current` | `WorldAimRest.Current` | a placement id or a Text cell binding |
+| `aims[].rest.reference` | `WorldAimRest.Reference` | a placement id or a Text cell binding |
+| `marks[].id` | `WorldMarks.Id` | a marks id |
+| `marks[].lattice.aim` | `WorldMarksLattice.Aim` | an aim id |
+| `marks[].lattice.reference` | `WorldMarksLattice.Reference` | a placement id or a Text cell binding |
+| `marks[].cursor.aim` | `WorldMarksRing.Aim` | an aim id |
+| `marks[].cursor.around` | `WorldMarksRing.Around` | a placement id or a Text cell binding |
+| `marks[].mark.aim` | `WorldMarksRing.Aim` | an aim id |
+| `marks[].mark.around` | `WorldMarksRing.Around` | a placement id or a Text cell binding |
+| `marks[].ghost.aim` | `WorldMarksGhost.Aim` | an aim id |
 | `timeline.clocks[].anchor.curve` | `WorldClockAnchor.Curve` | exact rational coefficients |
 | `commands[].name` | `WorldConsoleCommand.Name` | a console verb name, in the command registry's namespace |
 | `commands[].help` | `WorldConsoleCommand.Help` | literal text |

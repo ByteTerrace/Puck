@@ -444,7 +444,7 @@ Values: `terminalLimit`, `terminalPart`.
 
 ## controls.puck
 
-Values: `mono`, `shownWhilePlaying`.
+Values: `mono`, `notInPictures`, `shownWhilePlaying`.
 
 ## displays.puck
 
@@ -466,7 +466,11 @@ Values: `standardWalker`, `townAreaTypes`.
 
 ## editor.puck
 
-Values: `buildKeys`, `buildPads`, `toggleSources`.
+| Declaration | What it does |
+|---|---|
+| `radians(degrees)` |  |
+
+Values: `toggleSources`, `buildSeats`, `buildEditsPerTick`, `mono`.
 
 ## flashlight.puck
 
@@ -1099,6 +1103,29 @@ Values: `nestedCadence`, `standardParking`, `qualityTiers`.
 
 Values: `questActive`, `questDone`, `questSetAside`, `shareAccepted`, `shareCompleted`, `shareUnqualified`.
 
+## rainfall.puck
+
+| Declaration | What it does |
+|---|---|
+| `rainRing(q, seed, turn)` | One drop's ring in a pool, as a height in [-1, 1] for a slope: 'q' in ring cells, 'turn' the shading clock in ring lifetimes. |
+| `rainOpen(overhead, cover)` | How open a surface is to the falling rain: 1 in the open, 0 under 'cover' metres of anything overhead. |
+| `wetted(dryRoughness, drySpecular, wetRoughness, wetSpecular, darken, cover, sides, lane = 4)` | The wet film on a row: placed after the row's own program in its 'shade' list, it darkens what that program wrote and sets the gloss between the row's dry values and the film's, by how wet the world is (render lane 'lane', 4 the first a world declares) and how open the surface is to the sky ('surface.overhead', the render's ground window). |
+| `pooled(wetSpecular, darken, standing, poolRoughness, rings, ringSize, ringTurns, cover, sides, seed, water, lane = 4, rainLane = 5)` | The standing water on a wetted row, placed after 'wetted': level ground pools, and a pool lies flat, mirrors, and carries the rings of the drops falling in it, as many as it is raining (render lane 'rainLane', the world's second). |
+| `rainWetted(base, wet = rainWet, lane = 4, rainLane = 5)` | A row the rain wets: 'base' with the film after its own program, and the pools after that where the look names the water they stand in ('wet.water'). |
+| `rainBead(q, seed, share, radius = 0.42)` | One bead standing on a pane, as a height in [0, 1]: 'q' in bead cells. |
+| `rainRun(across, along, turn, width, length, share, salt)` | One run sliding down a pane, as a height in [0, 1]: 'across' and 'along' are the point's metres across the pane's slope and down it, 'turn' the shading clock in slides. |
+| `beaded(beadSize, beads, runWidth, runLength, runTurns, runs, depth, cover, seed, lane = 4)` | The beading of a pane: placed after the pane's own program in its 'shade' list, it tilts the glass's normal by the drops standing on it and the runs sliding down it, so the pane bends what shows through it. |
+| `rainBeaded(base, look = rainBeads, lane = 4)` | A pane the rain beads: 'base', a glass row, with the beading after its own program. |
+| `rainfall(start = 1, downpour = 3, velocity = [-1.4, -9.5, 0.8], extent = [16, 10, 16], width = 0.006, exposure = 0.035, scatter = "#DDE6F2", phase = 0.6, seed = 7411, reach = 16, cell = 0.25, splash = 3, splashLife = 0.16, splashSpeed = 1.5, wetSeconds = 8, drySeconds = 180, mist = null, drips = 150, sound = null)` | The falling rain: streaks filling a cell about each view, falling at a large drop's terminal speed and leaning with the wind. |
+| `rainfallPatter(name, center, radius, inner = 0)` | The drumming of the rain on a cover, heard under it: three voices of drops striking at their own wandering rates, full within 'inner' metres of 'center' and gone at 'radius'. |
+| `rainfallDrips(name, from, to, floor = 0, depth = 0.06, gravity = 9.81, width = 0.01, exposure = 0.03, scatter = "#DDE6F2", phase = 0.6, seed = 0, splash = 2, splashLife = 0.14, splashSpeed = 1.1)` | The drips off one edge: an eave's lip, a sill, a beam. |
+| `rainfallRunoffFall(ends, span, cell)` | A fall as one fill: a row that starts at the fall's whole height and a stroke along the edge it falls to, whose soft edge, as wide as the lattice, ramps every cell down by its distance from that edge. |
+| `rainfallRunoffChannel(channel, step, base, units)` | A channel cut into the bed as strokes 'step' metres long at most, each deeper toward the channel's 'to' end than the last, from 'base' metres of bed. |
+| `rainfallRunoffRect(area, value)` | A rectangle of the lattice ({ minX, minZ, maxX, maxZ }) holding 'value'. |
+| `rainfallRunoff(origin, size, cell = 0.3, fall = [0, 0], relief = 0.02, hollow = 6, hollows = 0.6, channels = [], channelDepth = 0.15, channelStep = 1.5, drains = [], sheltered = [], inflow = 0.00001, wetSoak = 300, drySoak = 40, flow = 0.8, stepTicks = 2, rateHz = 30, seed = 0)` | The water the rain leaves on the ground: a ground lattice of 'cell'-metre cells over the rectangle from 'origin' ([x, y, z], its minimum corner) 'size' metres across ([x, z]), on which the rain gathers, runs downhill and leaves. |
+
+Values: `rainWet`, `rainfallRunoffUnits`, `rainBeads`.
+
 ## reach.puck
 
 | Declaration | What it does |
@@ -1194,12 +1221,14 @@ Values: `travelCurves`.
 | `shadeCellBorder(q, seed, width, bevel = 0.5, pixel = surface.footprint)` | Cellular pattern pieces over 'cells(q, seed)', which returns [F1, F2 - F1, id]: the distance to the nearest feature, the gap to the second nearest (0 on the borders between cells), and the cell's id in [0, 1); and over 'cellBorder(q, seed)', the true distance to the cell's border, where F2 - F1 only reads zero. |
 | `shadeCellId(q, seed)` | A per-cell value in [0, 1), constant over each cell: tile, cobble and scale colours. |
 | `shadePocks(q, seed, radius = 0.18, share = 0.7, lip = 0.3, pixel = surface.footprint)` | Pocks: small impact craters on flat ground, as a height in [-1, 'lip'] for 'relief'. |
+| `shadeDomes(q, seed)` | Domes: rounded stones packed edge to edge, as a height in [0, 1] for a slope. |
 | `shadeRamp(t, stops)` | A colour ramp: 'stops' is a list of { at, color } in rising 'at', and 't' picks the colour between the two stops around it, held at the ends. |
 | `shadeBrick(p, size, mortar, seed, bevel = 0.5, pixel = surface.footprint)` | Running-bond bricks on the plane of 'p''s x and y: 'size' is a brick [width, height] and 'mortar' the joint width, all in the same units as 'p'. |
 | `shadeBrickAt(q, joint, seed, ramp = 0.5)` | The bricks in brick units: 'joint' is the mortar's width in each axis's units and 'ramp' the edge's width as a share of the mortar's. |
 | `plain()` |  |
 | `paint(color)` |  |
 | `relief(height, amount = 1, steepest = 1.2, world = 1)` | Relief: the surface lit as if 'height' (a function of a point, in metres) raised it along its normal, by 'amount' times. |
+| `domed(size, depth, seed, steepest = 1.2)` | Level ground set with rounded stones ('shadeDomes'), each about 'size' metres across and 'depth' metres proud of its joints, laid in the world's horizontal plane. |
 | `crackFace(scale, seed, width, filterScale = 1)` | The colour a cell-crack relief or a brick relief carries, so the pattern reads in any light rather than only as the tilt 'relief' gives a lit face. |
 | `brickFace(size, mortar, seed, filterScale = 1, mortarColor = [0.55, 0.55, 0.52])` |  |
 | `celStep(x, threshold, softness, bands, k)` | 'bands' equal steps from 'threshold' up to 1, each 'softness' wide: 0 below the first, 1 above the last. |
@@ -1308,7 +1337,7 @@ Values: `sizeTunnelRock`, `sizeTunnelRockDeep`, `sizeTunnelFloor`, `sizeTunnelTr
 | `sunIlluminance(clock, peak = 100000)` | The sun's illuminance through the day, keyed every hour on 'clock': what 'dayCycle' keys the light named 'key' by. |
 | `nightStars(clock)` | The stars' opacity through the day, keyed on 'clock' at the hours of 'daySkyHours': what 'dayCycle' keys its star layer by. |
 | `sunDirection(h, heading, noonElevation)` | The direction the sun's light travels at clock hour 'h': due east of 'heading' degrees at six, 'noonElevation' degrees up at noon. |
-| `dayCycle(clock = "day", daySeconds = 1440, start = 10, noonElevation = 60, heading = 0, peak = 100000, noonColor = "#FFF0DC", horizonColor = "#FFB278", cloudiness = 0.25, cloudTier = low, daystar = null, sunDistance = 15000, sunRadius = 140, softness = 0.2, illuminance = null, moonPeak = 0.25, moonColor = "#C8D4FF", moonAngularRadius = 0.11, nightLuminance = 2, starLuminance = 2, starDensity = 48, starBrightness = 1.2, starSeed = 7, starOpacity = 0, bodies = [], space = [], airOpacity = 1, cloudOpacity = 1, otherLights = [], cloudScale = 2, cloudSoftness = 0.3)` | The time of day as one clock: a sun that circles the world once a day, and the sky about it ('clearDay''s gradient, disc and clouds, and stars that come out at night behind them), all on a state clock whose row of the same name holds the day's phase, advancing one day every 'daySeconds'. |
+| `dayCycle(clock = "day", daySeconds = 1440, start = 10, noonElevation = 60, heading = 0, peak = 100000, noonColor = "#FFF0DC", horizonColor = "#FFB278", cloudiness = 0.25, cloudTier = low, daystar = null, sunDistance = 15000, sunRadius = 140, softness = 0.2, illuminance = null, moonPeak = 0.25, moonColor = "#C8D4FF", moonAngularRadius = 0.11, nightLuminance = 2, starLuminance = 2, starDensity = 48, starBrightness = 1.2, starSeed = 7, starOpacity = 0, bodies = [], space = [], airOpacity = 1, cloudOpacity = 1, otherLights = [], cloudScale = 2, cloudSoftness = 0.3, cloudColor = "#FFFFFF")` | The time of day as one clock: a sun that circles the world once a day, and the sky about it ('clearDay''s gradient, disc and clouds, and stars that come out at night behind them), all on a state clock whose row of the same name holds the day's phase, advancing one day every 'daySeconds'. |
 | `clearDayAir()` | A clear day's air: a light fog in-scattering the sky, thin enough that terrain 500 to 750 m out keeps about two thirds of its light and a 6 km draw distance fades to sky. |
 | `overcastAir()` | An overcast day's air: a denser fog in-scattering the sky. |
 

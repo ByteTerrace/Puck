@@ -948,6 +948,32 @@ public static partial class WorldFactsCompiler {
             write: WorldDocumentWrite.UpsertHudPanel
         );
     }
+    // An aim's edit: the aim it names, the body it acts for, and a move's members, each compiled.
+    internal static IRuleEffect ResolveAimEdit(WorldAimEdit edit, string aim, StateChannelRef key, WorldAimTarget target, IReadOnlyList<ExpressionProgram?> members, string verb, string ruleName, WorldFactsCompileContext context) {
+        var index = -1;
+
+        for (var at = 0; (at < context.Definition.Aims.Count); at++) {
+            if (string.Equals(a: context.Definition.Aims[at]?.Id, b: aim, comparisonType: StringComparison.Ordinal)) { index = at; break; }
+        }
+        if (index < 0) {
+            throw new RuleException(detail: $"'{verb}' names aim '{aim}', which no aims row declares", refusal: WorldRuleRefusal.PlacementInvalid, ruleName: ruleName);
+        }
+        if ((edit == WorldAimEdit.Place) && (context.Definition.Aims[index]?.Rest is null)) {
+            throw new RuleException(detail: $"'{verb}' names aim '{aim}', which rests no creation", refusal: WorldRuleRefusal.PlacementInvalid, ruleName: ruleName);
+        }
+        if ((edit == WorldAimEdit.Move) && members.All(predicate: static member => (member is null))) {
+            throw new RuleException(detail: $"'{verb}' moves nothing: name at least one of x, y, z, yawDegrees and scale", refusal: RuleRefusal.EffectSourceAmbiguous, ruleName: ruleName);
+        }
+
+        var address = context.ResolveBodyAddress(reference: key, ruleName: ruleName, verb: verb);
+        var compiled = new CompiledProgram?[members.Count];
+
+        for (var at = 0; (at < members.Count); at++) {
+            compiled[at] = CompilePointAxis(axis: members[at], context: context, ruleName: ruleName, verb: verb);
+        }
+
+        return new WorldAimEditEffect(aim: index, body: (address.Key, address.KeyFrom), describe: $"{verb} {aim} body:{key}", edit: edit, members: compiled, target: target);
+    }
     internal static IRuleEffect ResolveUpsertPlacement(WorldEffect.UpsertPlacement effect, string ruleName, WorldFactsCompileContext context) {
         if (
             (effect.Placement is null) ||

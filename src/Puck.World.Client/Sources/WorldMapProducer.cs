@@ -89,86 +89,62 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
 
     // The drawn window round a focus for one map's settings; null while the client holds no field yet or before the
     // window's first tiles land. A new field, or a focus near the window's edge, starts a window round the focus and stops
-    // the derivation of the one before; the map already drawn stands until the new window's first drawing. A derivation
-    // that failed is kept as the feeds' fault until the next window.
+    // the derivation of the one before (WorldGroundWindow); the map already drawn stands until the new window's first
+    // drawing. A derivation that failed is kept as the feeds' fault until the next window.
     private WorldMap? MapNow(WorldMapSettings settings, Vector3 focus, out string? fault) {
         var key = new WindowKey(Cell: settings.CellOf(), Marks: MarksOf(settings: settings), Top: settings.Top);
 
         lock (m_gate) {
             if (!m_windows.TryGetValue(key: key, value: out var window)) {
-                window = new Window();
+                var made = new Window();
+
+                made.Landed = (heights, cancel) => Landed(cancel: cancel, heights: heights, key: key, window: made);
+                window = made;
                 m_windows.Add(key: key, value: window);
             }
             if (client.StaticField is { } field) {
-                // What the map shows round the body, each way, and a tile's room past it.
-                var reach = ((MathF.Max(x: settings.Span, y: ((settings.Span * settings.Height) / Math.Max(val1: 1, val2: settings.Width))) / 2f) + (WorldGroundHeights.TileColumns * key.Cell));
+                // What the map shows round the body, each way, and a tile's room past it; a window round the body takes
+                // its place once the body has walked half a tile.
+                var tile = (WorldGroundHeights.TileColumns * key.Cell);
+                var reach = new WorldGroundReach(Bottom: Bottom, Cell: key.Cell, Top: key.Top,
+                    Reach: ((MathF.Max(x: settings.Span, y: ((settings.Span * settings.Height) / Math.Max(val1: 1, val2: settings.Width))) / 2f) + tile), Slack: (tile / 2f));
+                var fresh = !ReferenceEquals(objA: field, objB: window.Ground.Field);
 
-                if (!ReferenceEquals(objA: field, objB: window.Field) || !Holds(focus: focus, reach: (reach - ((WorldGroundHeights.TileColumns * key.Cell) / 2f)), window: window.Grid)) {
-                    Restart(field: field, focus: focus, key: key, reach: reach, window: window);
+                window.Definition = client.Definition;
+                if (window.Ground.Follow(field: field, focus: focus, landed: window.Landed!, reach: reach)) {
+                    window.Drawn = Stopwatch.GetTimestamp();
+                    // A new field draws its colours afresh.
+                    if (fresh) { window.Ramp = null; }
                 }
             }
-            fault = window.Fault;
+            fault = ((window.Ground.Fault is { } failure) ? $"the world map could not be drawn: {failure}" : null);
 
             return window.Map;
         }
     }
-    // Whether a window holds the square of a reach either side of a focus.
-    private static bool Holds(WorldGroundGrid window, Vector3 focus, float reach) =>
-        ((window.Width > 0) && ((focus.X - reach) >= window.MinX) && ((focus.Z - reach) >= window.MinZ) &&
-            ((focus.X + reach) <= (window.MinX + (window.Width * window.Cell))) && ((focus.Z + reach) <= (window.MinZ + (window.Height * window.Cell))));
-    // Starts a window round a focus over a field, stopping the one before. A new field draws its colours afresh.
-    private void Restart(Window window, WindowKey key, WorldQueryField field, Vector3 focus, float reach) {
-        var definition = client.Definition;
-        var grid = WorldGroundGrid.Aligned(bottom: Bottom, cell: key.Cell, maxX: (focus.X + reach), maxZ: (focus.Z + reach), minX: (focus.X - reach), minZ: (focus.Z - reach), top: key.Top);
+    // Draws a window's ground as its tiles land, at most every RedrawInterval, and once when the last has. The first
+    // window a field fills fixes the colours' heights.
+    private void Landed(Window window, WindowKey key, WorldGroundHeights heights, CancellationToken cancel) {
+        var grid = heights.Grid;
         var request = new WorldMapRequest(Marks: key.Marks, MaxX: (grid.MinX + (grid.Width * grid.Cell)), MaxZ: (grid.MinZ + (grid.Height * grid.Cell)), MinX: grid.MinX, MinZ: grid.MinZ, Scatter: false, Top: key.Top);
+        (float Low, float High)? ramp;
+        WorldDefinition? definition;
 
-        if (!ReferenceEquals(objA: field, objB: window.Field)) { window.Ramp = null; }
-        window.Field = field;
-        window.Grid = grid;
-        window.Fault = null;
-        window.Cancel?.Cancel();
-        window.Cancel?.Dispose();
-        window.Cancel = new CancellationTokenSource();
+        if (!heights.Complete) {
+            var last = Interlocked.Read(location: ref window.Drawn);
 
-        var cancel = window.Cancel.Token;
-
-        _ = Task.Run(action: () => {
-            try {
-                Derive(cancel: cancel, definition: definition, field: field, focus: new Vector2(x: focus.X, y: focus.Z), grid: grid, request: request, window: window);
-            } catch (Exception exception) when ((exception is not OperationCanceledException)) {
-                lock (m_gate) {
-                    if (!cancel.IsCancellationRequested) { window.Fault = $"the world map could not be drawn: {exception.Message}"; }
-                }
-            }
-        }, cancellationToken: cancel);
-    }
-    // Derives a window's ground nearest the focus first, drawing it again at most every RedrawInterval as tiles land and
-    // once when the last has. The first window a field fills fixes the colours' heights.
-    private void Derive(Window window, WorldDefinition definition, WorldQueryField field, WorldGroundGrid grid, Vector2 focus, WorldMapRequest request, CancellationToken cancel) {
-        var drawn = Stopwatch.GetTimestamp();
-
-        var ground = WorldGroundHeights.Derive(
-            cancel: cancel,
-            focus: focus,
-            grid: grid,
-            ground: WorldMap.GroundOf(field: field),
-            landed: heights => {
-                var last = Interlocked.Read(location: ref drawn);
-
-                if (heights.Complete || (Stopwatch.GetElapsedTime(startingTimestamp: last) < RedrawInterval) || (Interlocked.CompareExchange(comparand: last, location1: ref drawn, value: Stopwatch.GetTimestamp()) != last)) {
-                    return;
-                }
-                Publish(cancel: cancel, map: WorldMap.Draw(cameras: [], definition: definition, ground: heights, ramp: window.Ramp, request: request), window: window);
-            },
-            workers: request.Workers
-        );
-
-        lock (m_gate) {
-            if (!cancel.IsCancellationRequested) { window.Ramp ??= WorldMap.RampOf(heights: ground.Heights); }
+            if ((Stopwatch.GetElapsedTime(startingTimestamp: last) < RedrawInterval) || (Interlocked.CompareExchange(comparand: last, location1: ref window.Drawn, value: Stopwatch.GetTimestamp()) != last)) { return; }
         }
-        Publish(cancel: cancel, map: WorldMap.Draw(cameras: [], definition: definition, ground: ground, ramp: window.Ramp, request: request), window: window);
-    }
-    private void Publish(Window window, WorldMap map, CancellationToken cancel) {
+        lock (m_gate) {
+            if (cancel.IsCancellationRequested) { return; }
+            if (heights.Complete) { window.Ramp ??= WorldMap.RampOf(heights: heights.Heights); }
+            ramp = window.Ramp;
+            definition = window.Definition;
+        }
+        if (definition is null) { return; }
+
+        var map = WorldMap.Draw(cameras: [], definition: definition, ground: heights, ramp: ramp, request: request);
+
         lock (m_gate) {
             if (!cancel.IsCancellationRequested) { window.Map = map; }
         }
@@ -190,15 +166,16 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
 
     // What a window is shared by: the column edge, top and marks of the feeds that read it.
     private readonly record struct WindowKey(float Cell, float Top, WorldMapMarks Marks);
-    // One window's state, guarded by the producer's gate: the field and lattice window it derives, its derivation, its
-    // latest drawing, the heights its colours run across, and why it failed.
+    // One window's state: the ground window it follows and what its landings call, when its drawing was last started
+    // (a Stopwatch timestamp, exchanged between the derivation's threads), and, guarded by the producer's gate, the
+    // definition its marks are drawn from, its latest drawing and the heights its colours run across.
     private sealed class Window {
-        public WorldQueryField? Field;
-        public WorldGroundGrid Grid;
-        public CancellationTokenSource? Cancel;
+        public readonly WorldGroundWindow Ground = new();
+        public Action<WorldGroundHeights, CancellationToken>? Landed;
+        public long Drawn;
+        public WorldDefinition? Definition;
         public WorldMap? Map;
         public (float Low, float High)? Ramp;
-        public string? Fault;
     }
     // One minimap: its pixels, written for every tick its source instance converts.
     private sealed class Feed(WorldMapProducer owner, WorldMapSettings settings) : WorldBgraUploadFeed(

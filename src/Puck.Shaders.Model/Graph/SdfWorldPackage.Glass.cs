@@ -82,10 +82,11 @@ public static partial class SdfWorldPackage {
     /// <summary>The words the glass sums hold for one slot: its header and a tile's pixels' sums. <c>SdfIsaHlsl</c>
     /// generates it as <c>SDF_GLASS_SLOT_WORDS</c>.</summary>
     public const uint GlassSlotWords = (GlassSlotHeaderWords + (GlassTilePixels * GlassSumWords));
-    /// <summary>The words of one glass image slot: three a pixel, its colour as four halves in two, then its sky filter
-    /// with a bit marking the presence of a transparent surface or medium.
-    /// <c>SdfIsaHlsl</c> generates it as <c>SDF_GLASS_IMAGE_SLOT_WORDS</c>.</summary>
-    public const uint GlassImageSlotWords = (3 * GlassTilePixels);
+    /// <summary>The words of one glass image slot: five a pixel, its colour as four halves in two, its sky filter with a
+    /// bit marking the presence of a transparent surface or medium, then two through words (where the glass starts along
+    /// the ray, where its refraction sends the ray, how wide its frost blurs and how much it passes), by which the composite
+    /// shows a particle behind the glass. <c>SdfIsaHlsl</c> generates it as <c>SDF_GLASS_IMAGE_SLOT_WORDS</c>.</summary>
+    public const uint GlassImageSlotWords = (5 * GlassTilePixels);
     /// <summary>The share of the render grid's tiles one step of the glass pool's capacity is, and so the least it holds
     /// while a view's program has glass: the pool is fitted in whole steps, so a bound that moves a little fits the same
     /// size (<c>SdfGlassPool</c>).</summary>

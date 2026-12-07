@@ -21,6 +21,9 @@ public enum OverlayFact : byte {
     /// <summary>The seat is captured on a screen it engaged, and its view shows that screen's picture alone (not the held
     /// view of a carried screen, nor the room after <c>player.frame</c>).</summary>
     ScreenFramed,
+    /// <summary>A capture of the composed frame is armed (<c>world.screenshot</c>, a scheduled capture), so an element
+    /// whose condition excludes this fact is left out of the picture; it reads alike for every seat.</summary>
+    FrameCapture,
 }
 /// <summary>Who a subject-bearing presentation predicate is about — a seat's avatar, a placement, an entity, or a
 /// quantifier over seats or speakers. Presentation-only: a subject resolves to a body through the seat's perceived

@@ -641,8 +641,8 @@ public static class WorldBootComposition {
         services.AddSingleton<ICommandModule, WorldRowCommandModule>();
         services.AddSingleton<ICommandModule, WorldSculptCommandModule>();
         services.AddSingleton<ICommandModule, WorldShapeLawCommandModule>();
-        // world.grid/world.snap move a seat's editor state; world.place/.nudge/.turn edit placements through the
-        // same section upsert and window guard world.row.set uses.
+        // The construction tool's build.* verbs edit placements through the same section upsert and window guard
+        // world.row.set uses.
         services.AddSingleton<ICommandModule, WorldEditorCommandModule>();
         services.AddSingleton(implementationFactory: static sp => new WorldGpuTiming(
             probe: sp.GetService<WorldRenderProbe>(),
@@ -1072,7 +1072,8 @@ public static class WorldBootComposition {
             wheel: () => sp.GetService<WorldWheelFeed>(),
             pointer: sp.GetService<WorldPointer>(),
             consoles: sp.GetService<IConsoleSessions>(),
-            readings: sp.GetRequiredService<PresentationReadings>()
+            readings: sp.GetRequiredService<PresentationReadings>(),
+            captures: sp.GetService<WorldRenderProbe>()
         ));
         services.AddSingleton<IOverlayPredicateEvaluator>(implementationFactory: static sp => sp.GetRequiredService<WorldOverlayFacts>());
         services.AddSingleton<WorldBindingBarControl>();
@@ -1916,6 +1917,7 @@ public static class WorldBootComposition {
         // snapshots, so the seat verbs quantize it into the seat's intent on every tick. A route run yields the seats it
         // plays from it (WorldPointerRayCapture.YieldSeat), so a played seat's input is the route's alone.
         services.AddSingleton(implementationFactory: static sp => new WorldPointerRayCapture(
+            aim: sp.GetRequiredService<WorldEditorPointer>().Aim,
             contacts: sp.GetRequiredService<WorldContacts>(),
             definition: () => sp.GetRequiredService<WorldClient>().Definition,
             pointer: sp.GetRequiredService<WorldPointer>(),
@@ -2021,7 +2023,6 @@ public static class WorldBootComposition {
         services.AddSingleton(implementationFactory: static sp => new WorldOverlayFeed(
             bindingBar: sp.GetRequiredService<WorldBindingBarControl>(),
             bindings: sp.GetRequiredService<WorldSeatBindings>(),
-            editor: sp.GetRequiredService<WorldEditorSeats>(),
             gamepads: sp.GetService<GamepadManager>(),
             icons: sp.GetRequiredService<WorldIconTable>(),
             roster: sp.GetRequiredService<PlayerRoster>(),

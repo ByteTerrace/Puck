@@ -5,7 +5,6 @@ using Puck.World.Protocol;
 namespace Puck.World;
 
 internal sealed partial class PlayerCommandModule {
-    private static readonly CommandForms PlayerBuildForms = CommandForms.Of(verb: WorldEditorBindings.ToggleCommand, SeatForm);
     private static readonly CommandForms PlayerFrameForms = CommandForms.Of(verb: FrameCommand, SeatForm);
     private static readonly CommandForms PlayerModeForms = CommandForms.Of(verb: ModeCommand, "<family> <state> [seat]", "<family> [seat]");
     private static readonly CommandForms PlayerCameraForms = CommandForms.Of(verb: CameraCommand, SeatForm);
@@ -192,47 +191,7 @@ internal sealed partial class PlayerCommandModule {
             verb: FrameCommand
         );
     }
-    // The no-token build toggle a key or button fires: the seat's editor family flips between play and build through
-    // the same ApplyMode player.mode editor takes. A seat whose principal may not change the placements still builds,
-    // and the echo says it is read-only, as its refused edits will.
-    private CommandResult BuildHandler(CommandContext context, WireArgs args) {
-        var (slot, error) = SeatCommandArgs.ResolveSlot(
-            args: in args,
-            at: 0,
-            context: context,
-            verb: WorldEditorBindings.ToggleCommand
-        );
-
-        if (error is { } resolveError) {
-            return resolveError;
-        }
-
-        if (m_seatBindings.EditorMode(slot) is not { } mode ||
-            m_seatBindings.TryResolveMode(slot, mode.Family) is not { } family ||
-            family.States.FirstOrDefault(state => state.Name == mode.ActiveState) is not { } target) {
-            return CommandResult.Error(output: $"[{WorldEditorBindings.ToggleCommand}: the routed world has no editor mode]");
-        }
-
-        var result = ApplyMode(context, family, target, slot, WorldEditorBindings.ToggleCommand, toggle: true);
-
-        return ((m_seatBindings.IsBuilding(slot: slot) && !m_server.Grants.Allows(
-            capability: WorldCapability.Mutate,
-            principal: context.Principal,
-            subject: GrantSubject.Section(section: WorldSection.Placements)
-        ).IsAllowed)
-            ? (result with { Output = $"{result.Output}\n[{WorldEditorBindings.ToggleCommand}: read-only — {context.Principal.Describe()} cannot mutate placements]" })
-            : result);
-    }
     private IEnumerable<CommandDefinition> ModeVerbs() {
-        yield return CommandDefinition.WithWireArgs(
-            audience: CommandAudience.Anyone,
-            bindability: CommandBindability.Bindable,
-            name: WorldEditorBindings.ToggleCommand,
-            description: $"Toggles the routed world’s authored editor mode. {PlayerBuildForms.Spelling} (seat 1..{PlayerRoster.MaxSlots}, default 1).",
-            forms: PlayerBuildForms,
-            handler: BuildHandler,
-            routing: CommandRouting.Simulation
-        );
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,

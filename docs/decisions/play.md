@@ -441,27 +441,25 @@ the door it sets the traveller down out of as that face's frame
 (`WorldTransferReservationReply.CounterpartFrame`), so the returning host
 needs no copy of its document. An origin no row vouches for, one that refuses
 the return for good, or one that cannot be reached sends the traveller through
-the door's `fallback`, narrating why, so a gone or unknown origin never
-strands it and a forged record steers no host into dialling anywhere.
+the door's `fallback`, narrating why, so a forged record steers no host into
+dialling anywhere.
 
-The invariant, and its one door: **a world lands a return only for a member
-whose departure it recorded, at a later epoch than it recorded.** The record
-is only as honest as the last authority that sent the traveller, so a forged
-one could name a world that never sent it and have an honest host deliver it
-there. A return reservation says it is one
-(`WorldTransferReservationRequest.ReturnsToOrigin`). Every departure detaches
-through `WorldServer.DetachForTransfer` (a crossing log's redo of a departure
-included), which records the incarnation and the epoch it left at in the
-escrow's departure table; a rollback that restores the body, a landing back
-here and the traveller's retirement forget it. The escrow lands each member of
-a return, companions included, only through `WorldTransferEscrow.Departed`:
-a namespace match is no evidence, an incarnation never sent away is refused,
-and so is one replaying the epoch it left at. The epoch is compared rather
-than matched because a traveller that walked on across seams carries a later
-epoch and no further door, and still comes back honestly. A companion coming
-home is decided by home's custody records instead, which bind custodian and
-epoch exactly. The table rides the escrow checkpoint, so a replay on either
-side decides the same without the other host.
+Whether the world a return or a fallback reaches lands the traveller is
+custody's question, decided in
+[every arrival is decided by custody records](worlds-and-federation.md#every-arrival-is-decided-by-custody-records-at-one-door).
+A world lands a traveller it minted only from the custodian its own record
+names, and a traveller it did not mint only from the world that minted it. So
+a fallback lands a traveller the fallback's world minted, or one the sending
+world minted, and refuses any other: a traveller from a third world is a
+chain, which no world lands until custody is signed. A refused fallback
+leaves the traveller where it stands, the door does what its `onRefused` says
+(the standard's door turns the traveller back as a mirror), and the refusal is
+narrated. The moon's frame shows it: a traveller from the world-link lab
+whose lab has stopped is offered to the debug world, refused there, and stays
+on the moon. That door is designed and not built. What is built is the
+escrow's departure table (`WorldTransferEscrow.Departed`), which records that
+an incarnation left and at what epoch, binds the return to no custodian, and
+lands any traveller that does not call itself a return.
 
 Designed, not built (the engine lacks each piece named here):
 

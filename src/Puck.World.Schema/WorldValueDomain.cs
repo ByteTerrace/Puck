@@ -58,6 +58,10 @@ public static class WorldValueFields {
     private const string PowerWhy = "a luminous power in lumens";
     private const string TemperatureWhy = "a colour temperature in kelvin, on the black-body locus between a candle's and a blue sky's";
 
+    /// <summary>A particle emitter's density, in particles per cubic metre.</summary>
+    public static WorldValueField ParticleDensity { get; } = new(typeof(WorldRenderParticles), nameof(WorldRenderParticles.Density), WorldValueDomain.NonNegative);
+    /// <summary>The luminance, in nits, a particle emits a colour of one at.</summary>
+    public static WorldValueField ParticleLuminance { get; } = new(typeof(WorldRenderParticles), nameof(WorldRenderParticles.Luminance), Luminance, Why: LuminanceWhy);
     /// <summary>A world render lane, an anonymous number the world's materials and volumes read.</summary>
     public static WorldValueField RenderLane { get; } = new(typeof(WorldRenderLane), nameof(WorldRenderLane.Value), WorldValueDomain.Finite);
     /// <summary>Explicit diffuse light admitted to indirect transport.</summary>
@@ -441,6 +445,8 @@ public static class WorldValueFields {
         SkyLayerLuminance,
         FogLuminance,
         MediumLuminance,
+        ParticleDensity,
+        ParticleLuminance,
         OccluderRadius,
         OccluderWeight,
         CurvatureCavity,

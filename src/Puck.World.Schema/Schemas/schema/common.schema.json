@@ -5103,7 +5103,8 @@
         "WheelOpen",
         "ConsoleOpen",
         "SeatCameraApplication",
-        "ScreenFramed"
+        "ScreenFramed",
+        "FrameCapture"
       ],
       "title": "OverlayFact",
       "x-enumDescriptions": {
@@ -5112,7 +5113,8 @@
         "WheelOpen": "The seat\u0027s binding wheel is open.",
         "ConsoleOpen": "The seat\u0027s console is open.",
         "SeatCameraApplication": "A seat mode selects a view program (see Camera).",
-        "ScreenFramed": "The seat is captured on a screen it engaged, and its view shows that screen\u0027s picture alone (not the held view of a carried screen, nor the room after player.frame)."
+        "ScreenFramed": "The seat is captured on a screen it engaged, and its view shows that screen\u0027s picture alone (not the held view of a carried screen, nor the room after player.frame).",
+        "FrameCapture": "A capture of the composed frame is armed (world.screenshot, a scheduled capture), so an element whose condition excludes this fact is left out of the picture; it reads alike for every seat."
       }
     },
     "OverlayPredicateNow": {
@@ -12273,6 +12275,119 @@
       "additionalProperties": false,
       "title": "WorldEffectUpsertPlacement"
     },
+    "WorldEffectAimPlace": {
+      "description": "Puts down what an aim rests for a body (WorldAim): the creation where it rests, at its yaw and scale, with its template\u0027s solidity, under the id aimName(\u003Caim\u003E, \u003Cbody\u003E, mint) names. The edit is the body\u0027s own: it is admitted under the principal that drives the body, as that principal\u0027s own edits are, and that principal\u0027s world.undo takes it back. The effect refuses when the aim rests nothing.",
+      "properties": {
+        "$type": {
+          "const": "aimPlace"
+        },
+        "aim": {
+          "description": "The aim\u0027s id.",
+          "type": "string"
+        },
+        "key": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The body \u2014 an index, a $cell: indirection, or a bound key."
+        }
+      },
+      "required": [
+        "aim",
+        "key"
+      ],
+      "additionalProperties": false,
+      "title": "WorldEffectAimPlace"
+    },
+    "WorldAimTarget": {
+      "description": "Which placement an aim\u0027s edit acts on.",
+      "enum": [
+        "Aimed",
+        "Current"
+      ],
+      "title": "WorldAimTarget",
+      "x-enumDescriptions": {
+        "Aimed": "The placement the aim meets.",
+        "Current": "The aim\u0027s current placement (Current)."
+      }
+    },
+    "WorldEffectAimRemove": {
+      "description": "Removes a placement an aim names for a body, as the body\u0027s own edit (AimPlace); it refuses when the aim names none.",
+      "properties": {
+        "$type": {
+          "const": "aimRemove"
+        },
+        "aim": {
+          "description": "The aim\u0027s id.",
+          "type": "string"
+        },
+        "key": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The body \u2014 an index, a $cell: indirection, or a bound key."
+        },
+        "target": {
+          "$ref": "#/$defs/WorldAimTarget",
+          "description": "Which placement: the one the aim meets, or the aim\u0027s current one.",
+          "default": "Aimed"
+        }
+      },
+      "required": [
+        "aim",
+        "key"
+      ],
+      "additionalProperties": false,
+      "title": "WorldEffectAimRemove"
+    },
+    "WorldEffectAimMove": {
+      "description": "Moves, turns or scales a placement an aim names for a body, as the body\u0027s own edit (AimPlace): each member authored replaces the placement\u0027s own, evaluated when the effect fires, and a position is in the world\u0027s space whatever frame the placement is authored in. It refuses when the aim names none.",
+      "properties": {
+        "$type": {
+          "const": "aimMove"
+        },
+        "aim": {
+          "description": "The aim\u0027s id.",
+          "type": "string"
+        },
+        "key": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The body \u2014 an index, a $cell: indirection, or a bound key."
+        },
+        "target": {
+          "$ref": "#/$defs/WorldAimTarget",
+          "description": "Which placement: the aim\u0027s current one, or the one it meets.",
+          "default": "Current"
+        },
+        "x": {
+          "$ref": "#/$defs/ExpressionProgramNonNullable2",
+          "description": "The new x, in metres.",
+          "default": null
+        },
+        "y": {
+          "$ref": "#/$defs/ExpressionProgramNonNullable2",
+          "description": "The new y, in metres.",
+          "default": null
+        },
+        "z": {
+          "$ref": "#/$defs/ExpressionProgramNonNullable2",
+          "description": "The new z, in metres.",
+          "default": null
+        },
+        "yawDegrees": {
+          "$ref": "#/$defs/ExpressionProgramNonNullable2",
+          "description": "The new yaw, in degrees.",
+          "default": null
+        },
+        "scale": {
+          "$ref": "#/$defs/ExpressionProgramNonNullable2",
+          "description": "The new uniform scale; positive.",
+          "default": null
+        }
+      },
+      "required": [
+        "aim",
+        "key"
+      ],
+      "additionalProperties": false,
+      "title": "WorldEffectAimMove"
+    },
     "WorldEffectRemovePlacement": {
       "description": "Removes a placement document row by id; inside a transaction it must sit in the closing suffix.",
       "properties": {
@@ -12782,6 +12897,15 @@
           "$ref": "#/$defs/WorldEffectUpsertPlacement"
         },
         {
+          "$ref": "#/$defs/WorldEffectAimPlace"
+        },
+        {
+          "$ref": "#/$defs/WorldEffectAimRemove"
+        },
+        {
+          "$ref": "#/$defs/WorldEffectAimMove"
+        },
+        {
           "$ref": "#/$defs/WorldEffectRemovePlacement"
         },
         {
@@ -13086,7 +13210,16 @@
       ],
       "properties": {
         "sources": {
-          "$ref": "#/$defs/StringListNullable"
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         },
         "command": {
           "type": [
@@ -13201,127 +13334,6 @@
       "additionalProperties": false,
       "title": "BindingPageDefinition"
     },
-    "WorldBindingBarBank": {
-      "description": "One stacked binding-bar bank: what it is \u2014 the page it renders and its opacities. Several banks of the same slot set render simultaneously, each showing what that bank\u0027s OWN page binds. Where a bank sits, and which plates it shows, is each layout\u0027s banks table\u0027s to say; draw order is this list\u0027s order (later draws on top).",
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "id": {
-          "description": "The bank\u0027s stable id \u2014 its mutation address and its key in every layout\u0027s bank table.",
-          "type": "string"
-        },
-        "pageId": {
-          "description": "The BindingPageDefinition.Id this bank renders \u2014 validated to exist somewhere in the composed binding profile. A context overlay (a board\u0027s) replaces only the pages it declares, so a page no bank names can be active: it renders in the first bank whose page the same held modifiers select. The board\u0027s resting page takes the resting page\u0027s bank, the pages it leaves to the player stay in their own banks, and the bar\u0027s layout and model stay as the seat set them.",
-          "type": "string"
-        },
-        "alpha": {
-          "description": "This bank\u0027s opacity when it is NOT the seat\u0027s currently active page.",
-          "type": "number"
-        },
-        "activeAlpha": {
-          "description": "This bank\u0027s opacity when it IS the seat\u0027s currently active page; null draws fully opaque (1.0) while active.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
-        }
-      },
-      "required": [
-        "id",
-        "pageId",
-        "alpha"
-      ],
-      "additionalProperties": false,
-      "title": "WorldBindingBarBank"
-    },
-    "WorldBindingBarBankList": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/WorldBindingBarBank"
-      }
-    },
-    "WorldBindingBarSlotPlacement": {
-      "description": "One physical control\u0027s plate on a bank, in button pitches from the bank\u0027s anchor \u2014 x right, y UP.",
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "source": {
-          "description": "The physical control\u0027s input source id (a slotSet member).",
-          "type": "string"
-        },
-        "x": {
-          "description": "Pitches right of the anchor (negative = left).",
-          "type": "number"
-        },
-        "y": {
-          "description": "Pitches above the anchor (negative = below).",
-          "type": "number"
-        },
-        "badge": {
-          "description": "Where the plate\u0027s physical-button badge sits, [x, y] as signed multiples of the layout\u0027s glyph offset: \u002B1 right / up, \u22121 left / down, 0 centered. A plate in a cluster points its badge outward \u2014 a d-pad\u0027s up button badges up, its left button left \u2014 so the badge never lands on a neighbour. null is the up-right corner, [1, 1].",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number"
-          },
-          "default": null
-        }
-      },
-      "required": [
-        "source",
-        "x",
-        "y"
-      ],
-      "additionalProperties": false,
-      "title": "WorldBindingBarSlotPlacement"
-    },
-    "WorldBindingBarPiece": {
-      "description": "One placed table: a named table of the layout, moved by At.",
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "table": {
-          "description": "The key of a table in the layout\u0027s tables.",
-          "type": "string"
-        },
-        "at": {
-          "description": "The displacement, [x, y] in button pitches (x right, y up); null is none.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number"
-          },
-          "default": null
-        },
-        "badge": {
-          "description": "A badge direction for every plate of this piece, overriding the table rows\u0027; see Badge. null keeps each row\u0027s own.",
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number"
-          },
-          "default": null
-        }
-      },
-      "required": [
-        "table"
-      ],
-      "additionalProperties": false,
-      "title": "WorldBindingBarPiece"
-    },
     "BindingBarEdge": {
       "enum": [
         "Bottom",
@@ -13351,189 +13363,6 @@
       },
       "additionalProperties": false,
       "title": "WorldBindingBarAnchor"
-    },
-    "WorldBindingBarBankPlacement": {
-      "description": "One bank\u0027s place on a layout \u2014 a bank is a bar: where it hangs and the pieces it is made of. A control in the slot set that no piece places is not shown on this bank; a source placed by two pieces takes the later one.",
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "pieces": {
-          "description": "The placed tables, in order.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/WorldBindingBarPiece"
-          }
-        },
-        "anchor": {
-          "$ref": "#/$defs/WorldBindingBarAnchor",
-          "description": "Where this bank hangs, or null to share the layout\u0027s anchor (and so its frame: the pieces then nest against the other banks there).",
-          "default": null
-        }
-      },
-      "required": [
-        "pieces"
-      ],
-      "additionalProperties": false,
-      "title": "WorldBindingBarBankPlacement"
-    },
-    "WorldBindingBarLayout": {
-      "description": "The authored layout of one on-screen binding bar: its tables, its banks, and its size tuning. Every tuning field is an optional override of the engine\u0027s resolved default (the Default* constants below): lengths are fractions of the seat viewport\u0027s height, every *Ratio is a multiple of the button size, and every *MinPx is a device-pixel floor.",
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "tables": {
-          "description": "The plate tables by name \u2014 a cross, a strip, a column \u2014 each authored once and placed by the banks\u0027 pieces as many times as the layout needs.",
-          "type": [
-            "object",
-            "null"
-          ],
-          "additionalProperties": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "$ref": "#/$defs/WorldBindingBarSlotPlacement"
-            }
-          },
-          "default": null
-        },
-        "banks": {
-          "description": "Where each bank sits and what it shows, by bank id. A bank with no row here is not drawn in this layout.",
-          "type": [
-            "object",
-            "null"
-          ],
-          "additionalProperties": {
-            "$ref": "#/$defs/WorldBindingBarBankPlacement"
-          },
-          "default": null
-        },
-        "anchor": {
-          "$ref": "#/$defs/WorldBindingBarAnchor",
-          "description": "Where the bar\u0027s own anchor (the modifier row, page label, chord hints) hangs, and the anchor every bank without its own shares.",
-          "default": null
-        },
-        "buttonSize": {
-          "description": "The slot-plate size at most: the writer shrinks it so every anchor group fits its seat region, and a seat\u0027s stored bar scale multiplies it.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
-        },
-        "glyphOffsetRatio": {
-          "description": "The badge\u0027s offset as a fraction of ButtonSize \u2014 each plate\u0027s badge takes its own signed multiples of it (Badge).",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
-        },
-        "glyphSizeRatio": {
-          "description": "The badge\u0027s size as a fraction of ButtonSize.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
-        },
-        "modifierHalfRatio": {
-          "description": "The modifier indicator\u0027s plate half-extent, in button sizes.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
-        },
-        "modifierSpacingRatio": {
-          "description": "The modifier indicators\u0027 pitch, in button sizes.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
-        },
-        "modifierGlyphRatio": {
-          "description": "The modifier badge\u0027s half-extent, as a fraction of the modifier plate half.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
-        },
-        "labelCellRatio": {
-          "description": "The page label\u0027s glyph-cell height, as a fraction of the modifier plate half.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
-        },
-        "labelCellMinPx": {
-          "description": "The page label\u0027s glyph-cell floor, px.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
-        },
-        "labelGapRatio": {
-          "description": "The page label\u0027s drop below the anchor, as a fraction of the modifier plate half.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
-        },
-        "hintCellRatio": {
-          "description": "A chord-hint line\u0027s glyph-cell height, as a fraction of the modifier plate half.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
-        },
-        "hintCellMinPx": {
-          "description": "A chord-hint line\u0027s glyph-cell floor, px.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
-        },
-        "hintLineStepRatio": {
-          "description": "The chord-hint line pitch, as a fraction of the hint cell height.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
-        },
-        "hintBaseGapRatio": {
-          "description": "The hint stack\u0027s lift above the anchor, as a fraction of the modifier plate half.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "default": null
-        }
-      },
-      "additionalProperties": false,
-      "title": "WorldBindingBarLayout"
-    },
-    "IReadOnlyDictionaryStringWorldBindingBarLayout": {
-      "type": [
-        "object",
-        "null"
-      ],
-      "additionalProperties": {
-        "$ref": "#/$defs/WorldBindingBarLayout"
-      }
     },
     "WorldPlacementResponseConditionStateConditionNullable": {
       "description": "A state-cell condition: compares State\u0027s cell (its slot cell when Key is absent, else the cell at Key) against Value, or \u2014 when ComparandState is authored instead \u2014 against another declared row\u0027s cell, read live at the same evaluation. Exactly one of Value and ComparandState may be present, the same one-comparand rule CompareState already enforces for a rule\u0027s own gate \u2014 this facet reuses that field convention rather than inventing a second reading of \u0022compare a state cell.\u0022 Independent of the placement\u0027s position, and of whether the document declares a fields section at all.",
@@ -17238,6 +17067,50 @@
         }
       ],
       "title": "CellSetExpression"
+    },
+    "WorldMarksRing": {
+      "description": "A ring a seat\u0027s view draws on the surfaces about a footprint: an aim\u0027s, or a placement\u0027s.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "The ring\u0027s display-linear colour."
+        },
+        "opacity": {
+          "description": "How far the ring covers the pixel under it, from zero to one.",
+          "type": "number"
+        },
+        "aim": {
+          "description": "An aim: the ring stands where its creation would rest, sized to it, else about the placement its aim meets.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "around": {
+          "description": "A placement (an id or a Text cell binding): the ring stands about its footprint at its base, through the footprint\u0027s corners.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "widen": {
+          "description": "How much wider than the footprint\u0027s corners the ring stands; positive.",
+          "type": "number",
+          "default": 1
+        }
+      },
+      "required": [
+        "color",
+        "opacity"
+      ],
+      "additionalProperties": false,
+      "title": "WorldMarksRing"
     },
     "CellSetExpressionNullable2": {
       "description": "The boolean-closed cell-set vocabulary: the same operators a pattern spells over a word, spelled over the positions of a family, a board, or a zone. Every expression lowers to one CellSet whose width is the carrier\u0027s own.",

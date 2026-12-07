@@ -38,6 +38,7 @@
 #include "../isa/sdf-render.hlsli"
 #include "Shared/half-code.hlsli"
 #include "sdf-glass-bounds.hlsli"
+#include "sdf-glass-sky-filter.hlsli"
 
 #define SDF_GLASS_TILE_EDGE SDF_VISIBILITY_GROUP_EDGE
 #define SDF_GLASS_TILE_PIXELS (SDF_GLASS_TILE_EDGE * SDF_GLASS_TILE_EDGE)
@@ -47,11 +48,15 @@
 #if ((SDF_GLASS_BLOCK_TILES * SDF_GLASS_TILE_EDGE) != (SDF_VISIBILITY_GROUP_EDGE * SDF_VIEWS_PROBE_RATE)) || ((SDF_GLASS_TILE_EDGE % SDF_VIEWS_PROBE_RATE) != 0)
 #error A glass probe lookup group covers whole tiles, and a tile whole cells.
 #endif
-// The glass image's words a pixel: two for its colour, then one for its sky filter.
-static const uint SdfGlassImagePixelWords = 3u;
-#if SDF_GLASS_IMAGE_SLOT_WORDS != (3 * SDF_GLASS_TILE_PIXELS)
-#error A glass image slot holds two colour words and one sky filter word a pixel.
+// The glass image's words a pixel: two for its colour, one for its sky filter, then two for what its glass does to what
+// lies behind it (sdfGlassThroughPack).
+static const uint SdfGlassImagePixelWords = 5u;
+#if SDF_GLASS_IMAGE_SLOT_WORDS != (5 * SDF_GLASS_TILE_PIXELS)
+#error A glass image slot holds two colour words, a sky filter word and two through words a pixel.
 #endif
+// The widest the glass's frost blurs what lies behind it, in render pixels: the glass pass's blur and the through words
+// both stop there.
+static const float SdfGlassFrostMaxPixels = 24.0;
 // The slot word of a tile whose claim the pool refused this frame: every later claimant of the tile stops at once, and
 // every reader finds no slot (sdfGlassSlotOf). The clear zeroes it with the frame's other slot words.
 static const uint SdfGlassSlotRefused = 0xFFFFFFFFu;
@@ -159,6 +164,27 @@ uint sdfGlassImageColorWord(uint slot, uint place) {
 uint sdfGlassImageFilterWord(uint slot, uint place) {
     return (sdfGlassSlotPixelWord(slot, place, SdfGlassImagePixelWords) + 2u);
 }
+uint sdfGlassImageThroughWord(uint slot, uint place) {
+    return (sdfGlassSlotPixelWord(slot, place, SdfGlassImagePixelWords) + 3u);
+}
+// What the glass a render pixel shows does to what lies behind it, which the composite shows a particle behind that glass
+// through: the ray distance the glass starts at, zero where the pixel shows none; the offset, in render pixels, from the
+// pixel's centre to where its refraction sends the ray; the radius its frost blurs over, in render pixels; and the share
+// of each channel it passes, the glass's sky filter at its full strength.
+struct SdfGlassThrough {
+    float front;
+    float2 offset;
+    float frost;
+    float3 transmission;
+};
+// The through words: the offset as two halves, then the start distance as a half, the frost over SdfGlassFrostMaxPixels
+// and the transmission's largest channel (which scales the sky filter's normalized channels back) eight bits each.
+uint2 sdfGlassThroughPack(float front, float2 offset, float frost, float most) {
+    uint frostSteps = uint(round(saturate(frost / SdfGlassFrostMaxPixels) * 255.0));
+    uint mostSteps = uint(round(saturate(most) * 255.0));
+
+    return uint2((f32tof16(offset.x) | (f32tof16(offset.y) << 16u)), (f32tof16(max(front, 0.0)) | (frostSteps << 16u) | (mostSteps << 24u)));
+}
 // Whether the glass tiles show the tile of a render pixel, and its slot in the glass pool where they do: the glass image
 // and the sky filter hold that pixel. False for a pixel past the buffer's capacity, which the tables' dummy is for every
 // pixel.
@@ -186,5 +212,42 @@ uint sdfGlassTileFilter(StructuredBuffer<uint> tiles, StructuredBuffer<uint> ima
     uint slot;
 
     return (sdfGlassTileShownSlot(tiles, pixel, extent, slot) ? image[sdfGlassImageFilterWord(slot, sdfGlassTilePlace(pixel))] : 0u);
+}
+// The ray distance the glass of a render pixel starts at, zero where it shows none or the tiles do not show its tile.
+float sdfGlassTileFront(StructuredBuffer<uint> tiles, StructuredBuffer<uint> image, uint2 pixel, uint2 extent) {
+    uint slot;
+
+    return (sdfGlassTileShownSlot(tiles, pixel, extent, slot) ? f16tof32(image[sdfGlassImageThroughWord(slot, sdfGlassTilePlace(pixel)) + 1u] & 0xFFFFu) : 0.0);
+}
+// What the glass of a render pixel whose tile the glass tiles show does to what lies behind it; false for a pixel that
+// shows no glass, and for one of a tile the tiles do not show.
+bool sdfGlassTileThrough(StructuredBuffer<uint> tiles, StructuredBuffer<uint> image, uint2 pixel, uint2 extent, out SdfGlassThrough through) {
+    uint slot;
+
+    through = (SdfGlassThrough)0;
+    if (!sdfGlassTileShownSlot(tiles, pixel, extent, slot)) { return false; }
+
+    uint place = sdfGlassTilePlace(pixel);
+    uint word = sdfGlassImageThroughWord(slot, place);
+    uint rest = image[word + 1u];
+
+    through.front = f16tof32(rest & 0xFFFFu);
+    if (!(through.front > 0.0)) { return false; }
+
+    uint offset = image[word];
+
+    through.offset = float2(f16tof32(offset & 0xFFFFu), f16tof32(offset >> 16u));
+    through.frost = ((float((rest >> 16u) & 0xFFu) / 255.0) * SdfGlassFrostMaxPixels);
+    through.transmission = (sdfGlassSkyFilterChannels(image[sdfGlassImageFilterWord(slot, place)]) * (float(rest >> 24u) / 255.0));
+    return true;
+}
+// Whether the glass tiles list any tile this frame: false for the tables' dummy and for a frame whose glass covers
+// nothing, which a reader checks once before it asks of any pixel.
+bool sdfGlassTilesListAny(StructuredBuffer<uint> tiles) {
+    uint words;
+    uint stride;
+
+    tiles.GetDimensions(words, stride);
+    return ((sdfGlassTileCapacity(words) > 0u) && (tiles[SdfGlassTilesListedWord] != 0u));
 }
 #endif

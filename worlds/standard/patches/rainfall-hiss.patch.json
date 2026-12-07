@@ -1,0 +1,12 @@
+{
+  "schema": "puck.synthesizer-patch.v1",
+  "name": "rainfall-hiss",
+  "oscillator": "Noise",
+  "attackFrames": 9600,
+  "sustainThousandths": 1000,
+  "releaseFrames": 9600,
+  "pitchMillihertz": 440000,
+  "filter": "BandPass",
+  "filterCutoffMillihertz": 6200000,
+  "filterResonanceThousandths": 800
+}

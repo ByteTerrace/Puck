@@ -417,6 +417,68 @@ public static class WorldSocketMount {
         }
         return reasons;
     }
+    // One mounted module of a document: whether its socket is clear, and the boxes its material fills.
+    private sealed record MountedMaterial(string Id, string? Parent, bool Clear, FixedOrientedBox[] Boxes);
+
+    // A document's mounted modules' material, derived once per document instance, so a seat's preview may ask every
+    // time its target moves.
+    private static readonly WorldDocumentDerivedTable<MountedMaterial[]> MountedMaterials = new();
+
+    private static MountedMaterial[] IndexMaterial(WorldDefinition definition) {
+        var modules = new List<MountedMaterial>();
+        var boxes = new List<FixedOrientedBox>();
+
+        foreach (var row in definition.Placements) {
+            if ((row?.Mount is not { } mount) || (row.Parent is not { } parentId)) { continue; }
+
+            var parent = WorldDefinitionRows.FindPlacement(id: parentId, placements: definition.Placements);
+
+            boxes.Clear();
+            AddMaterial(boxes: boxes, definition: definition, row: row);
+            modules.Add(item: new MountedMaterial(
+                Boxes: [.. boxes],
+                Clear: (SocketOf(name: mount.Socket, prototype: ((parent is null) ? null : WorldDefinitionRows.FindCreation(creations: definition.Creations, id: parent.PrototypeId))) is { Clear: true }),
+                Id: row.Id,
+                Parent: parentId
+            ));
+        }
+        return [.. modules];
+    }
+    /// <summary>Returns the id of a mounted module that a row not yet attached would meet were it attached, by the rule
+    /// <see cref="Overlaps"/> judges the whole document with, or <see langword="null"/> when it would meet none or its
+    /// mount derives no pose: what a seat's preview asks before the authority is.</summary>
+    /// <param name="definition">The document.</param>
+    /// <param name="row">The candidate mounted row, naming its parent and mount.</param>
+    /// <returns>The module's id, or <see langword="null"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> or <paramref name="row"/> is <see langword="null"/>.</exception>
+    public static string? Meets(WorldDefinition definition, WorldPlacement row) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+        ArgumentNullException.ThrowIfNull(argument: row);
+
+        if ((row.Mount is not { } mount) || (row.Parent is not { } parentId) || !TryMount(definition: definition, mounted: out var mounted, reason: out _, row: row)) { return null; }
+
+        var parent = WorldDefinitionRows.FindPlacement(id: parentId, placements: definition.Placements);
+        var clear = (SocketOf(name: mount.Socket, prototype: ((parent is null) ? null : WorldDefinitionRows.FindCreation(creations: definition.Creations, id: parent.PrototypeId))) is { Clear: true });
+        var boxes = new List<FixedOrientedBox>();
+
+        AddMaterial(boxes: boxes, definition: definition, row: mounted);
+        foreach (var other in MountedMaterials.GetValue(definition: definition, derive: static definition => IndexMaterial(definition: definition))) {
+            if (
+                !(clear || other.Clear) ||
+                string.Equals(a: other.Id, b: row.Id, comparisonType: StringComparison.Ordinal) ||
+                string.Equals(a: other.Id, b: parentId, comparisonType: StringComparison.Ordinal) ||
+                string.Equals(a: other.Parent, b: row.Id, comparisonType: StringComparison.Ordinal)
+            ) {
+                continue;
+            }
+            foreach (var box in boxes) {
+                foreach (var held in other.Boxes) {
+                    if (FixedOrientedBox.TrySeparation(correction: out _, left: box, padding: -TouchingSlack, right: held, tieBreaker: 0)) { return other.Id; }
+                }
+            }
+        }
+        return null;
+    }
     /// <summary>Validates a creation's sockets, naming each fault.</summary>
     /// <param name="sockets">The sockets, or <see langword="null"/>.</param>
     /// <param name="path">The creation row's path.</param>

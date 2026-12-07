@@ -147,8 +147,28 @@ public sealed partial class WorldEditorCommandModule {
             Verb: verb
         );
     }
-    // Carries out what an offer admitted: a claimed submission goes to its link, and the placement becomes the seat's
-    // current one there.
+    // Composes the removal of a placement as its base holds it, under the same per-tick claim an upsert of the row takes.
+    private static WorldEditorEditQueue.Edit? ComposeRemoval(CommandContext context, EditWorld world, WorldEditorEditQueue.Source source, WorldPlacement row, string verb, bool queues, out CommandResult refusal) {
+        var identity = WorldRowCommandModule.RowIdentityOf(key: row.Id, path: PlacementsPath);
+
+        if (!queues && (world.Guard is { } guard) && guard.Guard.IsClaimed(rowIdentity: identity, window: guard.Window())) {
+            refusal = CommandResult.Error(output: $"[{verb}: '{row.Id}' already has an edit buffered this tick in '{world.Name}'; fence with world.wait]");
+
+            return null;
+        }
+
+        refusal = CommandResult.None;
+
+        return new WorldEditorEditQueue.Edit(
+            Mutation: new WorldMutation.RemovePlacement(Id: row.Id, Principal: context.Principal),
+            Removes: true,
+            Row: row,
+            Sent: ((world.Guard is { } claims) ? () => claims.Guard.Claim(rowIdentity: identity, window: claims.Window()) : null),
+            Source: source,
+            Verb: verb
+        );
+    }
+    // Carries out what an offer admitted: a claimed submission goes to its link.
     private CommandResult Admit(CommandContext context, EditWorld world, EditTarget target, WorldEditorEditQueue.Admission admission, int slot) {
         if (admission.Admitted is not { } edit) {
             return admission.Refusal;
@@ -157,8 +177,6 @@ public sealed partial class WorldEditorCommandModule {
         if ((admission.Claimed is { } claimed) && (Send(submission: claimed, target: target) is { IsError: true } sent)) {
             return sent;
         }
-
-        seats.SetCurrent(placement: edit.Row.Id, slot: slot, world: world.Name);
 
         return Echo(context: context, pending: (admission.Queued ? "queued" : "submitted"), placement: edit.Row, slot: slot, verb: edit.Verb, world: world);
     }

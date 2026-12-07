@@ -98,12 +98,12 @@ public sealed class BindingIconReferentialIntegrityLawTests {
                         Entries: [
                             new BindingPageEntryDefinition(
                                 Sources: null,
-                                Command: WorldEditorCommandModule.GridCommand,
+                                Command: "player.build",
                                 Id: sectorId
                             ),
                             new BindingPageEntryDefinition(
                                 Sources: null,
-                                Command: WorldEditorCommandModule.SnapCommand,
+                                Command: "player.inventory",
                                 Id: "other"
                             ),
                         ]

@@ -153,6 +153,8 @@ public static class RuleEvaluation {
         CellValue carried;
 
         switch (source) {
+            case ITextOperand text:
+                return text.ReadText(reader: reader);
             case StateCellOperand cell: {
                     var ordinal = cell.RowOrdinal;
 

@@ -133,12 +133,13 @@ public sealed partial class WorldRuleHost {
         m_inputsStale = true;
     }
 
-    // One row travels as itself, so its journal entry is the mutation it always was; several travel as one batch.
+    // One row travels as itself, so its journal entry is the mutation it always was; several travel as one batch, under
+    // the principal every row shares (a body's own edits are its driver's), else the world's.
     private static WorldMutation DocumentUnit(List<WorldMutation> rows) => ((rows.Count == 1)
         ? rows[0]
         : new WorldMutation.Batch(
             Mutations: [.. rows],
-            Principal: Principal.World
+            Principal: (rows.TrueForAll(match: row => (row.Principal == rows[0].Principal)) ? rows[0].Principal : Principal.World)
         )
     );
     // The document row a row effect installs.
@@ -263,6 +264,8 @@ public sealed partial class WorldRuleHost {
                     refusal: out refusal,
                     values: firing.Values
                 );
+            case WorldAimEditEffect aimEdit:
+                return FireAimEdit(effect: aimEdit, firing: in firing, refusal: out refusal);
             case WorldDocumentEffect document:
                 return FireDocument(
                     effect: document,

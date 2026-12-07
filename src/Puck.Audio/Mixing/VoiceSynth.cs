@@ -19,9 +19,8 @@ public enum SynthOscillator {
     /// character.</summary>
     Noise,
 }
-/// <summary>The per-voice state-variable filter response. <see cref="Bypass"/> is the neutral default every
-/// current <c>puck.synthesizer-patch.v1</c> patch converts to — patch-side filter fields are not yet part of the document; the
-/// runtime block already carries them so the DSP works ahead of the document surface.</summary>
+/// <summary>The per-voice state-variable filter response. <see cref="Bypass"/> is the neutral default, which a
+/// <c>puck.synthesizer-patch.v1</c> patch that names no filter converts to.</summary>
 public enum VoiceFilterMode {
     /// <summary>No filtering — the voice output is the oscillator/envelope product unchanged.</summary>
     Bypass,
@@ -36,8 +35,8 @@ public enum VoiceFilterMode {
 /// The flat runtime parameter block one trigger voices from — converted once at registration (never per sample)
 /// from a normalized <c>puck.synthesizer-patch.v1</c> document by the host's patch factory:
 /// duty is pre-scaled to a Q32 phase threshold with its DC term precomputed, and all frame/millihertz fields ride
-/// verbatim (they are already runtime units by the document's design). Filter parameters have no document fields
-/// yet — the factory sets <see cref="VoiceFilterMode.Bypass"/>.
+/// verbatim (they are already runtime units by the document's design). A patch's filter cutoff and resonance become
+/// the filter's two coefficients through <see cref="FilterCoefficientOf"/> and <see cref="FilterDampingOf"/>.
 /// </summary>
 /// <param name="Oscillator">The oscillator kind.</param>
 /// <param name="DutyThresholdQ32">The pulse duty as a Q32 phase threshold (phase below = high half).</param>
@@ -75,7 +74,19 @@ public readonly record struct VoicePatch(
     int FilterCoefficientQ16,
     int FilterDampingQ16,
     bool PitchFromCueArgument = false
-);
+) {
+    /// <summary>Returns the filter's frequency coefficient for a cutoff, <c>2·sin(π·fc/fs)</c> in Q16, in fixed point
+    /// so every machine derives the same filter.</summary>
+    /// <param name="cutoffMillihertz">The cutoff, in millihertz; at most a sixth of the mixer's rate, above which the
+    /// filter is unstable.</param>
+    /// <returns>The coefficient, Q16.</returns>
+    public static int FilterCoefficientOf(int cutoffMillihertz) =>
+        ((int)(2L * FixedQ4816.SinCos(angle: FixedQ4816.FromRawBits(value: ((((long)cutoffMillihertz) * FixedQ4816.Tau.Value) / (2000L * MachineAudioRate.SampleRate)))).Sin.Value));
+    /// <summary>Returns the filter's damping for a resonance, <c>1/Q</c> in Q16.</summary>
+    /// <param name="resonanceThousandths">The resonance (the filter's Q), in thousandths; positive.</param>
+    /// <returns>The damping, Q16.</returns>
+    public static int FilterDampingOf(int resonanceThousandths) => ((int)((65536L * 1000L) / resonanceThousandths));
+}
 /// <summary>
 /// The world's deterministic voice synth: 32 voices in a fixed struct array, zero steady-state
 /// allocation, fixed-point end to end. Sine is a <see cref="FixedComplex"/> rotor (one complex multiply per
@@ -156,6 +167,18 @@ public sealed class VoiceSynth {
         }
     }
 
+    /// <summary>Returns whether any live voice is bound to an emitter.</summary>
+    /// <param name="emitterId">The emitter's id.</param>
+    /// <returns><see langword="true"/> when a voice bound to the emitter is sounding or releasing.</returns>
+    public bool Sounds(int emitterId) {
+        for (var i = 0; (i < VoiceCount); i++) {
+            if (m_voices[i].Active && (m_voices[i].EmitterId == emitterId)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
     /// <summary>Frees every emitter-bound voice whose emitter is absent from <paramref name="snapshot"/> — a row
     /// that left the table takes its voices with it (they would otherwise sound from nowhere forever).</summary>
     /// <param name="snapshot">The current snapshot.</param>

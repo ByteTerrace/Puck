@@ -288,9 +288,13 @@ export type WorldDefinition = {
    */
   sets?: (CellSetRow | null)[] | null;
   /**
-   * The in-world editor's settings, such as its camera's feel.
+   * What each body's aim meets and where a creation would rest there (WorldAim).
    */
-  editor?: WorldEditorDefaults | null;
+  aims?: (WorldAim | null)[] | null;
+  /**
+   * What a seat's view draws over the world for its own body (WorldMarks).
+   */
+  marks?: (WorldMarks | null)[] | null;
   /**
    * The world's named presentation clocks.
    */
@@ -343,7 +347,7 @@ export type WorldDefinition = {
 /**
  * An authored effect row a rule fires when its gate holds. The arms declared here are the ones this library owns — every one addresses a state row and nothing else; a document project appends its own derived arms (a participant's kinematics, a presentation cue, a whole-row document upsert) through its own rule vocabulary (RuleVocabulary.ExtendJson) rather than by editing this list.
  */
-export type ActionEffect = ActionEffectSetState | ActionEffectAddState | ActionEffectPushState | ActionEffectTransformState | ActionEffectGenerate | ActionEffectRemoveStateCell | ActionEffectScheduleState | ActionEffectTransaction | ActionEffectIf | ActionEffectClaim | ActionEffectRelease | ActionEffectForEachPool | ActionEffectClaimPair | ActionEffectRewindGroup | WorldEffectConsumeInput | WorldEffectSetVerticalVelocity | WorldEffectScaleVerticalVelocity | WorldEffectPlanarImpulse | WorldEffectTimedMove | WorldEffectStartTimer | WorldEffectDesignate | WorldEffectEmitCue | WorldEffectApplyRigidImpulse | WorldEffectPaintField | WorldEffectUpsertHudPanel | WorldEffectRemoveHudPanel | WorldEffectUpsertPlacement | WorldEffectRemovePlacement | WorldEffectSave | WorldEffectPoseCell | WorldEffectPose | WorldEffectSetIdentityFact | WorldEffectClaimIdentityRecord | WorldEffectClaimIdentityPair | WorldEffectSetIdentityRecord | WorldEffectReleaseIdentityRecord | WorldEffectSetBodyState | WorldEffectHoldProducer | WorldEffectReleaseProducer | null;
+export type ActionEffect = ActionEffectSetState | ActionEffectAddState | ActionEffectPushState | ActionEffectTransformState | ActionEffectGenerate | ActionEffectRemoveStateCell | ActionEffectScheduleState | ActionEffectTransaction | ActionEffectIf | ActionEffectClaim | ActionEffectRelease | ActionEffectForEachPool | ActionEffectClaimPair | ActionEffectRewindGroup | WorldEffectConsumeInput | WorldEffectSetVerticalVelocity | WorldEffectScaleVerticalVelocity | WorldEffectPlanarImpulse | WorldEffectTimedMove | WorldEffectStartTimer | WorldEffectDesignate | WorldEffectEmitCue | WorldEffectApplyRigidImpulse | WorldEffectPaintField | WorldEffectUpsertHudPanel | WorldEffectRemoveHudPanel | WorldEffectUpsertPlacement | WorldEffectAimPlace | WorldEffectAimRemove | WorldEffectAimMove | WorldEffectRemovePlacement | WorldEffectSave | WorldEffectPoseCell | WorldEffectPose | WorldEffectSetIdentityFact | WorldEffectClaimIdentityRecord | WorldEffectClaimIdentityPair | WorldEffectSetIdentityRecord | WorldEffectReleaseIdentityRecord | WorldEffectSetBodyState | WorldEffectHoldProducer | WorldEffectReleaseProducer | null;
 
 /**
  * Adds to a named state cell — the same shape as SetState, here the source is the addend rather than the replacement.
@@ -1010,7 +1014,7 @@ export type BindingPageDefinition = {
 };
 
 export type BindingPageEntryDefinition = {
-  sources: StringListNullable | null;
+  sources: (string | null)[] | null;
   command?: string | null;
   channel?: ChannelRef | null;
   scale?: number | null;
@@ -2349,10 +2353,6 @@ export type IReadOnlyDictionaryStringJsonElement = {
   [k: string]: unknown;
 };
 
-export type IReadOnlyDictionaryStringWorldBindingBarLayout = {
-  [k: string]: WorldBindingBarLayout | null;
-};
-
 export type Int32List = number[];
 
 export type Int64List = number[];
@@ -2603,7 +2603,7 @@ export type MutationKindMask = string;
 /**
  * A presentation fact an overlay element's OverlayPredicate reads. Every fact is per local seat and never enters the simulation; a world-scope element (a hud.panels row) reads a fact as true when it holds for any joined local seat.
  */
-export type OverlayFact = "SeatInput" | "PointerMotion" | "WheelOpen" | "ConsoleOpen" | "SeatCameraApplication" | "ScreenFramed";
+export type OverlayFact = "SeatInput" | "PointerMotion" | "WheelOpen" | "ConsoleOpen" | "SeatCameraApplication" | "ScreenFramed" | "FrameCapture";
 
 /**
  * An overlay element's visibility condition — the presentation twin of ActionPredicate, over OverlayFacts. Absent on an element means always visible.
@@ -6176,6 +6176,8 @@ export type StringList = (string | null)[];
 
 export type StringListNullable = (string | null)[];
 
+export type SynthFilter = "LowPass" | "BandPass" | "HighPass";
+
 export type SynthOscillator = "Pulse" | "Saw" | "Triangle" | "Sine" | "Noise";
 
 export type SynthPatchDocument = {
@@ -6194,6 +6196,9 @@ export type SynthPatchDocument = {
   vibratoRateMillihertz?: number | null;
   durationFrames?: number | null;
   pitchFromCueArgument?: boolean;
+  filter?: SynthFilter | null;
+  filterCutoffMillihertz?: number | null;
+  filterResonanceThousandths?: number | null;
 };
 
 export type TableRow = {
@@ -6573,6 +6578,77 @@ export type WorldAdmissionGrant = {
 
 export type WorldAdmissionTrustMode = "SignsDirectly" | "Vouches" | "FederatedAuthority" | "OAuth";
 
+export type WorldAim = {
+  /**
+   * The aim's id, unique within the section, which rules and marks name it by.
+   */
+  id: string;
+  /**
+   * The aim holds for a body while this reads positive; a binding keyed $body reads the body's own cell. While it holds, the body's seat sends its aim with its input.
+   */
+  when: BindableScalar;
+  /**
+   * How far along the aim it looks for a surface, in metres; positive.
+   */
+  reach: number;
+  /**
+   * Where a creation rests where the aim lands, or null for an aim that only names what it meets.
+   */
+  rest?: WorldAimRest | null;
+};
+
+export type WorldAimRest = {
+  /**
+   * The creation rested; an empty name rests none.
+   */
+  creation: string;
+  /**
+   * The placement the creation stands like, whose yaw, scale and solidity it takes; else Current when that shows the same creation; else the creation's first placement.
+   */
+  like?: string | null;
+  /**
+   * A placement the creation stands like when it shows the same creation.
+   */
+  current?: string | null;
+  /**
+   * Degrees added to the template's yaw, or the yaw itself while OwnYaw reads positive.
+   */
+  yawDegrees?: BindableScalar;
+  /**
+   * The uniform scale; zero or less takes the template's.
+   */
+  scale?: BindableScalar;
+  /**
+   * The lattice's pitch on X, Y and Z, in metres; a component at or below zero leaves that axis free.
+   */
+  pitch?: BindableScalar[] | null;
+  /**
+   * Whether the position snaps to the lattice and the yaw to AngleStepDegrees.
+   */
+  snap?: BindableScalar;
+  /**
+   * The angle the yaw snaps to, in degrees.
+   */
+  angleStepDegrees?: BindableScalar;
+  /**
+   * Whether the creation stands on the surface it rests on rather than on the lattice's height.
+   */
+  surface?: BindableScalar;
+  /**
+   * A placement whose own frame and faces the creation snaps against in place of the world lattice: its faces, flush and centre within half the finer horizontal pitch, else its lattice of the same pitch.
+   */
+  reference?: string | null;
+  /**
+   * While this reads positive, YawDegrees is the yaw itself, kept when the placement it was taken from is gone.
+   */
+  ownYaw?: BindableScalar;
+};
+
+/**
+ * Which placement an aim's edit acts on.
+ */
+export type WorldAimTarget = "Aimed" | "Current";
+
 /**
  * WHERE a placeable thing rides — the one shared pose-target vocabulary a placeable WorldCamera and a placeable WorldSpeaker both consume through the SAME resolver, distinct from HOW the thing looks at or emits from that pose (a WorldCameraProgram, a feed). The $type string is the JSON discriminator; a new anchor kind is a new derived record plus its JsonDerivedTypeAttribute line.
  */
@@ -6856,11 +6932,11 @@ export type WorldBindingBarAuthoring = {
   /**
    * The physical controls this bar shows, by input source id (gamepad.buttonSouth, mouse.button1, …) — the same vocabulary a binding entry's sources speak, every id validated against the engine's input-source catalog, unique, at most MaxSlots. A layout's bank places these; one it does not place is not shown on that bank.
    */
-  slotSet: StringList;
+  slotSet: (string | null)[];
   /**
    * The stacked banks — at least one, at most MaxBanks, unique ids, each naming a page the composed binding profile actually declares. List order is draw order.
    */
-  banks: WorldBindingBarBankList;
+  banks: (WorldBindingBarBank | null)[];
   /**
    * Whether the bar is shown when no live override hides it.
    */
@@ -6896,7 +6972,9 @@ export type WorldBindingBarAuthoring = {
   /**
    * The bar's layouts by name — a crossbar, a strip, whatever an author adds next — each a whole WorldBindingBarLayout.
    */
-  layouts?: IReadOnlyDictionaryStringWorldBindingBarLayout | null;
+  layouts?: {
+    [k: string]: WorldBindingBarLayout | null;
+  } | null;
   /**
    * The name of the layout drawn when LayoutCell is absent or names none.
    */
@@ -6915,9 +6993,6 @@ export type WorldBindingBarAuthoring = {
   visible?: OverlayPredicateNullable | null;
 };
 
-/**
- * One stacked binding-bar bank: what it is — the page it renders and its opacities. Several banks of the same slot set render simultaneously, each showing what that bank's OWN page binds. Where a bank sits, and which plates it shows, is each layout's banks table's to say; draw order is this list's order (later draws on top).
- */
 export type WorldBindingBarBank = {
   /**
    * The bank's stable id — its mutation address and its key in every layout's bank table.
@@ -6937,11 +7012,6 @@ export type WorldBindingBarBank = {
   activeAlpha?: number | null;
 };
 
-export type WorldBindingBarBankList = (WorldBindingBarBank | null)[];
-
-/**
- * One bank's place on a layout — a bank is a bar: where it hangs and the pieces it is made of. A control in the slot set that no piece places is not shown on this bank; a source placed by two pieces takes the later one.
- */
 export type WorldBindingBarBankPlacement = {
   /**
    * The placed tables, in order.
@@ -6953,9 +7023,6 @@ export type WorldBindingBarBankPlacement = {
   anchor?: WorldBindingBarAnchor | null;
 };
 
-/**
- * The authored layout of one on-screen binding bar: its tables, its banks, and its size tuning. Every tuning field is an optional override of the engine's resolved default (the Default* constants below): lengths are fractions of the seat viewport's height, every *Ratio is a multiple of the button size, and every *MinPx is a device-pixel floor.
- */
 export type WorldBindingBarLayout = {
   /**
    * The plate tables by name — a cross, a strip, a column — each authored once and placed by the banks' pieces as many times as the layout needs.
@@ -7027,9 +7094,6 @@ export type WorldBindingBarLayout = {
   hintBaseGapRatio?: number | null;
 };
 
-/**
- * One placed table: a named table of the layout, moved by At.
- */
 export type WorldBindingBarPiece = {
   /**
    * The key of a table in the layout's tables.
@@ -7045,9 +7109,6 @@ export type WorldBindingBarPiece = {
   badge?: number[] | null;
 };
 
-/**
- * One physical control's plate on a bank, in button pitches from the bank's anchor — x right, y UP.
- */
 export type WorldBindingBarSlotPlacement = {
   /**
    * The physical control's input source id (a slotSet member).
@@ -8488,125 +8549,77 @@ export type WorldDistributionRegionPoints = {
 
 export type WorldEase = "Linear" | "Smooth" | "Step";
 
-export type WorldEditorCamera = {
+/**
+ * Moves, turns or scales a placement an aim names for a body, as the body's own edit (AimPlace): each member authored replaces the placement's own, evaluated when the effect fires, and a position is in the world's space whatever frame the placement is authored in. It refuses when the aim names none.
+ */
+export type WorldEffectAimMove = {
+  $type?: "aimMove";
   /**
-   * The orbit rate at full input, in radians per second; positive.
+   * The aim's id.
    */
-  orbitRate: number;
+  aim: string;
   /**
-   * The pan rate at full input, in world units per second; positive.
+   * The body — an index, a $cell: indirection, or a bound key.
    */
-  panRate: number;
+  key: StateChannelRefNonNullable;
   /**
-   * The exponential dolly rate at full input, per second; positive.
+   * Which placement: the aim's current one, or the one it meets.
    */
-  zoomRate: number;
+  target?: WorldAimTarget;
   /**
-   * The fly rate at full input, in world units per second; positive.
+   * The new x, in metres.
    */
-  flyRate: number;
+  x?: ExpressionProgramNonNullable2;
   /**
-   * The lowest orbit pitch, in radians; above -π/2 and below MaxPitch.
+   * The new y, in metres.
    */
-  minPitch: number;
+  y?: ExpressionProgramNonNullable2;
   /**
-   * The highest orbit pitch, in radians; below π/2.
+   * The new z, in metres.
    */
-  maxPitch: number;
+  z?: ExpressionProgramNonNullable2;
   /**
-   * The nearest orbit distance, in world units; positive and below MaxDistance.
+   * The new yaw, in degrees.
    */
-  minDistance: number;
+  yawDegrees?: ExpressionProgramNonNullable2;
   /**
-   * The farthest orbit distance, in world units.
+   * The new uniform scale; positive.
    */
-  maxDistance: number;
+  scale?: ExpressionProgramNonNullable2;
 };
 
-export type WorldEditorDefaults = {
+/**
+ * Puts down what an aim rests for a body (WorldAim): the creation where it rests, at its yaw and scale, with its template's solidity, under the id aimName(<aim>, <body>, mint) names. The edit is the body's own: it is admitted under the principal that drives the body, as that principal's own edits are, and that principal's world.undo takes it back. The effect refuses when the aim rests nothing.
+ */
+export type WorldEffectAimPlace = {
+  $type?: "aimPlace";
   /**
-   * The grid a building seat starts from.
+   * The aim's id.
    */
-  grid: WorldEditorGrid;
+  aim: string;
   /**
-   * The snapping a building seat starts from.
+   * The body — an index, a $cell: indirection, or a bound key.
    */
-  snap: WorldEditorSnap;
-  /**
-   * The editor camera's feel.
-   */
-  camera: WorldEditorCamera;
-  /**
-   * The binding entry that flips a seat between playing and building, composed beneath the resting page of every group the world's binding layers declare, so a seat reaches build mode from wherever it rests. The world's own layers compose over it, so a page that binds the entry's id or one of its sources keeps its own meaning.
-   */
-  toggle: BindingPageEntryDefinition;
-  /**
-   * The binding bar a building seat shows when its own bar places no bank for a page this bar shows.
-   */
-  bar: WorldBindingBarAuthoring;
-  /**
-   * The page label a building seat's bar shows in place of its page's own when the seat's principal may not edit placements.
-   */
-  readOnlyLabel: string;
-  /**
-   * The state that activates the editor, when authored.
-   */
-  mode?: WorldEditorMode | null;
+  key: StateChannelRefNonNullable;
 };
 
-export type WorldEditorGrid = {
+/**
+ * Removes a placement an aim names for a body, as the body's own edit (AimPlace); it refuses when the aim names none.
+ */
+export type WorldEffectAimRemove = {
+  $type?: "aimRemove";
   /**
-   * Whether the grid draws.
+   * The aim's id.
    */
-  visible: boolean;
+  aim: string;
   /**
-   * Where the world grid draws.
+   * The body — an index, a $cell: indirection, or a bound key.
    */
-  mode: WorldEditorGridMode;
+  key: StateChannelRefNonNullable;
   /**
-   * The world lattice's pitch on X, Y and Z, in world units; every component positive.
+   * Which placement: the one the aim meets, or the aim's current one.
    */
-  pitch: DocumentVector3;
-  /**
-   * The working plane's height, in world units, when the mode is Plane.
-   */
-  planeY: number;
-  /**
-   * The drawn line's width, in pixels; positive.
-   */
-  lineWidth: number;
-};
-
-export type WorldEditorGridMode = "Surface" | "Follow" | "Plane";
-
-export type WorldEditorMode = {
-  /**
-   * The declared seat mode family.
-   */
-  family: string;
-  /**
-   * The state that activates edit controls. A second toggle returns to the family's default.
-   */
-  activeState: string;
-};
-
-export type WorldEditorSnap = {
-  /**
-   * Whether positions snap to the grid.
-   */
-  enabled: boolean;
-  /**
-   * The angle a turn steps and a rotation snaps to, in degrees; in (0, 180].
-   */
-  angleStepDegrees: number;
-  /**
-   * Whether a placement rests on the surface under the pointer.
-   */
-  surface: boolean;
-  /**
-   * How far a captured reference's own grid reaches around it, in multiples of its largest half extent; positive.
-   */
-  objectPatchRadius: number;
+  target?: WorldAimTarget;
 };
 
 /**
@@ -11575,6 +11588,156 @@ export type WorldMarkerStyle = {
   ringAlpha?: BindableScalar;
 };
 
+export type WorldMarks = {
+  /**
+   * The row's id, unique within the section.
+   */
+  id: string;
+  /**
+   * The row draws while this reads positive for the seat's body.
+   */
+  when: BindableScalar;
+  /**
+   * The lattice, or null for none.
+   */
+  lattice?: WorldMarksLattice | null;
+  /**
+   * The cursor ring, drawn with a dot at its centre, or null for none.
+   */
+  cursor?: WorldMarksRing | null;
+  /**
+   * The mark ring, drawn under the cursor, or null for none.
+   */
+  mark?: WorldMarksRing | null;
+  /**
+   * The ghost of an aim's creation, or null for none.
+   */
+  ghost?: WorldMarksGhost | null;
+};
+
+export type WorldMarksGhost = {
+  /**
+   * The aim whose landing the ghost shows.
+   */
+  aim: string;
+  /**
+   * The ghost's screen coverage, in (0, 1]; below one it draws through a screen-door.
+   */
+  opacity?: number;
+  /**
+   * The colour the ghost is tinted toward; none keeps the creation's own.
+   */
+  color?: DocumentVector3;
+  /**
+   * How far that colour replaces the creation's own, from zero to one.
+   */
+  tint?: number;
+  /**
+   * The colour a refused ghost is tinted toward: one the seat may not place, or while Refused reads positive.
+   */
+  refusedColor?: DocumentVector3;
+  /**
+   * How far the refused colour replaces the creation's own, from zero to one.
+   */
+  refusedTint?: number;
+  /**
+   * The ghost reads refused while this reads positive.
+   */
+  refused?: BindableScalar;
+};
+
+export type WorldMarksLattice = {
+  /**
+   * The lattice draws while this reads positive.
+   */
+  shown: BindableScalar;
+  /**
+   * Where it draws: 0 on the surfaces, 1 on a plane following its aim's surface, 2 on a fixed plane (WorldMarksLatticeMode).
+   */
+  mode: BindableScalar;
+  /**
+   * The pitch on X, Y and Z, in metres; a component at or below zero draws no lines across that axis.
+   */
+  pitch: BindableScalar[];
+  /**
+   * The fixed plane's height, in metres.
+   */
+  planeY?: BindableScalar;
+  /**
+   * The aim whose surface a following plane rides.
+   */
+  aim?: string | null;
+  /**
+   * A placement (an id or a Text cell binding) whose own lattice of the same pitch draws about it in the reference look.
+   */
+  reference?: string | null;
+  /**
+   * How far the reference's lattice reaches about it, in multiples of its largest half extent, plus two pitches; positive.
+   */
+  referenceReach?: number;
+  /**
+   * The line's width, in output pixels; positive.
+   */
+  lineWidth?: number;
+  /**
+   * How the lines look; none draws white lines at half cover, every line alike, to any distance.
+   */
+  look?: WorldMarksLatticeLook | null;
+};
+
+export type WorldMarksLatticeLook = {
+  /**
+   * The lattice's line colour.
+   */
+  color: DocumentVector3;
+  /**
+   * The lattice's line opacity.
+   */
+  opacity: number;
+  /**
+   * The reference lattice's line colour.
+   */
+  referenceColor: DocumentVector3;
+  /**
+   * The reference lattice's line opacity.
+   */
+  referenceOpacity: number;
+  /**
+   * How many minor lines lie between major lines, which draw wider and at full strength while minor lines draw at half; zero or one draws every line alike.
+   */
+  majorEvery: number;
+  /**
+   * The distance from the view the lattice fades out at, in metres; zero never fades.
+   */
+  reach: number;
+};
+
+/**
+ * A ring a seat's view draws on the surfaces about a footprint: an aim's, or a placement's.
+ */
+export type WorldMarksRing = {
+  /**
+   * The ring's display-linear colour.
+   */
+  color: DocumentVector3;
+  /**
+   * How far the ring covers the pixel under it, from zero to one.
+   */
+  opacity: number;
+  /**
+   * An aim: the ring stands where its creation would rest, sized to it, else about the placement its aim meets.
+   */
+  aim?: string | null;
+  /**
+   * A placement (an id or a Text cell binding): the ring stands about its footprint at its base, through the footprint's corners.
+   */
+  around?: string | null;
+  /**
+   * How much wider than the footprint's corners the ring stands; positive.
+   */
+  widen?: number;
+};
+
 export type WorldMemberIdentity = {
   /**
    * The identity issuer. It is non-empty and free of control characters.
@@ -13942,6 +14105,14 @@ export type WorldRenderDefaults = {
    */
   lanes?: (WorldRenderLane | null)[] | null;
   /**
+   * The world's particle emitters (WorldRenderParticles), at most MaxEmitters, each a field of generated particles drawn about every view. Rows merge across imports by name. Absent draws none.
+   */
+  particles?: (WorldRenderParticles | null)[] | null;
+  /**
+   * The window of the world's ground lattice the renderer follows (WorldRenderGround), which tells a landing particle and a shading program what stands over a point. Absent derives none, and every reader finds nothing over any point.
+   */
+  ground?: WorldRenderGround | null;
+  /**
    * The default shading program inherited by materials without their own.
    */
   shade?: ShadeReference;
@@ -14090,6 +14261,21 @@ export type WorldRenderFog = {
    * The Henyey-Greenstein anisotropy of the light of the bodies that cast light (every directional light) which the fog scatters toward the eye, in [0, 0.9]: the fog glows about them, brightest toward a low sun, the more sharply the higher it is. Absent or zero scatters none, so the fog is its colour alone.
    */
   anisotropy?: BindableScalar;
+};
+
+export type WorldRenderGround = {
+  /**
+   * How far the window reaches each way from the eye, positive. The window is derived a few metres wider, and one round the eye takes its place as the eye moves.
+   */
+  reach: number;
+  /**
+   * The edge of one column, in [0.05, 4]: finer follows smaller covers and costs more to derive and carry. Absent is a quarter of a metre.
+   */
+  cell?: number;
+  /**
+   * The height a column's search starts from: a column holds the highest surface below it. Absent is 300.
+   */
+  top?: number;
 };
 
 export type WorldRenderHaze = {
@@ -14621,6 +14807,100 @@ export type WorldRenderMedium = {
    * The linear RGB in-scatter in nits. Supply this or the colour and luminance.
    */
   radiance?: DocumentVector3;
+};
+
+export type WorldRenderParticleBurst = {
+  /**
+   * The particles one landing throws, 1 to MaxCount.
+   */
+  count: number;
+  /**
+   * The seconds each thrown particle flies, in (0, 4].
+   */
+  life: number;
+  /**
+   * The speed the fastest leaves at; each leaves at between half of it and all of it.
+   */
+  speed: number;
+  /**
+   * The share of a thrown particle's speed that is upward, in [0, 1]; the rest is outward. Absent is a half.
+   */
+  lift?: number;
+  /**
+   * The acceleration that pulls each down. Absent is standard gravity.
+   */
+  gravity?: number;
+};
+
+export type WorldRenderParticles = {
+  /**
+   * The emitter's name, unique among the composed document's emitters. Rows merge across imports by name.
+   */
+  name: string;
+  /**
+   * The half extents of the cell the field fills about each view, positive on every axis. The cell shrinks, holding the density, where the particles it would hold pass the frame's share of SdfParticleEmitter.MaxParticles.
+   */
+  extent: DocumentVector3;
+  /**
+   * A particle's width, positive.
+   */
+  width: number;
+  /**
+   * The velocity the field drifts at, in world space. Absent is still.
+   */
+  velocity?: DocumentVector3;
+  /**
+   * The particles in each cubic metre of the cell. Bindable, so a world keys it on a clock or binds it to a state row. Absent is zero, which draws none.
+   */
+  density?: BindableScalar;
+  /**
+   * The share of the emitter's speed a particle's own may exceed it by, in [0, 1], so the field shears as it drifts instead of moving as one. Absent is zero.
+   */
+  speedSpread?: number;
+  /**
+   * The seconds of travel a particle's streak covers, in [0, 1]. Absent is zero, a point.
+   */
+  exposure?: number;
+  /**
+   * BindableColor's grammar: the share of the light reaching a particle that it returns toward the eye: the sky's about it, each directional light's and each point light's that reaches it, none of them shadowed. Absent returns none.
+   */
+  scatter?: BindableColor;
+  /**
+   * BindableColor's grammar: the colour a particle emits, at Luminance. Absent is white at the supplied luminance.
+   */
+  emission?: BindableColor;
+  /**
+   * The luminance, in nits, a particle emits an Emission of one at. Absent is zero, which emits none.
+   */
+  luminance?: BindableScalar;
+  /**
+   * The share of the cell's half extent a particle's light fades to nothing over at the cell's faces, in (0, 1], so none appears at full strength where the field repeats. Absent is a quarter.
+   */
+  fade?: number;
+  /**
+   * The anisotropy a particle returns a light's by, strictly between −1 and 1 (the Henyey-Greenstein parameter): zero returns it alike every way, a positive value mostly onward, so a particle between the eye and a light is the brightest. Absent is zero.
+   */
+  phase?: number;
+  /**
+   * The seed every particle's place is hashed with. Absent is zero.
+   */
+  seed?: number;
+  /**
+   * Whether a particle lands on the world's ground window (WorldRenderGround): one below the highest surface over it, along the way it came, is not drawn, so none falls under a roof or through the ground. Absent is false: a particle is hidden only by the surfaces a view draws in front of it. In a world with no ground window nothing stands over any particle.
+   */
+  lands?: boolean;
+  /**
+   * What a particle throws where it lands (WorldRenderParticleBurst). Absent throws nothing. Read only while Lands.
+   */
+  burst?: WorldRenderParticleBurst | null;
+  /**
+   * The world position the cell stands at: every view draws that one cell, whose density is cut, holding its size, where it would pass the frame's share of particles. A particle that leaves it by one face returns by the opposite one, and one that lands is hidden only below the surface under it, since it comes from its cell and not from the sky. Absent, the field fills a cell about each view.
+   */
+  at?: DocumentVector3;
+  /**
+   * Whether a particle starts each crossing of the cell's fastest axis at rest and gathers speed steadily, crossing in the time Velocity gives, as a thing let fall does: its speed there runs from nothing to twice the velocity's. Absent is false, a steady drift.
+   */
+  accelerates?: boolean;
 };
 
 /**

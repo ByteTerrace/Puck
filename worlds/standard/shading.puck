@@ -103,6 +103,9 @@ let t = c.x / size in
 let bowl = max(1 - (t * t), 0) in
 let rise = max(1 - ((t - 1) * (t - 1) * 4), 0) in
 shadeFade(pixel / (2 * radius)) * step(c.z, share) * ((lip * rise * rise) - (bowl * bowl))
+// Domes: rounded stones packed edge to edge, as a height in [0, 1] for a slope. Each cell of `cells(q, seed)` is one
+// stone, highest at its feature point and falling to the crease it shares with its neighbours.
+function shadeDomes(q, seed) = let c = cells(q, seed) in 1 - min(c.x * c.x * 2.2, 1)
 // A colour ramp: `stops` is a list of { at, color } in rising `at`, and `t` picks the colour between the two stops
 // around it, held at the ends.
 function shadeRamp(t, stops) = reduce(
@@ -163,6 +166,17 @@ shade template relief(height, amount = 1, structural steepest = 1.2, structural 
     let turned = drawDirection(slope)
     let slope = world ? slope : turned * (length(slope) / max(length(turned), 0.000001))
     normal: tilt(surface.normal, slope * -amount, steepest)
+  }
+}
+
+// Level ground set with rounded stones (`shadeDomes`), each about `size` metres across and `depth` metres proud of its
+// joints, laid in the world's horizontal plane. The stones flatten where one spans under about two pixels, and a pixel
+// past that pays nothing for them. It writes the normal only, as `relief` does.
+shade template domed(size, depth, seed, structural steepest = 1.2) {
+  surface {
+    let near = shadeFade(surface.footprint / size)
+    let slope = 0 < near ? gradient(surface.position, q => shadeDomes([q.x, 0, q.z] / size, seed)) : [0, 0, 0]
+    normal: 0 < near ? tilt(surface.normal, slope * -(depth * near), steepest) : surface.normal
   }
 }
 

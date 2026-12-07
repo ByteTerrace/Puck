@@ -538,12 +538,10 @@ public static partial class WorldDefinitionValidator {
     }
     // The bank PageId existence check — run AFTER the composed profile compiles successfully (a bank's page
     // reference is only checkable against the WHOLE overlay stack's result, never one overlay's own document).
-    private static void ValidateBindingBarPageReferences(IReadOnlyList<WorldBindingOverlay> overlays, WorldBindingBarAuthoring? editorBar, CompiledBindingProfile profile, List<string> errors) {
+    private static void ValidateBindingBarPageReferences(IReadOnlyList<WorldBindingOverlay> overlays, CompiledBindingProfile profile, List<string> errors) {
         for (var index = 0; (index < overlays.Count); index++) {
             ValidateBindingBarPageReferences(banks: overlays[index]?.BindingBar?.Banks, errors: errors, path: $"bindingOverlays[{index}].bindingBar", profile: profile);
         }
-
-        ValidateBindingBarPageReferences(banks: editorBar?.Banks, errors: errors, path: "editor.bar", profile: profile);
     }
     private static void ValidateBindingBarPageReferences(IReadOnlyList<WorldBindingBarBank>? banks, string path, CompiledBindingProfile profile, List<string> errors) {
         if (banks is null) {
@@ -657,34 +655,9 @@ public static partial class WorldDefinitionValidator {
             }
         }
 
-        // The editor's build toggle composes beneath every overlay at run time (WorldSeatBindings), so it is admitted
-        // with them: its vocabulary here, its destinations through the composed compile below; and the editor's bar
-        // crosses the same bar checks an overlay's does.
-        var editorLayer = WorldEditorBindings.Layer(toggle: definition.EditorRaw?.Toggle, worldLayers: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: layers));
-
-        if ((editorLayer is not null) && (channels is { } editorChannels)) {
-            var vocabularyErrors = new List<string>();
-
-            BindingVocabularyHook.VocabularyCheck?.Invoke(
-                editorLayer,
-                editorChannels,
-                seatModes,
-                WorldConsoleCommands.For(definition: definition),
-                vocabularyErrors
-            );
-
-            foreach (var error in vocabularyErrors) {
-                errors.Add(item: $"editor.toggle {error}");
-            }
-        }
-
-        ValidateBindingBar(
-            authoring: definition.EditorRaw?.Bar,
-            path: "editor.bar",
-            stateRows: stateRows,
-            errors: errors
-        );
-        layers.Insert(index: 0, item: editorLayer);
+        // The entries every resting page carries compose beneath every overlay at run time (WorldSeatBindings), lifted
+        // out of the overlays that author them; each overlay's own vocabulary check above has admitted them.
+        layers.Insert(index: 0, item: WorldBindingEveryGroup.Lift(layers: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: layers)));
 
         var composed = WorldBindingComposer.Compose(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: layers));
 
@@ -696,7 +669,6 @@ public static partial class WorldDefinitionValidator {
             }
 
             ValidateBindingBarPageReferences(
-                editorBar: definition.EditorRaw?.Bar,
                 errors: errors,
                 overlays: overlays,
                 profile: compiled

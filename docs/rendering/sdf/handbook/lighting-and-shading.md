@@ -685,8 +685,10 @@ view, publishes its luminance raised by its own exposure to the authored window 
 (`SdfViewSnapshot.Unexposed`, the pass block's `exposeShare`,
 `SdfViewSnapshot.WindowAdaptation`, neutral 0, standard 0.75 on `screens[].source.windowAdaptation`), and the view looking through it applies the
 rest of its own to the opening, so the window shows the world beyond at an
-exposure between the two. The editor grid and an unbound screen's glass are
-display-referred: they apply to the exposed colour. The curvature terms apply
+exposure between the two. A seat's preview tint and an unbound screen's glass
+are display-referred: they apply to the exposed colour. The editor grid is
+display-referred too, drawn by the composite once the picture is exposed
+(`sdfGridOver`). The curvature terms apply
 to the exposed colour too, at the strength of the surface's exposed
 illumination against a white surface lit as the meter aims for
 (`SdfExposure.ReferenceWhiteOf(localReflectance)` from `render.exposure.localReflectance`,
@@ -826,7 +828,10 @@ are data there: the program's values (`threshold`, `softness`, `shadowTint`,
 `specularSize`, `combined`, `restore`, `bleed`, `form`) and an `ink` record
 (`standardInk`, `worlds/standard/ink.puck`). `celMaterial` composes
 the programs after the row's own (`shade [base.shade, cel(...)]`, then the ink), so a terrain or
-weathered row keeps its surface under the band. A world that wants every material styled names
+weathered row keeps its surface under the band. An element of a `shade` list may be
+`condition ? program : null`, decided when the document compiles, so a row carries a program only
+where it has work for it (`rainWetted` in `worlds/standard/rainfall.puck` composes its pools only
+on a row whose look has any). A world that wants every material styled names
 the program as its `render.shade` and turns its `render.styled` on; a row with
 `styled: continuousStyle` (`enabled: false`) stays unstyled under it. The engine
 holds no look of its own.

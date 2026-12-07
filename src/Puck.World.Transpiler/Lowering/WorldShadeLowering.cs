@@ -539,6 +539,13 @@ internal sealed class WorldShadeLowering {
             Program(expression: ((DocumentLowering.EvaluateOptional(expression: coalesce.Left, scope: scope) is null) ? coalesce.Right : coalesce.Left), optional: optional, scope: scope);
             return;
         }
+        // `condition ? program : null`: the side the compile-time condition picks, so a look composes a program only
+        // where it has work for it.
+        if (expression is ConditionalExpressionNode conditional) {
+            Program(expression: (DocumentLowering.IsTruthy(node: DocumentLowering.EvaluateValue(conditional.Condition, scope)) ? conditional.WhenTrue : conditional.WhenFalse),
+                optional: optional, scope: scope);
+            return;
+        }
         if (expression is IdentifierExpressionNode or MemberAccessExpressionNode or IndexExpressionNode or LiteralExpressionNode { Value: null }) {
             if (ProgramValue(value: DocumentLowering.EvaluateValue(expression, scope), optional: optional, scope: scope)) { return; }
         }

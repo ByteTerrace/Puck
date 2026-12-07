@@ -19,8 +19,8 @@
 #endif
 #include "../shade/sdf-light.hlsli"
 #include "../isa/sdf-shade.hlsli"
-#include "../shade/sdf-grid.hlsli"
 #include "../frame/sdf-form-band.hlsli"
+#include "../frame/sdf-ground-lattice.hlsli"
 #ifdef SDF_VIEWS_PASS
 #include "sdf-views-probes.hlsli"
 #include "sdf-views-reflections.hlsli"
@@ -165,6 +165,10 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
                 s.curvature, p.pixelFootprint * s.t, lanes, 0.0, 0.0, frameRotation, s.frameSlot, meshHit, barycentric, false, (float3x3)0);
             sdfShadeSet_paint_coverage(shadeStamp, paintCoverage);
             sdfShadeSetEdges(shadeStamp, edges);
+            // What stands over the surface, read from the frame's ground window only for a program that reads it.
+            if ((sdfShadeReadsOf(shadeBinding) & SDF_SHADE_READ_OVERHEAD) != 0u) {
+                sdfShadeSet_surface_overhead(shadeStamp, sdfGroundOverhead(sdfGroundWindowLoad(), surfacePoint, normal));
+            }
             float revealed;
             // A program's surface phase replaces the material layers; a program that omits it (the standard's `cel`, which
             // only lights and composes) keeps the layers as its surface, so a banded material keeps its wear and flow.
@@ -372,10 +376,14 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
         }
     }
 
-    if (useFinalShading) {
-        // The editor grid tints the lit color before the composite's distance fog, so a far grid still recedes. It reads
-        // the geometric normal, and tints the color the view's exposure shows.
-        color = (sdfApplyGrid((color * passGroup.exposure), surfacePoint, s.normal, p.rayDirection, (p.pixelFootprint * s.t)) / max(passGroup.exposure, 1.0e-12));
+    // A preview draw (SDF_MESH_PREVIEW_FLAG) is tinted toward the view's preview color as the display shows it, by the
+    // view's tint share (passGroup.preview.w), so the tint reads alike in any light. Only the view whose preview range
+    // holds the draw rasters it (sdfStampFade), so the flag alone names it here; the sample's frame slot does not, since
+    // a draw whose materials stand in the world's frame carries none.
+    float tintShare = passGroup.preview.w;
+
+    if (useFinalShading && s.hit && (tintShare > 0.0) && ((sdfMeshRecordWord((meshHit.record + SDF_MESH_SELECTION_WORD) + 3u) & SDF_MESH_PREVIEW_FLAG) != 0u)) {
+        color = lerp(color, (passGroup.previewTint / max(passGroup.exposure, 1.0e-12)), saturate(tintShare));
     }
 
     return color;

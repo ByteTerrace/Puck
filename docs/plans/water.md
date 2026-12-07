@@ -318,7 +318,11 @@ before and after G3, on Direct3D 12 and Vulkan.
 
 ### W3. The presentation particle pool
 
-Not built. The weather decision
+Not built. Generated particles
+([the waystation lab](waystation.md#generated-particles)) draw motion that has
+a closed form without a pool, through `render.particles` and the particle
+kernel; the pool is for the spray that collides, and it joins that kernel's
+light as one more birth kind, with no draw of its own. The weather decision
 ([particles are shared presentation state](../decisions/engine-design.md#weather-is-a-regions-composition-of-generic-pieces))
 fixes the shape, and the water round's research settled the collider: a GPU
 particle pool is fixed-capacity, budget-sized, gated by a visibility box,

@@ -24,9 +24,10 @@ public sealed class WorldHistoryRow(WorldHistory history, WorldSeatBindings bind
     // equal WorldHistory.RowKeyframes and RowForks), so the drawn row is the row world.history row echoes.
     private readonly WorldHistoryRowFork[] m_forks = new WorldHistoryRowFork[WorldHistory.RowForks];
 
-    // Whether a seat's view can carry a row now; the history decides whether there is one.
+    // Whether a seat's view can carry a row now: its page binds the scrub (the history's own drag) and its view is
+    // presented; the history decides whether there is one.
     private bool Draws(int slot) => (
-        bindings.IsBuilding(slot: slot) &&
+        bindings.PageBinds(command: WorldHistoryCommandModule.DragCommand, slot: slot) &&
         viewports.Seat(slot: slot).Present
     );
 

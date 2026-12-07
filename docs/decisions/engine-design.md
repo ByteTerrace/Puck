@@ -441,18 +441,28 @@ element word enters an engine contract.
   cleared. Grounded bodies stamp tracks in stable order, and depth slows travel
   through an authored resistance, with no snow or sand branch in the body
   integrator.
-- **Particles are shared presentation state.** Region-owned GPU pools step once
-  per presentation step for every view, are sized by machine byte and work
-  budgets rather than fixed caps, and reset by explicit emitter generation,
-  never by a view's history. They draw as instanced analytic streaks and
-  sprites after the opaque resolve, outside the opaque history, and compose by
-  depth with glass (behind the pane refracted, in front after its reflection)
-  and with regional media through shared depth segments. Exposure applies once
-  at the viewing camera and bloom once at each direct endpoint.
-- **Shelter from above is a directional blocker map** built from baked meshes
-  and the shadow machinery along the region's transport direction, glass
-  included, invalidated by changed geometry and moving bounds. Detail and
-  cadence follow displayed size; nothing disappears by recursion depth.
+- **Particles are shared presentation state.** A particle whose motion has a
+  closed form (a steady drift, a ballistic arc) is generated, never stored: its
+  place is a function of its emitter's seed, its index and the presented tick,
+  so any number of views draw it for no bytes and no step, and every machine
+  draws the same one. Only motion that integrates a sampled field or answers a
+  collision keeps a region-owned GPU pool, stepped once per presentation step
+  for every view, sized by machine byte and work budgets rather than fixed
+  caps, and reset by explicit emitter generation, never by a view's history.
+  Both draw as analytic streaks and points after the opaque resolve, outside
+  the opaque history, into one particle light the composite adds, and compose
+  by depth with glass (behind the pane refracted, in front after its
+  reflection) and with regional media through shared depth segments. Exposure
+  applies once at the viewing camera and bloom once at each direct endpoint.
+- **Shelter from above is the ground's heights**, the product the map draws:
+  the highest surface over each column of a lattice about the viewer, glass
+  included, derived from the world's query field and carried in the frame's
+  sampled table (`render.ground`). A falling particle lands on it and walks its
+  path back toward the sky through it, and a shading program reads the cover
+  over its point. One product answers the map, the landing, the coating and the
+  listener, so presentation asks the question once. A column holds one height:
+  what blows in under an overhang, and cover that moves, wait on a layered
+  window.
 - **Coatings** project retained regional state onto materials before lighting:
   wetness, deposits, roughness and normals, with puddles from fields and
   authored basin masks. A coating is an input to a material's authored shading

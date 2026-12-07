@@ -237,6 +237,7 @@ function sunDirection(h, heading, noonElevation) = [
 //
 // The cloud layer's shapes are the world's: `cloudScale` is the size of one cloud cell (a larger number draws larger
 // clouds) and `cloudSoftness` the width of each cloud's edge, from a crisp painted shape near zero to a haze.
+// `cloudColor` tints them, white unless the world says otherwise.
 //
 // Writing the row moves the time (`world.state.cell.set <clock> $value 0.5` is noon), and its advance holds the sun
 // (`world.row.set state <clock> advance {"perSecondNumerator":0,"perSecondDenominator":1}`) and runs it again (the
@@ -272,7 +273,8 @@ template dayCycle(
   cloudOpacity = 1,
   otherLights = [],
   cloudScale = 2,
-  cloudSoftness = 0.3
+  cloudSoftness = 0.3,
+  cloudColor = "#FFFFFF"
 ) {
   let daySun = (daystar ?? star(radius: sunRadius, distance: sunDistance, illuminance: peak, color: noonColor))
   timeline {
@@ -350,6 +352,7 @@ template dayCycle(
             coverage: cloudiness,
             scale: cloudScale,
             softness: cloudSoftness,
+            color: cloudColor,
             drift: [0.02, 0.005],
             tier: cloudTier
           )
