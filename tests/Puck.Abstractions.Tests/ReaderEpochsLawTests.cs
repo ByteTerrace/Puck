@@ -8,7 +8,7 @@ namespace Puck.Abstractions.Tests;
 /// entering and leaving a hold allocates nothing.
 /// </summary>
 public sealed class ReaderEpochsLawTests {
-    private sealed class Block(int id) {
+    private sealed class Block(int id) : EpochRetired<Block> {
         public int Id { get; } = id;
     }
 

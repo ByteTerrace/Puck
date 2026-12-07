@@ -15,6 +15,7 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: $"render.indirect.bounces must be an integer from 0 to {SdfIndirectGains.MaximumBounces}; the selected tier caps its actual depth.");
         }
         if (indirect.Budget?.Refusal(path: "render.indirect.budget") is { } budget) { errors.Add(item: budget); }
+        if (indirect.Window?.Resolve().Refusal(path: "render.indirect.window") is { } window) { errors.Add(item: window); }
         var sources = indirect.Sources;
 
         JudgeScalar(WorldValueFields.IndirectLights, sources?.Lights, definition, "render.indirect.sources.lights", errors);

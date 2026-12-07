@@ -125,7 +125,7 @@ internal sealed class SdfTestView : IDisposable {
         );
     }
     // Produces frames until the residency is at rest: no mesh arriving (its bake, landing and copies done) and the
-    // irradiance volume at rest (SdfMeshIrradiance.MeasurementPending: settled, and its history fill, which runs once
+    // irradiance volume at rest (SdfProbeReadiness.Settled: settled, and its history fill, which runs once
     // nothing is owed, ended), so no buffer either allocates or frees lands in a later frame. Between frames it waits
     // only on work in flight on the pool, never on what a frame advances.
     public void SettleToRest(in FrameContext context) {
@@ -133,7 +133,7 @@ internal sealed class SdfTestView : IDisposable {
 
         TestLiveness.Within(
             frames: SdfTestSettling.SettleFrames,
-            step: () => (Produce(context: in frameContext) && !Residency.MeshesArriving && (Residency.MeshIrradiance.MeasurementPending() is null)),
+            step: () => (Produce(context: in frameContext) && !Residency.MeshesArriving && Residency.MeshIrradiance.Readiness.Settled),
             building: () => (Residency.MeshIrradiance.HostWorking || (Residency.Tables?.MeshesPacking ?? false)),
             reason: () => $"The residency never came to rest within {SdfTestSettling.SettleFrames} frames: meshes arriving {Residency.MeshesArriving}; {Residency.MeshIrradiance.Describe()}"
         );

@@ -4,7 +4,9 @@ What needs the owner's decision or review, kept by the lead. The lead adds an it
 
 ## Decide
 
-Nothing waits on the owner's decision.
+- **Warm test workers.** A test worker kept alive between `puck_test` calls reran five test worlds in 3.6 s against 10.8 s cold. Two cross-family reviews found it unsound on a shared machine (16 defects, then 17 after a rebuild). The core problem is that every process's memory admission must see a batch running inside a long-lived worker. A live check of the rebuild also showed no worker ever reused. The cause is narrow: an extension installed in the checkout loads on every boot, and the rebuild retired a worker once one had loaded. The rebuild's unbuilt fix for it is on `lane/test-workers-2`, but the 17 defects stand. It is switched off: `puck_test` runs fresh workers, as the CLI does. The unreached code stays: the World's `--test-serve`, `TestWorkers.Held`, and the standing-process reservation in admission.
+  - **The lead recommends** deleting the warm-worker code and spending the effort on making a cold worker fast instead. A worker's cold cost is mostly compiling each scenario's world from nothing. The kept template expansions now being built (step 10) could be persisted across processes, so a fresh worker reuses them. Every run, CLI and adapter alike, then gains, with no long-lived process for admission to track.
+  - **The alternatives:** a third design round for warm workers, or leaving the unreached code dormant.
 
 ## Review
 

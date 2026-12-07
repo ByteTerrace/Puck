@@ -9,9 +9,11 @@ public sealed partial class SdfMeshIrradiance {
     // The frame thread's alone, as Stage is.
     private readonly TraceEstimate m_traceEstimate = new();
 
-    // Sizes the residency's lighting reservation (SdfLightingHold): the table and the hit cache of the layout the frame
-    // asks for, which the probe service allocates as its first relight and trace of that layout run, the largest batch
-    // and a camera sample a view, and the trace words of the meshes the frame's static draws name, from the frame they
+    // Sizes the residency's lighting reservation (SdfLightingHold): the table, the hit cache and the occluded-light masks
+    // at their bound (MaskBytesOf) of the layout the frame asks for, which the probe service allocates as its first
+    // relight, trace and keying of that layout run, a stage of the largest batch for each batch kept on the device at once
+    // (SdfMeshProbeGpuWork.Stages), a camera sample's cache for every view and bounded medium the frame holds, and the
+    // trace words of the meshes the frame's static draws name, from the frame they
     // name them: before their words stand in the region, before a scene builds them, and long before the probe scenes
     // grow to hold them, so the pool counts them from the first while the bake fills the region.
     //
@@ -30,12 +32,13 @@ public sealed partial class SdfMeshIrradiance {
         if (tier == SdfIndirectTier.High) { rungs[at++] = (coarse, read); }
         for (var levels = (read - 1); (levels >= 1); levels--) { rungs[at++] = (coarse, levels); }
 
-        var shared = checked((long)(SdfMeshProbeGpuWork.BatchOutputBytes(probes: DrainBatchProbes) + SdfMeshProbeGpuWork.CameraSampleCacheBytes(origins: frame.Views.Count)));
+        var shared = checked((long)((SdfMeshProbeGpuWork.Stages * SdfMeshProbeGpuWork.BatchOutputBytes(probes: DrainBatchProbes)) + SdfMeshProbeGpuWork.CameraSampleCacheBytes(origins: (frame.Views.Count + frame.Volumes.Count))));
 
         for (at = 0; (at < count); at++) {
-            var layout = Layout.Of(bounces: frame.IndirectBounces, levels: rungs[at].Levels, reach: 1f, tier: rungs[at].Tier);
+            var layout = Layout.Of(bounces: frame.IndirectBounces, levels: rungs[at].Levels, reach: 1f, tier: rungs[at].Tier, window: frame.IndirectWindow);
+            var masks = MaskBytesOf(lights: frame.Lights.Count, slots: layout.TotalCount);
 
-            layouts[at] = (Table: (long)SdfMeshProbeGpuWork.FeedbackBytes(volumeWords: (layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords)), Cache: checked(((long)SdfMeshProbeGpuWork.HitCacheBytes(capacity: HitCapacityOf(layout: layout))) + shared));
+            layouts[at] = (Table: (long)SdfMeshProbeGpuWork.FeedbackBytes(volumeWords: (layout.TotalCount * SdfMeshIrradianceProbe.ProbeWords)), Cache: checked(((long)SdfMeshProbeGpuWork.HitCacheBytes(capacity: HitCapacityOf(layout: layout))) + masks + shared));
         }
         return rungs[hold.Reserve(layouts: layouts, traceBytes: (m_traceEstimate.Update(draws: frame.DrawRows) * sizeof(uint)))];
     }

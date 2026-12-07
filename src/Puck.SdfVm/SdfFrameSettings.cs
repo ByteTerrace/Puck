@@ -149,6 +149,9 @@ public readonly record struct SdfFrameSettings {
     public float DisplayShare { get; init; } = 1f;
     /// <summary>The fixed angular and radiometric grids used by indirect captures. Zero leaves values continuous.</summary>
     public SdfIndirectLightingGrid IndirectLightingGrid { get; init; }
+    /// <summary>Gets where the irradiance volume's windows stand and how its middle level spaces its probes; the default is
+    /// the engine's neutral policy.</summary>
+    public SdfIndirectWindow IndirectWindow { get; init; }
     /// <summary>Gets receiver-only application controls, independent of the traced lighting.</summary>
     public SdfIndirectApplication IndirectApply { get; init; } = SdfIndirectApplication.Default;
 }

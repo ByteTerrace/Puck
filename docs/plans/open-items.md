@@ -2438,9 +2438,8 @@ The volume's cost and convergence:
   slow (hundreds of groups minutes after a warm boot) and its verdict belongs
   in the mesh store; a declined or unjudged group needs the
   [stable trace mesh](illumination.md#after-the-gpu-trace), once
-  `trace-drawn` and `trace-declined` say how many need one. (b) A window move
-  still drops the batch in flight (`Stands`, `KeepsGpuPublication`). (c) The
-  windowed readings on both backends are the lead's.
+  `trace-drawn` and `trace-declined` say how many need one. (b) The windowed
+  readings on both backends are the lead's.
 - [medium] A held frame's hold stops at the instance
   (`IRenderGraphPackageFactory.WithheldOf`), and a residency no scheduled
   render reads is not driven (`SdfGpuWork.Drive`): propagate the hold to the
@@ -2457,9 +2456,11 @@ The volume's cost and convergence:
   read the kernel's map, leaving one implementation.
 - [medium] GPU probe work duplicates memory and copies: a CPU copy of the
   feedback region as large as the volume (`trace-feedback-shadow-bytes`);
-  `RecordCommit` copies per probe where one scatter dispatch would do;
-  `Record` reads back `SdfMeshProbeRelight.ResultWords` though only the
-  `OutputWords` prefix is decoded; with ray queries the device holds both the
+  `Record` reads back `SdfMeshProbeRelight.ResultWords` though the host reads
+  only each row's light list and moved flag; a relight that traces nothing
+  stages and publishes its record's surface map though it only copies it from
+  the published record (`sdf-probe-cache`), which a publish step of the lit
+  words alone would halve; with ray queries the device holds both the
   acceleration structures and the software walk's scene (about a gigabyte):
   keep one, after a device law judges their hits against each other.
 - [medium] `SdfMeshIrradianceScene.GpuArena` never lowers its word count, so
@@ -4219,6 +4220,15 @@ and the GPU lease, then one built CLI; then `puck integrate` and the launch
 and process lifecycles, each as one change giving its lifecycle an explicit
 state.
 
+- [high] A start's reservation can outlive its process. `HostStartTracker.Judge`
+  holds a process-bound reservation until a new process of its kind appears in a
+  reading, or for `ReservationHold` (90 s). A test worker that starts and exits
+  between two readings is never seen, so its full peak stays reserved, and the next
+  run is judged beside it. A warm `puck_test` call right after a cold one read
+  "covers 7.3GB (3.7GB expected peak plus 3.7GB growth in 1 start(s))", where the
+  growth was the first call's own leftover reservation. Have the launch own every
+  start's reservation and end it once its process has started (`WorldLaunch`),
+  so nothing waits on a reading to answer it.
 - [high] Warm test workers stay off: `puck_test` runs fresh workers per run
   (`TestWorkers.OneShot`, McpCommand). A worker kept between runs
   (`TestWorkers.Held`, `--test-serve`) reran five test worlds in 3.6 s against
