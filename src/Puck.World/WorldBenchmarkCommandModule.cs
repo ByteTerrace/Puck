@@ -72,6 +72,12 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     /// clock to speed and land what that pose and the running lighting ask for. A fixed count of ticks, so a fresh run's
     /// lines still land on ticks its caller chose from the boot image.</summary>
     public const int WarmupSeconds = 10;
+    /// <summary>The longest, in seconds, a measured goal route's opening waits past its warm-up, at the route's first
+    /// pose with frames running, for what the instrument waits out (the World's own work, the GPU clock): five minutes,
+    /// asked again each <see cref="OpeningRetrySeconds"/>. A World still partial then is refused, naming what stood.</summary>
+    public const int OpeningHoldSeconds = 300;
+    /// <summary>The seconds of the world's ticks between two of a waiting opening's tests.</summary>
+    public const int OpeningRetrySeconds = 1;
     /// <summary>The ticks between one chapter's end and the next chapter's first line.</summary>
     public const int GapTicks = 2;
     /// <summary>The time, in milliseconds, the simulation may step no tick before a chapter is disturbed.</summary>
@@ -135,7 +141,8 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         public Program Program { get; } = program;
         public string Name => Program.Name;
         public int Loop { get; } = loop;
-        public ulong Start { get; } = start;
+        // A goal route's first chapter moves later while its opening waits at the first pose (PostponeOpening).
+        public ulong Start { get; set; } = start;
         public int Duration { get; set; } = program.Duration;
         public int Body => Program.Body;
         public IReadOnlyList<string> Gates => Program.Gates;
@@ -252,6 +259,8 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     private readonly List<int> m_yieldedSeats = [];
     private int m_rateHz;
     private Chapter? m_goalChapter;
+    // When a measured goal route's opening began waiting at the first pose (PostponeOpening), or zero while it has not.
+    private long m_openingHeldSince;
     // A route run waiting for its seat's navigation to bake, off the tick, before it arms; and what that wait took, which
     // the run's report names beside its frames and which none of them include.
     private Preparation? m_preparing;
@@ -604,6 +613,39 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
 
     // Arms a route chapter's start at a tick: its begin mark and opening reads on the tick before, which is also the tick
     // whose hook starts the seat driver on its first step.
+    // Moves a goal route's first chapter OpeningRetrySeconds later while its opening waits at the first pose, so its
+    // begin mark tests the World again then: its mark and opening reads are pinned anew and the wall-time limit moves with
+    // it. The camera the lead-in set holds the pose, and the frames keep running, so the GPU clock stays up. A test-block
+    // run, every line of which is pinned from its first tick, or a wait past OpeningHoldSeconds, does not wait.
+    private bool PostponeOpening(Chapter chapter) {
+        if ((m_driver is null) || !ReferenceEquals(objA: chapter, objB: m_goalChapter)) {
+            return false;
+        }
+        if (m_openingHeldSince == 0L) {
+            m_openingHeldSince = Stopwatch.GetTimestamp();
+        } else if (Stopwatch.GetElapsedTime(startingTimestamp: m_openingHeldSince).TotalSeconds >= OpeningHoldSeconds) {
+            return false;
+        }
+
+        var start = (script.CompletedTick + 1UL + (ulong)(Math.Max(val1: 1, val2: m_rateHz) * OpeningRetrySeconds));
+
+        try {
+            _ = Pin(tick: (start - 1UL), line: "world.benchmark mark 0 begin");
+            chapter.OpenReads.Clear();
+            foreach (var read in ChapterReads) {
+                chapter.OpenReads.Add(item: Pin(tick: (start - 1UL), line: read, raw: true));
+            }
+        } catch (InvalidOperationException) {
+            return false;
+        }
+        chapter.Start = start;
+        if ((m_deadline != 0L) && (timeline is { } frames)) {
+            m_deadline += (OpeningRetrySeconds * frames.Time.TimestampFrequency);
+        }
+
+        return true;
+    }
+
     private void ArmGoalChapter(int position, int loop, ulong start) {
         var program = m_programs[position];
         var chapter = new Chapter(loop: loop, program: program, start: start) { LastOfLoop = (position == (m_programs.Count - 1)) };
@@ -832,6 +874,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         m_entry = string.Create(provider: CultureInfo.InvariantCulture, handler: $"{((script.CompletedTick == 0UL) ? "fresh" : "attached")}: armed at tick {script.CompletedTick}, first line at tick {firstTick}; lockstep {(m_lockstepAtEntry ? "was on and is off for the run" : "off")}");
         m_recording = null;
         m_deadline = 0L;
+        m_openingHeldSince = 0L;
         script.Answered += OnAnswered;
         if (timeline is { } frames) {
             m_recording = new HostFrameRecording(capacity: ((int)Math.Min(val1: ((long)HostFrameRecording.MaxCapacity), val2: ((((long)(lastTick - firstTick)) * 24L) + 8192L)))) {
@@ -1019,12 +1062,18 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
 
         if (begin) {
             // The measured window's one test, after its warm-up: what the instrument waits out (the World's own work, the
-            // GPU clock) keeps the run from starting; the device's own reasons (owed work past its bound) do not,
-            // and stamp the run and every reading in it partial with them.
+            // GPU clock) keeps the run from starting, a goal route's opening waiting for it at the first pose for at most
+            // OpeningHoldSeconds; the device's own reasons (owed work past its bound) do not, and stamp the run and every
+            // reading in it partial with them.
             var reasons = (measurement?.Reasons() ?? default);
             var stamp = ((measurement is null) ? MeasurementState.Unknown : reasons.Stamp);
             if ((index == 0) && m_requireSettledOpening && (reasons.Instrument is { } waiting)) {
-                return End(reason: string.Create(provider: CultureInfo.InvariantCulture, handler: $"the World was partial({waiting}) at the window's opening, after a {WarmupSeconds} s warm-up{((reasons.Device is { } device) ? $"; the device's own: {device}" : string.Empty)}"), openingRefused: true);
+                if (PostponeOpening(chapter: chapter)) {
+                    return new CommandResult(Output: $"[world.benchmark: the opening waits at the first pose: partial({waiting})]");
+                }
+                var held = ((m_openingHeldSince == 0L) ? 0.0 : Stopwatch.GetElapsedTime(startingTimestamp: m_openingHeldSince).TotalSeconds);
+
+                return End(reason: string.Create(provider: CultureInfo.InvariantCulture, handler: $"the World was partial({waiting}) at the window's opening, after a {WarmupSeconds} s warm-up and {held:0} s waiting at the first pose{((reasons.Device is { } device) ? $"; the device's own: {device}" : string.Empty)}"), openingRefused: true);
             }
             if ((index == 0) && (m_recording is { } recording) && (timeline is not null)) {
                 _ = timeline.StopRecording();
