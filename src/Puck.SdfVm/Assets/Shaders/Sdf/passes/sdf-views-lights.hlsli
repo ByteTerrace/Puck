@@ -47,13 +47,26 @@ static const uint SdfViewsFilterRateDetail = 3u;
 #error A tile's shares are four packed-ID words and four words for each of the four by four cells its pixels blend.
 #endif
 
+// The most lights a view's table may hold for its pixels to walk the whole table rather than its tiles' lists. Building a
+// tile's lists costs about the same whatever the lights (about 1 ms of the filter pass at 1920x1080 on the RTX 4070, and
+// 0.3 ms of views reading them, at the waystation's five lights), while a pixel walking a light that cannot reach it costs
+// about 34 µs a light at full coverage (the lights lab's 512 lamps, walked whole: views 1.1 against 9.5 ms over its lit
+// half), so the walk costs less below about 38 lights. The count is the pass block's, uniform across a dispatch, so every
+// lane of a group takes the same side of the tile's barriers.
+static const uint SdfViewsTiledLights = 32u;
+
+// Whether the view's pixels walk their tiles' light lists (sdfViewsTileLights): only a table past SdfViewsTiledLights.
+bool sdfViewsTilesLights() {
+    return (worldLightCount() > SdfViewsTiledLights);
+}
+
 #if defined(SDF_VIEWS_BINNED)
 // Points a binned views pixel's probes at its tile's traced-light shares (sdfViewsStoreTileShares), so its walk reads a
 // resolved traced light's share of its slots from the tile's words (sdfViewsLightVisibility); a pixel that reads an extra,
-// or none, keeps its slots' own words.
+// or none, keeps its slots' own words, as does every pixel of a view whose lights are not tiled.
 void sdfViewsProbesTile(inout SdfMeshProbes probes, SdfPixel p) {
 #if !defined(SDF_VIEWS_OMIT_LIGHTS) && !defined(SDF_VIEWS_OMIT_LIGHT_TILES)
-    if (sdfMeshAnswers(probes) && (probes.slotCells.x != 0u)) {
+    if (sdfViewsTilesLights() && sdfMeshAnswers(probes) && (probes.slotCells.x != 0u)) {
         uint first = sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel));
 
         probes.tileTraced = uint4(sdfShadeTiles[first], sdfShadeTiles[first + 1u], sdfShadeTiles[first + 2u], sdfShadeTiles[first + 3u]);
@@ -63,12 +76,13 @@ void sdfViewsProbesTile(inout SdfMeshProbes probes, SdfPixel p) {
 }
 // A binned kernel's depth-cluster light list and narrowed occluder mask, as the filter pass stored them for the pixel's
 // tile and ray distance `t`; the view's whole table for a tile whose lists found no room in the pool
-// (SdfShadeTileUnpooled), under the same mask, which the tile narrowed by every light its lists keep.
+// (SdfShadeTileUnpooled), under the same mask, which the tile narrowed by every light its lists keep, and for every pixel of
+// a view whose lights are not tiled (sdfViewsTilesLights).
 SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfacePoint, float t) {
     SdfLightList list = sdfViewLightList();
 
 #if !defined(SDF_VIEWS_OMIT_LIGHTS) && !defined(SDF_VIEWS_OMIT_LIGHT_TILES)
-    if (!shades) {
+    if (!shades || !sdfViewsTilesLights()) {
         return list;
     }
 
@@ -321,14 +335,15 @@ uint sdfViewsSharedBefore(uint maskBase, uint index) {
 #endif
 
 // Decides the tile's near and far depth-clustered light lists and narrowed occluder mask. Every lane of the 8x8 group
-// calls it, lanes past the render extent included, since it holds the group's barriers.
+// calls it, lanes past the render extent included, since it holds the group's barriers. A view whose lights are not tiled
+// (sdfViewsTilesLights) decides nothing: its whole group leaves before the first barrier.
 SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfacePoint, float t) {
     SdfLightList viewList = sdfViewLightList();
 
 #if defined(SDF_VIEWS_OMIT_LIGHTS) || defined(SDF_VIEWS_OMIT_LIGHT_TILES)
     return viewList;
 #endif
-    if (!shades) {
+    if (or(!shades, !sdfViewsTilesLights())) {
         return viewList;
     }
 
