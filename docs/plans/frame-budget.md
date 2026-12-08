@@ -90,12 +90,16 @@ record, the resolve from 2.2 to about 0.7 ms) and the filter's own cost.
 4. *A glossy surface's diffuse at the quarter rate.* A tile is still only where its material's lobe is no narrower than
    roughness 0.2, so a wet scene quarter-rates nothing: at the waystation (RTX 4070, Direct3D 12, 1920×1080) the
    filter's `rate-tiles` row wrote 10 tiles of about 27,700, every pixel shading at full rate under the wetted programs.
-   There the light walk and the probe lookup, both smooth across a surface, take about 4.3 of views' 5.1 ms, and the
-   narrow lobe the guard protects is the reflection and the lights' specular. Shade a glossy tile's diffuse light at the
-   quarter rate and its narrow lobe at every pixel, so the glint stays and the smooth light is shaded once a cell. This
-   needs a design round (what the quarter sample hands the full-rate lobe, and the shade programs' phases that read
-   both) before it is built. *Check:* the waystation's views falls by at least a third, and a capture series of its wet
-   cobbles from both sides shows no lost glint or crawl.
+   The light walk (2.8 ms) is not the smooth part there. The wet cobbles' `celPaint` light phase bands diffuse and
+   highlight with one `celBand` over the same visibility, the rain's ripples move the shading normal, and one walk
+   already shares each light's reach, probe and cascade visibility between the diffuse and the lobe, so a second
+   diffuse walk at another rate would repeat most of its cost. What can be shared across a cell is the probes' diffuse
+   (about 1.5 ms of views): a directional irradiance payload the probe records already hold, evaluated with each pixel's
+   own shading normal, reused only between taps of one receiver, material and tangent plane, and only where the
+   lighting signal itself (not the composed colour the resolve now marks) passes its own smoothness test, falling back
+   to a full-rate evaluation elsewhere. Material response, compose, local adaptation and ink stay per pixel, and the
+   resolve keeps receiving the full-rate composed sample. *Check:* the waystation's views falls by at least 0.8 ms, and
+   a capture series of its wet cobbles from both sides, with a moving shadow and camera, shows no lost glint or crawl.
 
 ## The filter and the resolve pay only for what they decide
 
