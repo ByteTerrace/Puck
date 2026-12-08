@@ -282,6 +282,12 @@ public sealed partial class SdfMeshIrradiance {
     // a batch is one job and one round trip through the probe service rather than one a million rays; a ceiling at a
     // million rays cut every such batch into several and paced the arrival's relight by those round trips.
     internal const long RelightRaysCeiling = 1L << 23;
+    // The rays a valid probe's shading of its hits costs as much as, which RelightRays prices beside the rays it traces:
+    // every hit's material, light tests and bounce gather run whatever the probe traces. On the RTX 2060 (ray queries) a
+    // reused probe that traced about a ray took about 8 µs and a fresh one of about 550 rays about 27 µs, about 35 ns a
+    // ray either way once a probe's shading counts as 1.6 rays a hit; priced by its rays alone, a job of 8,192 reused
+    // probes was charged 6.2 ms and ran 66.8 ms.
+    private const long ShadedProbeRays = ((SdfMeshProbeDepth.HitCount * 8L) / 5L);
     private uint m_relightRevision;
 
     // Begins a batch's relight on the GPU, into the batch's stage, where no reader sees it: the rows for the whole batch are
@@ -405,11 +411,12 @@ public sealed partial class SdfMeshIrradiance {
     // its local cube, a shadow ray from every hit toward each point light whose range reaches a hit, and one toward each
     // emitting patch in range of its centre. The shader tests a point light's range at each hit, and every hit lies
     // within the probe's recorded reach of its origin (ProbeData.Reach), so a light within its range plus that reach of
-    // the origin is priced: a price never falls short of the rays the shader traces.
+    // the origin is priced: a price never falls short of the rays the shader traces. Beside its rays a probe shades every
+    // hit, whatever it traces (its materials, light tests and bounce gather), priced at ShadedProbeRays.
     private static long RelightRays(Lighting lighting, Vector3 origin, float reach, bool reuses, uint kept, bool sampled, int centreRays) {
         var lights = 0L;
         foreach (var light in lighting.Lights) { if (light.CastsShadow) { lights++; } }
-        var rays = ((((lights - BitOperations.PopCount(value: kept)) * SdfMeshProbeDepth.HitCount) + (sampled ? ((1L + lights) * SdfMeshProbeDepth.QuarterCount) : 0L)) + centreRays);
+        var rays = (ShadedProbeRays + (((lights - BitOperations.PopCount(value: kept)) * SdfMeshProbeDepth.HitCount) + (sampled ? ((1L + lights) * SdfMeshProbeDepth.QuarterCount) : 0L)) + centreRays);
         if (!reuses) {
             foreach (var point in lighting.Points) {
                 var covered = (point.Range + reach);
