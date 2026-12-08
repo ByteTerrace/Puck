@@ -26,7 +26,8 @@ public sealed partial class ShaderPipelineRenderNode {
                 }
             }
             if (details.Count > pass.WorkDetails.Count) { pass.WorkDetails = details.ToArray(); }
-            pass.WorkDetailRow = ((details.Count == 0) ? 0u : checked((uint)((m_passes.Length + count) + 1)));
+            var activeDetails = ((details.Count != 0) && (m_kernelCounting || (pass.Package?.AlwaysCountsWorkDetails(context: in context) == true)));
+            pass.WorkDetailRow = (activeDetails ? checked((uint)((m_passes.Length + count) + 1)) : 0u);
             if (details.Count != 0) { count = checked(((count + details.Count) + 1)); }
         }
         if (m_workDetailRows.Length < count) { m_workDetailRows = new GpuWorkDetail[count]; }

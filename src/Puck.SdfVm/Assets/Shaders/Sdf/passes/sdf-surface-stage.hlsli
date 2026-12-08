@@ -54,6 +54,7 @@ groupshared float sdfSurfaceCellRoleMax[SdfSurfaceMaxCells];
 groupshared uint sdfSurfaceOptical[SDF_MESH_SHADOW_ENTRIES];
 groupshared uint sdfSurfaceQueueCount;
 groupshared uint sdfSurfaceFilterFlag;
+groupshared uint sdfSurfaceTileHasHit;
 
 static const float SdfMeshShadowEdgeOnSlope = 4.8989794856;
 static const float SdfMeshShadowClearedCap = ((SdfMeshShadowSlopeBias + SdfMeshShadowEdgeOnSlope) * (SdfMeshShadowMaxTexels + 1.5));
@@ -948,7 +949,16 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
     bool rateDecides = sdfViewsRateDecides(sdfViewMode(view));
     uint2 rateKeys = uint2(value.visibility.identity, (asuint(value.visibility.material) & SdfVisibilityMaterialMask));
     bool rateSmooth = sdfViewsRateSurveyBegin(rateDecides, local, active, hit, rateKeys, surfacePoint, value.normal, resolved);
-    bool fenced = false;
+    if (lane == 0u) {
+        sdfSurfaceTileHasHit = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (WaveActiveAnyTrue(hit) && WaveIsFirstLane()) {
+        sdfSurfaceTileHasHit = 1u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    bool tileHasHit = (sdfSurfaceTileHasHit != 0u);
+    bool fenced = true;
 
     uint aoRate = max((passGroup.surfaceQuality.x & 0xFFu), 1u);
     uint aoSamples = max((passGroup.surfaceQuality.x >> 8u), 2u);
@@ -959,7 +969,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
     uint builtCellRate = 0u;
 
     // Phase 2: Screen-space ambient occlusion (reduced-rate compacted evaluation + fast tangent-plane bilateral upsample).
-    if (!worldAoDisabled()) {
+    if (and(tileHasHit, !worldAoDisabled())) {
         uint pyramidWords;
         uint pyramidStride;
 
@@ -1028,7 +1038,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
 
     // Phase 3: Cascaded soft shadows (low-VGPR per-pixel block classification, tile-wide skip, reduced-rate blocker search,
     // and direct GatherRed penumbra PCF).
-    if (and(!worldSoftShadowsDisabled(), (passGroup.meshShadowCount > 0u))) {
+    if (and(tileHasHit, and(!worldSoftShadowsDisabled(), (passGroup.meshShadowCount > 0u)))) {
         float demand = (hit ? sdfMaterialShadowDemand(value.visibility.material) : 1.0);
 
         if (hit) {

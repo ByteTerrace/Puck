@@ -60,4 +60,13 @@ float4 sdfShadowQueried(uint word) {
         ((code.w == SDF_SHADOW_UNQUERIED) ? 0.0 : 1.0));
 }
 
+// One bit per slot (0..3) set when the surface pass queried that slot.
+uint sdfShadowQueriedMask(uint word) {
+    uint4 code = sdfShadowCodes(word);
+    return ((code.x != SDF_SHADOW_UNQUERIED) ? 1u : 0u)
+        | ((code.y != SDF_SHADOW_UNQUERIED) ? 2u : 0u)
+        | ((code.z != SDF_SHADOW_UNQUERIED) ? 4u : 0u)
+        | ((code.w != SDF_SHADOW_UNQUERIED) ? 8u : 0u);
+}
+
 #endif

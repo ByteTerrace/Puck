@@ -127,9 +127,17 @@ float3 sdfMeshPreviousPosition(uint record, uint k) {
 
     return sdfMeshCarryPoint(record, mul(object, pose.basis) + pose.origin);
 }
+// Applies a bent draw's lateral lean to a thinned object-space vertex position (matching sdfMeshWorldPositionOf).
+float3 sdfMeshBentLocalPosition(SdfMeshBendPose bend, float3 local) {
+    if ((local.y > 0.0) && any(bend.reach != 0.0)) {
+        float weight = saturate(local.y / bend.height);
+        local.xz += (bend.reach * (weight * weight * (3.0 - (2.0 * weight))));
+    }
+    return local;
+}
 // Returns the point carried by the same mesh triangle in the preceding consumed frame: the visibility record's hit (every
 // hit the surface pass writes is a mesh's) resolved through the mesh hit door, which answers no previous point for a hit
-// it rejects.
+// it rejects. Position-only: omits all six vertex normal decodes/transforms and shares rest vertices on bent draws.
 bool sdfPreviousPoint(uint record, SdfVisibility visibility, float3 currentPoint, out float3 previousPoint) {
     previousPoint = currentPoint;
     SdfMeshHit hit;
@@ -142,14 +150,86 @@ bool sdfPreviousPoint(uint record, SdfVisibility visibility, float3 currentPoint
         return true;
     }
     uint first = (3u * hit.triangleIndex);
-    float3 a, b, c, na, nb, nc;
-    sdfMeshWorldTriangle(mesh, first, a, b, c, na, nb, nc);
+    float3 a, b, c;
     float3 pa, pb, pc;
     [branch]
     if (sdfMeshBends(mesh)) {
-        sdfMeshBentTriangle(mesh, first, sdfMeshPreviousPoseOf(mesh), passGroup.previousView[3].w, passGroup.previousFlowLanes,
-            sdfMeshThinScale(mesh, sdfPreviousThinViewer()), pa, pb, pc, na, nb, nc);
+        uint word = sdfMeshPosedFirst(mesh);
+        uint section = sdfMeshVertexSection(mesh);
+        SdfMeshPose pose = sdfMeshPoseOf(mesh);
+        float thin = sdfMeshThinScaleAt(mesh, pose.origin, SDF_THIN_VIEWER);
+        SdfMeshBendPose currBend;
+        if (sdfMeshPosedBends(word)) {
+            currBend = sdfMeshPosedBend(mesh, word);
+        } else {
+            currBend = sdfMeshBendOf(mesh, pose, passGroup.flowClock, passGroup.worldLanes);
+        }
+        bool staticRoot = (asint(sdfMeshRecordWord(mesh + SDF_MESH_FRAME_SLOT_WORD)) == SDF_TRANSFORM_SLOT_NONE);
+        if (staticRoot) {
+            uint prevWord = sdfMeshPreviousPoseWord(mesh);
+            [loop] for (uint at = 0u; (at < SDF_MESH_POSE_WORDS); at++) {
+                if (sdfMeshRecordWord(mesh + at) != sdfPreviousMeshTransforms[prevWord + at]) {
+                    staticRoot = false;
+                    break;
+                }
+            }
+        }
+        float4 prevViewer = sdfPreviousThinViewer();
+        bool sameThin = (staticRoot &&
+            ((SDF_THIN_VIEWER.w == 0.0) || ((sdfMeshRecordWord(mesh + SDF_MESH_FLAGS_WORD) & SDF_MESH_THIN_FLAG) == 0u) ||
+             all(asuint(SDF_THIN_VIEWER.xyz) == asuint(prevViewer.xyz))));
+        if (sameThin) {
+            // Static-rooted bent draw with unchanged thinning: previous-minus-current vertex offset is purely w(v.y) * worldDelta.
+            SdfMeshBendPose prevBend = sdfMeshBendOf(mesh, pose, passGroup.previousView[3].w, passGroup.previousFlowLanes);
+            float2 deltaReach = (prevBend.reach - currBend.reach);
+            if (all(deltaReach == 0.0)) {
+                return true;
+            }
+            float3 v0 = (sdfMeshVertexPosition(section, sdfMeshIndexAt(mesh, first)) * thin);
+            float3 v1 = (sdfMeshVertexPosition(section, sdfMeshIndexAt(mesh, first + 1u)) * thin);
+            float3 v2 = (sdfMeshVertexPosition(section, sdfMeshIndexAt(mesh, first + 2u)) * thin);
+            float invH = (1.0 / currBend.height);
+            float s0 = ((v0.y > 0.0) ? saturate(v0.y * invH) : 0.0);
+            float s1 = ((v1.y > 0.0) ? saturate(v1.y * invH) : 0.0);
+            float s2 = ((v2.y > 0.0) ? saturate(v2.y * invH) : 0.0);
+            float w0 = (s0 * s0 * (3.0 - (2.0 * s0)));
+            float w1 = (s1 * s1 * (3.0 - (2.0 * s1)));
+            float w2 = (s2 * s2 * (3.0 - (2.0 * s2)));
+            if ((w0 == 0.0) && (w1 == 0.0) && (w2 == 0.0)) {
+                return true;
+            }
+            v0.xz += (currBend.reach * w0);
+            v1.xz += (currBend.reach * w1);
+            v2.xz += (currBend.reach * w2);
+            a = sdfMeshCarryPoint(mesh, (mul(v0, pose.basis) + pose.origin));
+            b = sdfMeshCarryPoint(mesh, (mul(v1, pose.basis) + pose.origin));
+            c = sdfMeshCarryPoint(mesh, (mul(v2, pose.basis) + pose.origin));
+            float3 weights;
+            if (!sdfMeshBarycentric(a, b, c, currentPoint, weights)) {
+                return false;
+            }
+            float carryScale = asfloat(sdfMeshRecordWord(mesh + SDF_MESH_CARRY_SCALE_WORD));
+            float3 worldDelta = (sdfMeshCarryDirection(mesh, ((deltaReach.x * pose.basis[0]) + (deltaReach.y * pose.basis[2]))) * carryScale);
+            previousPoint = (currentPoint + ((((weights.x * w0) + (weights.y * w1)) + (weights.z * w2)) * worldDelta));
+            return true;
+        }
+        SdfMeshPose prevPose = sdfMeshPreviousPoseOf(mesh);
+        float prevThin = sdfMeshThinScaleAt(mesh, prevPose.origin, prevViewer);
+        SdfMeshBendPose prevBend = sdfMeshBendOf(mesh, prevPose, passGroup.previousView[3].w, passGroup.previousFlowLanes);
+        float3 v0 = sdfMeshVertexPosition(section, sdfMeshIndexAt(mesh, first));
+        float3 v1 = sdfMeshVertexPosition(section, sdfMeshIndexAt(mesh, first + 1u));
+        float3 v2 = sdfMeshVertexPosition(section, sdfMeshIndexAt(mesh, first + 2u));
+
+        a = sdfMeshCarryPoint(mesh, (mul(sdfMeshBentLocalPosition(currBend, (v0 * thin)), pose.basis) + pose.origin));
+        b = sdfMeshCarryPoint(mesh, (mul(sdfMeshBentLocalPosition(currBend, (v1 * thin)), pose.basis) + pose.origin));
+        c = sdfMeshCarryPoint(mesh, (mul(sdfMeshBentLocalPosition(currBend, (v2 * thin)), pose.basis) + pose.origin));
+        pa = sdfMeshCarryPoint(mesh, (mul(sdfMeshBentLocalPosition(prevBend, (v0 * prevThin)), prevPose.basis) + prevPose.origin));
+        pb = sdfMeshCarryPoint(mesh, (mul(sdfMeshBentLocalPosition(prevBend, (v1 * prevThin)), prevPose.basis) + prevPose.origin));
+        pc = sdfMeshCarryPoint(mesh, (mul(sdfMeshBentLocalPosition(prevBend, (v2 * prevThin)), prevPose.basis) + prevPose.origin));
     } else {
+        a = sdfMeshWorldPosition(mesh, first);
+        b = sdfMeshWorldPosition(mesh, first + 1u);
+        c = sdfMeshWorldPosition(mesh, first + 2u);
         pa = sdfMeshPreviousPosition(mesh, first);
         pb = sdfMeshPreviousPosition(mesh, first + 1u);
         pc = sdfMeshPreviousPosition(mesh, first + 2u);

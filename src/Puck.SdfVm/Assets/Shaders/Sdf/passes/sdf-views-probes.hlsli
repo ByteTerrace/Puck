@@ -212,54 +212,68 @@ SdfViewsProbeSlot sdfViewsProbePoolSlot(uint entry) {
 }
 
 #if defined(SDF_VIEWS_PROBES_PASS)
-// One stage's occluded-light masks as the store walks them in light-index order: its level's table and mask width, each
-// of its eight corners' mask (SdfMeshLightNoMask for a corner it does not read), the mask word the walk stands at and
-// the bits of the corners' union there it has not taken, with each corner's word there held so a light's take reads no
-// memory. Its lights are its level's table entries, ascending, so the walk visits each distinct light once.
+// Compact stage walk over occluded-light masks: keeps only the level's table/mask slice and current cursor
+// (recomputing each corner's mask offset from `stages` instead of holding masks[8] + held[8], saving 24+ VGPRs).
 struct SdfViewsLightWalk {
-    uint tableBase;
+    uint slotBase;
+    uint slotCount;
     uint words;
-    uint masks[8];
-    uint held[8];
+    uint maskBase;
+    uint tableBase;
     uint word;
     uint bits;
+    bool active;
 };
-// Reads each corner's mask word at the walk's word into `held`, and their union into `bits`.
-void sdfViewsWalkLoad(inout SdfViewsLightWalk walk) {
-    walk.bits = 0u;
+uint sdfViewsWalkMaskOf(SdfViewsLightWalk walk, uint address) {
+    uint local = ((address / SDF_MESH_IRRADIANCE_PROBE_WORDS) - walk.slotBase);
+
+    return ((local < walk.slotCount) ? (walk.maskBase + (local * walk.words)) : SdfMeshLightNoMask);
+}
+// Reads the union of each answering corner's mask word at `walk.word` into `walk.bits`.
+void sdfViewsWalkLoad(inout SdfViewsLightWalk walk, SdfMeshProbes probes, SdfMeshProbeStages stages, uint first) {
+    uint bits = 0u;
+
     [unroll] for (uint corner = 0u; (corner < 8u); corner++) {
-        walk.held[corner] = ((walk.masks[corner] != SdfMeshLightNoMask) ? sdfMeshIrradianceLights[walk.masks[corner] + walk.word] : 0u);
-        walk.bits |= walk.held[corner];
+        uint address;
+
+        if (sdfMeshProbeAt(probes, stages, (first + corner), address)) {
+            uint mask = sdfViewsWalkMaskOf(walk, address);
+
+            if (mask != SdfMeshLightNoMask) {
+                bits |= sdfMeshIrradianceLights[mask + walk.word];
+            }
+        }
     }
+    walk.bits = bits;
 }
 // Moves a walk to its next word holding a set bit, past its last word where none is left.
-void sdfViewsWalkSettle(inout SdfViewsLightWalk walk) {
-    [loop] while ((walk.bits == 0u) && ((walk.word + 1u) < walk.words)) {
+void sdfViewsWalkSettle(inout SdfViewsLightWalk walk, SdfMeshProbes probes, SdfMeshProbeStages stages, uint first) {
+    [loop] while (walk.active && (walk.bits == 0u) && ((walk.word + 1u) < walk.words)) {
         walk.word++;
-        sdfViewsWalkLoad(walk);
+        sdfViewsWalkLoad(walk, probes, stages, first);
     }
 }
 // A stage's walk: `first` is its first corner (0 for the chosen stage, 8 for the remainder), read where the stage
 // answers and is measured.
-SdfViewsLightWalk sdfViewsWalkOf(SdfMeshProbes probes, SdfMeshProbeStages stages, SdfMeshLightLevel keyed, uint first, bool measured) {
-    SdfViewsLightWalk walk;
+SdfViewsLightWalk sdfViewsWalkOf(SdfMeshProbes probes, SdfMeshProbeStages stages, uint level, uint first, bool measured) {
+    SdfViewsLightWalk walk = (SdfViewsLightWalk)0;
 
-    walk.tableBase = keyed.tableBase;
+    if (!measured) {
+        return walk;
+    }
+
+    SdfMeshLightLevel keyed = sdfMeshLightLevelOf(level);
+
+    walk.slotBase = keyed.slotBase;
+    walk.slotCount = keyed.slotCount;
     walk.words = keyed.maskWords;
-    walk.word = 0u;
-    [unroll] for (uint corner = 0u; (corner < 8u); corner++) {
-        uint address;
-
-        walk.masks[corner] = ((measured && sdfMeshProbeAt(probes, stages, (first + corner), address)) ? sdfMeshLightMaskOf(keyed, address) : SdfMeshLightNoMask);
+    walk.maskBase = keyed.maskBase;
+    walk.tableBase = keyed.tableBase;
+    walk.active = (keyed.maskWords != 0u);
+    if (walk.active) {
+        sdfViewsWalkLoad(walk, probes, stages, first);
+        sdfViewsWalkSettle(walk, probes, stages, first);
     }
-    [unroll] for (uint clear = 0u; (clear < 8u); clear++) {
-        walk.held[clear] = 0u;
-    }
-    walk.bits = 0u;
-    if (walk.words != 0u) {
-        sdfViewsWalkLoad(walk);
-    }
-    sdfViewsWalkSettle(walk);
     return walk;
 }
 // The light index a walk stands at, 0xFFFFFFFF once it has none left.
@@ -267,17 +281,23 @@ uint sdfViewsWalkLight(SdfViewsLightWalk walk) {
     return ((walk.bits != 0u) ? sdfMeshIrradianceLights[walk.tableBase + ((walk.word * 32u) + firstbitlow(walk.bits))] : 0xFFFFFFFFu);
 }
 // The summed weight of a walk's corners that hold its current light occluded, and the walk moved past that light.
-float sdfViewsWalkTake(inout SdfViewsLightWalk walk, SdfMeshProbes probes, uint first) {
+float sdfViewsWalkTake(inout SdfViewsLightWalk walk, SdfMeshProbes probes, SdfMeshProbeStages stages, uint first) {
     uint bit = (1u << firstbitlow(walk.bits));
     float occluded = 0.0;
 
     [unroll] for (uint corner = 0u; (corner < 8u); corner++) {
-        if ((walk.held[corner] & bit) != 0u) {
-            occluded += sdfMeshProbeWeight(probes, (first + corner));
+        uint address;
+
+        if (sdfMeshProbeAt(probes, stages, (first + corner), address)) {
+            uint mask = sdfViewsWalkMaskOf(walk, address);
+
+            if ((mask != SdfMeshLightNoMask) && ((sdfMeshIrradianceLights[mask + walk.word] & bit) != 0u)) {
+                occluded += sdfMeshProbeWeight(probes, (first + corner));
+            }
         }
     }
     walk.bits &= ~bit;
-    sdfViewsWalkSettle(walk);
+    sdfViewsWalkSettle(walk, probes, stages, first);
     return occluded;
 }
 // The display pixels about a slot's receiver within which every pixel that reads the slot lies, taken along a surface
@@ -334,8 +354,8 @@ void sdfViewsProbesStoreSlot(SdfViewsProbeSlot slot, SdfMeshProbes probes, uint 
     // Each stage's corners' masks ORed, their set bits walked: the two stages' walks merge in light-index order (their
     // levels' tables may differ), so each distinct light is weighed, admitted and reach-tested once, and the slot lists
     // the lowest-indexed reaching lights. Streaming directly to the slot eliminates 24 live VGPRs (ids0..2, occ0..2).
-    SdfViewsLightWalk chosen = sdfViewsWalkOf(probes, stages, sdfMeshLightLevelOf(probes.cage >> 30u), 0u, probes.measured);
-    SdfViewsLightWalk remainder = sdfViewsWalkOf(probes, stages, sdfMeshLightLevelOf(probes.remainderCage >> 30u), 8u, probes.remainderMeasured);
+    SdfViewsLightWalk chosen = sdfViewsWalkOf(probes, stages, (probes.cage >> 30u), 0u, probes.measured);
+    SdfViewsLightWalk remainder = sdfViewsWalkOf(probes, stages, (probes.remainderCage >> 30u), 8u, (probes.remainderMeasured && (probes.share < 1.0)));
 
     [loop] while (true) {
         uint chosenLight = sdfViewsWalkLight(chosen);
@@ -349,10 +369,10 @@ void sdfViewsProbesStoreSlot(SdfViewsProbeSlot slot, SdfMeshProbes probes, uint 
         float occluded = 0.0;
 
         if (chosenLight == lightIndex) {
-            occluded += sdfViewsWalkTake(chosen, probes, 0u);
+            occluded += sdfViewsWalkTake(chosen, probes, stages, 0u);
         }
         if (remainderLight == lightIndex) {
-            occluded += sdfViewsWalkTake(remainder, probes, 8u);
+            occluded += sdfViewsWalkTake(remainder, probes, stages, 8u);
         }
         if ((lightIndex >= SdfViewsProbeMaxLightIndex) || !sdfProbeGroupAdmits(lightIndex)) {
             continue;

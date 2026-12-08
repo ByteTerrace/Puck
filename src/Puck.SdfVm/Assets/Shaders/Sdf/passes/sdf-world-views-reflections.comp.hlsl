@@ -124,15 +124,16 @@ float sdfReflectAimedTravel(ViewportData view, uint viewIndex, float3 origin, fl
     // The render grid's samples lie where the jittered rays met the scene.
     uint2 pixel = (uint2)clamp(floor(at - passGroup.jitter), float2(0.0, 0.0), (float2(passGroup.imageExtent) - 1.0));
     uint record = sdfVisibilityRecord(pixel, viewIndex, passGroup.imageExtent);
-    SdfVisibility shown = sdfLoadVisibility(record);
+    uint shownId = sdfVisibilityRecordBuffer[record + SdfVisibilityIdentityWord];
 
-    if (!sdfVisibilityHit(shown)) {
+    if (sdfVisibilityKind(shownId) == SDF_VISIBILITY_KIND_BACKGROUND) {
         return travel;
     }
 
+    float shownT = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
     float3 normal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
     float approach = dot(direction, normal);
-    float3 surface = sdfPixelSurfacePoint(sdfPixelAt(view, pixel, viewIndex), shown.t);
+    float3 surface = sdfPixelSurfacePoint(sdfPixelAt(view, pixel, viewIndex), shownT);
     float crossing = ((approach < -1.0e-4) ? (dot((surface - origin), normal) / approach) : -1.0);
 
     return (((crossing > 0.0) && (abs(crossing - travel) <= (SdfReflectAimSlide * travel))) ? crossing : travel);
@@ -207,24 +208,33 @@ SdfViewsScreenRead sdfReflectPixel(SdfPixel p) {
             bool mightBeSharp = ((minLobe <= (aimedReachScale * (originPrevDist + minTravel))) || (minLobe <= (SdfReflectAimedRadius * 1.0e-6)));
 
             if (mightBeSharp) {
-                float travel = ((answer.travel < 0.0)
-                    ? p.farDistance
-                    : sdfReflectAimedTravel(p.view, p.viewIndex, origin, surface.direction, answer.travel));
-                if ((lastTravel > 0.0) && (abs(lastTravel - travel) <= (1.0e-3 * travel))) {
+                float rawTravel = ((answer.travel < 0.0) ? p.farDistance : answer.travel);
+                // All four corners re-aim along this pixel's own mirror ray; a neighbour whose raw travel lies within
+                // 15% of an already re-aimed crossing (inside SdfReflectAimSlide = 0.25) lands on the same plane.
+                if ((lastTravel > 0.0) && (abs(rawTravel - lastTravel) <= (0.15 * lastTravel))) {
                     sharp = lastSharp;
                     visible = lastVisible;
                     color = lastColor;
                 } else {
-                    float radius;
+                    float travel = ((answer.travel < 0.0)
+                        ? p.farDistance
+                        : sdfReflectAimedTravel(p.view, p.viewIndex, origin, surface.direction, answer.travel));
+                    if ((lastTravel > 0.0) && (abs(lastTravel - travel) <= (1.0e-2 * travel))) {
+                        sharp = lastSharp;
+                        visible = lastVisible;
+                        color = lastColor;
+                    } else {
+                        float radius;
 
-                    sdfWorkSteps++;
-                    if (sdfReflectRead((origin + (surface.direction * travel)), travel, surface.roughness, SdfReflectAimedRadius, radius, visible, color)) {
-                        sharp = (1.0 - saturate(log2(max(radius, 1.0))));
+                        sdfWorkSteps++;
+                        if (sdfReflectRead((origin + (surface.direction * travel)), travel, surface.roughness, SdfReflectAimedRadius, radius, visible, color)) {
+                            sharp = (1.0 - saturate(log2(max(radius, 1.0))));
+                        }
+                        lastTravel = travel;
+                        lastSharp = sharp;
+                        lastVisible = visible;
+                        lastColor = color;
                     }
-                    lastTravel = travel;
-                    lastSharp = sharp;
-                    lastVisible = visible;
-                    lastColor = color;
                 }
             }
         }
@@ -276,27 +286,41 @@ void sdfReflectPrefilter(uint2 group, uint2 lane) {
     float4 sum = float4(0.0, 0.0, 0.0, 0.0);
     float count = 0.0;
 
+    bool fullBlock = all(((texel * 4u) + 3u) < dims);
+    float2 invDims = (1.0 / float2(dims));
+
     [unroll]
     for (uint child = 0u; (child < 4u); child++) {
         uint2 fine = ((texel * 2u) + uint2((child & 1u), (child >> 1u)));
         float4 fineSum = float4(0.0, 0.0, 0.0, 0.0);
         float fineCount = 0.0;
 
-        [unroll]
-        for (uint corner = 0u; (corner < 4u); corner++) {
-            uint2 pixel = ((fine * 2u) + uint2((corner & 1u), (corner >> 1u)));
-
-            if (all(pixel < dims)) {
-                fineSum += sdfReflectionHistory.Load(int3(int2(pixel), 0));
-                fineCount += 1.0;
-            }
-        }
-        if (fineCount > 0.0) {
+        if (fullBlock) {
+            float4 fineAvg = sdfReflectionHistory.SampleLevel(samplers[SDF_FILTER_LINEAR], ((float2(fine * 2u) + 1.0) * invDims), 0.0);
             uint word = sdfReflectColorWord(sdfReflectDepthBaseOf(bases, 1u), dims, 1u, fine);
-            uint2 packed = puckPackHalf4(fineSum / fineCount);
+            uint2 packed = puckPackHalf4(fineAvg);
 
             sdfReflectionColorRW[word] = packed.x;
             sdfReflectionColorRW[word + 1u] = packed.y;
+            fineSum = (fineAvg * 4.0);
+            fineCount = 4.0;
+        } else {
+            [unroll]
+            for (uint corner = 0u; (corner < 4u); corner++) {
+                uint2 pixel = ((fine * 2u) + uint2((corner & 1u), (corner >> 1u)));
+
+                if (all(pixel < dims)) {
+                    fineSum += sdfReflectionHistory.Load(int3(int2(pixel), 0));
+                    fineCount += 1.0;
+                }
+            }
+            if (fineCount > 0.0) {
+                uint word = sdfReflectColorWord(sdfReflectDepthBaseOf(bases, 1u), dims, 1u, fine);
+                uint2 packed = puckPackHalf4(fineSum / fineCount);
+
+                sdfReflectionColorRW[word] = packed.x;
+                sdfReflectionColorRW[word + 1u] = packed.y;
+            }
         }
         sum += fineSum;
         count += fineCount;
@@ -319,13 +343,12 @@ void sdfReflectPrefilter(uint2 group, uint2 lane) {
         bool leads = all((lane & ((span << 1u) - 1u)) == 0u);
         uint at = ((lane.y * 8u) + lane.x);
 
+        // Active `leads` lanes write only their own `at`, disjoint from every sibling's `at + span/{8,9}*span` reads;
+        // the next level's barrier publishes the updated sums.
         GroupMemoryBarrierWithGroupSync();
         if (leads) {
             sum = (((sum + sdfReflectColorSums[at + span]) + sdfReflectColorSums[at + (span * 8u)]) + sdfReflectColorSums[at + (span * 9u)]);
             count = (((count + sdfReflectColorCounts[at + span]) + sdfReflectColorCounts[at + (span * 8u)]) + sdfReflectColorCounts[at + (span * 9u)]);
-        }
-        GroupMemoryBarrierWithGroupSync();
-        if (leads) {
             sdfReflectColorSums[at] = sum;
             sdfReflectColorCounts[at] = count;
             if (count > 0.0) {

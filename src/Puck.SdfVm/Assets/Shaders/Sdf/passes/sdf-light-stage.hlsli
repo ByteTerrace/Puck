@@ -142,6 +142,23 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // sdfShadeOwnsBinding already proved this single-arm specialized kernel owns the pixel.
             shadeBinding.arm = 1u;
 #endif
+#if defined(SDF_SHADE_EMPTY) && defined(SDF_SHADE_OMIT_PAINTS) && defined(SDF_VIEWS_OMIT_MATERIALS)
+            float3 layerPoint = float3(0.0, 0.0, 0.0);
+            float3 layerNormal = normal;
+            float3 layerRay = p.rayDirection;
+            float4 frameRotation = float4(0.0, 0.0, 0.0, 1.0);
+            float4 barycentric = float4(0.0, 0.0, 0.0, 0.0);
+            float4 lanes = sdfFrameLanes(s.frameSlot);
+            if ((s.frameSlot != SDF_TRANSFORM_SLOT_NONE) && ((sdfMeshRecordWord(meshHit.record + SDF_MESH_FLAGS_WORD) & SDF_MESH_SKIN_FLAG) != 0u)) {
+                float3 restPoint;
+                float4 skinRotation;
+                float4 skinLanes;
+                barycentric = sdfLoadVisibilityBarycentric(worldVisibilityRecord(p.pixel, p.viewIndex));
+                if (sdfLayerSkinFrame(meshHit, barycentric, restPoint, skinRotation, skinLanes)) {
+                    lanes = skinLanes;
+                }
+            }
+#else
             float3 layerPoint;
             float3 layerNormal;
             float3 layerRay;
@@ -152,6 +169,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             float4 barycentric = (((sdfMeshRecordWord(meshHit.record + SDF_MESH_FLAGS_WORD) & (SDF_MESH_SKIN_FLAG | SDF_MESH_BEND_FLAG)) != 0u)
                 ? sdfLoadVisibilityBarycentric(worldVisibilityRecord(p.pixel, p.viewIndex)) : float4(0.0, 0.0, 0.0, 0.0));
             sdfLayerFrame(meshHit, s.frameSlot, surfacePoint, normal, p.rayDirection, barycentric, layerPoint, layerNormal, layerRay, frameRotation, lanes);
+#endif
             // The paints draw on the albedo before the rest of the material is loaded, so none of it is live across their
             // shape dispatch. Single-program binned kernels that do not read paint.coverage omit paints completely so the
             // full SDF shape evaluator and glyph atlas are eliminated from register allocation; painted materials run in
@@ -193,7 +211,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             sdfShadeSurfacePhase(shadeBinding, shadeStamp, shadeMaterial, normal, revealed);
 #elif (SDF_SHADE_ARMS == 1u) || defined(SDF_SHADE_EMPTY)
             bool programmed = false;
-#if defined(SDF_VIEWS_OMIT_MATERIALS)
+#if defined(SDF_VIEWS_OMIT_MATERIALS) || defined(SDF_SHADE_OMIT_LAYERS)
             revealed = 0.0;
 #else
             applyInset(layerPoint, layerNormal, layerRay, material, shadeMaterial);
@@ -206,7 +224,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             if (programmed) {
                 sdfShadeSurfacePhase(shadeBinding, shadeStamp, shadeMaterial, normal, revealed);
             } else {
-#if defined(SDF_VIEWS_OMIT_MATERIALS)
+#if defined(SDF_VIEWS_OMIT_MATERIALS) || defined(SDF_SHADE_OMIT_LAYERS)
                 revealed = 0.0;
 #else
                 applyInset(layerPoint, layerNormal, layerRay, material, shadeMaterial);
@@ -223,10 +241,10 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
                 shadeMaterial.emissive *= sdfEmissionAdaptationGain(shadeMaterial.emissive, passGroup.exposure, sdfMaterialEmissiveAdaptation(material));
             }
             sdfShadeSurfaceInputs(shadeStamp, shadeMaterial, normal, revealed);
-            float4 shadowMeasured = float4(1.0, 1.0, 1.0, 1.0);
+            uint shadowMeasuredMask = 0xFu;
             if (sdfShadeBound(shadeBinding) && !worldSoftShadowsDisabled()) {
                 uint shadowWord = sdfVisibilityRecordBuffer[worldVisibilityRecord(p.pixel, p.viewIndex) + SdfVisibilityShadowWord];
-                shadowMeasured = sdfShadowQueried(shadowWord);
+                shadowMeasuredMask = sdfShadowQueriedMask(shadowWord);
             }
 
             // The surface pass's occlusion, into the ambient fill and unslotted directionals. A wrapped (skin-like)
@@ -267,8 +285,8 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             shadeSurface.material = shadeMaterial;
             shadeSurface.ambientOcclusion = ambientOcclusion;
             shadeSurface.shadowVisibility = shadowVisibility;
-            shadeSurface.shadowTint = (cascaded ? s.shadowTint : float3(1.0, 1.0, 1.0));
-            shadeSurface.shadowMeasured = shadowMeasured;
+            shadeSurface.shadowTintPacked = (cascaded ? sdfPackShadowTint(s.shadowTint) : 0u);
+            shadeSurface.shadowMeasuredMask = shadowMeasuredMask;
             shadeSurface.cascaded = cascaded;
             shadeSurface.probed = sdfMeshAnswers(probes);
             shadeSurface.probes = probes;

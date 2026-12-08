@@ -90,7 +90,7 @@ SdfAir sdfAirAlong(float3 origin, float3 direction, float distance, bool fog) {
 
     air.transmittance = 1.0;
     air.weights = float3(0.0, 0.0, 0.0);
-    if (distance <= 0.0) {
+    if ((distance <= 0.0) || ((sky.FogExtinction <= 0.0) && (sky.HazeExtinction <= 0.0) && (sky.MediumExtinction <= 0.0))) {
         return air;
     }
     if (sky.MediumExtinction > 0.0) {
@@ -115,7 +115,11 @@ SdfAir sdfAirAlong(float3 origin, float3 direction, float distance, bool fog) {
 // Whether the sky share of a pixel along unit `direction` passes through any of the atmosphere: the haze and the medium
 // lie before the sky everywhere, and the fog below the horizon (sdfAirBeforeSkyAlong).
 bool sdfAirBeforeSky(float3 direction) {
-    return ((sdfSky[0].HazeExtinction > 0.0) || (sdfSky[0].MediumExtinction > 0.0) || (direction.y < 0.0));
+    return ((sdfSky[0].HazeExtinction > 0.0) || (sdfSky[0].MediumExtinction > 0.0) || ((sdfSky[0].FogExtinction > 0.0) && (direction.y < 0.0)));
+}
+// Whether the frame's atmosphere declares any active fog, haze or medium extinction.
+bool sdfAirActive() {
+    return ((sdfSky[0].FogExtinction > 0.0) || (sdfSky[0].HazeExtinction > 0.0) || (sdfSky[0].MediumExtinction > 0.0));
 }
 // The atmosphere before the sky along a ray from the eye at `origin` along unit `direction`, out to `farDistance`: the
 // haze and the medium, which lie before the sky everywhere, and below the horizon the fog too, where the sky stands for

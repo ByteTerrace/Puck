@@ -186,10 +186,10 @@ struct SdfShadeSurface {
     SdfMaterialData material;
     float ambientOcclusion;
     float4 shadowVisibility;
-    // The primary role's transmitted colour beside its visibility (sdfMeshShadow's `transmitted`, filtered as the K row
-    // is): white unless coloured glass stands between the surface and the key light.
-    float3 shadowTint;
-    float4 shadowMeasured;
+    // The primary role's transmitted colour beside its visibility (sdfPackShadowTint; 0u is white).
+    uint shadowTintPacked;
+    // Four-bit mask (bits 0..3) of shadow roles queried by the surface pass (sdfShadowQueriedMask).
+    uint shadowMeasuredMask;
     bool cascaded;
     bool probed;
     SdfMeshProbes probes;
@@ -219,7 +219,7 @@ float sdfShadowRoleCoverage(SdfShadeSurface surface, int role, out float cascade
     if ((role < 0) || !surface.cascaded) {
         return 0.0;
     }
-    if (puckComponent(surface.shadowMeasured, (uint)role) == 0.0) {
+    if ((surface.shadowMeasuredMask & (1u << (uint)role)) == 0u) {
         return 1.0;
     }
     cascade = puckComponent(surface.shadowVisibility, (uint)role);
@@ -311,13 +311,13 @@ bool sdfLightVisibilityReadsProbes(SdfShadeSurface surface, SdfLightShadowing sh
 // white with a handoff's weight; white for every other light, role and receiver, and wherever the role was not queried,
 // whose visibility is zero.
 float3 sdfLightTransmission(SdfShadeSurface surface, SdfLightShadowing shadowing) {
-    if ((shadowing.kind != SdfLightShadowedSlotted) || (shadowing.role != 0) || !surface.cascaded) {
+    if ((shadowing.kind != SdfLightShadowedSlotted) || (shadowing.role != 0) || !surface.cascaded || (surface.shadowTintPacked == 0u)) {
         return float3(1.0, 1.0, 1.0);
     }
 
     float coverage = saturate(puckComponent(surface.shadowVisibility, SDF_SHADOW_ROLES));
 
-    return lerp(float3(1.0, 1.0, 1.0), surface.shadowTint, (coverage * (1.0 - shadowing.weight)));
+    return lerp(float3(1.0, 1.0, 1.0), sdfUnpackShadowTint(surface.shadowTintPacked), (coverage * (1.0 - shadowing.weight)));
 }
 
 // What one light adds at a surface: its diffuse term, its specular lobe and its rim brighten, and the factor it scales

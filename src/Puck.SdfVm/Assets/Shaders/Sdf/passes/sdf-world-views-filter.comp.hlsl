@@ -46,6 +46,11 @@ void sdfViewsFilterStage(SdfPixel p) {
         sdfViewsTilePrograms = 0u;
         sdfViewsTileNeedsEdges = 0u;
         sdfViewsTileHasHit = 0u;
+        sdfViewsFilterShadowAnd = 0xFFFFFFFFu;
+        sdfViewsFilterShadowOr = 0u;
+        sdfViewsFilterTintOr = 0u;
+        sdfViewsFilterOccAnd = 0xFFFFFFFFu;
+        sdfViewsFilterOccOr = 0u;
     }
     sdfViewsRateDecide(p, rate);
     // Wait for sdfViewsRateVerdict and cleared tile flags before testing per-pixel edge demand.
@@ -125,11 +130,21 @@ void sdfViewsFilterStage(SdfPixel p) {
         GroupMemoryBarrierWithGroupSync();
     }
 
-    // The tile's depth-clustered light lists and occluder mask, which sdfViewsTileLights stores into the shade bins and
-    // the binned views kernels walk by: every lane joins the tile's boxes with the point and the material the views stage
-    // shades its pixel by, a quarter tile's with its shaded pixels' alone. The view's mode is uniform across the group, so
-    // every lane reaches the tile's barriers.
-    sdfViewsTileLights(p, worldFinalShadingMode(p.viewMode), (stores && (vis.material < SDF_SCREEN_MATERIAL)), surfacePoint, vis.t);
+    // Pure-sky tiles hold no lit surface pixel: write empty cluster and share headers directly without running tile
+    // barriers, probe ring loads or light-grid queries.
+    bool finalShading = worldFinalShadingMode(p.viewMode);
+    if (and(finalShading, (sdfViewsTileHasHit == 0u))) {
+        uint groupLane = ((lane.y * SDF_VISIBILITY_GROUP_EDGE) + lane.x);
+        uint tile = sdfShadeTileOf(p.pixel);
+        if (groupLane < SDF_SHADE_TILE_CLUSTER_WORDS) {
+            sdfShadeTilesRW[sdfShadeTileLightsWord(p.viewIndex, tile) + groupLane] = 0u;
+        }
+        if (groupLane < SdfShadeTileShareHeaderWords) {
+            sdfShadeTilesRW[sdfShadeTileSharesWord(p.viewIndex, tile) + groupLane] = 0u;
+        }
+    } else {
+        sdfViewsTileLights(p, finalShading, (stores && (vis.material < SDF_SCREEN_MATERIAL)), surfacePoint, vis.t);
+    }
 
     if (first) {
         uint shaded = (((sdfViewsTilePrograms & ~SDF_SHADE_TILE_FALLBACK_BIT) == 0u) ? 0u : 1u);

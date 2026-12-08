@@ -35,8 +35,12 @@ public sealed partial class SdfWorldTables {
     private SdfShadePipelines[] m_opaqueSelection = [];
     private (SdfAppearance Appearance, SdfShadeProgram? Default, long Views, SdfShadePipelines[] Ready)? m_paintedFallbackKey;
     private bool m_paintedFallback;
+    private (SdfAppearance Appearance, SdfShadeProgram? Default)? m_paintedPlainKey;
+    private bool m_paintedPlain;
     private (SdfAppearance Appearance, SdfShadeProgram? Default, long Views)? m_paintedIdentitiesKey;
     private HashSet<string> m_paintedIdentities = new(comparer: StringComparer.Ordinal);
+    private (SdfAppearance Appearance, SdfShadeProgram? Default, long Views)? m_layeredIdentitiesKey;
+    private HashSet<string> m_layeredIdentities = new(comparer: StringComparer.Ordinal);
 
     private (SdfAppearance Appearance, SdfShadeProgram? Default, long Views, long HostGlass)? m_glassAllIdentitiesKey;
 
@@ -198,10 +202,40 @@ public sealed partial class SdfWorldTables {
                     }
                 }
             }
-            m_opaqueSelection = Array.FindAll(array: ready, match: unit => (unit.Holds(kernel: kernel) && unit.Request.Programs.Any(predicate: program => identities.Contains(item: program.Identity))));
+            m_opaqueSelection = FilterShadeSelection(ready: ready, kernel: kernel, identities: identities);
             m_opaqueSelectionKey = key;
         }
         return m_opaqueSelection;
+    }
+
+    private static SdfShadePipelines[] FilterShadeSelection(SdfShadePipelines[] ready, SdfKernel kernel, IReadOnlySet<string> identities) {
+        var count = 0;
+        for (var i = 0; (i < ready.Length); i++) {
+            var unit = ready[i];
+            if (!unit.Holds(kernel: kernel)) { continue; }
+            var programs = unit.Request.Programs;
+            for (var j = 0; (j < programs.Count); j++) {
+                if (identities.Contains(item: programs[j].Identity)) {
+                    count++;
+                    break;
+                }
+            }
+        }
+        if (count == 0) { return []; }
+        var filtered = new SdfShadePipelines[count];
+        var cursor = 0;
+        for (var i = 0; (i < ready.Length); i++) {
+            var unit = ready[i];
+            if (!unit.Holds(kernel: kernel)) { continue; }
+            var programs = unit.Request.Programs;
+            for (var j = 0; (j < programs.Count); j++) {
+                if (identities.Contains(item: programs[j].Identity)) {
+                    filtered[cursor++] = unit;
+                    break;
+                }
+            }
+        }
+        return filtered;
     }
 
     internal SdfShadePipelines[] GlassShadeSelection(SdfFrame frame, SdfShadePipelines[] ready) {
@@ -214,7 +248,7 @@ public sealed partial class SdfWorldTables {
         if (m_glassSelectionKey != key) {
             var identities = GlassShadeIdentitiesCached(frame: frame, hostGlass: hostGlass);
 
-            m_glassSelection = Array.FindAll(array: ready, match: unit => (unit.Holds(kernel: SdfKernel.Glass) && unit.Request.Programs.Any(predicate: program => identities.Contains(item: program.Identity))));
+            m_glassSelection = FilterShadeSelection(ready: ready, kernel: SdfKernel.Glass, identities: identities);
             m_glassSelectionKey = key;
         }
         return m_glassSelection;
@@ -284,6 +318,57 @@ public sealed partial class SdfWorldTables {
         m_paintedIdentitiesKey = key;
         m_paintedIdentities = result;
         return result;
+    }
+
+    private static bool HasLegacyLayers(SdfMaterial material) =>
+        ((material.Inset is not null) || (material.Weathering is not null) || (material.Flow is not null));
+
+    // Identities of shade programs currently bound to at least one opaque material carrying legacy procedural layers
+    // (inset, weathering or flow); single-program units without a surface phase omit those evaluators otherwise.
+    internal HashSet<string> LayeredShadeIdentities(SdfFrame frame) {
+        var key = (frame.Program.Appearance, frame.ShadeDefault, m_shadeViewRevision);
+        if (m_layeredIdentitiesKey == key) { return m_layeredIdentities; }
+
+        var result = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var materials = frame.Program.Appearance.Materials;
+        var fallback = frame.ShadeDefault;
+        for (var i = 0; (i < materials.Count); i++) {
+            if (materials[i].IsGlass || !HasLegacyLayers(material: materials[i])) { continue; }
+            if ((materials[i].Shade ?? fallback) is { } shade) { result.Add(item: shade.Identity); }
+        }
+        foreach (var (bindings, _) in m_shadeViewTables) {
+            var limit = Math.Min(val1: bindings.ByMaterial.Count, val2: materials.Count);
+            for (var i = 0; (i < limit); i++) {
+                if (!materials[i].IsGlass && HasLegacyLayers(material: materials[i])) {
+                    result.Add(item: bindings.ByMaterial[i].Identity);
+                }
+            }
+        }
+        m_layeredIdentitiesKey = key;
+        m_layeredIdentities = result;
+        return result;
+    }
+
+    // Whether any opaque material without a shade program (palette or default) carries paints or procedural layers
+    // (inset, weathering, flow); when false in final mode, plain binned tiles dispatch ViewsShadePlainFinal.
+    internal bool HasLayeredPlainMaterial(SdfFrame frame) {
+        var key = (frame.Program.Appearance, frame.ShadeDefault);
+        if (m_paintedPlainKey == key) { return m_paintedPlain; }
+
+        var found = false;
+        if (frame.ShadeDefault is null) {
+            var materials = frame.Program.Appearance.Materials;
+            for (var i = 0; (i < materials.Count); i++) {
+                var m = materials[i];
+                if (!m.IsGlass && (m.Shade is null) && ((m.Paints is { Count: > 0 }) || HasLegacyLayers(material: m))) {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        m_paintedPlainKey = key;
+        m_paintedPlain = found;
+        return found;
     }
 
     // Whether any opaque material (palette or view override) has paints and binds a single-program binned unit that

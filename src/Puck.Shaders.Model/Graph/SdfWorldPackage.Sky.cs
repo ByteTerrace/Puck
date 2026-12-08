@@ -54,6 +54,9 @@ public static partial class SdfWorldPackage {
     /// <summary>The lit image the sky and composite passes read: views' color at the render extent for the sky, and the
     /// lit image at the output extent for the composite.</summary>
     public const string LitImage = "lit";
+    /// <summary>The opaque resolved history color read by a temporal glass composite on non-glass tiles so
+    /// <c>ResolveOpaque</c> does not duplicate opaque pixels into <see cref="LitImage"/>.</summary>
+    public const string OpaqueLitImage = "opaqueLit";
     /// <summary>The surface transport the composite reads in a reduced or temporal view (<see cref="Parts.Transport"/>).</summary>
     public const string TransportRead = "transport";
     /// <summary>The surface transport the resolve writes.</summary>
@@ -97,8 +100,10 @@ public static partial class SdfWorldPackage {
             ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: (ParticleEmitterCount * 2), name: ParticleDrift, type: ShaderValueType.Float4),
             ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, length: SkyViewCount, name: SkyViewImages, type: ShaderValueType.Float4),
             ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: LitImage, type: ShaderValueType.Float4),
+            ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: OpaqueLitImage, type: ShaderValueType.Float4),
             Read(element: ShaderValueType.Uint, name: VisibilityRecords),
             Read(element: ShaderValueType.Uint2, name: TransportRead),
+            Read(element: ShaderValueType.Uint2, name: SampleAir),
             Written(element: ShaderValueType.Uint, name: ExposureMeterWritten),
             Written(element: ShaderValueType.Uint, name: ParticleLightWritten),
             Read(element: ShaderValueType.Uint, name: FieldColors),

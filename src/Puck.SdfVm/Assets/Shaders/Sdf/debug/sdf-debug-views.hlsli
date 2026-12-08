@@ -70,14 +70,14 @@ float3 sdfDebugKeyShadow(SdfPixel p, SdfSurfaceSample s) {
 
     surface.ambientOcclusion = s.ambient;
     surface.shadowVisibility = s.shadows;
-    surface.shadowTint = s.shadowTint;
+    surface.shadowTintPacked = sdfPackShadowTint(s.shadowTint);
     surface.cascaded = ((passGroup.meshShadowCount > 0u) && !worldSoftShadowsDisabled());
-    surface.shadowMeasured = (surface.cascaded
-        ? sdfShadowQueried(sdfVisibilityRecordBuffer[worldVisibilityRecord(p.pixel, p.viewIndex) + SdfVisibilityShadowWord])
-        : float4(1.0, 1.0, 1.0, 1.0));
+    surface.shadowMeasuredMask = (surface.cascaded
+        ? sdfShadowQueriedMask(sdfVisibilityRecordBuffer[worldVisibilityRecord(p.pixel, p.viewIndex) + SdfVisibilityShadowWord])
+        : 0xFu);
     surface.probes = sdfViewsProbesAt(p);
     surface.probed = sdfMeshAnswers(surface.probes);
-    if (surface.cascaded && (surface.shadowMeasured.x == 0.0)) {
+    if (surface.cascaded && ((surface.shadowMeasuredMask & 1u) == 0u)) {
         return float3(0.0, 0.0, 0.25);
     }
 

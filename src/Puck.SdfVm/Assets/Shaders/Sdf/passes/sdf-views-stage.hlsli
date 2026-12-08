@@ -87,8 +87,13 @@ float3 sdfViewsStage(SdfPixel p, bool plainBin, bool bypassReady, inout bool sha
             return float3(0.0, 0.0, 0.0);
         }
     }
+#if defined(SDF_SHADE_FINAL_ONLY)
+    if (!visHit) {
+        return float3(0.0, 0.0, 0.0);
+    }
+#endif
     if (visHit) {
-        s = sdfLoadSurfaceSample(visRecord);
+        s = sdfLoadSurfaceSampleFrom(visRecord, vis, !ambientFilter, !shadowFilter);
         if (s.hit) {
             s.hit = sdfMeshResolveHit(s.meshDraw, s.meshTriangle, meshHit);
         }
@@ -159,7 +164,7 @@ float3 sdfViewsStage(SdfPixel p, bool plainBin, bool bypassReady, inout bool sha
     SdfShadeEdges edges = sdfShadeNoEdges();
 
 #if !defined(SDF_SHADE_EMPTY) && defined(SDF_SHADE_USES_EDGES)
-    if (edgeSearch && s.hit) {
+    if (edgeSearch && s.hit && ((sdfShadeReadsOf(shadeBinding) & SDF_SHADE_READ_EDGES) != 0u)) {
 #ifdef SDF_VIEWS_BINNED
         edges = sdfViewsEdgesUnpack(sdfViewsFilterRecords[sdfViewsFilterRecord(p.pixel, p.viewIndex) + 2u]);
 #else

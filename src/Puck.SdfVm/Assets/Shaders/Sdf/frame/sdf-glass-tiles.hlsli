@@ -250,4 +250,41 @@ bool sdfGlassTilesListAny(StructuredBuffer<uint> tiles) {
     tiles.GetDimensions(words, stride);
     return ((sdfGlassTileCapacity(words) > 0u) && (tiles[SdfGlassTilesListedWord] != 0u));
 }
+// Whether an 8x8 output tile starting at `first` can touch any shown glass tile across any sub-pixel jitter in
+// [-0.5, +0.5] and reach <= 2. Jitter- and rate-independent so ResolveOpaque, ResolveGlass and Composite share one
+// exact partition without copying opaque pixels into the glass lit image.
+bool sdfGlassOutputTileActive(StructuredBuffer<uint> tiles, uint2 first, uint2 extent, uint2 render) {
+    uint words;
+    uint stride;
+
+    tiles.GetDimensions(words, stride);
+
+    uint capacity = sdfGlassTileCapacity(words);
+    uint tileCount = sdfGlassTileCount(render);
+
+    if ((capacity < tileCount) || (tiles[SdfGlassTilesListedWord] == 0u)) {
+        return false;
+    }
+
+    float2 scale = (float2(render) / float2(extent));
+    float2 center = ((float2(first) + 0.5) * scale);
+    float2 centerLast = ((float2(first + 7u) + 0.5) * scale);
+    int2 lo = (int2(floor(center - (0.5 + (1.0 / 32.0)))) - 2);
+    int2 hi = (int2(floor(centerLast + (0.5 + (1.0 / 32.0)))) + 2);
+    int2 last = (int2(render) - 1);
+    uint2 tMin = (uint2(clamp(lo, int2(0, 0), last)) / SDF_GLASS_TILE_EDGE);
+    uint2 tMax = (uint2(clamp(hi, int2(0, 0), last)) / SDF_GLASS_TILE_EDGE);
+    uint across = sdfGlassTilesAcross(render);
+
+    [loop] for (uint ty = tMin.y; (ty <= tMax.y); ty++) {
+        [loop] for (uint tx = tMin.x; (tx <= tMax.x); tx++) {
+            uint tile = ((ty * across) + tx);
+
+            if (((tiles[sdfGlassTileShownWord(capacity, tile)] >> (tile & 31u)) & 1u) != 0u) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
 #endif

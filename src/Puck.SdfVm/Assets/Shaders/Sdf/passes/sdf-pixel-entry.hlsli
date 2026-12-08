@@ -150,7 +150,7 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
             }
             // A pixel that takes the cell's shading keeps its own air, which follows its own ray distance. The loop is
             // rolled so the kernel holds one copy of the atmosphere for it.
-            if (storesAir) {
+            if (and(storesAir, sdfAirActive())) {
                 [loop] for (uint copy = 0u; copy < 4u; copy++) {
                     uint2 dest = origin + uint2(copy % 2u, copy / 2u);
                     if ((copy & rate) == copy && any(dest != p.pixel)) {

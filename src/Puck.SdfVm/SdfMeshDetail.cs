@@ -14,10 +14,10 @@ namespace Puck.SdfVm;
 /// </summary>
 public readonly struct SdfMeshDetail {
     /// <summary>The raster pixels a level's error may project to for a view to take it.</summary>
-    public const float CoarserPixels = 1.75f;
+    public const float CoarserPixels = 2.5f;
     /// <summary>The raster pixels a level a view drew may project to before the view takes a finer one: the band between
     /// this and <see cref="CoarserPixels"/> keeps a draw standing at the boundary from switching every frame.</summary>
-    public const float FinerPixels = 1.925f;
+    public const float FinerPixels = 2.75f;
 
     private readonly CameraSnapshot m_camera;
     private readonly float m_pixels;

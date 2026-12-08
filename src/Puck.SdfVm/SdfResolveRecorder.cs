@@ -17,6 +17,21 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
     // Resolve-only values may shift common members. Compile the name-based copies once; native pass blocks retain
     // their established layout, and the one frame writer remains authoritative for common values.
     private static readonly SdfFrameBlock.Copy[] FrameCopies = SdfFrameBlock.CopiesInto(layout: SdfWorldInterfaces.ResolveParameters);
+    private static readonly int HistoryFramesOffset = (int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.HistoryFrames);
+    private static readonly int HistoryTrailOffset = (int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.HistoryTrail);
+    private static readonly int PreviousViewOffset = (int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.PreviousView);
+    private static readonly int ViewPositionOffset = (int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.ViewPosition);
+    private static readonly int ViewRightOffset = (int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.ViewRight);
+    private static readonly int ViewUpOffset = (int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.ViewUp);
+    private static readonly int ViewForwardOffset = (int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.ViewForward);
+    private static readonly int TanHalfFovOffset = (int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.TanHalfFieldOfView);
+    private static readonly int AspectRatioOffset = (int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.AspectRatio);
+    private static readonly int ImageExtentOffset = (int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.ImageExtent);
+    private static readonly int NearDistanceOffset = (int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.NearDistance);
+    private static readonly int FrustumOffsetOffset = (int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.FrustumOffset);
+    private static readonly int ResolveGlassOutputOffset = (int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.ResolveGlassOutput);
+    private const ulong FallbackArgsBytes = (6u * sizeof(uint));
+    private const ulong FallbackListBaseWords = 8u;
     // The resolve's buffer inputs after the render-grid color in either mode, by the member each binds at, in port order.
     private static readonly string[] Inputs = [
         SdfWorldPackage.VisibilityRecords,
@@ -56,6 +71,8 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
     private readonly int m_rateTilesInput;
     private readonly IGpuBuffer?[] m_portRateTiles;
     private readonly int m_litOutput;
+    private readonly IGpuBuffer?[] m_fallbackArgs;
+    private readonly bool[] m_fallbackArgsReady;
 
     private bool m_disposed;
 
@@ -75,6 +92,16 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         m_litOutput = Array.IndexOf(array: LocalNames(pass: context.Pass, part: SdfWorldPackage.Resolve, ports: context.Outputs), value: SdfWorldPackage.Parts.Lit);
         m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: tables.Pipeline(kernel: SdfKernel.Resolve).GroupLayoutHandles);
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
+        m_fallbackArgs = new IGpuBuffer?[context.InFlightFrames];
+        m_fallbackArgsReady = new bool[context.InFlightFrames];
+        if (m_temporal) {
+            var buffers = context.Services.BufferFactory;
+            for (var slot = 0; (slot < m_fallbackArgs.Length); slot++) {
+                m_fallbackArgs[slot] = buffers.CreateDeviceLocal(
+                    name: new GpuObjectName(detail: "resolve fallback args", index: slot, owner: context.Instance, part: context.Part!),
+                    sizeBytes: FallbackArgsBytes, usage: (GpuBufferUsage.Storage | GpuBufferUsage.Indirect));
+            }
+        }
     }
 
     public void Dispose() {
@@ -82,6 +109,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
             return;
         }
         m_disposed = true;
+        foreach (var args in m_fallbackArgs) { args?.Dispose(); }
         LeaveView();
     }
     public RenderGraphPackageOutcome Record(in RenderGraphPackageRecording recording) {
@@ -94,7 +122,6 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         var index = m_owner.WriteFrameInto(recording: in recording, instance: m_context.Instance, view: in m_view, tables: tables, copies: FrameCopies, temporalEnabled: m_temporal, temporal: temporal);
 
         BinaryPrimitives.WriteSingleLittleEndian(destination: recording.PassBlock[((int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.UpscaleSharpness))..], value: frame.Views[index].UpscaleSharpness);
-        BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[((int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.ResolveGlassOutput))..], value: ((m_temporal && (m_litOutput >= 0)) ? 1u : 0u));
         if (m_rateTilesInput >= 0) {
             // The extent the surface pass's block carries where its fragment binds the rate tiles (SdfWorldPassRecorder), so
             // sdfViewsRateDecides reads the same in both passes and the resolve reads the survey only on a frame that wrote it.
@@ -107,20 +134,79 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
 
         m_work.Write(passSet: set, recording: recording);
         var seen = BindPorts(recording: in recording, set: set, tables: tables);
+        var viewSnapshot = frame.Views[index];
+        var skipOpaqueTransport = (m_temporal && (tables.PassValues.DebugMode == 0));
+        var noVolumes = (skipOpaqueTransport || (!viewSnapshot.Quality.GeometryOnly && (tables.PassValues.DebugMode == 0) &&
+            !SdfWorldTables.HasActiveVolumesForView(frame: frame, view: in viewSnapshot, width: recording.Width, height: recording.Height)));
         var groupsX = recording.Width.CeilingDivide(divisor: 8u);
         var groupsY = recording.Height.CeilingDivide(divisor: 8u);
+        var totalTiles = ((ulong)groupsX * (ulong)groupsY);
+        var windowBuffer = (m_temporal ? recording.Inputs[(Inputs.Length + 4)].Buffer : null);
+        var hasGlass = (seen && (m_litOutput >= 0));
+        var useIndirectLists = (m_temporal && (tables.PassValues.DebugMode == 0) && (windowBuffer is not null) &&
+            (m_fallbackArgs[recording.Slot] is not null) &&
+            (windowBuffer.SizeBytes >= ((FallbackListBaseWords + (2u * totalTiles)) * sizeof(uint))));
+        var staticSplit = (useIndirectLists && CanRunStaticResolve(passBlock: recording.PassBlock));
+        var glassFlags = (((m_temporal && (m_litOutput >= 0) && (seen || (tables.PassValues.DebugMode != 0))) ? 1u : 0u)
+            | (noVolumes ? 2u : 0u)
+            | (staticSplit ? 4u : 0u)
+            | (useIndirectLists ? 8u : 0u));
+        BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[ResolveGlassOutputOffset..], value: glassFlags);
         if (m_temporal && (tables.PassValues.DebugMode == 0)) {
-            var opaquePipeline = tables.Pipeline(kernel: SdfKernel.ResolveOpaque);
+            var recorder = recording.Recorder;
+            var commandBuffer = recording.CommandBuffer;
+            if (useIndirectLists && (staticSplit || hasGlass)) {
+                recorder.ClearStorageBuffer(bufferHandle: windowBuffer!.BufferHandle, commandBufferHandle: commandBuffer, sizeBytes: FallbackArgsBytes);
+                recorder.TransitionBuffer(bufferHandle: windowBuffer.BufferHandle, commandBufferHandle: commandBuffer,
+                    destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: GpuStage.ComputeShader,
+                    sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer);
+            }
 
-            BindCompute(pipeline: opaquePipeline, recording: in recording, tables: tables, sets: m_sets);
-            recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: groupsX, groupCountY: groupsY, groupCountZ: 1);
-            if (seen && (m_litOutput >= 0)) {
-                // ResolveOpaque and ResolveGlass evaluate the same uniform glass-tile mask and write disjoint tiles;
-                // each ResolveGlass group tests a 4x4 block of 8x8 output tiles to cut empty CTA launches 16x.
+            var primaryPipeline = tables.Pipeline(kernel: (staticSplit ? SdfKernel.ResolveOpaqueStatic : SdfKernel.ResolveOpaque));
+
+            BindCompute(pipeline: primaryPipeline, recording: in recording, tables: tables, sets: m_sets);
+            recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: groupsX, groupCountY: groupsY, groupCountZ: 1);
+
+            if (useIndirectLists && (staticSplit || hasGlass)) {
+                var argsBuffer = m_fallbackArgs[recording.Slot]!;
+                var copyOffset = (staticSplit ? 0UL : (3UL * sizeof(uint)));
+                var copyBytes = (staticSplit ? (hasGlass ? FallbackArgsBytes : (3UL * sizeof(uint))) : (3UL * sizeof(uint)));
+
+                recorder.TransitionBuffer(bufferHandle: windowBuffer!.BufferHandle, commandBufferHandle: commandBuffer,
+                    destinationAccessMask: GpuAccess.TransferRead, destinationStageMask: GpuStage.Transfer,
+                    sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader);
+                recorder.TransitionBuffer(bufferHandle: argsBuffer.BufferHandle, commandBufferHandle: commandBuffer,
+                    destinationAccessMask: GpuAccess.CopyWrite, destinationStageMask: GpuStage.Transfer,
+                    sourceAccessMask: (m_fallbackArgsReady[recording.Slot] ? GpuAccess.IndirectCommandRead : GpuAccess.None),
+                    sourceStageMask: (m_fallbackArgsReady[recording.Slot] ? GpuStage.DrawIndirect : GpuStage.TopOfPipe));
+                recorder.CopyBuffer(commandBufferHandle: commandBuffer, destinationBufferHandle: argsBuffer.BufferHandle,
+                    destinationOffsetBytes: copyOffset, sizeBytes: copyBytes,
+                    sourceBufferHandle: windowBuffer.BufferHandle, sourceOffsetBytes: copyOffset);
+                m_fallbackArgsReady[recording.Slot] = true;
+                recorder.TransitionBuffer(bufferHandle: argsBuffer.BufferHandle, commandBufferHandle: commandBuffer,
+                    destinationAccessMask: GpuAccess.IndirectCommandRead, destinationStageMask: GpuStage.DrawIndirect,
+                    sourceAccessMask: GpuAccess.CopyWrite, sourceStageMask: GpuStage.Transfer);
+                recorder.TransitionBuffer(bufferHandle: windowBuffer.BufferHandle, commandBufferHandle: commandBuffer,
+                    destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: GpuStage.ComputeShader,
+                    sourceAccessMask: GpuAccess.TransferRead, sourceStageMask: GpuStage.Transfer);
+
+                if (staticSplit) {
+                    var movingPipeline = tables.Pipeline(kernel: SdfKernel.ResolveOpaque);
+
+                    BindCompute(pipeline: movingPipeline, recording: in recording, tables: tables, sets: m_sets);
+                    recorder.DispatchIndirect(argumentBufferHandle: argsBuffer.BufferHandle, argumentBufferOffset: 0, commandBufferHandle: commandBuffer);
+                }
+                if (hasGlass) {
+                    var glassPipeline = tables.Pipeline(kernel: SdfKernel.ResolveGlass);
+
+                    BindCompute(pipeline: glassPipeline, recording: in recording, tables: tables, sets: m_sets);
+                    recorder.DispatchIndirect(argumentBufferHandle: argsBuffer.BufferHandle, argumentBufferOffset: (3UL * sizeof(uint)), commandBufferHandle: commandBuffer);
+                }
+            } else if (hasGlass) {
                 var glassPipeline = tables.Pipeline(kernel: SdfKernel.ResolveGlass);
 
                 BindCompute(pipeline: glassPipeline, recording: in recording, tables: tables, sets: m_sets);
-                recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: groupsX.CeilingDivide(divisor: 4u), groupCountY: groupsY.CeilingDivide(divisor: 4u), groupCountZ: 1);
+                recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: groupsX.CeilingDivide(divisor: 2u), groupCountY: groupsY.CeilingDivide(divisor: 2u), groupCountZ: 1);
             }
             return RenderGraphPackageOutcome.Drew;
         }
@@ -132,6 +218,36 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
     }
     public ulong? Signature(in Puck.Hosting.FrameContext context, Puck.Hosting.RenderGraphExternalReads? reads) => m_owner.SignatureOf(instance: m_context.Instance, part: SdfWorldPackage.Resolve, temporal: m_temporal, context: in context, reads: reads);
     public void Submitted() => m_owner.MarkSampleRendered(instance: m_context.Instance);
+
+    // Matches sdfResolveCameraStill() and requires historyFrames != 0 and no active historyTrail.
+    private static bool CanRunStaticResolve(ReadOnlySpan<byte> passBlock) {
+        if ((BinaryPrimitives.ReadUInt32LittleEndian(source: passBlock[HistoryFramesOffset..]) == 0u) ||
+            (BinaryPrimitives.ReadSingleLittleEndian(source: passBlock[HistoryTrailOffset..]) > 0f)) {
+            return false;
+        }
+        static float F(ReadOnlySpan<byte> b, int o) => BinaryPrimitives.ReadSingleLittleEndian(source: b[o..]);
+        var pv = PreviousViewOffset;
+        return (F(passBlock, pv + 12) != 0f)
+            && (F(passBlock, ViewPositionOffset) == F(passBlock, pv))
+            && (F(passBlock, ViewPositionOffset + 4) == F(passBlock, pv + 4))
+            && (F(passBlock, ViewPositionOffset + 8) == F(passBlock, pv + 8))
+            && (F(passBlock, ViewRightOffset) == F(passBlock, pv + 16))
+            && (F(passBlock, ViewRightOffset + 4) == F(passBlock, pv + 20))
+            && (F(passBlock, ViewRightOffset + 8) == F(passBlock, pv + 24))
+            && (F(passBlock, TanHalfFovOffset) == F(passBlock, pv + 28))
+            && (F(passBlock, ViewUpOffset) == F(passBlock, pv + 32))
+            && (F(passBlock, ViewUpOffset + 4) == F(passBlock, pv + 36))
+            && (F(passBlock, ViewUpOffset + 8) == F(passBlock, pv + 40))
+            && (F(passBlock, AspectRatioOffset) == F(passBlock, pv + 44))
+            && (F(passBlock, ViewForwardOffset) == F(passBlock, pv + 48))
+            && (F(passBlock, ViewForwardOffset + 4) == F(passBlock, pv + 52))
+            && (F(passBlock, ViewForwardOffset + 8) == F(passBlock, pv + 56))
+            && ((float)BinaryPrimitives.ReadUInt32LittleEndian(source: passBlock[ImageExtentOffset..]) == F(passBlock, pv + 64))
+            && ((float)BinaryPrimitives.ReadUInt32LittleEndian(source: passBlock[(ImageExtentOffset + 4)..]) == F(passBlock, pv + 68))
+            && (F(passBlock, NearDistanceOffset) == F(passBlock, pv + 80))
+            && (F(passBlock, FrustumOffsetOffset) == F(passBlock, pv + 84))
+            && (F(passBlock, FrustumOffsetOffset + 4) == F(passBlock, pv + 88));
+    }
 
     // Ordinary ports follow the slot. History follows its writer, so refresh cached bindings whenever the resolved
     // history handles change, even on a slot whose tables stay the same. The color input's handle is part of the key too,

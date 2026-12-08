@@ -173,14 +173,17 @@ public sealed partial class SdfWorldResidency {
             var wanted = SdfShadeHlsl.Canonical(m_shadeActive.Concat(frame.ShadeDeclared));
             var identities = wanted.Select(p => p.Identity).ToHashSet(StringComparer.Ordinal);
             var painted = m_tables!.PaintedShadeIdentities(frame: frame);
+            var layered = m_tables!.LayeredShadeIdentities(frame: frame);
             bool OmitPaintsFor(SdfShadeProgram p) => (!painted.Contains(p.Identity) && !p.Reads.HasFlag(flag: SdfShadeReads.PaintCoverage));
-            // A unit stands while any of its programs is wanted and still compatible with its paint-omission variant:
-            // a single-program unit compiled with OmitPaints is replaced if a live edit adds a paint to its material.
+            bool OmitLayersFor(SdfShadeProgram p) => (!layered.Contains(p.Identity) && !p.Authors(SdfShadePhase.Surface));
+            // A unit stands while any of its programs is wanted and still compatible with its paint/layer-omission variant:
+            // a single-program unit compiled without paints or legacy layers is replaced if a live edit adds one.
             foreach (var entry in ShadeUnits().ToArray()) {
                 var owned = OwnedBy(entry);
                 var paintOk = (!entry.Request.OmitPaints || !entry.Request.Programs.Any(p => painted.Contains(p.Identity)));
+                var layerOk = (!entry.Request.OmitLayers || !entry.Request.Programs.Any(p => layered.Contains(p.Identity)));
 
-                if ((entry.Request.Interpreter == interpreter) && paintOk && owned.Any(identities.Contains)) { continue; }
+                if ((entry.Request.Interpreter == interpreter) && paintOk && layerOk && owned.Any(identities.Contains)) { continue; }
                 RetireShadeBuild(entry, park: (entry.Request.Interpreter == interpreter));
                 foreach (var identity in owned) { m_shadeBuilds.Remove(identity); }
             }
@@ -188,7 +191,7 @@ public sealed partial class SdfWorldResidency {
             var fresh = new List<SdfShadeProgram>();
             foreach (var program in wanted) {
                 if (m_shadeBuilds.ContainsKey(program.Identity)) { continue; }
-                if (TakeParked(new SdfShadeKernels([program], m_kernels, ready: needs(program.Identity), omitPaints: OmitPaintsFor(program))) is { } parked) {
+                if (TakeParked(new SdfShadeKernels([program], m_kernels, ready: needs(program.Identity), omitPaints: OmitPaintsFor(program), omitLayers: OmitLayersFor(program))) is { } parked) {
                     m_shadeBuilds.Add(program.Identity, parked);
                 } else {
                     fresh.Add(program);
@@ -201,7 +204,7 @@ public sealed partial class SdfWorldResidency {
 
                 foreach (var program in fresh) { m_shadeBuilds.Add(program.Identity, unit); }
             } else {
-                foreach (var program in fresh) { m_shadeBuilds.Add(program.Identity, new ShadeBuild(new SdfShadeKernels([program], m_kernels, ready: needs(program.Identity), omitPaints: OmitPaintsFor(program)))); }
+                foreach (var program in fresh) { m_shadeBuilds.Add(program.Identity, new ShadeBuild(new SdfShadeKernels([program], m_kernels, ready: needs(program.Identity), omitPaints: OmitPaintsFor(program), omitLayers: OmitLayersFor(program)))); }
             }
             m_shadeBooted |= (wanted.Length != 0);
         }
@@ -226,11 +229,13 @@ public sealed partial class SdfWorldResidency {
                 var needs = ShadeNeeds(frame: frame, bins: levers.Bins);
 
                 var painted = m_tables!.PaintedShadeIdentities(frame: frame);
+                var layered = m_tables!.LayeredShadeIdentities(frame: frame);
                 foreach (var program in entry.Request.Programs) {
                     if (held.Contains(program.Identity)) { continue; }
                     if (m_shadeBuilds.TryGetValue(program.Identity, out var owner) && ReferenceEquals(owner, entry)) {
                         var omit = (!painted.Contains(program.Identity) && !program.Reads.HasFlag(flag: SdfShadeReads.PaintCoverage));
-                        m_shadeBuilds[program.Identity] = new ShadeBuild(new SdfShadeKernels([program], m_kernels, ready: needs(program.Identity), omitPaints: omit));
+                        var omitL = (!layered.Contains(program.Identity) && !program.Authors(SdfShadePhase.Surface));
+                        m_shadeBuilds[program.Identity] = new ShadeBuild(new SdfShadeKernels([program], m_kernels, ready: needs(program.Identity), omitPaints: omit, omitLayers: omitL));
                     }
                 }
                 entry.Request = ready.Request;
@@ -245,7 +250,7 @@ public sealed partial class SdfWorldResidency {
             foreach (var entry in ShadeUnits().Concat(m_shadeSuccessors.Values)) {
                 entry.Need = NeedOf(programs: entry.Request.Programs, needs: needs);
                 if (!entry.Started) {
-                    if (entry.Request.Ready != entry.Need) { entry.Request = new SdfShadeKernels(entry.Request.Programs, m_kernels, ready: entry.Need, omitPaints: entry.Request.OmitPaints); }
+                    if (entry.Request.Ready != entry.Need) { entry.Request = new SdfShadeKernels(entry.Request.Programs, m_kernels, ready: entry.Need, omitPaints: entry.Request.OmitPaints, omitLayers: entry.Request.OmitLayers); }
                     continue;
                 }
             }
@@ -286,7 +291,9 @@ public sealed partial class SdfWorldResidency {
         List<string>? stale = null;
 
         foreach (var (identity, successor) in m_shadeSuccessors) {
-            if (m_shadeBuilds.TryGetValue(identity, out var owner) && owner.StandsIn) { continue; }
+            if (m_shadeBuilds.TryGetValue(identity, out var owner) && owner.StandsIn &&
+                (!successor.Request.OmitPaints || !m_tables!.PaintedShadeIdentities(frame: frame).Contains(identity)) &&
+                (!successor.Request.OmitLayers || !m_tables!.LayeredShadeIdentities(frame: frame).Contains(identity))) { continue; }
             RetireShadeBuild(successor, park: string.Equals(a: successor.Request.Interpreter, b: m_shadeInterpreter, comparisonType: StringComparison.Ordinal));
             (stale ??= []).Add(identity);
         }
@@ -303,8 +310,10 @@ public sealed partial class SdfWorldResidency {
                 if (!m_shadeBuilds.TryGetValue(program.Identity, out var owner) || !ReferenceEquals(owner, unit) || m_shadeSuccessors.ContainsKey(program.Identity)) { continue; }
                 needs ??= ShadeNeeds(frame: frame, bins: bins);
                 var painted = m_tables!.PaintedShadeIdentities(frame: frame);
+                var layered = m_tables!.LayeredShadeIdentities(frame: frame);
                 var omit = (!painted.Contains(program.Identity) && !program.Reads.HasFlag(flag: SdfShadeReads.PaintCoverage));
-                var request = new SdfShadeKernels([program], m_kernels, ready: needs(program.Identity), omitPaints: omit);
+                var omitL = (!layered.Contains(program.Identity) && !program.Authors(SdfShadePhase.Surface));
+                var request = new SdfShadeKernels([program], m_kernels, ready: needs(program.Identity), omitPaints: omit, omitLayers: omitL);
                 var successor = TakeParked(request) ?? new ShadeBuild(request);
 
                 successor.Succeeds = true;
@@ -421,7 +430,7 @@ public sealed partial class SdfWorldResidency {
         if (!catalog.TryReserveSpecialization()) { return false; }
         try {
             var target = LoadedTarget();
-            var request = entry.Started ? new SdfShadeKernels(entry.Request.Programs, m_kernels, ready: entry.Request.Ready | entry.Need, omitPaints: entry.Request.OmitPaints) : entry.Request;
+            var request = entry.Started ? new SdfShadeKernels(entry.Request.Programs, m_kernels, ready: entry.Request.Ready | entry.Need, omitPaints: entry.Request.OmitPaints, omitLayers: entry.Request.OmitLayers) : entry.Request;
             var boot = entry.Boot;
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: compiling program={request.Name} target={target} boot={boot} automatic-fallback=interpreted]");
             entry.Build.Start(async token => {

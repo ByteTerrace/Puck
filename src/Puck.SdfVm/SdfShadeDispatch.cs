@@ -126,9 +126,9 @@ public sealed class SdfShadeDispatch {
     public static SdfShadeDispatch For(SdfShadeDispatch? previous, SdfFrame frame, int view, uint width, uint height, int tableLights, int selectedLights, bool glass, SdfShadeTier tier, bool binned = false, IReadOnlyList<SdfShadeProgram>? glassPrograms = null) {
         ArgumentNullException.ThrowIfNull(argument: frame);
 
-        // A pixel whose glass interfaces use different programs stays on the interpreter. Its work must remain
-        // bounded even after every individual program's straight-line permutation is ready.
-        if (glass && tier == SdfShadeTier.Straight) { tier = SdfShadeTier.Interpreted; }
+        // A pixel whose glass interfaces use different programs stays on the interpreter, so retain conservative
+        // interpreter pricing when a view may run more than one glass program (or when unnarrowed).
+        if (glass && (tier == SdfShadeTier.Straight) && (glassPrograms is not { Count: <= 1 })) { tier = SdfShadeTier.Interpreted; }
 
         var lights = WalkBound(selectedLights: selectedLights, tableLights: tableLights);
         var narrowedGlass = (glass ? glassPrograms : null);

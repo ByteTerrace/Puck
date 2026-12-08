@@ -208,8 +208,7 @@ struct SdfSurfaceSample {
     // record's own where it filters no shadow (sdfLoadVisibilityTint).
     float3 shadowTint;
 };
-SdfSurfaceSample sdfLoadSurfaceSample(uint record) {
-    SdfVisibility visibility = sdfLoadVisibility(record);
+SdfSurfaceSample sdfLoadSurfaceSampleFrom(uint record, SdfVisibility visibility, bool loadRawAmbient, bool loadRawShadows) {
     uint shading = sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord];
     SdfSurfaceSample sample;
     sample.t = visibility.t;
@@ -220,10 +219,13 @@ SdfSurfaceSample sdfLoadSurfaceSample(uint record) {
     sample.meshTriangle = (sample.hit ? sdfVisibilityRecordBuffer[record + SdfVisibilityTriangleWord] : 0u);
     sample.normal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
     sample.curvature = f16tof32(shading & 0xFFFFu);
-    sample.ambient = f16tof32(shading >> 16u);
-    sample.shadows = sdfLoadVisibilityShadows(record);
+    sample.ambient = (loadRawAmbient ? f16tof32(shading >> 16u) : 1.0);
+    sample.shadows = (loadRawShadows ? sdfLoadVisibilityShadows(record) : float4(1.0, 1.0, 1.0, 1.0));
     sample.shadowTint = float3(1.0, 1.0, 1.0);
     return sample;
+}
+SdfSurfaceSample sdfLoadSurfaceSample(uint record) {
+    return sdfLoadSurfaceSampleFrom(record, sdfLoadVisibility(record), true, true);
 }
 
 #if defined(SDF_VISIBILITY_WRITABLE)

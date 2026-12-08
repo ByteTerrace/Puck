@@ -41,7 +41,8 @@ public sealed partial class ShaderPipelineRenderNode : IGpuWorkSource, IWorkCoun
     /// counting pass with <see cref="GpuKernelCounters.DisabledRow"/>, so its kernels skip counting uniformly and add
     /// nothing, and its sample reads <see cref="GpuWorkSample.KernelCountsIncluded"/> false; a reading that wants the
     /// counts demands them and reads again once a submission recorded under the demand completes. Named detail rows
-    /// are not gated: a consumer that decides from them (the infinity views' demand) reads them every frame.</summary>
+    /// follow the same gate unless a pass declares <see cref="IRenderGraphPackageRecorder.AlwaysCountsWorkDetails"/>
+    /// (such as a composite driving infinity-view demand).</summary>
     public void DemandKernelCounting() =>
         Volatile.Write(location: ref m_kernelCountingUntil, value: (m_submissions + KernelCountingHold));
 
@@ -110,11 +111,11 @@ public sealed partial class ShaderPipelineRenderNode : IGpuWorkSource, IWorkCoun
         BeginEmissions(command: command);
 
         try {
-            PrepareWorkDetails(context: in context, counters: counters, slot: slot);
             // A node with no counting pass has no kernel counts to miss. The rest count while a reading's demand stands,
-            // and otherwise record only the named detail rows some consumer decides from; a frame with neither needs no
+            // and otherwise record only named detail rows flagged AlwaysCountsWorkDetails; a frame with neither needs no
             // counter clear, copy or readback.
             m_kernelCounting = ((counters is null) || (m_submissions < Volatile.Read(location: ref m_kernelCountingUntil)));
+            PrepareWorkDetails(context: in context, counters: counters, slot: slot);
             var countersNeeded = (m_kernelCounting || passes.Any(predicate: static pass => (pass.WorkDetailRow != 0u)));
             var countersWritten = false;
             var (recorded, stood, skipped) = (0, 0, 0);

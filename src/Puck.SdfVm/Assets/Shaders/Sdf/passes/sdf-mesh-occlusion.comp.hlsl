@@ -690,9 +690,10 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         // Every shadow drawing is a split-exit staging (SdfWorldShadows.Stage), and none of them selects a draw that casts
         // no shadow (SdfMeshRecord.NoShadowFlag); it keeps its history as a filtered draw does. A view leaves out a draw
         // its thinning stands at nothing (sdfMeshThinScale; a shadow drawing thins nothing) the same way.
+        float thinScale = sdfMeshThinScale(record, SDF_THIN_VIEWER);
         bool filtered = (staticOnly && dynamicDraw) || (dynamicOnly && !dynamicDraw && ((a.w & 2u) == 0u)) ||
             ((drawAudience != 0u) && (drawAudience != audience)) || (splitExit && ((a.w & SDF_MESH_NO_SHADOW_FLAG) != 0u)) ||
-            (sdfMeshThinScale(record, SDF_THIN_VIEWER) == 0.0);
+            (thinScale == 0.0);
         if (absent || filtered) {
             if (absent) { sdfMeshOcclusionVisibleRW[sdfOcclusionStateIndex(draw)] = uint4(0u, 0u, 0u, 0u); }
             // A draw a step leaves out emits no cluster; an absent one keeps no cluster history.
@@ -734,7 +735,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
                 (splitExit || (((a.w >> 1u) & 1u) == (header.w & 1u))) && (unboxed || sdfSelectionKeeps(boxCenter, boxX, boxY, boxZ)) &&
                 sdfSelectionBandKeeps(record, unboxed, header.x);
             if (kept) {
-                level = sdfSelectionLevel(record, state, unboxed, boxCenter, boxX, boxY, boxZ, asfloat(b.w), c.w, d.w);
+                level = sdfSelectionLevel(record, state, unboxed, boxCenter, boxX, boxY, boxZ, (asfloat(b.w) * thinScale), c.w, d.w);
                 state.y = level;
             }
             state.w = kept ? 1u : 0u;
@@ -770,7 +771,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
                         sdfSelectionClusterBox(record, clusterTable, cluster, clusterCenter, clusterX, clusterY, clusterZ);
                         if (!sdfSelectionKeeps(clusterCenter, clusterX, clusterY, clusterZ)) { continue; }
                         uint previous = wasClustered ? sdfOcclusionClusterLevel(clusterState, cluster) : level;
-                        uint own = sdfSelectionLevel(record, uint4(0u, previous, c.w, 0u), false, clusterCenter, clusterX, clusterY, clusterZ, asfloat(b.w), c.w, (clusterLevels - 1u));
+                        uint own = sdfSelectionLevel(record, uint4(0u, previous, c.w, 0u), false, clusterCenter, clusterX, clusterY, clusterZ, (asfloat(b.w) * thinScale), c.w, (clusterLevels - 1u));
                         keptMask |= (1u << cluster);
                         levels |= (own << (2u * cluster));
                     }

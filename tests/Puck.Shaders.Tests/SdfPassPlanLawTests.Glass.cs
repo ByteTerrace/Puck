@@ -92,7 +92,7 @@ public sealed partial class SdfPassPlanLawTests {
                 Assert.Contains(collection: resolve.Inputs, filter: static input => (input.Name == SdfWorldPackage.Parts.Reactivity));
                 Assert.Contains(collection: resolve.Outputs, filter: static output => (output.Name == SdfWorldPackage.Parts.Lit));
                 Assert.Contains(collection: composite.Inputs, filter: static input => (input.Name == SdfWorldPackage.Parts.Lit));
-                Assert.DoesNotContain(collection: composite.Inputs, filter: static input => (input.Name == SdfWorldPackage.Parts.HistoryColor));
+                Assert.Contains(collection: composite.Inputs, filter: static input => (input.Name == SdfWorldPackage.Parts.HistoryColor));
             }
 
             // The sums and the tiles forward their clear as preserving versions; the sums and the image are a slot each a

@@ -136,6 +136,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
     public void ARefreshNeverOverwritesItsUnreadGraphCounts() {
         using var rig = new EnvironmentRig(holdFences: true);
 
+        rig.Node.DemandKernelCounting();
         rig.Render();
         rig.Complete();
         var written = new long[3];
@@ -156,6 +157,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
             var slot = ((int)(rig.Node.FrameCounter % 3));
 
             rig.Frame.Sky.First<SdfSkyGradient>().SetStop(color: new Vector3(value: (0.1f * projection * SdfEnvironmentFixture.GradientScale)), elevation: 1f, index: 1);
+            rig.Node.DemandKernelCounting();
             rig.Render();
             Assert.Equal(expected: (projection + 1L), actual: rig.Engine.SkyEnvironmentRenders);
             Assert.False(condition: unread[slot], userMessage: $"Projection {projection} overwrote unread slot {slot}.");
@@ -174,6 +176,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
     public void NewLayerIdentitiesGrowCompletedEnvironmentSlotsAndRetainEarlierSamples() {
         using var rig = new EnvironmentRig(holdFences: true);
 
+        rig.Node.DemandKernelCounting();
         rig.Render();
         rig.Complete();
         var earlier = new GpuWorkSample();
@@ -201,6 +204,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         for (var index = 1; (index <= 3); index++) {
             rig.PassDrift();
             rig.Frame.Sky.First<SdfSkyGradient>().SetStop(color: new Vector3(value: (0.2f * index * SdfEnvironmentFixture.GradientScale)), elevation: 1f, index: 1);
+            rig.Node.DemandKernelCounting();
             rig.Render();
             rig.Complete();
         }

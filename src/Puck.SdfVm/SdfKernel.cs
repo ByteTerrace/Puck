@@ -84,6 +84,8 @@ public enum SdfKernel {
     /// <summary>The binned shading kernel with authored interpretation absent, for the tiles no pixel of which has a
     /// program. Acquired only by a binned view.</summary>
     ViewsShadePlain,
+    /// <summary>Lean binned plain shading kernel omitting debug views and paints when no unshaded opaque material carries paints.</summary>
+    ViewsShadePlainFinal,
     /// <summary>The field pass: the residency's field evaluated at every render pixel through the field interpreter, for
     /// the slicing plane and the proximity view, into the field colours the composite lays over the view. Acquired only by
     /// a view showing a field view (<c>SdfWorldPackage.WithField</c>).</summary>
@@ -92,7 +94,10 @@ public enum SdfKernel {
     Sky,
     /// <summary>The composite: the sky's runs, the lit image over them by its coverage, the fog and the bounded media.</summary>
     Composite,
-    /// <summary>Lean final-frame composite when no bounded volumes, editor grid, field view, debug mode or geometry-only layer is active.</summary>
+    /// <summary>Lean sky-free final-frame composite covering opaque pixels and summarized field-only sky tiles; defers
+    /// uncovered point-sky or unsummarized edge tiles to <see cref="CompositeFinal"/> via indirect dispatch.</summary>
+    CompositeSurface,
+    /// <summary>Indirect sky-fallback final-frame composite run only on tiles deferred by <see cref="CompositeSurface"/>.</summary>
     CompositeFinal,
     /// <summary>The particle pass: every particle the frame's emitters generate in the view, then every mote its form
     /// bands raise off or settle onto a surface, one invocation each, each a closed form of its seed and time, drawn into
@@ -125,6 +130,9 @@ public enum SdfKernel {
     Resolve,
     /// <summary>Temporal reconstruction for opaque-only tiles (disjoint from <see cref="ResolveGlass"/>).</summary>
     ResolveOpaque,
+    /// <summary>Lean static-camera opaque temporal resolve omitting reprojection and spatial reconstruction; defers
+    /// moving, reactive, and glass tiles into indirect lists executed by <see cref="ResolveOpaque"/> and <see cref="ResolveGlass"/>.</summary>
+    ResolveOpaqueStatic,
     /// <summary>Temporal reconstruction restricted to tiles whose footprint touches shown glass.</summary>
     ResolveGlass,
     /// <summary>Normalized thirteen-fetch optical downfilter.</summary>

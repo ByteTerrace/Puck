@@ -320,28 +320,24 @@ render {
         build: "rtx4070; 0.1.0-alpha+040a0f2c07540c9f41c18afc7c950c76e76f17dc; 2026-12-05; 9x60 ticks; host=check"
       }
       table: qualityTiers.high with {
-        surface: qualityTiers.medium.surface
-        reflections: qualityTiers.medium.reflections
+        surface: qualityTiers.low.surface with { glassFrostTaps: 4 }
+        reflections: { cell: 2, steps: 24 }
+        particles: { budget: 65536, lightTexel: 2 }
+        indirectBudget: qualityTiers.medium.indirectBudget
         distantShadows: qualityTiers.medium.distantShadows with { frames: 4 }
         farShadows: qualityTiers.medium.farShadows
         shadowTexels: 1024
         skyFieldScale: 0.5
-        renderScale: 0.5625
+        renderScale: 0.375
         nested [
-          for row in nestedCadence {
-            {
-              share: row.share
-              refreshHertz: row.hertz
-              shadows: Off
-              ambientOcclusion: false
-              indirectLevels: 1
-              renderScale: 0.375
-            }
-          }
-          { share: 0.125, refreshHertz: 15, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.375 }
-          { share: 0.33, refreshHertz: 20, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.375 }
-          { share: 0.5, refreshHertz: 30, shadows: Low, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.4375 }
-          { share: 1.0, shadows: Low, ambientOcclusion: false, indirectLevels: 2, renderScale: 0.4375 }
+          { share: 0.0028, refreshHertz: 0, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.25 }
+          { share: 0.014, refreshHertz: 5, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.25 }
+          { share: 0.028, refreshHertz: 10, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.25 }
+          { share: 0.042, refreshHertz: 12, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.25 }
+          { share: 0.125, refreshHertz: 15, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.25 }
+          { share: 0.33, refreshHertz: 15, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.25 }
+          { share: 0.5, refreshHertz: 20, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.28125 }
+          { share: 1.0, refreshHertz: 30, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.3125 }
         ]
       }
     }

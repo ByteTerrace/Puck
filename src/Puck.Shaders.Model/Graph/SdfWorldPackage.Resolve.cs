@@ -310,9 +310,14 @@ public static partial class SdfWorldPackage {
                         OutputAccesses = [.. Enumerable.Repeat(count: TemporalResolveOutputs.Length, element: RenderGraphPortAccess.ComputeWrite)],
                         Outputs = [.. TemporalResolveOutputs.Select(selector: static output => new ResourceReference(Name: output))],
                     },
-                    // The history color the resolve writes is the picture, read in the lit image's place.
+                    // The history color the resolve writes is the picture, read in the lit image's place; sampleAir
+                    // lets temporal opaque composite read render-resolution air directly so ResolveOpaque skips transportRW.
                     Parts.Composite => pass with {
-                        Inputs = [.. pass.Inputs.Select(selector: static input => ((input.Name == Parts.Lit) ? new ResourceReference(Name: Parts.HistoryColor) : input))],
+                        InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeRead],
+                        Inputs = [
+                            .. pass.Inputs.Select(selector: static input => ((input.Name == Parts.Lit) ? new ResourceReference(Name: Parts.HistoryColor) : input)),
+                            new ResourceReference(Name: Parts.SampleAir),
+                        ],
                     },
                     _ => pass,
                 }),

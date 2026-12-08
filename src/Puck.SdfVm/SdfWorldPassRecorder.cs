@@ -815,12 +815,15 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     // of its own identity. The plain bins (no program, at full rate and quarter) run once. Every
                     // permutation reuses the shaded bins' tile lists and skips tiles whose program mask excludes it
                     // before reading their visibility.
+                    var plainPipeline = (m_shadePlan!.Binned && (tables.PassValues.DebugMode == 0) && !tables.HasLayeredPlainMaterial(frame: m_view.Residency.Frame!))
+                        ? tables.Pipeline(kernel: SdfKernel.ViewsShadePlainFinal)
+                        : null;
                     IGpuComputePipeline? bound = null;
                     if (m_decided.BypassSpecializedViews) {
-                        for (var bin = 0; bin < m_shadePlan!.Bins.Count; bin++) {
+                        for (var bin = 0; bin < m_shadePlan.Bins.Count; bin++) {
                             if (m_shadePlan.Bins[bin].Jobs == 0) { continue; }
                             var plain = SdfShadeDispatch.IsPlainBin(bin: bin);
-                            var pipeline = (plain ? selection.Plain(SdfKernel.ViewsShade) : selection.Fallback(SdfKernel.ViewsShade));
+                            var pipeline = (plain ? (plainPipeline ?? selection.Plain(SdfKernel.ViewsShade)) : selection.Fallback(SdfKernel.ViewsShade));
                             if (!ReferenceEquals(bound, pipeline)) {
                                 BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
                                 bound = pipeline;
@@ -847,8 +850,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                         for (var bin = 0; bin < m_shadePlan.Bins.Count; bin++) {
                             var plain = SdfShadeDispatch.IsPlainBin(bin: bin);
                             if ((m_shadePlan.Bins[bin].Jobs == 0) || (plain && (unit >= 0))) { continue; }
-                            var pipeline = plain ? selection.Plain(SdfKernel.ViewsShade)
-                                : unit < 0 ? selection.Pipeline(SdfKernel.ViewsShade) : selection.Programs[unit].Pipeline(SdfKernel.ViewsShade);
+                            var raw = (plain ? selection.Plain(SdfKernel.ViewsShade)
+                                : (unit < 0 ? selection.Pipeline(SdfKernel.ViewsShade) : selection.Programs[unit].Pipeline(SdfKernel.ViewsShade)));
+                            var pipeline = (((plainPipeline is not null) && ReferenceEquals(objA: raw, objB: selection.Plain(SdfKernel.ViewsShade))) ? plainPipeline : raw);
                             if (!ReferenceEquals(bound, pipeline)) {
                                 BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
                                 bound = pipeline;

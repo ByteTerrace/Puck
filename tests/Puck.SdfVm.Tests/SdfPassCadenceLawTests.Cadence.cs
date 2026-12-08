@@ -116,7 +116,11 @@ public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
             if (work.GetPassState(pass: pass) == GpuPassState.Executed) {
                 _ = work.TryGetPassCount(column: dispatches, pass: pass, value: out var directCount);
                 _ = work.TryGetPassCount(column: indirect, pass: pass, value: out var indirectCount);
-                Assert.Equal(actual: (directCount + indirectCount), expected: 1L);
+                var label = work.PassLabels[pass];
+                var maxDispatches = label.EndsWith(value: SdfWorldPackage.Parts.Composite, comparisonType: StringComparison.Ordinal) ? 2L
+                    : label.EndsWith(value: SdfWorldPackage.Resolve, comparisonType: StringComparison.Ordinal) ? 3L
+                    : 1L;
+                Assert.InRange(actual: (directCount + indirectCount), low: 1L, high: maxDispatches);
             } else {
                 Assert.False(condition: work.TryGetPassCount(column: barriers, pass: pass, value: out _));
                 Assert.False(condition: work.TryGetPassCount(column: dispatches, pass: pass, value: out _));

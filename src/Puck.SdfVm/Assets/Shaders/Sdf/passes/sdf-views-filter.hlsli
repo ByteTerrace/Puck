@@ -337,7 +337,7 @@ uint sdfViewsEdgesWord(SdfPixel p) {
             continue;
         }
 
-        [unroll]
+        [loop]
         for (uint side = 0u; (side < 2u); side++) {
             sdfViewsEdgeLine(row, at.x, (side == 0u), steps, seeded, pairs);
             [unroll]
@@ -375,7 +375,7 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
 
     // Each lane's entries are loaded together, every word a hit needs read whether or not the entry is a hit, so the
     // lane waits on memory once.
-    [unroll]
+    [loop]
     for (uint k = 0u; (k < ((SDF_VIEWS_EDGE_TILE_ENTRIES + (SDF_VIEWS_TILE_LANES - 1u)) / SDF_VIEWS_TILE_LANES)); k++) {
         index = (first + (k * SDF_VIEWS_TILE_LANES));
         if (index < SDF_VIEWS_EDGE_TILE_ENTRIES) {
@@ -419,6 +419,7 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
 
     // A lane seeds a run of one column's entries, each with the entry across and the entry below it, so the entry below
     // is the next one's and every entry it holds is read once. Both pairs' classes are decided before either marks.
+    [loop]
     for (uint run = 0u; (run < SDF_VIEWS_EDGE_SEED_ROWS); run++) {
         uint row = (top + run);
         uint at = ((row * SDF_VIEWS_EDGE_TILE_EDGE) + column);
@@ -485,6 +486,7 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
     float2 invDims = (1.0 / float2(dims));
     uint tintPlane = (shadows ? sdfVisibilityTintPlane() : 0u);
 
+#if !defined(SDF_VIEWS_FILTER_PASS)
     if (first == 0u) {
         sdfViewsFilterShadowAnd = 0xFFFFFFFFu;
         sdfViewsFilterShadowOr = 0u;
@@ -493,6 +495,7 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
         sdfViewsFilterOccOr = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
+#endif
 
     uint laneShadowAnd = 0xFFFFFFFFu;
     uint laneShadowOr = 0u;
@@ -500,7 +503,7 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
     uint laneOccAnd = 0xFFFFFFFFu;
     uint laneOccOr = 0u;
 
-    [unroll]
+    [loop]
     for (uint k = 0u; (k < ((SDF_VIEWS_FILTER_WINDOW_ENTRIES + (SDF_VIEWS_TILE_LANES - 1u)) / SDF_VIEWS_TILE_LANES)); k++) {
         uint index = (first + (k * SDF_VIEWS_TILE_LANES));
 
@@ -589,7 +592,7 @@ void sdfViewsFilterTaps(SdfPixel p, bool shadows, bool hit, float3 surfacePoint,
             ambient = f16tof32(occOr & 0xFFFFu);
         } else {
             if (hit) {
-                [unroll]
+                [loop]
                 for (uint y = 0u; (y < 4u); y++) {
                     uint rowBase = (((lane.y + y) * SDF_VIEWS_FILTER_WINDOW_EDGE) + lane.x);
                     [unroll]
@@ -617,7 +620,7 @@ void sdfViewsFilterTaps(SdfPixel p, bool shadows, bool hit, float3 surfacePoint,
     float invNormalSpan = (1.0 / (SdfViewsShadowNormalHigh - SdfViewsShadowNormalLow));
 
     if (hit) {
-        [unroll]
+        [loop]
         for (uint y = 0u; (y < 4u); y++) {
             uint rowBase = (((lane.y + y) * SDF_VIEWS_FILTER_WINDOW_EDGE) + lane.x);
             [unroll]

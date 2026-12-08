@@ -309,7 +309,8 @@ public static partial class SdfWorldPackage {
                     OutputAccesses = [.. pass.OutputAccesses, RenderGraphPortAccess.ComputeWrite],
                 },
                 Parts.Composite => pass with {
-                    Inputs = [.. pass.Inputs.Select(selector: static input => ((input.Name == Parts.HistoryColor) ? new ResourceReference(Name: Parts.Lit) : input))],
+                    InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeRead],
+                    Inputs = [.. pass.Inputs, new ResourceReference(Name: Parts.Lit)],
                 },
                 _ => pass,
             } : pass;

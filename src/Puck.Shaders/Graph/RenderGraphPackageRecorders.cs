@@ -161,6 +161,11 @@ public interface IRenderGraphPackageRecorder : IDisposable {
     /// <param name="context">The frame being prepared, before any pass records.</param>
     /// <returns>The named detail labels in kernel index order.</returns>
     IReadOnlyList<string> WorkDetails(in FrameContext context) => [];
+    /// <summary>Returns whether named <see cref="WorkDetails"/> rows must be recorded even when kernel counting has
+    /// not been demanded (for example, a composite pass driving infinity-view demand).</summary>
+    /// <param name="context">The frame being prepared, before any pass records.</param>
+    /// <returns><see langword="true"/> when a live consumer reads this pass's detail rows every frame.</returns>
+    bool AlwaysCountsWorkDetails(in FrameContext context) => false;
     /// <summary>Records the pass's work for one frame. It must not submit, wait or create a pipeline, and records no
     /// barrier on a bound version but to move it and return it within the recording (a mesh pass reading its own
     /// target between two draws of it): the instance submits the command buffer with the rest of its frame, the

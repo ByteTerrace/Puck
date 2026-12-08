@@ -64,8 +64,10 @@ bool sdfGlassProbeFront(uint2 pixel, out float t, out uint packedNormal) {
 #endif
 static const uint SdfProbeCellPixels = (SDF_VIEWS_PROBE_RATE * SDF_VIEWS_PROBE_RATE);
 static const uint SdfProbeGroupCells = (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE);
-// A cell's gathers at most: its representative's and its extras'.
-static const uint SdfProbeCellJobs = (1u + SdfViewsProbeExtras);
+// A cell's gathers at most: its representative plus one extra (enough to separate any two-surface depth edge,
+// silhouette, or corner inside a 4x4 cell without running 3 uncached foliage gathers per frame; halves SMEM).
+static const uint SdfProbeCellExtras = 1u;
+static const uint SdfProbeCellJobs = (1u + SdfProbeCellExtras);
 // The group's cells with the ring of cells about them, whose representatives the group's pixels blend.
 static const uint SdfProbeRingEdge = (SDF_VISIBILITY_GROUP_EDGE + 2u);
 static const uint SdfProbeRingCells = (SdfProbeRingEdge * SdfProbeRingEdge);
@@ -94,7 +96,8 @@ static const uint SdfProbeNoExtras = 0xFFFFFFFFu;
 // group's first: each one's surface point with one in W where the cell holds one, and its geometric normal, decoded once
 // for the sixteen pixels of each of the four cells that weigh it.
 groupshared float4 sdfProbeRingPoint[SdfProbeRingCells];
-groupshared float3 sdfProbeRingNormal[SdfProbeRingCells];
+// Packed octahedral normal word (400 B vs 1200 B for float3).
+groupshared uint sdfProbeRingNormal[SdfProbeRingCells];
 groupshared uint sdfProbeRingPlace[SdfProbeRingCells];
 
 // Whether a pixel shades with the irradiance volume: a hit of an ordinary material in a view that shades finally, or any
@@ -187,7 +190,7 @@ bool sdfProbeWantedReceiver(ViewportData view, uint2 pixel, uint viewIndex, int 
 // no pixel that wants the lookup.
 void sdfProbeRepresentative(ViewportData view, uint viewIndex, int2 cell, uint2 dims, int viewMode, uint ring) {
     float4 found = float4(0.0, 0.0, 0.0, 0.0);
-    float3 facing = float3(0.0, 0.0, 0.0);
+    uint facing = SDF_VISIBILITY_ZERO_NORMAL;
     uint place = 0u;
 
 #if !defined(SDF_VIEWS_OMIT_PROBES)
@@ -204,7 +207,7 @@ void sdfProbeRepresentative(ViewportData view, uint viewIndex, int2 cell, uint2 
 
             if (all(pixel < dims) && sdfProbeWantedReceiver(view, pixel, viewIndex, viewMode, surfacePoint, normal, packedNormal, tolerance)) {
                 found = float4(surfacePoint, 1.0);
-                facing = normal;
+                facing = packedNormal;
                 place = candidate;
             }
         }
@@ -267,7 +270,7 @@ void sdfProbeGatherKeep(uint at, SdfMeshProbes probes) {
 void sdfProbeGatherCarry(uint at, StructuredBuffer<uint> history, uint previous) {
     uint first = (at * SdfProbeGatherWords);
 
-    [unroll] for (uint word = 0u; (word < 10u); word++) {
+    [loop] for (uint word = 0u; (word < 10u); word++) {
         sdfProbeGathers[first + word] = sdfProbeHistoryRead(history, previous, (SdfProbeHistoryGatherWord + word));
     }
     sdfProbeGathers[first + 10u] = (sdfProbeHistoryRead(history, previous, SdfProbeHistoryFlagsWord) & ((1u << SdfProbeHistoryHoldShift) - 1u));
@@ -358,10 +361,22 @@ void sdfProbeStoreJob(SdfProbeJob job, SdfMeshProbes probes, ViewportData view, 
     float3 high;
 
     sdfProbeJobBox(job, view, viewIndex, low, high);
-    if (job.extra == 0u) {
-        sdfViewsProbesStore(job.record, probes, (state & 0xFFu), ((base == SdfProbeNoExtras) ? 0u : extras), first, low, high);
-    } else if (base != SdfProbeNoExtras) {
-        sdfViewsProbesStoreSlot(sdfViewsProbePoolSlot(first + (job.extra - 1u)), probes, 0u, low, high);
+    // One sdfViewsProbesStoreSlot call site avoids inlining the full cube + light-walk store loop twice.
+    if ((job.extra == 0u) || (base != SdfProbeNoExtras)) {
+        SdfViewsProbeSlot slot;
+        uint slotState;
+        if (job.extra == 0u) {
+            uint keptExtras = ((base == SdfProbeNoExtras) ? 0u : extras);
+            slot = sdfViewsProbeRecordSlot(job.record);
+            slotState = (((state & 0xFFu) << SdfViewsProbeLaneShift) | SdfViewsProbePresent | (keptExtras << SdfViewsProbeExtraShift));
+        } else {
+            slot = sdfViewsProbePoolSlot(first + (job.extra - 1u));
+            slotState = 0u;
+        }
+        sdfViewsProbesStoreSlot(slot, probes, slotState, low, high);
+        if (job.extra == 0u) {
+            SDF_CHECKED(sdfViewsProbeRecordBuffer, sdfViewsProbeWord(job.record, SdfViewsProbeExtrasWord), SdfGlassSiteProbeRecordWrite) = first;
+        }
     }
 }
 // The share, zero to one, with which a receiver blends the gather of a representative of one of the four cells about it,
@@ -450,7 +465,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
         // 18 live VGPRs across the 16-pixel mix loop.
         uint extras = 0u;
         uint extraPlaces = 0u;
-        uint extraLdsBase = (groupLane * (SdfViewsProbeExtras * 4u));
+        uint extraLdsBase = (groupLane * (SdfProbeCellExtras * 4u));
 
         [loop] for (uint place = 0u; place < SdfProbeCellPixels; place++) {
             uint2 pixel = (origin + uint2((place % SDF_VIEWS_PROBE_RATE), (place / SDF_VIEWS_PROBE_RATE)));
@@ -480,7 +495,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
                     if (representative.w != 0.0) {
                         held[corner] = bilinear[corner];
                         weights[corner] = (bilinear[corner]
-                            * sdfProbeBlend((surfacePoint - representative.xyz), sdfProbeRingNormal[ring], normal, tolerance));
+                            * sdfProbeBlend((surfacePoint - representative.xyz), sdfVisibilityUnpackNormal(sdfProbeRingNormal[ring]), normal, tolerance));
                     }
                 }
                 if (dot(weights, float4(1.0, 1.0, 1.0, 1.0)) > 1.0e-4) {
@@ -488,7 +503,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
                 } else {
                     // No representative about the pixel serves it: an extra of the cell it is compatible with, a new one
                     // while the cell has room, or the cells about it by their bilinear shares alone.
-                    uint extra = SdfViewsProbeExtras;
+                    uint extra = SdfProbeCellExtras;
 
                     [loop] for (uint candidate = 0u; (candidate < extras); candidate++) {
                         uint eWord = (extraLdsBase + (candidate * 4u));
@@ -500,7 +515,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
                             break;
                         }
                     }
-                    if ((extra == SdfViewsProbeExtras) && (extras < SdfViewsProbeExtras)) {
+                    if ((extra == SdfProbeCellExtras) && (extras < SdfProbeCellExtras)) {
                         extra = extras;
                         uint eWord = (extraLdsBase + (extras * 4u));
 
@@ -511,7 +526,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
                         extraPlaces |= (place << (4u * extras));
                         extras++;
                     }
-                    mix = ((extra < SdfViewsProbeExtras) ? (SdfViewsProbeMixServed | SdfViewsProbeMixExtra | extra) : sdfProbeMixOf(held));
+                    mix = ((extra < SdfProbeCellExtras) ? (SdfViewsProbeMixServed | SdfViewsProbeMixExtra | extra) : sdfProbeMixOf(held));
                 }
             }
             uint mixWord;

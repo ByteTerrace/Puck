@@ -107,6 +107,7 @@ public sealed class RenderGraphWorkDetailLawTests {
         private sealed class Recorder(DetailsFactory owner) : IRenderGraphPackageRecorder {
             public void Dispose() { }
             public IReadOnlyList<string> WorkDetails(in FrameContext context) => owner.Labels;
+            public bool AlwaysCountsWorkDetails(in FrameContext context) => true;
             public RenderGraphPackageOutcome Record(in RenderGraphPackageRecording recording) {
                 owner.Slot = recording.Slot;
                 owner.FirstRow = recording.WorkDetailRow;

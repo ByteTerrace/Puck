@@ -50,6 +50,11 @@
 #include "../shade/shade-volumes.hlsli"
 #include "../frame/sdf-form-band.hlsli"
 #include "../shade/sdf-grid.hlsli"
+#elif defined(SDF_COMPOSITE_WITH_VOLUMES)
+#include "../shade/shade-volumes.hlsli"
+#elif defined(SDF_COMPOSITE_SURFACE_ONLY)
+#include "../field/sdf-quaternion.hlsli"
+#include "../frame/sdf-lanes.hlsli"
 #endif
 #include "../frame/sdf-glass-sky-filter.hlsli"
 #include "../frame/sdf-glass-tiles.hlsli"
@@ -149,8 +154,26 @@ float sdfSkyPeakGain() {
     return min(1.0, (SDF_SKY_PEAK_TARGET / max(exposed, 1.0e-12)));
 }
 
+#if !defined(SDF_COMPOSITE_SURFACE_ONLY) && !defined(SDF_COMPOSITE_SKY_INDIRECT)
 // The bins, then the covered weight (SDF_EXPOSURE_METER_BINS).
 groupshared uint sdfMeterBins[SDF_EXPOSURE_METER_BINS + 1u];
+#endif
+// Non-zero when this 8x8 output tile touches shown glass.
+groupshared uint sdfCompositeGlassMask;
+#if defined(SDF_COMPOSITE_SURFACE_ONLY)
+groupshared uint sdfSkyFallbackAny;
+// Smooth directional fog and haze in-scatter colors sampled at the four corners of the 8x8 tile.
+groupshared float3 sdfTileFog[4];
+groupshared float3 sdfTileHaze[4];
+groupshared float3 sdfTileCornerDir[4];
+#endif
+#if defined(SDF_COMPOSITE_SURFACE_ONLY) || defined(SDF_COMPOSITE_SKY_INDIRECT)
+// Tail of exposureMeterRW past the 129 histogram words (16-byte aligned at word 132): 3-word DispatchIndirect
+// argument record followed by packed (groupX | (groupY << 16) | volumeFlagBit31) deferred 8x8 tiles.
+static const uint SdfSkyFallbackCountWord = 132u;
+static const uint SdfSkyFallbackListWord = 135u;
+static const uint SdfCompositeVolumeTileBit = 0x80000000u;
+#endif
 
 // The pixel's image-meter bin: its exposed luminance's stop above SDF_EXPOSURE_METER_LOWEST_STOP, the first bin holding
 // everything darker (and a value that is not a positive number) and the last everything brighter.
@@ -168,16 +191,46 @@ uint sdfMeterWeight(uint2 pixel) {
     return ((uint)round(weight * (float)SDF_EXPOSURE_METER_PIXEL_WEIGHT));
 }
 
-// Composites one output pixel; false outside the extent. exposed receives the luminance the image meter bins, at the
-// view's whole exposure, or a negative value where the pixel is not metered.
-bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float covered) {
+// Composites one output pixel; false outside the extent or when deferred between CompositeSurface and CompositeFinal.
+// exposed receives the luminance the image meter bins, at the view's whole exposure, or negative when not metered.
+bool sdfCompositePixel(uint3 id, uint2 localId, uint2 volumes, bool isVolumeTile, bool glassTile, bool needsFallbackSky, out float exposed, out float covered, out bool deferred) {
     exposed = -1.0;
     covered = 0.0;
+    deferred = false;
     if (any(id.xy >= passGroup.extent)) {
         return false;
     }
 
-    float4 litColor = sdfSkyPassLit(int2(id.xy));
+    float4 litColor = sdfSkyPassLitSelected(int2(id.xy), glassTile);
+    float coverage = litColor.a;
+#if defined(SDF_COMPOSITE_SURFACE_ONLY)
+    float3 preBase = float3(0.0, 0.0, 0.0);
+    SdfSkyUpperRuns preRuns;
+    preRuns.s0 = float3(1.0, 1.0, 1.0);
+    preRuns.o0 = float3(0.0, 0.0, 0.0);
+    preRuns.s1 = float3(1.0, 1.0, 1.0);
+    preRuns.o1 = float3(0.0, 0.0, 0.0);
+    if (coverage < 1.0) {
+        if (needsFallbackSky || !sdfSkyPassRuns(id.xy, preBase, preRuns)) {
+            deferred = true;
+            return false;
+        }
+    }
+#elif defined(SDF_COMPOSITE_SKY_INDIRECT)
+    float3 preBase = float3(0.0, 0.0, 0.0);
+    SdfSkyUpperRuns preRuns;
+    preRuns.s0 = float3(1.0, 1.0, 1.0);
+    preRuns.o0 = float3(0.0, 0.0, 0.0);
+    preRuns.s1 = float3(1.0, 1.0, 1.0);
+    preRuns.o1 = float3(0.0, 0.0, 0.0);
+    bool preSummarized = false;
+    if (coverage < 1.0) {
+        preSummarized = sdfSkyPassRuns(id.xy, preBase, preRuns);
+    }
+    if (!isVolumeTile && ((coverage >= 1.0) || (!needsFallbackSky && preSummarized))) {
+        return false;
+    }
+#endif
     float3 color = litColor.rgb;
 #if defined(SDF_COMPOSITE_LEAN)
     const bool geometryOnly = false;
@@ -187,12 +240,18 @@ bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float cov
 
     if (or(sdfDebugComposesFinal(passGroup.debugMode), (passGroup.debugMode == SDF_DEBUG_VIEW_SKY_COST))) {
 #endif
+        bool airActive = sdfAirActive();
         ViewportData view = sdfSkyPassView();
+#if defined(SDF_COMPOSITE_SURFACE_ONLY)
+        float3 direction = ((coverage < 1.0) ? sdfSkyPassDirection(view, id.xy) : float3(0.0, 0.0, 1.0));
+#elif defined(SDF_COMPOSITE_LEAN)
+        float3 direction = ((airActive || isVolumeTile || (coverage < 1.0)) ? sdfSkyPassDirection(view, id.xy) : float3(0.0, 0.0, 1.0));
+#else
         float3 direction = sdfSkyPassDirection(view, id.xy);
+#endif
         float3 origin = view.position.xyz;
-        float coverage = litColor.a;
-        float3 weights;
-        float t;
+        float3 weights = float3(0.0, 0.0, 0.0);
+        float t = 0.0;
         // The lit image holds its light at the view's light scale; the composite works in nits.
         float3 surface = (litColor.rgb / sdfStoredLightScale(passGroup.debugMode, passGroup.lightScale));
         float3 sky = float3(0.0, 0.0, 0.0);
@@ -200,53 +259,90 @@ bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float cov
 
         skyAir.transmittance = 1.0;
         skyAir.weights = float3(0.0, 0.0, 0.0);
-        sdfSkyPassSurface(id.xy, coverage, origin, direction, weights, t);
-        if (!geometryOnly && (coverage < 1.0) && sdfAirBeforeSky(direction)) {
+#if defined(SDF_COMPOSITE_SURFACE_ONLY)
+        if (airActive && (coverage > 0.0)) {
+            sdfSkyPassSurfaceWeights(view, id.xy, coverage, origin, glassTile, weights);
+        }
+#elif defined(SDF_COMPOSITE_LEAN)
+        // Without active volumes on this tile, surface distance is unused; skip reading transport when air is inactive.
+        if (airActive || isVolumeTile) {
+            sdfSkyPassSurface(id.xy, coverage, origin, direction, glassTile, weights, t);
+        }
+#else
+        sdfSkyPassSurface(id.xy, coverage, origin, direction, glassTile, weights, t);
+#endif
+        if (airActive && !geometryOnly && (coverage < 1.0) && sdfAirBeforeSky(direction)) {
             skyAir = sdfAirBeforeSkyAlong(origin, direction, worldFarDistance(view));
         }
 
         // The view's screen fidelity clears the atmosphere's in-scatter and the bounded volumes by its share, as the
         // views stage cleared the transmittance, so a framed screen's pixels reach the output as the glass shaded them.
         float fidelity = saturate(passGroup.screenFidelity);
-
-        weights *= (1.0 - fidelity);
-
-        float3 kinds = max(weights, skyAir.weights);
-        // The sky and the bodies light the air only as far as the air about the camera sees them open (airLight): a
-        // closed room's air is not lit by the sky outside it, and a view whose camera sample is unknown lights none.
-        float airLight = saturate(passGroup.airLight);
-        float3 ambient = (sdfAirInScatterReadsSky(kinds) ? (sdfSkyPassEnvironment(sdfAirSkyDirection(direction)) * airLight) : float3(0.0, 0.0, 0.0));
         float3 fogColor = float3(0.0, 0.0, 0.0);
         float3 hazeColor = float3(0.0, 0.0, 0.0);
 
-        if (kinds.x > 0.0) {
-            sdfCountSky(SDF_SKY_DETAIL_ATMOSPHERE, 0u, 0u, 1u, 0u, 0u);
-            fogColor = sdfAirFogColor(ambient, direction, airLight);
-            surface += (fogColor * weights.x);
-        }
-        if (kinds.y > 0.0) {
-            sdfCountSky(SDF_SKY_DETAIL_ATMOSPHERE, 0u, 0u, 1u, 0u, 0u);
-            hazeColor = sdfAirHazeColor(ambient, direction, airLight);
-            surface += (hazeColor * weights.y);
-        }
-        if (kinds.z > 0.0) {
-            sdfCountSky(SDF_SKY_DETAIL_ATMOSPHERE, 0u, 0u, 1u, 0u, 0u);
-            surface += (sdfSky[0].MediumColor * weights.z);
+        if (airActive) {
+            weights *= (1.0 - fidelity);
+
+            float3 kinds = max(weights, skyAir.weights);
+#if defined(SDF_COMPOSITE_SURFACE_ONLY)
+            float2 tf = (float2(localId) * (1.0 / 7.0));
+
+            if (kinds.x > 0.0) {
+                fogColor = lerp(lerp(sdfTileFog[0], sdfTileFog[1], tf.x), lerp(sdfTileFog[2], sdfTileFog[3], tf.x), tf.y);
+                surface += (fogColor * weights.x);
+            }
+            if (kinds.y > 0.0) {
+                hazeColor = lerp(lerp(sdfTileHaze[0], sdfTileHaze[1], tf.x), lerp(sdfTileHaze[2], sdfTileHaze[3], tf.x), tf.y);
+                surface += (hazeColor * weights.y);
+            }
+            if (kinds.z > 0.0) {
+                sdfCountSky(SDF_SKY_DETAIL_ATMOSPHERE, 0u, 0u, 1u, 0u, 0u);
+                surface += (sdfSky[0].MediumColor * weights.z);
+            }
+#else
+            // The sky and the bodies light the air only as far as the air about the camera sees them open (airLight): a
+            // closed room's air is not lit by the sky outside it, and a view whose camera sample is unknown lights none.
+            float airLight = saturate(passGroup.airLight);
+            float3 ambient = (sdfAirInScatterReadsSky(kinds) ? (sdfSkyPassEnvironment(sdfAirSkyDirection(direction)) * airLight) : float3(0.0, 0.0, 0.0));
+
+            if (kinds.x > 0.0) {
+                sdfCountSky(SDF_SKY_DETAIL_ATMOSPHERE, 0u, 0u, 1u, 0u, 0u);
+                fogColor = sdfAirFogColor(ambient, direction, airLight);
+                surface += (fogColor * weights.x);
+            }
+            if (kinds.y > 0.0) {
+                sdfCountSky(SDF_SKY_DETAIL_ATMOSPHERE, 0u, 0u, 1u, 0u, 0u);
+                hazeColor = sdfAirHazeColor(ambient, direction, airLight);
+                surface += (hazeColor * weights.y);
+            }
+            if (kinds.z > 0.0) {
+                sdfCountSky(SDF_SKY_DETAIL_ATMOSPHERE, 0u, 0u, 1u, 0u, 0u);
+                surface += (sdfSky[0].MediumColor * weights.z);
+            }
+#endif
         }
         if (!geometryOnly && (coverage < 1.0)) {
+#if defined(SDF_COMPOSITE_SURFACE_ONLY)
+            sky = (sdfSkyComposeRunsAndDisc(direction, preBase, preRuns) * sdfSkyPeakGain());
+#elif defined(SDF_COMPOSITE_SKY_INDIRECT)
+            sky = (sdfSkyCompose(direction, preSummarized, preBase, preRuns) * sdfSkyPeakGain());
+#else
             float3 base;
             SdfSkyUpperRuns runs;
             bool summarized = sdfSkyPassRuns(id.xy, base, runs);
 
             sky = (sdfSkyCompose(direction, summarized, base, runs) * sdfSkyPeakGain());
-            if (sdfAirBeforeSky(direction)) {
+#endif
+            if (airActive && sdfAirBeforeSky(direction)) {
                 sky = ((skyAir.transmittance * sky) + (skyAir.weights.x * fogColor) + (skyAir.weights.y * hazeColor) + (skyAir.weights.z * sdfSky[0].MediumColor));
             }
-            sky = (((1.0 - coverage) * sky) * sdfCompositeGlassTint(id.xy));
+            float3 glassTint = (glassTile ? sdfCompositeGlassTint(id.xy) : float3(1.0, 1.0, 1.0));
+            sky = (((1.0 - coverage) * sky) * glassTint);
         }
 
         color = float3(0.0, 0.0, 0.0);
-#if defined(SDF_COMPOSITE_LEAN)
+#if defined(SDF_COMPOSITE_LEAN) && !defined(SDF_COMPOSITE_WITH_VOLUMES)
         color = (surface + sky);
 #else
         if (!geometryOnly || (coverage > 0.0)) {
@@ -268,7 +364,8 @@ bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float cov
         // as a light source the bloom spreads (frame/sdf-particle-light.hlsli), and those behind the glass here add theirs
         // through it; the recorder binds the light only while the frame flies any.
         if (!geometryOnly && sdfParticleLightBound()) {
-            color += (sdfParticleLightOf((float2(id.xy) + 0.5), SdfParticleLightDirect) + sdfCompositeParticlesBehind(id.xy));
+            float3 behind = (glassTile ? sdfCompositeParticlesBehind(id.xy) : float3(0.0, 0.0, 0.0));
+            color += (sdfParticleLightOf((float2(id.xy) + 0.5), SdfParticleLightDirect) + behind);
         }
 #if !defined(SDF_COMPOSITE_LEAN)
         if (passGroup.debugMode == SDF_DEBUG_VIEW_SKY_COST) {
@@ -309,10 +406,196 @@ bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float cov
     return true;
 }
 
+#if defined(SDF_COMPOSITE_SURFACE_ONLY)
+// Uniform 8x8 tile sphere-vs-cone cull against sdfVolumes (matching shade-volumes.hlsli's sdfVolumeTileCull):
+// perspective cameraRayDirection minimizes cosine against tileAxis at one of the four tile corners.
+void sdfCompositeAppendDeferredTile(uint packed) {
+    uint meterWords;
+    uint meterStride;
+
+    exposureMeterRW.GetDimensions(meterWords, meterStride);
+
+    uint slot;
+    InterlockedAdd(exposureMeterRW[SdfSkyFallbackCountWord], 1u, slot);
+    if (slot == 0u) {
+        exposureMeterRW[SdfSkyFallbackCountWord + 1u] = 1u;
+        exposureMeterRW[SdfSkyFallbackCountWord + 2u] = 1u;
+    }
+    if ((SdfSkyFallbackListWord + slot) < meterWords) {
+        exposureMeterRW[SdfSkyFallbackListWord + slot] = packed;
+    }
+}
+#endif
+
+#if defined(SDF_COMPOSITE_SURFACE_ONLY) || defined(SDF_COMPOSITE_SKY_INDIRECT)
+[numthreads(8, 8, 1)]
+void CSMain(uint3 dispatchId : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 localId : SV_GroupThreadID, uint lane : SV_GroupIndex) {
+#if defined(SDF_COMPOSITE_SURFACE_ONLY)
+    uint2 tileGroup = groupId.xy;
+    uint3 id = dispatchId;
+    bool hasVolumes = ((pushedIndex.index & 2u) != 0u);
+    if (hasVolumes) {
+        ViewportData cullView = sdfSkyPassView();
+        if (lane == 0u) {
+            sdfSkyFallbackAny = 0u;
+        }
+        if (lane < 4u) {
+            uint2 maxPixel = (max(passGroup.extent, uint2(1u, 1u)) - 1u);
+            uint2 cornerPx = min(((tileGroup * 8u) + uint2(((lane & 1u) * 7u), ((lane >> 1u) * 7u))), maxPixel);
+            sdfTileCornerDir[lane] = sdfSkyPassDirection(cullView, cornerPx);
+        }
+        GroupMemoryBarrierWithGroupSync();
+
+        float3 tileAxis = cameraRayDirection(cullView, ((float2(tileGroup * 8u) + 4.0) / float2(passGroup.extent)));
+        float minCos = min(
+            min(dot(tileAxis, sdfTileCornerDir[0]), dot(tileAxis, sdfTileCornerDir[1])),
+            min(dot(tileAxis, sdfTileCornerDir[2]), dot(tileAxis, sdfTileCornerDir[3])));
+        float coneAngle = acos(clamp(minCos, -1.0, 1.0));
+        float3 cullOrigin = cullView.position.xyz;
+        float cullFar = worldFarDistance(cullView);
+        bool tileHit = false;
+
+        [loop] for (uint index = lane; (index < SDF_MAX_VOLUMES); index += 64u) {
+            uint b = (index * SDF_VOLUME_VECTORS_PER_ENTRY);
+            float4 r0 = sdfVolumes[b];
+            float3 halfExtent = sdfVolumes[b + 2u].xyz;
+            if (all(halfExtent <= 0.0)) {
+                continue;
+            }
+            float4 r4 = sdfVolumes[b + 4u];
+            if ((r4.x <= 0.0) && (r4.y <= 0.0)) {
+                continue;
+            }
+            int dynamicSlot = (int)r0.w;
+            int intensityLane = (int)sdfVolumes[b + 5u].x;
+            if (intensityLane >= 0) {
+                float4 slotLanes = ((dynamicSlot != SDF_TRANSFORM_SLOT_NONE) ? sdfDynamicTransforms[(3u * (uint)dynamicSlot) + 2u] : float4(0.0, 0.0, 0.0, 0.0));
+                if (sdfLane(slotLanes, (uint)intensityLane) <= 0.0) {
+                    continue;
+                }
+            }
+            float3 center = r0.xyz;
+            if (dynamicSlot != SDF_TRANSFORM_SLOT_NONE) {
+                uint slot = (uint)dynamicSlot;
+                center = (sdfDynamicTransforms[(3u * slot)].xyz + rotatePointByQuaternion(center, sdfDynamicTransforms[((3u * slot) + 1u)]));
+            }
+            float radius = length(halfExtent);
+            float3 toward = (center - cullOrigin);
+            float distance = length(toward);
+            bool keeps = (distance <= radius);
+            if (!keeps && ((distance - radius) <= cullFar)) {
+                float centerAngle = acos(clamp((dot(tileAxis, toward) / distance), -1.0, 1.0));
+                keeps = ((centerAngle - asin(saturate(radius / distance))) <= (coneAngle + 2.0e-3));
+            }
+            tileHit = (tileHit || keeps);
+        }
+        if (WaveActiveAnyTrue(tileHit) && WaveIsFirstLane()) {
+            sdfSkyFallbackAny = 2u;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (sdfSkyFallbackAny == 2u) {
+            if (lane == 0u) {
+                sdfCompositeAppendDeferredTile((tileGroup.x | (tileGroup.y << 16u)) | SdfCompositeVolumeTileBit);
+            }
+            return;
+        }
+    }
+    bool isVolumeTile = false;
+    uint2 volumeCandidates = uint2(0u, 0u);
+#else
+    uint packedTile = exposureMeterRW[SdfSkyFallbackListWord + groupId.x];
+    bool isVolumeTile = ((packedTile & SdfCompositeVolumeTileBit) != 0u);
+    uint2 tileGroup = uint2((packedTile & 0xFFFFu), ((packedTile >> 16u) & 0x7FFFu));
+    uint3 id = uint3(((tileGroup * 8u) + localId.xy), 0u);
+    uint2 volumeCandidates = uint2(0u, 0u);
+    if (isVolumeTile) {
+        ViewportData tileView = sdfSkyPassView();
+        float3 tileAxis = cameraRayDirection(tileView, ((float2(tileGroup * 8u) + 4.0) / float2(passGroup.extent)));
+
+        sdfVolumeTileBegin(lane);
+        GroupMemoryBarrierWithGroupSync();
+        sdfVolumeTileBound(tileAxis, sdfSkyPassDirection(tileView, id.xy));
+        GroupMemoryBarrierWithGroupSync();
+        sdfVolumeTileCull(lane, 64u, tileView.position.xyz, tileAxis, worldFarDistance(tileView));
+        GroupMemoryBarrierWithGroupSync();
+        volumeCandidates = sdfVolumeTileCandidates();
+    }
+#endif
+    if (lane == 0u) {
+#if defined(SDF_COMPOSITE_SURFACE_ONLY)
+        sdfSkyFallbackAny = 0u;
+#endif
+        sdfCompositeGlassMask = (sdfGlassOutputTileActive(sdfGlassTiles, (tileGroup * 8u), passGroup.extent, passGroup.imageExtent) ? 1u : 0u);
+    }
+#if defined(SDF_COMPOSITE_SURFACE_ONLY)
+    if (and(sdfAirActive(), (lane < 4u))) {
+        uint2 maxPixel = max(passGroup.extent, uint2(1u, 1u)) - 1u;
+        uint2 cornerPx = min(((tileGroup * 8u) + uint2(((lane & 1u) * 7u), ((lane >> 1u) * 7u))), maxPixel);
+        float3 cornerDir = (hasVolumes ? sdfTileCornerDir[lane] : sdfSkyPassDirection(sdfSkyPassView(), cornerPx));
+        float airLight = saturate(passGroup.airLight);
+        bool hasFog = (sdfSky[0].FogExtinction > 0.0);
+        bool hasHaze = (sdfSky[0].HazeExtinction > 0.0);
+        float3 cornerKinds = float3((hasFog ? 1.0 : 0.0), (hasHaze ? 1.0 : 0.0), 0.0);
+        float3 ambient = (sdfAirInScatterReadsSky(cornerKinds) ? (sdfSkyPassEnvironment(sdfAirSkyDirection(cornerDir)) * airLight) : float3(0.0, 0.0, 0.0));
+
+        sdfTileFog[lane] = (hasFog ? sdfAirFogColor(ambient, cornerDir, airLight) : float3(0.0, 0.0, 0.0));
+        sdfTileHaze[lane] = (hasHaze ? sdfAirHazeColor(ambient, cornerDir, airLight) : float3(0.0, 0.0, 0.0));
+        if (hasFog || hasHaze) {
+            sdfCountSky(SDF_SKY_DETAIL_ATMOSPHERE, 0u, 0u, ((hasFog ? 1u : 0u) + (hasHaze ? 1u : 0u)), 0u, 0u);
+        }
+    }
+#endif
+    GroupMemoryBarrierWithGroupSync();
+
+    bool glassTile = (sdfCompositeGlassMask != 0u);
+    bool needsFallbackSky = ((pushedIndex.index & 1u) != 0u);
+    // SdfExposure.Meter and SdfViewExposures.Meter normalize by summed bin weights: 8x8 sampling at >= 512px
+    // (1 sample per tile, 57,600 at 1440p) and 4x4 at >= 16px let each split pass emit direct wave-coalesced atomics
+    // without an LDS histogram, clear/flush loops, or a trailing threadgroup barrier.
+    uint meterMask = (all(passGroup.extent >= 512u) ? 7u : (all(passGroup.extent >= 16u) ? 3u : 0u));
+    bool meterPixel = (((id.x | id.y) & meterMask) == 0u);
+    float exposed;
+    float covered;
+    bool deferred;
+
+    if (sdfCompositePixel(id, localId.xy, volumeCandidates, isVolumeTile, glassTile, needsFallbackSky, exposed, covered, deferred) && meterPixel && (exposed >= 0.0)) {
+        uint weight = sdfMeterWeight(id.xy);
+        uint coveredWeight = (uint)round(covered * (float)weight);
+        if (weight != 0u) {
+            uint bin = sdfMeterBin(exposed);
+            if (WaveActiveAllEqual(bin)) {
+                uint sumWeight = WaveActiveSum(weight);
+                if (WaveIsFirstLane()) {
+                    InterlockedAdd(exposureMeterRW[bin], sumWeight);
+                }
+            } else {
+                InterlockedAdd(exposureMeterRW[bin], weight);
+            }
+        }
+        uint waveCovered = WaveActiveSum(coveredWeight);
+        if (WaveIsFirstLane() && (waveCovered != 0u)) {
+            InterlockedAdd(exposureMeterRW[SDF_EXPOSURE_METER_BINS], waveCovered);
+        }
+    }
+#if defined(SDF_COMPOSITE_SURFACE_ONLY)
+    if (WaveActiveAnyTrue(deferred) && WaveIsFirstLane()) {
+        uint previousDeferred;
+        InterlockedOr(sdfSkyFallbackAny, 1u, previousDeferred);
+        if (previousDeferred == 0u) {
+            sdfCompositeAppendDeferredTile(tileGroup.x | (tileGroup.y << 16u));
+        }
+    }
+#endif
+    puckCountWork(sdfWorkSteps, sdfWorkTexels);
+}
+#else
 [numthreads(8, 8, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lane : SV_GroupIndex) {
     for (uint cleared = lane; (cleared <= SDF_EXPOSURE_METER_BINS); cleared += 64u) {
         sdfMeterBins[cleared] = 0u;
+    }
+    if (lane == 0u) {
+        sdfCompositeGlassMask = ((sdfGlassOutputTileActive(sdfGlassTiles, (groupId.xy * 8u), passGroup.extent, passGroup.imageExtent)) ? 1u : 0u);
     }
 #if defined(SDF_COMPOSITE_LEAN)
     GroupMemoryBarrierWithGroupSync();
@@ -331,12 +614,14 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     uint2 volumeCandidates = sdfVolumeTileCandidates();
 #endif
 
+    bool glassTile = (sdfCompositeGlassMask != 0u);
     float exposed;
     float covered;
+    bool deferred;
     uint weight = 0u;
     uint coveredWeight = 0u;
 
-    if (sdfCompositePixel(id, volumeCandidates, exposed, covered) && (exposed >= 0.0)) {
+    if (sdfCompositePixel(id, uint2(0u, 0u), volumeCandidates, any(volumeCandidates != 0u), glassTile, true, exposed, covered, deferred) && (exposed >= 0.0)) {
         weight = sdfMeterWeight(id.xy);
         coveredWeight = (uint)round(covered * (float)weight);
         if (weight != 0u) {
@@ -359,11 +644,12 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     }
     GroupMemoryBarrierWithGroupSync();
     for (uint bin = lane; (bin <= SDF_EXPOSURE_METER_BINS); bin += 64u) {
-        uint weight = sdfMeterBins[bin];
+        uint binWeight = sdfMeterBins[bin];
 
-        if (weight != 0u) {
-            InterlockedAdd(exposureMeterRW[bin], weight);
+        if (binWeight != 0u) {
+            InterlockedAdd(exposureMeterRW[bin], binWeight);
         }
     }
     puckCountWork(sdfWorkSteps, sdfWorkTexels);
 }
+#endif
