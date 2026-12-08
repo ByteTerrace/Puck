@@ -2012,13 +2012,20 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <param name="light">Receives, when not empty and the method returns <see langword="true"/>, the light the sample
     /// receives along each of its six axes (+X, -X, +Y, -Y, +Z, -Z), RGB in nits: the radiance and sky-light cubes summed,
     /// as one probe's indirect light. At least six long when not empty.</param>
-    /// <returns><see langword="false"/> while no scene is available or the camera lies inside opaque geometry.</returns>
+    /// <returns><see langword="false"/> while no scene is available, the camera lies inside opaque geometry, or the volume's
+    /// own work holds its state this moment, which a caller keeps its held sample through and asks again.</returns>
     public bool TrySampleCamera(Vector3 position, bool holding, out float skyVisibility, out SdfCameraSampleSource source, out long reach, bool fresh = false, Span<Vector3> light = default) {
         skyVisibility = 1f;
         source = SdfCameraSampleSource.None;
         Counters.Count(kind: CameraSamples);
-
-        lock (m_gate) {
+        // The frame thread samples the camera while it records; the volume's workers hold the gate for long stretches
+        // (placing and relighting an arrival's probes), and waiting on them stalled a portal's first frames by tens of
+        // milliseconds. A sample the gate refuses answers nothing this frame, and the caller keeps its held one.
+        if (!m_gate.TryEnter()) {
+            reach = 0L;
+            return false;
+        }
+        try {
             reach = m_cameraSampleReach;
             // The capture a withdrawal refused lights no sample, traced or read from the probes, until its own lands.
             if (m_withdrawOwed) { return false; }
@@ -2085,6 +2092,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             source = SdfCameraSampleSource.Probes;
 
             return true;
+        } finally {
+            m_gate.Exit();
         }
     }
 
