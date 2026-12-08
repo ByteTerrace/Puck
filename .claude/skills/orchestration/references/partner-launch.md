@@ -130,8 +130,10 @@ only: it never edits, builds, tests or boots.
   worktree with `codex exec resume <thread_id> "<message>" < /dev/null`; a resumed session keeps its
   launch's read-only sandbox.
 - **Antigravity.** Start the session once from the worktree with
-  `agy -p "$(cat <brief>)" --model <slug> --effort <level> --output-format stream-json`, find its
-  id with `agy conversations list --sort age`, and send each later turn with
+  `agy -p "$(cat <brief>)" --model <slug> --output-format stream-json` (the slug names the effort,
+  such as `gemini-4-neon-xhigh`; `agy models` lists them), read its id from the stream's first event
+  (`"event":"init"`, its `conversation_id`; `agy conversations list` does not list newest first), and
+  send each later turn with
   `agy --conversation <id> --print-timeout 60m -p "<message>"`. Antigravity has no read-only mode, so
   the brief states the read-only rule.
 - **The ids.** The lead keeps each session's id in its scratch notes for the campaign. A session

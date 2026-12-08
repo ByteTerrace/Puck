@@ -1,3 +1,4 @@
+using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Collections;
 using Puck.Abstractions.Counting;
 using Puck.Hosting;
@@ -85,6 +86,10 @@ public sealed partial class WorldViewGraphHost {
     private readonly MarkedIndexSet m_demanded = new();
     // Whether each pending footprint's consumer has a display share, read once before the decisions.
     private readonly List<bool> m_pendingShared = [];
+    // The pending footprints by their consumer's view id, a list a consumer threaded through m_pendingNext in pending
+    // order (-1 ends it), so DecideScreenFootprints visits each footprint once its consumer is demanded.
+    private int[] m_consumerHead = [];
+    private readonly List<int> m_pendingNext = [];
 
     private enum FootprintState : byte {
         Waiting = 0,
@@ -418,6 +423,25 @@ public sealed partial class WorldViewGraphHost {
             }
         }
     }
+    // The boot world's screen rows by the instance each shows, and each consumer's sight (whether it renders another world,
+    // and its camera when known), gathered at the first footprint ScreenSight rates in a frame and forgotten when
+    // DecideScreenFootprints starts the next frame's decisions: every footprint of one consumer asks the same camera, whose
+    // window fit is a frustum fit, and every footprint of one source walks the same screens.
+    private readonly Dictionary<string, List<int>> m_screenRowsOf = new(comparer: StringComparer.Ordinal);
+    private readonly Stack<List<int>> m_spareScreenRows = new();
+    private static readonly List<int> NoScreenRows = [];
+    private bool m_screenRowsIndexed;
+    private readonly Dictionary<string, (bool Elsewhere, bool Known, CameraSnapshot Camera)> m_sightOf = new(comparer: StringComparer.Ordinal);
+
+    private void ForgetSights() {
+        foreach (var rows in m_screenRowsOf.Values) {
+            rows.Clear();
+            m_spareScreenRows.Push(item: rows);
+        }
+        m_screenRowsOf.Clear();
+        m_screenRowsIndexed = false;
+        m_sightOf.Clear();
+    }
     // The refresh a view's footprint of a source asks for by the screens it shows the source on.
     private RenderGraphRefresh ScreenSight(in RenderGraphFootprint footprint, SdfUpdateRates rates) {
         if (
@@ -431,10 +455,17 @@ public sealed partial class WorldViewGraphHost {
         }
 
         // A consumer rendering another world, a session through a window, shows the source no larger than its own image.
-        var elsewhere = scenes.TryPlacements(placements: out _, view: footprint.Consumer);
-        var known = (m_cameras.TryGetValue(key: footprint.Consumer, value: out var camera) || scenes.TryVisibilityCamera(camera: out camera, view: footprint.Consumer));
+        if (!m_sightOf.TryGetValue(key: footprint.Consumer, value: out var sight)) {
+            var known = (m_cameras.TryGetValue(key: footprint.Consumer, value: out var seen) || scenes.TryVisibilityCamera(camera: out seen, view: footprint.Consumer));
 
-        if (!elsewhere && !known) {
+            sight = (Elsewhere: scenes.TryPlacements(placements: out _, view: footprint.Consumer), Known: known, Camera: seen);
+            m_sightOf[footprint.Consumer] = sight;
+        }
+
+        var elsewhere = sight.Elsewhere;
+        var camera = sight.Camera;
+
+        if (!elsewhere && !sight.Known) {
             return RenderGraphRefresh.EveryFrame;
         }
 
@@ -443,13 +474,24 @@ public sealed partial class WorldViewGraphHost {
 
         var rows = screens.Screens;
 
-        for (var row = 0; (row < rows.Count); row++) {
+        if (!m_screenRowsIndexed) {
+            for (var row = 0; (row < rows.Count); row++) {
+                if (screens.InstanceOf(screen: rows[row].Index) is not { } instance) { continue; }
+                if (!m_screenRowsOf.TryGetValue(key: instance, value: out var indexed)) {
+                    indexed = ((m_spareScreenRows.Count > 0) ? m_spareScreenRows.Pop() : []);
+                    m_screenRowsOf[instance] = indexed;
+                }
+                indexed.Add(item: row);
+            }
+            m_screenRowsIndexed = true;
+        }
+
+        var producerRows = (m_screenRowsOf.TryGetValue(key: footprint.Producer, value: out var shownRows) ? shownRows : NoScreenRows);
+
+        foreach (var row in producerRows) {
             var screen = rows[row];
 
-            if (
-                !string.Equals(a: screens.InstanceOf(screen: screen.Index), b: footprint.Producer, comparisonType: StringComparison.Ordinal) ||
-                !screens.TryGet(mapping: out var mapping, screen: screen.Index)
-            ) {
+            if (!screens.TryGet(mapping: out var mapping, screen: screen.Index)) {
                 continue;
             }
 

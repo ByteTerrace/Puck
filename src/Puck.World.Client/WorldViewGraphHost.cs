@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Puck.Abstractions;
 using Puck.Abstractions.Collections;
 using Puck.Abstractions.Presentation;
@@ -1964,6 +1965,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     // reaches keeps its footprints as they stood (never decided), and a consumer they never reach decides at once, as
     // it does with no lever on, without demanding its producer.
     private void DecideScreenFootprints(int firstScreen, FootprintTopology topology, in FootprintFrame frame) {
+        ForgetSights();
         m_pending.Clear();
         m_pendingState.Clear();
         m_pendingShared.Clear();
@@ -1983,30 +1985,32 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             AddSeed(name: footprint.Producer, topology: topology, views: m_demanded);
         }
 
-        for (var progressed = true; progressed;) {
-            progressed = false;
+        // Each consumer's pending footprints, threaded in pending order.
+        var views = topology.Portal.Length;
 
-            for (var index = 0; (index < m_pending.Count); index++) {
-                var edge = m_screenEdges[index];
-                var consumer = topology.Consumer[edge];
+        if (m_consumerHead.Length < views) { m_consumerHead = new int[views]; }
+        m_consumerHead.AsSpan(start: 0, length: views).Fill(value: -1);
+        CollectionsMarshal.SetCount(list: m_pendingNext, count: m_pending.Count);
+        for (var index = (m_pending.Count - 1); (index >= 0); index--) {
+            var consumer = topology.Consumer[m_screenEdges[index]];
 
-                if (
-                    (m_pendingState[index] != FootprintState.Waiting) ||
-                    (m_pendingShared[index] && !m_demanded.Contains(index: consumer))
-                ) {
-                    continue;
-                }
+            m_pendingNext[index] = m_consumerHead[consumer];
+            m_consumerHead[consumer] = index;
+        }
+        // A footprint whose consumer has no display share decides at once, demanded or not. Then each demanded view, in the
+        // order it was demanded, decides the footprints waiting on it, and every kept footprint that shows it demands its
+        // producer: a producer is demanded exactly when a chain of kept footprints reaches it from a seed, each footprint
+        // is decided once, and the walk is linear in the footprints.
+        for (var index = 0; (index < m_pending.Count); index++) {
+            if (!m_pendingShared[index]) { DecidePending(index: index, frame: in frame, topology: topology); }
+        }
+        for (var walked = 0; (walked < m_demanded.Count); walked++) {
+            var consumer = m_demanded.Members[walked];
 
-                var footprint = m_pending[index];
-                var reached = m_demanded.Contains(index: consumer);
-                var kept = DecideFootprint(edge: edge, footprint: ref footprint, frame: in frame, topology: topology);
-
-                m_pending[index] = footprint;
-                m_pendingState[index] = (kept ? FootprintState.Kept : FootprintState.Dropped);
-                progressed = true;
-                if (kept && reached) {
-                    _ = m_demanded.Add(index: topology.Producer[edge]);
-                }
+            if (((uint)consumer) >= ((uint)views)) { continue; }
+            for (var index = m_consumerHead[consumer]; (index >= 0); index = m_pendingNext[index]) {
+                if (m_pendingState[index] == FootprintState.Waiting) { DecidePending(index: index, frame: in frame, topology: topology); }
+                if (m_pendingState[index] == FootprintState.Kept) { _ = m_demanded.Add(index: topology.Producer[m_screenEdges[index]]); }
             }
         }
 
@@ -2023,6 +2027,14 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             }
         }
         m_screenEdges.RemoveRange(index: keptCount, count: (m_screenEdges.Count - keptCount));
+    }
+    // Decides one pending footprint (DecideFootprint) and records whether it was kept.
+    private void DecidePending(int index, FootprintTopology topology, in FootprintFrame frame) {
+        var footprint = m_pending[index];
+        var kept = DecideFootprint(edge: m_screenEdges[index], footprint: ref footprint, frame: in frame, topology: topology);
+
+        m_pending[index] = footprint;
+        m_pendingState[index] = (kept ? FootprintState.Kept : FootprintState.Dropped);
     }
     // One footprint's demand: a source's screens rated, a session's glass dropped (false) when too small to render, at
     // its least share while a world's meshes arrive through it, or rated by the views lever.
