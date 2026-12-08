@@ -388,10 +388,11 @@ SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) {
         var values = program.Straight.Phases[(int)phase];
         var text = new StringBuilder(value: carryOnly ? "" : "SdfShadeOutputs outputs = (SdfShadeOutputs)0;\n");
         var operations = 0;
+        var owners = (plan is null) ? LazySides(roots: program.Straight.Outputs.Where(predicate: o => (o.Phase == phase)).Select(selector: static o => o.Value.Index), values: values) : null;
+        var searches = CellSearches(values: values, block: i => (owners is not null) ? owners[i]
+            : (carryOnly ? plan!.Invariant[i] : (!plan!.Invariant[i] || plan.Rematerialized[i])) ? (-1, 0) : NotEmitted);
 
-        if (plan is null) {
-            var owners = LazySides(roots: program.Straight.Outputs.Where(predicate: o => (o.Phase == phase)).Select(selector: static o => o.Value.Index), values: values);
-
+        if (owners is not null) {
             EmitOwned(owner: (-1, 0));
 
             // The values one owner holds, in dependency order: the phase's own (owner -1), or one side of a select.
@@ -402,7 +403,7 @@ SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) {
 
                     operations++;
                     if ((value.Op != SdfShadeOp.Select) || !Array.Exists(array: owners, match: o => (o.Select == i))) {
-                        AppendValue(program: program, text: text, value: value);
+                        AppendValue(program: program, text: text, value: value, searches: searches);
                         continue;
                     }
                     text.Append(System.Globalization.CultureInfo.InvariantCulture, $"precise {Type(value.Result.Type)} v{i};\n[branch] if (v{value.Operands[0].Index}.x != 0.0) {{\n");
@@ -417,7 +418,7 @@ SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) {
             var value = values[i];
 
             if (carryOnly ? plan.Invariant[i] : (!plan.Invariant[i] || plan.Rematerialized[i])) {
-                AppendValue(program: program, text: text, value: value);
+                AppendValue(program: program, text: text, value: value, searches: searches);
                 operations++;
             } else if (!carryOnly && (Array.IndexOf(array: plan.Carried, value: i) is var slot and >= 0)) {
                 text.Append(System.Globalization.CultureInfo.InvariantCulture, $"precise {Type(value.Result.Type)} v{i} = {Decode($"carry.c{slot}", value.Result.Type)};\n");
@@ -480,9 +481,50 @@ SdfShadeCarry sdfShadeLightCarry(SdfShadeBinding binding, SdfShadeStamp stamp) {
         }
         return owners;
     }
-    private static void AppendValue(StringBuilder text, SdfShadeInstruction value, SdfShadeProgram program) {
+    // Marks a value no emission of the phase writes in the block CellSearches groups by.
+    private static readonly (int Select, int Side) NotEmitted = (-2, 0);
+
+    // For each cell op of a phase (cells, cellsGradient, cellBorder, cellBorderGradient), the first value of its group:
+    // the cell ops of one point and seed that one block emits, which read one nearest-feature search (SdfCellSearch,
+    // sdf-noise.hlsli) the first of them writes, so a program reading a pattern's value, its gradient and its id pays for
+    // the 27 cells once. Values a block emits are written in dependency order inside it, so the first member's search
+    // stands before every other member's read. Cell ops in different blocks keep searches of their own, so sharing never
+    // moves a search out of a branch that holds it. -1 for every other value.
+    private static int[] CellSearches(IReadOnlyList<SdfShadeInstruction> values, Func<int, (int Select, int Side)> block) {
+        var first = new int[values.Count];
+        var groups = new Dictionary<(int Point, int Seed, (int Select, int Side) Block), int>();
+
+        Array.Fill(array: first, value: -1);
+        for (var i = 0; (i < values.Count); i++) {
+            var value = values[i];
+
+            if (value.Op is not (SdfShadeOp.Cells or SdfShadeOp.CellsGradient or SdfShadeOp.CellBorder or SdfShadeOp.CellBorderGradient)) { continue; }
+            var owner = block(arg: i);
+
+            if (owner == NotEmitted) { continue; }
+            var key = (value.Operands[0].Index, value.Operands[1].Index, owner);
+
+            if (!groups.TryGetValue(key: key, value: out var head)) { groups.Add(key: key, value: (head = i)); }
+            first[i] = head;
+        }
+        return first;
+    }
+    private static void AppendValue(StringBuilder text, SdfShadeInstruction value, SdfShadeProgram program, int[] searches) {
         var result = value.Result;
         var args = value.Operands.Select(selector: static a => $"v{a.Index}").ToArray();
+
+        if (searches[result.Index] is var head and >= 0) {
+            if (head == result.Index) { text.Append(System.Globalization.CultureInfo.InvariantCulture, $"SdfCellSearch c{head} = sdfShadeCellSearch({args[0]}, {args[1]});\n"); }
+            var read = value.Op switch {
+                SdfShadeOp.Cells => $"sdfShadeCellsOf(c{head})",
+                SdfShadeOp.CellsGradient => $"sdfShadeCellsGradientOf(c{head}, {value.Immediate}u)",
+                SdfShadeOp.CellBorder => $"sdfShadeCellBorderOf({args[0]}, {args[1]}, c{head})",
+                _ => $"sdfShadeCellBorderGradientOf({args[0]}, {args[1]}, c{head})",
+            };
+
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"precise {Type(result.Type)} v{result.Index} = {read};\n");
+            return;
+        }
         var special = Array.Find(array: SpecialOps, match: s => (s.Op == value.Op));
         var expression = (value.Op == SdfShadeOp.Constant)
             ? Decode(value: Literal(program: program, vector: value.Immediate), type: result.Type)
@@ -562,12 +604,19 @@ precise float sdfShadeShape(uint2 slice, uint relative, float3 position, float f
     return evaluateShape(header.x, rotatePointByInverseQuaternion(position / scale.xyz, rotation), data0, data1) * scale.w;
 }
 // A lane read by name: the world render lane whose name's key the frame's sampled table holds where the read's key is
-// (SdfFrameSampled.TableLaneKeysWord), read as the stamp's world lane; zero where no lane carries the name.
+// (SdfFrameSampled.TableLaneKeysWord), read as the stamp's world lane; zero where no lane carries the name, the first
+// lane where several do. Every lane is read at its constant stamp index and the match kept by a mask: a lane chosen by
+// branch or select becomes one read at a computed index, which addresses the stamp dynamically and keeps its whole array
+// in thread memory (local memory on NVIDIA) for the kernel's life.
 float sdfShadeLane(SdfShadeStamp stamp, uint key) {
+    uint bits = 0u;
+    bool found = false;
     [unroll] for (uint lane = 0u; lane < SDF_FRAME_SAMPLED_LANE_KEY_WORDS; lane++) {
-        if (sdfFrameSampled[SDF_FRAME_SAMPLED_LANE_KEYS_WORD + lane] == key) return asfloat(sdfShadeInput(stamp, SDF_SHADE_INPUT_LANES_WORLD0 + lane).x);
+        bool match = (!found && (sdfFrameSampled[SDF_FRAME_SAMPLED_LANE_KEYS_WORD + lane] == key));
+        bits |= (sdfShadeInput(stamp, SDF_SHADE_INPUT_LANES_WORLD0 + lane).x & (match ? 0xFFFFFFFFu : 0u));
+        found = (found || match);
     }
-    return 0.0;
+    return asfloat(bits);
 }
 // A field read: the frame's copy of the lattice row whose key the read carries (SdfFrameSampled's shade fields), sampled
 // as the lattice samples it (FieldLattice.TrySampleBilinear): in the layer the point's height stands in, bilinear between

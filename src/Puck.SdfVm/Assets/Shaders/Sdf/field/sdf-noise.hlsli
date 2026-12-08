@@ -202,38 +202,57 @@ precise float sdfCellDistanceGrad(float3 q, uint seed, uint mode, float randomne
     gradient = (second > 1.0e-12 ? secondDelta / second : 0.0) - gradient;
     return second - first;
 }
+// One point's nearest-feature search at a randomness of one, which every shade cell op reads: `cells`, `cellsGradient`,
+// `cellBorder` and `cellBorderGradient` of one point and seed share one search (SdfShadeHlsl's cell searches), so a
+// program reading a pattern's value, gradient and id pays for the 27 cells once.
+struct SdfCellSearch {
+    float first;
+    float second;
+    float3 firstDelta;
+    float3 secondDelta;
+    uint firstHash;
+    int3 firstCell;
+};
+SdfCellSearch sdfShadeCellSearch(float3 q, uint seed) {
+    SdfCellSearch search;
+    sdfCellNearest(q, seed, 1.0, search.first, search.second, search.firstDelta, search.secondDelta, search.firstHash, search.firstCell);
+    return search;
+}
 // A shade program's `cells(point, seed)`: the cellular pattern at `point` (one cell per unit) as [F1, F2 - F1, id],
 // where F1 is the distance to the nearest feature, F2 - F1 falls to 0 on the borders between cells, and id is the
 // nearest cell's hash in [0, 1), the same for every point of that cell.
-float3 sdfShadeCells(float3 q, uint seed) {
-    float first, second;
-    float3 firstDelta, secondDelta;
-    uint firstHash;
-    int3 firstCell;
-    sdfCellNearest(q, seed, 1.0, first, second, firstDelta, secondDelta, firstHash, firstCell);
-    first = sqrt(first); second = sqrt(second);
-    return float3(first, second - first, float(firstHash >> 8u) * (1.0 / 16777216.0));
+precise float3 sdfShadeCellsOf(SdfCellSearch search) {
+    float first = sqrt(search.first);
+    float second = sqrt(search.second);
+    return float3(first, second - first, float(search.firstHash >> 8u) * (1.0 / 16777216.0));
+}
+// A shade program's `cellsGradient`, which the gradient of a height reading `cells` writes: channel 0 is
+// [F1, its gradient], channel 1 [F2 - F1, its gradient], as sdfCellDistanceGrad derives them from the search.
+precise float4 sdfShadeCellsGradientOf(SdfCellSearch search, uint channel) {
+    float first = sqrt(search.first);
+    float3 gradient = first > 1.0e-12 ? search.firstDelta / first : 0.0;
+    if (channel == 0u) { return float4(first, gradient); }
+    float second = sqrt(search.second);
+    gradient = (second > 1.0e-12 ? search.secondDelta / second : 0.0) - gradient;
+    return float4(second - first, gradient);
+}
+// A shade program's `cellBorderGradient`, which the gradient of a height reading `cellBorder` writes: [the distance from
+// `point` to the border of its cell, its gradient], over the cells about the search's nearest feature.
+precise float4 sdfShadeCellBorderGradientOf(float3 q, uint seed, SdfCellSearch search) {
+    float3 gradient;
+    float value = sdfCellBorderFrom(q, seed, 1.0, search.first, search.firstDelta, search.firstCell, gradient);
+    return float4(value, gradient);
 }
 // A shade program's `cellBorder(point, seed)`: over the same cells as `cells`, the distance from `point` to the border of
 // its cell, which unlike F2 - F1 is a true distance, so a band of it is one width along every border.
-float sdfShadeCellBorder(float3 q, uint seed) {
-    float3 gradient;
-    return sdfCellDistanceGrad(q, seed, SDF_CELL_MODE_BORDER, 1.0, gradient);
+precise float sdfShadeCellBorderOf(float3 q, uint seed, SdfCellSearch search) {
+    return sdfShadeCellBorderGradientOf(q, seed, search).x;
 }
-// A shade program's `cellsGradient`, which the gradient of a height reading `cells` writes: channel 0 is
-// [F1, its gradient], channel 1 [F2 - F1, its gradient], from the same search as `cells`.
-float4 sdfShadeCellsGradient(float3 q, uint seed, uint channel) {
-    float3 gradient;
-    float value = sdfCellDistanceGrad(q, seed, (channel == 0u) ? SDF_CELL_MODE_F1 : SDF_CELL_MODE_F2_MINUS_F1, 1.0, gradient);
-    return float4(value, gradient);
-}
-// A shade program's `cellBorderGradient`, which the gradient of a height reading `cellBorder` writes: [the border
-// distance, its gradient], from the same search as `cellBorder`.
-float4 sdfShadeCellBorderGradient(float3 q, uint seed) {
-    float3 gradient;
-    float value = sdfCellDistanceGrad(q, seed, SDF_CELL_MODE_BORDER, 1.0, gradient);
-    return float4(value, gradient);
-}
+// The cell ops of one point alone, each with a search of its own: the interpreter's, which evaluates one op at a time.
+float3 sdfShadeCells(float3 q, uint seed) { return sdfShadeCellsOf(sdfShadeCellSearch(q, seed)); }
+float sdfShadeCellBorder(float3 q, uint seed) { return sdfShadeCellBorderOf(q, seed, sdfShadeCellSearch(q, seed)); }
+float4 sdfShadeCellsGradient(float3 q, uint seed, uint channel) { return sdfShadeCellsGradientOf(sdfShadeCellSearch(q, seed), channel); }
+float4 sdfShadeCellBorderGradient(float3 q, uint seed) { return sdfShadeCellBorderGradientOf(q, seed, sdfShadeCellSearch(q, seed)); }
 // The cellular field alone, for a reader that takes no gradient (the fixed-point reader's is SdfFieldEvaluator.SampleCells).
 precise float sdfCellDistance(float3 q, uint seed, uint mode, float randomness) {
     float3 gradient;

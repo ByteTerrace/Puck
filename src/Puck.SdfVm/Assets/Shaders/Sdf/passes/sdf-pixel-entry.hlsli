@@ -34,11 +34,31 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     uint tileMask = SDF_SHADE_TILE_INTERPRETED;
 #endif
     laneShades = (laneShades && ((sdfShadeTiles[sdfShadeTileProgramsWord(worldViewOf(id.z), tile)] & tileMask) != 0u));
+    // A quarter group leaves whole when none of its tiles holds a pixel of this kernel: every lane reads the same tiles'
+    // words, so the verdict is uniform across the group before any barrier, and no lane is left at the counters' barrier.
+    if (perGroup != 1u) {
+        uint groupFirst = ((pushedIndex.index >> 4u) + ((id.x / 8u) * perGroup));
+        uint listBase = sdfShadeTiles[(binsBase + SdfShadeOffsetWord) + bin];
+        bool groupShades = false;
+
+        [loop] for (uint member = 0u; (member < SDF_SHADE_QUARTER_TILES); member++) {
+            uint memberEntry = (groupFirst + member);
+
+            if (memberEntry < binTiles) {
+                uint memberTile = sdfShadeTiles[sdfShadeListWord(worldViewOf(id.z), (listBase + memberEntry))];
+
+                groupShades = or(groupShades, ((sdfShadeTiles[sdfShadeTileProgramsWord(worldViewOf(id.z), memberTile)] & tileMask) != 0u));
+            }
+        }
+        if (!groupShades) {
+            return;
+        }
+    }
 #endif
-    // A lane that shades nothing leaves only when its whole group does, which a full-rate group's one tile makes uniform.
-    // A quarter group's lanes stay, shading nothing, since the counters' group reduction below (puckCountWork) holds a
-    // group barrier every lane of the group must reach: a lane gone before it leaves the rest waiting on a device that
-    // does not count it as arrived.
+    // A lane that shades nothing leaves only when its whole group does, which a full-rate group's one tile makes uniform,
+    // as does a quarter group none of whose tiles this kernel shades (above). Otherwise a quarter group's lanes stay,
+    // shading nothing, since the counters' group reduction below (puckCountWork) holds a group barrier every lane of the
+    // group must reach: a lane gone before it leaves the rest waiting on a device that does not count it as arrived.
     if ((perGroup == 1u) && !laneShades) {
         return;
     }
