@@ -206,19 +206,26 @@ float sdfMeshProbeDepthVisibility(uint address, float3 toward, bool bounded, boo
     float blocked = 0.0;
     float blockedSheets = 0.0;
     float4 closures = 0.0;
-    float3 crossings[4];
-    float3 sides[4];
+    // For each tap, the most a blocking tap's surface closes it whose ray never got past that surface before the
+    // receiver's depth (the unresolved share below), gathered as each blocker's crossing and side are found rather than
+    // kept for every corner: the maximum is the same whatever order the blockers come in.
+    float4 before = 0.0;
     // The exact planar form of the quadratic: one plane every hit tap lies on.
     bool flat = planar && planeWeight > 0.0 && planeHigh - planeLow <= 0.5 * SDF_MESH_IRRADIANCE_DEPTH_SURFACE_JOIN_GAP;
     float offset = (planeWeight > 0.0) ? (planeSum / planeWeight) : 0.0;
     float closed = saturate((offset - dot(firstNormal, toward)) / SDF_MESH_IRRADIANCE_DEPTH_SURFACE_FADE);
     [unroll] for (uint corner = 0u; corner < 4u; corner++) {
-        crossings[corner] = firstNormal * offset;
-        sides[corner] = firstNormal;
         if (flat) {
             closures[corner] = (weights[corner] > 0.0) ? closed : 0.0;
             blocked += weights[corner] * closed;
             blockedSheets += weights[corner] * closed * sheets[corner];
+            if (closures[corner] > 0.0) {
+                [unroll] for (uint reached = 0u; reached < 4u; reached++) {
+                    if (dot(firstNormal, reaches[reached] - (firstNormal * offset)) > -SDF_MESH_IRRADIANCE_DEPTH_SURFACE_JOIN_GAP) {
+                        before[reached] = max(before[reached], closures[corner]);
+                    }
+                }
+            }
             continue;
         }
         if (weights[corner] <= 0.0) { continue; }
@@ -257,24 +264,23 @@ float sdfMeshProbeDepthVisibility(uint address, float3 toward, bool bounded, boo
         float closure = saturate(-gap / SDF_MESH_IRRADIANCE_DEPTH_SURFACE_FADE);
         float share = weights[corner] * closure;
         closures[corner] = closure;
-        crossings[corner] = hit;
-        sides[corner] = side;
         blocked += share;
         blockedSheets += share * sheets[corner];
+        if (closure > 0.0) {
+            [unroll] for (uint reached = 0u; reached < 4u; reached++) {
+                if (dot(side, reaches[reached] - hit) > -SDF_MESH_IRRADIANCE_DEPTH_SURFACE_JOIN_GAP) {
+                    before[reached] = max(before[reached], closure);
+                }
+            }
+        }
     }
     // At the finest level, the unblocked part of each tap whose ray never got past a blocking tap's surface before the
     // receiver's depth (it stands on the probe's side of that surface, or on its plane within the join gap) carries no
-    // evidence about the receiver, in the measure that blocker closes it; the coverage is the blocked share of the taps
-    // that do. KEEP IN SYNC with SdfMeshProbeDepth.Unresolved.
+    // evidence about the receiver, in the measure that blocker closes it (`before`); the coverage is the blocked share of
+    // the taps that do. KEEP IN SYNC with SdfMeshProbeDepth.Unresolved.
     float unresolved = 0.0;
     [unroll] for (uint tap = 0u; tap < 4u; tap++) {
-        float before = 0.0;
-        [unroll] for (uint blocker = 0u; blocker < 4u; blocker++) {
-            if (closures[blocker] > 0.0 && dot(sides[blocker], reaches[tap] - crossings[blocker]) > -SDF_MESH_IRRADIANCE_DEPTH_SURFACE_JOIN_GAP) {
-                before = max(before, closures[blocker]);
-            }
-        }
-        unresolved += max(taps[tap] - weights[tap] * closures[tap], 0.0) * before;
+        unresolved += max(taps[tap] - weights[tap] * closures[tap], 0.0) * before[tap];
     }
     float evidence = finest ? (1.0 - unresolved) : 1.0;
     return sdfMeshProbeCoverageVisibility(blocked / evidence, blockedSheets / evidence, finest);

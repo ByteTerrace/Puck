@@ -983,6 +983,13 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     private void OnAnswered(WorldTickScript.Line line, CommandResult result) {
         if (m_raw.ContainsKey(key: line)) {
             m_raw[line] = result.Output;
+            // An instrument read is answered in the iteration that settles it. A read whose answer settles after its line
+            // ran (host.memory composes its answer on the pump once its walk completes) settles in an iteration the chapter
+            // then playing would measure, so that chapter's window opens past it; the chapter's own closing reads, which
+            // run just ahead of its end mark, are its last iteration's and move nothing.
+            if ((CurrentChapter is >= 0 and var current) && (m_chapters[current] is { EndIndex: < 0 } chapter) && !chapter.CloseReads.Contains(item: line)) {
+                chapter.BeginIndex = Math.Max(val1: chapter.BeginIndex, val2: ((m_recording?.Count ?? 0) + 1));
+            }
         }
         if ((m_finishOwed is { } recording) && !ReadsPending()) {
             m_finishOwed = null;
@@ -1086,6 +1093,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             // The iteration this line runs in also runs the chapter's opening reads, pinned behind it on the same tick,
             // and is recorded once the next begins: the chapter's frames start with that next iteration, so the
             // instrument's own reads stand in no chapter, as its closing reads, run before the end mark, stand after it.
+            // A read that settles in a later iteration opens the window past that one (OnAnswered).
             chapter.BeginIndex = ((m_recording?.Count ?? 0) + 1);
             chapter.BeginStamp = Stopwatch.GetTimestamp();
             chapter.SettledAtBegin = stamp;

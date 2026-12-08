@@ -183,7 +183,7 @@
 #define SDF_VIEWS_PROBE_SLOT_WORDS          28u
 #define SDF_VIEWS_PROBE_HISTORY_WORDS       17u
 #define SDF_VISIBILITY_RECORD_WORDS         8u
-#define SDF_VISIBILITY_PIXEL_WORDS          10u
+#define SDF_VISIBILITY_PIXEL_WORDS          12u
 #define SDF_SHADOW_TINT_BITS                10u
 #define SDF_SHADOW_BITS                     8u
 #define SDF_SHADOW_MASK                     0x000000FFu

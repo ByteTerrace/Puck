@@ -16,7 +16,7 @@ Target on the RTX 4070 at 2560×1440: keep the per-pixel pipeline well inside th
 1. **Windows allocate by octave:** record native session windows at their render grid into a corner of an octave-sized allocation (`SdfViewSnapshot.ImageWindow`) so resizing a window does not allocate a second graph beside the first; update screen emission, picking and capture readers to map that sub-rect. *Check:* `session` family `allocated` stays within twice `peak` over the route.
 2. **A prefiltered environment, if its share is the environment's.** The environment node writes the reflected sky, its panels included, at a few roughness levels, and views takes one lookup. Read first what `SDF_VIEWS_OMIT_REFLECTION` removes, since the switch also compiles out the slots' reflection read (`sdfViewsReflectionShare`) and the lobe's directional albedo. The planes are a second output of the reduction pass (`sdf-sky-environment-reduce`), bound as a World table beside the map; a sky that authors panels keeps the exact panel loop for a mirror. *Check:* `SDF_VIEWS_OMIT_REFLECTION` removes under 0.4 ms.
 3. **Coarse-pyramid skipping in reflections:** `views-reflections` currently takes ~28 march steps on floors because near pixels fill coarse nearest-depth cells. Track farthest depth beside nearest (or test coarse levels against the ray's receiver) so `views-reflections` stays under 0.5 ms.
-4. **Motion in the sample record:** write per-pixel motion in the surface pass (which already fetches triangle vertices) so `resolve` stops running `sdfPreviousPoint` and `sdfMeshDrawUnmoved` per output pixel. A sample in a render tile the rate survey marks as one unmoved draw already takes its motion from the survey (`SdfViewsRateUnmoved`, `sdfResolveSampleUnmoved`); what is left pays it: a tile the survey leaves unmarked (an edge, two surfaces, a moving draw) and a view that decides no rate (medium and low quality). The survey's anchor and the resolve both ask a draw whether it moved, a per-draw answer asked per tile and per pixel: one moved bit a draw a frame, written behind the pose door, would answer both. *Check:* `resolve` under 0.7 ms standing and moving.
+4. **One moved answer a draw a frame:** the surface pass writes each hit's motion into the record's motion plane from the triangle it already placed (`sdfMeshTriangleMotion`), so `resolve`, the reflections and the debug views read a previous point without placing a triangle. What is left is the question whether a draw moved, which the surface pass asks for every hit, every reader asks again before trusting the plane, and the rate survey's anchor asks per tile (`sdfMeshDrawUnmoved`, some forty dependent record reads): one moved bit a draw a frame, written behind the pose door, would answer all of them. A bent draw placed where it stood moves by its lean alone, and the preceding lean it samples for every hit (`sdfMeshBendOf` at the preceding flow) belongs in the pose kernel beside the lean it already poses. *Check:* `resolve` under 0.7 ms standing and moving, and `surface` no higher than before the motion plane.
 5. **One probe cache per residency:** replace per-view probe histories (~60 MiB per view at 1440p) with one world-space hashed cache shared across views of a residency. *Check:* no view holds a probe history; rated nested views gather only newly entered cells.
 6. **Packed integer mesh target:** shrink the mesh visibility target to two integer words (`uint2`, drawing depth from the depth attachment) and update the pyramid, occlusion, probe lookup and reflection passes.
 7. **Verify slot limits and built timings:** read `world.gpu-timing` in a quiet window for `surface` (<1.2 ms), `views-probes` (<0.8 ms), `views-reflections` (<0.5 ms), `resolve`, glass pool counters (`slots`, `slots-claimed`, `tiles-unslotted`), and `sdf.world$views-probes` `lights-rounded` / `groups-without-extras` (grow `SdfViewsProbeListedLights` or the extra-slot pool if either is non-zero). Verify four-seat placement (`main$place$1` single dispatch) on both backends.
@@ -109,7 +109,7 @@ queue busy about 17.8 ms a frame against the 16.7 ms bar.
   tile at quarter rate.
 - *The resolve*, one 8×8 group of output pixels: the 12×12 sample tile (the
   visibility record, colour, reactivity, a ray, and the glass tiles' words for
-  every entry), the 3×3 gather, the nearest hit's previous point (step 4 above),
+  every entry), the 3×3 gather, the nearest hit's previous point (the motion plane),
   the history and the stationary window. Step 1 added, for every pixel of every
   frame, eighteen more tile colours unpacked and converted to luma for the axis
   contrast, before anything said whether the pixel could be marked smooth at
@@ -446,13 +446,6 @@ builder); a quarter tile's lists from the 16-lane form equal those the 64-lane
 form builds from the same sixteen points; and `views-filter` falls by about
 three quarters of the quarter tiles' share of the taps and the lists.
 
-**The resolve, weighed.** Motion in the sample record (open step 4) removes
-`sdfPreviousPoint` and the draw's pose comparison from every output pixel,
-about the same share of `resolve` as this step takes of the filter, but it
-writes a per-pixel motion word from the surface pass that every reader of
-the record must agree on. It is not cheaper to take first; it is the next
-frame step after this one.
-
 ## The frame's architecture, what is left
 
 The rules [the rendering register](../decisions/rendering.md#the-pipeline-foundation)
@@ -483,8 +476,8 @@ most for the least risk, each with its check:
      every thread of the fork, where a batch kept with its command buffer's
      recording would take none. *Check:* the trace names the cause, and Record
      is read again on both backends in motion after its fix.
-2. **The main view in motion.** The resolve's previous point read from the
-   sample record (step 4) behind one door that every pose write passes, the
+2. **The main view in motion.** The draw's moved bit (step 4) behind one door
+   that every pose write passes, the
    shadow classification, and the world-space probe cache (step 5). A moved
    bit that reads unmoved for a draw that moved would keep a stale window on a
    moving body, so it is trusted only behind that door. *Check:*
@@ -538,7 +531,7 @@ recording to its submission's retirement is the door.
 
 ## Reconstruction
 
-The temporal history is split into double-buffered motion-following metadata (`HistorySurfaceWords`, 3 words/px) and one retained eight-phase colour window (`HistoryWindowWords`, updated in place for stationary pixels and restarted on motion), with air written once per render sample (`SdfWorldPackage.SampleAir`). Moving per-pixel motion into the surface sample record (step 4 above) removes the remaining mesh-table reprojection walks in `resolve`.
+The temporal history is split into double-buffered motion-following metadata (`HistorySurfaceWords`, 3 words/px) and one retained eight-phase colour window (`HistoryWindowWords`, updated in place for stationary pixels and restarted on motion), with air written once per render sample (`SdfWorldPackage.SampleAir`). The surface pass writes each hit's motion into the visibility record's motion plane, so `resolve` reprojects without walking a mesh's triangle.
 
 ## Options weighed
 

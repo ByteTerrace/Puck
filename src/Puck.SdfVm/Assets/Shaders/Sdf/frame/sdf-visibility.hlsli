@@ -23,8 +23,12 @@
 // transmitted colour beside K's primary visibility (sdfPackShadowTint), white where no coloured glass stands between the
 // pixel and the light. Past the tint plane lies the barycentric plane (sdfVisibilityBarycentricWord): a hit's weights of
 // its posed triangle's second and third corners as two UNORM16 (sdfVisibilityPackBarycentric), which a skin's layer frame
-// interpolates its corners' frames by, so views never poses the triangle again. A plane keeps each record on its own
-// 32-byte sector; the storage is SDF_VISIBILITY_PIXEL_WORDS a pixel (SdfWorldPackage.VisibilityPixelByteLength).
+// interpolates its corners' frames by, so views never poses the triangle again. Past the barycentric plane lies the
+// motion plane, two words a pixel (sdfVisibilityMotionWord): where a hit's point stood in the preceding consumed frame, as
+// its displacement since (sdfVisibilityPackMotion), which the surface pass finds from the triangle it already placed
+// (sdfMeshTriangleMotion), so the resolve, the reflections and the debug views read the previous point and never place the
+// triangle again. A plane keeps each record on its own 32-byte sector; the storage is SDF_VISIBILITY_PIXEL_WORDS a pixel
+// (SdfWorldPackage.VisibilityPixelByteLength).
 //
 // The identity names what the pixel sees: its kind (SDF_VISIBILITY_KIND_*) above SDF_VISIBILITY_KIND_SHIFT and its
 // source in SDF_VISIBILITY_SOURCE_MASK, both generated from SdfVisibility, which a pick decodes with. A background pixel
@@ -191,6 +195,34 @@ float4 sdfLoadVisibilityBarycentric(uint record) {
 
     return float4(((1.0 - weights.x) - weights.y), weights.x, weights.y, 1.0);
 }
+// The motion plane's first word of the pixel whose record starts at `record`, past the barycentric plane.
+uint sdfVisibilityMotionWord(uint record) {
+    uint plane = sdfVisibilityTintPlane();
+
+    return ((plane + (2u * (plane / SdfVisibilityWords))) + (2u * (record / SdfVisibilityWords)));
+}
+// The bit of a motion's second word that says the pixel has a previous point.
+static const uint SdfVisibilityMotionCarried = 0x10000u;
+// A hit's displacement since the preceding consumed frame as two words: x and y as halves, then z as a half beside
+// SdfVisibilityMotionCarried. A pixel with no previous point (no hit, a moved triangle with no area, a displacement past
+// a half's range) carries none. A displacement of zero is exactly zero, so an unmoved point reprojects onto itself bit for
+// bit; any other is within a half's rounding, 2^-11 of its length.
+uint2 sdfVisibilityPackMotion(float3 motion, bool carried) {
+    bool held = (carried && all(abs(motion) <= SdfVisibilityHalfMax));
+
+    return (held
+        ? uint2(((f32tof16(motion.x) & 0xFFFFu) | ((f32tof16(motion.y) & 0xFFFFu) << 16u)), ((f32tof16(motion.z) & 0xFFFFu) | SdfVisibilityMotionCarried))
+        : uint2(0u, 0u));
+}
+// Whether a pixel's record carries a previous point, and its displacement since the preceding consumed frame.
+bool sdfLoadVisibilityMotion(uint record, out float3 motion) {
+    uint word = sdfVisibilityMotionWord(record);
+    uint low = sdfVisibilityRecordBuffer[word];
+    uint high = sdfVisibilityRecordBuffer[word + 1u];
+
+    motion = float3(f16tof32(low & 0xFFFFu), f16tof32(low >> 16u), f16tof32(high & 0xFFFFu));
+    return ((high & SdfVisibilityMotionCarried) != 0u);
+}
 
 // The surface sample the shading stages read: a pixel's whole record, decoded.
 struct SdfSurfaceSample {
@@ -244,6 +276,10 @@ struct SdfVisibilityRecordValue {
     float3 shadowTint;
     // The hit's barycentric weights (sdfMeshSurfaceNormal), the barycentric plane's word; w zero for none.
     float4 barycentric;
+    // The hit's displacement since the preceding consumed frame and whether it has one (sdfMeshTriangleMotion), the motion
+    // plane's words.
+    float3 motion;
+    bool carried;
 };
 void sdfStoreVisibilityRecord(uint record, SdfVisibilityRecordValue value) {
     sdfVisibilityRecordBuffer[record + SdfVisibilityTWord] = asuint(value.visibility.t);
@@ -258,6 +294,12 @@ void sdfStoreVisibilityRecord(uint record, SdfVisibilityRecordValue value) {
     sdfVisibilityRecordBuffer[record + SdfVisibilityShadowWord] = sdfPackShadowVisibility(value.shadows);
     sdfVisibilityRecordBuffer[sdfVisibilityTintWord(record)] = sdfPackShadowTint(value.shadowTint);
     sdfVisibilityRecordBuffer[sdfVisibilityBarycentricWord(record)] = sdfVisibilityPackBarycentric(value.barycentric);
+
+    uint motionWord = sdfVisibilityMotionWord(record);
+    uint2 motion = sdfVisibilityPackMotion(value.motion, value.carried);
+
+    sdfVisibilityRecordBuffer[motionWord] = motion.x;
+    sdfVisibilityRecordBuffer[motionWord + 1u] = motion.y;
     sdfWorkTexels = 1u;
 }
 #endif

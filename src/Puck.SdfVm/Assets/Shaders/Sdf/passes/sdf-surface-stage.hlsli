@@ -699,6 +699,8 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
     value.shadows = float4(1.0, 1.0, 1.0, 1.0);
     value.shadowTint = float3(1.0, 1.0, 1.0);
     value.barycentric = float4(0.0, 0.0, 0.0, 0.0);
+    value.motion = float3(0.0, 0.0, 0.0);
+    value.carried = false;
 
     float3 surfacePoint = float3(0.0, 0.0, 0.0);
     float3 face = float3(0.0, 0.0, 0.0);
@@ -707,8 +709,16 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
     if (hit) {
         float3 rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(extent)));
         surfacePoint = (view.position.xyz + (rayDirection * meshHit.t));
-        float3 normal = sdfMeshSurfaceNormal(resolved, surfacePoint, rayDirection, face, value.curvature, value.frameSlot, value.barycentric);
+        uint first = (3u * resolved.triangleIndex);
+        float3 a, b, c, na, nb, nc;
+
+        sdfMeshWorldTriangle(resolved.record, first, a, b, c, na, nb, nc);
+
+        float3 normal = sdfMeshSurfaceNormalOf(resolved, a, b, c, na, nb, nc, surfacePoint, rayDirection, face, value.curvature, value.frameSlot,
+            value.barycentric);
         uint flags = sdfMeshRecordWord(resolved.record + SDF_MESH_FLAGS_WORD);
+
+        value.carried = sdfMeshTriangleMotion(resolved.record, first, a, b, c, value.barycentric, value.motion);
 
         value.objectKey = sdfMeshRecordWord(resolved.record + SDF_MESH_EDGE_KEY_WORD);
         value.cut = (((flags & SDF_MESH_CLIP_FLAG) != 0u) && (sdfMeshClipDistance(resolved.record, surfacePoint) < ((3.0 * pixelFootprint) * meshHit.t)));

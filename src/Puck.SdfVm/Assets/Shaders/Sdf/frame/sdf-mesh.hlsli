@@ -682,12 +682,12 @@ float sdfMeshMeanCurvature(float3 a, float3 b, float3 c, float3 na, float3 nb, f
 // of the triangle's nearest vertex; any other point takes the draw's frame slot, or -1. `barycentric` holds the point's
 // weights of the triangle's corners in xyz (sdfMeshBarycentric), with w one, or w zero for a triangle with no area: the
 // weights a skin's layer frame interpolates its corners' frames by (sdfLayerFrame).
-float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirection, out float3 faceNormal, out float curvature, out int frameSlot,
-    out float4 barycentric) {
+// sdfMeshSurfaceNormal given the hit's triangle as sdfMeshWorldTriangle places it: its corners `a`, `b` and `c` and their
+// normals, which a caller that also needs the corners (the surface pass's motion, sdfMeshTriangleMotion) places once.
+float3 sdfMeshSurfaceNormalOf(SdfMeshHit hit, float3 a, float3 b, float3 c, float3 na, float3 nb, float3 nc, float3 surfacePoint,
+    float3 rayDirection, out float3 faceNormal, out float curvature, out int frameSlot, out float4 barycentric) {
     uint record = hit.record;
     uint first = (3u * hit.triangleIndex);
-    float3 a, b, c, na, nb, nc;
-    sdfMeshWorldTriangle(record, first, a, b, c, na, nb, nc);
     float3 face = cross((b - a), (c - a));
     float3 normal = face;
     float3 weights;
@@ -728,6 +728,13 @@ float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirec
     }
 
     return sdfMeshFaceCamera(normal, face, rayDirection);
+}
+float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirection, out float3 faceNormal, out float curvature, out int frameSlot,
+    out float4 barycentric) {
+    float3 a, b, c, na, nb, nc;
+    sdfMeshWorldTriangle(hit.record, (3u * hit.triangleIndex), a, b, c, na, nb, nc);
+
+    return sdfMeshSurfaceNormalOf(hit, a, b, c, na, nb, nc, surfacePoint, rayDirection, faceNormal, curvature, frameSlot, barycentric);
 }
 float3 sdfMeshSurfaceNormal(SdfMeshHit hit, float3 surfacePoint, float3 rayDirection, out float3 faceNormal, out float curvature, out int frameSlot) {
     float4 barycentric;

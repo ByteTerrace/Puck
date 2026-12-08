@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-glass' (sha256/11f92604cef567be02bedd3a2f40575a0ebb7d48f89dca5db34aa11cd54082a9). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-glass' (sha256/8651e26b5e39e0860242c157dc0dc82ee9c84a9384326d51269eabd09b28dcb8). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_GLASS
 #define PUCK_SHADER_INTERFACE_SDF_GLASS
 
@@ -307,8 +307,8 @@ struct SdfGlassPass {
     [[vk::offset(3772)]] uint _pad3772;
     [[vk::offset(3776)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfGlassPass> passGroupIsaB8574F76 : register(b0, space3);
-#define passGroup passGroupIsaB8574F76
+[[vk::binding(0, 3)]] ConstantBuffer<SdfGlassPass> passGroupIsa3D121884 : register(b0, space3);
+#define passGroup passGroupIsa3D121884
 [[vk::binding(1, 3)]] Texture2D<float4> lit : register(t1, space3);
 [[vk::binding(2, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t2, space3);
 [[vk::binding(3, 3)]] StructuredBuffer<uint> sdfGlassSums : register(t3, space3);

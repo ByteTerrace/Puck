@@ -63,13 +63,12 @@ bool sdfMeshBendStill(uint record) {
 float4 sdfPreviousThinViewer() {
     return float4(passGroup.previousView[0].xyz, SDF_THIN_VIEWER.w);
 }
-// A rigid draw uses the same geometry and carry in both reconstructions: its pose words and, for a draw riding its slot,
-// the slot's row stand. A pose overlay, skin, displacement, a moving bend or a thinning the view's move resized can move
-// it independently of them.
-bool sdfMeshDrawUnmoved(uint record) {
+// Whether a draw stands where the preceding frame placed it, but for a bent draw's lean: a rigid draw uses the same
+// geometry and carry in both reconstructions, its pose words and, for a draw riding its slot, the slot's row standing. A
+// pose overlay, skin, displacement or a thinning the view's move resized can move it independently of them.
+bool sdfMeshDrawPlacedStill(uint record) {
     uint flags = sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD);
     if ((flags & SDF_MESH_SKIN_FLAG) != 0u || sdfMeshDisplacementEntry(record) != SDF_FRAME_SAMPLED_NONE) return false;
-    if (((flags & SDF_MESH_BEND_FLAG) != 0u) && !sdfMeshBendStill(record)) return false;
     if (((flags & SDF_MESH_THIN_FLAG) != 0u) && (sdfMeshThinScale(record, SDF_THIN_VIEWER) != sdfMeshThinScale(record, sdfPreviousThinViewer()))) return false;
     uint slot = sdfMeshRecordWord(record + SDF_MESH_FRAME_SLOT_WORD);
     if (sdfViewPoseSlot(slot) != slot) return false;
@@ -82,6 +81,12 @@ bool sdfMeshDrawUnmoved(uint record) {
             any(asuint(sdfDynamicTransforms[3u * slot + 1u]) != asuint(sdfPreviousDynamicTransforms[3u * slot + 1u]))) return false;
     }
     return true;
+}
+// Whether a draw stands where the preceding frame drew it: placed where it stood (sdfMeshDrawPlacedStill), and a bent
+// draw at the lean it held.
+bool sdfMeshDrawUnmoved(uint record) {
+    if (sdfMeshBends(record) && !sdfMeshBendStill(record)) return false;
+    return sdfMeshDrawPlacedStill(record);
 }
 // Whether the receiver a history surface names at a pixel (its stored identity) stands where the preceding frame saw it:
 // no surface, or a live mesh draw that has not moved since (sdfMeshDrawUnmoved). A still footprint whose receiver changed
@@ -127,24 +132,53 @@ float3 sdfMeshPreviousPosition(uint record, uint k) {
 
     return sdfMeshCarryPoint(record, mul(object, pose.basis) + pose.origin);
 }
-// Returns the point carried by the same mesh triangle in the preceding consumed frame: the visibility record's hit (every
-// hit the surface pass writes is a mesh's) resolved through the mesh hit door, which answers no previous point for a hit
-// it rejects.
-bool sdfPreviousPoint(uint record, SdfVisibility visibility, float3 currentPoint, out float3 previousPoint) {
-    previousPoint = currentPoint;
-    SdfMeshHit hit;
-    if (!sdfVisibilityHit(visibility) ||
-        !sdfMeshResolveHit(sdfVisibilitySource(visibility.identity), sdfVisibilityRecordBuffer[record + SdfVisibilityTriangleWord], hit)) {
-        return false;
-    }
-    uint mesh = hit.record;
-    if (sdfMeshDrawUnmoved(mesh)) {
+// The displacement since the preceding consumed frame of the point at barycentric weights `barycentric` (sdfMeshSurfaceNormal's;
+// w zero for a triangle with no area) on triangle `first` of draw record `mesh`, whose corners this frame sdfMeshWorldTriangle
+// placed at `a`, `b` and `c`, and whether the point has a previous one: zero for an unmoved draw, the corners' own
+// displacements interpolated otherwise. The surface pass writes it into the motion plane (sdfVisibilityPackMotion).
+bool sdfMeshTriangleMotion(uint mesh, uint first, float3 a, float3 b, float3 c, float4 barycentric, out float3 motion) {
+    motion = float3(0.0, 0.0, 0.0);
+    bool leans = (sdfMeshBends(mesh) && !sdfMeshBendStill(mesh));
+    bool placed = sdfMeshDrawPlacedStill(mesh);
+
+    if (placed && !leans) {
         return true;
     }
-    uint first = (3u * hit.triangleIndex);
-    float3 a, b, c, na, nb, nc;
-    sdfMeshWorldTriangle(mesh, first, a, b, c, na, nb, nc);
-    float3 pa, pb, pc;
+    [branch]
+    if (placed) {
+        // A draw placed where it stood moves by its lean alone, its pose, carry and thinning those of the preceding frame.
+        // The lean shears a corner's object xz by the reach times the bend's weight at the corner's height
+        // (sdfMeshBendVertex) and placement is affine (sdfMeshPlaced), so every corner moves along one placed direction,
+        // the change of reach under the pose and carry, by its own weight, and the point by its corners' weights
+        // interpolated. The lean this frame is the one the corners were placed with (sdfMeshWorldTriangle's posed lean).
+        uint word = sdfMeshPosedFirst(mesh);
+        float height = asfloat(sdfMeshRecordWord(mesh + SDF_MESH_BEND_WORD + 1u));
+        SdfMeshPose pose = sdfMeshPoseOf(mesh);
+        float2 reach = (sdfMeshPosedBends(word) ? sdfMeshPosedBend(mesh, word).reach : float2(0.0, 0.0));
+        float2 change = (sdfMeshBendOf(mesh, pose, passGroup.previousView[3].w, passGroup.previousFlowLanes).reach - reach);
+
+        if (!(height > 0.0) || all(change == 0.0)) {
+            return true;
+        }
+        uint section = sdfMeshVertexSection(mesh);
+        float3 heights = (float3(
+            sdfMeshVertexPosition(section, sdfMeshIndexAt(mesh, first)).y,
+            sdfMeshVertexPosition(section, sdfMeshIndexAt(mesh, (first + 1u))).y,
+            sdfMeshVertexPosition(section, sdfMeshIndexAt(mesh, (first + 2u))).y) * sdfMeshThinScale(mesh, SDF_THIN_VIEWER));
+        float3 weights = saturate(heights / height);
+        float3 shares = ((weights * weights) * (3.0 - (2.0 * weights)));
+
+        if (all(shares == 0.0)) {
+            return true;
+        }
+        if (barycentric.w <= 0.0) {
+            return false;
+        }
+        motion = ((sdfMeshCarryDirection(mesh, mul(float3(change.x, 0.0, change.y), pose.basis)) * asfloat(sdfMeshRecordWord(mesh + SDF_MESH_CARRY_SCALE_WORD)))
+            * dot(barycentric.xyz, shares));
+        return true;
+    }
+    float3 pa, pb, pc, na, nb, nc;
     [branch]
     if (sdfMeshBends(mesh)) {
         sdfMeshBentTriangle(mesh, first, sdfMeshPreviousPoseOf(mesh), passGroup.previousView[3].w, passGroup.previousFlowLanes,
@@ -163,11 +197,34 @@ bool sdfPreviousPoint(uint record, SdfVisibility visibility, float3 currentPoint
     if (all(da == 0.0) && all(db == 0.0) && all(dc == 0.0)) {
         return true;
     }
-    float3 weights;
-    if (!sdfMeshBarycentric(a, b, c, currentPoint, weights)) {
+    if (barycentric.w <= 0.0) {
         return false;
     }
-    previousPoint = (currentPoint + (((weights.x * da) + (weights.y * db)) + (weights.z * dc)));
+    motion = (((barycentric.x * da) + (barycentric.y * db)) + (barycentric.z * dc));
+    return true;
+}
+// Returns the point carried by the same mesh triangle in the preceding consumed frame, for a visibility record's hit
+// (every hit the surface pass writes is a mesh's): the point itself where the hit's draw has not moved since, which the
+// tables say now; otherwise the point displaced by the motion plane's words (sdfLoadVisibilityMotion), which answer no
+// previous point where the surface pass found none. A surface pass that stood since its render left words of an earlier
+// frame, but it stands only while no draw it shows has moved, so every hit it wrote is answered unmoved here.
+bool sdfPreviousPoint(uint record, SdfVisibility visibility, float3 currentPoint, out float3 previousPoint) {
+    previousPoint = currentPoint;
+    if (!sdfVisibilityHit(visibility)) {
+        return false;
+    }
+    uint draw = sdfVisibilitySource(visibility.identity);
+    if (draw >= passGroup.meshDraws) {
+        return false;
+    }
+    if (sdfMeshDrawUnmoved(sdfMeshRecord(draw))) {
+        return true;
+    }
+    float3 motion;
+    if (!sdfLoadVisibilityMotion(record, motion)) {
+        return false;
+    }
+    previousPoint = (currentPoint + motion);
     return true;
 }
 // A view's camera rows, as SdfFrameBlock.WritePreviousView lays them: position and validity, right and tan(fov / 2),
