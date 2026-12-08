@@ -3370,7 +3370,9 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   `--timeout-seconds` (default 600) is the run's wall-time limit: a run that passes it, that `world.benchmark stop` ends,
   or whose World shuts down, drops its armed lines, lets go the controls its lines left held and writes a partial report
   that names the reason, lists every requested loop and marks each chapter ended, unfinished or unreached. The verb itself
-  waits a further 240 s for the boot and collection.
+  waits a further 240 s for the boot and collection. `--settle-seconds` (default 600) bounds the wait before a route is
+  armed for the World to settle its own work, which a cold store's bake on a slow device may need longer than the default
+  for; a World unsettled by then fails the leg with what still stood.
 - **The report.** `<output>/<run id>/report.json` is a `puck.bench.v1` report (verb `benchmark`) whose `metrics` hold one
   sample of every number of every chapter, named `<leg>.<backend>.<cold|warm|steady>.<chapter-slug>.<metric>`, and whose
   `benchmark` section holds `unrun` (each leg not run, with its reason) and, for each run (a leg on a backend): its

@@ -72,6 +72,7 @@ public static partial class BenchmarkCommand {
         public readonly Option<bool> Uncapped = new("--uncapped") { Description = "Boot with the present mode that does not wait for the display (immediate), for a throughput trend; never a frame bar. The report says it ran uncapped and a comparison refuses to set it beside a paced run." };
         public readonly Option<double?> Budget = CliOptions.Amount("--budget", "The host work, in milliseconds, past which an iteration is over (default the period of the device profile's frame bar, else 16.667).", 0.1);
         public readonly Option<int> Timeout = CliOptions.Count("--timeout-seconds", $"Each run's wall-time limit (1..7200, default {DefaultTimeoutSeconds}): a run that passes it ends itself and keeps a partial report, and a route whose navigation is still baking after as long reports it never started and fails the verb. The verb waits a further {BudgetGraceSeconds} s for the boot and collection.", 1, DefaultTimeoutSeconds, 7200);
+        public readonly Option<int> Settle = CliOptions.Count("--settle-seconds", $"How long a booted World may take to settle before its route is armed (1..7200, default {DefaultSettleSeconds}): a cold store bakes every mesh first, which a slow device may take longer than the default for. A World that has not settled by then fails the leg.", 1, DefaultSettleSeconds, 7200);
         public readonly Option<int?> Width = CliOptions.OptionalCount<int>("--width", "Window width. Omitted with --height, the window opens at the device profile's frame bar (--frame-bar): 2560 by 1440 on the RTX 4070, 1920 by 1080 on the RTX 2060.", 1);
         public readonly Option<int?> Height = CliOptions.OptionalCount<int>("--height", "Window height; see --width.", 1);
         public readonly Option<string?> Cache = new("--cache-dir") { Description = "The mesh cache directory the World uses: a player install's prewarmed store plays as a player's does." };
@@ -83,7 +84,7 @@ public static partial class BenchmarkCommand {
         public Command Command { get; }
 
         public RunOptions() => Command = new Command(Verb, "Play routes through a world in real time on fresh Worlds, on each backend and topology, and report every chapter's frame statistics, frame-thread parts, GPU passes, counted work, memory census and the machine's conditions; compare with an earlier report.") {
-            World, Route, Chapter, Backends, Headless, Remote, Authentication, Bundle, Jitter, JitterSeed, Seats, At, Loops, Profile, ConsoleSettings, Uncapped, Budget, Timeout, Width, Height, Cache, Artifact, Output, Against, All, Json,
+            World, Route, Chapter, Backends, Headless, Remote, Authentication, Bundle, Jitter, JitterSeed, Seats, At, Loops, Profile, ConsoleSettings, Uncapped, Budget, Timeout, Settle, Width, Height, Cache, Artifact, Output, Against, All, Json,
         };
     }
 
@@ -376,7 +377,7 @@ public static partial class BenchmarkCommand {
             var backend = ((leg.Backend is { } chosen) ? WorldBackendTokens.Token(backend: chosen) : "headless");
 
             try {
-                using var budget = new SuiteBudget((TimeSpan.FromSeconds(seconds: (Allowance(timeout: parse.GetValue(options.Timeout)) * leg.Plays.Count)) + SettleTimeout), token);
+                using var budget = new SuiteBudget((TimeSpan.FromSeconds(seconds: (Allowance(timeout: parse.GetValue(options.Timeout)) * leg.Plays.Count)) + TimeSpan.FromSeconds(seconds: parse.GetValue(options.Settle))), token);
 
                 foreach (var outcome in PlayLeg(options: options, parse: parse, build: build, directory: Path.Combine(path1: directory, path2: $"{BenchmarkMetrics.Slug(name: leg.Name)}-{backend}"), leg: leg, shape: shape, world: world, prefix: prefix, budget: budget, print: print.Write)) {
                     if (outcome.Unrun is { } reason) {
@@ -711,26 +712,26 @@ public static partial class BenchmarkCommand {
         throw new InvalidOperationException($"the renderer was not ready within {ReadyTimeout.TotalMinutes:0} minutes: {last}");
     }
 
-    // How long a windowed World may take to settle before a reading starts.
-    private static readonly TimeSpan SettleTimeout = TimeSpan.FromMinutes(minutes: 10);
+    // How long, by default, a windowed World may take to settle before a reading starts (--settle-seconds).
+    private const int DefaultSettleSeconds = 600;
 
-    // Waits for a World stamp to read settled: by default the one used at the window's ends; a measured route's paused
-    // boot asks for its own work's alone ("world.benchmark settled work"), since the GPU clock comes to speed only in the
-    // run's warm-up. Returns a refusal naming what stood if the wait expires.
-    private static string? WaitForSettled(SuiteBudget budget, SweepWorld live, Action<string> print, string stamp = "world.benchmark settled") {
+    // Waits for a World stamp to read settled, for at most `settle`: by default the one used at the window's ends; a
+    // measured route's paused boot asks for its own work's alone ("world.benchmark settled work"), since the GPU clock comes
+    // to speed only in the run's warm-up. Returns a refusal naming what stood if the wait expires.
+    private static string? WaitForSettled(SuiteBudget budget, SweepWorld live, Action<string> print, TimeSpan settle, string stamp = "world.benchmark settled") {
         var clock = Stopwatch.StartNew();
         var told = TimeSpan.Zero;
         var read = MeasurementState.Unknown;
         string? readError = null;
 
         while (!budget.Expired) {
-            var remaining = (SettleTimeout - clock.Elapsed);
+            var remaining = (settle - clock.Elapsed);
             if (remaining <= TimeSpan.Zero) { break; }
             var answer = live.Run(stamp, Math.Min(30, (int)Math.Ceiling(remaining.TotalSeconds)));
             if (answer.Ok) {
                 read = ParseSettledStamp(answer: answer);
                 readError = null;
-                if ((read == MeasurementState.Settled) && (clock.Elapsed < SettleTimeout) && !budget.Expired) {
+                if ((read == MeasurementState.Settled) && (clock.Elapsed < settle) && !budget.Expired) {
                     print(string.Create(CultureInfo.InvariantCulture, $"{Verb}: World reported settled ({stamp}) after {clock.Elapsed.TotalSeconds:0} s\n"));
                     return null;
                 }
@@ -767,7 +768,7 @@ public static partial class BenchmarkCommand {
     private static Outcome PlayRoute(string directory, SweepWorld live, SweepWorld? authority, RunOptions options, ParseResult parse, bool paused, Play play, string prefix, int seats, SuiteBudget budget, Action<string> print, bool requireSettled) {
         // A measured run's World settles its own work before it arms; the GPU clock and what the running first pose asks
         // for come in the run's warm-up, and the World tests the whole stamp once, at the window's opening.
-        if (requireSettled && (WaitForSettled(budget: budget, live: live, print: print, stamp: "world.benchmark settled work") is { } refusal)) {
+        if (requireSettled && (WaitForSettled(budget: budget, live: live, print: print, settle: TimeSpan.FromSeconds(seconds: parse.GetValue(options.Settle)), stamp: "world.benchmark settled work") is { } refusal)) {
             throw new TimeoutException($"the route '{play.Route}' was not armed: {refusal}");
         }
         var timeout = parse.GetValue(options.Timeout);

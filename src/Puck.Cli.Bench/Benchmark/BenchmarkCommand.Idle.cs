@@ -178,7 +178,7 @@ public static partial class BenchmarkCommand {
                 }
             }
             reading["setup"] = setup;
-            if (windowed && (WaitForSettled(budget: budget, live: session, print: print.Write) is { } unsettled)) {
+            if (windowed && (WaitForSettled(budget: budget, live: session, print: print.Write, settle: TimeSpan.FromSeconds(seconds: DefaultSettleSeconds)) is { } unsettled)) {
                 print.WriteLine($"{IdleVerb}: {unsettled}; taking a partial reading");
             }
 
