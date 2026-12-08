@@ -251,11 +251,16 @@ public sealed class SdfShadeDispatch {
     /// <param name="bin">The bin's index, below <c>SdfWorldPackage.ShadeBins</c>.</param>
     /// <returns>Whether the bin is a plain one.</returns>
     public static bool IsPlainBin(int bin) => ((((uint)bin) & ~SdfWorldPackage.ShadeBinQuarter) == 0u);
+    // Straight-line specialized kernels have no per-instruction interpreter overhead, so one indirect dispatch can
+    // safely carry up to 64x the interpreter's conservative MaxWork chunk without approaching GPU watchdog limits.
+    private const ulong StraightDispatchMultiplier = 64UL;
+
     private static SdfShadeDispatch BuildUnsplit(uint width, uint height, ulong pixelWork, string[] identities, bool glass, bool straight) {
         var groupWork = checked(pixelWork * TilePixels * (glass ? SdfShadeProgram.GlassInterfaces : 1UL));
         if (groupWork > SdfShadeProgram.MaxWork) { throw new InvalidOperationException("An admitted shade group exceeds MaxWork."); }
         var total = Tiles(width: width, height: height);
-        var capacity = (uint)Math.Min(MaxGroups, ((identities.Length == 0) ? MaxGroups : (SdfShadeProgram.MaxWork / groupWork)));
+        var budget = (straight ? checked(SdfShadeProgram.MaxWork * StraightDispatchMultiplier) : SdfShadeProgram.MaxWork);
+        var capacity = (uint)Math.Min(MaxGroups, ((identities.Length == 0) ? MaxGroups : (budget / groupWork)));
         var jobCount = ((total == 0u) ? 0u : total.CeilingDivide(divisor: capacity));
         var jobs = ((jobCount == 0u) ? [] : new Job[jobCount]);
 
@@ -271,10 +276,10 @@ public sealed class SdfShadeDispatch {
         var plainWork = DefaultWork(lights: lights);
         Bin[] bins = (rated
             ? [
-                BinOf(authored: false, pixelWork: plainWork, tiles: tiles, quarter: false), BinOf(authored: true, pixelWork: shadedWork, tiles: tiles, quarter: false),
-                BinOf(authored: false, pixelWork: plainWork, tiles: tiles, quarter: true), BinOf(authored: true, pixelWork: shadedWork, tiles: tiles, quarter: true),
+                BinOf(authored: false, pixelWork: plainWork, tiles: tiles, quarter: false, straight: straight), BinOf(authored: true, pixelWork: shadedWork, tiles: tiles, quarter: false, straight: straight),
+                BinOf(authored: false, pixelWork: plainWork, tiles: tiles, quarter: true, straight: straight), BinOf(authored: true, pixelWork: shadedWork, tiles: tiles, quarter: true, straight: straight),
             ]
-            : [BinOf(authored: false, pixelWork: plainWork, tiles: tiles, quarter: false), BinOf(authored: true, pixelWork: shadedWork, tiles: tiles, quarter: false)]);
+            : [BinOf(authored: false, pixelWork: plainWork, tiles: tiles, quarter: false, straight: straight), BinOf(authored: true, pixelWork: shadedWork, tiles: tiles, quarter: false, straight: straight)]);
 
         return new([], bins, identities, tiles) { Tier = TierOf(identities: identities, straight: straight) };
     }
@@ -302,12 +307,19 @@ public sealed class SdfShadeDispatch {
     // A bin's jobs, each reading its group count from the arguments the bins pass wrote from the bin's count
     // (sdf-world-views-bins.comp.hlsl), a record a tile a bin, its pushed index naming the bin and the job's first entry
     // in the bin's tile list: a job shades its width's groups' tiles.
-    internal void RecordBin(in RenderGraphPackageRecording recording, int bin, IGpuComputePipeline pipeline) {
+    internal void RecordBin(in RenderGraphPackageRecording recording, int bin, IGpuComputePipeline pipeline, int programBit = -1, bool bypassReady = false) {
         var plan = m_bins[bin];
+        if (!bypassReady && (programBit >= 0) && (plan.Jobs == 1u) && !IsPlainBin(bin: bin)) {
+            var progList = (((((uint)bin) & SdfWorldPackage.ShadeBinQuarter) != 0u) ? SdfWorldPackage.ShadeProgBits : 0u) + (uint)programBit;
+            var index = (((uint)bin) | 0x10u | (((uint)programBit) << 5));
+            DispatchIndirect(index: index, pipeline: pipeline, record: (((ulong)SdfWorldPackage.ShadeBins * m_tiles) + progList), recording: in recording);
+            return;
+        }
         var jobTiles = (plan.Width * plan.TilesPerGroup);
+        var bypassBit = (bypassReady ? 0x80000000u : 0u);
 
         for (var job = 0U; (job < plan.Jobs); job++) {
-            DispatchIndirect(index: (((uint)bin) | ((job * jobTiles) << BinBits)), pipeline: pipeline, record: (((ulong)(uint)bin * m_tiles) + job), recording: in recording);
+            DispatchIndirect(index: (bypassBit | ((uint)bin) | ((job * jobTiles) << BinBits)), pipeline: pipeline, record: (((ulong)(uint)bin * m_tiles) + job), recording: in recording);
         }
     }
     // One indirect job: its pushed index, then the dispatch whose group counts the recording's arguments hold at a record.
@@ -402,11 +414,12 @@ public sealed class SdfShadeDispatch {
     // A bin whose tiles run no authored program is bounded by the group-count limit alone, as an unsplit extent with no
     // program is (Plan). Every group shades a sample a lane, a tile's pixels at full rate or a quarter bin's tiles' cells,
     // so a group's work, and the width it bounds, are the same in both.
-    private static Bin BinOf(bool authored, ulong pixelWork, uint tiles, bool quarter) {
+    private static Bin BinOf(bool authored, ulong pixelWork, uint tiles, bool quarter, bool straight) {
         var groupWork = checked(pixelWork * TilePixels);
         if (groupWork > SdfShadeProgram.MaxWork) { throw new InvalidOperationException("An admitted shade group exceeds MaxWork."); }
         var perGroup = (quarter ? SdfWorldPackage.ShadeQuarterTiles : 1u);
-        var width = (uint)Math.Min(MaxGroups, (authored ? (SdfShadeProgram.MaxWork / groupWork) : MaxGroups));
+        var budget = (straight ? checked(SdfShadeProgram.MaxWork * StraightDispatchMultiplier) : SdfShadeProgram.MaxWork);
+        var width = (uint)Math.Min(MaxGroups, (authored ? (budget / groupWork) : MaxGroups));
         return new(Jobs: tiles.CeilingDivide(divisor: (width * perGroup)), TileWork: (groupWork / perGroup), Width: width, TilesPerGroup: perGroup);
     }
     private static uint Tiles(uint width, uint height) =>

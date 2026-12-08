@@ -60,10 +60,12 @@ uint2 sdfViewsProbeCellsOf(uint2 extent) {
 uint2 sdfViewsProbeCells() {
     return sdfViewsProbeCellsOf(passGroup.imageExtent);
 }
+#if !defined(SDF_VIEWS_PROBES_SLOTS_ONLY)
 // A gather's share and measured flags, as the state word and an extra slot's last word hold them.
 uint sdfViewsProbesFlags(SdfMeshProbes probes) {
     return ((uint)round(saturate(probes.share) * 65535.0)
         | (probes.measured ? SdfViewsProbeMeasured : 0u) | (probes.remainderMeasured ? SdfViewsProbeRemainderMeasured : 0u));
 }
+#endif
 
 #endif

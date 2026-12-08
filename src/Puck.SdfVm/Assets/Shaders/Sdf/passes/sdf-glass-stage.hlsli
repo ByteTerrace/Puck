@@ -207,7 +207,7 @@ float3 sdfGlassWithIndirect(SdfMaterialData material, float3 radiance, float3 se
 // Evaluates direct lighting and specular highlights using the tile's precomputed `lights` list and resolved `probes`, and
 // the analytic occluders' ambient occlusion its indirect light takes (sdfGlassWithIndirect).
 void sdfGlassDirect(SdfMaterialData material, float3 position, float3 normal, float3 rayDirection, SdfMeshProbes probes,
-    SdfLightList lights, SdfShadeBinding shadeBinding, SdfShadeStamp shadeStamp, out float3 highlights,
+    SdfLightList lights, SdfShadeBinding shadeBinding, inout SdfShadeStamp shadeStamp, out float3 highlights,
     out float3 radiance, out float analyticOcclusion, out float3 rim, out float attenuation, out float linework) {
     SdfShadeSurface surface = sdfGlassMakeSurface(material, position, normal, rayDirection, probes, lights.occluders);
     analyticOcclusion = sdfOccludersAmbient(lights.occluders, position, normal, SDF_TRANSFORM_SLOT_NONE);
@@ -547,7 +547,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
 
                 if (boundShade) {
                     bool reuseDir = (hasNearDirection && (hit.record == nearRecord));
-                    shadeStamp = sdfShadeStamp(material, surfacePoint, layerPoint, normal, rayDirection,
+                    sdfShadeStamp(shadeStamp, material, surfacePoint, layerPoint, normal, rayDirection,
                         curvature, (footprint * t), lanes, sdfGlassContact(material, (opaque - t)), share, layerRotation, frameSlot,
                         hit, barycentric, reuseDir, nearDrawDirection);
                     sdfShadeSet_surface_geometricNormal(shadeStamp, face);

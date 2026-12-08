@@ -23,6 +23,9 @@
 static const uint SdfViewsRateSurface = 1u;
 static const uint SdfViewsRateStill = 2u;
 static const uint SdfViewsRateUnmoved = 4u;
+// Set alongside SdfViewsRateSurface | SdfViewsRateUnmoved when the anchor's material is not a screen and carries no
+// narrow specular lobe; kept even when pixels fail smooth reprojection so resolve can skip contrast checks on glossy tiles.
+static const uint SdfViewsRateNoGlint = 8u;
 
 uint sdfShadeTilesAcross() {
     return ((passGroup.imageExtent.x + (SDF_VISIBILITY_GROUP_EDGE - 1u)) / SDF_VISIBILITY_GROUP_EDGE);

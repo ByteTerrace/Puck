@@ -68,10 +68,20 @@ float3 sdfSkyApplyLayer(SdfSkyLayer layer, uint index, float3 world, float3 bene
 bool sdfSkyLayerSeen(SdfSkyLayer layer) {
     return ((layer.Visibility & SDF_SKY_VISIBILITY_CAMERA) != 0u);
 }
+#if SDF_SKY_MAX_UPPER_FIELD_RUNS != 2
+#error SdfSkyUpperRuns holds two upper field runs as scalar fields to prevent local-memory array spilling.
+#endif
+struct SdfSkyUpperRuns {
+    float3 s0;
+    float3 o0;
+    float3 s1;
+    float3 o1;
+};
+
 // The sky's field runs at a world direction, as the sky pass writes them: the lowest field run's offset (black when the
 // stack opens with a point layer), and each upper field run's scale and offset, in authored order. Only the layers the
 // camera sees take part.
-void sdfSkyFieldRuns(float3 world, out float3 base, out float3 scales[SDF_SKY_MAX_UPPER_FIELD_RUNS], out float3 offsets[SDF_SKY_MAX_UPPER_FIELD_RUNS]) {
+void sdfSkyFieldRuns(float3 world, out float3 base, out SdfSkyUpperRuns runs) {
     SdfSkyBlock sky = sdfSky[0];
     int run = -1;
     uint upper = 0u;
@@ -79,10 +89,10 @@ void sdfSkyFieldRuns(float3 world, out float3 base, out float3 scales[SDF_SKY_MA
     bool started = false;
 
     base = float3(0.0, 0.0, 0.0);
-    [unroll] for (uint slot = 0u; (slot < SDF_SKY_MAX_UPPER_FIELD_RUNS); slot++) {
-        scales[slot] = float3(1.0, 1.0, 1.0);
-        offsets[slot] = float3(0.0, 0.0, 0.0);
-    }
+    runs.s0 = float3(1.0, 1.0, 1.0);
+    runs.o0 = float3(0.0, 0.0, 0.0);
+    runs.s1 = float3(1.0, 1.0, 1.0);
+    runs.o1 = float3(0.0, 0.0, 0.0);
 
     [loop]
     for (uint index = 0u; (index < sky.LayerCount); index++) {
@@ -116,23 +126,19 @@ void sdfSkyFieldRuns(float3 world, out float3 base, out float3 scales[SDF_SKY_MA
         sdfSkyAffine(layer.Blend, value.rgb, value.a, scale, offset);
         if (run < 0) {
             base = ((scale * base) + offset);
-        } else {
-            // Applying (M1, B1) and then (M2, B2) is d -> M2·(M1·d + B1) + B2. The slot is chosen by comparison so
-            // every index is a constant: NVIDIA's Vulkan compiler keeps a dynamically indexed local array in per-thread
-            // memory.
-            [unroll] for (uint slot = 0u; (slot < SDF_SKY_MAX_UPPER_FIELD_RUNS); slot++) {
-                if ((int)slot == run) {
-                    scales[slot] = (scale * scales[slot]);
-                    offsets[slot] = ((scale * offsets[slot]) + offset);
-                }
-            }
+        } else if (run == 0) {
+            runs.s0 = (scale * runs.s0);
+            runs.o0 = ((scale * runs.o0) + offset);
+        } else if (run == 1) {
+            runs.s1 = (scale * runs.s1);
+            runs.o1 = ((scale * runs.o1) + offset);
         }
     }
 }
 // The sky the camera sees at a world direction, composed in the stack's authored order over black: the lowest field run's
 // offset, then every point layer evaluated here and every upper field run applied from its summary. With no summaries
 // (`summarized` false) every field layer is evaluated here too.
-float3 sdfSkyCompose(float3 world, bool summarized, float3 base, float3 scales[SDF_SKY_MAX_UPPER_FIELD_RUNS], float3 offsets[SDF_SKY_MAX_UPPER_FIELD_RUNS]) {
+float3 sdfSkyCompose(float3 world, bool summarized, float3 base, SdfSkyUpperRuns runs) {
     SdfSkyBlock sky = sdfSky[0];
     float3 color = (summarized ? base : float3(0.0, 0.0, 0.0));
     uint upper = 0u;
@@ -162,11 +168,10 @@ float3 sdfSkyCompose(float3 world, bool summarized, float3 base, float3 scales[S
         if (!inField) {
             // The base is already the colour; each later field run applies its summary once, where it opens.
             if (started) {
-                // Chosen by comparison so every index is a constant, as sdfSkyFieldRuns does.
-                [unroll] for (uint slot = 0u; (slot < SDF_SKY_MAX_UPPER_FIELD_RUNS); slot++) {
-                    if (slot == upper) {
-                        color = ((scales[slot] * color) + offsets[slot]);
-                    }
+                if (upper == 0u) {
+                    color = ((runs.s0 * color) + runs.o0);
+                } else if (upper == 1u) {
+                    color = ((runs.s1 * color) + runs.o1);
                 }
                 upper++;
             }

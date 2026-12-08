@@ -106,11 +106,28 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         var set = m_sets.PassSet(slot: recording.Slot);
 
         m_work.Write(passSet: set, recording: recording);
-        BindPorts(recording: in recording, set: set, tables: tables);
+        var seen = BindPorts(recording: in recording, set: set, tables: tables);
+        var groupsX = recording.Width.CeilingDivide(divisor: 8u);
+        var groupsY = recording.Height.CeilingDivide(divisor: 8u);
+        if (m_temporal && (tables.PassValues.DebugMode == 0)) {
+            var opaquePipeline = tables.Pipeline(kernel: SdfKernel.ResolveOpaque);
+
+            BindCompute(pipeline: opaquePipeline, recording: in recording, tables: tables, sets: m_sets);
+            recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: groupsX, groupCountY: groupsY, groupCountZ: 1);
+            if (seen && (m_litOutput >= 0)) {
+                // ResolveOpaque and ResolveGlass evaluate the same uniform glass-tile mask and write disjoint tiles;
+                // each ResolveGlass group tests a 4x4 block of 8x8 output tiles to cut empty CTA launches 16x.
+                var glassPipeline = tables.Pipeline(kernel: SdfKernel.ResolveGlass);
+
+                BindCompute(pipeline: glassPipeline, recording: in recording, tables: tables, sets: m_sets);
+                recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: groupsX.CeilingDivide(divisor: 4u), groupCountY: groupsY.CeilingDivide(divisor: 4u), groupCountZ: 1);
+            }
+            return RenderGraphPackageOutcome.Drew;
+        }
         var pipeline = tables.Pipeline(kernel: SdfKernel.Resolve);
 
         BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets);
-        recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: recording.Width.CeilingDivide(divisor: 8u), groupCountY: recording.Height.CeilingDivide(divisor: 8u), groupCountZ: 1);
+        recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: groupsX, groupCountY: groupsY, groupCountZ: 1);
         return RenderGraphPackageOutcome.Drew;
     }
     public ulong? Signature(in Puck.Hosting.FrameContext context, Puck.Hosting.RenderGraphExternalReads? reads) => m_owner.SignatureOf(instance: m_context.Instance, part: SdfWorldPackage.Resolve, temporal: m_temporal, context: in context, reads: reads);
@@ -119,7 +136,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
     // Ordinary ports follow the slot. History follows its writer, so refresh cached bindings whenever the resolved
     // history handles change, even on a slot whose tables stay the same. The color input's handle is part of the key too,
     // and so are the glass image and tiles, bound only while the frame's glass passes run.
-    private void BindPorts(in RenderGraphPackageRecording recording, nint set, SdfWorldTables tables) {
+    private bool BindPorts(in RenderGraphPackageRecording recording, nint set, SdfWorldTables tables) {
         var slot = recording.Slot;
         var current = recording.Inputs[0].ReadImage(latch: recording.Latch).ImageViewHandle;
         var lit = ((m_litOutput >= 0) ? recording.Outputs[m_litOutput].ReadImage(latch: recording.Latch).ImageViewHandle : tables.StorageFiller.ImageViewHandle);
@@ -143,7 +160,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         if (ReferenceEquals(objA: m_portTables[slot], objB: tables) && (m_portHistory[slot] == history) &&
             ReferenceEquals(objA: m_portGlass[slot].Image, objB: glass.Item1) && ReferenceEquals(objA: m_portGlass[slot].Tiles, objB: glass.Item2) &&
             ReferenceEquals(objA: m_portGlass[slot].Window, objB: glass.Item3) && ReferenceEquals(objA: m_portRateTiles[slot], objB: rateTiles)) {
-            return;
+            return seen;
         }
 
         var bindings = m_context.Services.Bindings;
@@ -186,5 +203,6 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         }
         m_portTables[slot] = tables;
         m_portHistory[slot] = history;
+        return seen;
     }
 }

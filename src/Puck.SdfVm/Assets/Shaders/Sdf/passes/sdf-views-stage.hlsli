@@ -8,7 +8,9 @@
 #include "sdf-views-filter.hlsli"
 #include "sdf-views-lights.hlsli"
 #include "../shade/sdf-transport.hlsli"
+#if !defined(SDF_SHADE_FINAL_ONLY)
 #include "../debug/sdf-debug-views.hlsli"
+#endif
 
 // Whether the view stores its samples' air (SdfWorldPackage.SampleAirWritten): its fragment resolves, so the pass binds
 // a buffer that holds every pixel of the view, where a view that composites its own samples binds the filler, which
@@ -40,7 +42,7 @@ uint2 sdfViewsSampleAirAt(ViewportData view, uint2 pixel, uint viewIndex) {
 // real coverage so the composite can measure the visible sky. A lane past the render extent returns black, which the
 // caller never stores. `sampleAir` receives the sample's air (sdfPackSampleAir) from that one evaluation of the
 // atmosphere, zero for a miss, which a view that resolves stores for its resolve.
-float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out float reactivity, out uint2 sampleAir) {
+float3 sdfViewsStage(SdfPixel p, bool plainBin, bool bypassReady, inout bool shadesPixel, out float coverage, out float reactivity, out uint2 sampleAir) {
     coverage = 0.0;
     reactivity = 0.0;
     sampleAir = uint2(0u, 0u);
@@ -51,23 +53,61 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
     bool shadowFilter = sdfViewsFiltersShadows(p.viewMode);
     bool edgeSearch = sdfViewsSearchesEdges(p.viewMode);
     SdfSurfaceSample s = (SdfSurfaceSample)0;
-    // The record's hit (every hit the surface pass writes is a mesh's), resolved through the mesh hit door; a hit the door
-    // rejects shades as a miss.
     SdfMeshHit meshHit = (SdfMeshHit)0;
+    SdfShadeBinding shadeBinding = (SdfShadeBinding)0;
+#if defined(SDF_SHADE_FINAL_ONLY)
+    bool useFinalShading = true;
+#else
+    bool useFinalShading = worldFinalShadingMode(p.viewMode);
+#endif
+    bool curvatureShading = worldCurvatureShadingEnabled();
+    float3 surfacePoint = float3(0.0, 0.0, 0.0);
+    int material = -1;
+#ifdef SDF_VIEWS_BINNED
+    // Binned kernels have no group barriers in views stage: reject non-owned pixels using only the lightweight
+    // visibility header before decoding the full sample, resolving mesh hit tables, or reading tile light headers.
+    if (!p.active || !shadesPixel) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    uint visRecord = worldVisibilityRecord(p.pixel, p.viewIndex);
+    SdfVisibility vis = sdfLoadVisibility(visRecord);
+    bool visHit = sdfVisibilityHit(vis);
+    if (!plainBin) {
+#if defined(SDF_SHADE_FINAL_ONLY)
+        shadesPixel = sdfShadeOwnsBinding((visHit ? vis.material : -1), SDF_SHADE_READY_VIEWS_BINNED, shadeBinding);
+#else
+        if (bypassReady) {
+            shadeBinding = sdfShadeBinding(visHit ? vis.material : -1);
+            shadesPixel = true;
+        } else {
+            shadesPixel = sdfShadeOwnsBinding((visHit ? vis.material : -1), SDF_SHADE_READY_VIEWS_BINNED, shadeBinding);
+        }
+#endif
+        if (!shadesPixel) {
+            return float3(0.0, 0.0, 0.0);
+        }
+    }
+    if (visHit) {
+        s = sdfLoadSurfaceSample(visRecord);
+        if (s.hit) {
+            s.hit = sdfMeshResolveHit(s.meshDraw, s.meshTriangle, meshHit);
+        }
+    }
+    surfacePoint = sdfPixelSurfacePoint(p, s.t);
+    material = s.material;
+    SdfLightList lights = sdfViewsTileLights(p, useFinalShading, (s.hit && (material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
+#else
     if (p.active && shadesPixel) {
         s = sdfLoadSurfaceSample(worldVisibilityRecord(p.pixel, p.viewIndex));
         if (s.hit) {
             s.hit = sdfMeshResolveHit(s.meshDraw, s.meshTriangle, meshHit);
         }
     }
-    bool useFinalShading = worldFinalShadingMode(p.viewMode);
-    bool curvatureShading = worldCurvatureShadingEnabled();
-    float3 surfacePoint = sdfPixelSurfacePoint(p, s.t);
-    int material = s.material;
+    surfacePoint = sdfPixelSurfacePoint(p, s.t);
+    material = s.material;
     // The view's mode and levers are uniform across the group, so every lane of an unsplit kernel reaches the tile's
     // barriers or none does. The edge search and the filter finish in the tile's group memory before the light lists take
     // it (sdf-views-tile.hlsli).
-#ifndef SDF_VIEWS_BINNED
     uint edgeWord = SdfViewsEdgesNone;
 
     if (edgeSearch) {
@@ -85,21 +125,17 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
             s.shadowTint = (shadowFilter ? tint : s.shadowTint);
         }
     }
-#endif
     // A screen's face walks no light (sdfLightStage), so it joins neither the tile's boxes nor its seen lights; the
     // filter pass of a binned view passes the same (sdf-world-views-filter.comp.hlsl).
     SdfLightList lights = sdfViewsTileLights(p, useFinalShading, (s.hit && (material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
 
     // All lanes have passed the unsplit tile's barriers. Only the permutation owning this pixel may shade or store it.
-#ifdef SDF_VIEWS_BINNED
-    shadesPixel = shadesPixel && sdfShadeOwnsMaterial(s.hit ? material : -1, SDF_SHADE_READY_VIEWS_BINNED);
-#else
-    shadesPixel = shadesPixel && sdfShadeOwnsMaterial(s.hit ? material : -1, SDF_SHADE_READY_VIEWS);
-#endif
+    shadesPixel = shadesPixel && sdfShadeOwnsBinding(s.hit ? material : -1, SDF_SHADE_READY_VIEWS, shadeBinding);
 
     if (!p.active || !shadesPixel) {
         return float3(0.0, 0.0, 0.0);
     }
+#endif
 
 #ifdef SDF_VIEWS_BINNED
     if ((ambientFilter || shadowFilter) && s.hit) {
@@ -122,6 +158,7 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
     // search otherwise, and none in a view no program of which reads one.
     SdfShadeEdges edges = sdfShadeNoEdges();
 
+#if !defined(SDF_SHADE_EMPTY) && defined(SDF_SHADE_USES_EDGES)
     if (edgeSearch && s.hit) {
 #ifdef SDF_VIEWS_BINNED
         edges = sdfViewsEdgesUnpack(sdfViewsFilterRecords[sdfViewsFilterRecord(p.pixel, p.viewIndex) + 2u]);
@@ -129,9 +166,14 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
         edges = sdfViewsEdgesUnpack(edgeWord);
 #endif
     }
+#endif
 
-    float3 color = sdfLightStage(p, s, meshHit, surfacePoint, useFinalShading, curvatureShading, material, lights, edges, coverage, reactivity);
+    float3 color = sdfLightStage(p, s, meshHit, surfacePoint, useFinalShading, curvatureShading, material, lights, edges, shadeBinding, coverage, reactivity);
+#if defined(SDF_SHADE_FINAL_ONLY)
+    float3 viewColor = color;
+#else
     float3 viewColor = sdfDebugView(p, s, color);
+#endif
     // The atmosphere along the sample's ray to its surface, evaluated once for the transmittance below and the air the
     // resolve reads.
     float transmittance = 1.0;
@@ -143,12 +185,14 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
         sampleAir = sdfPackSampleAir(air, s.t);
     }
 
+#if !defined(SDF_SHADE_FINAL_ONLY)
     if (!sdfDebugComposesFinal((uint)p.viewMode) && (p.viewMode != SDF_DEBUG_VIEW_SKY_COST)) {
         coverage = 1.0;
 
         // A debug view passes the composite as it is: a mode that keeps the final shading shows it exposed.
         return (worldFinalShadingMode(p.viewMode) ? min((viewColor * passGroup.exposure), SDF_LUMINANCE_CEILING) : viewColor);
     }
+#endif
 
     // The view's screen fidelity clears the atmosphere's hold on what the view shows, so a framed screen's pixels leave
     // as the glass shaded them (SdfViewSnapshot.ScreenFidelity); the composite clears the in-scatter by the same share.

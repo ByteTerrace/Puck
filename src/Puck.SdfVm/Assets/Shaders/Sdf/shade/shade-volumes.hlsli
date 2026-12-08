@@ -44,7 +44,11 @@ struct SdfVolumeData {
     float fade;         // the power of the remaining axial share a flow's density falls by
     float noiseScale;   // the noise-cell size in world units
     float noiseDepth;   // the share of a flow's density its noise modulates
-    float4 ramp[4];
+    // Scalar stops rather than float4[4] avoid 64 B/thread local-memory spill in sdf-composite.
+    float4 ramp0;
+    float4 ramp1;
+    float4 ramp2;
+    float4 ramp3;
 };
 SdfVolumeData sdfLoadVolume(uint index) {
     uint b = index * SDF_VOLUME_VECTORS_PER_ENTRY;
@@ -68,7 +72,10 @@ SdfVolumeData sdfLoadVolume(uint index) {
     v.lightSide = sdfVolumes[b + 14u].xyz;
     float4 r11 = sdfVolumes[b + 11u];
     v.spread = r11.x; v.fade = r11.y; v.noiseScale = r11.z; v.noiseDepth = r11.w;
-    [unroll] for (uint i = 0u; i < 4u; i++) v.ramp[i] = sdfVolumes[b + 6u + i];
+    v.ramp0 = sdfVolumes[b + 6u];
+    v.ramp1 = sdfVolumes[b + 7u];
+    v.ramp2 = sdfVolumes[b + 8u];
+    v.ramp3 = sdfVolumes[b + 9u];
     return v;
 }
 // Transforms a world point/direction into the volume's own frame: first undo the riding dynamic slot's rigid
@@ -125,16 +132,40 @@ float2 sdfVolumeSlabInterval(float3 localOrigin, float3 localDirection, float3 h
     return float2(max(tMin.x, max(tMin.y, tMin.z)), min(tMax.x, min(tMax.y, tMax.z)));
 }
 
+// Slab interval from only the volume's first three transform/extent rows, avoiding full 15-vector loads during ranking.
+float2 sdfVolumeBoundsInterval(uint index, float3 rayOrigin, float3 rayDirection) {
+    uint b = index * SDF_VOLUME_VECTORS_PER_ENTRY;
+    float4 r0 = sdfVolumes[b];
+    float4 rotation = sdfVolumes[b + 1u];
+    float3 halfExtent = sdfVolumes[b + 2u].xyz;
+    int dynamicSlot = (int)r0.w;
+    float3 p = rayOrigin;
+    float3 d = rayDirection;
+
+    if (dynamicSlot != SDF_TRANSFORM_SLOT_NONE) {
+        uint slot = (uint)dynamicSlot;
+        float4 dynamicPosition = sdfDynamicTransforms[(3u * slot)];
+        float4 dynamicOrientation = sdfDynamicTransforms[((3u * slot) + 1u)];
+
+        p = rotatePointByInverseQuaternion((p - dynamicPosition.xyz), dynamicOrientation);
+        d = rotatePointByInverseQuaternion(d, dynamicOrientation);
+    }
+    p = rotatePointByInverseQuaternion((p - r0.xyz), rotation);
+    d = rotatePointByInverseQuaternion(d, rotation);
+    return sdfVolumeSlabInterval(p, d, halfExtent);
+}
+
 // Density selects color at each local sample, before emission/absorption integration.
 float3 sdfVolumeRamp(SdfVolumeData v, float density) {
-    float3 color = v.ramp[0].rgb;
-    // Unrolled to the ramp's length and guarded, so every index is a constant: NVIDIA's Vulkan compiler keeps a
-    // dynamically indexed local array in per-thread memory, and DXC's SPIR-V unroller keeps a loop with a break rolled.
-    [unroll] for (uint i = 1u; i < 4u; i++) {
-        if (i < v.rampCount) {
-            float blend = saturate((density - v.ramp[i - 1u].w) / (v.ramp[i].w - v.ramp[i - 1u].w));
-            color = lerp(color, v.ramp[i].rgb, blend);
-        }
+    float3 color = v.ramp0.rgb;
+    if (1u < v.rampCount) {
+        color = lerp(color, v.ramp1.rgb, saturate((density - v.ramp0.w) / (v.ramp1.w - v.ramp0.w)));
+    }
+    if (2u < v.rampCount) {
+        color = lerp(color, v.ramp2.rgb, saturate((density - v.ramp1.w) / (v.ramp2.w - v.ramp1.w)));
+    }
+    if (3u < v.rampCount) {
+        color = lerp(color, v.ramp3.rgb, saturate((density - v.ramp2.w) / (v.ramp3.w - v.ramp2.w)));
     }
     return color;
 }
@@ -235,7 +266,10 @@ void sdfVolumeTileBegin(uint lane) {
 }
 // Widens the cone about `axis` (unit, the same for every lane of the group) to hold the lane's ray `direction`.
 void sdfVolumeTileBound(float3 axis, float3 direction) {
-    InterlockedMin(sdfVolumeTileCosine, asuint(clamp(dot(axis, direction), -1.0, 1.0) + 2.0));
+    uint laneMin = WaveActiveMin(asuint(clamp(dot(axis, direction), -1.0, 1.0) + 2.0));
+    if (WaveIsFirstLane()) {
+        InterlockedMin(sdfVolumeTileCosine, laneMin);
+    }
 }
 // Marks the volumes whose bounding sphere meets the cone from `origin` about `axis` within `farDistance`. A volume riding a
 // dynamic slot is placed as sdfVolumeLocalPoint places it.
@@ -250,9 +284,20 @@ void sdfVolumeTileCull(uint lane, uint lanes, float3 origin, float3 axis, float 
         if (all(halfExtent <= 0.0)) {
             continue;
         }
+        float4 r4 = sdfVolumes[b + 4u];
+        if ((r4.x <= 0.0) && (r4.y <= 0.0)) {
+            continue;
+        }
+        int dynamicSlot = (int)r0.w;
+        int intensityLane = (int)sdfVolumes[b + 5u].x;
+        if (intensityLane >= 0) {
+            float4 slotLanes = ((dynamicSlot != SDF_TRANSFORM_SLOT_NONE) ? sdfDynamicTransforms[(3u * (uint)dynamicSlot) + 2u] : float4(0.0, 0.0, 0.0, 0.0));
+            if (sdfLane(slotLanes, (uint)intensityLane) <= 0.0) {
+                continue;
+            }
+        }
 
         float3 center = r0.xyz;
-        int dynamicSlot = (int)r0.w;
 
         if (dynamicSlot != SDF_TRANSFORM_SLOT_NONE) {
             uint slot = (uint)dynamicSlot;
@@ -315,8 +360,7 @@ float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance
         [loop] while (bits != 0u) {
             uint bit = firstbitlow(bits);
             bits &= (bits - 1u);
-            SdfVolumeData v = sdfLoadVolume((word * 32u) + bit);
-            float2 interval = sdfVolumeSlabInterval(sdfVolumeLocalPoint(v, rayOrigin), sdfVolumeLocalDirection(v, rayDirection), v.halfExtent);
+            float2 interval = sdfVolumeBoundsInterval((word * 32u) + bit, rayOrigin, rayDirection);
 
             if (min(interval.y, spanEnd) > max(interval.x, nearDistance)) {
                 meets |= ((word == 0u) ? uint2((1u << bit), 0u) : uint2(0u, (1u << bit)));
@@ -332,8 +376,7 @@ float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance
             [loop] while (bits != 0u) {
                 uint index = ((word * 32u) + firstbitlow(bits));
                 bits &= (bits - 1u);
-                SdfVolumeData v = sdfLoadVolume(index);
-                float2 interval = sdfVolumeSlabInterval(sdfVolumeLocalPoint(v, rayOrigin), sdfVolumeLocalDirection(v, rayDirection), v.halfExtent);
+                float2 interval = sdfVolumeBoundsInterval(index, rayOrigin, rayDirection);
                 bool beforeCursor = interval.x < previousNear || (interval.x == previousNear && index < previousIndex);
                 bool nearerChoice = interval.x > selectedNear || (interval.x == selectedNear && index > selected);
                 if (beforeCursor && (selected == SDF_MAX_VOLUMES || nearerChoice)) {

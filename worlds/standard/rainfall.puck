@@ -121,14 +121,13 @@ shade template pooled(
     let turn = clock * ringTurns
     let drift = (0 < flowStrength) ? (0 < falling ? [
       field(flux[0], surface.position)
-      0
       field(flux[1], surface.position)
-    ] * flowStrength : [0, 0, 0]) : [0, 0, 0]
+    ] * flowStrength : [0, 0]) : [0, 0]
     let travel = drift / max(1, length(drift))
     let slope = 0 < falling ? (0 < dot(travel, travel) ? gradient(
       surface.position,
-      q => rainFlowRing([q.x, 0, q.z] / ringSize, seed + uint(1), turn, travel)
-    ) : gradient(surface.position, q => rainRing([q.x, 0, q.z] / ringSize, seed + uint(1), turn))) : [0, 0, 0]
+      q => rainFlowRing([q.x, q.z] / ringSize, seed + uint(1), turn, travel)
+    ) : gradient(surface.position, q => rainRing([q.x, q.z] / ringSize, seed + uint(1), turn))) : [0, 0, 0]
     // The film darkened the row by `amount`; a pool darkens it as a soaked surface whatever the film reached.
     albedo: material.albedo * (mix(1, darken, max(amount, pool)) / mix(1, darken, amount))
     roughness: mix(material.roughness, poolRoughness, pool)

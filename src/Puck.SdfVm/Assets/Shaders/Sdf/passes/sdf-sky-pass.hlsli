@@ -91,7 +91,7 @@ ViewportData sdfSkyPassView() {
 // texel never darkens the sky. False when the sky evaluated none of them. With equal output and field grids each pixel reads its
 // own texel alone. The base is read at every tap and counts its load in the lowest run's row; each upper run
 // reads the upper images holding its six half floats (its scale, then its offset) and counts them in its own row.
-bool sdfSkyPassRuns(uint2 pixel, out float3 base, out float3 scales[SDF_SKY_MAX_UPPER_FIELD_RUNS], out float3 offsets[SDF_SKY_MAX_UPPER_FIELD_RUNS]) {
+bool sdfSkyPassRuns(uint2 pixel, out float3 base, out SdfSkyUpperRuns runs) {
     int2 grid = int2(passGroup.skyFieldExtent);
     float2 position = ((((float2(pixel) + 0.5) * float2(grid)) / float2(passGroup.extent)) - 0.5);
     int2 origin = int2(floor(position));
@@ -100,10 +100,10 @@ bool sdfSkyPassRuns(uint2 pixel, out float3 base, out float3 scales[SDF_SKY_MAX_
     float total = 0.0;
 
     base = float3(0.0, 0.0, 0.0);
-    [unroll] for (uint run = 0u; (run < SDF_SKY_MAX_UPPER_FIELD_RUNS); run++) {
-        scales[run] = float3(0.0, 0.0, 0.0);
-        offsets[run] = float3(0.0, 0.0, 0.0);
-    }
+    runs.s0 = float3(0.0, 0.0, 0.0);
+    runs.o0 = float3(0.0, 0.0, 0.0);
+    runs.s1 = float3(0.0, 0.0, 0.0);
+    runs.o1 = float3(0.0, 0.0, 0.0);
     [unroll] for (uint i = 0u; i < 4u; i++) {
         int2 corner = int2((int)(i & 1u), (int)(i >> 1u));
         float weight = (lerp((1.0 - fraction.x), fraction.x, (float)corner.x) * lerp((1.0 - fraction.y), fraction.y, (float)corner.y));
@@ -125,14 +125,14 @@ bool sdfSkyPassRuns(uint2 pixel, out float3 base, out float3 scales[SDF_SKY_MAX_
                 float4 upper1 = skyUpper1.Load(tap);
 
                 sdfCountSky(1u, 0u, 0u, 0u, 0u, 2u);
-                scales[0] += (weight * upper0.xyz);
-                offsets[0] += (weight * float3(upper0.w, upper1.xy));
+                runs.s0 += (weight * upper0.xyz);
+                runs.o0 += (weight * float3(upper0.w, upper1.xy));
                 if (upper > 1u) {
                     float4 upper2 = skyUpper2.Load(tap);
 
                     sdfCountSky(2u, 0u, 0u, 0u, 0u, 1u);
-                    scales[1] += (weight * float3(upper1.zw, upper2.x));
-                    offsets[1] += (weight * upper2.yzw);
+                    runs.s1 += (weight * float3(upper1.zw, upper2.x));
+                    runs.o1 += (weight * upper2.yzw);
                 }
             }
             total += weight;
@@ -141,15 +141,16 @@ bool sdfSkyPassRuns(uint2 pixel, out float3 base, out float3 scales[SDF_SKY_MAX_
     if (total <= 0.0) {
         return false;
     }
-    base /= total;
+    float invTotal = (1.0 / total);
+    base *= invTotal;
     if (passGroup.debugMode == SDF_DEBUG_VIEW_SKY_COST) {
         sdfSkyCost += base;
         base = float3(0.0, 0.0, 0.0);
     }
-    [unroll] for (uint summary = 0u; (summary < SDF_SKY_MAX_UPPER_FIELD_RUNS); summary++) {
-        scales[summary] = ((summary < upper) ? (scales[summary] / total) : float3(1.0, 1.0, 1.0));
-        offsets[summary] = ((summary < upper) ? (offsets[summary] / total) : float3(0.0, 0.0, 0.0));
-    }
+    runs.s0 = ((upper > 0u) ? (runs.s0 * invTotal) : float3(1.0, 1.0, 1.0));
+    runs.o0 = ((upper > 0u) ? (runs.o0 * invTotal) : float3(0.0, 0.0, 0.0));
+    runs.s1 = ((upper > 1u) ? (runs.s1 * invTotal) : float3(1.0, 1.0, 1.0));
+    runs.o1 = ((upper > 1u) ? (runs.o1 * invTotal) : float3(0.0, 0.0, 0.0));
 
     return true;
 }

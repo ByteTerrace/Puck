@@ -202,6 +202,37 @@ public sealed partial class SdfWorldTables {
 
         return MathF.Max(x: frame.DynamicTransforms[volume.DynamicSlot].Lanes[lane], y: 0f);
     }
+    // Whether any bounded medium in `frame` carries positive lane gain, positive emission or extinction, and a posed
+    // world box intersecting `view`'s frustum (SdfMeshCull.Of). When false, shadeVolumes is a no-op for the view and
+    // SdfSkyRecorder can dispatch the spill-free SdfKernel.CompositeFinal.
+    internal static bool HasActiveVolumesForView(SdfFrame frame, in SdfViewSnapshot view, uint width, uint height) {
+        var volumes = frame.Volumes;
+
+        if (volumes.Count == 0) { return false; }
+        SdfMeshCull? cull = null;
+
+        for (var index = 0; (index < volumes.Count); index++) {
+            var volume = volumes[index];
+
+            if (((volume.Intensity <= 0f) && (volume.Extinction <= 0f)) || (VolumeGainOf(frame: frame, volume: in volume) <= 0f)) {
+                continue;
+            }
+            if (volume.PosedBy(transforms: frame.DynamicTransforms) is not { } posed) {
+                continue;
+            }
+            var box = SdfMeshBox.Turned(center: Vector3.Zero, half: volume.HalfExtent, offset: posed.Center, turn: Quaternion.Normalize(value: posed.Rotation));
+
+            if (cull is null) {
+                var camera = view.Camera;
+
+                cull = SdfMeshCull.Of(camera: in camera, far: view.FarDistanceOf(sceneDistance: frame.FarDistance), height: height, width: width);
+            }
+            if (cull.Value.Keeps(box: box)) {
+                return true;
+            }
+        }
+        return false;
+    }
     private void PackVolumes(SdfFrame frame) {
         Array.Clear(array: m_volumeScratch);
 

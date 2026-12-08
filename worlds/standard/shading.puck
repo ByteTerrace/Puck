@@ -204,7 +204,7 @@ shade template relief(height, amount = 1, structural steepest = 1.2, structural 
 shade template domed(size, depth, seed, structural steepest = 1.2) {
   surface {
     let near = shadeFade(surface.footprint / size)
-    let slope = 0 < near ? gradient(surface.position, q => shadeDomes([q.x, 0, q.z] / size, seed)) : [0, 0, 0]
+    let slope = 0 < near ? gradient(surface.position, q => shadeDomes([q.x, q.z] / size, seed)) : [0, 0, 0]
     normal: 0 < near ? tilt(surface.normal, slope * -(depth * near), steepest) : surface.normal
   }
 }

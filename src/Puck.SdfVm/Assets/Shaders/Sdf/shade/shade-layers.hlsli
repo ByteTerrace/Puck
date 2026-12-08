@@ -22,17 +22,18 @@ void applyInset(float3 position, float3 normal, float3 ray, int materialId, inou
     float radius = length(uv);
     float phase = (float)sdfPcg3d(uint3(asuint(inset.modulation.y), 0u, 0u)).x * SDF_INV_2POW32 * 2.0 * SDF_PI;
     radius *= 1.0 + inset.controls.w * sin(atan2(uv.y, uv.x) * inset.modulation.x + phase);
-    float3 color = inset.stops[0].rgb;
-    // Unrolled to the array's length and guarded, so every index is a constant: NVIDIA's Vulkan compiler keeps a
-    // dynamically indexed local array in per-thread memory, and DXC's SPIR-V unroller keeps a loop with a break rolled.
-    [unroll] for (uint i = 1u; i < 4u; i++) {
-        if (i < count) {
-            float4 left = inset.stops[i - 1u];
-            float4 right = inset.stops[i];
-            float width = max((right.w - left.w) * inset.controls.z, 1.0e-6);
-            float blend = smoothstep(right.w - width, right.w, radius);
-            color = lerp(color, right.rgb, blend);
-        }
+    float3 color = inset.stop0.rgb;
+    if (1u < count) {
+        float width = max((inset.stop1.w - inset.stop0.w) * inset.controls.z, 1.0e-6);
+        color = lerp(color, inset.stop1.rgb, smoothstep(inset.stop1.w - width, inset.stop1.w, radius));
+    }
+    if (2u < count) {
+        float width = max((inset.stop2.w - inset.stop1.w) * inset.controls.z, 1.0e-6);
+        color = lerp(color, inset.stop2.rgb, smoothstep(inset.stop2.w - width, inset.stop2.w, radius));
+    }
+    if (3u < count) {
+        float width = max((inset.stop3.w - inset.stop2.w) * inset.controls.z, 1.0e-6);
+        color = lerp(color, inset.stop3.rgb, smoothstep(inset.stop3.w - width, inset.stop3.w, radius));
     }
     material.albedo = color;
 }

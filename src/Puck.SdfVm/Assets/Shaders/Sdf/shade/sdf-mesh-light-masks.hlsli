@@ -55,6 +55,7 @@ bool sdfMeshProbeSeesLight(uint mask, uint rank) {
     }
     return ((sdfMeshIrradianceLights[mask + ((rank - 1u) >> 5u)] & (1u << ((rank - 1u) & 31u))) == 0u);
 }
+#if !defined(SDF_VIEWS_PROBES_SLOTS_ONLY)
 // The visibility of a light of the lights table at the surface (a traced point or spot light, or a shadowing directional
 // in a view with no cascade): the weight of the gathered probes read bounded by their measured reach whose centre sees
 // it, so a fixture lights nothing through the wall or slab between them and its light scales with the measured share of
@@ -84,4 +85,5 @@ float sdfMeshLightVisibility(SdfMeshProbes probes, uint lightIndex) {
 
     return visible;
 }
+#endif
 #endif

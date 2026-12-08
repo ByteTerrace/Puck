@@ -23,6 +23,7 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
     private SdfWorldPipelines? m_lease;
     private GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>? m_regionCopy;
     private GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>? m_meshRaster;
+    private GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>? m_meshSolidRaster;
     private GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>? m_shadowRaster;
     private GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>? m_shadowEntryRaster;
     private GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>? m_shadowExitRaster;
@@ -96,6 +97,7 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
         m_lease = leases.Set;
         m_regionCopy = leases.RegionCopy;
         m_meshRaster = leases.MeshRaster;
+        m_meshSolidRaster = leases.MeshSolidRaster;
         m_shadowRaster = leases.ShadowRaster;
         m_shadowEntryRaster = leases.ShadowEntryRaster;
         m_shadowExitRaster = leases.ShadowExitRaster;
@@ -140,6 +142,7 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
 
         waited |= m_regionCopy!.WaitFinished(cancellationToken: cancellationToken);
         waited |= m_meshRaster!.WaitFinished(cancellationToken: cancellationToken);
+        waited |= m_meshSolidRaster!.WaitFinished(cancellationToken: cancellationToken);
         waited |= m_shadowRaster!.WaitFinished(cancellationToken: cancellationToken);
         waited |= m_shadowEntryRaster!.WaitFinished(cancellationToken: cancellationToken);
         waited |= m_shadowExitRaster!.WaitFinished(cancellationToken: cancellationToken);
@@ -168,6 +171,8 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
         m_regionCopy = null;
         m_meshRaster?.Release(retired: retired);
         m_meshRaster = null;
+        m_meshSolidRaster?.Release(retired: retired);
+        m_meshSolidRaster = null;
         m_shadowRaster?.Release(retired: retired);
         m_shadowRaster = null;
         m_shadowEntryRaster?.Release(retired: retired);
@@ -239,6 +244,7 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
                 arg1: pipelines,
                 arg2: new SdfWorldPassPipelines(
                     MeshRaster: new SdfPassPipelineSlot(lease: m_meshRaster!),
+                    MeshSolidRaster: new SdfPassPipelineSlot(lease: m_meshSolidRaster!),
                     RegionCopy: RegionCopy!,
                     ShadowRaster: new SdfPassPipelineSlot(lease: m_shadowRaster!),
                     ShadowEntryRaster: new SdfPassPipelineSlot(lease: m_shadowEntryRaster!),
@@ -319,6 +325,7 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
         }
 
         GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>? meshRaster = null;
+        GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>? meshSolidRaster = null;
         GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>? shadowRaster = null;
         GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>? shadowEntryRaster = null;
         GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>? shadowExitRaster = null;
@@ -327,6 +334,7 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
 
         try {
             meshRaster = catalog.MeshRaster.Acquire(device: device);
+            meshSolidRaster = catalog.MeshRaster.AcquireSolid(device: device);
             shadowRaster = catalog.MeshRaster.AcquireShadow(device: device);
             shadowEntryRaster = catalog.MeshRaster.AcquireShadow(device: device, cull: GpuCullMode.Back);
             shadowExitRaster = catalog.MeshRaster.AcquireShadow(device: device, cull: GpuCullMode.Front);
@@ -335,6 +343,7 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
 
             return new Leases(
                 MeshRaster: meshRaster,
+                MeshSolidRaster: meshSolidRaster,
                 RegionCopy: regionCopy,
                 Set: set,
                 ShadowRaster: shadowRaster,
@@ -350,6 +359,7 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
             shadowExitRaster?.Release();
             shadowGlassRaster?.Release();
             shadowRaster?.Release();
+            meshSolidRaster?.Release();
             meshRaster?.Release();
             regionCopy.Release();
             set.Dispose();
@@ -358,11 +368,12 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
     }
 
     // The leases one acquire takes.
-    private sealed record Leases(SdfWorldPipelines Set, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> RegionCopy, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> MeshRaster, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> ShadowRaster, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> ShadowEntryRaster, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> ShadowExitRaster, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> ShadowGlassRaster, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> GlassRaster, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> Occlusion) {
+    private sealed record Leases(SdfWorldPipelines Set, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> RegionCopy, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> MeshRaster, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> MeshSolidRaster, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> ShadowRaster, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> ShadowEntryRaster, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> ShadowExitRaster, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> ShadowGlassRaster, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> GlassRaster, GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> Occlusion) {
         public void Release() {
             Set.Dispose();
             RegionCopy.Release();
             MeshRaster.Release();
+            MeshSolidRaster.Release();
             ShadowRaster.Release();
             ShadowEntryRaster.Release();
             ShadowExitRaster.Release();
@@ -373,6 +384,6 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
     }
 }
 // The pass pipelines an engine takes beside its set: the region copy its uploads record with, built, and as slots a frame
-// waits for (SdfPassPipelineSlot), its mesh pass, the shadow cascades' opaque depth, exit layer and glass extinction
+// waits for (SdfPassPipelineSlot), its mesh pass (discard-capable and early-depth solid), the shadow cascades' opaque depth, exit layer and glass extinction
 // passes, the glass pass and the mesh pass's occlusion kernel.
-internal readonly record struct SdfWorldPassPipelines(IGpuComputePipeline RegionCopy, SdfPassPipelineSlot MeshRaster, SdfPassPipelineSlot ShadowRaster, SdfPassPipelineSlot ShadowEntryRaster, SdfPassPipelineSlot ShadowExitRaster, SdfPassPipelineSlot ShadowGlassRaster, SdfPassPipelineSlot GlassRaster, SdfPassPipelineSlot Occlusion);
+internal readonly record struct SdfWorldPassPipelines(IGpuComputePipeline RegionCopy, SdfPassPipelineSlot MeshRaster, SdfPassPipelineSlot MeshSolidRaster, SdfPassPipelineSlot ShadowRaster, SdfPassPipelineSlot ShadowEntryRaster, SdfPassPipelineSlot ShadowExitRaster, SdfPassPipelineSlot ShadowGlassRaster, SdfPassPipelineSlot GlassRaster, SdfPassPipelineSlot Occlusion);

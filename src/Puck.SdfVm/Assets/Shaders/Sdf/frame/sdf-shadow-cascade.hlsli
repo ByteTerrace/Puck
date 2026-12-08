@@ -156,12 +156,17 @@ float sdfShadowCoverSheltered(float3 position, float3 face) {
 
     float2 texel = sdfMeshCascadeTexel(plane, texels);
     float invSide = (1.0 / texels);
-    float covered = 0.0;
+    // Test one opposing diagonal pair first: open-sky and deep-roof interiors return after two gathers instead of four.
+    float t0 = sdfShadowCoverQuad(c, invSide, (texel + float2(-0.75, -0.75)), depth);
+    float t3 = sdfShadowCoverQuad(c, invSide, (texel + float2(0.75, 0.75)), depth);
 
-    [unroll]
-    for (uint tap = 0u; (tap < 4u); tap++) {
-        covered += sdfShadowCoverQuad(c, invSide, (texel + ((sdfMeshShadowCornerOffset(tap) - 0.5) * 1.5)), depth);
+    if ((t0 == t3) && ((t0 == 0.0) || (t0 == 1.0))) {
+        return t0;
     }
-    return (0.25 * covered);
+
+    float t1 = sdfShadowCoverQuad(c, invSide, (texel + float2(0.75, -0.75)), depth);
+    float t2 = sdfShadowCoverQuad(c, invSide, (texel + float2(-0.75, 0.75)), depth);
+
+    return (0.25 * ((t0 + t1) + (t2 + t3)));
 }
 #endif

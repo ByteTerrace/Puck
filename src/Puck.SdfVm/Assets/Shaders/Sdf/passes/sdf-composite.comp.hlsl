@@ -46,20 +46,24 @@
 #include "Shared/transfer.hlsli"
 #include "Shared/low-discrepancy.hlsli"
 #include "sdf-sky-pass.hlsli"
+#if !defined(SDF_COMPOSITE_LEAN)
 #include "../shade/shade-volumes.hlsli"
+#include "../frame/sdf-form-band.hlsli"
+#include "../shade/sdf-grid.hlsli"
+#endif
 #include "../frame/sdf-glass-sky-filter.hlsli"
 #include "../frame/sdf-glass-tiles.hlsli"
-#include "../frame/sdf-form-band.hlsli"
 #include "../frame/sdf-particle-light.hlsli"
-#include "../shade/sdf-grid.hlsli"
 
 // The most taps the particles behind frosted glass are read with.
 #define SDF_COMPOSITE_BEHIND_TAPS 8u
 
+#if !defined(SDF_COMPOSITE_LEAN)
 // Whether the view shows a field view: the proximity view, or a slicing plane (passGroup.fieldStyle.z).
 bool sdfFieldShown() {
     return or((passGroup.debugMode == SDF_DEBUG_VIEW_PROXIMITY), (passGroup.fieldStyle.z > 0.0));
 }
+#endif
 // The render pixel under an output pixel.
 uint2 sdfRenderPixelOf(uint2 pixel) {
     uint2 grid = max(passGroup.imageExtent, uint2(1u, 1u));
@@ -107,6 +111,7 @@ float3 sdfCompositeParticlesBehind(uint2 pixel) {
     }
     return (through.transmission * (sum / float(taps)));
 }
+#if !defined(SDF_COMPOSITE_LEAN)
 // The field views over a composited, display-referred pixel: the proximity view dims the scene, then the field pass's
 // word at the render pixel under the output pixel covers it by its share. A view whose graph has not yet taken the field
 // pass binds the tables' dummy, which holds no word for the pixel.
@@ -129,6 +134,7 @@ float3 sdfFieldOver(float3 color, uint2 pixel) {
 
     return lerp(color, field, ((float)(word >> 24) / 255.0));
 }
+#endif
 
 // The factor the local adaptation scales a view's sky share by: one where the sky's brightest already lies at or below
 // white under the view's exposure, and one for a view a window shows, whose output is not display-referred (the view
@@ -173,9 +179,14 @@ bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float cov
 
     float4 litColor = sdfSkyPassLit(int2(id.xy));
     float3 color = litColor.rgb;
+#if defined(SDF_COMPOSITE_LEAN)
+    const bool geometryOnly = false;
+    {
+#else
     bool geometryOnly = (passGroup.geometryOnly != 0u);
 
     if (or(sdfDebugComposesFinal(passGroup.debugMode), (passGroup.debugMode == SDF_DEBUG_VIEW_SKY_COST))) {
+#endif
         ViewportData view = sdfSkyPassView();
         float3 direction = sdfSkyPassDirection(view, id.xy);
         float3 origin = view.position.xyz;
@@ -224,58 +235,71 @@ bool sdfCompositePixel(uint3 id, uint2 volumes, out float exposed, out float cov
         }
         if (!geometryOnly && (coverage < 1.0)) {
             float3 base;
-            float3 scales[SDF_SKY_MAX_UPPER_FIELD_RUNS];
-            float3 offsets[SDF_SKY_MAX_UPPER_FIELD_RUNS];
-            bool summarized = sdfSkyPassRuns(id.xy, base, scales, offsets);
+            SdfSkyUpperRuns runs;
+            bool summarized = sdfSkyPassRuns(id.xy, base, runs);
 
-            sky = (sdfSkyCompose(direction, summarized, base, scales, offsets) * sdfSkyPeakGain());
+            sky = (sdfSkyCompose(direction, summarized, base, runs) * sdfSkyPeakGain());
             if (sdfAirBeforeSky(direction)) {
                 sky = ((skyAir.transmittance * sky) + (skyAir.weights.x * fogColor) + (skyAir.weights.y * hazeColor) + (skyAir.weights.z * sdfSky[0].MediumColor));
             }
             sky = (((1.0 - coverage) * sky) * sdfCompositeGlassTint(id.xy));
         }
 
-        float far = worldFarDistance(view);
-        float covered;
-
         color = float3(0.0, 0.0, 0.0);
+#if defined(SDF_COMPOSITE_LEAN)
+        color = (surface + sky);
+#else
         if (!geometryOnly || (coverage > 0.0)) {
-            // The far layer has no background share. Integrate the surface through the existing volume helper, then
-            // restore its premultiplication; a missing surface integrates nothing, including bounded media.
-            float3 volumeSurface = (geometryOnly ? (surface / coverage) : surface);
-            float volumeCoverage = (geometryOnly ? 1.0 : coverage);
+            [branch] if (any(volumes != 0u)) {
+                float far = worldFarDistance(view);
+                float volumeCovered;
+                float3 volumeSurface = (geometryOnly ? (surface / coverage) : surface);
+                float volumeCoverage = (geometryOnly ? 1.0 : coverage);
 
-            color = shadeVolumes(volumeSurface, volumeCoverage, ((t > 0.0) ? t : far), sky, origin, direction, worldRayDistanceAt(view, direction, worldNearDistance(view)), far, id.xy, volumes, covered);
-            if (geometryOnly) { color *= coverage; }
-            else if (fidelity > 0.0) { color = lerp(color, (surface + sky), fidelity); }
+                color = shadeVolumes(volumeSurface, volumeCoverage, ((t > 0.0) ? t : far), sky, origin, direction, worldRayDistanceAt(view, direction, worldNearDistance(view)), far, id.xy, volumes, volumeCovered);
+                if (geometryOnly) { color *= coverage; }
+                else if (fidelity > 0.0) { color = lerp(color, (surface + sky), fidelity); }
+            } else {
+                color = (geometryOnly ? surface : (surface + sky));
+            }
         }
+#endif
         // The particles the particle pass found in front of the surface here add their light, over the air and the media,
         // as a light source the bloom spreads (frame/sdf-particle-light.hlsli), and those behind the glass here add theirs
         // through it; the recorder binds the light only while the frame flies any.
         if (!geometryOnly && sdfParticleLightBound()) {
             color += (sdfParticleLightOf((float2(id.xy) + 0.5), SdfParticleLightDirect) + sdfCompositeParticlesBehind(id.xy));
         }
+#if !defined(SDF_COMPOSITE_LEAN)
         if (passGroup.debugMode == SDF_DEBUG_VIEW_SKY_COST) {
             // RGB: layer/atmosphere evaluations / 4, procedural hashes / 64, texture loads / 16.
             color = saturate(sdfSkyCost / float3(4.0, 64.0, 16.0));
         }
+#endif
     }
 
     // The view's exposure maps the luminance it shaded, in nits, to the display before its display pass; a view a
     // window shows applies the window share of it (exposeShare), and the view looking through the window applies the
     // rest of its own; a debug view leaves it as it is, but for a tier view, which is the final image tinted.
+#if defined(SDF_COMPOSITE_LEAN)
+    {
+#else
     if (sdfDebugComposesFinal(passGroup.debugMode)) {
+#endif
         if (!geometryOnly) {
             exposed = (dot(color, PuckRec709Luminance) * max(passGroup.exposure, 0.0));
             covered = saturate(litColor.a);
         }
-        color *= pow(max(passGroup.exposure, 1.0e-12), passGroup.exposeShare);
+        float safeExposure = max(passGroup.exposure, 1.0e-12);
+        color *= ((passGroup.exposeShare == 1.0) ? safeExposure : pow(safeExposure, passGroup.exposeShare));
+#if !defined(SDF_COMPOSITE_LEAN)
         if (and(and(!geometryOnly, (passGroup.exposeShare >= 1.0)), sdfGridShown())) {
             color = sdfGridOver(color, id.xy, sdfRenderPixelOf(id.xy));
         }
         if (and(and(!geometryOnly, (passGroup.exposeShare >= 1.0)), sdfFieldShown())) {
             color = sdfFieldOver(color, id.xy);
         }
+#endif
     }
 
     // The float working color, held within the half-float range it is stored in; the display encode dithers and
@@ -290,6 +314,10 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     for (uint cleared = lane; (cleared <= SDF_EXPOSURE_METER_BINS); cleared += 64u) {
         sdfMeterBins[cleared] = 0u;
     }
+#if defined(SDF_COMPOSITE_LEAN)
+    GroupMemoryBarrierWithGroupSync();
+    uint2 volumeCandidates = uint2(0u, 0u);
+#else
     // The bounded volumes the group's pixels may see (sdfVolumeTileCull), culled once for the group about its rays.
     ViewportData tileView = sdfSkyPassView();
     float3 tileAxis = cameraRayDirection(tileView, ((float2(groupId.xy * 8u) + 4.0) / float2(passGroup.extent)));
@@ -300,17 +328,27 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     GroupMemoryBarrierWithGroupSync();
     sdfVolumeTileCull(lane, 64u, tileView.position.xyz, tileAxis, worldFarDistance(tileView));
     GroupMemoryBarrierWithGroupSync();
+    uint2 volumeCandidates = sdfVolumeTileCandidates();
+#endif
 
     float exposed;
     float covered;
     uint weight = 0u;
     uint coveredWeight = 0u;
 
-    if (sdfCompositePixel(id, sdfVolumeTileCandidates(), exposed, covered) && (exposed >= 0.0)) {
+    if (sdfCompositePixel(id, volumeCandidates, exposed, covered) && (exposed >= 0.0)) {
         weight = sdfMeterWeight(id.xy);
         coveredWeight = (uint)round(covered * (float)weight);
         if (weight != 0u) {
-            InterlockedAdd(sdfMeterBins[sdfMeterBin(exposed)], weight);
+            uint bin = sdfMeterBin(exposed);
+            if (WaveActiveAllEqual(bin)) {
+                uint sumWeight = WaveActiveSum(weight);
+                if (WaveIsFirstLane()) {
+                    InterlockedAdd(sdfMeterBins[bin], sumWeight);
+                }
+            } else {
+                InterlockedAdd(sdfMeterBins[bin], weight);
+            }
         }
     }
     // Every metered pixel adds to the one covered word: the wave sums its lanes and adds once.

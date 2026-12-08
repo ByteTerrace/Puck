@@ -59,7 +59,7 @@ float3 sdfScreenImagePoint(SdfPixel p, int material, float3 surfacePoint, out fl
 // The stage shades with what the views stage resolved before it (sdfViewsStage): the hit the mesh hit door resolved,
 // the hit's surface point, whether the view shades finally, the material the pixel shades with, the cluster light list
 // its walk visits (sdfViewsTileLights), and the pixel's edges (sdf-views-filter.hlsli).
-float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 surfacePoint, bool useFinalShading, bool curvatureShading, int material, SdfLightList lights, SdfShadeEdges edges, out float coverage, out float reactivity) {
+float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 surfacePoint, bool useFinalShading, bool curvatureShading, int material, SdfLightList lights, SdfShadeEdges edges, SdfShadeBinding shadeBinding, out float coverage, out float reactivity) {
     float3 color = float3(0.0, 0.0, 0.0);
 
     coverage = 0.0;
@@ -76,7 +76,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
     bool sampledScreen = false;
     reactivity = ((material >= SDF_SCREEN_MATERIAL) ? 1.0 : 0.0);
 
-#ifdef SDF_SCREEN_SOURCES
+#if defined(SDF_SCREEN_SOURCES) && (SDF_SHADE_ARMS == 0u)
     if (useFinalShading) {
         // A bound screen source wins over both the flat sentinel and the unbound glass: emissive and unlit (the diegetic
         // screen is its own light source, like a real display), drawn through its screen material before the shared
@@ -128,13 +128,20 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             shadowVisibility = s.shadows;
         }
 
+#if SDF_SHADE_ARMS == 0u
         if (material >= SDF_SCREEN_MATERIAL) {
             // The sentinel never indexes the material table. A missing picture contributes zero light, and the
             // authored standby finish supplies the display-referred face.
             float4 standby = passGroup.screenStandby;
             float keyDiffuse = (max(dot(normal, worldKeyDirection()), 0.0) * lerp(1.0, shadowVisibility.x, shadowVisibility.z));
             color = (standby.rgb * lerp(1.0, keyDiffuse, standby.a) / max(passGroup.exposure, 1.0e-12));
-        } else {
+        } else
+#endif
+        {
+#if SDF_SHADE_ARMS == 1u
+            // sdfShadeOwnsBinding already proved this single-arm specialized kernel owns the pixel.
+            shadeBinding.arm = 1u;
+#endif
             float3 layerPoint;
             float3 layerNormal;
             float3 layerRay;
@@ -146,22 +153,30 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
                 ? sdfLoadVisibilityBarycentric(worldVisibilityRecord(p.pixel, p.viewIndex)) : float4(0.0, 0.0, 0.0, 0.0));
             sdfLayerFrame(meshHit, s.frameSlot, surfacePoint, normal, p.rayDirection, barycentric, layerPoint, layerNormal, layerRay, frameRotation, lanes);
             // The paints draw on the albedo before the rest of the material is loaded, so none of it is live across their
-            // shape dispatch.
+            // shape dispatch. Single-program binned kernels that do not read paint.coverage omit paints completely so the
+            // full SDF shape evaluator and glyph atlas are eliminated from register allocation; painted materials run in
+            // the compacted fallback bin.
+            float paintCoverage = 0.0;
+#if defined(SDF_SHADE_OMIT_PAINTS)
+            SdfMaterialData shadeMaterial = sdfMaterialLoad(material);
+#else
             uint paintFirst;
             uint paintCount;
             float3 paintedAlbedo = sdfMaterialPaints(material, paintFirst, paintCount);
 #if defined(SDF_VIEWS_OMIT_MATERIALS)
             paintCount = 0u;
 #endif
-            SdfShadeBinding shadeBinding = sdfShadeBinding(material);
-            float paintCoverage;
-            bool deferPaint = (sdfShadeReadsOf(shadeBinding) & SDF_SHADE_READ_PAINT) != 0u;
-            sdfApplyPaints(surfacePoint, layerPoint, p.pixelFootprint * s.t, paintFirst, paintCount, deferPaint, paintedAlbedo, paintCoverage);
+            [branch] if (paintCount > 0u) {
+                bool deferPaint = (sdfShadeReadsOf(shadeBinding) & SDF_SHADE_READ_PAINT) != 0u;
+                sdfApplyPaints(surfacePoint, layerPoint, p.pixelFootprint * s.t, paintFirst, paintCount, deferPaint, paintedAlbedo, paintCoverage);
+            }
 
             SdfMaterialData shadeMaterial = sdfMaterialLoad(material);
 
             shadeMaterial.albedo = paintedAlbedo;
-            SdfShadeStamp shadeStamp = sdfShadeStamp(shadeMaterial, surfacePoint, layerPoint, normal, p.rayDirection,
+#endif
+            SdfShadeStamp shadeStamp;
+            sdfShadeStamp(shadeStamp, shadeMaterial, surfacePoint, layerPoint, normal, p.rayDirection,
                 s.curvature, p.pixelFootprint * s.t, lanes, 0.0, 0.0, frameRotation, s.frameSlot, meshHit, barycentric, false, (float3x3)0);
             sdfShadeSet_paint_coverage(shadeStamp, paintCoverage);
             sdfShadeSetEdges(shadeStamp, edges);
@@ -173,6 +188,20 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             float revealed;
             // A program's surface phase replaces the material layers; a program that omits it (the standard's `cel`, which
             // only lights and composes) keeps the layers as its surface, so a banded material keeps its wear and flow.
+#if defined(SDF_SHADE_SINGLE_HAS_SURFACE)
+            bool programmed = true;
+            sdfShadeSurfacePhase(shadeBinding, shadeStamp, shadeMaterial, normal, revealed);
+#elif (SDF_SHADE_ARMS == 1u) || defined(SDF_SHADE_EMPTY)
+            bool programmed = false;
+#if defined(SDF_VIEWS_OMIT_MATERIALS)
+            revealed = 0.0;
+#else
+            applyInset(layerPoint, layerNormal, layerRay, material, shadeMaterial);
+            applyWeathering(layerPoint, layerNormal, normal.y, s.curvature, p.pixelFootprint * s.t, lanes, material, shadeMaterial);
+            normal = sdfShadeFlow(surfacePoint, normal, layerPoint, layerNormal, frameRotation, s.frameSlot, meshHit, p.pixelFootprint * s.t,
+                lanes, 0.0, material, shadeMaterial, revealed);
+#endif
+#else
             bool programmed = sdfShadeHas(shadeBinding, 0u);
             if (programmed) {
                 sdfShadeSurfacePhase(shadeBinding, shadeStamp, shadeMaterial, normal, revealed);
@@ -186,10 +215,13 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
                     lanes, 0.0, material, shadeMaterial, revealed);
 #endif
             }
+#endif
             sdfApplyEmissiveLane(lanes, shadeMaterial);
             // The emission as this view shows it, before the shade and a program's compose read it: the share of the
             // view's exposure the material's emissive adaptation follows.
-            shadeMaterial.emissive *= sdfEmissionAdaptationGain(shadeMaterial.emissive, passGroup.exposure, sdfMaterialEmissiveAdaptation(material));
+            if (any(shadeMaterial.emissive > 0.0)) {
+                shadeMaterial.emissive *= sdfEmissionAdaptationGain(shadeMaterial.emissive, passGroup.exposure, sdfMaterialEmissiveAdaptation(material));
+            }
             sdfShadeSurfaceInputs(shadeStamp, shadeMaterial, normal, revealed);
             float4 shadowMeasured = float4(1.0, 1.0, 1.0, 1.0);
             if (sdfShadeBound(shadeBinding) && !worldSoftShadowsDisabled()) {
@@ -356,7 +388,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // so a display's face reads the same however the room around it is lit.
             float incoming = dot((radiance + indirect), PuckRec709Luminance);
             float localGain = sdfLocalAdaptationGain(incoming);
-            float emissionGain = pow(localGain, (1.0 - saturate(sdfMaterialEmissiveAdaptation(material))));
+            float emissionGain = (any(selfEmission > 0.0) ? pow(localGain, (1.0 - saturate(sdfMaterialEmissiveAdaptation(material)))) : 1.0);
 
             color = (((color - selfEmission) * localGain) + (selfEmission * emissionGain));
             color = sdfShadeComposePhase(shadeBinding, shadeStamp, radiance - ambientTerm, rim, specular, attenuation,
@@ -375,12 +407,15 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
 
                 color = (applyCurvatureShading((color * passGroup.exposure), s.curvature, lit) / max(passGroup.exposure, 1.0e-12));
             }
+#if !defined(SDF_SHADE_FINAL_ONLY)
             // A changing form's edge glows over the surface it lies on, after the program and its ink, as scene light
             // the display pass alone tones (frame/sdf-form-band.hlsli).
             color += sdfMeshFormBandEdge(meshHit, s.frameSlot, surfacePoint);
+#endif
         }
     }
 
+#if !defined(SDF_SHADE_FINAL_ONLY)
     // A preview draw (SDF_MESH_PREVIEW_FLAG) is tinted toward the view's preview color as the display shows it, by the
     // view's tint share (passGroup.preview.w), so the tint reads alike in any light. Only the view whose preview range
     // holds the draw rasters it (sdfStampFade), so the flag alone names it here; the sample's frame slot does not, since
@@ -390,6 +425,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
     if (useFinalShading && s.hit && (tintShare > 0.0) && ((sdfMeshRecordWord((meshHit.record + SDF_MESH_SELECTION_WORD) + 3u) & SDF_MESH_PREVIEW_FLAG) != 0u)) {
         color = lerp(color, (passGroup.previewTint / max(passGroup.exposure, 1.0e-12)), saturate(tintShare));
     }
+#endif
 
     return color;
 }

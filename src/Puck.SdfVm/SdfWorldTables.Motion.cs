@@ -296,6 +296,7 @@ public sealed partial class SdfWorldTables {
             for (var word = 0; (word < record.Length); word++) { if (record[word] != before[word]) { changedWords |= (1UL << word); } }
         }
         if (!absent && draw.Glass) { _ = m_glassIndices.Add(item: index); } else { _ = m_glassIndices.Remove(item: index); }
+        if (!absent && draw.Preview) { _ = m_previewIndices.Add(item: index); } else { _ = m_previewIndices.Remove(item: index); }
         m_glassDrawCount = ((uint)m_glassIndices.Count);
         m_meshRevision++;
         tally.Records++;

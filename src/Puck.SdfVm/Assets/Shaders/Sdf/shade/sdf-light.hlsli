@@ -98,6 +98,7 @@ float3 sdfMeshIndirectUnanswered(float3 normal) {
     }
     return float3(0.0, 0.0, 0.0);
 }
+#if !defined(SDF_VIEWS_PROBES_SLOTS_ONLY)
 // The volume's indirect light at a surface (sdfMeshIndirect), or where it has measured nothing the unanswered light.
 float3 sdfMeshIndirectSeen(SdfMeshProbes probes, float3 normal) {
     if (sdfMeshAnswers(probes)) {
@@ -105,6 +106,7 @@ float3 sdfMeshIndirectSeen(SdfMeshProbes probes, float3 normal) {
     }
     return sdfMeshIndirectUnanswered(normal);
 }
+#endif
 // A reflection under the irradiance volume split by what it takes of the environment: `sky * environment + added`, where
 // `sky` is the share of the environment it keeps and `added` the light of the surroundings the volume measured. A reader
 // that knows `sky` is zero reads no environment at all.
@@ -127,6 +129,7 @@ SdfReflectionShare sdfMeshReflectionUnansweredShare() {
     share.added = sdfMeshCameraSurroundings();
     return share;
 }
+#if !defined(SDF_VIEWS_PROBES_SLOTS_ONLY)
 // The mesh path's reflection split along a mirror direction, occluded by the volume: the lighting-visible sky as far as
 // the probes about the point see it open along that direction, and where they do not, the light the surfaces about them
 // send back that way (a room reflects its walls, not the sky outside it); where the volume measured nothing, the
@@ -142,6 +145,7 @@ SdfReflectionShare sdfMeshReflectionShare(SdfMeshProbes probes, float3 direction
     sdfMeshIrradianceAt(probes, direction, share.sky, share.added, skyLight);
     return share;
 }
+#endif
 
 // The face lights among this invocation's light visits (sdfWorkLights), which the views and glass passes add to
 // GpuWork.FaceLightsVisited (puckCountLights). Declared here rather than beside sdfWorkLights, since frame/sdf-work.hlsli

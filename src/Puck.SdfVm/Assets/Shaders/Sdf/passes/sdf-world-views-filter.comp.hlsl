@@ -17,6 +17,10 @@
 
 // Each program contributes one bit from its immutable identity. Collisions only keep extra groups alive.
 groupshared uint sdfViewsTilePrograms;
+// Non-zero when at least one sampled hit in the tile binds a program reading edge.* (SDF_SHADE_READ_EDGES).
+groupshared uint sdfViewsTileNeedsEdges;
+// Non-zero when at least one filtered lane in the tile hits a surface (sky-only tiles skip filter window loads).
+groupshared uint sdfViewsTileHasHit;
 
 void sdfViewsFilterStage(SdfPixel p) {
     // The levers, the view's mode and the tile's rate are uniform across the group, so every lane reaches every barrier
@@ -29,27 +33,67 @@ void sdfViewsFilterStage(SdfPixel p) {
     uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
     bool first = all(lane == 0u);
     uint visibilityRecord = worldVisibilityRecord(p.pixel, p.viewIndex);
-    // Whether the pixel holds a hit, which the edge search needs before the rest of its sample is live.
-    bool hit = (p.active && sdfVisibilityHit(sdfLoadVisibility(visibilityRecord)));
+    // Load lightweight visibility header first to decide hit, tile programs, and whether any pixel in this tile reads edges.
+    SdfVisibility vis = (SdfVisibility)0;
+
+    if (p.active) {
+        vis = sdfLoadVisibility(visibilityRecord);
+    }
+    bool hit = (p.active && sdfVisibilityHit(vis));
     uint record = sdfViewsFilterRecord(p.pixel, p.viewIndex);
 
     if (first) {
         sdfViewsTilePrograms = 0u;
+        sdfViewsTileNeedsEdges = 0u;
+        sdfViewsTileHasHit = 0u;
     }
     sdfViewsRateDecide(p, rate);
-    // This barrier publishes the tile's rate, or a phase's barriers order the initializations before any lane's bin.
-    if (or(rate, !or(windowed, edgeSearch))) {
-        GroupMemoryBarrierWithGroupSync();
-    }
+    // Wait for sdfViewsRateVerdict and cleared tile flags before testing per-pixel edge demand.
+    GroupMemoryBarrierWithGroupSync();
 
     bool quarter = (rate && ((sdfViewsRateVerdict & SdfViewsRateQuarter) != 0u));
     // Whether the pass filters this lane's pixel: every pixel of a full-rate tile, and of a quarter tile the one of each
     // 2x2 cell its quarter bin shades.
     bool filters = (!quarter || all(p.pixel == sdfShadeQuarterSample((p.pixel - lane), (((lane.y / 2u) * 4u) + (lane.x / 2u)))));
     bool stores = (hit && filters);
+
+    // Classify the tile's programs and edge demand before running the expensive edge search, so tiles containing no
+    // ink/edge-reading material skip sdfViewsSearchEdges completely.
+    uint laneProgramBits = 0u;
+    bool laneNeedsEdges = false;
+    if (p.active && filters) {
+        if (!hit) {
+            laneProgramBits = SDF_SHADE_TILE_FALLBACK_BIT;
+        } else {
+            SdfShadeBinding binding = sdfShadeBinding(vis.material);
+            if (sdfShadeBound(binding)) {
+                laneNeedsEdges = ((sdfShadeReadsOf(binding) & SDF_SHADE_READ_EDGES) != 0u);
+                if (sdfShadeOwnsMaterial(vis.material, SDF_SHADE_READY_VIEWS_BINNED)) {
+                    laneProgramBits = SDF_SHADE_TILE_FALLBACK_BIT;
+                } else {
+                    uint identity = sdfShadeRead(binding.range.xy, SDF_SHADE_IDENTITY_VECTOR).x;
+                    laneProgramBits = (1u << (identity % 31u));
+                }
+            } else {
+                laneProgramBits = SDF_SHADE_TILE_FALLBACK_BIT;
+            }
+        }
+    }
+    uint waveProgramBits = WaveActiveBitOr(laneProgramBits);
+    if (WaveIsFirstLane() && (waveProgramBits != 0u)) {
+        InterlockedOr(sdfViewsTilePrograms, waveProgramBits);
+    }
+    if (WaveActiveAnyTrue(stores) && WaveIsFirstLane()) {
+        sdfViewsTileHasHit = 1u;
+    }
+    if (edgeSearch && !quarter && WaveActiveAnyTrue(laneNeedsEdges) && WaveIsFirstLane()) {
+        sdfViewsTileNeedsEdges = 1u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
     uint edges = SdfViewsEdgesNone;
 
-    if (edgeSearch && !quarter) {
+    if (and(edgeSearch, and(!quarter, (sdfViewsTileNeedsEdges != 0u)))) {
         edges = sdfViewsSearchEdges(p, hit);
     }
     if (edgeSearch && stores) {
@@ -57,16 +101,11 @@ void sdfViewsFilterStage(SdfPixel p) {
         sdfWorkTexels = 1u;
     }
 
-    SdfSurfaceSample s = (SdfSurfaceSample)0;
+    float3 surfacePoint = (stores ? sdfPixelSurfacePoint(p, vis.t) : float3(0.0, 0.0, 0.0));
+    float3 normal = (stores ? sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[visibilityRecord + SdfVisibilityNormalWord]) : float3(0.0, 0.0, 0.0));
 
-    if (p.active) {
-        s = sdfLoadSurfaceSample(visibilityRecord);
-    }
-
-    float3 surfacePoint = sdfPixelSurfacePoint(p, s.t);
-
-    // The filter's window serves the taps; the barrier after the program bits frees it.
-    if (windowed) {
+    // The filter's window serves the taps; the barrier below frees sdfViewsTile for the light-list phase.
+    if (and(windowed, (sdfViewsTileHasHit != 0u))) {
         sdfViewsFilterLoad(p, shadowFilter);
         if (stores) {
             float ambient;
@@ -74,7 +113,7 @@ void sdfViewsFilterStage(SdfPixel p) {
             float3 tint;
             uint2 words;
 
-            sdfViewsFilterTaps(p, true, surfacePoint, s.normal, s.t, ambient, shadows, tint);
+            sdfViewsFilterTaps(p, shadowFilter, true, surfacePoint, normal, vis.t, ambient, shadows, tint);
             words = sdfViewsFilterPack(ambient, shadows);
             sdfViewsFilterRecordsRW[record] = words.x;
             sdfViewsFilterRecordsRW[record + 1u] = words.y;
@@ -83,30 +122,33 @@ void sdfViewsFilterStage(SdfPixel p) {
             }
             sdfWorkTexels = 1u;
         }
+        GroupMemoryBarrierWithGroupSync();
     }
-    // The tile's programs are those of the pixels its bin shades, a quarter tile's sampled pixels alone.
-    if (stores) {
-        SdfShadeBinding binding = sdfShadeBinding(s.material);
-        if (sdfShadeBound(binding)) {
-            uint identity = sdfShadeRead(binding.range.xy, SDF_SHADE_IDENTITY_VECTOR).x;
-            InterlockedOr(sdfViewsTilePrograms, 1u << (identity & 31u));
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
 
     // The tile's depth-clustered light lists and occluder mask, which sdfViewsTileLights stores into the shade bins and
     // the binned views kernels walk by: every lane joins the tile's boxes with the point and the material the views stage
     // shades its pixel by, a quarter tile's with its shaded pixels' alone. The view's mode is uniform across the group, so
     // every lane reaches the tile's barriers.
-    sdfViewsTileLights(p, worldFinalShadingMode(p.viewMode), (s.hit && (s.material < SDF_SCREEN_MATERIAL) && filters), surfacePoint, s.t);
+    sdfViewsTileLights(p, worldFinalShadingMode(p.viewMode), (stores && (vis.material < SDF_SCREEN_MATERIAL)), surfacePoint, vis.t);
 
     if (first) {
-        uint tileBin = ((sdfViewsTilePrograms == 0u ? SdfShadeBinPlain : SdfShadeBinShaded) | (quarter ? SDF_SHADE_BIN_QUARTER : 0u));
+        uint shaded = (((sdfViewsTilePrograms & ~SDF_SHADE_TILE_FALLBACK_BIT) == 0u) ? 0u : 1u);
+        uint tileBin = ((shaded != 0u ? SdfShadeBinShaded : SdfShadeBinPlain) | (quarter ? SDF_SHADE_BIN_QUARTER : 0u));
         uint tile = sdfShadeTileOf(p.pixel);
+        uint base = sdfShadeBinsBase(p.viewIndex);
 
         sdfShadeTilesRW[sdfShadeTileProgramsWord(p.viewIndex, tile)] = sdfViewsTilePrograms;
         sdfShadeTilesRW[sdfShadeTileBinWord(p.viewIndex, tile)] = tileBin;
-        InterlockedAdd(sdfShadeTilesRW[(sdfShadeBinsBase(p.viewIndex) + SdfShadeCountWord) + tileBin], 1u);
+        InterlockedAdd(sdfShadeTilesRW[(base + SdfShadeCountWord) + tileBin], 1u);
+        if (shaded != 0u) {
+            uint qOff = (quarter ? SDF_SHADE_PROG_BITS : 0u);
+            uint bits = sdfViewsTilePrograms;
+            [loop] while (bits != 0u) {
+                uint b = firstbitlow(bits);
+                bits &= (bits - 1u);
+                InterlockedAdd(sdfShadeTilesRW[(base + SDF_SHADE_PROG_COUNT_WORD) + (qOff + b)], 1u);
+            }
+        }
     }
 
     // The tiles that decided, as steps, and those whose own survey qualified, as texels; the bins pass counts those that

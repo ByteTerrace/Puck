@@ -55,19 +55,32 @@ public static partial class SdfWorldPackage {
     /// <summary>The tiles one group of a quarter bin shades: a tile's sixteen cells take sixteen of the group's 64 lanes.
     /// <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_QUARTER_TILES</c>.</summary>
     public const uint ShadeQuarterTiles = 4;
+    /// <summary>The program-identity hash bits tracked per tile: bits 0..30 are <c>identity % 31</c>, bit 31 is fallback/plain on mixed shaded tiles.</summary>
+    public const uint ShadeProgBits = 32;
+    /// <summary>The compacted per-program-bit tile lists per view: full-rate (0..31) followed by quarter-rate (32..63).</summary>
+    public const uint ShadeProgLists = (2 * ShadeProgBits);
+    /// <summary>Per-tile entry capacity multiplier for the compacted program-bit tile lists; overflowing frames fall back cleanly to the whole shaded bin.</summary>
+    public const uint ShadeProgTileFactor = 4;
     /// <summary>The planes of one word a tile at the head of a view's shade bins after its header: each tile's program
-    /// mask, each tile's bin, and the tile list sorted by bin. <c>SdfIsaHlsl</c> generates it as
-    /// <c>SDF_SHADE_TILE_PLANES</c>.</summary>
-    public const uint ShadeTilePlanes = 3;
+    /// mask, each tile's bin, the tile list sorted by bin, and <see cref="ShadeProgTileFactor"/> planes holding the compacted
+    /// per-program-bit tile lists. <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_TILE_PLANES</c>.</summary>
+    public const uint ShadeTilePlanes = (3 + ShadeProgTileFactor);
     /// <summary>The word of a view's shade-bins header that holds its light-index pool cursor, after each bin's tile count,
     /// its offset in the tile list and its scatter cursor: once the views filter pass has run, the words every tile of the
     /// view asked the pool for, those it found no room for included. <c>SdfIsaHlsl</c> generates it as
     /// <c>SDF_SHADE_LIGHT_POOL_CURSOR_WORD</c>.</summary>
     public const uint ShadeLightPoolCursorWord = (3 * ShadeBins);
-    /// <summary>The words of a view's shade-bins header: each bin's tile count, its offset in the tile list, its scatter
-    /// cursor, and the view's light-index pool cursor (<see cref="ShadeLightPoolCursorWord"/>). <c>SdfIsaHlsl</c> generates
+    /// <summary>First word of the per-program-bit tile counts (<see cref="ShadeProgLists"/> words) in the view header.</summary>
+    public const uint ShadeProgCountWord = (ShadeLightPoolCursorWord + 1);
+    /// <summary>First word of the per-program-bit tile list offsets (<see cref="ShadeProgLists"/> words) in the view header.</summary>
+    public const uint ShadeProgOffsetWord = (ShadeProgCountWord + ShadeProgLists);
+    /// <summary>First word of the per-program-bit scatter cursors (<see cref="ShadeProgLists"/> words) in the view header.</summary>
+    public const uint ShadeProgCursorWord = (ShadeProgOffsetWord + ShadeProgLists);
+    /// <summary>Header word set to 1 when the compacted per-program-bit tile list exceeds capacity and dispatches fall back to whole shaded bins.</summary>
+    public const uint ShadeProgOverflowWord = (ShadeProgCursorWord + ShadeProgLists);
+    /// <summary>The words of a view's shade-bins header: bin counts, offsets, cursors, light-index pool cursor, and per-program-bit counts, offsets, cursors and overflow flag. <c>SdfIsaHlsl</c> generates
     /// it as <c>SDF_SHADE_TILE_HEADER_WORDS</c>.</summary>
-    public const uint ShadeTileHeaderWords = (ShadeLightPoolCursorWord + 1);
+    public const uint ShadeTileHeaderWords = (ShadeProgOverflowWord + 1);
     /// <summary>The most lights one depth cluster of a views or glass tile lists in its group memory; the cluster's lights
     /// past them are dropped and counted. <c>SdfIsaHlsl</c> generates it as <c>SDF_MAX_CLUSTER_LIGHTS</c>.</summary>
     public const uint ClusterLights = 256;
@@ -152,7 +165,7 @@ public static partial class SdfWorldPackage {
                     StrideBytes: sizeof(uint)
                 ),
                 Buffer(
-                    count: PerTile(pixels: pixels, elements: (ShadeBins * 3)),
+                    count: [.. PerTile(pixels: pixels, elements: (ShadeBins * 3)), Term((ShadeProgLists * 3), ShaderPipelineCountBasis.Viewports)],
                     name: Parts.ShadeArguments,
                     sizeBytes: null,
                     strideBytes: sizeof(uint)

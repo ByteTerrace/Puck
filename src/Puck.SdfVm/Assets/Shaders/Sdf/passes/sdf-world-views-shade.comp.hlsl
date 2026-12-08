@@ -3,6 +3,7 @@
 // (sdf-views-lights.hlsli) rather than gathering them, so the kernel holds no tile and no barrier. This one shades a tile
 // whose pixels have programs: the interpreter, or its specialization of a program set in place of isa/sdf-shade.hlsli.
 #define SDF_VIEWS_BINNED
+#define SDF_VIEWS_PROBES_SLOTS_ONLY
 #include "sdf-pixel-pass.hlsli"
 #include "sdf-views-stage.hlsli"
 #include "sdf-pixel-entry.hlsli"

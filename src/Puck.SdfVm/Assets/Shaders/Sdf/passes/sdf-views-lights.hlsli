@@ -264,10 +264,16 @@ void sdfViewsStoreTileShares(SdfPixel p, uint lane, uint nearCount, uint farCoun
 
     uint cellIndex = (lane / 4u);
     uint pair = (lane % 4u);
+
+    // Unused light pairs are never read because packedIds holds zero at ranks >= count.
+    if ((2u * pair) >= count) {
+        return;
+    }
+
     int2 cell = (((int2(p.pixel / SDF_VISIBILITY_GROUP_EDGE) * int(SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE)) - 1) + int2((cellIndex % 4u), (cellIndex / 4u)));
     float2 shares = float2(0.0, 0.0);
 
-    if (((2u * pair) < count) && all(cell >= 0) && all(cell < int2(sdfViewsProbeCells()))) {
+    if (all(cell >= 0) && all(cell < int2(sdfViewsProbeCells()))) {
         uint record = sdfViewsProbeRecord(uint2(cell), p.viewIndex);
         uint stride = sdfViewsProbePlane();
 
@@ -540,25 +546,27 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     // A light both lists keep (every directional light, and a ranged light reaching both boxes) is stored once. The tile's
     // run holds the near list's other lights, then the lights both keep, then the far list's other lights, each in
     // ascending order: the near list is the run's first nearBuffered words and the far list its last farBuffered.
-    [loop]
-    for (uint nearIndex = lane; (nearIndex < nearBuffered); nearIndex += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-        if (sdfViewsListHolds(SDF_MAX_CLUSTER_LIGHTS, farBuffered, SDF_CLUSTER_LIGHTS_BUFFER[nearIndex])) {
-            InterlockedOr(sdfViewsSharedMasks[nearIndex >> 5u], (1u << (nearIndex & 31u)));
-        }
-    }
-    [loop]
-    for (uint farIndex = lane; (farIndex < farBuffered); farIndex += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-        if (sdfViewsListHolds(0u, nearBuffered, SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + farIndex])) {
-            InterlockedOr(sdfViewsSharedMasks[SdfViewsListMaskWords + (farIndex >> 5u)], (1u << (farIndex & 31u)));
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
-
     uint sharedCount = 0u;
 
-    [loop]
-    for (uint maskWord = 0u; (maskWord < ((nearBuffered + 31u) >> 5u)); maskWord++) {
-        sharedCount += countbits(sdfViewsSharedMasks[maskWord]);
+    if ((nearBuffered > 0u) && (farBuffered > 0u)) {
+        [loop]
+        for (uint nearIndex = lane; (nearIndex < nearBuffered); nearIndex += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
+            if (sdfViewsListHolds(SDF_MAX_CLUSTER_LIGHTS, farBuffered, SDF_CLUSTER_LIGHTS_BUFFER[nearIndex])) {
+                InterlockedOr(sdfViewsSharedMasks[nearIndex >> 5u], (1u << (nearIndex & 31u)));
+            }
+        }
+        [loop]
+        for (uint farIndex = lane; (farIndex < farBuffered); farIndex += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
+            if (sdfViewsListHolds(0u, nearBuffered, SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + farIndex])) {
+                InterlockedOr(sdfViewsSharedMasks[SdfViewsListMaskWords + (farIndex >> 5u)], (1u << (farIndex & 31u)));
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+
+        [loop]
+        for (uint maskWord = 0u; (maskWord < ((nearBuffered + 31u) >> 5u)); maskWord++) {
+            sharedCount += countbits(sdfViewsSharedMasks[maskWord]);
+        }
     }
 
     uint nearOnlyCount = (nearBuffered - sharedCount);

@@ -22,17 +22,55 @@ uint4 sdfShadeMaterialRange(int material) {
 // readiness, one bit a kernel its program's unit holds, into material row 33.z in the same ring slot as the bindings, and
 // the default program's into shadeDemand.w.
 bool sdfShadeOwnsMaterial(int material, uint ready) {
-#ifdef SDF_SHADE_EMPTY
-    return true;
-#elif SDF_SHADE_ARMS != 0u
-    uint4 range = sdfShadeMaterialRange(material);
+#if SDF_SHADE_ARMS != 0u
+    uint address;
+    if (passGroup.shadePrograms == 0u || !sdfMaterialBase(material, address)) return false;
+#if defined(SDF_SHADE_OMIT_PAINTS)
+    if (sdfWords[address + 20u].y != 0u) return false;
+#endif
+    uint4 own = asuint(sdfWords[sdfShadeBindingRow(material, address)]);
+    uint4 range = (own.y != 0u ? own : passGroup.shadeDefault);
     return range.y != 0u && sdfShadeArm(range.xy) != 0u;
 #else
     uint address;
     if (passGroup.shadePrograms == 0u || !sdfMaterialBase(material, address)) return true;
     uint row = sdfShadeBindingRow(material, address);
     uint4 own = asuint(sdfWords[row]);
-    return ((own.y != 0u ? asuint(sdfWords[row + 1u]).z : uint(passGroup.shadeDemand.w)) & ready) == 0u;
+    uint bits = (own.y != 0u ? asuint(sdfWords[row + 1u]).z : uint(passGroup.shadeDemand.w));
+    if ((ready == SDF_SHADE_READY_VIEWS_BINNED) && (own.y == 0u) && ((bits & 0x100u) != 0u) && (sdfWords[address + 20u].y != 0u)) return true;
+    return (bits & ready) == 0u;
+#endif
+}
+bool sdfShadeOwnsBinding(int material, uint ready, out SdfShadeBinding binding) {
+    binding = (SdfShadeBinding)0;
+#ifdef SDF_SHADE_EMPTY
+    return sdfShadeOwnsMaterial(material, ready);
+#elif SDF_SHADE_ARMS != 0u
+    uint address;
+    if (passGroup.shadePrograms == 0u || !sdfMaterialBase(material, address)) return false;
+#if defined(SDF_SHADE_OMIT_PAINTS)
+    if (sdfWords[address + 20u].y != 0u) return false;
+#endif
+    uint4 own = asuint(sdfWords[sdfShadeBindingRow(material, address)]);
+    binding.range = (own.y != 0u ? own : passGroup.shadeDefault);
+    if (binding.range.y == 0u) return false;
+    binding.arm = sdfShadeArm(binding.range.xy);
+    if (binding.arm == 0u) return false;
+    binding.unstyled = sdfStyleSuppressed() && sdfStyleAuthored(asfloat(sdfWords[address + 22u]).x);
+    return true;
+#else
+    uint address;
+    if (passGroup.shadePrograms == 0u || !sdfMaterialBase(material, address)) return true;
+    uint row = sdfShadeBindingRow(material, address);
+    uint4 own = asuint(sdfWords[row]);
+    uint bits = (own.y != 0u ? asuint(sdfWords[row + 1u]).z : uint(passGroup.shadeDemand.w));
+    bool paintedDefault = ((ready == SDF_SHADE_READY_VIEWS_BINNED) && (own.y == 0u) && ((bits & 0x100u) != 0u) && (sdfWords[address + 20u].y != 0u));
+    if (!paintedDefault && ((bits & ready) != 0u)) return false;
+    binding.range = (own.y != 0u ? own : passGroup.shadeDefault);
+    if (binding.range.y != 0u) {
+        binding.unstyled = sdfStyleSuppressed() && sdfStyleAuthored(asfloat(sdfWords[address + 22u]).x);
+    }
+    return true;
 #endif
 }
 SdfShadeBinding sdfShadeBinding(int material) {
@@ -78,34 +116,35 @@ void sdfShadeSetEdges(inout SdfShadeStamp stamp, SdfShadeEdges edges) {
     sdfShadeSet_edge_creaseCosine(stamp, edges.creaseCosine);
     sdfShadeSet_edge_depthGap(stamp, edges.depthGap);
 }
-// Starts the thread's one stamp: every input cleared, then the surface's. A draw direction the caller already holds for
-// this draw (hasDirection) is taken rather than derived again.
-SdfShadeStamp sdfShadeStamp(SdfMaterialData material, float3 position, float3 layerPosition, float3 normal,
+// Starts the thread's one stamp: cleared, then the surface's. Specialized kernels omit unused fields, frame transforms,
+// and object-position reconstruction at compile time.
+void sdfShadeStamp(out SdfShadeStamp stamp, SdfMaterialData material, float3 position, float3 layerPosition, float3 normal,
     float3 ray, float curvature, float footprint, float4 lanes, float contact, float thickness, float4 rotation, int frameSlot, SdfMeshHit hit,
     float4 barycentric, bool hasDirection, float3x3 direction) {
-    SdfShadeStamp stamp = (SdfShadeStamp)0;
-    [unroll] for (uint input = 0u; input < SDF_SHADE_INPUTS; input++) { sdfShadeStampInputs[input] = 0u; }
+    stamp = (SdfShadeStamp)0;
+#ifdef SDF_SHADE_EMPTY
+    return;
+#else
     uint record = hit.record;
-    float3x3 drawDirection;
+    float3x3 drawDirection = float3x3(1,0,0,0,1,0,0,0,1);
+#ifdef SDF_SHADE_USES_DRAW_DIRECTION
     if (hasDirection) {
         drawDirection = direction;
-    } else if (frameSlot != SDF_TRANSFORM_SLOT_NONE) {
-        drawDirection = float3x3(1,0,0,0,1,0,0,0,1);
-    } else {
+    } else if (frameSlot == SDF_TRANSFORM_SLOT_NONE) {
         drawDirection = transpose(float3x3(
             sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(1,0,0))),
             sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(0,1,0))),
             sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(0,0,1)))));
     }
-    sdfShadeStampInputs[SDF_SHADE_FRAME] = asuint(rotation);
-    sdfShadeStampInputs[SDF_SHADE_FRAME + 1u] = uint4(asuint(drawDirection[0]), 0u);
-    sdfShadeStampInputs[SDF_SHADE_FRAME + 2u] = uint4(asuint(drawDirection[1]), 0u);
-    sdfShadeStampInputs[SDF_SHADE_FRAME + 3u] = uint4(asuint(drawDirection[2]), 0u);
+#endif
+    sdfShadeSetFrame(stamp, rotation, drawDirection);
     sdfShadeSet_surface_position(stamp, position);
     sdfShadeSet_surface_layerPosition(stamp, layerPosition);
+#ifdef SDF_SHADE_USES_OBJECT_POSITION
     float3 objectPosition = frameSlot != SDF_TRANSFORM_SLOT_NONE ? layerPosition :
         (sdfMeshBends(record) ? sdfMeshTriangleRestPoint(hit, barycentric.xyz) : sdfMeshObjectPoint(record, position));
     sdfShadeSet_surface_objectPosition(stamp, objectPosition);
+#endif
     sdfShadeSet_surface_geometricNormal(stamp, normal);
     sdfShadeSet_surface_normal(stamp, normal);
     sdfShadeSet_surface_curvature(stamp, curvature);
@@ -133,7 +172,7 @@ SdfShadeStamp sdfShadeStamp(SdfMaterialData material, float3 position, float3 la
     sdfShadeSet_lanes_world1(stamp, sdfLane(lanes, 5u));
     sdfShadeSet_lanes_world2(stamp, sdfLane(lanes, 6u));
     sdfShadeSet_lanes_world3(stamp, sdfLane(lanes, 7u));
-    return stamp;
+#endif
 }
 void sdfShadeSurfaceInputs(inout SdfShadeStamp stamp, SdfMaterialData material, float3 normal, float reveal) {
     sdfShadeSet_surface_normal(stamp, normal);
@@ -171,12 +210,12 @@ void sdfShadeSurfacePhase(SdfShadeBinding binding, inout SdfShadeStamp stamp, in
 }
 // The light phase's values that read no light input, computed once before the walk (a specialized arm's carry; the
 // interpreter carries nothing), after the surface phase has written the stamp's surface members.
-SdfShadeCarry sdfShadeLightPrologue(SdfShadeBinding binding, SdfShadeStamp stamp) {
+SdfShadeCarry sdfShadeLightPrologue(SdfShadeBinding binding, inout SdfShadeStamp stamp) {
     SdfShadeCarry carry = (SdfShadeCarry)0;
     if (sdfShadeHas(binding, 1u)) carry = sdfShadeLightCarry(binding, stamp);
     return carry;
 }
-SdfLightResponse sdfShadeLightPhase(SdfShadeBinding binding, SdfShadeStamp stamp, SdfShadeCarry carry, SdfLightSource light, SdfShadeSurface surface) {
+SdfLightResponse sdfShadeLightPhase(SdfShadeBinding binding, inout SdfShadeStamp stamp, SdfShadeCarry carry, SdfLightSource light, SdfShadeSurface surface) {
     bool authored = sdfShadeHas(binding, 1u);
     SdfLightInputs inputs = sdfLightInputs(light, surface, authored, authored && (sdfShadeReadsOf(binding) & SDF_SHADE_READ_PROBE_SHARE) != 0u);
     sdfWorkLightsWithoutResponse += (inputs.none ? 1u : 0u);
@@ -208,7 +247,7 @@ SdfLightResponse sdfShadeLightPhase(SdfShadeBinding binding, SdfShadeStamp stamp
 }
 // `line` enters as the largest line any light of the walk raised and leaves as the compose phase's own when it assigns
 // one: the channel the ink phase reads as ink.line.
-float3 sdfShadeComposePhase(SdfShadeBinding binding, SdfShadeStamp stamp, float3 radiance, float3 rim, float3 specular,
+float3 sdfShadeComposePhase(SdfShadeBinding binding, inout SdfShadeStamp stamp, float3 radiance, float3 rim, float3 specular,
     float attenuation, float3 indirect, float3 reflection, float3 environment, float adaptation, float3 fallback, inout float linework) {
     if (!sdfShadeHas(binding, 2u)) return fallback;
     sdfShadeSet_compose_line(stamp, linework);
@@ -229,7 +268,7 @@ float3 sdfShadeComposePhase(SdfShadeBinding binding, SdfShadeStamp stamp, float3
 // The ink phase, the one door a program's ink is drawn through: it runs only where one of its line inputs is live (an
 // edge of any class within the search's reach, or a line the light or compose phase raised), and shows the colour under
 // it moved toward its colour by its coverage. Elsewhere the pixel keeps the colour under it and no ink instruction runs.
-float3 sdfShadeInkPhase(SdfShadeBinding binding, SdfShadeStamp stamp, float3 under, float linework, SdfShadeEdges edges) {
+float3 sdfShadeInkPhase(SdfShadeBinding binding, inout SdfShadeStamp stamp, float3 under, float linework, SdfShadeEdges edges) {
     if (!sdfShadeHas(binding, 3u)) return under;
     if (!(linework > 0.0) && all(edges.distance >= SDF_SHADE_EDGE_FAR)) return under;
     sdfShadeSetEdges(stamp, edges);

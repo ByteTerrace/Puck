@@ -14,7 +14,8 @@
 #include "../frame/sdf-mesh-raster.hlsli"
 
 MeshRasterVertex VSMain(uint vertexId : SV_VertexID SDF_MESH_DRAW_INPUT) {
-    uint draw = sdfMeshRasterDraw(drawId);
+    uint identity = SDF_MESH_IDENTITY();
+    uint draw = (identity & SdfMeshDrawMask);
     uint record = sdfMeshRecord(draw);
     ViewportData view = worldView();
     float3 world = sdfMeshWorldPositionOf(record, vertexId);
@@ -32,7 +33,7 @@ MeshRasterVertex VSMain(uint vertexId : SV_VertexID SDF_MESH_DRAW_INPUT) {
     );
     output.clip = sdfMeshClipDistance(record, world);
     output.world = world;
-    output.levelTriangle = sdfMeshRasterLevelTriangle(record, drawId);
+    output.levelTriangle = (sdfMeshLevelIndex(record, (identity >> SDF_MESH_LEVEL_SHIFT)) / 3u);
     output.draw = draw;
 
     return output;

@@ -107,11 +107,20 @@ bool sdfViewsProbesWanted(int viewMode, int material) {
 
 bool sdfProbeWantedReceiver(ViewportData view, uint2 pixel, uint viewIndex, int viewMode, out float3 surfacePoint, out float3 normal, out uint packedNormal, out float2 tolerance);
 
-// The surface point, the geometric normal (and its packed word) and the metres the pixel spans at its hit, formed exactly
-// as the views stage forms them.
-void sdfProbeReceiver(ViewportData view, uint2 pixel, uint viewIndex, out float3 surfacePoint, out float3 normal, out uint packedNormal, out float2 tolerance) {
+// The surface point, the geometric normal (and its packed word), the pixel's footprint at the hit, and the reuse tolerances,
+// formed exactly as the views stage forms them.
+void sdfProbeReceiverBox(ViewportData view, uint2 pixel, uint viewIndex, out float3 surfacePoint, out float3 normal, out uint packedNormal, out float2 tolerance, out float3 low, out float3 high) {
 #if defined(SDF_GLASS_PROBES_PASS)
     sdfProbeWantedReceiver(view, pixel, viewIndex, 0, surfacePoint, normal, packedNormal, tolerance);
+    float footprint = 0.0;
+    float gt;
+    uint gn;
+    if (sdfGlassProbeFront(pixel, gt, gn)) {
+        footprint = (sdfPixelAt(view, pixel, viewIndex).pixelFootprint * max(gt, 0.0));
+    }
+    float3 reach = ((SdfViewsProbeReachPixels * footprint) + SDF_MESH_IRRADIANCE_NORMAL_BIAS).xxx;
+    low = (surfacePoint - reach);
+    high = (surfacePoint + reach);
 #else
     SdfPixel p = sdfPixelAt(view, pixel, viewIndex);
     uint record = worldVisibilityRecord(pixel, viewIndex);
@@ -121,7 +130,16 @@ void sdfProbeReceiver(ViewportData view, uint2 pixel, uint viewIndex, out float3
     packedNormal = sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord];
     normal = sdfVisibilityUnpackNormal(packedNormal);
     tolerance = sdfViewsProbeTolerance((p.pixelFootprint * t), abs(dot(p.rayDirection, normal)));
+    float3 reach = ((SdfViewsProbeReachPixels * p.pixelFootprint * max(t, 0.0)) + SDF_MESH_IRRADIANCE_NORMAL_BIAS).xxx;
+    low = (surfacePoint - reach);
+    high = (surfacePoint + reach);
 #endif
+}
+void sdfProbeReceiver(ViewportData view, uint2 pixel, uint viewIndex, out float3 surfacePoint, out float3 normal, out uint packedNormal, out float2 tolerance) {
+    float3 low;
+    float3 high;
+
+    sdfProbeReceiverBox(view, pixel, viewIndex, surfacePoint, normal, packedNormal, tolerance, low, high);
 }
 // A cell's pixels from its centre outward: the place (x + SDF_VIEWS_PROBE_RATE * y) of the pixel at `rank`, the four
 // about the centre first, then the edges' middles, then the corners.
@@ -297,12 +315,21 @@ void sdfProbeJobBox(SdfProbeJob job, ViewportData view, uint viewIndex, out floa
 groupshared uint sdfProbeGroupLow[3];
 groupshared uint sdfProbeGroupHigh[3];
 void sdfProbeGroupWiden(float3 low, float3 high) {
-    InterlockedMin(sdfProbeGroupLow[0], puckOrderedFromFloat(low.x));
-    InterlockedMin(sdfProbeGroupLow[1], puckOrderedFromFloat(low.y));
-    InterlockedMin(sdfProbeGroupLow[2], puckOrderedFromFloat(low.z));
-    InterlockedMax(sdfProbeGroupHigh[0], puckOrderedFromFloat(high.x));
-    InterlockedMax(sdfProbeGroupHigh[1], puckOrderedFromFloat(high.y));
-    InterlockedMax(sdfProbeGroupHigh[2], puckOrderedFromFloat(high.z));
+    uint lx = WaveActiveMin(puckOrderedFromFloat(low.x));
+    uint ly = WaveActiveMin(puckOrderedFromFloat(low.y));
+    uint lz = WaveActiveMin(puckOrderedFromFloat(low.z));
+    uint hx = WaveActiveMax(puckOrderedFromFloat(high.x));
+    uint hy = WaveActiveMax(puckOrderedFromFloat(high.y));
+    uint hz = WaveActiveMax(puckOrderedFromFloat(high.z));
+
+    if (WaveIsFirstLane()) {
+        InterlockedMin(sdfProbeGroupLow[0], lx);
+        InterlockedMin(sdfProbeGroupLow[1], ly);
+        InterlockedMin(sdfProbeGroupLow[2], lz);
+        InterlockedMax(sdfProbeGroupHigh[0], hx);
+        InterlockedMax(sdfProbeGroupHigh[1], hy);
+        InterlockedMax(sdfProbeGroupHigh[2], hz);
+    }
 }
 // Marks the lights that can reach the group's box, a lane a light, striding by the group's lanes: a light not ranged
 // reaches every box. The reach test (sdfLightReachesBox) only narrows as its box shrinks to a job's, so a light it refuses
@@ -418,11 +445,12 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
         uint own = sdfProbeRingEntry(local);
         bool present = (sdfProbeRingPoint[own].w != 0.0);
         uint lane = sdfProbeRingPlace[own];
-        // The cell's extras: how many, each one's pixel's place in four bits, and each one's receiver.
+        // The cell's extras: how many and each one's pixel's place in four bits. Their positions and packed normals
+        // reuse sdfProbeGathers (idle until after the group barrier below: 64 * 3 * 4 = 768 <= 2816 words), freeing
+        // 18 live VGPRs across the 16-pixel mix loop.
         uint extras = 0u;
         uint extraPlaces = 0u;
-        float3 extraPoint[SdfViewsProbeExtras] = { float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0) };
-        float3 extraNormal[SdfViewsProbeExtras] = { float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0) };
+        uint extraLdsBase = (groupLane * (SdfViewsProbeExtras * 4u));
 
         [loop] for (uint place = 0u; place < SdfProbeCellPixels; place++) {
             uint2 pixel = (origin + uint2((place % SDF_VIEWS_PROBE_RATE), (place / SDF_VIEWS_PROBE_RATE)));
@@ -462,20 +490,24 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
                     // while the cell has room, or the cells about it by their bilinear shares alone.
                     uint extra = SdfViewsProbeExtras;
 
-                    [unroll] for (uint candidate = 0u; (candidate < SdfViewsProbeExtras); candidate++) {
-                        if ((extra == SdfViewsProbeExtras) && (candidate < extras)
-                            && sdfViewsProbesCompatible((surfacePoint - extraPoint[candidate]), extraNormal[candidate], normal, tolerance)) {
+                    [loop] for (uint candidate = 0u; (candidate < extras); candidate++) {
+                        uint eWord = (extraLdsBase + (candidate * 4u));
+                        float3 ePoint = asfloat(uint3(sdfProbeGathers[eWord], sdfProbeGathers[eWord + 1u], sdfProbeGathers[eWord + 2u]));
+                        float3 eNormal = sdfVisibilityUnpackNormal(sdfProbeGathers[eWord + 3u]);
+
+                        if (sdfViewsProbesCompatible((surfacePoint - ePoint), eNormal, normal, tolerance)) {
                             extra = candidate;
+                            break;
                         }
                     }
                     if ((extra == SdfViewsProbeExtras) && (extras < SdfViewsProbeExtras)) {
                         extra = extras;
-                        [unroll] for (uint added = 0u; (added < SdfViewsProbeExtras); added++) {
-                            if (added == extras) {
-                                extraPoint[added] = surfacePoint;
-                                extraNormal[added] = normal;
-                            }
-                        }
+                        uint eWord = (extraLdsBase + (extras * 4u));
+
+                        sdfProbeGathers[eWord] = asuint(surfacePoint.x);
+                        sdfProbeGathers[eWord + 1u] = asuint(surfacePoint.y);
+                        sdfProbeGathers[eWord + 2u] = asuint(surfacePoint.z);
+                        sdfProbeGathers[eWord + 3u] = packedNormal;
                         extraPlaces |= (place << (4u * extras));
                         extras++;
                     }
@@ -546,9 +578,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
         float3 low;
         float3 high;
 
-        sdfProbeJobBox(decoded, view, viewIndex, low, high);
+        sdfProbeReceiverBox(view, decoded.pixel, viewIndex, surfacePoint, normal, packedNormal, tolerance, low, high);
         sdfProbeGroupWiden(low, high);
-        sdfProbeReceiver(view, decoded.pixel, viewIndex, surfacePoint, normal, packedNormal, tolerance);
         if (reads && sdfProbeHistoryFind(sdfViewsProbeHistory, viewIndex, surfacePoint, normal, tolerance, previous)) {
             sdfProbeGatherCarry(at, sdfViewsProbeHistory, previous);
 #if defined(SDF_GLASS_PROBES_PASS)
@@ -562,10 +593,14 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
             }
         } else {
             if (!reads) { sdfProbeHistoryReject(SdfGlassHistoryCameraDetail); }
-            uint slot;
+            uint waveBase = 0u;
+            uint waveTotal = WaveActiveCountBits(true);
+            uint waveOffset = WavePrefixCountBits(true);
 
-            InterlockedAdd(sdfProbeMissCount, 1u, slot);
-            sdfProbeMisses[slot] = at;
+            if (WaveIsFirstLane()) {
+                InterlockedAdd(sdfProbeMissCount, waveTotal, waveBase);
+            }
+            sdfProbeMisses[WaveReadLaneFirst(waveBase) + waveOffset] = at;
         }
     }
     GroupMemoryBarrierWithGroupSync();

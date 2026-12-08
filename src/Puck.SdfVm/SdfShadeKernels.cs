@@ -32,10 +32,11 @@ public sealed class SdfShadeKernels {
     /// carries the kernels' (<see cref="InterpreterOf"/>), so a reload that changes them makes another request.</param>
     /// <param name="ready">The readiness bits (<see cref="ReadyOf"/>) of the kernels the request specializes, a subset of
     /// <see cref="Specialized"/>; every one when omitted.</param>
+    /// <param name="omitPaints">Whether a single-program unit without <see cref="SdfShadeReads.PaintCoverage"/> omits <c>sdfApplyPaints</c> in binned views kernels.</param>
     /// <exception cref="ArgumentNullException"><paramref name="programs"/> or <paramref name="kernels"/> is
     /// <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="ready"/> names no specialized kernel.</exception>
-    public SdfShadeKernels(IEnumerable<SdfShadeProgram> programs, SdfKernelSet kernels, uint ready = AllReady) {
+    public SdfShadeKernels(IEnumerable<SdfShadeProgram> programs, SdfKernelSet kernels, uint ready = AllReady, bool omitPaints = false) {
         ArgumentNullException.ThrowIfNull(programs);
         ArgumentNullException.ThrowIfNull(kernels);
         if ((ready & AllReady) == 0u) { throw new ArgumentOutOfRangeException(paramName: nameof(ready), actualValue: ready, message: "A request specializes at least one kernel."); }
@@ -43,16 +44,18 @@ public sealed class SdfShadeKernels {
         m_sources = [.. Specialized.Select(selector: kernels.SourceOf)];
         m_sourceRefusals = [.. Specialized.Select(selector: kernels.SourceRefusalOf)];
         Ready = (ready & AllReady);
+        OmitPaints = (omitPaints && (m_programs.Length == 1) && !m_programs[0].Reads.HasFlag(flag: SdfShadeReads.PaintCoverage));
         Interpreter = InterpreterOf(kernels: kernels);
-        Identity = IdentityOf(interpreter: Interpreter, programs: m_programs);
+        Identity = IdentityOf(interpreter: Interpreter, programs: m_programs, omitPaints: OmitPaints);
     }
     private SdfShadeKernels(SdfShadeKernels from, SdfShadeProgram[] programs) {
         m_programs = programs;
         m_sources = from.m_sources;
         m_sourceRefusals = from.m_sourceRefusals;
         Ready = from.Ready;
+        OmitPaints = (from.OmitPaints && (m_programs.Length == 1) && !m_programs[0].Reads.HasFlag(flag: SdfShadeReads.PaintCoverage));
         Interpreter = from.Interpreter;
-        Identity = IdentityOf(interpreter: Interpreter, programs: m_programs);
+        Identity = IdentityOf(interpreter: Interpreter, programs: m_programs, omitPaints: OmitPaints);
     }
 
     /// <summary>Returns the same request for other programs: the same running kernels and readiness bits.</summary>
@@ -67,8 +70,11 @@ public sealed class SdfShadeKernels {
     /// <summary>Gets a name for status lines: the author name of the one program, or how many programs the request holds.</summary>
     public string Name => (m_programs.Length == 1) ? m_programs[0].Name : string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{m_programs.Length} programs");
 
-    private static string IdentityOf(string interpreter, SdfShadeProgram[] programs) => IdentityKeyBuilder.HexOfText(
-        text: $"{interpreter}\n{SdfShadeOps.Fingerprint}\n{string.Join(separator: '\n', values: programs.Select(static p => p.Identity))}");
+    private static string IdentityOf(string interpreter, SdfShadeProgram[] programs, bool omitPaints = false) => IdentityKeyBuilder.HexOfText(
+        text: $"{interpreter}\n{SdfShadeOps.Fingerprint}{(omitPaints ? "\nomit-paints" : "")}\n{string.Join(separator: '\n', values: programs.Select(static p => p.Identity))}");
+
+    /// <summary>Gets whether this single-program unit omits <c>sdfApplyPaints</c> in its binned views kernel.</summary>
+    public bool OmitPaints { get; }
 
     /// <summary>Gets the identity a publication must still match: the program identities, the op semantics and the
     /// running kernels' identity (<see cref="Interpreter"/>). Parameter values and author names do not enter it.</summary>
@@ -133,6 +139,7 @@ public sealed class SdfShadeKernels {
     /// (<see cref="SdfKernelSet.SourceOf"/>), or a tree's (<see cref="SourcesOf"/>).</param>
     /// <param name="ready">The readiness bits (<see cref="ReadyOf"/>) of the kernels to plan; every one when omitted.</param>
     /// <param name="set">Whether one unit a kernel holds every program, each an arm, rather than one unit a program.</param>
+    /// <param name="omitPaints">Whether single-program units without <see cref="SdfShadeReads.PaintCoverage"/> omit <c>sdfApplyPaints</c> in binned views kernels.</param>
     /// <returns>One plan per canonical program (one in all for a set) and kernel planned, each unit's in
     /// <see cref="Specialized"/> order.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
@@ -141,7 +148,7 @@ public sealed class SdfShadeKernels {
     /// <exception cref="ShaderClosureRefusedException">A kernel's closure reaches an include its source does not
     /// hold.</exception>
     /// <exception cref="InvalidOperationException">A kernel's closure does not reach the generated include.</exception>
-    public static IReadOnlyList<(SdfKernel Kernel, ShaderOutputPlan Plan)> Plan(IEnumerable<SdfShadeProgram> programs, ShaderCompiler compiler, ShaderTarget target, IReadOnlyList<SdfKernelSource> sources, uint ready = AllReady, bool set = false) {
+    public static IReadOnlyList<(SdfKernel Kernel, ShaderOutputPlan Plan)> Plan(IEnumerable<SdfShadeProgram> programs, ShaderCompiler compiler, ShaderTarget target, IReadOnlyList<SdfKernelSource> sources, uint ready = AllReady, bool set = false, bool omitPaints = false) {
         ArgumentNullException.ThrowIfNull(programs);
         ArgumentNullException.ThrowIfNull(compiler);
         ArgumentNullException.ThrowIfNull(sources);
@@ -156,7 +163,7 @@ public sealed class SdfShadeKernels {
         SdfShadeProgram[][] units = (set ? [canonical] : [.. canonical.Select(static program => new[] { program })]);
 
         return [.. units.SelectMany(unit => {
-            var text = SdfShadeHlsl.Specialize(programs: unit);
+            var text = SdfShadeHlsl.Specialize(programs: unit, omitPaints: omitPaints);
             var hash = ShaderSourceClosure.HashOf(text: text);
             return Specialized.Select(selector: (kernel, index) => (kernel, index)).Where(predicate: pair => ((ReadyOf(kernel: pair.kernel) & ready) != 0u)).Select(selector: pair => {
                 var (kernel, index) = pair;
@@ -206,7 +213,7 @@ public sealed class SdfShadeKernels {
                 : $"The running '{SdfKernelSet.StemOf(kernel: Specialized[missing])}' was installed without its source, so no specialization can describe it; shading stays interpreted."));
         }
 
-        return Plan(compiler: compiler, programs: m_programs, ready: Ready, set: true, sources: [.. m_sources.Select(selector: static source => source!)], target: target);
+        return Plan(compiler: compiler, programs: m_programs, ready: Ready, set: true, sources: [.. m_sources.Select(selector: static source => source!)], target: target, omitPaints: OmitPaints);
     }
     /// <summary>Compiles planned kernels off the calling thread on the shared compile turns, the shorter recorded compile
     /// first.</summary>

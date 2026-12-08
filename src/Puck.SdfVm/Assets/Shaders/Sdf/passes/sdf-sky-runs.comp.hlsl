@@ -18,10 +18,10 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
         // uncovered lit sample at an edge, including an odd-sized final footprint.
         int2 first = int2((id.xy * passGroup.imageExtent) / passGroup.skyFieldExtent) - 1;
         int2 last = int2(((id.xy + 1u) * passGroup.imageExtent + passGroup.skyFieldExtent - 1u) / passGroup.skyFieldExtent);
-        [loop] for (int y = first.y; y <= last.y; y++) {
-            [loop] for (int x = first.x; x <= last.x; x++) {
+        [loop] for (int y = first.y; (y <= last.y) && !seen; y++) {
+            [loop] for (int x = first.x; (x <= last.x) && !seen; x++) {
                 uint2 pixel = uint2(clamp(int2(x, y), int2(0, 0), int2(passGroup.imageExtent) - 1));
-                seen = seen || (sdfSkyPassRenderLit(pixel).a < 1.0);
+                seen = (sdfSkyPassRenderLit(pixel).a < 1.0);
             }
         }
 
@@ -29,18 +29,17 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
             float3 direction = cameraRayDirection(sdfSkyPassView(), (float2(id.xy) + 0.5) / float2(passGroup.skyFieldExtent));
             uint upper = min(sdfSky[0].UpperRuns, SDF_SKY_MAX_UPPER_FIELD_RUNS);
             float3 base;
-            float3 scales[SDF_SKY_MAX_UPPER_FIELD_RUNS];
-            float3 offsets[SDF_SKY_MAX_UPPER_FIELD_RUNS];
+            SdfSkyUpperRuns runs;
 
-            sdfSkyFieldRuns(direction, base, scales, offsets);
+            sdfSkyFieldRuns(direction, base, runs);
             skyBaseRW[id.xy] = float4(((passGroup.debugMode == SDF_DEBUG_VIEW_SKY_COST) ? sdfSkyCost : base), 1.0);
             puckCountDetail(0u, 0u, 1u, 0u, 0u, 0u);
             if (upper > 0u) {
-                skyUpper0RW[id.xy] = float4(scales[0], offsets[0].x);
-                skyUpper1RW[id.xy] = float4(offsets[0].yz, scales[1].xy);
+                skyUpper0RW[id.xy] = float4(runs.s0, runs.o0.x);
+                skyUpper1RW[id.xy] = float4(runs.o0.yz, runs.s1.xy);
                 puckCountDetail(1u, 0u, 2u, 0u, 0u, 0u);
                 if (upper > 1u) {
-                    skyUpper2RW[id.xy] = float4(scales[1].z, offsets[1]);
+                    skyUpper2RW[id.xy] = float4(runs.s1.z, runs.o1);
                     puckCountDetail(2u, 0u, 1u, 0u, 0u, 0u);
                 }
             }

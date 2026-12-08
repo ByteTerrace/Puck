@@ -76,7 +76,9 @@ float sdfReflectHistoryRead(float2 position, uint2 extent, float previousT, out 
         float weight = (((shown != 0u) && (shownT < (previousT * (1.0 - SdfHistoryDepthTolerance)))) ? 0.0 : (axes.x * axes.y));
 
         visible += weight;
-        color += (weight * sdfReflectionHistory.Load(int3(int2(texel), 0)));
+        if (weight > 0.0) {
+            color += (weight * sdfReflectionHistory.Load(int3(int2(texel), 0)));
+        }
     }
     color = ((visible > 0.0) ? (color / visible) : float4(0.0, 0.0, 0.0, 0.0));
     return visible;
@@ -289,6 +291,16 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
         float leave = min(edges.x, edges.y);
 
         sdfWorkSteps++;
+        if ((level > 0u) && (rayInverse > cellInverse)) {
+            float meets = (((ray.rate < 0.0) && (cellInverse > 0.0)) ? ((cellInverse - ray.startInverse) / ray.rate) : 2.0);
+
+            if ((meets >= leave) || (meets > 1.0)) {
+                behindFrom = -1.0;
+                share = leave;
+                level = sdfReflectClimb(refused, level, sdfReflectMarchPixel(start, delta, share, dims));
+                continue;
+            }
+        }
         if ((level > 0u) && (cellInverse > 0.0)) {
             // A block on one plane the ray stays in front of from where it enters to where it leaves: its gap to the plane
             // is linear across it, so it meets nothing there and leaves whole, though the block's nearest depth (a floor's
@@ -415,7 +427,7 @@ bool sdfReflectRead(float3 previousPoint, float travelled, float roughness, floa
     visible = 0.0;
     color = float4(0.0, 0.0, 0.0, 0.0);
     if ((passGroup.historyFrames == 0u) || (passGroup.previousView[0].w == 0.0) || any(historyDims == 0u) ||
-        !sdfProjectView(passGroup.previousView, previousRay, previousPixel)) {
+        !sdfProjectPreviousView(previousRay, previousPixel)) {
         return false;
     }
 

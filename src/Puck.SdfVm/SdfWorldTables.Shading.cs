@@ -31,6 +31,12 @@ public sealed partial class SdfWorldTables {
     private (SdfAppearance Appearance, SdfShadeProgram? Default, long Views, long HostGlass, SdfShadePipelines[] Ready)? m_glassSelectionKey;
 
     private SdfShadePipelines[] m_glassSelection = [];
+    private (SdfAppearance Appearance, SdfShadeProgram? Default, long Views, SdfKernel Kernel, SdfShadePipelines[] Ready)? m_opaqueSelectionKey;
+    private SdfShadePipelines[] m_opaqueSelection = [];
+    private (SdfAppearance Appearance, SdfShadeProgram? Default, long Views, SdfShadePipelines[] Ready)? m_paintedFallbackKey;
+    private bool m_paintedFallback;
+    private (SdfAppearance Appearance, SdfShadeProgram? Default, long Views)? m_paintedIdentitiesKey;
+    private HashSet<string> m_paintedIdentities = new(comparer: StringComparer.Ordinal);
 
     private (SdfAppearance Appearance, SdfShadeProgram? Default, long Views, long HostGlass)? m_glassAllIdentitiesKey;
 
@@ -151,6 +157,53 @@ public sealed partial class SdfWorldTables {
     // materials (HostGlassRevision). Both paths still interpret mixed interface stacks. A unit built without the glass
     // kernel (its program ran on no glass when it was requested) leaves its glass pixels to the interpreter, as their
     // readiness says.
+    // The published units whose programs can shade an opaque pixel (non-glass palette materials, any host non-glass draw
+    // using a glass palette slot, and any view's non-glass overrides), so glass-only or particle-only programs never
+    // dispatch across opaque tiles.
+    internal SdfShadePipelines[] OpaqueShadeSelection(SdfFrame frame, SdfShadePipelines[] ready, SdfKernel kernel) {
+        if (ready.Length == 0) { return ready; }
+
+        var key = (frame.Program.Appearance, frame.ShadeDefault, m_shadeViewRevision, kernel, ready);
+
+        if (m_opaqueSelectionKey != key) {
+            var materials = frame.Program.Appearance.Materials;
+            var identities = new HashSet<string>(comparer: StringComparer.Ordinal);
+            var fallback = frame.ShadeDefault;
+
+            for (var i = 0; (i < materials.Count); i++) {
+                if (!materials[i].IsGlass && ((materials[i].Shade ?? fallback) is { } shade)) {
+                    identities.Add(item: shade.Identity);
+                }
+            }
+            for (var i = 0; (i < frame.MeshDraws.Count); i++) {
+                var draw = frame.MeshDraws[i];
+
+                if (draw.Glass) { continue; }
+                if (draw.MaterialIndices is { } indices) {
+                    for (var j = 0; (j < indices.Count); j++) {
+                        var m = indices[j];
+                        if ((((uint)m) < ((uint)materials.Count)) && materials[m].IsGlass && ((materials[m].Shade ?? fallback) is { } shade)) {
+                            identities.Add(item: shade.Identity);
+                        }
+                    }
+                } else if ((((uint)draw.Material) < ((uint)materials.Count)) && materials[draw.Material].IsGlass && ((materials[draw.Material].Shade ?? fallback) is { } shade)) {
+                    identities.Add(item: shade.Identity);
+                }
+            }
+            for (var v = 0; (v < m_shadeViewBindings.Length); v++) {
+                if (m_shadeViewBindings[v] is not { } bindings) { continue; }
+                for (var i = 0; (i < bindings.ByMaterial.Count); i++) {
+                    if ((((uint)i) >= ((uint)materials.Count)) || !materials[i].IsGlass) {
+                        identities.Add(item: bindings.ByMaterial[i].Identity);
+                    }
+                }
+            }
+            m_opaqueSelection = Array.FindAll(array: ready, match: unit => (unit.Holds(kernel: kernel) && unit.Request.Programs.Any(predicate: program => identities.Contains(item: program.Identity))));
+            m_opaqueSelectionKey = key;
+        }
+        return m_opaqueSelection;
+    }
+
     internal SdfShadePipelines[] GlassShadeSelection(SdfFrame frame, SdfShadePipelines[] ready) {
         if (ready.Length == 0) { return ready; }
 
@@ -204,22 +257,104 @@ public sealed partial class SdfWorldTables {
     // Readiness is presentation data in the ring-uploaded material rows, never in the authored program's words: a word a
     // material, one bit a kernel its program's published unit holds (SdfShadeKernels.ReadyOf). Together with the frame's
     // pinned pipeline selection it partitions the interpreter and straight-line writes kernel by kernel.
+    private static bool UnitOmitsBinnedPaints(SdfShadePipelines unit) =>
+        (unit.Request.OmitPaints && ((unit.Ready & SdfShadeHlsl.ReadyViewsBinned) != 0u));
+
+    // Identities of shade programs currently bound to at least one non-glass material carrying paints (palette,
+    // default or per-view override), so only those programs retain sdfApplyPaints in their specialized binned kernel.
+    internal HashSet<string> PaintedShadeIdentities(SdfFrame frame) {
+        var key = (frame.Program.Appearance, frame.ShadeDefault, m_shadeViewRevision);
+        if (m_paintedIdentitiesKey == key) { return m_paintedIdentities; }
+
+        var result = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var materials = frame.Program.Appearance.Materials;
+        var fallback = frame.ShadeDefault;
+        for (var i = 0; (i < materials.Count); i++) {
+            if (materials[i].IsGlass || (materials[i].Paints is not { Count: > 0 })) { continue; }
+            if ((materials[i].Shade ?? fallback) is { } shade) { result.Add(item: shade.Identity); }
+        }
+        foreach (var (bindings, _) in m_shadeViewTables) {
+            var limit = Math.Min(val1: bindings.ByMaterial.Count, val2: materials.Count);
+            for (var i = 0; (i < limit); i++) {
+                if (!materials[i].IsGlass && (materials[i].Paints is { Count: > 0 })) {
+                    result.Add(item: bindings.ByMaterial[i].Identity);
+                }
+            }
+        }
+        m_paintedIdentitiesKey = key;
+        m_paintedIdentities = result;
+        return result;
+    }
+
+    // Whether any opaque material (palette or view override) has paints and binds a single-program binned unit that
+    // compiled with SDF_SHADE_OMIT_PAINTS, requiring the interpreter on the compacted fallback bin.
+    internal bool HasPaintedBinnedFallback(SdfFrame frame, SdfShadePipelines[] ready) {
+        if (ready.Length == 0) { return false; }
+        var key = (frame.Program.Appearance, frame.ShadeDefault, m_shadeViewRevision, ready);
+        if (m_paintedFallbackKey == key) { return m_paintedFallback; }
+
+        var omit = new HashSet<string>(comparer: StringComparer.Ordinal);
+        foreach (var unit in ready) {
+            if (UnitOmitsBinnedPaints(unit: unit)) { omit.Add(item: unit.Request.Programs[0].Identity); }
+        }
+        var found = false;
+        if (omit.Count > 0) {
+            var materials = frame.Program.Appearance.Materials;
+            var fallback = frame.ShadeDefault;
+            for (var i = 0; (i < materials.Count); i++) {
+                if (materials[i].IsGlass || (materials[i].Paints is not { Count: > 0 })) { continue; }
+                if (((materials[i].Shade ?? fallback) is { } shade) && omit.Contains(item: shade.Identity)) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                foreach (var (bindings, _) in m_shadeViewTables) {
+                    var limit = Math.Min(val1: bindings.ByMaterial.Count, val2: materials.Count);
+                    for (var i = 0; (i < limit); i++) {
+                        if (!materials[i].IsGlass && (materials[i].Paints is { Count: > 0 }) && omit.Contains(item: bindings.ByMaterial[i].Identity)) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (found) { break; }
+                }
+            }
+        }
+        m_paintedFallbackKey = key;
+        m_paintedFallback = found;
+        return found;
+    }
+
     internal void PublishShadeSelection(SdfFrame frame, SdfShadePipelines[] selection) {
         if (m_shadePublished == (frame.Program, selection)) { return; }
         m_shadePublished = (frame.Program, selection);
         var ready = new Dictionary<string, uint>(capacity: selection.Length, comparer: StringComparer.Ordinal);
+        var omitPaints = new HashSet<string>(comparer: StringComparer.Ordinal);
 
         foreach (var unit in selection) {
-            foreach (var program in unit.Request.Programs) { ready[program.Identity] = unit.Ready; }
+            var omits = UnitOmitsBinnedPaints(unit: unit);
+            foreach (var program in unit.Request.Programs) {
+                ready[program.Identity] = unit.Ready;
+                if (omits) { omitPaints.Add(item: program.Identity); }
+            }
         }
         uint ReadyOf(string identity) => (ready.TryGetValue(key: identity, value: out var bits) ? bits : 0u);
-        m_shadeDefaultReady = ((frame.ShadeDefault is { } fallback) ? ReadyOf(identity: fallback.Identity) : 0u);
+        // Bit 0x100 tells the GPU interpreter/filter that the default single-program binned unit omits paints, so
+        // unshaded painted materials route to the compacted fallback bin instead of being dropped.
+        m_shadeDefaultReady = ((frame.ShadeDefault is { } fallback)
+            ? (ReadyOf(identity: fallback.Identity) | (omitPaints.Contains(item: fallback.Identity) ? 0x100u : 0u))
+            : 0u);
         var materialFirst = frame.Program.FieldWords[SdfProgram.ProgramMaterialOffsetLane];
         Span<uint> flag = stackalloc uint[1];
         var materials = frame.Program.Appearance.Materials;
 
         for (var i = 0; (i < materials.Count); i++) {
-            flag[0] = ((materials[i].Shade is { } shade) ? ReadyOf(identity: shade.Identity) : 0u);
+            var bits = ((materials[i].Shade is { } shade) ? ReadyOf(identity: shade.Identity) : 0u);
+            if ((materials[i].Paints is { Count: > 0 }) && (materials[i].Shade is { } paintedShade) && omitPaints.Contains(item: paintedShade.Identity)) {
+                bits &= ~SdfShadeHlsl.ReadyViewsBinned;
+            }
+            flag[0] = bits;
             var offset = checked(((((((int)materialFirst) + (i * SdfAppearance.MaterialVectorsPerEntry)) + 33) * 16) + 8));
 
             _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(span: flag), offset: offset);
@@ -227,7 +362,12 @@ public sealed partial class SdfWorldTables {
         // A view's own table carries the same readiness word in each binding's second vector.
         foreach (var (bindings, first) in m_shadeViewTables) {
             for (var i = 0; (i < bindings.ByMaterial.Count); i++) {
-                flag[0] = ReadyOf(identity: bindings.ByMaterial[i].Identity);
+                var identity = bindings.ByMaterial[i].Identity;
+                var bits = ReadyOf(identity: identity);
+                if ((i < materials.Count) && (materials[i].Paints is { Count: > 0 }) && omitPaints.Contains(item: identity)) {
+                    bits &= ~SdfShadeHlsl.ReadyViewsBinned;
+                }
+                flag[0] = bits;
                 _ = m_programRegion.Write(bytes: MemoryMarshal.AsBytes(span: flag), offset: checked(((((((int)first) + (2 * i)) + 1) * 16) + 8)));
             }
         }

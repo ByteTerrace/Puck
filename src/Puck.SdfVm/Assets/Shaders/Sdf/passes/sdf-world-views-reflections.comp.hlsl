@@ -14,9 +14,17 @@
 #include "sdf-views-reflections.hlsli"
 #include "../frame/sdf-reflection-march.hlsli"
 
+#ifndef SDF_REFLECT_STEP
+// Default build of sdf-world-views-reflections.comp.hlsl is step 2 (per-pixel reconstruct); steps 0 and 1 compile via
+// sdf-world-views-reflections-prefilter.comp.hlsl and sdf-world-views-reflections-trace.comp.hlsl.
+#define SDF_REFLECT_STEP 2
+#endif
+
+#if SDF_REFLECT_STEP == 0
 // Step zero's sums of the level-two texels the group's lanes hold and the history pixels each sum counts.
 groupshared float4 sdfReflectColorSums[64];
 groupshared float sdfReflectColorCounts[64];
+#endif
 
 // A pixel that reflects the screen: its mirror ray off its record's geometric normal, and its material's glossiness
 // (sdfReflectGlossy).
@@ -42,22 +50,28 @@ bool sdfReflectSurfaceAt(SdfPixel p, out SdfReflectSurface surface) {
         return false;
     }
 
-    SdfMaterialData material = sdfMaterialLoad(surface.visibility.material);
+    float roughness;
+    float specular;
+    float metal;
+    float3 albedo;
 
     // Views runs the material's program later: the ray is traced at the glossiest lobe the program can write, and views
     // takes the share its written roughness keeps (sdfViewsScreenAt).
-    sdfMaterialEnvelope(surface.visibility.material, material);
-    if ((material.specular <= 0.0) && (material.metal <= 0.0)) {
+    if (!sdfMaterialReflectEnvelope(surface.visibility.material, roughness, specular, metal, albedo)) {
+        return false;
+    }
+    float glossy = sdfReflectGlossy(roughness);
+    if (glossy < SdfReflectLeast) {
         return false;
     }
     surface.normalWord = sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord];
     surface.normal = sdfVisibilityUnpackNormal(surface.normalWord);
     surface.direction = reflect(p.rayDirection, surface.normal);
-    surface.roughness = material.roughness;
-    surface.glossy = sdfReflectGlossy(material.roughness);
+    surface.roughness = roughness;
+    surface.glossy = glossy;
 
-    float3 f0 = lerp(material.specular.xxx, material.albedo, material.metal);
-    float returned = (surface.glossy * dot(saturate(sdfMaterialEnvironmentBrdf(f0, material.roughness, saturate(dot(surface.normal, -p.rayDirection)))), PuckRec709Luminance));
+    float3 f0 = ((metal > 0.0) ? lerp(specular.xxx, albedo, metal) : specular.xxx);
+    float returned = (glossy * dot(saturate(sdfMaterialEnvironmentBrdf(f0, roughness, saturate(dot(surface.normal, -p.rayDirection)))), PuckRec709Luminance));
 
     return ((returned >= SdfReflectLeast) && (dot(surface.direction, surface.normal) > 0.0));
 }
@@ -100,10 +114,10 @@ static const float SdfReflectAimSlide = 0.25;
 // shows, which lies on that surface wherever the surface is smooth, within SdfReflectAimSlide of the cell's travel, or
 // that travel itself. Neighbouring pixels' rays meet one surface at travels that differ by the surface's slope along the
 // ray, so the crossing, not the cell's travel, is where the pixel's own ray meets it.
-float sdfReflectAimedTravel(float4 rows[6], ViewportData view, uint viewIndex, float3 origin, float3 direction, float travel) {
+float sdfReflectAimedTravel(ViewportData view, uint viewIndex, float3 origin, float3 direction, float travel) {
     float2 at;
 
-    if (!sdfProjectView(rows, ((origin + (direction * travel)) - rows[0].xyz), at)) {
+    if (!sdfProjectCurrentView(((origin + (direction * travel)) - passGroup.viewPosition), at)) {
         return travel;
     }
 
@@ -142,25 +156,27 @@ SdfViewsScreenRead sdfReflectPixel(SdfPixel p) {
 
     float3 surfacePoint = sdfPixelSurfacePoint(p, surface.visibility.t);
     SdfViewsReflectionCells about = sdfViewsReflectionCellsAbout(p, surfacePoint, surface.normal, surface.visibility.t);
-    float4 rows[6];
-
-    sdfCurrentViewRows(rows);
-
     // The mirror ray leaves a pixel's footprint off the surface, as the cells' rays do (sdfReflectTrace).
     float3 origin = (surfacePoint + (surface.normal * (p.pixelFootprint * surface.visibility.t)));
     // Each answer's weighted shares and colour (hit, open, then the colour under the hit share), the cells' as they stand
     // and with every re-aimable cell re-aimed, and the weights each sum counts.
     float kept = 0.0;
-    float4 standing = float4(0.0, 0.0, 0.0, 0.0);
+    float2 standing = float2(0.0, 0.0);
     float3 standingColor = float3(0.0, 0.0, 0.0);
     float aimedWeight = 0.0;
-    float4 aimed = float4(0.0, 0.0, 0.0, 0.0);
+    float2 aimed = float2(0.0, 0.0);
     float3 aimedColor = float3(0.0, 0.0, 0.0);
-    // The re-aimed reads taken, by travel, which a cell landing at the same travel takes again.
-    float4 readTravel = float4(-1.0, -1.0, -1.0, -1.0);
-    float4 readSharp = float4(0.0, 0.0, 0.0, 0.0);
-    float4 readVisible = float4(0.0, 0.0, 0.0, 0.0);
-    float4 readColor[4] = { float4(0.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 0.0), float4(0.0, 0.0, 0.0, 0.0) };
+    // Keep only the previous re-aimed read instead of a 4-entry float4 array (saves 21 VGPRs and avoids array indexing).
+    float lastTravel = -1.0;
+    float lastSharp = 0.0;
+    float lastVisible = 0.0;
+    float4 lastColor = float4(0.0, 0.0, 0.0, 0.0);
+    // Conservative lower bound on specular lobe radius before scattered visibility lookups in sdfReflectAimedTravel.
+    uint2 historyDims = passGroup.viewsRate.zw;
+    bool hasHistory = ((passGroup.historyFrames != 0u) && (passGroup.previousView[0].w != 0.0) && all(historyDims != 0u));
+    float alpha2x = (2.0 * (surface.roughness * surface.roughness));
+    float originPrevDist = (hasHistory ? length(origin - passGroup.previousView[0].xyz) : 0.0);
+    float aimedReachScale = (hasHistory ? (SdfReflectAimedRadius * ((2.0 * passGroup.previousView[1].w) / float(historyDims.y))) : 0.0);
 
     [unroll]
     for (uint corner = 0u; (corner < 4u); corner++) {
@@ -175,41 +191,42 @@ SdfViewsScreenRead sdfReflectPixel(SdfPixel p) {
         float confidence = (answer.hit + answer.open);
 
         kept += weight;
-        standing += (weight * float4(answer.hit, answer.open, 0.0, 0.0));
+        standing += (weight * float2(answer.hit, answer.open));
         standingColor += ((weight * answer.hit) * answer.color);
 
         // The share of this cell the pixel answers from its own re-aimed read, and that read.
         float sharp = 0.0;
         float visible = 0.0;
         float4 color = float4(0.0, 0.0, 0.0, 0.0);
+        int2 cell = (about.base + int2((int)(corner & 1u), (int)(corner >> 1u)));
+        bool isSelf = all(min(((cell * (int)about.edge) + about.phase), about.last) == int2(p.pixel));
 
-        if ((confidence > 0.0) && (answer.travel != 0.0) && !answer.moved) {
-            float travel = ((answer.travel < 0.0)
-                ? p.farDistance
-                : sdfReflectAimedTravel(rows, p.view, p.viewIndex, origin, surface.direction, answer.travel));
-            bool taken = false;
+        if (hasHistory && !isSelf && (confidence > 0.0) && (answer.travel != 0.0) && !answer.moved) {
+            float minTravel = ((answer.travel < 0.0) ? p.farDistance : ((1.0 - SdfReflectAimSlide) * answer.travel));
+            float minLobe = (alpha2x * minTravel);
+            bool mightBeSharp = ((minLobe <= (aimedReachScale * (originPrevDist + minTravel))) || (minLobe <= (SdfReflectAimedRadius * 1.0e-6)));
 
-            [unroll]
-            for (uint earlier = 0u; (earlier < corner); earlier++) {
-                if (!taken && (abs(readTravel[earlier] - travel) <= (1.0e-3 * travel))) {
-                    taken = true;
-                    sharp = readSharp[earlier];
-                    visible = readVisible[earlier];
-                    color = readColor[earlier];
+            if (mightBeSharp) {
+                float travel = ((answer.travel < 0.0)
+                    ? p.farDistance
+                    : sdfReflectAimedTravel(p.view, p.viewIndex, origin, surface.direction, answer.travel));
+                if ((lastTravel > 0.0) && (abs(lastTravel - travel) <= (1.0e-3 * travel))) {
+                    sharp = lastSharp;
+                    visible = lastVisible;
+                    color = lastColor;
+                } else {
+                    float radius;
+
+                    sdfWorkSteps++;
+                    if (sdfReflectRead((origin + (surface.direction * travel)), travel, surface.roughness, SdfReflectAimedRadius, radius, visible, color)) {
+                        sharp = (1.0 - saturate(log2(max(radius, 1.0))));
+                    }
+                    lastTravel = travel;
+                    lastSharp = sharp;
+                    lastVisible = visible;
+                    lastColor = color;
                 }
             }
-            if (!taken) {
-                float radius;
-
-                sdfWorkSteps++;
-                if (sdfReflectRead((origin + (surface.direction * travel)), travel, surface.roughness, SdfReflectAimedRadius, radius, visible, color)) {
-                    sharp = (1.0 - saturate(log2(max(radius, 1.0))));
-                }
-            }
-            readTravel[corner] = travel;
-            readSharp[corner] = sharp;
-            readVisible[corner] = visible;
-            readColor[corner] = color;
         }
 
         // The cell's own answer counts for what the pixel's read leaves of it: all of a rough or unread cell's.
@@ -217,13 +234,13 @@ SdfViewsScreenRead sdfReflectPixel(SdfPixel p) {
         float aimedShare = (sharp * visible);
 
         aimedWeight += (weight * (standingShare + aimedShare));
-        aimed += ((weight * standingShare) * float4(answer.hit, answer.open, 0.0, 0.0));
+        aimed += ((weight * standingShare) * float2(answer.hit, answer.open));
         aimedColor += (((weight * standingShare) * answer.hit) * answer.color);
         if (aimedShare > 0.0) {
             float coverage = saturate(color.a);
             float hit = (confidence * coverage);
 
-            aimed += ((weight * aimedShare) * float4(hit, (confidence - hit), 0.0, 0.0));
+            aimed += ((weight * aimedShare) * float2(hit, (confidence - hit)));
             aimedColor += (((weight * aimedShare) * confidence) * color.rgb);
         }
     }
@@ -248,6 +265,7 @@ SdfViewsScreenRead sdfReflectPixel(SdfPixel p) {
     return read;
 }
 
+#if SDF_REFLECT_STEP == 0
 // Step zero: each lane takes one texel of level two of the reflection colour, the 4 by 4 history pixels under it, writes
 // its four texels of level one and its own, and the group reduces its 8 by 8 texels of level two to the levels above in
 // its own memory, each texel the mean of the history pixels inside the extent under it.
@@ -320,6 +338,7 @@ void sdfReflectPrefilter(uint2 group, uint2 lane) {
         }
     }
 }
+#endif // SDF_REFLECT_STEP == 0
 
 #if SDF_VISIBILITY_GROUP_EDGE != 8
 #error Step zero's group is 8 by 8 texels of level two.
@@ -327,36 +346,37 @@ void sdfReflectPrefilter(uint2 group, uint2 lane) {
 
 [numthreads(SDF_VISIBILITY_GROUP_EDGE, SDF_VISIBILITY_GROUP_EDGE, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThreadID, uint3 group : SV_GroupID) {
-    // The pushed index is uniform over the dispatch, so every lane of a group reaches step zero's barriers.
-    if (pushedIndex.index == 0u) {
-        // A history of another epoch holds light at another scale; step one reads nothing then (sdfReflectAlong).
-        if ((passGroup.historyFrames != 0u) && all(passGroup.viewsRate.zw != 0u)) {
-            sdfReflectPrefilter(group.xy, lane.xy);
-        }
-        return;
+#if SDF_REFLECT_STEP == 0
+    // A history of another epoch holds light at another scale; step one reads nothing then (sdfReflectAlong).
+    if ((passGroup.historyFrames != 0u) && all(passGroup.viewsRate.zw != 0u)) {
+        sdfReflectPrefilter(group.xy, lane.xy);
     }
-
+#elif SDF_REFLECT_STEP == 2
     uint viewIndex = worldViewOf(id.z);
-    uint cellEdge = max(passGroup.screenReflections, 1u);
     uint2 dims = passGroup.imageExtent;
 
     if (viewIndex >= passGroup.viewportCount) {
         return;
     }
-    if (pushedIndex.index == 2u) {
-        // Step two, an invocation a render pixel, once every cell's record is written. A pixel it answered counts as a
-        // texel, and each re-aimed read of the history as a step, in the re-aimed detail row.
-        if (all(id.xy < dims)) {
-            SdfViewsScreenRead read = sdfReflectPixel(sdfPixelAt(worldView(), id.xy, viewIndex));
+    // Step two, an invocation a render pixel, once every cell's record is written. A pixel it answered counts as a
+    // texel, and each re-aimed read of the history as a step, in the re-aimed detail row.
+    if (all(id.xy < dims)) {
+        SdfViewsScreenRead read = sdfReflectPixel(sdfPixelAt(worldView(), id.xy, viewIndex));
 
-            sdfReflectionPixelsRW[sdfViewsReflectionCell(id.xy, viewIndex, 1u)] = sdfViewsReflectionPixelPack(read);
-            if (read.kept) {
-                puckCountDetail(SDF_REFLECT_OUTCOME_RE_AIMED, sdfWorkSteps, 1u, 0u, 0u, 0u);
-                sdfWorkSteps = 0u;
-            }
+        sdfReflectionPixelsRW[sdfViewsReflectionCell(id.xy, viewIndex, 1u)] = sdfViewsReflectionPixelPack(read);
+        if (read.kept) {
+            puckCountDetail(SDF_REFLECT_OUTCOME_RE_AIMED, sdfWorkSteps, 1u, 0u, 0u, 0u);
+            sdfWorkSteps = 0u;
         }
-        puckCountWork(sdfWorkSteps, 0u);
-        puckCountShading(0u, sdfWorkEnvironmentLookups);
+    }
+    puckCountWork(sdfWorkSteps, 0u);
+    puckCountShading(0u, sdfWorkEnvironmentLookups);
+#else
+    uint viewIndex = worldViewOf(id.z);
+    uint cellEdge = max(passGroup.screenReflections, 1u);
+    uint2 dims = passGroup.imageExtent;
+
+    if (viewIndex >= passGroup.viewportCount) {
         return;
     }
     // Every lane reaches the group's count below; only a lane over a cell of the extent traces.
@@ -376,4 +396,5 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThreadID, uint3
     }
     puckCountWork(sdfWorkSteps, sdfWorkTexels);
     puckCountShading(0u, sdfWorkEnvironmentLookups);
+#endif
 }

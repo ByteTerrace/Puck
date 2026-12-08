@@ -1,6 +1,7 @@
 using Puck.Hosting;
 using Puck.Abstractions.Gpu;
 using Puck.Shaders;
+using Puck.SignedDistance;
 using Puck.Maths;
 
 namespace Puck.SdfVm;
@@ -230,10 +231,12 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         public SdfWorldTables? Tables;
         // A raster part's draw.
         public bool Occlude;
+        public bool SolidMesh;
         public SdfMeshCull Cull;
         public SdfMeshDetail Detail;
         // The views pass's kernels, pinned for the recording's submission.
         public SdfShadeSelection Selection;
+        public bool BypassSpecializedViews;
     }
     private Decided m_decided;
     // The image each screen index samples this frame, which a compute part's decision took, or zero.
@@ -624,14 +627,18 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         // The world's shared cascades, each through the camera its layers were drawn from (SdfWorldShadows).
         SdfFrameBlock.WriteMeshShadows(block: recording.PassBlock, cascades: tables.CascadesOf(frame: frame, view: view));
         if (IsMesh) {
+            var viewSnapshot = frame.Views[view];
             m_owner.NoteDrawn(height: height, instance: m_context.Instance, part: m_part, width: width);
             m_decided.Occlude = (frame.MeshCull is SdfMeshCullLevel.Occlusion or SdfMeshCullLevel.Camera);
+            m_decided.SolidMesh = (!IsGlass && !tables.HasFormBands && !tables.HasPreviewDraws
+                && ((viewSnapshot.StampFade.SlotCount <= 0) || (viewSnapshot.StampFade.Opacity >= 1f))
+                && (viewSnapshot.Clip.Depth <= 0f));
             m_decided.Cull = SdfWorldPasses.CullOf(frame: frame, height: height, view: view, width: width);
             // The glass pass's thickness is the sums of its own triangles' ray distances, so glass draws its own.
             m_decided.Detail = (IsGlass
                 ? SdfMeshDetail.Finest
                 : (frame.MeshDetail switch {
-                    SdfMeshDetailLevel.Auto => SdfMeshDetail.Of(camera: frame.Views[view].Camera, displayHeight: recording.FrameHeight),
+                    SdfMeshDetailLevel.Auto => SdfMeshDetail.Of(camera: frame.Views[view].Camera, displayHeight: recording.RenderHeight),
                     _ => SdfMeshDetail.Forced(level: (((int)frame.MeshDetail) - 1)),
                 }));
         } else {
@@ -726,6 +733,12 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                         : SdfShadeDispatch.For(previous: m_shadePlan, frame: residency.Frame!, view: m_view.IndexIn(frame: residency.Frame!), width: recording.Width, height: recording.Height,
                             tableLights: tables.Lights.Count, selectedLights: selectedLights, glass: false, tier: residency.ShadeTierOf(binned: false)));
                     m_decided.Selection = m_shade.RecordSelection(plan: m_shadePlan, residency: residency, slot: recording.Slot, tables: tables);
+                    // Specialized binned views kernels compile with SDF_SHADE_FINAL_ONLY (no debug views, form band
+                    // edge glow, or preview tint). When any of those are active, run the full interpreter across whole bins.
+                    m_decided.BypassSpecializedViews = (m_shadePlan.Binned
+                        && ((tables.PassValues.DebugMode != 0)
+                            || tables.HasFormBands
+                            || tables.HasPreviewDraws));
                     break;
                 }
             case SdfWorldPackage.Parts.ViewsFilter: {
@@ -802,20 +815,45 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     // of its own identity. The plain bins (no program, at full rate and quarter) run once. Every
                     // permutation reuses the shaded bins' tile lists and skips tiles whose program mask excludes it
                     // before reading their visibility.
+                    IGpuComputePipeline? bound = null;
+                    if (m_decided.BypassSpecializedViews) {
+                        for (var bin = 0; bin < m_shadePlan!.Bins.Count; bin++) {
+                            if (m_shadePlan.Bins[bin].Jobs == 0) { continue; }
+                            var plain = SdfShadeDispatch.IsPlainBin(bin: bin);
+                            var pipeline = (plain ? selection.Plain(SdfKernel.ViewsShade) : selection.Fallback(SdfKernel.ViewsShade));
+                            if (!ReferenceEquals(bound, pipeline)) {
+                                BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
+                                bound = pipeline;
+                            }
+                            m_shadePlan.RecordBin(bin: bin, pipeline: pipeline, programBit: -1, bypassReady: !plain, recording: in recording);
+                        }
+                        return;
+                    }
                     for (var unit = -1; unit < selection.Programs.Count; unit++) {
                         if (!m_shadePlan!.Binned) {
                             var pipeline = unit < 0 ? selection.Pipeline(SdfKernel.Views) : selection.Programs[unit].Pipeline(SdfKernel.Views);
-                            BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
+                            if (!ReferenceEquals(bound, pipeline)) {
+                                BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
+                                bound = pipeline;
+                            }
                             m_shadePlan.Record(pipeline: pipeline, recording: in recording);
                             continue;
                         }
+                        var programBit = ((unit < 0)
+                            ? ((int)SdfWorldPackage.ShadeProgBits - 1)
+                            : ((selection.Programs[unit].Request.Programs.Count == 1)
+                                ? (int)(selection.Programs[unit].Request.Programs[0].Words[SdfShadeProgram.IdentityVector * 4] % (SdfWorldPackage.ShadeProgBits - 1u))
+                                : -1));
                         for (var bin = 0; bin < m_shadePlan.Bins.Count; bin++) {
                             var plain = SdfShadeDispatch.IsPlainBin(bin: bin);
                             if ((m_shadePlan.Bins[bin].Jobs == 0) || (plain && (unit >= 0))) { continue; }
                             var pipeline = plain ? selection.Plain(SdfKernel.ViewsShade)
                                 : unit < 0 ? selection.Pipeline(SdfKernel.ViewsShade) : selection.Programs[unit].Pipeline(SdfKernel.ViewsShade);
-                            BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
-                            m_shadePlan.RecordBin(bin: bin, pipeline: pipeline, recording: in recording);
+                            if (!ReferenceEquals(bound, pipeline)) {
+                                BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
+                                bound = pipeline;
+                            }
+                            m_shadePlan.RecordBin(bin: bin, pipeline: pipeline, programBit: (plain ? -1 : programBit), recording: in recording);
                         }
                     }
                     return;
@@ -841,18 +879,22 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     // written (sdf-world-views-reflections.comp.hlsl).
                     var colour = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ReflectionColorWritten)].Buffer!;
                     var records = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ViewsReflectionsWritten)].Buffer!;
-                    var pipeline = tables.Pipeline(kernel: SdfKernel.ViewsReflections);
+                    var prefilterPipeline = tables.Pipeline(kernel: SdfKernel.ViewsReflectionsPrefilter);
+                    var tracePipeline = tables.Pipeline(kernel: SdfKernel.ViewsReflectionsTrace);
+                    var reconstructPipeline = tables.Pipeline(kernel: SdfKernel.ViewsReflections);
                     var block = (1u << (int)SdfWorldPackage.ReflectionColorLevels);
 
-                    BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
-                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: 0u,
+                    BindCompute(pipeline: prefilterPipeline, recording: in recording, tables: tables, sets: m_sets!);
+                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: prefilterPipeline.LayoutHandle, index: 0u,
                         groupCountX: recording.FrameWidth.CeilingDivide(divisor: block), groupCountY: recording.FrameHeight.CeilingDivide(divisor: block));
                     recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: colour.BufferHandle);
-                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: 1u,
+                    BindCompute(pipeline: tracePipeline, recording: in recording, tables: tables, sets: m_sets!);
+                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: tracePipeline.LayoutHandle, index: 1u,
                         groupCountX: recording.Width.CeilingDivide(divisor: m_reflectionCell).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels),
                         groupCountY: recording.Height.CeilingDivide(divisor: m_reflectionCell).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels));
                     recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: records.BufferHandle);
-                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: 2u,
+                    BindCompute(pipeline: reconstructPipeline, recording: in recording, tables: tables, sets: m_sets!);
+                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: reconstructPipeline.LayoutHandle, index: 2u,
                         groupCountX: recording.Width.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels),
                         groupCountY: recording.Height.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels));
                     return;
@@ -954,7 +996,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         var slot = recording.Slot;
         var recorder = recording.Recorder;
         var commandBuffer = recording.CommandBuffer;
-        var pipeline = (IsGlass ? tables.GlassPipeline : tables.MeshPipeline);
+        var pipeline = (IsGlass ? tables.GlassPipeline : (m_decided.SolidMesh ? tables.MeshSolidPipeline : tables.MeshPipeline));
         var meshSet = MeshSetOf(slot: slot, tables: tables);
         var target = (IsGlass ? null : recording.Outputs[0].Owned!);
         var framebuffer = m_framebuffers[0];

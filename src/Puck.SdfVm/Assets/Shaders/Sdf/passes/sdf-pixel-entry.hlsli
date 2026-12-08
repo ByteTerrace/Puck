@@ -4,37 +4,77 @@
 #ifndef PASSES_SDF_PIXEL_ENTRY_HLSLI
 #define PASSES_SDF_PIXEL_ENTRY_HLSLI
 
+#if defined(SDF_VIEWS_BINNED)
+groupshared uint sdfShadeQuarterAny;
+#endif
+
 [numthreads(SDF_VISIBILITY_GROUP_EDGE, SDF_VISIBILITY_GROUP_EDGE, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID) {
 #if defined(SDF_VIEWS_BINNED)
-    // A binned job (SdfShadeDispatch): the pushed index names its bin in its low four bits and its first entry in the
-    // bin's tile list above them. A full-rate group shades the tile its entry names; a quarter group shades
-    // SDF_SHADE_QUARTER_TILES tiles, sixteen lanes a tile, each lane one 2x2 cell's sample, which the jitter's phase
-    // rotates through the cell and the store below writes to the whole cell (sdf-views-filter.hlsli).
-    uint bin = (pushedIndex.index & 0xFu);
-    uint binsBase = sdfShadeBinsBase(worldViewOf(id.z));
+    // A binned job (SdfShadeDispatch): low 4 bits name the bin. Bit 31 (0x80000000) tells the interpreter fallback to
+    // shade every programmed pixel without checking readiness (debug views, form bands, preview draws). When bit 4
+    // (0x10) is set, bits 5..9 name the single compacted program-bit list (0..30 = identity % 31, 31 = fallback on
+    // mixed shaded tiles), falling back to the whole shaded bin when SDF_SHADE_PROG_OVERFLOW_WORD is non-zero;
+    // otherwise bits 4..30 hold the job's first entry.
+    bool bypassReady = ((pushedIndex.index & 0x80000000u) != 0u);
+    uint indexBits = (pushedIndex.index & 0x7FFFFFFFu);
+    uint bin = (indexBits & 0xFu);
+    bool compactProg = (!bypassReady && ((indexBits & 0x10u) != 0u));
+    uint viewIdx = worldViewOf(id.z);
+    uint binsBase = sdfShadeBinsBase(viewIdx);
     uint perGroup = sdfShadeBinTilesPerGroup(bin);
     uint lane = ((id.y * 8u) + (id.x % 8u));
-    uint entry = ((pushedIndex.index >> 4u) + ((id.x / 8u) * perGroup) + (lane / (64u / perGroup)));
+    bool useCompact = (compactProg && (sdfShadeTiles[binsBase + SDF_SHADE_PROG_OVERFLOW_WORD] == 0u));
+    uint firstEntry = (compactProg ? 0u : (indexBits >> 4u));
+    uint entry = (firstEntry + ((id.x / 8u) * perGroup) + (lane / (64u / perGroup)));
+    bool plainBin = ((bin & 1u) == 0u);
+    uint binTiles;
+    uint tile;
+    bool laneShades;
 
-    // Only a quarter bin's last group holds slots past the bin's tiles; such a lane stands on the bin's last tile. An
-    // empty bin leaves every lane of the group past its tiles, so the group leaves whole.
-    uint binTiles = sdfShadeTiles[(binsBase + SdfShadeCountWord) + bin];
-    if (binTiles == 0u) {
-        return;
-    }
-    bool laneShades = (entry < binTiles);
-    uint tile = sdfShadeTiles[sdfShadeListWord(worldViewOf(id.z), (sdfShadeTiles[(binsBase + SdfShadeOffsetWord) + bin] + min(entry, (binTiles - 1u))))];
+    if (useCompact) {
+        uint progList = ((((bin & SDF_SHADE_BIN_QUARTER) != 0u) ? SDF_SHADE_PROG_BITS : 0u) + ((indexBits >> 5u) & 31u));
+        binTiles = sdfShadeTiles[(binsBase + SDF_SHADE_PROG_COUNT_WORD) + progList];
+        if (binTiles == 0u) {
+            return;
+        }
+        laneShades = (entry < binTiles);
+        tile = sdfShadeTiles[sdfShadeProgListWord(viewIdx, (sdfShadeTiles[(binsBase + SDF_SHADE_PROG_OFFSET_WORD) + progList] + min(entry, (binTiles - 1u))))];
+    } else {
+        binTiles = sdfShadeTiles[(binsBase + SdfShadeCountWord) + bin];
+        if (binTiles == 0u) {
+            return;
+        }
+        laneShades = (entry < binTiles);
+        tile = sdfShadeTiles[sdfShadeListWord(viewIdx, (sdfShadeTiles[(binsBase + SdfShadeOffsetWord) + bin] + min(entry, (binTiles - 1u))))];
 #ifdef SDF_SHADE_TILE_MASK
-    // Uniform across the tile's lanes. Skip their visibility and lighting reads if none of these programs can own a pixel.
-    laneShades = (laneShades && ((sdfShadeTiles[sdfShadeTileProgramsWord(worldViewOf(id.z), tile)] & SDF_SHADE_TILE_MASK) != 0u));
+        // Uniform across the tile's lanes. Skip their visibility and lighting reads if none of these programs can own a pixel.
+        laneShades = (laneShades && ((sdfShadeTiles[sdfShadeTileProgramsWord(viewIdx, tile)] & SDF_SHADE_TILE_MASK) != 0u));
+#else
+        // On shaded bins, the fallback pass (plain kernel when all programs are specialized, else interpreter) skips pure-specialized tiles unless bypassing readiness.
+        if (!plainBin && !bypassReady) {
+            laneShades = (laneShades && ((sdfShadeTiles[sdfShadeTileProgramsWord(viewIdx, tile)] & SDF_SHADE_TILE_FALLBACK_BIT) != 0u));
+        }
 #endif
-    // A lane that shades nothing leaves only when its whole group does, which a full-rate group's one tile makes uniform.
-    // A quarter group's lanes stay, shading nothing, since the counters' group reduction below (puckCountWork) holds a
-    // group barrier every lane of the group must reach: a lane gone before it leaves the rest waiting on a device that
-    // does not count it as arrived.
-    if ((perGroup == 1u) && !laneShades) {
-        return;
+        // A lane that shades nothing leaves only when its whole group does. A full-rate group's one tile is uniform; a
+        // quarter group checks across all four tiles so empty groups exit before visibility loads and counter reductions.
+        if (perGroup == 1u) {
+            if (!laneShades) {
+                return;
+            }
+        } else {
+            if (lane == 0u) {
+                sdfShadeQuarterAny = 0u;
+            }
+            GroupMemoryBarrierWithGroupSync();
+            if (WaveActiveAnyTrue(laneShades) && WaveIsFirstLane()) {
+                InterlockedOr(sdfShadeQuarterAny, 1u);
+            }
+            GroupMemoryBarrierWithGroupSync();
+            if (sdfShadeQuarterAny == 0u) {
+                return;
+            }
+        }
     }
     uint across = sdfShadeTilesAcross();
     uint2 tileOrigin = (uint2((tile % across), (tile / across)) * 8u);
@@ -78,7 +118,11 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     float coverage;
     float reactivity;
     uint2 sampleAir;
-    float3 color = sdfViewsStage(p, shadesPixel, coverage, reactivity, sampleAir);
+#if defined(SDF_VIEWS_BINNED)
+    float3 color = sdfViewsStage(p, plainBin, bypassReady, shadesPixel, coverage, reactivity, sampleAir);
+#else
+    float3 color = sdfViewsStage(p, false, false, shadesPixel, coverage, reactivity, sampleAir);
+#endif
 
     if (p.active && shadesPixel) {
         // The lit image: the float working color premultiplied by the pixel's coverage, the coverage in its alpha, which

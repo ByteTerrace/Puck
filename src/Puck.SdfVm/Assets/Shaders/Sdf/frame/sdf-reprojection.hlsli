@@ -174,17 +174,27 @@ bool sdfPreviousPoint(uint record, SdfVisibility visibility, float3 currentPoint
 // up and aspect, forward, render extent and jitter in render pixels, then the near distance and the unjittered frustum
 // offset. Projects a point, given relative to the view's eye, into the view's unjittered render pixels: continuous
 // coordinates with the first pixel center at (0.5, 0.5) and positive Y down. A point not beyond the near plane has none.
-bool sdfProjectView(float4 rows[6], float3 relative, out float2 pixel) {
+bool sdfProjectViewRows(float3 right, float tanHalfFov, float3 up, float aspect, float3 forwardAxis, float2 extent, float nearDist, float2 frustumOffset, float3 relative, out float2 pixel) {
     pixel = float2(0.0, 0.0);
-    float forward = dot(relative, rows[3].xyz);
-    if (forward <= max(rows[5].x, 0.0)) {
+    float forward = dot(relative, forwardAxis);
+    if (forward <= max(nearDist, 0.0)) {
         return false;
     }
-    float2 tangent = (float2(dot(relative, rows[1].xyz), dot(relative, rows[2].xyz)) / forward);
-    float2 ndc = ((tangent - rows[5].yz) / (float2(rows[2].w, 1.0) * rows[1].w));
-    pixel = ((ndc * float2(0.5, -0.5) + 0.5) * rows[4].xy);
+    float2 tangent = (float2(dot(relative, right), dot(relative, up)) / forward);
+    float2 ndc = ((tangent - frustumOffset) / (float2(aspect, 1.0) * tanHalfFov));
+    pixel = ((ndc * float2(0.5, -0.5) + 0.5) * extent);
     return true;
 }
+bool sdfProjectView(float4 rows[6], float3 relative, out float2 pixel) {
+    return sdfProjectViewRows(rows[1].xyz, rows[1].w, rows[2].xyz, rows[2].w, rows[3].xyz, rows[4].xy, rows[5].x, rows[5].yz, relative, pixel);
+}
+// Projects a point relative to the current/preceding view directly from passGroup constant-buffer fields without copying float4[6] into registers or local memory.
+#define sdfProjectCurrentView(relative, pixel) \
+    sdfProjectViewRows(passGroup.viewRight, passGroup.tanHalfFieldOfView, passGroup.viewUp, passGroup.aspectRatio, \
+        passGroup.viewForward, (float2)passGroup.imageExtent, passGroup.nearDistance, passGroup.frustumOffset, (relative), (pixel))
+#define sdfProjectPreviousView(relative, pixel) \
+    sdfProjectViewRows(passGroup.previousView[1].xyz, passGroup.previousView[1].w, passGroup.previousView[2].xyz, passGroup.previousView[2].w, \
+        passGroup.previousView[3].xyz, passGroup.previousView[4].xy, passGroup.previousView[5].x, passGroup.previousView[5].yz, (relative), (pixel))
 // The view's own camera rows, unjittered, as sdfProjectView reads a view. A macro, not a function, because it reads
 // the including kernel's `passGroup`, whose members only the views-shaped passes carry; a function would fail to
 // compile in every other kernel that includes this file.

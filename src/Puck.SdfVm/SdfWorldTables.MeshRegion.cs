@@ -362,8 +362,11 @@ public sealed partial class SdfWorldTables {
     /// <summary>Gets the opaque draws the latest frame's mesh pass and shadow cascades rasterize.</summary>
     public uint OpaqueDrawCount => (m_meshDrawCount - m_glassDrawCount);
 
-    // The staging door maintains exactly the live glass rows; a pose or landing needs no glass roster scan.
+    // The staging door maintains exactly the live glass and preview rows; a pose or landing needs no roster scan.
     private readonly HashSet<int> m_glassIndices = [];
+    private readonly HashSet<int> m_previewIndices = [];
+    internal bool HasPreviewDraws => (m_previewIndices.Count != 0);
+    internal bool HasFormBands => (m_formBandCount != 0);
 
     /// <summary>Returns whether the glass pass would draw any glass draw of the staged list under a cull, and writes the
     /// parts of a camera's image the kept draws can cover: the test the pass's own selection applies to the box each
@@ -535,7 +538,7 @@ public sealed partial class SdfWorldTables {
         if (m_stagedDraws[row].IsStatic) { StaticCasterChanged(was: in m_stagedDraws[row], now: default); }
         NoteBentRow(was: in m_stagedDraws[row], now: default);
         if (m_stagedDraws[row].Mesh is { } mesh) { m_meshStore.Unname(client: this, mesh: mesh); m_meshClaims!.Release(mesh: mesh); m_clusterCommands -= ClusterCommandsOf(mesh: mesh); }
-        m_rowsByMesh.Remove(row: row); m_absentRows.Remove(item: row); m_glassIndices.Remove(item: row); ForgetPosedRow(row: row);
+        m_rowsByMesh.Remove(row: row); m_absentRows.Remove(item: row); m_glassIndices.Remove(item: row); m_previewIndices.Remove(item: row); ForgetPosedRow(row: row);
         m_stagedDraws[row] = default; m_stagedOccupancies[row] = 0; m_stagedCasterState[row] = CasterNeverStood;
     }
     private void FinishMeshStaging(SdfFrame frame) {

@@ -23,25 +23,31 @@ struct MeshRasterVertex {
 // GpuDrawIndirectCommand.Words: the words of one counted indirect draw's record, the identity first.
 static const uint SdfMeshRasterCommandWords = 6u;
 
+// High bit of a compacted command's identity word: when set, the low 31 bits name the first word of a contiguous
+// per-instance identity list in sdfMeshIndirectCommands (coalesced by sdfOcclusionCompactPhase in sdf-mesh-occlusion).
+// Direct identities keep bit 31 clear (level/cluster segments fit well below 128 above SDF_MESH_LEVEL_SHIFT = 24).
+static const uint SdfMeshInstancedFlag = 0x80000000u;
+
 // Direct3D 12 ExecuteIndirect pushes the record's identity. Vulkan pushes a word base and reads the same identity
 // through DrawIndex, including the fixed multi-draw and single-slot fallbacks when native counting is unavailable.
-uint sdfMeshRasterIdentity(uint drawId) {
+uint sdfMeshRasterIdentity(uint drawId, uint instanceId = 0u) {
 #ifdef __spirv__
-    return sdfMeshIndirectCommands[pushedIndex.index + SdfMeshRasterCommandWords * drawId];
+    uint raw = sdfMeshIndirectCommands[pushedIndex.index + SdfMeshRasterCommandWords * drawId];
 #else
-    return pushedIndex.index;
+    uint raw = pushedIndex.index;
 #endif
+    return (((raw & SdfMeshInstancedFlag) != 0u) ? sdfMeshIndirectCommands[(raw & ~SdfMeshInstancedFlag) + instanceId] : raw);
 }
 // The level of detail the draw draws, carried from bit SDF_MESH_LEVEL_SHIFT up the same way.
-uint sdfMeshRasterDraw(uint drawId) {
-    return sdfMeshRasterIdentity(drawId) & SdfMeshDrawMask;
+uint sdfMeshRasterDraw(uint drawId, uint instanceId = 0u) {
+    return sdfMeshRasterIdentity(drawId, instanceId) & SdfMeshDrawMask;
 }
-uint sdfMeshRasterLevel(uint drawId) {
-    return sdfMeshRasterIdentity(drawId) >> SDF_MESH_LEVEL_SHIFT;
+uint sdfMeshRasterLevel(uint drawId, uint instanceId = 0u) {
+    return sdfMeshRasterIdentity(drawId, instanceId) >> SDF_MESH_LEVEL_SHIFT;
 }
 // The first triangle of the level of detail a draw draws, among its mesh's levelled triangles.
-uint sdfMeshRasterLevelTriangle(uint record, uint drawId) {
-    return (sdfMeshLevelIndex(record, sdfMeshRasterLevel(drawId)) / 3u);
+uint sdfMeshRasterLevelTriangle(uint record, uint drawId, uint instanceId = 0u) {
+    return (sdfMeshLevelIndex(record, sdfMeshRasterLevel(drawId, instanceId)) / 3u);
 }
 // The triangle a fragment of a raster draw covers, among its mesh's levelled triangles: its primitive id within the draw
 // past the level's first.
@@ -50,9 +56,11 @@ uint sdfMeshRasterTriangle(MeshRasterVertex input, uint primitive) {
 }
 
 #ifdef __spirv__
-#define SDF_MESH_DRAW_INPUT , [[vk::builtin("DrawIndex")]] uint drawId : DRAWID
+#define SDF_MESH_DRAW_INPUT , [[vk::builtin("DrawIndex")]] uint drawId : DRAWID, uint instanceId : SV_InstanceID
+#define SDF_MESH_IDENTITY() sdfMeshRasterIdentity(drawId, instanceId)
 #else
-#define SDF_MESH_DRAW_INPUT , uint drawId : SV_InstanceID
+#define SDF_MESH_DRAW_INPUT , uint instanceId : SV_InstanceID
+#define SDF_MESH_IDENTITY() sdfMeshRasterIdentity(0u, instanceId)
 #endif
 
 #endif

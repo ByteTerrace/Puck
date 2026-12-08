@@ -262,11 +262,15 @@ public sealed partial class SdfShadeProgram {
                         return Each(width: 1, row: _ => Chain(gradient: Make(SdfShadeOp.LatticeGradient, A(), B()), rows: da));
                     case SdfShadeOp.Field:
                         return Each(width: 1, row: _ => Chain(gradient: compiler.Make(SdfShadeOp.FieldGradient, SdfShadeType.Float4, [A()], node.Immediate), rows: da));
-                    case SdfShadeOp.Cells:
+                    case SdfShadeOp.Cells: {
                         // [F1, F2 - F1, id]: the id is constant over each cell.
-                        Node Channel(uint channel) => compiler.Make(SdfShadeOp.CellsGradient, SdfShadeType.Float4, [A(), B()], channel);
+                        var argA = A();
+                        var is2D = (argA.Type == SdfShadeType.Float2);
+                        var gradType = (is2D ? SdfShadeType.Float3 : SdfShadeType.Float4);
+                        Node Channel(uint channel) => compiler.Make(SdfShadeOp.CellsGradient, gradType, [argA, B()], channel);
 
-                        return Each(width: 3, row: i => ((i < 2) ? Chain(gradient: Channel(channel: ((uint)i)), rows: da) : null));
+                        return Each(width: 3, row: i => ((i < 2) ? Combine(count: (is2D ? 2 : 3), rows: da, scalar: j => At(value: Channel(channel: ((uint)i)), index: (j + 1))) : null));
+                    }
                     default:
                         Refuse(op: node.Op);
                         return null;

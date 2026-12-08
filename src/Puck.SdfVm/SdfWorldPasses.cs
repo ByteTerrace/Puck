@@ -244,8 +244,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     private static readonly string FilterSuffix = RenderGraphPackageFragment.Spliced(name: SdfWorldPackage.Parts.Filter, pass: string.Empty);
     // The on-demand pipelines a pass records with (SdfWorldPipelines.AcquiredOnDemand), which its build waits for.
     private static SdfKernel[] OnDemandKernelsOf(RenderGraphPackageRecorderContext context) => context.Part switch {
-        SdfWorldPackage.Resolve => [SdfKernel.Resolve],
-        SdfWorldPackage.Parts.ViewsReflections => [SdfKernel.ViewsReflections],
+        SdfWorldPackage.Resolve => [SdfKernel.Resolve, SdfKernel.ResolveOpaque, SdfKernel.ResolveGlass],
+        SdfWorldPackage.Parts.ViewsReflections => [SdfKernel.ViewsReflectionsPrefilter, SdfKernel.ViewsReflectionsTrace, SdfKernel.ViewsReflections],
         SdfWorldPackage.Parts.ViewsFilter => [SdfKernel.ViewsFilter],
         SdfWorldPackage.Parts.ViewsBins => [SdfKernel.ViewsBins],
         SdfWorldPackage.Parts.Field => [SdfKernel.FieldView],

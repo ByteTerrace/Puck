@@ -260,13 +260,19 @@ SdfMeshBendPose sdfMeshBendOf(uint record, SdfMeshPose pose, float clock, float4
     SdfMaterialFlow flow = sdfMeshBendFlow(record);
     float strength = sdfMeshBendStrength(record, flow, worldLanes);
     if (strength <= 0.0) return bend;
-    float scale = sdfFlowScale(flow, worldLanes);
-    float3 velocity;
-    float gust = saturate(0.5 + 0.5 * sdfRootFlowPattern(flow, pose.origin, scale, clock, worldLanes, velocity).x);
-    float3 direction = velocity * rsqrt(max(dot(velocity, velocity), 1.0e-12));
-    float2 projected = clamp(float2(dot(direction, normalize(pose.basis[0])), dot(direction, normalize(pose.basis[2]))), -1.0, 1.0);
-    float distance = asfloat(sdfMeshRecordWord(record + SDF_MESH_BEND_WORD + 2u));
-    bend.reach = projected * (distance * (gust * strength));
+    // Uniform draw waves (adjacent pixels on the same swaying copy during previous-frame reprojection) share one root flow read.
+    bool uniformWave = (WaveActiveAllEqual(record) && WaveActiveAllEqual(asuint(clock)));
+    float2 reach = 0.0;
+    if (!uniformWave || WaveIsFirstLane()) {
+        float scale = sdfFlowScale(flow, worldLanes);
+        float3 velocity;
+        float gust = saturate(0.5 + 0.5 * sdfRootFlowPattern(flow, pose.origin, scale, clock, worldLanes, velocity).x);
+        float3 direction = velocity * rsqrt(max(dot(velocity, velocity), 1.0e-12));
+        float2 projected = clamp(float2(dot(direction, normalize(pose.basis[0])), dot(direction, normalize(pose.basis[2]))), -1.0, 1.0);
+        float distance = asfloat(sdfMeshRecordWord(record + SDF_MESH_BEND_WORD + 2u));
+        reach = projected * (distance * (gust * strength));
+    }
+    bend.reach = (uniformWave ? float2(WaveReadLaneFirst(reach.x), WaveReadLaneFirst(reach.y)) : reach);
     return bend;
 }
 // A bend at rest (no reach) leaves the vertex as it is, which also keeps a bend of no height from dividing by it. The
@@ -473,7 +479,7 @@ void sdfMeshPlaced(uint record, SdfMeshPose pose, float3 object, float3 objectNo
 // band is the stretch where its rank lies below the share of the band still ahead of it, from the near edge (whole)
 // to the distance where the two meet (gone), so a lower rank stands farther out; over the last `shrink` of that life it
 // shrinks smoothly to nothing, so no copy appears or vanishes at more than nothing. Zero past the far edge.
-float sdfMeshThinScale(uint record, float4 viewer) {
+float sdfMeshThinScaleAt(uint record, float3 poseOrigin, float4 viewer) {
     if ((viewer.w == 0.0) || ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_THIN_FLAG) == 0u)) {
         return 1.0;
     }
@@ -483,7 +489,7 @@ float sdfMeshThinScale(uint record, float4 viewer) {
     float shrink = (float(shares >> 16u) / 65535.0);
     float nearEdge = f16tof32(band & 0xFFFFu);
     float farEdge = f16tof32(band >> 16u);
-    float3 root = sdfMeshCarryPoint(record, sdfMeshPoseOf(record).origin);
+    float3 root = sdfMeshCarryPoint(record, poseOrigin);
     float along = saturate((distance(viewer.xyz, root) - nearEdge) / max((farEdge - nearEdge), 1.0e-6));
     float life = (((1.0 - along) - rank) / max((1.0 - rank), 1.0e-6));
 
@@ -491,6 +497,12 @@ float sdfMeshThinScale(uint record, float4 viewer) {
         return 0.0;
     }
     return ((shrink > 0.0) ? smoothstep(0.0, shrink, life) : 1.0);
+}
+float sdfMeshThinScale(uint record, float4 viewer) {
+    if ((viewer.w == 0.0) || ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_THIN_FLAG) == 0u)) {
+        return 1.0;
+    }
+    return sdfMeshThinScaleAt(record, sdfMeshPoseOf(record).origin, viewer);
 }
 // The world position and normal of a draw's vertex `vertex` as the pose kernel poses it (sdf-mesh-pose.comp.hlsl):
 // displaced by a height field's heights (sdfMeshDisplaced), skinned under its members' slots in this frame
@@ -540,7 +552,7 @@ void sdfMeshWorldVertexOf(uint record, uint vertex, out float3 position, out flo
 
     uint section = sdfMeshVertexSection(record);
     SdfMeshPose pose = sdfMeshPoseOf(record);
-    float3 local = (sdfMeshVertexPosition(section, vertex) * sdfMeshThinScale(record, SDF_THIN_VIEWER));
+    float3 local = (sdfMeshVertexPosition(section, vertex) * sdfMeshThinScaleAt(record, pose.origin, SDF_THIN_VIEWER));
     float3 restNormal = sdfMeshVertexNormal(section, vertex);
     [branch]
     if (sdfMeshPosedBends(first) && (local.y > 0.0)) {
@@ -551,11 +563,31 @@ void sdfMeshWorldVertexOf(uint record, uint vertex, out float3 position, out flo
 void sdfMeshWorldVertex(uint record, uint k, out float3 position, out float3 normal) {
     sdfMeshWorldVertexOf(record, sdfMeshIndexAt(record, k), position, normal);
 }
-// The world position of a draw's vertex `vertex`, as an indexed raster draw's vertex stage reads it by its vertex id.
+// The world position of a draw's vertex `vertex`, as an indexed raster draw's vertex stage reads it by its vertex id:
+// omits normal load, shear renormalization, normal transform, and duplicate pose decode.
 float3 sdfMeshWorldPositionOf(uint record, uint vertex) {
-    float3 position, normal;
-    sdfMeshWorldVertexOf(record, vertex, position, normal);
-    return position;
+    uint first = sdfMeshPosedFirst(record);
+
+    if ((first & SDF_MESH_POSED_BEND) == 0u) {
+        uint element = (2u * ((SDF_POSE_OVERLAY.w + first) + vertex));
+        uint2 low = sdfMeshPosed[element];
+        uint2 high = sdfMeshPosed[element + 1u];
+
+        return asfloat(uint3(low, high.x));
+    }
+
+    uint section = sdfMeshVertexSection(record);
+    SdfMeshPose pose = sdfMeshPoseOf(record);
+    float3 local = (sdfMeshVertexPosition(section, vertex) * sdfMeshThinScaleAt(record, pose.origin, SDF_THIN_VIEWER));
+    [branch]
+    if (sdfMeshPosedBends(first) && (local.y > 0.0)) {
+        SdfMeshBendPose bend = sdfMeshPosedBend(record, first);
+        if (any(bend.reach != 0.0)) {
+            float weight = saturate(local.y / bend.height);
+            local.xz += bend.reach * (weight * weight * (3.0 - 2.0 * weight));
+        }
+    }
+    return sdfMeshCarryPoint(record, mul(local, pose.basis) + pose.origin);
 }
 float3 sdfMeshWorldPosition(uint record, uint k) {
     return sdfMeshWorldPositionOf(record, sdfMeshIndexAt(record, k));

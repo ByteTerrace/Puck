@@ -38,19 +38,25 @@ struct SdfMaterialData {
 // sdfMaterialFlowLoad) rather than with the material, so no layer's rows are live across another layer or the light walk:
 // a views kernel's registers are set by what is live at once. A material the table does not hold has no layer.
 // The inset (rows 4 to 11): its plane's origin and depth, its turn, the paint's controls, modulation and stops.
+// Scalar stops avoid per-thread local-memory spill across plain and surface-less specialized shade kernels.
 struct SdfMaterialInset {
     float4 originDepth;
     float4 rotation;
     float4 controls; // ior, stop count, softness, modulation amplitude
     float4 modulation; // frequency, seed bits, bleed green/blue
-    float4 stops[4]; // color, radius
+    float4 stop0;
+    float4 stop1;
+    float4 stop2;
+    float4 stop3;
 };
-// The weathering (rows 12 to 19 and 26).
+// The weathering (rows 12 to 19 and 26). Scalar stage fields avoid per-thread local-memory spill.
 struct SdfMaterialWeathering {
     float4 weathering; // edge, lines, settle, reach
     float4 controls; // seed bits, scale, floor, lane
-    float4 underColorThreshold[2];
-    float4 underResponse[2]; // roughness, metal, octave ratio (stage 0) or reveal softness (stage 1), pattern X/Y
+    float4 underColorThreshold0;
+    float4 underColorThreshold1;
+    float4 underResponse0; // roughness, metal, octave ratio, pattern X
+    float4 underResponse1; // roughness, metal, reveal softness, pattern Y
     float3 deposit;
     float4 depositResponse; // roughness, metal, pattern Z, noise coverage
     float2 octave; // second octave's frequency ratio and gain; a zero gain reads a single octave
@@ -104,6 +110,35 @@ void sdfMaterialEnvelope(int material, inout SdfMaterialData data) {
     data.specular = gloss.y;
     data.metal = gloss.z;
     data.coat = gloss.w;
+}
+// Lean gloss-envelope load for screen-space reflection classification: reads only the gloss vector (and albedo only for metals).
+bool sdfMaterialReflectEnvelope(int material, out float roughness, out float specular, out float metal, out float3 albedo) {
+    uint materialBase;
+
+    roughness = 1.0;
+    specular = 0.0;
+    metal = 0.0;
+    albedo = float3(0.0, 0.0, 0.0);
+    if (!sdfMaterialBase(material, materialBase)) {
+        return false;
+    }
+    float4 gloss;
+    if (passGroup.shadePrograms != 0u) {
+        gloss = asfloat(sdfWords[(passGroup.shadeGloss != 0u) ? (passGroup.shadeGloss + (uint)material) : (materialBase + 23u)]);
+    } else {
+        float4 m1 = asfloat(sdfWords[materialBase + 1u]);
+        gloss = float4(m1.y, m1.x, m1.w, 0.0);
+    }
+    roughness = gloss.x;
+    specular = gloss.y;
+    metal = gloss.z;
+    if ((specular <= 0.0) && (metal <= 0.0)) {
+        return false;
+    }
+    if (metal > 0.0) {
+        albedo = asfloat(sdfWords[materialBase]).rgb;
+    }
+    return true;
 }
 #endif
 // A material's wrap share alone (row 2's y), zero for a material the table does not hold: the surface pass reads it to
@@ -185,11 +220,18 @@ SdfMaterialInset sdfMaterialInsetLoad(int material) {
     if (!sdfMaterialBase(material, materialBase)) {
         return inset;
     }
+    float4 controls = asfloat(sdfWords[materialBase + 6u]);
+    if ((uint)controls.y == 0u) {
+        return inset;
+    }
     inset.originDepth = asfloat(sdfWords[materialBase + 4u]);
     inset.rotation = asfloat(sdfWords[materialBase + 5u]);
-    inset.controls = asfloat(sdfWords[materialBase + 6u]);
+    inset.controls = controls;
     inset.modulation = asfloat(sdfWords[materialBase + 7u]);
-    [unroll] for (uint i = 0u; i < 4u; i++) inset.stops[i] = asfloat(sdfWords[materialBase + 8u + i]);
+    inset.stop0 = asfloat(sdfWords[materialBase + 8u]);
+    inset.stop1 = asfloat(sdfWords[materialBase + 9u]);
+    inset.stop2 = asfloat(sdfWords[materialBase + 10u]);
+    inset.stop3 = asfloat(sdfWords[materialBase + 11u]);
     return inset;
 }
 SdfMaterialWeathering sdfMaterialWeatheringLoad(int material) {
@@ -199,15 +241,21 @@ SdfMaterialWeathering sdfMaterialWeatheringLoad(int material) {
     if (!sdfMaterialBase(material, materialBase)) {
         return weathering;
     }
-    weathering.weathering = asfloat(sdfWords[materialBase + 12u]);
-    weathering.controls = asfloat(sdfWords[materialBase + 13u]);
-    [unroll] for (uint j = 0u; j < 2u; j++) {
-        weathering.underColorThreshold[j] = asfloat(sdfWords[materialBase + 14u + 2u * j]);
-        weathering.underResponse[j] = asfloat(sdfWords[materialBase + 15u + 2u * j]);
+    float4 w = asfloat(sdfWords[materialBase + 12u]);
+    float4 depResp = asfloat(sdfWords[materialBase + 19u]);
+    if ((w.x + w.y + w.z + depResp.w) <= 0.0) {
+        return weathering;
     }
-    weathering.deposit = asfloat(sdfWords[materialBase + 18u]).rgb;
-    weathering.depositResponse = asfloat(sdfWords[materialBase + 19u]);
-    weathering.octave = float2(weathering.underResponse[0].z, asfloat(sdfWords[materialBase + 18u]).w);
+    weathering.weathering = w;
+    weathering.controls = asfloat(sdfWords[materialBase + 13u]);
+    weathering.underColorThreshold0 = asfloat(sdfWords[materialBase + 14u]);
+    weathering.underResponse0 = asfloat(sdfWords[materialBase + 15u]);
+    weathering.underColorThreshold1 = asfloat(sdfWords[materialBase + 16u]);
+    weathering.underResponse1 = asfloat(sdfWords[materialBase + 17u]);
+    float4 row18 = asfloat(sdfWords[materialBase + 18u]);
+    weathering.deposit = row18.rgb;
+    weathering.depositResponse = depResp;
+    weathering.octave = float2(weathering.underResponse0.z, row18.w);
     weathering.turn = asfloat(sdfWords[materialBase + 26u]);
     return weathering;
 }
@@ -269,12 +317,13 @@ float3 sdfMaterialSpecular(SdfMaterialData material, float3 normal, float3 viewD
         float nDotL = saturate(dot(normal, lightDirection));
 
         if ((nDotV > 0.0) && (nDotL > 0.0)) {
-            float rough = sqrt(((material.roughness * material.roughness) + SdfRoughnessFloorSquared));
-            float alpha2 = (rough * rough);
-            float k = (((material.roughness + 1.0) * (material.roughness + 1.0)) / 8.0);
+            float alpha2 = ((material.roughness * material.roughness) + SdfRoughnessFloorSquared);
+            float rp1 = (material.roughness + 1.0);
+            float k = ((rp1 * rp1) * 0.125);
             float geometry = ((nDotV / ((nDotV * (1.0 - k)) + k)) * (nDotL / ((nDotL * (1.0 - k)) + k)));
-            float vDotH = saturate(dot(viewDirection, halfVector));
-            float3 fresnel = (f0 + ((1.0 - f0) * pow((1.0 - vDotH), 5.0)));
+            float oneMinusVdh = (1.0 - saturate(dot(viewDirection, halfVector)));
+            float om2 = (oneMinusVdh * oneMinusVdh);
+            float3 fresnel = (f0 + ((1.0 - f0) * ((om2 * om2) * oneMinusVdh)));
             float3 specular = (((sdfGgxDistribution(nDotH, alpha2) * geometry) * fresnel) / max((4.0 * nDotV * nDotL), 1.0e-4));
 
             result += ((specular * nDotL) * lightScale);
@@ -317,7 +366,8 @@ float3 sdfMaterialShade(SdfMaterialData material, float3 diffuse, float3 normal,
     }
 
     if (material.sheen > 0.0) {
-        float fresnel = pow(saturate(1.0 - saturate(dot(normal, -rayDirection))), SdfSheenFresnelExponent);
+        float rim = saturate(1.0 - saturate(dot(normal, -rayDirection)));
+        float fresnel = (rim * rim);
         color += (color * (material.sheen * fresnel));
     }
 

@@ -28,15 +28,15 @@
 // The least cosine between two neighbouring tiles' anchor normals: with each pixel within SdfViewsProbeFacing (11.5
 // degrees) of its own anchor, two neighbouring pixels of the block turn less than the 30 degrees that seed a crease
 // (SdfViewsEdgeCreaseCosine).
-static const float SdfViewsRateAnchorFacing = 0.9925;
+static const float SdfViewsRateAnchorFacing = 0.990;
 
 // Whether a hit of `keys` (identity, material) shows one surface with an anchor: the anchor's keys, a normal within
-// the probe lookup's facing tolerance and a point on the anchor's tangent plane within its own pixel footprint
+// the probe lookup's facing tolerance and a point on the anchor's tangent plane within `planeFactor` pixel footprints
 // (`footprint`, the view's footprint a unit of distance, times its distance from the eye at `origin`).
 bool sdfViewsRateSameSurface(uint2 keys, float3 surfacePoint, float3 normal, uint2 anchorKeys, float3 anchorPoint, float3 anchorNormal,
-    float3 origin, float footprint) {
+    float3 origin, float footprint, float planeFactor = 2.0) {
     return (all(keys == anchorKeys) && (dot(normal, anchorNormal) >= SdfViewsProbeFacing)
-        && (abs(dot((surfacePoint - anchorPoint), anchorNormal)) <= (footprint * length(surfacePoint - origin))));
+        && (abs(dot((surfacePoint - anchorPoint), anchorNormal)) <= ((planeFactor * footprint) * length(surfacePoint - origin))));
 }
 
 #if defined(SDF_SURFACE_PASS)
@@ -112,7 +112,7 @@ bool sdfViewsRateSurveyBegin(bool decides, uint2 local, bool active, bool hit, u
                     // The lobe the material's program can narrow to, which views writes after this survey.
                     sdfMaterialEnvelope((int)keys.y, material);
                     word |= (((material.roughness < 0.2) && ((material.specular > 0.0) || (material.metal > 0.0) || (material.coat > 0.0)))
-                        ? 0u : SdfViewsRateStill);
+                        ? 0u : (SdfViewsRateStill | SdfViewsRateNoGlint));
                 }
             }
         }
@@ -122,7 +122,7 @@ bool sdfViewsRateSurveyBegin(bool decides, uint2 local, bool active, bool hit, u
         sdfViewsRateAnchorWord[tile] = word;
         sdfViewsRateSurveyWord[tile] = word;
     }
-    return (hit && sdfViewsRateReprojectsSmooth(surfacePoint, keys.x));
+    return false;
 }
 
 // Ends the survey and writes each tile's word into the rate tiles: every lane of the tile whose anchor surveyed a surface
@@ -144,16 +144,22 @@ void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, 
     bool anchor = (active && sdfViewsRateGroupAnchor(local));
     uint cleared = 0u;
 
+    uint read = 0u;
     // A lane past the extent shows nothing the filter reads, and its tile's anchor, past it too, wrote nothing.
+    // Reproject against history only for pixels on the anchor's surface whose tile still qualifies (non-glossy, unmoved),
+    // skipping millions of history reads per frame on glossy, moved, or edge tiles.
     if (active) {
         uint survey = sdfViewsRateAnchorWord[tile];
 
         if (survey != 0u) {
             if (!hit || !sdfViewsRateSameSurface(keys, surfacePoint, normal, sdfViewsRateAnchorKeys[tile], sdfViewsRateAnchorPoint[tile],
                     sdfViewsRateAnchorNormal[tile], origin, footprint)) {
-                cleared = ((SdfViewsRateSurface | SdfViewsRateStill) | SdfViewsRateUnmoved);
-            } else if (((survey & SdfViewsRateStill) != 0u) && !smooth) {
-                cleared = SdfViewsRateStill;
+                cleared = (SdfViewsRateSurface | SdfViewsRateStill | SdfViewsRateUnmoved | SdfViewsRateNoGlint);
+            } else if ((survey & SdfViewsRateStill) != 0u) {
+                read = 1u;
+                if (!sdfViewsRateReprojectsSmooth(surfacePoint, keys.x)) {
+                    cleared = SdfViewsRateStill;
+                }
             }
         }
     }
@@ -176,7 +182,6 @@ void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, 
     }
 
     uint surveyed = (anchor ? 1u : 0u);
-    uint read = ((active && hit) ? 1u : 0u);
 
     if (WaveActiveAnyTrue((surveyed | read) != 0u)) {
         puckCountDetail(SdfSurfaceRateDetail, surveyed, read, 0u, 0u, 0u);
@@ -205,34 +210,69 @@ groupshared uint sdfViewsRateVerdict;
 static const uint SdfViewsRateOwn = 1u;
 static const uint SdfViewsRateQuarter = 2u;
 
-// The tile's decision, which every lane calls with whether the tile opens (sdfViewsRateOpens) before the barrier that
-// publishes sdfViewsRateVerdict.
+// The tile's decision, loading the centre tile and its eight neighbours in parallel across lanes 0..8 of wave 0
+// when subgroup width holds all nine, avoiding nine serialized global-memory rounds on lane 0.
 void sdfViewsRateDecide(SdfPixel own, bool opens) {
-    if (any((own.pixel % SDF_VISIBILITY_GROUP_EDGE) != 0u)) {
+    uint2 lane = (own.pixel % SDF_VISIBILITY_GROUP_EDGE);
+    uint localIdx = ((lane.y * SDF_VISIBILITY_GROUP_EDGE) + lane.x);
+
+    if (!opens) {
+        if (localIdx == 0u) { sdfViewsRateVerdict = 0u; }
         return;
     }
 
-    uint verdict = 0u;
+    uint2 tileOrigin = (own.pixel - lane);
+    if (WaveGetLaneCount() >= 9u) {
+        if (localIdx < 9u) {
+            // Map lane 0 to the centre tile (grid index 4) so WaveReadLaneFirst broadcasts it via
+            // GroupNonUniformBallot instead of GroupNonUniformShuffle (SPIR-V capability 65).
+            uint gridIdx = ((localIdx == 0u) ? 4u : ((localIdx <= 4u) ? (localIdx - 1u) : localIdx));
+            uint2 pixel = ((tileOrigin + (uint2((gridIdx % 3u), (gridIdx / 3u)) * SDF_VISIBILITY_GROUP_EDGE)) - SDF_VISIBILITY_GROUP_EDGE);
+            uint survey = sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(pixel))];
+            bool ownOk = ((WaveReadLaneFirst(survey) & (SdfViewsRateSurface | SdfViewsRateStill)) == (SdfViewsRateSurface | SdfViewsRateStill));
+            bool ok = ownOk && ((survey & SdfViewsRateSurface) != 0u);
 
-    if (opens) {
-        uint across = sdfShadeTilesAcross();
-        uint centre = sdfShadeTileOf(own.pixel);
-        uint record = worldVisibilityRecord(own.pixel, own.viewIndex);
+            if (WaveActiveAllTrue(ok)) {
+                uint at = worldVisibilityRecord(pixel, own.viewIndex);
+                uint2 keys = uint2(sdfVisibilityRecordBuffer[at + SdfVisibilityIdentityWord],
+                    (sdfVisibilityRecordBuffer[at + SdfVisibilityMaterialWord] & SdfVisibilityMaterialMask));
+                float3 direction = cameraRayDirection(own.view, ((float2(pixel) + 0.5) / float2(worldViewDims(own.view))));
+                float3 surfacePoint = (own.rayOrigin + (direction * asfloat(sdfVisibilityRecordBuffer[at + SdfVisibilityTWord])));
+                float3 normal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[at + SdfVisibilityNormalWord]);
+                uint2 anchorKeys = uint2(WaveReadLaneFirst(keys.x), WaveReadLaneFirst(keys.y));
+                float3 anchorPoint = float3(WaveReadLaneFirst(surfacePoint.x), WaveReadLaneFirst(surfacePoint.y), WaveReadLaneFirst(surfacePoint.z));
+                float3 anchorNormal = float3(WaveReadLaneFirst(normal.x), WaveReadLaneFirst(normal.y), WaveReadLaneFirst(normal.z));
+
+                ok = ((localIdx == 0u)
+                    || ((dot(normal, anchorNormal) >= SdfViewsRateAnchorFacing)
+                        && sdfViewsRateSameSurface(keys, surfacePoint, normal, anchorKeys, anchorPoint, anchorNormal, own.rayOrigin, own.pixelFootprint, 4.0)));
+            }
+            bool allOk = WaveActiveAllTrue(ok);
+            if (localIdx == 0u) {
+                sdfViewsRateVerdict = ((ownOk ? SdfViewsRateOwn : 0u) | (allOk ? SdfViewsRateQuarter : 0u));
+            }
+        }
+        return;
+    }
+
+    if (localIdx != 0u) {
+        return;
+    }
+    uint centre = sdfShadeTileOf(tileOrigin);
+    bool qualifies = ((sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, centre)] & (SdfViewsRateSurface | SdfViewsRateStill))
+        == (SdfViewsRateSurface | SdfViewsRateStill));
+    uint verdict = (qualifies ? SdfViewsRateOwn : 0u);
+
+    if (qualifies) {
+        uint record = worldVisibilityRecord(tileOrigin, own.viewIndex);
         uint2 anchorKeys = uint2(sdfVisibilityRecordBuffer[record + SdfVisibilityIdentityWord],
             (sdfVisibilityRecordBuffer[record + SdfVisibilityMaterialWord] & SdfVisibilityMaterialMask));
         float3 anchorPoint = (own.rayOrigin + (own.rayDirection * asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord])));
         float3 anchorNormal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
-        bool qualifies = ((sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, centre)] & (SdfViewsRateSurface | SdfViewsRateStill))
-            == (SdfViewsRateSurface | SdfViewsRateStill));
-
-        verdict = (qualifies ? SdfViewsRateOwn : 0u);
 
         [loop] for (uint neighbour = 0u; (qualifies && (neighbour < 9u)); neighbour++) {
-            if (neighbour == 4u) {
-                continue;
-            }
-
-            uint2 pixel = ((own.pixel + (uint2((neighbour % 3u), (neighbour / 3u)) * SDF_VISIBILITY_GROUP_EDGE)) - SDF_VISIBILITY_GROUP_EDGE);
+            if (neighbour == 4u) { continue; }
+            uint2 pixel = ((tileOrigin + (uint2((neighbour % 3u), (neighbour / 3u)) * SDF_VISIBILITY_GROUP_EDGE)) - SDF_VISIBILITY_GROUP_EDGE);
             uint at = worldVisibilityRecord(pixel, own.viewIndex);
             uint2 keys = uint2(sdfVisibilityRecordBuffer[at + SdfVisibilityIdentityWord],
                 (sdfVisibilityRecordBuffer[at + SdfVisibilityMaterialWord] & SdfVisibilityMaterialMask));
@@ -242,7 +282,7 @@ void sdfViewsRateDecide(SdfPixel own, bool opens) {
 
             qualifies = (((sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(pixel))] & SdfViewsRateSurface) != 0u)
                 && (dot(normal, anchorNormal) >= SdfViewsRateAnchorFacing)
-                && sdfViewsRateSameSurface(keys, surfacePoint, normal, anchorKeys, anchorPoint, anchorNormal, own.rayOrigin, own.pixelFootprint));
+                && sdfViewsRateSameSurface(keys, surfacePoint, normal, anchorKeys, anchorPoint, anchorNormal, own.rayOrigin, own.pixelFootprint, 4.0));
         }
         verdict |= (qualifies ? SdfViewsRateQuarter : 0u);
     }

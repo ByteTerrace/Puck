@@ -121,7 +121,12 @@ void sdfOcclusionEmit(uint phase, uint candidate, uint identity, uint vertices, 
     }
 }
 
+static const uint SdfOcclusionInstancedFlag = 0x80000000u;
 groupshared uint sdfCompactFlags[SDF_MESH_SELECTION_GROUP_SIZE];
+groupshared uint sdfCompactVerts[SDF_MESH_SELECTION_GROUP_SIZE];
+groupshared uint sdfCompactFirst[SDF_MESH_SELECTION_GROUP_SIZE];
+groupshared uint sdfCompactInstCount[SDF_MESH_SELECTION_GROUP_SIZE];
+groupshared uint sdfCompactInstBase[SDF_MESH_SELECTION_GROUP_SIZE];
 groupshared uint sdfCompactBase;
 
 // A draw's retained selection state (its first row) and its clusters' (its second): SdfKernelInterfaces'
@@ -151,11 +156,47 @@ void sdfOcclusionCompactPhase(uint candidate, uint local, uint phase, bool scatt
     uint slot = (((phase * row.x) + candidate) * SdfOcclusionCommandWords);
     uint4 clusterState = (views && (candidate < count)) ? sdfMeshOcclusionVisibleRW[sdfOcclusionClusterIndex(candidate)] : uint4(0u, 0u, 0u, 0u);
     bool clustered = clusterState.w != 0u;
-    bool emitted = !clustered && (candidate < count) && (sdfMeshOcclusionDrawsRW[(slot + 1u)] != 0u) && (sdfMeshOcclusionDrawsRW[(slot + 2u)] != 0u);
-    uint emits = clustered ? countbits(clusterState.z & 0xFFFFu) : (emitted ? 1u : 0u);
+    uint candIdentity = 0u;
+    uint candVerts = 0u;
+    uint candInst = 0u;
+    uint candFirst = 0xFFFFFFFFu;
+    if (!clustered && (candidate < count)) {
+        candIdentity = sdfMeshOcclusionDrawsRW[slot];
+        candVerts = sdfMeshOcclusionDrawsRW[(slot + 1u)];
+        candInst = sdfMeshOcclusionDrawsRW[(slot + 2u)];
+        candFirst = sdfMeshOcclusionDrawsRW[(slot + 3u)];
+    }
+    bool emitted = (!clustered && (candidate < count) && (candVerts != 0u) && (candInst != 0u));
+    // Coalesce identical non-clustered (indexCount, firstIndex) draws within the 64-candidate group into one
+    // hardware-instanced DrawIndexedIndirect command, storing each instance's identity inside the group's own
+    // already-consumed pre-compacted slot words (6 words per candidate >= 1 identity word per candidate).
+    uint groupSlotBase = (((phase * row.x) + (group * SDF_MESH_SELECTION_GROUP_SIZE)) * SdfOcclusionCommandWords);
+    bool mergeable = (emitted && (candInst == 1u) && ((candIdentity & SdfOcclusionInstancedFlag) == 0u)
+        && ((groupSlotBase + SDF_MESH_SELECTION_GROUP_SIZE) < SdfOcclusionInstancedFlag));
+
+    sdfCompactVerts[local] = (mergeable ? candVerts : 0u);
+    sdfCompactFirst[local] = (mergeable ? candFirst : 0xFFFFFFFFu);
+    sdfCompactInstCount[local] = 0u;
+    sdfCompactInstBase[local] = 0xFFFFFFFFu;
+    if (local == 0u) { sdfCompactBase = 0u; }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint owner = local;
+    uint subRank = 0u;
+    if (mergeable) {
+        [loop]
+        for (uint k = 0u; (k < local); k++) {
+            if ((sdfCompactVerts[k] == candVerts) && (sdfCompactFirst[k] == candFirst)) {
+                if (owner == local) { owner = k; }
+                subRank++;
+            }
+        }
+        InterlockedAdd(sdfCompactInstCount[owner], 1u);
+    }
+    bool isLeader = (emitted && (!mergeable || (owner == local)));
+    uint emits = clustered ? countbits(clusterState.z & 0xFFFFu) : (isLeader ? 1u : 0u);
 
     sdfCompactFlags[local] = emits;
-    if (local == 0u) { sdfCompactBase = 0u; }
     GroupMemoryBarrierWithGroupSync();
 
     uint rank = 0u;
@@ -178,21 +219,58 @@ void sdfOcclusionCompactPhase(uint candidate, uint local, uint phase, bool scatt
     for (uint earlier = local; (earlier < group); earlier += SDF_MESH_SELECTION_GROUP_SIZE) {
         before += sdfMeshOcclusionDrawsRW[((row.z + (phase * row.w)) + earlier)];
     }
-    InterlockedAdd(sdfCompactBase, before);
+    uint waveBefore = WaveActiveSum(before);
+    if (WaveIsFirstLane() && (waveBefore != 0u)) {
+        InterlockedAdd(sdfCompactBase, waveBefore);
+    }
     GroupMemoryBarrierWithGroupSync();
 
     uint place = (sdfCompactBase + rank);
     uint vertices = 0u;
 
-    if (emitted && (place < commands)) {
+    if (isLeader && (place < commands)) {
         uint word = (row.y + (((phase * commands) + place) * SdfOcclusionCommandWords));
+        uint bucketCount = (mergeable ? sdfCompactInstCount[local] : candInst);
 
-        [unroll]
-        for (uint part = 0u; (part < SdfOcclusionCommandWords); part++) {
-            sdfMeshOcclusionDrawsRW[(word + part)] = sdfMeshOcclusionDrawsRW[(slot + part)];
+        if (mergeable && (bucketCount > 1u)) {
+            uint instOffset = 0u;
+
+            [loop]
+            for (uint k = 0u; (k < local); k++) {
+                uint c = sdfCompactInstCount[k];
+                if (c > 1u) { instOffset += c; }
+            }
+
+            uint instBase = (groupSlotBase + instOffset);
+
+            sdfCompactInstBase[local] = instBase;
+            sdfMeshOcclusionDrawsRW[word] = (SdfOcclusionInstancedFlag | instBase);
+            sdfMeshOcclusionDrawsRW[(word + 1u)] = candVerts;
+            sdfMeshOcclusionDrawsRW[(word + 2u)] = bucketCount;
+            sdfMeshOcclusionDrawsRW[(word + 3u)] = candFirst;
+            sdfMeshOcclusionDrawsRW[(word + 4u)] = 0u;
+            sdfMeshOcclusionDrawsRW[(word + 5u)] = 0u;
+        } else {
+            sdfMeshOcclusionDrawsRW[word] = candIdentity;
+            sdfMeshOcclusionDrawsRW[(word + 1u)] = candVerts;
+            sdfMeshOcclusionDrawsRW[(word + 2u)] = candInst;
+            sdfMeshOcclusionDrawsRW[(word + 3u)] = candFirst;
+            sdfMeshOcclusionDrawsRW[(word + 4u)] = 0u;
+            sdfMeshOcclusionDrawsRW[(word + 5u)] = 0u;
         }
-        vertices = sdfMeshOcclusionDrawsRW[(slot + 1u)];
-        if (views && marking) { sdfOcclusionCountLevel((sdfMeshOcclusionDrawsRW[slot] >> SDF_MESH_LEVEL_SHIFT), (vertices / 3u)); }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (mergeable && (sdfCompactInstCount[owner] > 1u)) {
+        uint ownerBase = sdfCompactInstBase[owner];
+
+        if (ownerBase != 0xFFFFFFFFu) {
+            sdfMeshOcclusionDrawsRW[(ownerBase + subRank)] = candIdentity;
+            vertices = candVerts;
+            if (views && marking) { sdfOcclusionCountLevel((candIdentity >> SDF_MESH_LEVEL_SHIFT), (candVerts / 3u)); }
+        }
+    } else if (isLeader && (place < commands)) {
+        vertices = candVerts;
+        if (views && marking) { sdfOcclusionCountLevel((candIdentity >> SDF_MESH_LEVEL_SHIFT), (candVerts / 3u)); }
     }
     if (clustered) {
         uint record = sdfMeshRecord(candidate);

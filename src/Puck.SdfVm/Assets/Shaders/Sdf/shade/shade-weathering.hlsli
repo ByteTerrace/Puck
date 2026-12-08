@@ -1,7 +1,7 @@
 // Generic coverage masks; every surface color and response comes from the material.
 #ifndef SDF_SHADE_WEATHERING_HLSLI
 #define SDF_SHADE_WEATHERING_HLSLI
-precise float sdfLineCoverage(float2 uv, uint seed, float footprint) {
+float sdfLineCoverage(float2 uv, uint seed, float footprint) {
     float2 cell = floor(uv);
     float2 local = frac(uv) - 0.5;
     uint3 hash = sdfPcg3d(uint3(asuint(cell.x), asuint(cell.y), seed));
@@ -21,7 +21,7 @@ void applyWeathering(float3 position, float3 normal, float upFacing, float curva
     float4 lanes, int materialId, inout SdfMaterialData material) {
     SdfMaterialWeathering layer = sdfMaterialWeatheringLoad(materialId);
     float4 w = layer.weathering;
-    float4 pattern = float4(layer.underResponse[0].w, layer.underResponse[1].w, layer.depositResponse.zw);
+    float4 pattern = float4(layer.underResponse0.w, layer.underResponse1.w, layer.depositResponse.zw);
     if (w.x + w.y + w.z + pattern.w <= 0.0) return;
     float4 controls = layer.controls;
     float amount = max(saturate(sdfLane(lanes, (uint)controls.w)), controls.z);
@@ -65,16 +65,15 @@ void applyWeathering(float3 position, float3 normal, float upFacing, float curva
             sdfLineCoverage(p.xy, seed + 2u, footprint * max(frequency.x, frequency.y))));
     }
     float coverage = saturate(amount * max(max(w.x * edge, w.y * lineMask), pattern.w * noise));
-    // Unrolled to the stages' length and guarded, so every index is a constant: NVIDIA's Vulkan compiler keeps a
-    // dynamically indexed local array in per-thread memory, and DXC's SPIR-V unroller keeps a loop with a break rolled.
     // A stage is present when its threshold is positive (SdfMaterialLayers admits only positive thresholds).
-    [unroll] for (uint i = 0u; i < 2u; i++) {
-        float4 stage = layer.underColorThreshold[i];
-        if (stage.w > 0.0) {
-            float aa = max(layer.underResponse[1].z, max(min(rate, 0.25), 0.001));
-            float reveal = smoothstep(max(stage.w - aa, 0.0), stage.w, coverage);
-            sdfRevealSurface(stage.rgb, layer.underResponse[i].xy, reveal, material);
-        }
+    float aa = max(layer.underResponse1.z, max(min(rate, 0.25), 0.001));
+    if (layer.underColorThreshold0.w > 0.0) {
+        float reveal = smoothstep(max(layer.underColorThreshold0.w - aa, 0.0), layer.underColorThreshold0.w, coverage);
+        sdfRevealSurface(layer.underColorThreshold0.rgb, layer.underResponse0.xy, reveal, material);
+    }
+    if (layer.underColorThreshold1.w > 0.0) {
+        float reveal = smoothstep(max(layer.underColorThreshold1.w - aa, 0.0), layer.underColorThreshold1.w, coverage);
+        sdfRevealSurface(layer.underColorThreshold1.rgb, layer.underResponse1.xy, reveal, material);
     }
     float settle = saturate(upFacing) * w.z * amount * noise;
     sdfRevealSurface(layer.deposit, layer.depositResponse.xy, settle, material);

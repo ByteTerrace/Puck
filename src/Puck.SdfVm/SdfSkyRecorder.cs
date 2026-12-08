@@ -33,6 +33,11 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     private static readonly int ExposureCenterOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ExposureCenter));
     private static readonly int ParticleDriftOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ParticleDrift));
     private static readonly int ParticleLightTexelOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ParticleLightTexel));
+    private static readonly int FieldStyleZOffset = (((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.FieldStyle)) + (2 * sizeof(float)));
+    private static readonly int DebugModeOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.DebugMode));
+    private static readonly int GridFlagsOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.GridFlags));
+    private static readonly int GridCursorWOffset = (((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.GridCursor)) + (3 * sizeof(float)));
+    private static readonly int GridMarkWOffset = (((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.GridMark)) + (3 * sizeof(float)));
     private const ulong MeterBytes = (SdfExposure.MeterWords * sizeof(uint));
     // The interface's image members a port reads through, and those a port writes through.
     private static readonly string[] SampledMembers = [SdfWorldPackage.LitImage, SdfWorldPackage.SkyBaseImage, .. SdfWorldPackage.SkyUpperImages];
@@ -228,7 +233,16 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         tables.WriteShadowCover(set: set, binding: m_sets.BindingOf(member: SdfWorldPackage.MeshShadowCover), view: index);
         BindScreens(frame: frame, recording: in recording, set: set, tables: tables);
         BindInfinityViews(sky: frame.Sky, view: frame.Views[index], recording: in recording, set: set, tables: tables);
-        var pipeline = tables.Pipeline(kernel: m_kernel);
+        var viewSnapshot = frame.Views[index];
+        var useLeanComposite = ((m_kernel == SdfKernel.Composite)
+            && !viewSnapshot.Quality.GeometryOnly
+            && !SdfWorldTables.HasActiveVolumesForView(frame: frame, view: in viewSnapshot, width: recording.Width, height: recording.Height)
+            && (BinaryPrimitives.ReadSingleLittleEndian(source: recording.PassBlock[FieldStyleZOffset..]) <= 0f)
+            && (BinaryPrimitives.ReadUInt32LittleEndian(source: recording.PassBlock[DebugModeOffset..]) == 0u)
+            && (BinaryPrimitives.ReadUInt32LittleEndian(source: recording.PassBlock[GridFlagsOffset..]) == 0u)
+            && (BinaryPrimitives.ReadSingleLittleEndian(source: recording.PassBlock[GridCursorWOffset..]) <= 0f)
+            && (BinaryPrimitives.ReadSingleLittleEndian(source: recording.PassBlock[GridMarkWOffset..]) <= 0f));
+        var pipeline = tables.Pipeline(kernel: (useLeanComposite ? SdfKernel.CompositeFinal : m_kernel));
         var meter = ((m_kernel == SdfKernel.Composite) ? m_meters[recording.Slot] : null);
         var particles = ((m_kernel == SdfKernel.Composite) ? BindParticleLight(recording: in recording, set: set, tables: tables, texel: particleTexel) : null);
 

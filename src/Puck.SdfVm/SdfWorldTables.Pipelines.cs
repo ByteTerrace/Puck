@@ -12,6 +12,7 @@ public sealed partial class SdfWorldTables {
     // render pass, and their glass extinction, the glass pass's, drawing in a render pass with no attachment, and the
     // mesh pass's occlusion kernel, which binds the mesh pass's set.
     private readonly SdfPassPipelineSlot m_meshRaster;
+    private readonly SdfPassPipelineSlot m_meshSolidRaster;
     private readonly SdfPassPipelineSlot m_shadowRaster;
     private readonly SdfPassPipelineSlot m_shadowEntryRaster;
     private readonly SdfPassPipelineSlot m_shadowExitRaster;
@@ -27,8 +28,9 @@ public sealed partial class SdfWorldTables {
     internal IGpuPipeline GlassPipeline => GraphicsOf(slot: m_glassRaster);
     internal IGpuRenderPass GlassRenderPass => RenderPassOf(slot: m_glassRaster);
 
-    // The mesh pass's graphics pipeline.
+    // The mesh pass's graphics pipelines (discard-capable and early-depth solid).
     internal IGpuPipeline MeshPipeline => GraphicsOf(slot: m_meshRaster);
+    internal IGpuPipeline MeshSolidPipeline => GraphicsOf(slot: m_meshSolidRaster);
     // The render pass the mesh pass draws in, which a view's framebuffers are created for.
     internal IGpuRenderPass MeshRenderPass => RenderPassOf(slot: m_meshRaster);
     // The shadow cascades' pipeline: the mesh pass's layout and vertex stage, writing depth alone.
@@ -48,7 +50,7 @@ public sealed partial class SdfWorldTables {
     // their order and then the pass pipelines. Takes each build that has just finished.
     internal SdfPipelineWait? FrameWaiting() {
         if (m_pipelines.FirstUnbuilt() is { } kernel) { return new SdfPipelineWait(Name: SdfKernelSet.StemOf(kernel: kernel), Refusal: m_pipelines.RefusalOf(kernel: kernel)); }
-        foreach (var slot in (ReadOnlySpan<SdfPassPipelineSlot>)[m_meshRaster, m_shadowRaster, m_shadowEntryRaster, m_shadowExitRaster, m_shadowGlassRaster, m_glassRaster, m_occlusion]) {
+        foreach (var slot in (ReadOnlySpan<SdfPassPipelineSlot>)[m_meshRaster, m_meshSolidRaster, m_shadowRaster, m_shadowEntryRaster, m_shadowExitRaster, m_shadowGlassRaster, m_glassRaster, m_occlusion]) {
             if (!slot.PollRefusing()) { return new SdfPipelineWait(Name: slot.Name, Refusal: slot.Refusal); }
         }
         return null;

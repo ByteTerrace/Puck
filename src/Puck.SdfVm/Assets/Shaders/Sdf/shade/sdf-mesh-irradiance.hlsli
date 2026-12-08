@@ -350,15 +350,19 @@ struct SdfMeshProbeCage {
 // (sdfMeshProbeCageWord). A corner answers exactly where its weight is positive, and only such a corner lies inside its
 // stage's window, so sdfMeshProbeAt is the one door to a corner's probe. KEEP IN SYNC with SdfMeshProbeSelection.
 struct SdfMeshProbes {
+#if !defined(SDF_VIEWS_PROBES_SLOTS_ONLY)
     uint cage;
     uint remainderCage;
     float weight[16];
+#endif
     // The chosen stage's share of the answer: one where no remainder stage answers, zero where no stage answers.
     float share;
     // Whether each stage read its probes bounded by their measured reach; false where it read them past it, blocked
     // only by the surfaces they measured.
     bool measured;
+#if !defined(SDF_VIEWS_PROBES_SLOTS_ONLY)
     bool remainderMeasured;
+#endif
     // The views probe slots the probe lookup resolved, for a views pixel (sdfViewsProbesAt), whose struct holds no cage
     // and no corner weight: up to four slots, each one more than the buffer index of its first word (zero for none), the
     // words between a slot's successive words, and each slot's share of the pixel's blend, which sum to one.
@@ -373,6 +377,7 @@ struct SdfMeshProbes {
     uint tileShares;
 };
 
+#if !defined(SDF_VIEWS_PROBES_SLOTS_ONLY)
 // The two stages' cages a reader of the gathered probes resolves once before its corners (sdfMeshProbeAt).
 struct SdfMeshProbeStages {
     SdfMeshProbeStage chosen;
@@ -505,26 +510,30 @@ float sdfMeshIrradianceBeyond(float3 pushed, float3 spacing, int3 low, int3 dims
 // finer level's stage past its window answers in its share times its reach share (sdfMeshIrradianceReachShare).
 // Only the finest level keeps the facing floor (SDF_MESH_IRRADIANCE_BEHIND_SHARE): its depth test resolves the
 // receiver's own surface, while a coarser probe behind the receiver's plane is as likely beyond the receiver's own wall.
+#endif // !SDF_VIEWS_PROBES_SLOTS_ONLY
 // The gather of a receiver no probe answers: every weight and the share zero.
 SdfMeshProbes sdfMeshProbesNone() {
     SdfMeshProbes probes;
 
+#if !defined(SDF_VIEWS_PROBES_SLOTS_ONLY)
     probes.cage = 0u;
     probes.remainderCage = 0u;
+    probes.remainderMeasured = false;
+    [unroll] for (uint corner = 0u; (corner < 16u); corner++) {
+        probes.weight[corner] = 0.0;
+    }
+#endif
     probes.share = 0.0;
     probes.measured = false;
-    probes.remainderMeasured = false;
     probes.slots = uint4(0u, 0u, 0u, 0u);
     probes.slotStride = 0u;
     probes.slotWeights = float4(0.0, 0.0, 0.0, 0.0);
     probes.slotCells = uint4(0u, 0u, 0u, 0u);
     probes.tileTraced = uint4(0u, 0u, 0u, 0u);
     probes.tileShares = 0u;
-    [unroll] for (uint corner = 0u; (corner < 16u); corner++) {
-        probes.weight[corner] = 0.0;
-    }
     return probes;
 }
+#if !defined(SDF_VIEWS_PROBES_SLOTS_ONLY)
 // The level whose window a pushed receiver's gather chooses: the finest published level holding it, else the coarsest
 // published; SDF_MESH_IRRADIANCE_LEVELS where none is published.
 uint sdfMeshIrradianceChosen(float3 pushed) {
@@ -744,4 +753,5 @@ float3 sdfMeshIndirect(SdfMeshProbes probes, float3 normal) {
 
     return (skyLight + radiance);
 }
+#endif // !SDF_VIEWS_PROBES_SLOTS_ONLY
 #endif

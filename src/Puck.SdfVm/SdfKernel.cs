@@ -62,9 +62,11 @@ public enum SdfKernel {
     ViewsProbes,
     /// <summary>The spatial probe lookup at the nearest glass interfaces.</summary>
     GlassProbes,
-    /// <summary>The reflection pass: each glossy pixel's mirror ray marched through the mesh target's depth, its hit read
-    /// from the preceding frame's history colour, into the reflection records views reads. Acquired only by a temporal
-    /// view.</summary>
+    /// <summary>The reflection pass step 0: prefilters the preceding frame's history colour into the mip pyramid. Acquired only by a temporal view.</summary>
+    ViewsReflectionsPrefilter,
+    /// <summary>The reflection pass step 1: traces one mirror ray per reflection cell through the depth pyramid. Acquired only by a temporal view.</summary>
+    ViewsReflectionsTrace,
+    /// <summary>The reflection pass step 2: reconstructs each glossy render pixel's reflection from neighbouring cells' records. Acquired only by a temporal view.</summary>
     ViewsReflections,
     /// <summary>Shading the visibility records into the lit image, with no field query.</summary>
     Views,
@@ -90,6 +92,8 @@ public enum SdfKernel {
     Sky,
     /// <summary>The composite: the sky's runs, the lit image over them by its coverage, the fog and the bounded media.</summary>
     Composite,
+    /// <summary>Lean final-frame composite when no bounded volumes, editor grid, field view, debug mode or geometry-only layer is active.</summary>
+    CompositeFinal,
     /// <summary>The particle pass: every particle the frame's emitters generate in the view, then every mote its form
     /// bands raise off or settle onto a surface, one invocation each, each a closed form of its seed and time, drawn into
     /// the light the composite adds. Run by the composite's recorder before the composite, only while one flies. This one
@@ -119,6 +123,10 @@ public enum SdfKernel {
     ScreenEmission,
     /// <summary>Full-output reconstruction, whose pipeline is acquired only by reduced or variable views.</summary>
     Resolve,
+    /// <summary>Temporal reconstruction for opaque-only tiles (disjoint from <see cref="ResolveGlass"/>).</summary>
+    ResolveOpaque,
+    /// <summary>Temporal reconstruction restricted to tiles whose footprint touches shown glass.</summary>
+    ResolveGlass,
     /// <summary>Normalized thirteen-fetch optical downfilter.</summary>
     BloomDown,
     /// <summary>Normalized tent optical upfilter.</summary>

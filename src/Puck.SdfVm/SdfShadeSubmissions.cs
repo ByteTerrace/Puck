@@ -100,8 +100,9 @@ public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
         ArgumentNullException.ThrowIfNull(plan);
         var kernel = (glass ? SdfKernel.Glass : (plan.Binned ? SdfKernel.ViewsShade : SdfKernel.Views));
         var pipelines = glass ? tables.GlassShadeSelection(residency.Frame!, residency.ShadeSelection)
-            : Subset(units: residency.ShadeSelection, state: kernel, keep: static (unit, kernel) => unit.Holds(kernel: kernel));
-        var priced = plan.Covers(tier: (glass ? residency.ShadeTier : residency.ShadeTierOf(binned: plan.Binned)));
+            : tables.OpaqueShadeSelection(frame: residency.Frame!, ready: residency.ShadeSelection, kernel: kernel);
+        var tier = (glass ? residency.ShadeTier : residency.ShadeTierOf(binned: plan.Binned));
+        var priced = plan.Covers(tier: tier);
 
         // A plan below the residency's tier keeps the units whose program it priced (SdfShadeDispatch.Identities): none
         // for a neutral plan.
@@ -110,7 +111,11 @@ public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
                 : Subset(units: pipelines, state: plan, keep: static (unit, plan) => Priced(unit: unit, plan: plan));
         }
         Capture(pipelines: pipelines, plan: plan, residency: residency, slot: slot);
-        return new SdfShadeSelection(pipelines: pipelines, residency: residency, plain: !priced);
+        // When every active opaque program is specialized (Straight) and no opaque material was routed to the fallback
+        // bin because its single-program binned unit omits paints, the fallback pass (unit = -1) only shades misses and
+        // unprogrammed pixels in mixed tiles, so run the lightweight plain kernel instead of the interpreter.
+        var paintedFallback = (!glass && plan.Binned && tables.HasPaintedBinnedFallback(frame: residency.Frame!, ready: pipelines));
+        return new SdfShadeSelection(pipelines: pipelines, residency: residency, plain: (!priced || (!glass && (tier == SdfShadeTier.Straight) && !paintedFallback)));
     }
     // The door a particle recording takes its kernels through: the residency's published units that hold the particle
     // kernel, pinned by the capture with the particle programs the recording may execute, as RecordSelection pins a views
@@ -193,6 +198,7 @@ public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
 // set.
 internal readonly struct SdfShadeSelection(SdfShadePipelines[] pipelines, SdfWorldResidency residency, bool plain = false) {
     internal IGpuComputePipeline Pipeline(SdfKernel kernel) => (plain ? residency.ShadePlain(kernel: kernel) : residency.ShadeFallback(kernel: kernel));
+    internal IGpuComputePipeline Fallback(SdfKernel kernel) => residency.ShadeFallback(kernel: kernel);
     internal IReadOnlyList<SdfShadePipelines> Programs => pipelines;
     internal IGpuComputePipeline Plain(SdfKernel kernel) => residency.ShadePlain(kernel: kernel);
 }
