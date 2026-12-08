@@ -260,22 +260,19 @@ public sealed record SdfMeshBakeBatch(SdfMeshBakeRequest[] Lattices, object[] Ti
     internal long GpuWork { get; init; }
     internal long SplitSampleWork { get; init; }
     /// <summary>Gets what the dispatch holds as the bake's GPU rate measures it (<see cref="SdfMeshBakeGpuWork"/>): its
-    /// taps (each lattice's samples times the field walks a sample takes on the GPU, <see cref="SdfMeshBakeRequest.GpuTapsPerSample"/>),
-    /// its critical work (the most masked work one sample of a lattice walks, which a lane walks alone however few
-    /// samples the dispatch holds) and its masked work (each lattice's taps times the instructions its instance mask
-    /// leaves it to walk).</summary>
-    internal (double Taps, double CriticalWork, double MaskedWork) CostFeatures {
+    /// taps (each lattice's samples times the field walks a sample takes on the GPU, <see cref="SdfMeshBakeRequest.GpuTapsPerSample"/>)
+    /// and its masked work (each lattice's taps times the instructions its instance mask leaves it to walk).</summary>
+    internal (double Taps, double MaskedWork) CostFeatures {
         get {
-            var (taps, critical, work) = (0.0, 0.0, 0.0);
+            var (taps, work) = (0.0, 0.0);
 
             foreach (var lattice in Lattices) {
                 var walks = (((double)lattice.Samples) * lattice.GpuTapsPerSample);
 
                 taps += walks;
-                critical = Math.Max(val1: critical, val2: (((double)lattice.GpuTapsPerSample) * lattice.Instructions));
                 work += (walks * lattice.Instructions);
             }
-            return (taps, critical, work);
+            return (taps, work);
         }
     }
     /// <summary>Gets the words of the batch's sampled table (<see cref="WriteSampledDirectory"/>), at least one.</summary>
@@ -1343,38 +1340,18 @@ public sealed partial class SdfMeshPathBake {
     /// <param name="Search">A searched surface row's walks, in value samples' walks.</param>
     /// <param name="Setup">A walk's own cost, whatever its instructions, in instructions: what one tap costs beside the
     /// instructions it runs.</param>
-    /// <param name="Knee">The rows a dispatch walks at once: a dispatch takes at least the time of its heaviest row's walk
-    /// run alone, which costs as much as this many rows of that walk at the device's throughput, so a dispatch costs the
-    /// larger of its rows' work and that many of its heaviest row's (<see cref="Units"/>), and a window holds no fewer
-    /// (<see cref="LeastRows"/>), which would take as long. The bake's client learns it from its jobs' measured times
-    /// (<see cref="SdfMeshBakeGpuWork"/>); before that it is <see cref="PriorKnee"/>.</param>
     /// <remarks>A price decides how lattices are batched, split and charged, never a sample's answer, so the bake's code
     /// identity stops at it (<see cref="Puck.Abstractions.CodeIdentityBoundaryAttribute"/>).</remarks>
     [Puck.Abstractions.CodeIdentityBoundary]
-    internal readonly record struct BakePrice(double Gradient, double Search, double Setup, double Knee) {
+    internal readonly record struct BakePrice(double Gradient, double Search, double Setup) {
         /// <summary>Gets the price before any kernel has been measured.</summary>
-        public static BakePrice Prior => new(Gradient: SdfMeshBakeRequest.GradientCost, Search: (SdfMeshBakeRequest.GradientCost * SdfMeshBakeRequest.SurfaceProbes), Setup: SampleSetupWork, Knee: PriorKnee);
-        /// <summary>The rows a dispatch is assumed to walk at once before any job has been measured: sixteen groups of 64,
-        /// under the width of every device Puck is judged on, so a window holds no fewer than a narrow device runs.</summary>
-        public const double PriorKnee = 1024.0;
-
-        /// <summary>Gets the fewest rows a window of a split lattice holds, unless fewer are left: <see cref="Knee"/>,
-        /// at least one.</summary>
-        public int LeastRows => (int)Math.Clamp(value: Math.Ceiling(Knee), min: 1.0, max: SdfWorldPackage.MeshBakeMaxSamples);
-        /// <summary>Returns a dispatch's units: the larger of its rows' work and <see cref="Knee"/> rows of its heaviest
-        /// row's walk, whichever bounds its time. Rows that do not raise either add nothing: a dispatch whose heaviest walk
-        /// outlasts its rows' share of the device takes that walk's time however many lighter rows it holds.</summary>
-        /// <param name="work">The work of the dispatch's rows.</param>
-        /// <param name="critical">The work of its heaviest row (<see cref="Critical"/>), zero for none.</param>
-        /// <returns>The units.</returns>
-        public long Units(long work, long critical) => Math.Max(val1: work, val2: (long)Math.Ceiling(Knee * critical));
-        /// <summary>Returns the work of a lattice's heaviest row, given its samples' average work
-        /// (<see cref="RowWork"/>): a surface lattice's searched row, every other lattice's sample.</summary>
-        /// <param name="request">The lattice.</param>
-        /// <param name="perSample">The average work of its samples.</param>
-        /// <returns>The work.</returns>
-        public long Critical(in SdfMeshBakeRequest request, long perSample) => RowWork(request: in request, perSample: perSample).Searched;
-
+        public static BakePrice Prior => new(Gradient: SdfMeshBakeRequest.GradientCost, Search: (SdfMeshBakeRequest.GradientCost * SdfMeshBakeRequest.SurfaceProbes), Setup: SampleSetupWork);
+        /// <summary>The fewest rows a window of a split lattice holds, unless fewer are left: sixteen groups of 64, under the
+        /// lanes every device Puck is judged on runs at once. A dispatch narrower than the device takes its heaviest lane's
+        /// walk whatever its rows, so a window of fewer rows costs about as long and does less: on the Steam Machine (RADV)
+        /// a window of one sample of 37,000 instructions took 3.1 ms, the time of about 1,700 such samples at its
+        /// throughput, and windows that shrank to a sample or two left the official world's bake unsettled.</summary>
+        public const int LeastRows = 1024;
         /// <summary>Returns the work of a lattice's samples over a field of <paramref name="instructions"/> instructions,
         /// at least one.</summary>
         public long Of(in SdfMeshBakeRequest request, int instructions) {
@@ -1408,22 +1385,17 @@ public sealed partial class SdfMeshPathBake {
         public long PerSample(in SdfMeshBakeRequest request, int instructions) => Gpu
             ? Price.Of(in request, instructions).CeilingDivide(divisor: (long)Math.Max(val1: 1, val2: request.Samples))
             : request.TapsPerSample;
-        // A lattice's heaviest row's work on the GPU (BakePrice.Critical), none on the CPU.
-        public long Critical(in SdfMeshBakeRequest request, long perSample) => (Gpu ? Price.Critical(request: in request, perSample: perSample) : 0L);
-        // The units a batch of `work` whose heaviest row walks `critical` holds (BakePrice.Units); its work on the CPU.
-        public long Units(long work, long critical) => (Gpu ? Price.Units(work: work, critical: critical) : work);
-        // The units of a lattice's least window: BakePrice.LeastRows of its samples, or all of them, against its heaviest
-        // row's knee (BakePrice.Units).
-        public long LeastWindow(in SdfMeshBakeRequest request, long perSample, long critical) =>
-            Units(work: (Math.Min(val1: request.Samples, val2: (Gpu ? Price.LeastRows : 1)) * perSample), critical: critical);
+        // The work of a lattice's least window: BakePrice.LeastRows of its samples on the GPU, or all of them, and one on
+        // the CPU.
+        public long LeastWindow(in SdfMeshBakeRequest request, long perSample) =>
+            (Math.Min(val1: request.Samples, val2: (Gpu ? BakePrice.LeastRows : 1)) * perSample);
 
-        // Whether a lattice that adds `units` fits beside the batch's `used`, or alone, split into windows the least of
-        // which holds `least` units. A lattice that adds nothing (BakePrice.Units: its work fits under the batch's floor and
-        // its walk is no heavier) rides free, however far the floor stands past the take's units. A queued take holds a
-        // lattice whose least window does not fit, naming that window (`held`) for the queue to drain for.
-        public bool Admits(long used, long units, long least, out long held) {
+        // Whether a lattice of `work` fits beside the batch's `used`, or alone, split into windows the least of which holds
+        // `least` work. A queued take holds a lattice whose least window does not fit, naming that window (`held`) for the
+        // queue to drain for.
+        public bool Admits(long used, long work, long least, out long held) {
             held = 0L;
-            if ((units <= 0L) || (used + units <= Most)) { return true; }
+            if (used + work <= Most) { return true; }
             if (used != 0 || !CanSplit) { return false; }
             if (!Queued || least <= Most) { return true; }
             held = least;
@@ -1498,8 +1470,6 @@ public sealed partial class SdfMeshPathBake {
             m_takenSampled.Clear();
             var samples = 0;
             var work = 0L;
-            // The work of the batch's heaviest row (BakePrice.Critical), which its units price at the knee beside its work.
-            var critical = 0L;
             var splitSampleWork = 0L;
             // The readback bytes the batch's lattices take, granted with the batch (SdfMeshPathBake.Readback).
             var readback = 0L;
@@ -1516,11 +1486,7 @@ public sealed partial class SdfMeshPathBake {
                 if (slice.Take(instances: field.Instances.Count, ticket: out var lattice, worldSelector: SdfMeshBakeGroup.WorldSelector) is not { } next) { break; }
                 var perSample = limit.PerSample(in next, next.Selector == SdfMeshBakeGroup.WorldSelector ? field.WorldInstructionCount : field.ActiveInstanceInstructionCount);
                 var nextWork = perSample * next.Samples;
-                var ownCritical = limit.Critical(in next, perSample);
-                var nextCritical = Math.Max(val1: critical, val2: ownCritical);
-                var used = limit.Units(work: work, critical: critical);
-                var nextUnits = (limit.Units(work: (work + nextWork), critical: nextCritical) - used);
-                if (!limit.Admits(used, nextUnits, limit.LeastWindow(in next, perSample, ownCritical), out heldWork) || samples + next.Samples > SdfWorldPackage.MeshBakeMaxSamples) {
+                if (!limit.Admits(work, nextWork, limit.LeastWindow(in next, perSample), out heldWork) || samples + next.Samples > SdfWorldPackage.MeshBakeMaxSamples) {
                     slice.Return(ticket: lattice);
                     break;
                 }
@@ -1530,8 +1496,7 @@ public sealed partial class SdfMeshPathBake {
                 }
                 samples += next.Samples;
                 work += nextWork;
-                critical = nextCritical;
-                if (limit.Gpu && nextUnits > limit.Most) { splitSampleWork = perSample; }
+                if (limit.Gpu && nextWork > limit.Most) { splitSampleWork = perSample; }
                 readback += next.OutputBytes;
                 lattices.Add(item: next);
                 tickets.Add(item: new SliceTicket(Generation: slice.Generation, Lattice: lattice, Slice: slice));
@@ -1611,11 +1576,7 @@ public sealed partial class SdfMeshPathBake {
                 // in a growable input table; charging them here strands a full 65-cubed lattice forever.
                 var perSample = limit.PerSample(in next, group.FieldInstructions);
                 var nextWork = perSample * next.Samples;
-                var ownCritical = limit.Critical(in next, perSample);
-                var nextCritical = Math.Max(val1: critical, val2: ownCritical);
-                var used = limit.Units(work: work, critical: critical);
-                var nextUnits = (limit.Units(work: (work + nextWork), critical: nextCritical) - used);
-                if (!limit.Admits(used, nextUnits, limit.LeastWindow(in next, perSample, ownCritical), out var held)) {
+                if (!limit.Admits(work, nextWork, limit.LeastWindow(in next, perSample), out var held)) {
                     heldWork = held == 0 ? heldWork : held;
                     stop = 1;
                     if (work == 0 && !limit.CanSplit) { continue; }
@@ -1692,8 +1653,7 @@ public sealed partial class SdfMeshPathBake {
                 group.TakenSamples += next.Samples;
                 samples += next.Samples;
                 work += nextWork;
-                critical = nextCritical;
-                if (limit.Gpu && nextUnits > limit.Most) { splitSampleWork = perSample; }
+                if (limit.Gpu && nextWork > limit.Most) { splitSampleWork = perSample; }
                 readback += next.OutputBytes;
                 lattices.Add(item: next);
                 tickets.Add(item: group);
@@ -1729,7 +1689,7 @@ public sealed partial class SdfMeshPathBake {
                 Keeps = [.. m_takenKeys],
                 Sampled = sampled,
                 SampledHandles = field.SampledFields.Count,
-                GpuWork = limit.Gpu ? limit.Units(work: work, critical: critical) : 0L,
+                GpuWork = limit.Gpu ? work : 0L,
                 SplitSampleWork = splitSampleWork,
             };
             m_accounts.Batches++;
