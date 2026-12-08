@@ -5,12 +5,12 @@ namespace Puck.SdfVm;
 
 /// <summary>What changes per document, program or setting in an <see cref="SdfFrame"/>, rather than per frame: the
 /// world's far plane and shadow reach, its tone and shade style, its shading programs, the engine levers and the indirect
-/// light's tier, gains and budget. A frame holds it by value beside its <see cref="SdfFrameContent"/>, so a producer that
-/// keeps one value across frames carries it into every frame without allocating, and a consumer copying a frame copies it
-/// whole. The default (<c>new()</c>) is what an unauthored world renders; <see langword="default"/> is not a valid set of
-/// settings, since its far distance is zero.</summary>
-public readonly record struct SdfFrameSettings {
-    /// <summary>Initializes a new instance of the <see cref="SdfFrameSettings"/> struct with every setting at its
+/// light's tier, gains and budget. An immutable record a frame holds by reference beside its
+/// <see cref="SdfFrameContent"/>: a producer that keeps one set across frames carries it into every frame without
+/// allocating, and every reader of a frame reads it in place rather than copying its members. The default
+/// (<c>new()</c>) is what an unauthored world renders.</summary>
+public sealed record SdfFrameSettings {
+    /// <summary>Initializes a new instance of the <see cref="SdfFrameSettings"/> class with every setting at its
     /// unauthored default.</summary>
     public SdfFrameSettings() { }
 

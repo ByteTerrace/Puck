@@ -294,7 +294,7 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
         ArgumentNullException.ThrowIfNull(argument: held);
 
         views = m_frameViews;
-        settings = default;
+        settings = held.Settings;
         if ((m_latchedSeatCount != 0) || (m_latchedWindows.Count == 0) || (HostDemand is not null) || (m_hostFrame() is not { TickLocked: false, ConvergesLighting: false } host) ||
             !ReferenceEquals(objA: Mirror.Document, objB: m_dressedDocument) || (RecordOf() != m_dressRecord) || (Mirror.MovingBodyCount != 0) ||
             !BodyStamps.Rests(seconds: (1d / Puck.SdfVm.SdfWorldResidency.ContentHoldHertz)) ||

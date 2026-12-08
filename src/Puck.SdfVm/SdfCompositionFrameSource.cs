@@ -857,7 +857,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         ArgumentNullException.ThrowIfNull(argument: held);
 
         views = [];
-        settings = default;
+        settings = held.Settings;
         if (m_disposed || (m_dresser is not ISdfRefitDresser refit) || (m_building is not null) || !m_transformsPacked ||
             (m_program is not { } program) || !ReferenceEquals(objA: program, objB: held.Program) || (m_programLayout != m_layout)) {
             return false;
