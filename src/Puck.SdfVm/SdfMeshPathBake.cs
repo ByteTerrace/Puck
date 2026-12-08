@@ -1512,7 +1512,7 @@ public sealed partial class SdfMeshPathBake {
 
             // A slice's lattices come first, within the same batch, so a long bake never holds a diagnostic back; it owes
             // the frame no hole, so an owed take leaves it to the next.
-            while (!owedOnly && (m_slice is { } slice) && (lattices.Count < SdfWorldPackage.MeshBakeBatch)) {
+            while (!owedOnly && (m_slice is { } slice) && (lattices.Count < SdfWorldPackage.MeshBakeBatch) && (splitSampleWork == 0L)) {
                 if (slice.Take(instances: field.Instances.Count, ticket: out var lattice, worldSelector: SdfMeshBakeGroup.WorldSelector) is not { } next) { break; }
                 var perSample = limit.PerSample(in next, next.Selector == SdfMeshBakeGroup.WorldSelector ? field.WorldInstructionCount : field.ActiveInstanceInstructionCount);
                 var nextWork = perSample * next.Samples;
@@ -1584,7 +1584,9 @@ public sealed partial class SdfMeshPathBake {
                 var finisher = group.Admitted;
 
                 if (startersWait && !finisher) { continue; }
-                if (lattices.Count >= SdfWorldPackage.MeshBakeBatch) { stop = 3; break; }
+                // A lattice split into windows is its batch's only one (SdfMeshBakeGpuWork.Sampling answers one lattice),
+                // even where a later one would add nothing to its cost.
+                if ((lattices.Count >= SdfWorldPackage.MeshBakeBatch) || (splitSampleWork != 0L)) { stop = 3; break; }
 
                 var next = group.Next!.Value;
 
@@ -1712,6 +1714,9 @@ public sealed partial class SdfMeshPathBake {
                 }
             }
             if (lattices.Count == 0) { return false; }
+            if ((splitSampleWork != 0L) && (lattices.Count != 1)) {
+                throw new InvalidOperationException(message: $"A batch whose lattice is split into windows holds that lattice alone, not {lattices.Count}.");
+            }
 
             var sampled = new (int Handle, SdfSampledSnapshot Snapshot)[m_takenSampled.Count];
             var sampledAt = 0;
