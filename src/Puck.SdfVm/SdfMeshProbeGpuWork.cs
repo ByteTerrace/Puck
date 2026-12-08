@@ -1477,7 +1477,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         var kind = KindOf(query).ToString().ToLowerInvariant() + ((query.Top is null) ? string.Empty : "-rays");
         var lights = (query.Lighting is not { Length: > 0 } rows) ? string.Empty :
             query.Selection ? FormattableString.Invariant($" changes={rows[1].X} change-nodes={rows[1].Y} tests={query.Tests}") : FormattableString.Invariant($" lights={rows[0].Y} points={rows[0].Z}");
-        return FormattableString.Invariant($"{kind} origins={query.Origins.Length} stage={(query.Batch?.Stage ?? -1)} hit-capacity={query.HitCapacity}{lights}{((kind == "relight") ? DescribeRelight(query) : string.Empty)}");
+        return FormattableString.Invariant($"{kind} origins={query.Origins.Length} units={UnitsOf(query)} stage={(query.Batch?.Stage ?? -1)} hit-capacity={query.HitCapacity}{lights}{((KindOf(query) == JobKind.Relight) ? DescribeRelight(query) : string.Empty)}");
     }
     // What decides a relight's cost: the probes it shades and, for each, the shadowing point lights in range of its
     // origin, each of which a hit texel traces a ray toward (sdfProbeShade).
@@ -1512,7 +1512,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             most = Math.Max(most, near);
             total += near;
         }
-        return FormattableString.Invariant($" rays={query.Rays} valid={valid} reused={reused} shadowing-points-in-range-max={most} mean={((valid > reused) ? (total / (double)(valid - reused)) : 0.0):0.0} max-slot={slots}");
+        return FormattableString.Invariant($" valid={valid} reused={reused} shadowing-points-in-range-max={most} mean={((valid > reused) ? (total / (double)(valid - reused)) : 0.0):0.0} max-slot={slots}");
     }
     // The service's objects are the lighting's storage, which the residency reserves (SdfLightingHold); the ray-query
     // structures, which no estimate sizes before the driver measures them, are the tables' (StructureName).

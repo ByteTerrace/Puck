@@ -32,8 +32,10 @@
 // A debug view's lit image is its whole picture, so it passes through.
 // - The image meter (SdfExposure.Meter): every output pixel of the final picture adds its weight, toward the image's
 //   centre by exposureCenter, to the log bin of its luminance at the view's whole exposure, display white at stop zero;
-//   each group sums its pixels in groupshared bins and adds each non-empty bin to exposureMeterRW once, which the
-//   recorder clears before the dispatch and reads back after it. The word after the bins sums the same weights times
+//   each group sums its pixels in groupshared bins and adds each non-empty bin once to its copy of the reading in
+//   exposureMeterRW, one of SDF_EXPOSURE_METER_SLICES copies by the group's index, so a frame's groups spread their
+//   atomic adds over the copies rather than queueing on one reading's words; the recorder clears it before the dispatch,
+//   reads it back after it and sums the copies. The word after the bins sums the same weights times
 //   each pixel's surface coverage, the share of the reading the local adaptation's gain reaches. A debug view and a far
 //   layer meter nothing.
 // A far layer keeps premultiplied geometry and coverage: no background sky or air on a missing-geometry ray. Its
@@ -323,11 +325,14 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
         InterlockedAdd(sdfMeterBins[SDF_EXPOSURE_METER_BINS], waveCovered);
     }
     GroupMemoryBarrierWithGroupSync();
+
+    uint slice = ((((groupId.y * ((passGroup.extent.x + 7u) / 8u)) + groupId.x) % SDF_EXPOSURE_METER_SLICES) * (SDF_EXPOSURE_METER_BINS + 1u));
+
     for (uint bin = lane; (bin <= SDF_EXPOSURE_METER_BINS); bin += 64u) {
         uint weight = sdfMeterBins[bin];
 
         if (weight != 0u) {
-            InterlockedAdd(exposureMeterRW[bin], weight);
+            InterlockedAdd(exposureMeterRW[slice + bin], weight);
         }
     }
     puckCountWork(sdfWorkSteps, sdfWorkTexels);

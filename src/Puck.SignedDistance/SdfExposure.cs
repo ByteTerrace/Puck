@@ -76,6 +76,10 @@ public readonly record struct SdfExposure(SdfExposureMode Mode, float Ev100, flo
     /// <summary>The words of the image meter's readback: the <see cref="MeterBins"/> bins, then the covered weight, the
     /// same pixels' weights each times its surface coverage (<see cref="Settled"/>).</summary>
     public const int MeterWords = (MeterBins + 1);
+    /// <summary>The copies of the meter's <see cref="MeterWords"/> the device holds, which a reading sums: each group of
+    /// the composite adds its pixels into the copy of its index, so the groups of a frame spread their atomic adds over
+    /// that many times the words rather than queueing on the same few.</summary>
+    public const int MeterSlices = 16;
     /// <summary>The most of a reading <see cref="Settled"/> takes the local adaptation to move with its reference, so a
     /// view that meters every surface on its own (<see cref="Local"/> one) still settles.</summary>
     public const float MaxLocalFeedback = 0.9f;

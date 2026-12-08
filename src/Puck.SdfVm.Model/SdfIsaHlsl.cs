@@ -413,6 +413,7 @@ public static class SdfIsaHlsl {
         declarations.Real(name: "SDF_SATURATION_HEADROOM", value: SdfPhotometry.SaturationHeadroom);
         declarations.Tuning(name: "SDF_SKY_PEAK_TARGET", value: SdfExposure.SkyPeakTarget);
         declarations.Count(name: "SDF_EXPOSURE_METER_BINS", value: SdfExposure.MeterBins);
+        declarations.Count(name: "SDF_EXPOSURE_METER_SLICES", value: SdfExposure.MeterSlices);
         declarations.Real(name: "SDF_EXPOSURE_METER_LOWEST_STOP", value: SdfExposure.MeterLowestStop);
         declarations.Real(name: "SDF_EXPOSURE_METER_BINS_PER_STOP", value: SdfExposure.MeterBinsPerStop);
         declarations.Count(name: "SDF_EXPOSURE_METER_PIXEL_WEIGHT", value: SdfExposure.MeterPixelWeight);

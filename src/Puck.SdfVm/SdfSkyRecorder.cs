@@ -33,7 +33,8 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     private static readonly int ExposureCenterOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ExposureCenter));
     private static readonly int ParticleDriftOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ParticleDrift));
     private static readonly int ParticleLightTexelOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ParticleLightTexel));
-    private const ulong MeterBytes = (SdfExposure.MeterWords * sizeof(uint));
+    // The meter's device and readback words: SdfExposure.MeterSlices copies of the reading, which ReadMeter sums.
+    private const ulong MeterBytes = ((SdfExposure.MeterSlices * SdfExposure.MeterWords) * sizeof(uint));
     // The interface's image members a port reads through, and those a port writes through.
     private static readonly string[] SampledMembers = [SdfWorldPackage.LitImage, SdfWorldPackage.SkyBaseImage, .. SdfWorldPackage.SkyUpperImages];
     private static readonly string[] StorageMembers = [SdfWorldPackage.SkyBaseWritten, .. SdfWorldPackage.SkyUpperWritten, SdfWorldPackage.Output];
@@ -157,9 +158,16 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         m_shade.Abandoned(slot: slot);
     }
     private static void ReadMeter(MeterSlot slot) {
+        Span<uint> slices = stackalloc uint[SdfExposure.MeterSlices * SdfExposure.MeterWords];
         Span<uint> words = stackalloc uint[SdfExposure.MeterWords];
 
-        slot.Readback.Read(MemoryMarshal.AsBytes(span: words));
+        slot.Readback.Read(MemoryMarshal.AsBytes(span: slices));
+        words.Clear();
+        for (var slice = 0; (slice < SdfExposure.MeterSlices); slice++) {
+            var copy = slices.Slice(start: (slice * SdfExposure.MeterWords), length: SdfExposure.MeterWords);
+
+            for (var word = 0; (word < SdfExposure.MeterWords); word++) { words[word] += copy[word]; }
+        }
         slot.Exposures?.Publish(generation: slot.Generation, local: slot.Local, multiplier: slot.Multiplier, reference: slot.Reference, view: slot.View, words: words);
     }
 
