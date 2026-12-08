@@ -1348,6 +1348,9 @@ public sealed partial class SdfMeshPathBake {
     /// larger of its rows' work and that many of its heaviest row's (<see cref="Units"/>), and a window holds no fewer
     /// (<see cref="LeastRows"/>), which would take as long. The bake's client learns it from its jobs' measured times
     /// (<see cref="SdfMeshBakeGpuWork"/>); before that it is <see cref="PriorKnee"/>.</param>
+    /// <remarks>A price decides how lattices are batched, split and charged, never a sample's answer, so the bake's code
+    /// identity stops at it (<see cref="Puck.Abstractions.CodeIdentityBoundaryAttribute"/>).</remarks>
+    [Puck.Abstractions.CodeIdentityBoundary]
     internal readonly record struct BakePrice(double Gradient, double Search, double Setup, double Knee) {
         /// <summary>Gets the price before any kernel has been measured.</summary>
         public static BakePrice Prior => new(Gradient: SdfMeshBakeRequest.GradientCost, Search: (SdfMeshBakeRequest.GradientCost * SdfMeshBakeRequest.SurfaceProbes), Setup: SampleSetupWork, Knee: PriorKnee);
@@ -1396,7 +1399,9 @@ public sealed partial class SdfMeshPathBake {
     }
 
     // GlyphAtlas: the content identity of the glyph atlas the device binds (SdfWorldTables.GlyphAtlasContent), zero for the
-    // filler; read only by a GPU take.
+    // filler; read only by a GPU take. A limit decides which lattices a take batches and splits, never a sample's answer, so
+    // the bake's code identity stops at it.
+    [Puck.Abstractions.CodeIdentityBoundary]
     private readonly record struct TakeLimit(long Most, bool Gpu = false, bool Queued = false, bool CanSplit = true, bool Exact = false, ulong GlyphAtlas = 0UL) {
         public BakePrice Price { get; init; } = BakePrice.Prior;
 
