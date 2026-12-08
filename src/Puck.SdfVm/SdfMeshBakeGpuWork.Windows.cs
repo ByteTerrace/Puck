@@ -55,8 +55,8 @@ internal sealed partial class SdfMeshBakeGpuWork {
         // A surface lattice's plain and searched rows' work under the price the lattice was taken at: its windows are
         // sized by the rows they hold, the searched rows standing after the plain ones.
         private readonly (long Plain, long Searched) m_rowWork = price.RowWork(in logicalBatch.Lattices[0], logicalBatch.SplitSampleWork);
-        // The price the lattice was taken at, whose knee each window holds at least (BakePrice.LeastRows) and prices
-        // beside its rows (BakePrice.Units).
+        // The price the lattice was taken at, whose knee each window holds at least (BakePrice.LeastRows) and is priced at
+        // no less than (BakePrice.Units).
         private readonly SdfMeshPathBake.BakePrice m_price = price;
         private readonly List<(int First, int Count)> m_returned = [];
         private SdfMeshPathBake.AnsweredSamples? m_samples;
@@ -78,7 +78,7 @@ internal sealed partial class SdfMeshBakeGpuWork {
             }
         }
         // The units of the least window the next take may hand out: the knee's rows of the range it takes from, or all of
-        // them, beside its heaviest row (Fit).
+        // them, against its heaviest row (Fit).
         public long LeastWork {
             get {
                 lock (m_gate) {
@@ -124,15 +124,15 @@ internal sealed partial class SdfMeshBakeGpuWork {
         }
         // The samples from `first`, at least the knee's rows (BakePrice.LeastRows) or all `left`, and at most `left`, whose
         // units fit `work`, and their units: a surface lattice's rows each at its own kind's work, every other lattice's at
-        // the lattice's average, and beside them the knee's rows of the heaviest row taken (BakePrice.Units). Fewer rows than
-        // the knee would take as long on the queue, the device walking them no faster than its heaviest alone.
+        // the lattice's average, the window costing the larger of their work and the knee's rows of the heaviest row taken
+        // (BakePrice.Units). Fewer rows than the knee would take as long on the queue, the device walking them no faster
+        // than its heaviest alone.
         private (int Count, long Work) Fit(int first, int left, long work) {
             var least = Math.Min(val1: left, val2: m_price.LeastRows);
 
             if (!m_request.Searches) {
                 var row = LogicalBatch.SplitSampleWork;
-                var reserve = m_price.Units(work: 0L, critical: row);
-                var most = (int)Math.Clamp(((work - reserve) / row), least, left);
+                var most = (int)Math.Clamp((work / row), least, left);
 
                 return (most, m_price.Units(work: (most * row), critical: row));
             }

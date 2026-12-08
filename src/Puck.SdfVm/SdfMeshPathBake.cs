@@ -1344,8 +1344,8 @@ public sealed partial class SdfMeshPathBake {
     /// <param name="Setup">A walk's own cost, whatever its instructions, in instructions: what one tap costs beside the
     /// instructions it runs.</param>
     /// <param name="Knee">The rows a dispatch walks at once: a dispatch takes at least the time of its heaviest row's walk
-    /// run alone, which costs as much as this many rows of that walk at the device's throughput, so a dispatch prices
-    /// that many of its heaviest row beside its rows (<see cref="Units"/>) and a window holds no fewer
+    /// run alone, which costs as much as this many rows of that walk at the device's throughput, so a dispatch costs the
+    /// larger of its rows' work and that many of its heaviest row's (<see cref="Units"/>), and a window holds no fewer
     /// (<see cref="LeastRows"/>), which would take as long. The bake's client learns it from its jobs' measured times
     /// (<see cref="SdfMeshBakeGpuWork"/>); before that it is <see cref="PriorKnee"/>.</param>
     internal readonly record struct BakePrice(double Gradient, double Search, double Setup, double Knee) {
@@ -1358,11 +1358,13 @@ public sealed partial class SdfMeshPathBake {
         /// <summary>Gets the fewest rows a window of a split lattice holds, unless fewer are left: <see cref="Knee"/>,
         /// at least one.</summary>
         public int LeastRows => (int)Math.Clamp(value: Math.Ceiling(Knee), min: 1.0, max: SdfWorldPackage.MeshBakeMaxSamples);
-        /// <summary>Returns a dispatch's units: its rows' work and <see cref="Knee"/> rows of its heaviest row's walk.</summary>
+        /// <summary>Returns a dispatch's units: the larger of its rows' work and <see cref="Knee"/> rows of its heaviest
+        /// row's walk, whichever bounds its time. Rows that do not raise either add nothing: a dispatch whose heaviest walk
+        /// outlasts its rows' share of the device takes that walk's time however many lighter rows it holds.</summary>
         /// <param name="work">The work of the dispatch's rows.</param>
         /// <param name="critical">The work of its heaviest row (<see cref="Critical"/>), zero for none.</param>
         /// <returns>The units.</returns>
-        public long Units(long work, long critical) => (work + (long)Math.Ceiling(Knee * critical));
+        public long Units(long work, long critical) => Math.Max(val1: work, val2: (long)Math.Ceiling(Knee * critical));
         /// <summary>Returns the work of a lattice's heaviest row, given its samples' average work
         /// (<see cref="RowWork"/>): a surface lattice's searched row, every other lattice's sample.</summary>
         /// <param name="request">The lattice.</param>
@@ -1405,17 +1407,18 @@ public sealed partial class SdfMeshPathBake {
         public long Critical(in SdfMeshBakeRequest request, long perSample) => (Gpu ? Price.Critical(request: in request, perSample: perSample) : 0L);
         // The units a batch of `work` whose heaviest row walks `critical` holds (BakePrice.Units); its work on the CPU.
         public long Units(long work, long critical) => (Gpu ? Price.Units(work: work, critical: critical) : work);
-        // The units of a lattice's least window: BakePrice.LeastRows of its samples, or all of them, beside its heaviest
-        // row's knee.
+        // The units of a lattice's least window: BakePrice.LeastRows of its samples, or all of them, against its heaviest
+        // row's knee (BakePrice.Units).
         public long LeastWindow(in SdfMeshBakeRequest request, long perSample, long critical) =>
             Units(work: (Math.Min(val1: request.Samples, val2: (Gpu ? Price.LeastRows : 1)) * perSample), critical: critical);
 
-        // Whether a lattice of `units` fits beside the batch's `used`, or alone, split into windows the least of which
-        // holds `least` units. A queued take holds a lattice whose least window does not fit, naming that window (`held`)
-        // for the queue to drain for.
+        // Whether a lattice that adds `units` fits beside the batch's `used`, or alone, split into windows the least of
+        // which holds `least` units. A lattice that adds nothing (BakePrice.Units: its work fits under the batch's floor and
+        // its walk is no heavier) rides free, however far the floor stands past the take's units. A queued take holds a
+        // lattice whose least window does not fit, naming that window (`held`) for the queue to drain for.
         public bool Admits(long used, long units, long least, out long held) {
             held = 0L;
-            if (used + units <= Most) { return true; }
+            if ((units <= 0L) || (used + units <= Most)) { return true; }
             if (used != 0 || !CanSplit) { return false; }
             if (!Queued || least <= Most) { return true; }
             held = least;
