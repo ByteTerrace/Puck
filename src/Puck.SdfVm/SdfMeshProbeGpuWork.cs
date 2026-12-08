@@ -56,10 +56,12 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // as stands about it, and the scene grows as a world lands: 8.84 M triangles past the 17 K the first traces met), so a
     // mean-following trace rate priced a job of 8192 origins at 11.8 ms that ran 317 ms and held the queue for twenty
     // frames. The trace rates rise at once to a costlier measurement and fall back by SdfGpuWorkRate.Fall, so one long trace
-    // cuts the next ones short.
+    // cuts the next ones short; their first measurement replaces their priors, which are set past the slowest device's
+    // (the software walk's origin 34 µs on the RTX 2060, whose first trace of 8192 origins ran 275 ms against 11.8
+    // estimated), so a first trace is cut short rather than holding the queue.
     private readonly SdfGpuWorkRate[] m_rates = [
-        new(priorSecondsPerUnit: SdfMeshProbeDepth.HitCount * 1e-8),
-        new(priorSecondsPerUnit: SdfMeshProbeDepth.HitCount * 1e-8),
+        new(priorSecondsPerUnit: 4e-5),
+        new(priorSecondsPerUnit: 4e-6),
         new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
         new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
         new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),

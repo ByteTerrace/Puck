@@ -43,7 +43,10 @@ internal sealed partial class SdfMeshProbeGpuWork {
     // Seconds a structure job takes a unit, by its kind (StructureKind): a triangle of a bottom's build or of its
     // compaction's copy, or an instance of a top's build. Each kind is measured apart, since a compaction copies a
     // built structure while a build sorts its triangles, and one rate over both sizes neither.
-    private readonly SdfGpuWorkRate[] m_structureRates = [new(priorSecondsPerUnit: 2e-8), new(priorSecondsPerUnit: 2e-8), new(priorSecondsPerUnit: 2e-8)];
+    // Each rate rises at once and its first measurement replaces its prior, so a prior prices the first job alone: it is
+    // set past what the slowest device measured (a bottom's triangle 380 ns on the RTX 2060, whose first build of 743 559
+    // triangles ran 283 ms against 14.9 estimated at 20 ns), so that job is cut short rather than holding the queue.
+    private readonly SdfGpuWorkRate[] m_structureRates = [new(priorSecondsPerUnit: 4e-7), new(priorSecondsPerUnit: 1e-7), new(priorSecondsPerUnit: 2e-7)];
     private long m_nextSerial = 1;
     private Top? m_top;
     private bool m_structureInFlight;
