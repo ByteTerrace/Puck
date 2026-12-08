@@ -87,6 +87,15 @@ record, the resolve from 2.2 to about 0.7 ms) and the filter's own cost.
    filter rises by under 0.5 ms.
 3. *Motion in the sample record* (step 4 above). Check: `resolve` under
    0.7 ms standing and moving.
+4. *A glossy surface's diffuse at the quarter rate.* A tile is still only where its material's lobe is no narrower than
+   roughness 0.2, so a wet scene quarter-rates nothing: at the waystation (RTX 4070, Direct3D 12, 1920×1080) the
+   filter's `rate-tiles` row wrote 10 tiles of about 27,700, every pixel shading at full rate under the wetted programs.
+   There the light walk and the probe lookup, both smooth across a surface, take about 4.3 of views' 5.1 ms, and the
+   narrow lobe the guard protects is the reflection and the lights' specular. Shade a glossy tile's diffuse light at the
+   quarter rate and its narrow lobe at every pixel, so the glint stays and the smooth light is shaded once a cell. This
+   needs a design round (what the quarter sample hands the full-rate lobe, and the shade programs' phases that read
+   both) before it is built. *Check:* the waystation's views falls by at least a third, and a capture series of its wet
+   cobbles from both sides shows no lost glint or crawl.
 
 ## The filter and the resolve pay only for what they decide
 
