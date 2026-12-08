@@ -50,8 +50,8 @@ public sealed partial class SdfWorldTables {
     private readonly GpuFittedBuffer[] m_posed = new GpuFittedBuffer[FrameRingSize];
     private readonly GpuStandingRing<SdfPoseStanding> m_posedRing = new(slots: FrameRingSize);
     private readonly nint[] m_poseKernelSets = new nint[FrameRingSize];
-    // The unique value a stamp takes while a mesh landing is in flight, so none equals another.
-    private long m_poseLandingSerial;
+    // The unique value a stamp takes while the store owes copies of standing meshes' words, so none equals another.
+    private long m_poseMovingSerial;
     private readonly IGpuBuffer?[][] m_poseKernelBound =[.. Enumerable.Range(start: 0, count: FrameRingSize).Select(selector: static _ => new IGpuBuffer?[MeshSetBuffers])];
 
     /// <summary>Gets the frames the posed vertices stand for before the second buffer is released: about a second at 60 Hz,
@@ -62,12 +62,12 @@ public sealed partial class SdfWorldTables {
     // The buffer a ring slot's views and the pose kernel read: the posed vertices the ring bound the slot to.
     private IGpuBuffer PosedBufferOf(int slot) => m_posed[m_posedRing.PhysicalOf(slot: slot)].Buffer!;
 
-    // The inputs the pose kernel reads now, which a buffer holds the vertices of or does not. A mesh landing in flight
-    // writes words no record names yet, so it takes a value no other stamp holds.
+    // The inputs the pose kernel reads now, which a buffer holds the vertices of or does not. While the store owes the
+    // copies that move standing meshes' words, a record may name words not yet written, so the stamp takes a value no
+    // other holds; a mesh landing elsewhere in the store writes no word a posed draw reads.
     private SdfPoseStanding PoseInputs(IGpuComputePipeline? pipeline) => new(
         Draws: ((uint)m_posedDraws),
-        Landing: ((m_meshStore.LandingCount > 0) ? Interlocked.Increment(location: ref m_poseLandingSerial) : 0L),
-        Placement: m_meshStore.Version,
+        Moving: (m_meshStore.OwesStandingCopies ? Interlocked.Increment(location: ref m_poseMovingSerial) : 0L),
         Pipeline: (pipeline?.Handle ?? 0),
         Program: m_programRevision,
         Records: m_poseRecordRevision,
@@ -325,7 +325,7 @@ public sealed partial class SdfWorldTables {
         }
         m_work.EnterPass(pass: PosePass);
         SdfCadenceWork.ProcessWork.Add(kind: SdfCadenceWork.PoseDispatches, amount: m_poseSets);
-        if (reads.Landing != 0L) { m_cadenceMoves.Note(input: "pose.landing"); }
+        if (reads.Moving != 0L) { m_cadenceMoves.Note(input: "pose.moving"); }
         else if (hadContent) { reads.NoteMoves(held: in held, moves: m_cadenceMoves); }
         else { m_cadenceMoves.Note(input: "pose.first"); }
 
@@ -382,8 +382,19 @@ public sealed partial class SdfWorldTables {
     /// <summary>Describes the posed vertices for <c>world.residency</c>: the posed draws, the vertices one pose set holds,
     /// the sets the latest frame's views read, the pose kernel's jobs, the bytes the allocated buffers hold, how many are
     /// allocated (one while every slot shares the posed vertices, two from a change until they have stood for
-    /// <see cref="PoseSharedFrames"/>), and the frames they have stood.</summary>
+    /// <see cref="PoseSharedFrames"/>), the frames they have stood, and the draws and vertices of each kind of posing: a
+    /// skin's members, a draw riding its slot, a draw a displacement alone deforms, and a bent draw's one lean.</summary>
     /// <returns>One line of <c>key=value</c> pairs.</returns>
-    public string DescribePosedVertices() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-        handler: $"posed draws={m_posedRows.Count} vertices={m_posedVertices} sets={m_poseSets} jobs={m_poseJobs} bytes={PosedBufferBytes} buffers={m_posedRing.AllocatedCount} standing={m_posedRing.Standing} ({SdfMeshPosed.VertexWords * sizeof(uint)} bytes a vertex a set)");
+    public string DescribePosedVertices() {
+        var (skinned, skinnedVertices, ridden, riddenVertices, displaced, displacedVertices, bent) = (0, 0L, 0, 0L, 0, 0L, 0);
+
+        foreach (var (row, posed) in m_posedRows) {
+            if (posed.Bent) { bent++; continue; }
+            if ((row < m_stagedDraws.Length) && (m_stagedDraws[row].Mesh is { Members.IsEmpty: false })) { skinned++; skinnedVertices += posed.Vertices; }
+            else if (posed.SlotCount > 0) { ridden++; riddenVertices += posed.Vertices; }
+            else { displaced++; displacedVertices += posed.Vertices; }
+        }
+        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
+            handler: $"posed draws={m_posedRows.Count} vertices={m_posedVertices} sets={m_poseSets} jobs={m_poseJobs} bytes={PosedBufferBytes} buffers={m_posedRing.AllocatedCount} standing={m_posedRing.Standing} ({SdfMeshPosed.VertexWords * sizeof(uint)} bytes a vertex a set) kinds=[skinned:{skinned}/{skinnedVertices},ridden:{ridden}/{riddenVertices},displaced:{displaced}/{displacedVertices},bent:{bent}]");
+    }
 }

@@ -424,7 +424,9 @@ public sealed partial class SdfWorldTables : IDisposable {
         m_previousMeshTransforms = scope.Own(new GpuFittedBuffer(gpu.BufferFactory, NameOf("previous-mesh-transforms"), retire: RetireBuffer));
         m_previousMeshTransforms.Fit(MeshPoseBytes);
         for (var slot = 0; (slot < FrameRingSize); slot++) {
-            m_posed[slot] = scope.Own(new GpuFittedBuffer(gpu.BufferFactory, NameOf(part: "posed-vertices", index: slot), retire: RetireBuffer));
+            // The posed vertices run to hundreds of megabytes where displaced meshes stand (the gallery's ground: 11.4 M
+            // vertices, 183 MB a set), so they grow by an eighth rather than doubling.
+            m_posed[slot] = scope.Own(new GpuFittedBuffer(gpu.BufferFactory, NameOf(part: "posed-vertices", index: slot), sizing: GpuBufferSizing.Eighth, retire: RetireBuffer));
         }
         // One buffer, which every slot reads, until the posed vertices change (GpuStandingRing).
         _ = m_posed[0].Fit(bytes: PosedBytes(sets: 1, vertices: 0u));

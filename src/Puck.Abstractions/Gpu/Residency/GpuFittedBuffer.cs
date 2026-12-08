@@ -8,6 +8,10 @@ public enum GpuBufferSizing {
     Grown,
     /// <summary>Round each larger allocation up to a 4 MiB granule.</summary>
     Granule,
+    /// <summary>Grow from the current allocation by an eighth of itself, rounded up to a 4 MiB granule: replacements stay
+    /// logarithmic in the final size while the room past what is held stays within an eighth of it, for a buffer large
+    /// enough that doubling would hold hundreds of megabytes nothing uses.</summary>
+    Eighth,
     /// <summary>Allocate the requested size only when the buffer is too small.</summary>
     Fit,
     /// <summary>Replace the buffer whenever its requested size changes.</summary>
@@ -34,6 +38,7 @@ public sealed class GpuFittedBuffer(Func<ulong, IGpuBuffer> allocate, GpuBufferS
         if (sizing != GpuBufferSizing.Exact && bytes <= current) { return current; }
         return sizing switch {
             GpuBufferSizing.Granule => bytes.AlignUp(alignment: 4UL << 20),
+            GpuBufferSizing.Eighth => ((ulong)GpuCapacity.Grown(checked((long)current), checked((long)bytes), long.MaxValue, divisor: 8)).AlignUp(alignment: 4UL << 20),
             GpuBufferSizing.Grown => (ulong)GpuCapacity.Grown(checked((long)current), checked((long)bytes), long.MaxValue, divisor: 1),
             _ => bytes,
         };

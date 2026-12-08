@@ -951,6 +951,14 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             }
         }
     }
+    /// <summary>Gets whether the store owes the copies that move standing meshes' words: a compaction's moves or a grown or
+    /// replaced region's carry, not yet recorded (<see cref="RecordOwed"/>). Until they are, a record may name words not
+    /// yet written. Safe to read from any thread.</summary>
+    internal bool OwesStandingCopies {
+        get {
+            lock (m_gate) { return (!m_disposed && (m_region.OwesMoves || m_region.OwesCarry)); }
+        }
+    }
     /// <summary>Gets whether the store owes copies only a residency's upload carries (<see cref="RecordOwed"/> and
     /// <see cref="SdfMeshProbeScenes.RecordOwed"/>): a compaction's moves, a grown region's carry, or the probe scenes'
     /// words. Nothing a view's signature reads moves while they wait, so a frame whose views all stand still opens an

@@ -10,9 +10,11 @@ namespace Puck.SdfVm;
 /// Invariant: two stamps are equal only if the kernel would write the same vertices. Each revision moves whenever its
 /// bytes do (<see cref="Puck.Abstractions.Gpu.GpuRegion.ContentRevision"/> for the regions, the tables' own revisions
 /// for the transforms, the sampled values and the program, which each region write already compares bytes for), and a
-/// replaced buffer is a different object. The tables enforce the rest: a stamp is kept only once the upload that recorded
-/// it was published, and a landing mesh in flight (whose words no record names yet) leaves the stamp unequal to every
-/// other.
+/// replaced buffer is a different object. Where a posed mesh's vertices, indices and members lie is its draw's record's,
+/// so a posed mesh that moves, lands or is replaced moves <see cref="Records"/>; a mesh landing or moving elsewhere in the
+/// store, which no posed draw reads, moves nothing. The tables enforce the rest: a stamp is kept only once the upload that
+/// recorded it was published, and while the store owes the copies that move standing meshes' words (<see cref="Moving"/>)
+/// the stamp equals no other.
 /// </para>
 /// </summary>
 /// <param name="Program">The program revision (<c>SdfWorldTables</c>' program words, which the kernel's set binds).</param>
@@ -24,24 +26,23 @@ namespace Puck.SdfVm;
 /// <param name="Records">The revision of the posed draws' records: it moves when a posed draw's record words change or a
 /// draw begins to be posed, and stands for the records of draws the kernel does not pose.</param>
 /// <param name="Table">The pose table's content revision: the draws' first vertices, the jobs and each set's overlay.</param>
-/// <param name="Placement">The mesh store's placement version: where each mesh's vertices, indices and members lie.</param>
 /// <param name="Store">The mesh store's buffer.</param>
 /// <param name="Pipeline">The pose kernel's pipeline handle, which a shader reload replaces.</param>
 /// <param name="Sets">The pose sets one dispatch each runs for.</param>
 /// <param name="Draws">The staged draws the pushed index names.</param>
-/// <param name="Landing">Whether a mesh landing was in flight: its words are no record's yet, so such a stamp equals none.</param>
+/// <param name="Moving">Zero, or a value no other stamp takes while the store owes the copies that move standing meshes'
+/// words or carry them into a grown region: until they are recorded, a record may name words not yet written.</param>
 public readonly record struct SdfPoseStanding(
     ulong Program,
     ulong Transforms,
     ulong Sampled,
     ulong Records,
     long Table,
-    long Placement,
     IGpuBuffer? Store,
     nint Pipeline,
     int Sets,
     uint Draws,
-    long Landing = 0L
+    long Moving = 0L
 ) {
     /// <summary>Names each input that differs from <paramref name="held"/> in <paramref name="moves"/> as
     /// <c>pose.&lt;input&gt;</c>, so <c>world.cadence status</c> says what made a dispatch run.</summary>
@@ -54,7 +55,7 @@ public readonly record struct SdfPoseStanding(
         if (Sampled != held.Sampled) { moves.Note(input: "pose.displacements"); }
         if (Records != held.Records) { moves.Note(input: "pose.records"); }
         if (Table != held.Table) { moves.Note(input: "pose.table"); }
-        if (Placement != held.Placement) { moves.Note(input: "pose.placement"); }
+        if (Moving != held.Moving) { moves.Note(input: "pose.moving"); }
         if (!ReferenceEquals(objA: Store, objB: held.Store) || (Pipeline != held.Pipeline)) { moves.Note(input: "pose.buffers"); }
         if ((Sets != held.Sets) || (Draws != held.Draws)) { moves.Note(input: "pose.layout"); }
     }

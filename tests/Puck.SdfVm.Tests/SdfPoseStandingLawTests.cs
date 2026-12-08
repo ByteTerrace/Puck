@@ -10,7 +10,6 @@ namespace Puck.SdfVm.Tests;
 public sealed class SdfPoseStandingLawTests {
     private static SdfPoseStanding Of(IGpuBuffer store) => new(
         Draws: 4,
-        Placement: 7,
         Pipeline: 11,
         Program: 1,
         Records: 2,
@@ -107,10 +106,9 @@ public sealed class SdfPoseStandingLawTests {
         Assert.NotEqual(expected: posedFrom, actual: (posedFrom with { Table = 6 }));
         Assert.NotEqual(expected: posedFrom, actual: (posedFrom with { Sampled = 4 }));
         Assert.NotEqual(expected: posedFrom, actual: (posedFrom with { Program = 2 }));
-        Assert.NotEqual(expected: posedFrom, actual: (posedFrom with { Placement = 8 }));
         Assert.NotEqual(expected: posedFrom, actual: (posedFrom with { Pipeline = 12 }));
         Assert.NotEqual(expected: posedFrom, actual: (posedFrom with { Sets = 3 }));
-        Assert.NotEqual(expected: posedFrom, actual: (posedFrom with { Landing = 1L }));
+        Assert.NotEqual(expected: posedFrom, actual: (posedFrom with { Moving = 1L }));
         Assert.NotEqual(expected: posedFrom, actual: (posedFrom with { Store = replaced }));
     }
 }
