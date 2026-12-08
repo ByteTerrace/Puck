@@ -67,10 +67,7 @@ bool sdfViewsTilesLights() {
 void sdfViewsProbesTile(inout SdfMeshProbes probes, SdfPixel p) {
 #if !defined(SDF_VIEWS_OMIT_LIGHTS) && !defined(SDF_VIEWS_OMIT_LIGHT_TILES)
     if (sdfViewsTilesLights() && sdfMeshAnswers(probes) && (probes.slotCells.x != 0u)) {
-        uint first = sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel));
-
-        probes.tileTraced = uint4(sdfShadeTiles[first], sdfShadeTiles[first + 1u], sdfShadeTiles[first + 2u], sdfShadeTiles[first + 3u]);
-        probes.tileShares = (first + SdfShadeTileShareHeaderWords);
+        probes.tileShares = (sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel)) + SdfShadeTileShareHeaderWords);
     }
 #endif
 }

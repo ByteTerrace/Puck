@@ -555,9 +555,12 @@ float sdfViewsLightVisibility(SdfMeshProbes probes, uint lightIndex) {
     if ((probes.tileShares != 0u) && (lightIndex < SdfViewsProbeMaxLightIndex)) {
         uint target = (lightIndex + 1u);
         uint matchedRank = SDF_SHADE_TILE_SHARED_LIGHTS;
+        // The tile's packed identifiers stand just before its shares (sdfViewsStoreTileShares), read here rather than held
+        // across the walk: every pixel of the tile reads the same words.
+        uint identifiers = (probes.tileShares - (SDF_SHADE_TILE_SHARED_LIGHTS / 2u));
 
         [unroll] for (uint pair = 0u; (pair < 4u); pair++) {
-            uint packed = puckComponent(probes.tileTraced, pair);
+            uint packed = sdfShadeTiles[identifiers + pair];
 
             if ((packed & 0xFFFFu) == target) { matchedRank = (2u * pair); }
             if ((packed >> 16u) == target) { matchedRank = ((2u * pair) + 1u); }
