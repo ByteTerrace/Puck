@@ -117,7 +117,6 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         m_bake = bake;
         m_captureArm = capture;
         bake.SamplesOnGpu = true;
-        bake.PriceReport = DescribePrice;
         m_gpu = tables.Gpu;
 
         using var scope = new GpuCreationScope();
@@ -370,9 +369,9 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         });
     }
 
-    // The done line's account of the pricing (SdfMeshPathBake.PriceReport): the price a row is charged at, the jobs' rate's
-    // fit and each kernel's.
-    private string DescribePrice() {
+    // The done line's account of the pricing (the residency's SdfMeshPathBake.DispatchReport): the price a row is charged at,
+    // the jobs' rate's fit and each kernel's.
+    internal string DescribePrice() {
         var price = Price;
 
         return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,

@@ -1744,8 +1744,12 @@ public sealed partial class SdfWorldResidency : IDisposable {
         // New tables owe their first frame again (OwesFirstFrame).
         Volatile.Write(location: ref m_shownAt, value: 0L);
         Wake();
-        tables.GpuWork.Add(client: new SdfMeshBakeGpuWork(bake: MeshPathBake, capture: BakeCapture, tables: tables));
-        MeshPathBake.DispatchReport = tables.GpuWork.Describe;
+        var bakeWork = new SdfMeshBakeGpuWork(bake: MeshPathBake, capture: BakeCapture, tables: tables);
+        var gpuWork = tables.GpuWork;
+
+        gpuWork.Add(client: bakeWork);
+        // The done line reports the dispatches and how the bake's client priced them.
+        MeshPathBake.DispatchReport = () => (gpuWork.Describe() + bakeWork.DescribePrice());
         // A lattice a worker readies is taken when it is ready, not at the next frame.
         MeshPathBake.Offered = tables.GpuWork.Wake;
         // The construction uploaded the frame's program; the frame is packed afresh.

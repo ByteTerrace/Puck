@@ -3905,10 +3905,7 @@ public sealed partial class SdfMeshPathBake {
         // The large pool keeps its arrays past the bake: a world in play restarts a bake at every program change, in each
         // residency, and the next one rents the same scratch. The process account trims the pool under pressure
         // (MemoryAccount.TrimCaches), which is what bounds the memory it holds.
-        var dispatches = DispatchReport;
-        var price = PriceReport;
-
-        SdfMeshBakeReport.Done(accounts: m_accounts, dispatches: (((dispatches is null) && (price is null)) ? null : () => (dispatches?.Invoke() + price?.Invoke())), groups: [.. m_groups.Select(selector: static group => new SdfMeshBakeReport.Finished(Mesh: group.Mesh, Outcome: group.Outcome, Selector: group.Selector))], residency: Residency, residencyId: ResidencyId, seconds: m_seconds);
+        SdfMeshBakeReport.Done(accounts: m_accounts, dispatches: DispatchReport, groups: [.. m_groups.Select(selector: static group => new SdfMeshBakeReport.Finished(Mesh: group.Mesh, Outcome: group.Outcome, Selector: group.Selector))], residency: Residency, residencyId: ResidencyId, seconds: m_seconds);
     }
 
     // How far off the surface, in the contour's finest cells, an unpinned vertex may lie and stay where the contour put it
