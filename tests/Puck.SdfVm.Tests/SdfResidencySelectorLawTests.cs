@@ -622,6 +622,22 @@ public sealed class SdfResidencySelectorLawTests {
         Assert.Equal(expected: 1L, actual: new SdfGpuWorkRate(priorSecondsPerUnit: 1e-9).LeastUnits(most: 100L));
     }
     [Fact]
+    public void ARateWhoseJobsCostTheirUnitsStopsGrowingPastTheSpan() {
+        // Jobs costing a microsecond a unit, the span a millisecond: once a larger job measured a proportionally longer
+        // time, its units carry its cost, and the jobs go back to what fits the span rather than doubling past it.
+        var rate = new SdfGpuWorkRate(priorSecondsPerUnit: 1e-9, rise: SdfGpuWorkRate.Fall);
+        var units = 1L;
+        var most = 0L;
+
+        for (var job = 0; (job < 24); job++) {
+            rate.Observe(units: units, seconds: (units * 1e-6));
+            units = rate.UnitsWithin(most: 1_000_000L, seconds: 0.001);
+            most = Math.Max(val1: most, val2: units);
+        }
+        Assert.True(condition: (units <= 2_000L), userMessage: $"the jobs grew to {units} units against a span of about 1000");
+        Assert.True(condition: (most <= 4_000L), userMessage: $"a job grew to {most} units against a span of about 1000");
+    }
+    [Fact]
     public void AJobEnteredBeforeAFramesSubmissionsNoLongerCountsAgainstTheNextFrame() {
         var budget = new SdfGpuWorkBudget(time: VirtualClock.ForDevice());
         var reader = budget.Join(name: "reader");

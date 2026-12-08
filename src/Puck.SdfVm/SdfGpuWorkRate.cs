@@ -58,6 +58,10 @@ public sealed class SdfGpuWorkRate {
     // unknown: its measurements did not tell its features apart (RobustDecayedRegression.Trusted), or the fit priced the
     // unit under the floor the part a unit is held to, so the floor, not a measurement, priced it.
     private long m_lastUnits;
+    // The latest measurement's seconds and the one before it (LeastUnitsLocked).
+    private double m_lastSeconds;
+    private long m_previousUnits;
+    private double m_previousSeconds;
     private bool m_exploring;
     private bool m_measured;
 
@@ -167,11 +171,20 @@ public sealed class SdfGpuWorkRate {
     public long LeastUnits(long most) {
         lock (m_gate) { return LeastUnitsLocked(bound: Math.Max(val1: 1L, val2: most)); }
     }
-    // LeastUnits, under the gate.
+    // LeastUnits, under the gate. A rate grows its jobs only while a larger job measured less than a larger share of time:
+    // a fixed part the measurements cannot yet tell from the units (all of one size, or jobs whose cost does not follow
+    // their units). Once the latest job held more units than the one before it and its time grew by at least
+    // ProportionalShare of their ratio, its units carry its cost, so jobs go back to what fits the span: grown without that
+    // test, an exploring probe relight on the RTX 2060 doubled every job past the allowance to 8192 origins priced at
+    // 44 ms.
     private long LeastUnitsLocked(long bound) {
         if ((m_fit is null) || !m_exploring || (m_lastUnits <= 0L)) { return 1L; }
+        if ((m_previousUnits > 0L) && (m_lastUnits > m_previousUnits) && (m_previousSeconds > 0.0) &&
+            ((m_lastSeconds / m_previousSeconds) >= (ProportionalShare * ((double)m_lastUnits / m_previousUnits)))) { return 1L; }
         return Math.Min(val1: bound, val2: ((m_lastUnits > (long.MaxValue / 2L)) ? long.MaxValue : (2L * m_lastUnits)));
     }
+    // The share of a larger job's unit ratio its time must grow by to show that its units carry its cost (LeastUnitsLocked).
+    private const double ProportionalShare = 0.75;
     /// <summary>Folds a completed job's measured GPU time into a rate of one feature, its units.</summary>
     /// <param name="units">The job's units; a job of none measures nothing.</param>
     /// <param name="seconds">The job's measured GPU time, in seconds.</param>
@@ -209,7 +222,10 @@ public sealed class SdfGpuWorkRate {
             m_sumSeconds = ((m_sumSeconds * m_fit.Keep) + seconds);
             m_sumUnits = ((m_sumUnits * m_fit.Keep) + units);
             m_sumWeight = ((m_sumWeight * m_fit.Keep) + 1.0);
+            m_previousUnits = m_lastUnits;
+            m_previousSeconds = m_lastSeconds;
             m_lastUnits = units;
+            m_lastSeconds = seconds;
             Read();
         }
     }
