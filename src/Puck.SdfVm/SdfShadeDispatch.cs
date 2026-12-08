@@ -55,9 +55,12 @@ public sealed class SdfShadeDispatch {
 
     // The pixels of one tile, which a group shades.
     private const ulong TilePixels = (SdfVisibility.GroupEdgePixels * SdfVisibility.GroupEdgePixels);
-    // The bits of a binned job's pushed index that name its bin; its first entry in the bin's tile list fills the rest
-    // (sdf-pixel-entry.hlsli).
+    // The bits of a binned job's pushed index that name its bin and how its kernel owns pixels; its first entry in the
+    // bin's tile list fills the rest (sdf-pixel-entry.hlsli).
     private const int BinBits = 4;
+    // The bit of a binned job's pushed index, above its bin's, that has the plain kernel own every pixel of its tiles
+    // (SdfShadeHlsl.OwnsAllBit).
+    internal const uint OwnsAllBit = SdfShadeHlsl.OwnsAllBit;
     // The most groups one dispatch names on an axis, on both backends.
     private const ulong MaxGroups = 65535UL;
 
@@ -302,12 +305,14 @@ public sealed class SdfShadeDispatch {
     // A bin's jobs, each reading its group count from the arguments the bins pass wrote from the bin's count
     // (sdf-world-views-bins.comp.hlsl), a record a tile a bin, its pushed index naming the bin and the job's first entry
     // in the bin's tile list: a job shades its width's groups' tiles.
-    internal void RecordBin(in RenderGraphPackageRecording recording, int bin, IGpuComputePipeline pipeline) {
+    // A plain kernel's job may own every pixel of its tiles (`ownsAll`, OwnsAllBit).
+    internal void RecordBin(in RenderGraphPackageRecording recording, int bin, IGpuComputePipeline pipeline, bool ownsAll = false) {
         var plan = m_bins[bin];
         var jobTiles = (plan.Width * plan.TilesPerGroup);
+        var flags = (((uint)bin) | (ownsAll ? OwnsAllBit : 0u));
 
         for (var job = 0U; (job < plan.Jobs); job++) {
-            DispatchIndirect(index: (((uint)bin) | ((job * jobTiles) << BinBits)), pipeline: pipeline, record: (((ulong)(uint)bin * m_tiles) + job), recording: in recording);
+            DispatchIndirect(index: (flags | ((job * jobTiles) << BinBits)), pipeline: pipeline, record: (((ulong)(uint)bin * m_tiles) + job), recording: in recording);
         }
     }
     // One indirect job: its pushed index, then the dispatch whose group counts the recording's arguments hold at a record.

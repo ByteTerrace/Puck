@@ -798,24 +798,36 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             case SdfWorldPackage.Parts.Views: {
                     var selection = m_decided.Selection;
 
-                    // The fixed interpreter owns only pending programs; each ready permutation writes only pixels
-                    // of its own identity. The plain bins (no program, at full rate and quarter) run once. Every
-                    // permutation reuses the shaded bins' tile lists and skips tiles whose program mask excludes it
-                    // before reading their visibility.
-                    for (var unit = -1; unit < selection.Programs.Count; unit++) {
-                        if (!m_shadePlan!.Binned) {
+                    // A binned view's pixels each have one owner (sdfShadeOwnsBinned): the plain kernel every pixel no
+                    // program shades, in every bin; the fixed interpreter only pending programs, so it is dispatched only
+                    // while one is (SdfShadeSelection.Interprets); each ready permutation only pixels of its own identity.
+                    // A plan priced below the residency's tier has the plain kernel own every pixel of the shaded bins
+                    // instead (SdfShadeDispatch.OwnsAllBit), before its priced units overwrite theirs. Every kernel walks
+                    // the bins' tile lists and skips a tile whose program word holds no pixel of its own before reading
+                    // its visibility.
+                    if (!m_shadePlan!.Binned) {
+                        for (var unit = -1; unit < selection.Programs.Count; unit++) {
                             var pipeline = unit < 0 ? selection.Pipeline(SdfKernel.Views) : selection.Programs[unit].Pipeline(SdfKernel.Views);
                             BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
                             m_shadePlan.Record(pipeline: pipeline, recording: in recording);
-                            continue;
                         }
+                        return;
+                    }
+                    for (var unit = -2; unit < selection.Programs.Count; unit++) {
+                        if ((unit == -1) && !selection.Interprets) { continue; }
+                        var pipeline = (unit == -2) ? selection.Plain(SdfKernel.ViewsShade)
+                            : (unit == -1) ? selection.Pipeline(SdfKernel.ViewsShade) : selection.Programs[unit].Pipeline(SdfKernel.ViewsShade);
+                        var bound = false;
+
                         for (var bin = 0; bin < m_shadePlan.Bins.Count; bin++) {
                             var plain = SdfShadeDispatch.IsPlainBin(bin: bin);
-                            if ((m_shadePlan.Bins[bin].Jobs == 0) || (plain && (unit >= 0))) { continue; }
-                            var pipeline = plain ? selection.Plain(SdfKernel.ViewsShade)
-                                : unit < 0 ? selection.Pipeline(SdfKernel.ViewsShade) : selection.Programs[unit].Pipeline(SdfKernel.ViewsShade);
-                            BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
-                            m_shadePlan.RecordBin(bin: bin, pipeline: pipeline, recording: in recording);
+                            // A plain bin holds no programmed pixel, so the plain kernel alone walks it.
+                            if ((m_shadePlan.Bins[bin].Jobs == 0) || (plain && (unit != -2))) { continue; }
+                            if (!bound) {
+                                BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
+                                bound = true;
+                            }
+                            m_shadePlan.RecordBin(bin: bin, pipeline: pipeline, recording: in recording, ownsAll: ((unit == -2) && !plain && selection.PlainOnly));
                         }
                     }
                     return;

@@ -21,15 +21,25 @@ public static partial class SdfShadeHlsl {
     /// unit holds that kernel's specialization, so the particle pass draws its particles with the unit's kernel.</summary>
     public const uint ReadyParticles = 8u;
     /// <summary>The bit of a binned tile's program word that marks a tile holding a pixel the views interpreter owns (a
-    /// miss, a pending program, or a material with no program while the default's is pending), which the views filter
-    /// pass sets and the interpreter's binned dispatch tests, so the interpreter skips every tile its units shade whole.</summary>
+    /// program no published unit holds, the default's included), which the views filter pass sets and the interpreter's
+    /// binned dispatch tests, so the interpreter skips every tile its units and the plain kernel shade whole.</summary>
     public const uint TileInterpreted = (1u << 31);
+    /// <summary>The bit of a binned tile's program word that marks a tile holding a pixel no program shades (a miss, or a
+    /// material with neither a program of its own nor a default), which the views filter pass sets and the plain kernel's
+    /// binned dispatch tests: the plain kernel shades those pixels in every bin, so a tile mixing them with programmed
+    /// pixels never runs the interpreter for them.</summary>
+    public const uint TilePlain = (1u << 30);
+    /// <summary>The bit of a binned views job's pushed index, above its bin's, that has the plain kernel shade every pixel
+    /// of a shaded bin's tiles rather than only the pixels no program shades (<c>SDF_SHADE_OWNS_ALL</c>,
+    /// sdf-pixel-entry.hlsli): a recording whose plan priced fewer programs than the residency's tier, which shades every
+    /// pixel of a program it never priced plainly that frame.</summary>
+    public const uint OwnsAllBit = 8u;
 
     /// <summary>Returns the bit of a binned tile's program word that a program sets from its identity's first word: one of
-    /// the 31 below <see cref="TileInterpreted"/>, so two programs may share one and only keep extra groups alive.</summary>
+    /// the 30 below <see cref="TilePlain"/>, so two programs may share one and only keep extra groups alive.</summary>
     /// <param name="identity">The first word of the program's identity vector.</param>
     /// <returns>The program's tile bit.</returns>
-    public static uint TileBit(uint identity) => (1u << (int)(identity % 31u));
+    public static uint TileBit(uint identity) => (1u << (int)(identity % 30u));
 
     /// <summary>Generates declarations, the slice reader, shared typed op bodies and the interpreter. A kernel that
     /// defines <c>SDF_SHADE_EMPTY</c> before including it (the plain views and glass kernels) compiles with no
@@ -74,9 +84,12 @@ public static partial class SdfShadeHlsl {
         // registers it does not already spill.
         text.Append(value: "#if defined(SDF_SHADE_EMPTY) || (SDF_SHADE_ARMS != 0u)\n#define SDF_SHADE_LIGHT_SIDES [unroll]\n#else\n#define SDF_SHADE_LIGHT_SIDES [loop]\n#endif\n");
         // A binned tile's program word (the views filter pass writes it): one bit a program from its identity, below the
-        // top bit, which marks a tile holding a pixel the interpreter owns, so the interpreter's dispatch skips every other
-        // tile of the shaded bins.
+        // two top bits, which mark a tile holding a pixel the interpreter owns and one no program shades, so the
+        // interpreter's and the plain kernel's dispatches skip every other tile of the shaded bins.
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_TILE_INTERPRETED {TileInterpreted}u\n");
+        text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_TILE_PLAIN {TilePlain}u\n");
+        text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_TILE_PROGRAMS {~(TileInterpreted | TilePlain)}u\n");
+        text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_OWNS_ALL {OwnsAllBit}u\n");
         if (programs is { Length: > 0 }) {
             uint mask = 0;
             foreach (var program in programs) {

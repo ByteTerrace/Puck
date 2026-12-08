@@ -10,6 +10,26 @@
 #include "../shade/sdf-transport.hlsli"
 #include "../debug/sdf-debug-views.hlsli"
 
+#ifdef SDF_VIEWS_BINNED
+// Whether this job's plain kernel owns every pixel of its tiles (SDF_SHADE_OWNS_ALL in its pushed index, which the
+// pixel entry reads): a recording priced below the residency's tier, whose unpriced programs shade plainly.
+static bool sdfShadeOwnsAllPixels;
+// Which binned kernel shades a pixel: the plain kernel every pixel no program shades (a miss, or a material with neither
+// a program of its own nor a default), in every bin; the interpreter every program no published unit holds; each unit its
+// own programs (sdfShadeOwnsMaterial). The views filter pass marks each tile with the owners it holds by the same rule
+// (sdf-world-views-filter.comp.hlsl), so a tile mixing programmed and unprogrammed pixels runs the plain kernel, not the
+// interpreter, for the unprogrammed ones.
+bool sdfShadeOwnsBinned(int material) {
+#if defined(SDF_SHADE_EMPTY)
+    return (sdfShadeOwnsAllPixels || (sdfShadeMaterialRange(material).y == 0u));
+#elif (SDF_SHADE_ARMS != 0u)
+    return sdfShadeOwnsMaterial(material, SDF_SHADE_READY_VIEWS_BINNED);
+#else
+    return ((sdfShadeMaterialRange(material).y != 0u) && sdfShadeOwnsMaterial(material, SDF_SHADE_READY_VIEWS_BINNED));
+#endif
+}
+#endif
+
 // Whether the view stores its samples' air (SdfWorldPackage.SampleAirWritten): its fragment resolves, so the pass binds
 // a buffer that holds every pixel of the view, where a view that composites its own samples binds the filler, which
 // holds none.
@@ -92,7 +112,7 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
 
     // All lanes have passed the unsplit tile's barriers. Only the permutation owning this pixel may shade or store it.
 #ifdef SDF_VIEWS_BINNED
-    shadesPixel = shadesPixel && sdfShadeOwnsMaterial(s.hit ? material : -1, SDF_SHADE_READY_VIEWS_BINNED);
+    shadesPixel = shadesPixel && sdfShadeOwnsBinned(s.hit ? material : -1);
 #else
     shadesPixel = shadesPixel && sdfShadeOwnsMaterial(s.hit ? material : -1, SDF_SHADE_READY_VIEWS);
 #endif

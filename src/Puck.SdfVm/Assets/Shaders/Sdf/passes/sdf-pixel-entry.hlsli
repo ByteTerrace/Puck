@@ -7,11 +7,13 @@
 [numthreads(SDF_VISIBILITY_GROUP_EDGE, SDF_VISIBILITY_GROUP_EDGE, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID) {
 #if defined(SDF_VIEWS_BINNED)
-    // A binned job (SdfShadeDispatch): the pushed index names its bin in its low four bits and its first entry in the
-    // bin's tile list above them. A full-rate group shades the tile its entry names; a quarter group shades
-    // SDF_SHADE_QUARTER_TILES tiles, sixteen lanes a tile, each lane one 2x2 cell's sample, which the jitter's phase
-    // rotates through the cell and the store below writes to the whole cell (sdf-views-filter.hlsli).
-    uint bin = (pushedIndex.index & 0xFu);
+    // A binned job (SdfShadeDispatch): the pushed index names its bin and whether the plain kernel owns every pixel of its
+    // tiles (SDF_SHADE_OWNS_ALL) in its low four bits, and its first entry in the bin's tile list above them. A full-rate
+    // group shades the tile its entry names; a quarter group shades SDF_SHADE_QUARTER_TILES tiles, sixteen lanes a tile,
+    // each lane one 2x2 cell's sample, which the jitter's phase rotates through the cell and the store below writes to the
+    // whole cell (sdf-views-filter.hlsli).
+    uint bin = (pushedIndex.index & (SDF_SHADE_OWNS_ALL - 1u));
+    sdfShadeOwnsAllPixels = ((pushedIndex.index & SDF_SHADE_OWNS_ALL) != 0u);
     uint binsBase = sdfShadeBinsBase(worldViewOf(id.z));
     uint perGroup = sdfShadeBinTilesPerGroup(bin);
     uint lane = ((id.y * 8u) + (id.x % 8u));
@@ -25,11 +27,12 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     }
     bool laneShades = (entry < binTiles);
     uint tile = sdfShadeTiles[sdfShadeListWord(worldViewOf(id.z), (sdfShadeTiles[(binsBase + SdfShadeOffsetWord) + bin] + min(entry, (binTiles - 1u))))];
-#if defined(SDF_SHADE_TILE_MASK) || (!defined(SDF_SHADE_EMPTY) && (SDF_SHADE_ARMS == 0u))
-    // Uniform across the tile's lanes. Skip their visibility and lighting reads if none of these programs, or for the
-    // interpreter no pixel it owns (sdf-world-views-filter.comp.hlsl), lies in the tile.
-#ifdef SDF_SHADE_TILE_MASK
+    // Uniform across the tile's lanes. Skip their visibility and lighting reads if none of these programs, or no pixel the
+    // interpreter or the plain kernel owns (sdf-world-views-filter.comp.hlsl, sdfShadeOwnsBinned), lies in the tile.
+#if defined(SDF_SHADE_TILE_MASK)
     uint tileMask = SDF_SHADE_TILE_MASK;
+#elif defined(SDF_SHADE_EMPTY)
+    uint tileMask = (sdfShadeOwnsAllPixels ? 0xFFFFFFFFu : SDF_SHADE_TILE_PLAIN);
 #else
     uint tileMask = SDF_SHADE_TILE_INTERPRETED;
 #endif
@@ -54,7 +57,6 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
             return;
         }
     }
-#endif
     // A lane that shades nothing leaves only when its whole group does, which a full-rate group's one tile makes uniform,
     // as does a quarter group none of whose tiles this kernel shades (above). Otherwise a quarter group's lanes stay,
     // shading nothing, since the counters' group reduction below (puckCountWork) holds a group barrier every lane of the

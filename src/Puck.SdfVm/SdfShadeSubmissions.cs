@@ -110,7 +110,8 @@ public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
                 : Subset(units: pipelines, state: plan, keep: static (unit, plan) => Priced(unit: unit, plan: plan));
         }
         Capture(pipelines: pipelines, plan: plan, residency: residency, slot: slot);
-        return new SdfShadeSelection(pipelines: pipelines, residency: residency, plain: !priced);
+        return new SdfShadeSelection(pipelines: pipelines, residency: residency, plain: !priced,
+            interprets: (priced && ((glass ? residency.ShadeTier : residency.ShadeTierOf(binned: plan.Binned)) == SdfShadeTier.Interpreted)));
     }
     // The door a particle recording takes its kernels through: the residency's published units that hold the particle
     // kernel, pinned by the capture with the particle programs the recording may execute, as RecordSelection pins a views
@@ -189,12 +190,18 @@ public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
 // The kernels one recording shades with, as SdfShadeSlots.RecordSelection captured them: a published set's
 // specialization of a kernel, or with none the residency's fixed kernel (the interpreter, or the plain one for a frame
 // with no active program, or for a plan priced below the residency's tier, `plain`); and a kernel's plain counterpart,
-// which shades no program whatever the selection. Valid only for the recording that captured it, whose capture pins the
-// set.
-internal readonly struct SdfShadeSelection(SdfShadePipelines[] pipelines, SdfWorldResidency residency, bool plain = false) {
+// which shades no program whatever the selection. Whether a pixel is the interpreter's at all (`interprets`): a priced
+// plan whose tier is interpreted, some active program's unit lacking the recording's kernel; with every active program
+// held, the interpreter owns no pixel and is not dispatched. Valid only for the recording that captured it, whose capture
+// pins the set.
+internal readonly struct SdfShadeSelection(SdfShadePipelines[] pipelines, SdfWorldResidency residency, bool plain = false, bool interprets = true) {
     internal IGpuComputePipeline Pipeline(SdfKernel kernel) => (plain ? residency.ShadePlain(kernel: kernel) : residency.ShadeFallback(kernel: kernel));
     internal IReadOnlyList<SdfShadePipelines> Programs => pipelines;
     internal IGpuComputePipeline Plain(SdfKernel kernel) => residency.ShadePlain(kernel: kernel);
+    // Whether the recording's plan priced fewer programs than the residency's tier, so the plain kernel shades every pixel
+    // no priced unit owns.
+    internal bool PlainOnly => plain;
+    internal bool Interprets => (interprets && !plain);
 }
 
 /// <summary>The shading submissions of a package's released recorders. A render node releases a recorder only after the
