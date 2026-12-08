@@ -50,12 +50,22 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // as it cuts jobs. Every job holds many probes' rays or tests of many costs, each priced by what it will run, so the
     // rate follows the mean (SdfGpuWorkRate's rise of Fall): sized for the costliest job seen, every job priced its
     // allowance and measured a fraction of it, and the work took a third of the share it was granted.
+    // Each kind keeps one rate a path (RateOf): the software walk and the ray-query variant cost a unit tens of times
+    // apart, and one rate fed by both prices whichever runs after a scene change (the walk until its top level stands) by
+    // what the other measured.
     private readonly SdfGpuWorkRate[] m_rates = [
+        new(priorSecondsPerUnit: SdfMeshProbeDepth.HitCount * 1e-8, rise: SdfGpuWorkRate.Fall),
         new(priorSecondsPerUnit: SdfMeshProbeDepth.HitCount * 1e-8, rise: SdfGpuWorkRate.Fall),
         new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
         new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
         new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
+        new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
+        new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
+        new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
     ];
+    // Whether the ray-query path stood at the latest take (RaysStandLocked), which the coordinator cuts jobs by: a job is
+    // cut before any take knows which path it will run, and the path standing now is the one the next takes run.
+    private volatile bool m_raysStand;
     // The coordinator's window (Begin, Finish): the parts it has submitted and not yet read, of any of its calls, oldest
     // first, at most SdfGpuWork.SlotCount; and the calls whose parts are not all submitted, oldest first. The arrays the
     // parts answer into are the caller's (Answers), never this client's: the coordinator reads them on its own thread after
@@ -212,13 +222,13 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // jobs the service takes under it (TryTakeOwed), and its frame allowance otherwise.
     private double FrameAllowanceSeconds => (m_volume.OwesViews ? m_tables.GpuWork.OwedAllowanceSeconds : m_tables.GpuWork.FrameAllowanceSeconds);
     // The origins one trace job holds at most: those whose measured cost fits the frame allowance.
-    private int TraceOriginsPerJob => (int)m_rates[(int)JobKind.Trace].UnitsWithin(most: int.MaxValue, seconds: FrameAllowanceSeconds);
+    private int TraceOriginsPerJob => (int)CutRateOf(kind: JobKind.Trace).UnitsWithin(most: int.MaxValue, seconds: FrameAllowanceSeconds);
     // The predicted rays one relight job holds at most: those whose measured cost fits the frame allowance,
     // within SdfMeshIrradiance.RelightRaysCeiling, and within SdfMeshIrradiance.RelightRaysPerJob until a relight's
     // timestamps have measured the rate (on a queue without timestamps, always). A probe predicted past it goes alone.
     private long RelightRaysWithinShare {
         get {
-            var rate = m_rates[(int)JobKind.Relight];
+            var rate = CutRateOf(kind: JobKind.Relight);
 
             return rate.UnitsWithin(most: (rate.Measured ? SdfMeshIrradiance.RelightRaysCeiling : SdfMeshIrradiance.RelightRaysPerJob), seconds: FrameAllowanceSeconds);
         }
@@ -285,7 +295,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             left += SelectTestsOf(row: metadata.Span.Slice(start: (probe * SdfMeshProbeRelight.SelectionInputWords), length: SdfMeshProbeRelight.SelectionInputWords), changes: changes);
         }
         return Run(count: centers.Length, rowWords: 1, answer: answer, next: start => {
-            var most = m_rates[(int)JobKind.Select].UnitsWithin(most: long.MaxValue, seconds: FrameAllowanceSeconds);
+            var most = CutRateOf(kind: JobKind.Select).UnitsWithin(most: long.MaxValue, seconds: FrameAllowanceSeconds);
             var share = left.CeilingDivide(divisor: Math.Max(val1: 1L, val2: left.CeilingDivide(divisor: most)));
             var rows = metadata.Span;
             var count = 0;
@@ -325,7 +335,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         var parts = new List<(int Start, int Count, Task<Memory<uint>> Answer)>();
 
         try {
-            var bound = m_rates[(int)JobKind.CameraSample].UnitsWithin(most: long.MaxValue, seconds: FrameAllowanceSeconds);
+            var bound = CutRateOf(kind: JobKind.CameraSample).UnitsWithin(most: long.MaxValue, seconds: FrameAllowanceSeconds);
             var predicted = rays.Span;
 
             for (var start = 0; (start < origins.Length);) {
@@ -657,6 +667,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         job = null;
         estimatedSeconds = 0;
         lock (m_gate) {
+            m_raysStand = RaysStandLocked;
             if (m_exclusive) { return Refused(reason: "exclusive"); }
             if (!tables.BindsBackgroundWork) { return Refused(reason: "unbound"); }
             if (ServeSceneUpload()) {
@@ -728,10 +739,13 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
             }
             var exclusive = Exclusive(query: pending);
             if (exclusive && (m_inFlight != 0)) { return Refused(reason: "exclusive-waits"); }
+            // What can throw (a ray pipeline's poll can report a lost device) runs while the job is still queued, where a
+            // device loss's teardown finds and answers it. The path it picks prices the job.
+            var top = pending.RecordSlots is null ? TopFor(query: pending) : null;
             // The coordinator cut the query to the whole frame allowance: while work is queued it waits for room, which
             // its price asks the service to hold.
             var price = pending.RecordSlots is { } readSlots ? m_recordReadRate.SecondsOf((long)readSlots.Length * ReadRecordWords * sizeof(uint)) :
-                m_rates[(int)KindOf(pending)].SecondsOf(units: UnitsOf(pending));
+                RateOf(kind: KindOf(pending), rays: (top is not null)).SecondsOf(units: UnitsOf(pending));
 
             if (!allowance.Admits(seconds: price)) {
                 estimatedSeconds = price;
@@ -774,9 +788,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 m_feedbackClearOwed = true;
             }
             m_feedbackRefusedAt = null;
-            // What can throw (a ray pipeline's poll can report a lost device; admission grows the flying set) runs while
-            // the job is still queued, where a device loss's teardown finds and answers it.
-            var top = pending.RecordSlots is null ? TopFor(query: pending) : null;
+            // Admission grows the flying set, which can throw, while the job is still queued.
             var serial = Admit();
 
             m_takeRefusal = "taken";
@@ -1258,7 +1270,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         }
         if (readback.GpuSeconds is { } seconds) {
             var kind = KindOf(query);
-            m_rates[(int)kind].Observe(seconds: seconds, units: UnitsOf(query));
+            RateOf(kind: kind, rays: (query.Top is not null)).Observe(seconds: seconds, units: UnitsOf(query));
             m_volume.Counters.Add(kind switch {
                 JobKind.CameraSample => SdfMeshIrradiance.GpuCameraSampleNanoseconds,
                 JobKind.Select => SdfMeshIrradiance.GpuSelectNanoseconds,
@@ -1371,7 +1383,7 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         }
         return text.Append(value: ']').ToString();
     }
-    // The kinds of probe job, each with its own measured rate (m_rates, in this order).
+    // The kinds of probe job, each with its own measured rates (m_rates, in this order, a pair a kind: RateOf).
     private enum JobKind { Trace, Relight, Select, CameraSample }
     public string? KindOf(object job) => job switch {
         StructureJob { Kind: StructureKind.Bottoms } => "structure-bottoms",

@@ -99,12 +99,23 @@ internal sealed partial class SdfMeshProbeGpuWork {
             ? top
             : null;
     }
-    private static SdfKernel KernelOf(Job query) => KindOf(query: query) switch {
+    private static SdfKernel KernelOf(Job query) => KernelOf(kind: KindOf(query: query));
+    private static SdfKernel KernelOf(JobKind kind) => kind switch {
         JobKind.CameraSample => SdfKernel.ProbeCameraSample,
         JobKind.Select => SdfKernel.ProbeSelect,
         JobKind.Relight => SdfKernel.ProbeRelight,
         _ => SdfKernel.ProbeTrace,
     };
+    // Whether a query taken now would find a top level for the published scene with ray queries on: TopFor's answer short
+    // of the variant's own pipeline. Under the gate.
+    private bool RaysStandLocked =>
+        ((m_structures is not null) && m_volume.RayQueries && (m_top is { } top) && SdfMeshIrradianceScene.SameGpuContent(first: top.Scene, second: m_scene));
+    // The measured rate of a kind's jobs on one path, the ray-query variant's or the software walk's; a kind with no ray
+    // variant (a selection) has the walk's alone.
+    private SdfGpuWorkRate RateOf(JobKind kind, bool rays) =>
+        m_rates[((int)kind * 2) + ((rays && (SdfKernelSet.RaysOf(kernel: KernelOf(kind: kind)) != KernelOf(kind: kind))) ? 1 : 0)];
+    // The rate the coordinator cuts a kind's jobs by: the path the latest take found standing (m_raysStand).
+    private SdfGpuWorkRate CutRateOf(JobKind kind) => RateOf(kind: kind, rays: m_raysStand);
 
     // Admits a job under the gate: its serial joins the flying set, so nothing it may read is disposed before its answer.
     private long Admit() {
