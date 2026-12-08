@@ -142,8 +142,8 @@ public static class ShaderDeclarations {
         );
     }
     /// <summary>Lists the interface includes under a tree's <c>src</c> directory, as <see cref="Of"/> reads them: every
-    /// <c>*.interface.hlsli</c>, repository-relative with forward slashes, outside a project's <c>bin</c> and <c>obj</c>
-    /// build output.</summary>
+    /// <c>*.interface.hlsli</c>, repository-relative with forward slashes, outside a project's <c>bin</c>, <c>obj</c> and
+    /// <c>publish</c> build output (a published CLI candidate deploys a copy of every kernel tree beside it).</summary>
     /// <param name="repositoryRoot">The repository root.</param>
     /// <returns>The files, in ordinal order.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="repositoryRoot"/> is <see langword="null"/>.</exception>
@@ -158,7 +158,7 @@ public static class ShaderDeclarations {
 
         return [.. Directory.EnumerateFiles(path: source, searchOption: SearchOption.AllDirectories, searchPattern: ("*" + InterfaceSuffix))
             .Select(selector: file => Puck.Abstractions.PuckPaths.Relative(path: file, relativeTo: repositoryRoot))
-            .Where(predicate: static file => !file.Split(separator: '/').Any(predicate: static segment => (segment is "bin" or "obj")))
+            .Where(predicate: static file => !file.Split(separator: '/').Any(predicate: static segment => (segment is "bin" or "obj" or "publish")))
             .Order(comparer: StringComparer.Ordinal)];
     }
     /// <summary>Writes every declaration the model owns under a tree whose text differs from the file's, a missing file
