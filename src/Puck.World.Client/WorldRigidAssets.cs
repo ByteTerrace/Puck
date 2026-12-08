@@ -58,6 +58,8 @@ public sealed partial class WorldRigidAssets {
     private readonly WorldScatterView m_scatter = new();
 
     private int m_tailCount;
+    // The scatter copies the tail's last seating laid, which the remnants and previews follow (SeatTail).
+    private int m_seatedScatter;
     private long m_emittedTemplateVersion;
 
     private readonly Dictionary<int, WorldPickTarget> m_targets = [];

@@ -101,17 +101,19 @@ public sealed partial class WorldRigidAssets {
         BeginPlay(arriving: false, body: body, creation: creation, effect: leave, remnant: remnant);
         SeatRemnants();
     }
-    // Lays remnants, previews and streamed scatter copies at the copies' tail, after bodies and static copies, and moves
-    // CopiesRevision.
+    // Lays streamed scatter copies, then remnants and previews, at the copies' tail, after bodies and static copies, and
+    // moves CopiesRevision. The scatter goes first, since it keeps its copies' positions across a stream step
+    // (WorldScatterView.Copies): a remnant or preview that comes or goes moves no scatter copy.
     private void SeatRemnants() => SeatTail();
     private void SeatTail() {
         var fixedCopies = (m_bodies.Count + m_staticCopies.Count);
         var scatter = m_scatter.Copies;
 
         if (m_copies.Count > fixedCopies) { m_copies.RemoveRange(index: fixedCopies, count: (m_copies.Count - fixedCopies)); }
+        for (var index = 0; (index < scatter.Count); index++) { m_copies.Add(item: scatter[index]); }
+        m_seatedScatter = scatter.Count;
         m_copies.AddRange(collection: m_remnants);
         foreach (var preview in m_previews) { m_copies.Add(item: preview.Copy); }
-        for (var index = 0; (index < scatter.Count); index++) { m_copies.Add(item: scatter[index]); }
         m_tailCount = ((m_remnants.Count + m_previews.Count) + scatter.Count);
         CopiesChanged();
     }

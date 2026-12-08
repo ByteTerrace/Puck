@@ -105,6 +105,8 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     // The shared table: it keeps every slot's last packed transform across frames, so an owner at rest costs nothing.
     private DynamicTransform[] m_transforms;
     private int m_programSlots;
+    // The copies' root rows the table was laid for, past the program's slots (ResizesTable).
+    private int m_tableRoots;
 
     // The copies and template slots every frame publishes, rewritten in place, and the journal of the copies each pack
     // changed (another copy at an index, the copy at an index on another root slot or at another revision), which the dresser and the bake
@@ -688,9 +690,10 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         var grown = ((m_programSlots + copyCount) > m_transforms.Length);
 
         if (grown) {
-            Array.Resize(array: ref m_transforms, newSize: (m_programSlots + copyCount));
+            _ = ResizesTable(rows: (m_programSlots + copyCount));
             m_moved.Grow(tableRows: m_transforms.Length);
         }
+        m_tableRoots = copyCount;
         var resized = (copyCount != m_meshInstances.Count);
 
         if (copyCount < m_meshInstances.Count) {
@@ -749,6 +752,19 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
         m_transformsPacked = true;
     }
+    // Sizes the table for `rows` rows (the program's slots, then a root row a copy) with room past them, so a copy count
+    // that rises and falls by a stream step leaves the table, its rows and every consumer's journal window in place: a
+    // resize allocates a new table, which every consumer of the moved set refreshes whole. The table is laid again only
+    // past its length, or once it holds four times the rows it needs. True when it was. Rows past the copies are
+    // never named by a slot or a draw.
+    private bool ResizesTable(int rows) {
+        if ((rows <= m_transforms.Length) && (m_transforms.Length <= Math.Max(val1: (4 * rows), val2: LeastTableRows))) { return false; }
+        Array.Resize(array: ref m_transforms, newSize: checked(rows + (rows / 2)));
+        return true;
+    }
+    // The rows a table keeps room for whatever few it needs (ResizesTable).
+    private const int LeastTableRows = 256;
+
     // Reads one rigid copy into the composition at its position: seats its root row, owes the row and the copy where
     // either differs from what the composition held, and keeps the set of copies drawn clipped at a door.
     private void ReadCopy(SdfMeshInstance copy, int position) {
@@ -873,7 +889,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             roots += m_emitters[index].MeshInstances.Count;
         }
 
-        return ((slots == m_programSlots) && (m_transforms.Length == (slots + roots)) && !CaptureRevisions() &&
+        return ((slots == m_programSlots) && (roots == m_tableRoots) && !CaptureRevisions() &&
             refit.TryRefit(held: held, height: height, settings: out settings, views: out views, width: width));
     }
 
@@ -921,10 +937,8 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         for (var index = 0; (index < m_emitters.Count); index++) { roots += m_emitters[index].MeshInstances.Count; }
 
         // A resize allocates a new table, so a frame captured before it keeps the one it carries.
-        if (m_transforms.Length != (slots + roots)) {
-            Array.Resize(array: ref m_transforms, newSize: (slots + roots));
-            m_transformsPacked = false;
-        }
+        if (ResizesTable(rows: (slots + roots))) { m_transformsPacked = false; }
+        m_tableRoots = roots;
         rebuilt = AdoptBuild(waitForBuild: waitForBuild);
         var moved = CaptureRevisions();
         var fits = ((m_program is not null) && (m_programLayout == m_layout));

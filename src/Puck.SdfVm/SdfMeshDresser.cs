@@ -15,7 +15,12 @@ public sealed class SdfMeshDresser : IDisposable {
     private sealed class OwnerState {
         public SdfMeshRows.Run Run;
         public SdfMesh? Mesh;
-        public int[] Copies = [];
+        // A group's placements in the order its run holds them: placement p draws the rows [p * Stride, (p + 1) * Stride)
+        // of its run, one copy each, or the group once (copy -1) when nothing copies it. The run may hold rows past the
+        // last placement, empty, so a placement that comes or goes moves no other (DressGroup).
+        public readonly List<int> Placed = [];
+        public readonly Dictionary<int, int> PlacementOf = [];
+        public int Stride;
         // The tier the group's drawn mesh was baked at, which its rows carry (SdfMeshDraw.Tier).
         public int Tier = -1;
         // The mesh the irradiance volume traces in its place, which its rows carry (SdfMeshDraw.Trace).
@@ -103,7 +108,9 @@ public sealed class SdfMeshDresser : IDisposable {
 
         m_pending = true;
         var forced = SdfRowChecks.TakePack();
-        var startOver = (retry || forced || ((m_rows.Count > 0) && ((m_rows.Count - m_rows.LiveCount) > (m_rows.Count / SdfMeshRows.PackingFreeDivisor))) ||
+        // The rows free past what packing allows are the holes no run holds: the empty rows a group keeps past its last
+        // placement are its own (DressGroup), bounded by its run's relay.
+        var startOver = (retry || forced || ((m_rows.Count > 0) && ((m_rows.Count - m_rows.AllocatedCount) > (m_rows.Count / SdfMeshRows.PackingFreeDivisor))) ||
             (frame.TickLocked && (!m_rows.Canonical || CountsChange(access: access, frame: frame))));
 
         if (startOver) {
@@ -291,79 +298,176 @@ public sealed class SdfMeshDresser : IDisposable {
             }
         }
     }
-    // Rebinds a group's rows where its mesh, its floor, its place in the copies, its tier or its trace changed.
+    // Rebinds a group's rows where its mesh, its floor, its copies, its tier or its trace changed. A copy that leaves the
+    // group gives its placement to the group's last placement, and a copy that joins takes the placement past the last, so
+    // a membership change rewrites the rows of the placements it moved alone; the run is laid again (every placement
+    // rebound) only once the placements outgrow it or fall to a third of it. A tick-locked frame is dressed in the
+    // canonical layout instead, which a rebuild from empty gives: the copies' order, in a run of exactly their rows.
     private void DressGroup(in SdfMeshPathBake.FrameAccess access, SdfFrame frame, SdfMeshBakeGroup group, SdfMesh mesh, ref int matrices, ref int visited, ref int updated) {
         if (!m_groups.TryGetValue(key: group, value: out var state)) { m_groups.Add(key: group, value: state = new()); }
         state.Seen = true;
         var copies = access.CopiesOf(group: group);
-        var floor = access.FloorOf(group: group);
-        var count = RowsOf(copies: copies, floor: floor, mesh: mesh);
-        var tier = access.TierOf(group: group);
-        var trace = access.TraceOf(group: group);
-        var material = access.MaterialOf(group: group);
-        var floorMaterial = ((floor is null) ? 0 : access.FloorMaterialOf(group: group));
-        var changed = (!ReferenceEquals(objA: mesh, objB: state.Mesh) || !ReferenceEquals(objA: floor, objB: state.Floor) || (state.Run.Count != count) || (state.Tier != tier) ||
-            (state.Material != material) || (state.FloorMaterial != floorMaterial) ||
-            !ReferenceEquals(objA: trace, objB: state.Trace) || ((m_layout != access.CopyLayoutRevision) && !state.Copies.SequenceEqual(second: (copies ?? Array.Empty<int>()))));
+        var look = LookOf(access: in access, copies: copies, group: group, mesh: mesh);
+        var stride = look.Stride;
+        var canonical = frame.TickLocked;
+        var relook = (!ReferenceEquals(objA: mesh, objB: state.Mesh) || !ReferenceEquals(objA: look.Floor, objB: state.Floor) || (state.Tier != look.Tier) ||
+            (state.Material != look.Material) || (state.FloorMaterial != look.FloorMaterial) || !ReferenceEquals(objA: look.Trace, objB: state.Trace) ||
+            (state.Stride != stride) || ((copies is null) != ((state.Placed.Count == 1) && (state.Placed[0] < 0))));
+        var fresh = (state.Placed.Count == 0);
+        var membership = (!fresh && !relook && (m_layout != access.CopyLayoutRevision) && !SamePlacements(copies: copies, state: state, canonical: canonical));
 
-        if (!changed) { return; }
+        if (!fresh && !relook && !membership) { return; }
+        var live = state.Placed.Count;
+        var whole = (fresh || relook || canonical);
+
+        m_dirtyPlacements.Clear();
+        if (whole) {
+            Place(copies: copies, state: state);
+        } else {
+            Reseat(copies: copies, state: state);
+        }
+        var rows = (state.Placed.Count * stride);
         var old = state.Run;
+        var relay = (canonical
+            ? (old.Count != rows)
+            : ((rows > old.Count) || ((old.Count > (3 * rows)) && (old.Count > stride))));
 
-        if (old.Count != count) { state.Run = m_writer.Allocate(count: count); }
-        RemoveBindings(run: old);
         state.Mesh = mesh;
-        state.Floor = floor;
-        state.Tier = tier;
-        state.Trace = trace;
-        state.Material = material;
-        state.FloorMaterial = floorMaterial;
-        state.Copies = (copies?.ToArray() ?? []);
+        state.Floor = look.Floor;
+        state.Tier = look.Tier;
+        state.Trace = look.Trace;
+        state.Material = look.Material;
+        state.FloorMaterial = look.FloorMaterial;
+        state.Stride = stride;
+        if (relay) {
+            state.Run = m_writer.Allocate(count: (canonical ? rows : (rows + ((rows / (2 * stride)) * stride))));
+            RemoveBindings(run: old);
+        } else if (whole) {
+            RemoveBindings(run: old);
+        }
+        if (relay || whole) {
+            for (var placement = 0; (placement < state.Placed.Count); placement++) { BindPlacement(copy: state.Placed[placement], frame: frame, look: in look, matrices: ref matrices, placement: placement, run: state.Run, updated: ref updated, visited: ref visited); }
+            // Rows past the placements, of a run laid again in place, held placements that have since left.
+            for (var offset = rows; (!relay && (offset < (live * stride)) && (offset < state.Run.Count)); offset++) { m_writer.Vacate(offset: offset, run: state.Run); }
+        } else {
+            foreach (var placement in m_dirtyPlacements) {
+                if (placement >= state.Placed.Count) { continue; }
+                RemoveBindings(run: state.Run, first: (placement * stride), count: stride);
+                BindPlacement(copy: state.Placed[placement], frame: frame, look: in look, matrices: ref matrices, placement: placement, run: state.Run, updated: ref updated, visited: ref visited);
+            }
+            // The placements past the last that left: their rows draw nothing until a copy joins there.
+            for (var offset = rows; (offset < (live * stride)); offset++) {
+                RemoveBindings(run: state.Run, first: offset, count: 1);
+                m_writer.Vacate(offset: offset, run: state.Run);
+            }
+        }
+        if (old != state.Run) { m_writer.Free(run: old); }
+    }
+    // Whether the group's placements hold exactly the copies: as a set, or, for the canonical layout, in their order.
+    private bool SamePlacements(IReadOnlyList<int>? copies, OwnerState state, bool canonical) {
+        if (copies is null) { return ((state.Placed.Count == 1) && (state.Placed[0] < 0)); }
+        if (copies.Count != state.Placed.Count) { return false; }
+        for (var index = 0; (index < copies.Count); index++) {
+            if (canonical ? (state.Placed[index] != copies[index]) : !state.PlacementOf.ContainsKey(key: copies[index])) { return false; }
+        }
+        return true;
+    }
+    // Lays the placements out in the copies' order (or the group once), every one to be bound.
+    private static void Place(IReadOnlyList<int>? copies, OwnerState state) {
+        state.Placed.Clear();
+        state.PlacementOf.Clear();
+        if (copies is null) {
+            state.Placed.Add(item: -1);
+            return;
+        }
+        for (var index = 0; (index < copies.Count); index++) {
+            state.Placed.Add(item: copies[index]);
+            state.PlacementOf[copies[index]] = index;
+        }
+    }
+    // Moves the placements to the copies: each copy that left gives its placement to the last placement, and each copy that
+    // joined takes the placement past the last. The placements whose copy changed are marked to bind (m_dirtyPlacements).
+    private void Reseat(IReadOnlyList<int>? copies, OwnerState state) {
+        var wanted = m_wantedCopies;
 
-        BindingsOf(access: in access, copies: copies, floor: floor, group: group, into: m_groupBindings, mesh: mesh, pooled: true, run: state.Run, tier: tier, trace: trace);
+        wanted.Clear();
+        if (copies is not null) { for (var index = 0; (index < copies.Count); index++) { _ = wanted.Add(item: copies[index]); } }
+        for (var placement = (state.Placed.Count - 1); (placement >= 0); placement--) {
+            var copy = state.Placed[placement];
+
+            if (wanted.Contains(item: copy)) { continue; }
+            var last = (state.Placed.Count - 1);
+
+            _ = state.PlacementOf.Remove(key: copy);
+            if (placement != last) {
+                var moved = state.Placed[last];
+
+                state.Placed[placement] = moved;
+                state.PlacementOf[moved] = placement;
+                _ = m_dirtyPlacements.Add(item: placement);
+            }
+            state.Placed.RemoveAt(index: last);
+        }
+        if (copies is null) { return; }
+        for (var index = 0; (index < copies.Count); index++) {
+            var copy = copies[index];
+
+            if (state.PlacementOf.ContainsKey(key: copy)) { continue; }
+            state.PlacementOf[copy] = state.Placed.Count;
+            _ = m_dirtyPlacements.Add(item: state.Placed.Count);
+            state.Placed.Add(item: copy);
+        }
+    }
+    // Binds one placement's rows in its group's run (OwnerState.Placed's layout).
+    private void BindPlacement(in GroupLook look, SdfFrame frame, SdfMeshRows.Run run, int placement, int copy, ref int matrices, ref int visited, ref int updated) {
+        PlacementBindings(copy: copy, into: m_groupBindings, look: in look, placement: placement, pooled: true, run: run);
         foreach (var (offset, binding) in m_groupBindings) {
-            Bind(binding: binding, frame: frame, matrices: ref matrices, offset: offset, run: state.Run);
+            Bind(binding: binding, frame: frame, matrices: ref matrices, offset: offset, run: run);
             visited++; updated++;
         }
         m_groupBindings.Clear();
-        if (old != state.Run) { m_writer.Free(run: old); }
     }
-    // The rows a group's placements take: each placement (each copy, or the group once) draws its mesh's pieces and,
-    // where the group keeps a floor beside it (SdfMeshPathBake.FrameAccess.FloorOf), the floor's pieces after them.
-    private static int RowsOf(SdfMesh mesh, SdfMesh? floor, IReadOnlyList<int>? copies) => ((mesh.PieceCount + (floor?.PieceCount ?? 0)) * (copies?.Count ?? 1));
-    // Each row of a group's run and the binding it holds, in RowsOf's layout. Where the group keeps a floor, every row of
-    // a placement takes one band (SdfMeshBand): the sphere about the box holding both meshes and the floor's cell, its
-    // mesh's pieces as the fine tier naming the placement's floor rows, and the floor's pieces as the floor. Appends to
-    // into; a dress draws its bindings from the kept ones (pooled, Binding), the row checks' rebuild makes its own.
-    private void BindingsOf(in SdfMeshPathBake.FrameAccess access, SdfMeshBakeGroup group, SdfMesh mesh, SdfMesh? floor,
-        IReadOnlyList<int>? copies, SdfMeshRows.Run run, int tier, SdfMesh? trace, List<(int Offset, DrawBinding Binding)> into, bool pooled) {
-        var pieces = mesh.PieceCount;
-        var floorPieces = (floor?.PieceCount ?? 0);
-        var stride = (pieces + floorPieces);
-        var placements = (copies?.Count ?? 1);
-        var chunked = ((copies is null) && (mesh.Chunks.Count > 0));
+    // What every placement of a group draws: its mesh and the floor kept beside it (SdfMeshPathBake.FrameAccess.FloorOf),
+    // their tiers, materials and trace, and the band both share.
+    private readonly record struct GroupLook(SdfMeshBakeGroup Group, SdfMesh Mesh, SdfMesh? Floor, int Tier, int FloorTier, SdfMesh? Trace,
+        int Material, int FloorMaterial, SdfMeshBand Band, bool Chunked) {
+        public int Stride => (Mesh.PieceCount + (Floor?.PieceCount ?? 0));
+    }
+    // Where the group keeps a floor, every row of a placement takes one band (SdfMeshBand): the sphere about the box holding
+    // both meshes and the floor's cell.
+    private static GroupLook LookOf(in SdfMeshPathBake.FrameAccess access, SdfMeshBakeGroup group, SdfMesh mesh, IReadOnlyList<int>? copies) {
+        var floor = access.FloorOf(group: group);
+        var tier = access.TierOf(group: group);
         var band = ((floor is null) ? SdfMeshBand.None : SdfMeshBand.Of(
             floor: floor,
             floorTier: access.FloorTierOf(group: group),
             high: Vector3.Max(value1: mesh.PositionHigh, value2: floor.PositionHigh),
             low: Vector3.Min(value1: mesh.PositionLow, value2: floor.PositionLow)
         ));
-        var floorTier = ((floor is null) ? tier : access.FloorTierOf(group: group));
-        var material = access.MaterialOf(group: group);
-        var floorMaterial = ((floor is null) ? 0 : access.FloorMaterialOf(group: group));
 
-        for (var placement = 0; (placement < placements); placement++) {
-            var copy = ((copies is null) ? -1 : copies[placement]);
-            var first = (placement * stride);
+        return new(Band: band, Chunked: ((copies is null) && (mesh.Chunks.Count > 0)), Floor: floor, FloorMaterial: ((floor is null) ? 0 : access.FloorMaterialOf(group: group)),
+            FloorTier: ((floor is null) ? tier : access.FloorTierOf(group: group)), Group: group, Material: access.MaterialOf(group: group), Mesh: mesh, Tier: tier,
+            Trace: access.TraceOf(group: group));
+    }
+    // One placement's rows and the bindings they hold: the mesh's pieces, as the fine tier naming the placement's floor rows
+    // where the group keeps a floor, then the floor's pieces. Appends to into; a dress draws its bindings from the kept ones
+    // (pooled, Binding), the row checks' rebuild makes its own.
+    private void PlacementBindings(in GroupLook look, int placement, int copy, SdfMeshRows.Run run, List<(int Offset, DrawBinding Binding)> into, bool pooled) {
+        var mesh = look.Mesh;
+        var floor = look.Floor;
+        var pieces = mesh.PieceCount;
+        var floorPieces = (floor?.PieceCount ?? 0);
+        var first = (placement * look.Stride);
+        var group = look.Group;
 
-            for (var piece = 0; (piece < pieces); piece++) {
-                var fine = ((floor is null) ? band : (band with { FloorRow = ((run.Start + first) + pieces), FloorRows = floorPieces, Role = SdfMeshBandRole.Fine }));
+        for (var piece = 0; (piece < pieces); piece++) {
+            var fine = ((floor is null) ? look.Band : (look.Band with { FloorRow = ((run.Start + first) + pieces), FloorRows = floorPieces, Role = SdfMeshBandRole.Fine }));
 
-                into.Add(item: ((first + piece), Make(band: fine, chunked: chunked, copyIndex: copy, material: material, mesh: mesh.Piece(index: piece), piece: piece, tier: tier, trace: trace)));
-            }
-            for (var piece = 0; (piece < floorPieces); piece++) {
-                into.Add(item: (((first + pieces) + piece), Make(band: (band with { Role = SdfMeshBandRole.Floor }), chunked: (chunked && (floor!.Chunks.Count > 0)), copyIndex: copy,
-                    material: floorMaterial, mesh: floor!.Piece(index: piece), piece: piece, tier: floorTier, trace: null)));
-            }
+            into.Add(item: ((first + piece), Make(band: fine, chunked: look.Chunked, copyIndex: copy, material: look.Material, mesh: mesh.Piece(index: piece), piece: piece, tier: look.Tier, trace: look.Trace)));
+        }
+        for (var piece = 0; (piece < floorPieces); piece++) {
+            into.Add(item: (((first + pieces) + piece), Make(band: (look.Band with { Role = SdfMeshBandRole.Floor }), chunked: (look.Chunked && (floor!.Chunks.Count > 0)), copyIndex: copy,
+                material: look.FloorMaterial, mesh: floor!.Piece(index: piece), piece: piece, tier: look.FloorTier, trace: null)));
         }
 
         DrawBinding Make(SdfMesh mesh, int copyIndex, bool chunked, int tier, SdfMesh? trace, int piece, SdfMeshBand band, int material) => (pooled
@@ -371,8 +475,11 @@ public sealed class SdfMeshDresser : IDisposable {
             : new DrawBinding(band: band, chunked: chunked, copyIndex: copyIndex, group: group, material: material, mesh: mesh, piece: piece, tier: tier, trace: trace));
     }
 
-    // The bindings a group dress binds, kept across dresses so it allocates no list.
+    // The bindings a group dress binds, the placements a reseat moved, and the copies a group's placements are moved to,
+    // kept across dresses so a dress allocates none.
     private readonly List<(int Offset, DrawBinding Binding)> m_groupBindings = [];
+    private readonly HashSet<int> m_dirtyPlacements = [];
+    private readonly HashSet<int> m_wantedCopies = [];
 
     // Lets go of the rows a copy's own mesh held at an index, if any.
     private void DropOwn(int index) {
@@ -393,7 +500,11 @@ public sealed class SdfMeshDresser : IDisposable {
 
             if (access.MeshOf(group: group) is not { } mesh) { continue; }
             finished++;
-            if (!m_groups.TryGetValue(key: group, value: out var state) || (state.Run.Count != RowsOf(copies: access.CopiesOf(group: group), floor: access.FloorOf(group: group), mesh: mesh))) { return true; }
+            // A tick-locked frame's runs hold exactly their placements' rows (DressGroup's canonical layout).
+            var floor = access.FloorOf(group: group);
+            var rows = ((mesh.PieceCount + (floor?.PieceCount ?? 0)) * (access.CopiesOf(group: group)?.Count ?? 1));
+
+            if (!m_groups.TryGetValue(key: group, value: out var state) || (state.Run.Count != rows)) { return true; }
         }
         if (finished != m_groups.Count) { return true; }
         var own = 0;
@@ -408,8 +519,10 @@ public sealed class SdfMeshDresser : IDisposable {
         Array.Clear(array: m_bindings);
         m_host = default; m_program = null; m_layout = -1; m_product = -1; m_slotEnd = 0;
     }
-    private void RemoveBindings(SdfMeshRows.Run run) {
-        for (var row = run.Start; (row < (run.Start + run.Count)); row++) {
+    private void RemoveBindings(SdfMeshRows.Run run) => RemoveBindings(count: run.Count, first: 0, run: run);
+    // Releases the bindings of `count` rows of a run from its row `first`.
+    private void RemoveBindings(SdfMeshRows.Run run, int first, int count) {
+        for (var row = (run.Start + first); (row < (run.Start + first + count)); row++) {
             if (row >= m_bindings.Length) { continue; }
             if (m_bindings[row] is { } released) { m_releasedBindings.Push(item: released.Release()); }
             m_bindings[row] = null;
@@ -463,11 +576,20 @@ public sealed class SdfMeshDresser : IDisposable {
             var group = access.GroupAt(index: g);
 
             if (access.MeshOf(group: group) is not { } mesh) { continue; }
-            // A band's floor rows are named by where the group's run stands, which the rebuild takes from the run it holds.
-            var run = (m_groups.TryGetValue(key: group, value: out var state) ? state.Run : default);
+            var copies = access.CopiesOf(group: group);
+            var look = LookOf(access: in access, copies: copies, group: group, mesh: mesh);
 
-            BindingsOf(access: in access, copies: access.CopiesOf(group: group), floor: access.FloorOf(group: group), group: group, into: rebuilt, mesh: mesh, pooled: false, run: run,
-                tier: access.TierOf(group: group), trace: access.TraceOf(group: group));
+            // A band's floor rows are named by where the group's placement stands, which the rebuild takes from the
+            // placements the group holds, each checked against the copies the bake names.
+            if (m_groups.TryGetValue(key: group, value: out var state) && SamePlacements(canonical: false, copies: copies, state: state)) {
+                for (var placement = 0; (placement < state.Placed.Count); placement++) {
+                    PlacementBindings(copy: state.Placed[placement], into: rebuilt, look: in look, placement: placement, pooled: false, run: state.Run);
+                }
+            } else {
+                for (var placement = 0; (placement < (copies?.Count ?? 1)); placement++) {
+                    PlacementBindings(copy: ((copies is null) ? -1 : copies[placement]), into: rebuilt, look: in look, placement: placement, pooled: false, run: default);
+                }
+            }
             foreach (var (_, binding) in rebuilt) {
                 _ = binding.Repose(frame: frame, matrices: ref matrices);
                 expected.Add(item: binding.Draw);

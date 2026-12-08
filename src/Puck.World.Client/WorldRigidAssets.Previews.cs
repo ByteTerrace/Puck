@@ -105,7 +105,7 @@ public sealed partial class WorldRigidAssets {
     }
     // Writes each seated preview's row at its wanted pose over its template, naming the rows that changed.
     private void PackPreviews() {
-        var first = ((m_bodies.Count + m_staticCopies.Count) + m_remnants.Count);
+        var first = (((m_bodies.Count + m_staticCopies.Count) + m_seatedScatter) + m_remnants.Count);
 
         for (var index = 0; (index < m_previews.Count); index++) {
             var preview = m_previews[index];

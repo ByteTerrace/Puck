@@ -61,6 +61,9 @@ public sealed class SdfMeshRows {
     public int Count => ((int)m_ranges.LiveEnd);
     /// <summary>Gets the populated row count.</summary>
     public int LiveCount { get; private set; }
+    /// <summary>Gets the rows the live runs hold, drawing or empty; the rest of <see cref="Count"/> are holes no run
+    /// holds.</summary>
+    public int AllocatedCount { get; private set; }
     /// <summary>Gets the live glass row count, maintained by writes.</summary>
     public int GlassCount { get; private set; }
     /// <summary>Gets the published content revision.</summary>
@@ -112,6 +115,7 @@ public sealed class SdfMeshRows {
             var run = new Run(start, count, m_table.m_ranges.TicketOf(start: ((ulong)start)));
 
             m_table.m_runs.Add(key: start, value: run);
+            m_table.AllocatedCount += count;
             ArrayCapacity.EnsureLength(ref m_table.m_cells, start + count);
             for (var row = start; (row < (start + count)); row++) {
                 m_table.m_ownedChanges.Add(item: row);
@@ -128,6 +132,7 @@ public sealed class SdfMeshRows {
             Validate(run: run);
             _ = m_table.m_ranges.Free(start: ((ulong)run.Start), ticket: run.Ticket);
             _ = m_table.m_runs.Remove(key: run.Start);
+            m_table.AllocatedCount -= run.Count;
             for (var row = run.Start; (row < (run.Start + run.Count)); row++) {
                 ref var cell = ref m_table.m_cells[row];
 
@@ -144,6 +149,30 @@ public sealed class SdfMeshRows {
             }
             m_table.m_pending.Add(run.Start, run.Count);
             m_table.Canonical = false;
+        }
+        /// <summary>Empties an allocated row, which then draws nothing until it is set again, and journals the change. An
+        /// empty row stays its run's, so an owner whose placements shrink keeps the rest where they stand.</summary>
+        /// <param name="run">The owner's run.</param>
+        /// <param name="offset">The row's offset in <paramref name="run"/>.</param>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="offset"/> lies outside <paramref name="run"/>.</exception>
+        /// <exception cref="InvalidOperationException"><paramref name="run"/> is not a live allocation.</exception>
+        public void Vacate(Run run, int offset) {
+            ArgumentOutOfRangeException.ThrowIfNegative(offset);
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(offset, run.Count);
+            Validate(run: run);
+            var row = (run.Start + offset);
+            ref var cell = ref m_table.m_cells[row];
+
+            if (cell.Draw.Mesh is not { } mesh) { return; }
+            if (cell.Clip is { } clip) { clip.MembershipChanged = true; m_table.m_portalChanged = true; }
+            m_table.m_rowsByClip.Remove(row: row);
+            m_table.m_rowsBySlot.Remove(row: row);
+            m_table.m_ownedChanges.Add(item: row);
+            m_table.m_claims.Release(mesh: mesh);
+            m_table.LiveCount--;
+            if (cell.Draw.Glass) { m_table.GlassCount--; }
+            cell = new Cell { Occupancy = cell.Occupancy, IdentityRevision = checked((m_table.Revision + 1)) };
+            m_table.m_pending.Add(length: 1, start: row);
         }
         /// <summary>Sets an allocated row and journals every content or picking identity change.</summary>
         public void Set(Run run, int offset, in SdfMeshDraw draw, Owner owner) {

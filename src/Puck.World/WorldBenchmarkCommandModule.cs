@@ -113,6 +113,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         "world.budget.rules --spent 24",
         "host.memory",
         "host.memory families 0",
+        "host.memory owners",
     ];
 
     private static readonly CommandForms WorldBenchmarkForms = CommandForms.Of(verb: "world.benchmark", "run <route>|<source.puck> [<chapter name prefix>|-] [at <tick>] [budget <ms>] [timeout <seconds>] [loops <n>] [seats <n>] [settled required] [output <directory>]", "stop", "topology [<seats>]", "marks <route>", "settled [work]", "overlay on|off|auto");

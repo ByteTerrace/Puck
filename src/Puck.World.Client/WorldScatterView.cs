@@ -27,10 +27,21 @@ public sealed class WorldScatterView {
     // The most cells one fork generates; the rest wait for the next frame's fork.
     private const int MaxCellsPerFork = 64;
 
-    private sealed class Shown(WorldScatterCell cell) {
-        public readonly WorldScatterCell Cell = cell;
+    private sealed class Shown {
+        public Shown(WorldScatterCell cell) {
+            Cell = cell;
+            Targets = new WorldPickTarget?[cell.Instances.Length];
+            Copies = new int[cell.Instances.Length];
+            Array.Fill(array: Copies, value: -1);
+        }
+
+        public readonly WorldScatterCell Cell;
         // Each instance's pick target, made the first time it is drawn and again only when an override changes its variant.
-        public readonly WorldPickTarget?[] Targets = new WorldPickTarget?[cell.Instances.Length];
+        public readonly WorldPickTarget?[] Targets;
+        // Each instance's position in the copies, or -1 while it draws none.
+        public readonly int[] Copies;
+        // Whether the cell's instances hold positions in the copies (LayOut).
+        public bool Placed;
     }
     // Each lattice keeps the latest delivered revision of the rows the scatter programs sample.
     private sealed class DeliveredLattice {
@@ -70,7 +81,6 @@ public sealed class WorldScatterView {
 
     private readonly Dictionary<WorldScatterCellKey, Shown> m_shown = [];
     private readonly HashSet<WorldScatterCellKey> m_wanted = [];
-    private readonly List<WorldScatterCellKey> m_order = [];
     private readonly List<WorldScatterCellKey> m_evict = [];
     private readonly List<WorldScatterCell> m_retain = [];
     private readonly List<Vector3> m_viewers = [];
@@ -78,8 +88,13 @@ public sealed class WorldScatterView {
     // of the last stream: the wanted cells are a function of these cells alone.
     private readonly List<(WorldScatterCellKey Cell, FixedAabb Box)> m_viewerCells = [];
     private readonly List<WorldScatterCellKey> m_streamedCells = [];
-    private readonly List<SdfMeshInstance> m_pool = [];
+    // The copies drawn now, each beside the shown cell and instance it draws, and the copies no instance draws, kept for
+    // the next instance a cell shows. A copy keeps its position while its instance draws (LayOut).
     private readonly List<SdfMeshInstance> m_copies = [];
+    private readonly List<(Shown Shown, int Instance)> m_owners = [];
+    private readonly Stack<SdfMeshInstance> m_spare = [];
+    private readonly List<int> m_vacated = [];
+    private readonly List<WorldScatterCellKey> m_placing = [];
     private readonly Generation m_generation = new();
 
     private WorldDefinition? m_definition;
@@ -95,7 +110,8 @@ public sealed class WorldScatterView {
     private FixedQ4816[] m_keepRadii = [];
     // Whether the next update streams whatever the views' cells: the definition or a placement's stamp moved.
     private bool m_streamStale = true;
-    private ScatterTemplate?[] m_templates = [];
+    // Each placement's variants' templates, resolved once a lay-out (TemplatesOf).
+    private ScatterTemplate?[]?[] m_templates = [];
     private JobPool? m_forkPool;
     private JobPool.ForkOperation m_fork;
     private bool m_forkOpen;
@@ -103,7 +119,10 @@ public sealed class WorldScatterView {
     private bool m_templatesMissing;
     private long m_laidOutTemplates = -1L;
 
-    /// <summary>Gets the rows drawn now, in a canonical order: placement, then cell, then each cell's instances by thinning rank.</summary>
+    /// <summary>Gets the rows drawn now. A copy keeps its position for as long as its instance draws, so a stream step
+    /// moves only the copies of the cells it shows and evicts: an evicted copy's position takes the last copy, and a newly
+    /// shown cell's copies follow the rest, in the order of placement, then cell, then each cell's instances by thinning
+    /// rank.</summary>
     public IReadOnlyList<SdfMeshInstance> Copies => m_copies;
     /// <summary>Gets whether a wanted cell is still being generated or a drawn cell's variant has no template yet.</summary>
     public bool HasPendingCells => (m_forkOpen || m_missing || m_templatesMissing);
@@ -140,7 +159,9 @@ public sealed class WorldScatterView {
         }
         if (m_store is not { } store) {
             if (m_copies.Count == 0) { return false; }
+            foreach (var copy in m_copies) { m_spare.Push(item: copy); }
             m_copies.Clear();
+            m_owners.Clear();
             return true;
         }
         var generator = store.Generator;
@@ -179,8 +200,8 @@ public sealed class WorldScatterView {
     private void Reset(WorldDefinition definition) {
         m_definition = definition;
         m_mirror = null;
+        // The copies stand until the next lay-out vacates the cells this forgets, so Update reports their change.
         m_shown.Clear();
-        m_pool.Clear();
         m_wanted.Clear();
         m_streamedCells.Clear();
         m_streamStale = true;
@@ -390,16 +411,36 @@ public sealed class WorldScatterView {
         m_generation.Keys.Clear();
         m_generation.Stamps.Clear();
     }
+    // Lays the shown cells' copies out: each drawing instance's copy is written in place at the position it holds, an
+    // instance that stops drawing, or whose cell was evicted or regenerated, gives its position back, and a newly drawing
+    // one takes a position past the rest. A position given back takes the last copy, so the copies stay dense and a
+    // stream step moves only the copies of the cells it changed, never the copies of every cell ordered after them.
     private bool LayOut(WorldScatterGenerator generator, WorldStateMirror? mirror, Func<string, ScatterTemplate?> resolveTemplate, long templateVersion) {
         var state = (IWorldScatterState?)mirror;
-        var previous = m_copies.Count;
         var changed = false;
-        var used = 0;
 
         m_templatesMissing = false;
-        m_order.Clear();
-        m_order.AddRange(collection: m_shown.Keys);
-        m_order.Sort(comparison: static (a, b) => {
+        m_retain.Clear();
+        m_vacated.Clear();
+        if (m_templates.Length < m_overrideVersions.Length) { m_templates = new ScatterTemplate?[]?[m_overrideVersions.Length]; }
+        Array.Clear(array: m_templates);
+        // The copies of cells no longer shown, or shown as a regenerated cell, give their positions back.
+        for (var position = 0; (position < m_owners.Count); position++) {
+            var (owner, _) = m_owners[position];
+
+            if (!m_shown.TryGetValue(key: owner.Cell.Key, value: out var shown) || !ReferenceEquals(objA: shown, objB: owner)) { m_vacated.Add(item: position); }
+        }
+        changed |= Vacate();
+        // The cells already placed are written in place, in any order; the cells shown since are placed in the canonical
+        // order after them, so a first lay-out reads placement, cell and rank.
+        m_placing.Clear();
+        foreach (var (key, shown) in m_shown) {
+            m_retain.Add(item: shown.Cell);
+            if (!shown.Placed) { m_placing.Add(item: key); continue; }
+            changed |= LayOutCell(generator: generator, resolveTemplate: resolveTemplate, shown: shown, state: state);
+        }
+        changed |= Vacate();
+        m_placing.Sort(comparison: static (a, b) => {
             var placement = a.Placement.CompareTo(value: b.Placement);
 
             if (placement != 0) { return placement; }
@@ -410,75 +451,113 @@ public sealed class WorldScatterView {
 
             return ((z != 0) ? z : a.X.CompareTo(value: b.X));
         });
-        m_retain.Clear();
-
-        var current = -1;
-        var variants = (IReadOnlyList<WorldScatterPrototypeVariant>)[];
-        var placementId = string.Empty;
-        var band = default(SdfMeshThin);
-
-        foreach (var key in m_order) {
+        foreach (var key in m_placing) {
             var shown = m_shown[key];
-            var instances = shown.Cell.Instances;
 
-            m_retain.Add(item: shown.Cell);
-            if (key.Placement != current) {
-                current = key.Placement;
-                var placement = generator.Placement(placement: current);
-                var scatter = placement.Scatter!;
-
-                variants = generator.Variants(placement: current);
-                placementId = placement.Id;
-                band = ((scatter.ThinFrom is { } from) && (scatter.ThinTo is { } to))
-                    ? new SdfMeshThin(Far: to, Near: from, Rank: 0f, Shrink: (scatter.ThinShrink ?? 0f))
-                    : default;
-                if (m_templates.Length < variants.Count) { m_templates = new ScatterTemplate?[variants.Count]; }
-                for (var variant = 0; (variant < variants.Count); variant++) { m_templates[variant] = resolveTemplate(arg: variants[variant].PrototypeId); }
-            }
-            for (var index = 0; (index < instances.Length); index++) {
-                ref readonly var instance = ref instances[index];
-
-                if (!generator.TryOverride(instance: in instance, placement: current, state: state, variant: out var variant)) { continue; }
-                if (m_templates[variant] is not { Range.InstanceCount: > 0 } template) {
-                    m_templatesMissing = true;
-                    continue;
-                }
-                var position = instance.Position.ToVector3();
-                var thin = (band.Thins ? (band with { Rank = (float)(double)instance.ThinRank }) : default);
-                var prototype = variants[variant].PrototypeId;
-
-                if ((shown.Targets[index] is not { } target) || !string.Equals(a: target.Prototype, b: prototype, comparisonType: StringComparison.Ordinal)) {
-                    target = new WorldPickTarget(Placement: placementId, BodyIndex: null) { Prototype = prototype, Scatter = instance.Id };
-                    shown.Targets[index] = target;
-                }
-                var offset = Math.Clamp(max: template.MaxMaterialOffset, min: 0,
-                    value: ((instance.MaterialOffset - variants[instance.Variant].MaterialOffset) + variants[variant].MaterialOffset));
-                var transform = new DynamicTransform(Orientation: instance.Rotation.ToQuaternion(), Position: position);
-                var scale = (float)(double)instance.Scale;
-
-                if (used < m_pool.Count) {
-                    changed |= m_pool[used].Update(assetSlot: 0, audience: SdfMeshAudience.Neutral, clip: null, identity: target, isDynamic: false, material: 0,
-                        materialOffset: offset, mesh: null, motionIdentity: null, otherAssetSlots: [], scale: scale, templateRange: template.Range, transform: transform,
-                        usesRootMaterialFrame: template.UsesRootMaterialFrame, thin: thin);
-                } else {
-                    m_pool.Add(item: new SdfMeshInstance(AssetSlot: 0, Identity: target, IsDynamic: false, Scale: scale, Transform: transform) {
-                        MaterialOffset = offset,
-                        Incidental = true,
-                        TemplateRange = template.Range,
-                        UsesRootMaterialFrame = template.UsesRootMaterialFrame,
-                        Thin = thin,
-                    });
-                    changed = true;
-                }
-                used++;
-            }
+            shown.Placed = true;
+            changed |= LayOutCell(generator: generator, resolveTemplate: resolveTemplate, shown: shown, state: state);
         }
         m_store?.Retain(cells: CollectionsMarshal.AsSpan(list: m_retain));
         m_retain.Clear();
         m_laidOutTemplates = templateVersion;
-        changed |= (used != previous);
-        m_copies.Clear();
-        for (var index = 0; (index < used); index++) { m_copies.Add(item: m_pool[index]); }
         return changed;
+    }
+    // Writes one shown cell's copies: an instance that draws writes the copy at its position, or takes a new one past the
+    // rest; one that no longer draws queues its position to be given back (Vacate). True when any copy changed.
+    private bool LayOutCell(WorldScatterGenerator generator, Func<string, ScatterTemplate?> resolveTemplate, Shown shown, IWorldScatterState? state) {
+        var key = shown.Cell.Key;
+        var instances = shown.Cell.Instances;
+        var placement = generator.Placement(placement: key.Placement);
+        var scatter = placement.Scatter!;
+        var variants = generator.Variants(placement: key.Placement);
+        var band = ((scatter.ThinFrom is { } from) && (scatter.ThinTo is { } to))
+            ? new SdfMeshThin(Far: to, Near: from, Rank: 0f, Shrink: (scatter.ThinShrink ?? 0f))
+            : default;
+        var changed = false;
+        var templates = m_templates[key.Placement];
+
+        if (templates is null) {
+            templates = m_templates[key.Placement] = new ScatterTemplate?[variants.Count];
+            for (var variant = 0; (variant < variants.Count); variant++) { templates[variant] = resolveTemplate(arg: variants[variant].PrototypeId); }
+        }
+        for (var index = 0; (index < instances.Length); index++) {
+            ref readonly var instance = ref instances[index];
+            var held = shown.Copies[index];
+            var draws = generator.TryOverride(instance: in instance, placement: key.Placement, state: state, variant: out var variant);
+            ScatterTemplate template = default;
+
+            if (draws && (templates[variant] is { Range.InstanceCount: > 0 } resolved)) {
+                template = resolved;
+            } else {
+                m_templatesMissing |= draws;
+                draws = false;
+            }
+            if (!draws) {
+                if (held >= 0) { m_vacated.Add(item: held); }
+                continue;
+            }
+            var position = instance.Position.ToVector3();
+            var thin = (band.Thins ? (band with { Rank = (float)(double)instance.ThinRank }) : default);
+            var prototype = variants[variant].PrototypeId;
+
+            if ((shown.Targets[index] is not { } target) || !string.Equals(a: target.Prototype, b: prototype, comparisonType: StringComparison.Ordinal)) {
+                target = new WorldPickTarget(Placement: placement.Id, BodyIndex: null) { Prototype = prototype, Scatter = instance.Id };
+                shown.Targets[index] = target;
+            }
+            var offset = Math.Clamp(max: template.MaxMaterialOffset, min: 0,
+                value: ((instance.MaterialOffset - variants[instance.Variant].MaterialOffset) + variants[variant].MaterialOffset));
+            var transform = new DynamicTransform(Orientation: instance.Rotation.ToQuaternion(), Position: position);
+            var scale = (float)(double)instance.Scale;
+
+            if (held >= 0) {
+                changed |= m_copies[held].Update(assetSlot: 0, audience: SdfMeshAudience.Neutral, clip: null, identity: target, isDynamic: false, material: 0,
+                    materialOffset: offset, mesh: null, motionIdentity: null, otherAssetSlots: [], scale: scale, templateRange: template.Range, transform: transform,
+                    usesRootMaterialFrame: template.UsesRootMaterialFrame, thin: thin);
+                continue;
+            }
+            if (m_spare.TryPop(result: out var copy)) {
+                _ = copy.Update(assetSlot: 0, audience: SdfMeshAudience.Neutral, clip: null, identity: target, isDynamic: false, material: 0,
+                    materialOffset: offset, mesh: null, motionIdentity: null, otherAssetSlots: [], scale: scale, templateRange: template.Range, transform: transform,
+                    usesRootMaterialFrame: template.UsesRootMaterialFrame, thin: thin);
+            } else {
+                copy = new SdfMeshInstance(AssetSlot: 0, Identity: target, IsDynamic: false, Scale: scale, Transform: transform) {
+                    MaterialOffset = offset,
+                    Incidental = true,
+                    TemplateRange = template.Range,
+                    UsesRootMaterialFrame = template.UsesRootMaterialFrame,
+                    Thin = thin,
+                };
+            }
+            shown.Copies[index] = m_copies.Count;
+            m_copies.Add(item: copy);
+            m_owners.Add(item: (shown, index));
+            changed = true;
+        }
+        return changed;
+    }
+    // Gives back the positions LayOut queued, from the last: each takes the copy at the end, whose instance's position
+    // follows it. True when any was given back.
+    private bool Vacate() {
+        if (m_vacated.Count == 0) { return false; }
+        m_vacated.Sort();
+        for (var at = (m_vacated.Count - 1); (at >= 0); at--) {
+            var position = m_vacated[at];
+            var last = (m_copies.Count - 1);
+            var (owner, instance) = m_owners[position];
+
+            if (ReferenceEquals(objA: m_shown.GetValueOrDefault(key: owner.Cell.Key), objB: owner)) { owner.Copies[instance] = -1; }
+            m_spare.Push(item: m_copies[position]);
+            if (position != last) {
+                var moved = m_owners[last];
+
+                m_copies[position] = m_copies[last];
+                m_owners[position] = moved;
+                moved.Shown.Copies[moved.Instance] = position;
+            }
+            m_copies.RemoveAt(index: last);
+            m_owners.RemoveAt(index: last);
+        }
+        m_vacated.Clear();
+        return true;
     }
 }
