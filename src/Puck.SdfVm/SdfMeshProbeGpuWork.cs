@@ -42,33 +42,11 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     private readonly Slot[] m_slots = new Slot[SdfGpuWork.SlotCount];
     private readonly Lock m_gate = new();
     private readonly Queue<Job> m_pending = new();
-    private readonly SdfGpuWorkRate m_recordReadRate = new(priorSecondsPerUnit: 1e-9);
-    // The measured GPU cost of a publish step's unit: a destination it scatters or a slot its keying rebuilds.
-    private readonly SdfGpuWorkRate m_publishRate = new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall);
-    // The measured GPU cost of each kind's unit (UnitsOf), indexed by JobKind: what TryTake charges a job and what sizes
-    // every job to the live frame allowance. Complete measures them on the recording thread; the coordinator reads them
-    // as it cuts jobs. Every job holds many probes' rays or tests of many costs, each priced by what it will run, so the
-    // rate follows the mean (SdfGpuWorkRate's rise of Fall): sized for the costliest job seen, every job priced its
-    // allowance and measured a fraction of it, and the work took a third of the share it was granted.
-    // Each kind keeps one rate a path (RateOf): the software walk and the ray-query variant cost a unit tens of times
-    // apart, and one rate fed by both prices whichever runs after a scene change (the walk until its top level stands) by
-    // what the other measured. A trace's unit is an origin, which no prediction prices (its rays meet as much of the scene
-    // as stands about it, and the scene grows as a world lands: 8.84 M triangles past the 17 K the first traces met), so a
-    // mean-following trace rate priced a job of 8192 origins at 11.8 ms that ran 317 ms and held the queue for twenty
-    // frames. The trace rates rise at once to a costlier measurement and fall back by SdfGpuWorkRate.Fall, so one long trace
-    // cuts the next ones short; their first measurement replaces their priors, which are set past the slowest device's
-    // (the software walk's origin 34 µs on the RTX 2060, whose first trace of 8192 origins ran 275 ms against 11.8
-    // estimated), so a first trace is cut short rather than holding the queue.
-    private readonly SdfGpuWorkRate[] m_rates = [
-        new(priorSecondsPerUnit: 4e-5),
-        new(priorSecondsPerUnit: 4e-6),
-        new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
-        new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
-        new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
-        new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
-        new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
-        new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
-    ];
+    // The device's rates (Rates, SdfResidencySelector.ProbeRates): a record read's unit, a publish step's, each kind's unit
+    // a path (RateOf) and each structure job's (StructureKind).
+    private readonly SdfGpuWorkRate m_recordReadRate;
+    private readonly SdfGpuWorkRate m_publishRate;
+    private readonly SdfGpuWorkRate[] m_rates;
     // Whether the ray-query path stood at the latest take (RaysStandLocked), which the coordinator cuts jobs by: a job is
     // cut before any take knows which path it will run, and the path standing now is the one the next takes run.
     private volatile bool m_raysStand;
@@ -167,8 +145,14 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     }
 
     internal SdfMeshProbeGpuWork(SdfWorldTables tables, SdfMeshIrradiance volume) {
+        var rates = tables.Grant.Selector.ProbeRates;
+
         m_volume = volume;
         m_gpu = tables.Gpu;
+        m_recordReadRate = rates.RecordRead;
+        m_publishRate = rates.Publish;
+        m_rates = rates.Jobs;
+        m_structureRates = rates.Structures;
         // A stage is allocated at the largest batch it has held and no more, which the lighting reservation counts
         // (SdfMeshIrradiance.Reserve).
         for (var stage = 0; (stage < m_stages.Length); stage++) { m_stages[stage] = new(m_gpu.BufferFactory, Name(part: "stage", index: stage), sizing: GpuBufferSizing.Fit); }
@@ -1419,8 +1403,49 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         }
         return text.Append(value: ']').ToString();
     }
-    // The kinds of probe job, each with its own measured rates (m_rates, in this order, a pair a kind: RateOf).
+    // The kinds of probe job, each with its own measured rates (Rates.Jobs, in this order, a pair a kind: RateOf).
     private enum JobKind { Trace, Relight, Select, CameraSample }
+
+    /// <summary>The measured GPU cost of each probe job's unit on one device, which every residency's client prices and
+    /// cuts its jobs by: what a unit costs is the device's, so a client a residency starts late prices its first jobs by
+    /// what the device's other clients measured rather than by a prior. Each rate is safe to read and teach from any
+    /// thread.</summary>
+    internal sealed class Rates {
+        /// <summary>Gets the rate of a record read's unit.</summary>
+        internal SdfGpuWorkRate RecordRead { get; } = new(priorSecondsPerUnit: 1e-9);
+        /// <summary>Gets the rate of a publish step's unit: a destination it scatters or a slot its keying rebuilds.</summary>
+        internal SdfGpuWorkRate Publish { get; } = new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall);
+        /// <summary>Gets each job kind's rate a path (<c>RateOf</c>): the software walk's, then the ray-query
+        /// variant's.</summary>
+        /// <remarks><para>A rate prices what a take charges a job and sizes every job to the live frame allowance; the
+        /// recording thread teaches it and the coordinators read it as they cut jobs. A relight, select or camera-sample
+        /// job holds many probes' rays or tests of many costs, each priced by what it will run, so those rates follow the
+        /// mean (a rise of <see cref="SdfGpuWorkRate.Fall"/>): sized for the costliest job seen, every job was priced its
+        /// whole allowance and measured a fraction of it. The two paths cost a unit tens of times apart, and a scene
+        /// change runs the walk until its top level stands, so one rate fed by both would price either by the
+        /// other.</para>
+        /// <para>A trace's unit is an origin, which no prediction prices: its rays meet as much of the scene as stands
+        /// about it, and the scene grows as a world lands. The trace rates rise at once to a costlier measurement and fall
+        /// back by <see cref="SdfGpuWorkRate.Fall"/>, so one long trace cuts the next ones short. A first measurement
+        /// replaces a prior, so the priors price only a device's first traces, and they sit past the slowest device's
+        /// measurement: the software walk's origin measured 34 µs on the RTX 2060 and 26 µs on RADV's RDNA 3.</para></remarks>
+        internal SdfGpuWorkRate[] Jobs { get; } = [
+            new(priorSecondsPerUnit: 4e-5),
+            new(priorSecondsPerUnit: 4e-6),
+            new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
+            new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
+            new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
+            new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
+            new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
+            new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
+        ];
+        /// <summary>Gets each structure job's rate by its kind (<c>StructureKind</c>): a triangle of a bottom's build or
+        /// of its compaction's copy, or an instance of a top's build.</summary>
+        /// <remarks>Each kind is measured apart, since a compaction copies a built structure while a build sorts its
+        /// triangles. Each rises at once, and its prior, which prices a device's first job of the kind, sits past the
+        /// slowest device's measurement: a bottom's triangle measured 380 ns on the RTX 2060.</remarks>
+        internal SdfGpuWorkRate[] Structures { get; } = [new(priorSecondsPerUnit: 4e-7), new(priorSecondsPerUnit: 1e-7), new(priorSecondsPerUnit: 2e-7)];
+    }
     public string? KindOf(object job) => job switch {
         StructureJob { Kind: StructureKind.Bottoms } => "structure-bottoms",
         StructureJob { Kind: StructureKind.Compaction } => "structure-compaction",

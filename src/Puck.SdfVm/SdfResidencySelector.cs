@@ -158,6 +158,8 @@ public sealed class SdfResidencySelector {
     public SdfGpuWorkBudget Work { get; }
     /// <summary>Gets the device's bottom-level trace structures, which every residency's lighting claims by geometry.</summary>
     internal SdfMeshTraceBottoms TraceBottoms { get; } = new();
+    /// <summary>Gets the device's measured probe job rates, which every residency's lighting prices its jobs by.</summary>
+    internal SdfMeshProbeGpuWork.Rates ProbeRates { get; } = new();
 
     /// <summary>Returns a device's selector, the same one for every residency on the device, reading the process
     /// account.</summary>
