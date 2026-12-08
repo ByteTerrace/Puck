@@ -622,6 +622,22 @@ public sealed class SdfResidencySelectorLawTests {
         Assert.Equal(expected: 1L, actual: new SdfGpuWorkRate(priorSecondsPerUnit: 1e-9).LeastUnits(most: 100L));
     }
     [Fact]
+    public void AMeanFollowingRateSizesItsJobsForItsCostliestUnitsAndPricesThemAtTheMean() {
+        // Jobs of a microsecond a unit, every eighth of ten: the mean prices a unit near the cheap ones, but a job sized
+        // for the mean that holds costly units runs ten times its share, so jobs are sized for the costly part a unit.
+        var rate = new SdfGpuWorkRate(priorSecondsPerUnit: 1e-6, rise: SdfGpuWorkRate.Fall);
+
+        for (var job = 0; (job < 48); job++) {
+            var units = rate.UnitsWithin(most: 1_000_000L, seconds: 0.001);
+
+            rate.Observe(units: units, seconds: (units * (((job % 8) == 7) ? 1e-5 : 1e-6)));
+        }
+        var sized = rate.UnitsWithin(most: 1_000_000L, seconds: 0.001);
+
+        Assert.True(condition: ((sized * 1e-5) <= 0.003), userMessage: $"a job of {sized} costly units runs {(sized * 1e-5 * 1e3):0.0} ms against a 1 ms span");
+        Assert.True(condition: (rate.SecondsOf(units: sized) < 0.001), userMessage: "the mean prices a job below the span its costliest units fill");
+    }
+    [Fact]
     public void ARateWhoseJobsCostTheirUnitsStopsGrowingPastTheSpan() {
         // Jobs costing a microsecond a unit, the span a millisecond: once a larger job measured a proportionally longer
         // time, its units carry its cost, and the jobs go back to what fits the span rather than doubling past it.

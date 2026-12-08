@@ -62,6 +62,9 @@ public sealed class SdfGpuWorkRate {
     private double m_lastSeconds;
     private long m_previousUnits;
     private double m_previousSeconds;
+    // A mean-following rate's costliest part a unit lately measured past its fixed part, which sizes its jobs
+    // (UnitsWithin) while the mean prices them (SecondsOf); zero for a rate that rises at once.
+    private double m_peakPerUnit;
     private bool m_exploring;
     private bool m_measured;
 
@@ -153,7 +156,11 @@ public sealed class SdfGpuWorkRate {
         long least;
 
         lock (m_gate) {
-            units = ((seconds - m_fixed) / m_perUnit);
+            // A mean-following rate sizes by the costliest part a unit it measured lately (m_peakPerUnit), and charges
+            // the mean (SecondsOf): its jobs mix units of many costs, and one sized for the mean that holds costly units
+            // (a probe's rays into a forest rather than the open sky) runs many times its share on the queue every frame
+            // waits behind, where relights priced at 1.2 ms ran 75 ms on the RTX 2060.
+            units = ((seconds - m_fixed) / Math.Max(val1: m_perUnit, val2: m_peakPerUnit));
             least = LeastUnitsLocked(bound: bound);
         }
         return ((units >= bound) ? bound : Math.Max(val1: least, val2: (double.IsNaN(d: units) ? 1L : (long)units)));
@@ -227,6 +234,11 @@ public sealed class SdfGpuWorkRate {
             m_lastUnits = units;
             m_lastSeconds = seconds;
             Read();
+            // The part a unit this job measured past the fit's fixed part: the peak rises to it at once and otherwise
+            // falls toward the mean by Fall of the gap a measurement.
+            var measuredPerUnit = (Math.Max(val1: 0.0, val2: (seconds - m_fixed)) / units);
+
+            m_peakPerUnit = Math.Max(val1: measuredPerUnit, val2: (m_peakPerUnit + ((m_perUnit - m_peakPerUnit) * Fall)));
         }
     }
     /// <summary>Returns a mean-following rate's measurements (<see cref="RobustDecayedRegression.WriteTo"/>), so a later
@@ -262,7 +274,7 @@ public sealed class SdfGpuWorkRate {
         lock (m_gate) {
             var exchange = string.Join(separator: '/', values: m_exchange.Select(selector: static value => value.ToString(format: "G4", provider: System.Globalization.CultureInfo.InvariantCulture)));
 
-            return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"job:{(m_fixed * 1e3):0.0000}ms,unit:{m_perUnit:G4}s,exchange:{((exchange.Length == 0) ? "none" : exchange)},held:{(m_fit?.Count ?? 0)},pivot:{(m_fit?.PivotRatio ?? 0.0):G3},{(m_exploring ? "exploring" : "trusted")}");
+            return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"job:{(m_fixed * 1e3):0.0000}ms,unit:{m_perUnit:G4}s,peak:{m_peakPerUnit:G4}s,exchange:{((exchange.Length == 0) ? "none" : exchange)},held:{(m_fit?.Count ?? 0)},pivot:{(m_fit?.PivotRatio ?? 0.0):G3},{(m_exploring ? "exploring" : "trusted")}");
         }
     }
 

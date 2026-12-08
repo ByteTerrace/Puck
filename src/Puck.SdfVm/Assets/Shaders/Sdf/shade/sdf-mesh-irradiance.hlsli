@@ -440,11 +440,13 @@ float sdfMeshProbesGather(uint level, float3 spacing, int3 low, int3 dims, float
     probes.cage = sdfMeshProbeCageWord(level, first, dims);
 
     SdfMeshProbeStage stage = sdfMeshProbeStageOf(probes.cage);
+    // The corners' weights, gathered by a one-hot lane each and stored at constant indices after the loop: written at the
+    // loop counter, the cage's weights live in local memory on NVIDIA (32 bytes a thread of the views probes kernel).
+    float4 weightsLow = 0.0;
+    float4 weightsHigh = 0.0;
 
     // Keep one copy of the depth-visibility helper, rather than expanding its nested surface searches eight times.
     [loop] for (uint corner = 0u; (corner < 8u); corner++) {
-        probes.weight[corner] = 0.0;
-
         int3 offset = int3((corner & 1u), ((corner >> 1) & 1u), ((corner >> 2) & 1u));
         int3 cell = (first + offset);
 
@@ -482,9 +484,19 @@ float sdfMeshProbesGather(uint level, float3 spacing, int3 low, int3 dims, float
         if (weight <= 0.0) {
             continue;
         }
-        probes.weight[corner] = weight;
+        float4 lane = float4(uint4(0u, 1u, 2u, 3u) == (corner & 3u));
+
+        if (corner < 4u) { weightsLow += (lane * weight); } else { weightsHigh += (lane * weight); }
         total += weight;
     }
+    probes.weight[0] = weightsLow.x;
+    probes.weight[1] = weightsLow.y;
+    probes.weight[2] = weightsLow.z;
+    probes.weight[3] = weightsLow.w;
+    probes.weight[4] = weightsHigh.x;
+    probes.weight[5] = weightsHigh.y;
+    probes.weight[6] = weightsHigh.z;
+    probes.weight[7] = weightsHigh.w;
 
     return total;
 }
