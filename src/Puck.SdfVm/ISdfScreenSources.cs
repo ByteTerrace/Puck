@@ -102,7 +102,12 @@ public interface ISdfScreenSources {
     /// <returns>The screen's surface mapping, or <see langword="null"/> when it publishes none: it then shades as unbound
     /// glass.</returns>
     SourceMapping? MappingOf(int screen);
-    /// <summary>Returns the ripple a screen shows this frame, for an opening that opts in.</summary>
+    /// <summary>Begins one residency's binding of its resident screens for a produced frame, before it asks any of them
+    /// for its ripple (<see cref="TryRippleOf"/>): what every screen's answer shares that frame (the world's bodies, the
+    /// presentation clock) is read once here rather than once a screen.</summary>
+    void BeginBind() { }
+    /// <summary>Returns the ripple a screen shows this frame, for an opening that opts in. The residency calls
+    /// <see cref="BeginBind"/> first.</summary>
     /// <param name="screen">The program-declared screen index.</param>
     /// <param name="ripple">The screen's clock and contacts, or <see langword="default"/> when it does not ripple.</param>
     /// <returns><see langword="true"/> when the screen ripples; the default is a screen that never does.</returns>

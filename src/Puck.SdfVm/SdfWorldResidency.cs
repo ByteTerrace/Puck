@@ -1855,6 +1855,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (m_screenSources is not { } bound) {
             return;
         }
+        bound.BeginBind();
         // An emitter face's slot holds the state its claim wrote (SdfWorldTables.WriteDeclaredSurface): no source binds it.
         foreach (var slot in BitWords.Members(mask: (tables.ResidentScreens & ~tables.EmitterScreens))) {
             var screen = tables.ScreenOfSlot(slot: slot);
@@ -1916,6 +1917,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         var ranges = frame.MeshTemplateRanges;
         var copies = frame.MeshInstances;
         var room = (SdfProgramBuilder.MaxScreenIdentities - (long)emitterBase);
+        var grouped = false;
 
         for (var index = 0; (index < faces.Count); index++) {
             var face = faces[index];
@@ -1924,22 +1926,50 @@ public sealed partial class SdfWorldResidency : IDisposable {
                 AddLitFace(face: face, room: room);
                 continue;
             }
-            for (var copy = 0; (copy < copies.Count); copy++) {
-                var instance = copies[copy];
-
-                if ((instance.TemplateRange is { } range) && Holds(instance: face.Instance, range: range) && (instance.Audience <= SdfMeshAudience.Own)) {
-                    AddLitFace(face: face.CarriedBy(objectToWorld: instance.Matrix), room: room);
+            // The copies drawing each template, grouped once a frame at the first templated face, so a face walks only the
+            // copies of the template holding it, in copy order as a walk of every copy would meet them.
+            if (!grouped) {
+                GroupCopiesByTemplate(copies: copies);
+                grouped = true;
+            }
+            foreach (var (span, members) in m_copiesOfTemplate) {
+                if (!Holds(instance: face.Instance, first: span.First, count: span.Count)) { continue; }
+                for (var member = 0; (member < members.Count); member++) {
+                    AddLitFace(face: face.CarriedBy(objectToWorld: copies[members[member]].Matrix), room: room);
                 }
             }
         }
 
         static bool InTemplate(int instance, IReadOnlyList<SdfMeshTemplateRange> ranges) {
             for (var index = 0; (index < ranges.Count); index++) {
-                if (Holds(instance: instance, range: ranges[index])) { return true; }
+                if (Holds(instance: instance, first: ranges[index].FirstInstance, count: ranges[index].InstanceCount)) { return true; }
             }
             return false;
         }
-        static bool Holds(int instance, SdfMeshTemplateRange range) => ((instance >= range.FirstInstance) && (instance < (range.FirstInstance + range.InstanceCount)));
+    }
+    private static bool Holds(int instance, int first, int count) => ((instance >= first) && (instance < (first + count)));
+    // The copies this frame draws for each template span (first instance, instances), in copy order, each copy disclosed to
+    // every view (an audience at most Own): CollectEmitterFaces' grouping, rebuilt from the frame's copies when asked.
+    private readonly Dictionary<(int First, int Count), List<int>> m_copiesOfTemplate = [];
+    private readonly Stack<List<int>> m_spareCopyGroups = [];
+    private void GroupCopiesByTemplate(IReadOnlyList<SdfMeshInstance> copies) {
+        foreach (var members in m_copiesOfTemplate.Values) {
+            members.Clear();
+            m_spareCopyGroups.Push(item: members);
+        }
+        m_copiesOfTemplate.Clear();
+        for (var copy = 0; (copy < copies.Count); copy++) {
+            var instance = copies[copy];
+
+            if ((instance.TemplateRange is not { } range) || (instance.Audience > SdfMeshAudience.Own)) { continue; }
+            var span = (range.FirstInstance, range.InstanceCount);
+
+            if (!m_copiesOfTemplate.TryGetValue(key: span, value: out var members)) {
+                members = ((m_spareCopyGroups.Count > 0) ? m_spareCopyGroups.Pop() : []);
+                m_copiesOfTemplate.Add(key: span, value: members);
+            }
+            members.Add(item: copy);
+        }
     }
     private void AddLitFace(SdfScreenSurface face, long room) {
         if (m_litEmitterFaces.Count < room) { m_litEmitterFaces.Add(item: face with { ScreenIndex = m_litEmitterFaces.Count }); }

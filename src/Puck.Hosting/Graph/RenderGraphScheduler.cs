@@ -165,6 +165,12 @@ public static class RenderGraphScheduler {
         public List<int> RootIndices { get; } = [];
         // Every footprint's resolved (consumer, producer) ordinals, reused by Named propagation without re-hashing.
         public List<(int Consumer, int Producer)> FootprintPairs { get; } = [];
+        // The latest resolution of the footprint at each position of a frame's list (Footprints), which Clear keeps: its
+        // names, their ordinals and the consumer's declared read of the producer, against FootprintSet. A footprint naming
+        // the same instances at the same position reads them back, comparing its names rather than hashing both and
+        // walking the consumer's reads, as a frame whose screens show what they showed does every frame.
+        public List<(string Consumer, string Producer, int ConsumerIndex, int ProducerIndex, RenderGraphEdge Edge)> FootprintResolutions { get; } = [];
+        public RenderGraphInstanceSet? FootprintSet { get; set; }
         public long[] Staleness { get; }
         public int[] Width { get; }
 
@@ -291,46 +297,64 @@ public static class RenderGraphScheduler {
     // Marks each instance the frame names as stale, refusing a name that is no instance.
     private static void Stales(RenderGraphInstanceSet set, RenderGraphFrame frame, ReadOnlySpan<int> ordinalStale, bool[] stale) =>
         MarkInstances(set: set, names: frame.Stale, ordinals: ordinalStale, marks: stale, rejectSources: false, label: "Stale", rejectionSuffix: "names no instance.", ordinalParam: nameof(ordinalStale));
-    private static void Footprints(RenderGraphInstanceSet set, RenderGraphFrame frame, RenderGraphHistory history, bool[] stale, List<Shown>[] shown, List<(int Consumer, int Producer)> footprintPairs) {
-        var footprints = frame.Footprints;
+    // A footprint's consumer and producer ordinals and the consumer's declared read of the producer, refusing a footprint
+    // that names an undeclared instance, a read the consumer does not declare, or a buffer read.
+    private static (int Consumer, int Producer, RenderGraphEdge Edge) Resolve(RenderGraphInstanceSet set, RenderGraphFootprint footprint) {
+        var consumer = set.IndexOf(name: footprint.Consumer);
+        var producer = set.IndexOf(name: footprint.Producer);
 
-        for (var position = 0; (position < footprints.Count); position++) {
-            var footprint = footprints[position];
-            var consumer = set.IndexOf(name: footprint.Consumer);
-            var producer = set.IndexOf(name: footprint.Producer);
+        if (
+            (consumer < 0) ||
+            (producer < 0)
+        ) {
+            throw new ArgumentException(
+                message: $"Footprint '{footprint.Consumer}' -> '{footprint.Producer}' names an undeclared instance.",
+                paramName: "frame"
+            );
+        }
 
-            if (
-                (consumer < 0) ||
-                (producer < 0)
-            ) {
-                throw new ArgumentException(
-                    message: $"Footprint '{footprint.Consumer}' -> '{footprint.Producer}' names an undeclared instance.",
-                    paramName: nameof(frame)
-                );
-            }
+        var reads = set.Reads[consumer];
 
-            var reads = set.Reads[consumer];
-            RenderGraphEdge? declared = null;
-
-            for (var read = 0; (read < reads.Count); read++) {
-                if (reads[read].Producer == producer) {
-                    declared = reads[read];
-
-                    break;
-                }
-            }
-
-            if (declared is not { } edge) {
-                throw new ArgumentException(
-                    message: $"Instance '{footprint.Consumer}' shows '{footprint.Producer}' but declares no read of it.",
-                    paramName: nameof(frame)
-                );
-            }
-            if (edge.Kind == ShaderPipelineResourceKind.Buffer) {
+        for (var read = 0; (read < reads.Count); read++) {
+            if (reads[read].Producer != producer) { continue; }
+            if (reads[read].Kind == ShaderPipelineResourceKind.Buffer) {
                 throw new ArgumentException(
                     message: $"Instance '{footprint.Consumer}' shows '{footprint.Producer}', which it reads as a buffer; only an image has a footprint.",
-                    paramName: nameof(frame)
+                    paramName: "frame"
                 );
+            }
+
+            return (consumer, producer, reads[read]);
+        }
+
+        throw new ArgumentException(
+            message: $"Instance '{footprint.Consumer}' shows '{footprint.Producer}' but declares no read of it.",
+            paramName: "frame"
+        );
+    }
+    private static void Footprints(RenderGraphInstanceSet set, RenderGraphFrame frame, RenderGraphHistory history, bool[] stale, List<Shown>[] shown, List<(int Consumer, int Producer)> footprintPairs, Scratch work) {
+        var footprints = frame.Footprints;
+        var resolutions = work.FootprintResolutions;
+
+        if (!ReferenceEquals(objA: work.FootprintSet, objB: set)) {
+            resolutions.Clear();
+            work.FootprintSet = set;
+        }
+        for (var position = 0; (position < footprints.Count); position++) {
+            var footprint = footprints[position];
+            int consumer;
+            int producer;
+            RenderGraphEdge edge;
+
+            if ((position < resolutions.Count) && (resolutions[position] is var known) &&
+                string.Equals(a: known.Consumer, b: footprint.Consumer, comparisonType: StringComparison.Ordinal) &&
+                string.Equals(a: known.Producer, b: footprint.Producer, comparisonType: StringComparison.Ordinal)) {
+                (consumer, producer, edge) = (known.ConsumerIndex, known.ProducerIndex, known.Edge);
+            } else {
+                (consumer, producer, edge) = Resolve(set: set, footprint: footprint);
+                var resolution = (footprint.Consumer, footprint.Producer, consumer, producer, edge);
+
+                if (position < resolutions.Count) { resolutions[position] = resolution; } else { resolutions.Add(item: resolution); }
             }
 
             var width = Fraction(
@@ -712,7 +736,8 @@ public static class RenderGraphScheduler {
             history: history,
             set: set,
             shown: shown,
-            stale: stale
+            stale: stale,
+            work: work
         );
 
         var hasSourceState = work.HasSourceState;

@@ -8,8 +8,10 @@ public sealed partial class WorldScreenBinder : IWorldScreenImages {
     // The source a live presentation verb shows over a screen's row, by screen index; a row's next reconcile clears its
     // screen's entry.
     private readonly Dictionary<int, WorldScreenSource> m_live = [];
-    // The rows ReconcileScreens last applied.
+    // The rows ReconcileScreens last applied, and the first of them at each screen index (RowOf), which the frame asks
+    // once a resident screen.
     private IReadOnlyList<WorldScreen> m_rows = [];
+    private readonly Dictionary<int, WorldScreen> m_rowAt = [];
     // Bumped whenever a screen image's extent may have changed (machine swap/boot/eject, render-graph instance change,
     // probe ring provisioning/release, or active camera feed).
     private long m_extentRevision;
@@ -95,6 +97,10 @@ public sealed partial class WorldScreenBinder : IWorldScreenImages {
     // Reconciles the mappings with the rows a screen mutation delivered.
     private void ReconcileMappings(IReadOnlyList<WorldScreen> screens) {
         m_rows = screens;
+        m_rowAt.Clear();
+        for (var position = 0; (position < screens.Count); position++) {
+            if (screens[position].Index >= 0) { _ = m_rowAt.TryAdd(key: screens[position].Index, value: screens[position]); }
+        }
         ReconcileMappings();
     }
     // Whether the mappings were reconciled with the rows, cameras, live binds and nesting depth that stand now.
