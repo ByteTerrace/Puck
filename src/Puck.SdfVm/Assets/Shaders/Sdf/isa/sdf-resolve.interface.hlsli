@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-resolve' (sha256/969ba830e3b91ff6e05b850c7d932b578fb522dbe1ac0eb6a0259c71782b1361). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-resolve' (sha256/2712172532ba448064ce0973c82ac3ff2fc4506df8cae10c8c08e2074ce1646c). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_RESOLVE
 #define PUCK_SHADER_INTERFACE_SDF_RESOLVE
 
@@ -146,6 +146,7 @@ struct SdfResolveFrame {
 [[vk::binding(27, 1)]] StructuredBuffer<uint> sdfLightGrid : register(t27, space1);
 [[vk::binding(28, 1)]] StructuredBuffer<uint> sdfMeshPoseTable : register(t28, space1);
 [[vk::binding(29, 1)]] StructuredBuffer<uint2> sdfMeshPosed : register(t29, space1);
+[[vk::binding(30, 1)]] StructuredBuffer<uint> sdfMeshDrawStill : register(t30, space1);
 
 // The Pass group: descriptor set 3, register space 3.
 struct SdfResolvePass {
@@ -312,8 +313,8 @@ struct SdfResolvePass {
     [[vk::offset(3788)]] uint _pad3788;
     [[vk::offset(3792)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsa3D121884 : register(b0, space3);
-#define passGroup passGroupIsa3D121884
+[[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsa8565B80E : register(b0, space3);
+#define passGroup passGroupIsa8565B80E
 [[vk::binding(1, 3)]] Texture2D<float4> currentColor : register(t1, space3);
 [[vk::binding(2, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> output : register(u2, space3);
 [[vk::binding(3, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t3, space3);

@@ -141,6 +141,7 @@ public sealed partial class SdfWorldTables {
         }
         m_work.EnterPass(pass: UploadPass);
         var keepsMotion = KeepsMotion;
+        var stillOwed = StillOwed(keepsMotion: keepsMotion);
 
         if (!keepsMotion) {
             RecordPreviousTables(commandBuffer: commandBuffer, previousSlot: previousSlot);
@@ -151,6 +152,8 @@ public sealed partial class SdfWorldTables {
         }
         m_work.LeavePass();
         RecordSkyEnvironmentDecision();
+        // After the region copies and the previous tables' copies and seeds, which the still words compare.
+        RecordStill(commandBuffer: commandBuffer, slot: slot, owed: stillOwed);
         // After the region copies, which hand the pose table, the mesh region and the transforms to the pose kernel and the
         // vertex stage the shadows draw with; the shadows read what the kernel posed.
         RecordPosing(commandBuffer: commandBuffer, slot: slot);

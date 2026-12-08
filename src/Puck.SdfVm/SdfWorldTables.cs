@@ -423,6 +423,8 @@ public sealed partial class SdfWorldTables : IDisposable {
         m_previousDynamicTransforms.Fit((ulong)m_dynamicTransformRegion.ByteCount);
         m_previousMeshTransforms = scope.Own(new GpuFittedBuffer(gpu.BufferFactory, NameOf("previous-mesh-transforms"), retire: RetireBuffer));
         m_previousMeshTransforms.Fit(MeshPoseBytes);
+        m_meshDrawStill = scope.Own(new GpuFittedBuffer(gpu.BufferFactory, NameOf("mesh-draw-still"), retire: RetireBuffer, sizing: GpuBufferSizing.Exact));
+        m_meshDrawStill.Fit(sizeof(uint));
         for (var slot = 0; (slot < FrameRingSize); slot++) {
             // The posed vertices run to hundreds of megabytes where displaced meshes stand (the gallery's ground: 11.4 M
             // vertices, 183 MB a set), so they grow by an eighth rather than doubling.
@@ -541,6 +543,7 @@ public sealed partial class SdfWorldTables : IDisposable {
         m_meshGrant.Dispose();
         m_previousDynamicTransforms.Dispose();
         m_previousMeshTransforms.Dispose();
+        m_meshDrawStill.Dispose();
         foreach (var posed in m_posed) { posed.Dispose(); }
         m_meshHistoryCopies.Dispose();
         m_skyEnvironment.Dispose();

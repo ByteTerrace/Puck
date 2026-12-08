@@ -70,16 +70,17 @@ public sealed partial class SdfWorldTables {
         SdfMeshProbeGpuWork.RunsRays(device: device) ? [.. DescriptorPools, SdfMeshProbeGpuWork.RaysPoolSizes] : DescriptorPools;
     /// <summary>Gets the one descriptor pool the tables create themselves, the statement their construction creates the
     /// pool from: the World set per ring slot, holding the World group of <see cref="SdfWorldInterfaces.World"/>, and the
-    /// pose kernel's set per ring slot, a pass group of the mesh interface.</summary>
+    /// pose kernel's and the still kernel's set per ring slot, each a pass group of the mesh interface.</summary>
     public static GpuDescriptorPoolSizes DescriptorPoolSizes {
         get {
             var sizes = default(GpuDescriptorPoolSizes);
             var world = GpuDescriptorPoolSizes.ForGroups(groups: PipelineLayouts.World.Groups.Where(predicate: static group => (group.Ordinal == WorldGroup)).ToArray());
-            var pose = GpuDescriptorPoolSizes.ForGroups(groups: PipelineLayouts.MeshOcclusion.Groups);
+            var mesh = GpuDescriptorPoolSizes.ForGroups(groups: PipelineLayouts.MeshOcclusion.Groups);
 
             for (var slot = 0; (slot < FrameRingSize); slot++) {
                 sizes += world;
-                sizes += pose;
+                sizes += mesh;
+                sizes += mesh;
             }
 
             return sizes;

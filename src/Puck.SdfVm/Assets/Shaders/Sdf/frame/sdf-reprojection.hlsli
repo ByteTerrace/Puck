@@ -63,29 +63,33 @@ bool sdfMeshBendStill(uint record) {
 float4 sdfPreviousThinViewer() {
     return float4(passGroup.previousView[0].xyz, SDF_THIN_VIEWER.w);
 }
+// A staged draw record's still bits (SdfMeshStill), which the residency's upload wrote from the records and the previous
+// tables every pass of the frame reads (passes/sdf-mesh-still.comp.hlsl).
+uint sdfMeshStillOf(uint record) {
+    uint draw = (record / SDF_MESH_DRAW_WORDS);
+
+    return ((sdfMeshDrawStill[draw / SDF_MESH_STILL_DRAWS] >> ((draw % SDF_MESH_STILL_DRAWS) * SDF_MESH_STILL_BITS)) & ((1u << SDF_MESH_STILL_BITS) - 1u));
+}
 // Whether a draw stands where the preceding frame placed it, but for a bent draw's lean: a rigid draw uses the same
-// geometry and carry in both reconstructions, its pose words and, for a draw riding its slot, the slot's row standing. A
-// pose overlay, skin, displacement or a thinning the view's move resized can move it independently of them.
+// geometry and carry in both reconstructions, its pose words and, for a draw riding its slot, the slot's row standing
+// (SDF_MESH_STILL_PLACED, which skin and displacement clear). What depends on the view is tested here: a thinning the
+// view's move resized, and a pose overlay that moves its slot apart from the slot's row. Both thinnings measure from the
+// draw's root as it stands now, so a viewer that has not moved leaves the size as it was without measuring it.
 bool sdfMeshDrawPlacedStill(uint record) {
-    uint flags = sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD);
-    if ((flags & SDF_MESH_SKIN_FLAG) != 0u || sdfMeshDisplacementEntry(record) != SDF_FRAME_SAMPLED_NONE) return false;
-    if (((flags & SDF_MESH_THIN_FLAG) != 0u) && (sdfMeshThinScale(record, SDF_THIN_VIEWER) != sdfMeshThinScale(record, sdfPreviousThinViewer()))) return false;
-    uint slot = sdfMeshRecordWord(record + SDF_MESH_FRAME_SLOT_WORD);
-    if (sdfViewPoseSlot(slot) != slot) return false;
-    uint word = sdfMeshPreviousPoseWord(record);
-    [unroll] for (uint at = 0u; at < SDF_MESH_POSE_WORDS; at++) {
-        if (sdfMeshRecordWord(record + at) != sdfPreviousMeshTransforms[word + at]) return false;
-    }
-    if (asint(slot) >= 0) {
-        if (any(asuint(sdfDynamicTransforms[3u * slot].xyz) != asuint(sdfPreviousDynamicTransforms[3u * slot].xyz)) ||
-            any(asuint(sdfDynamicTransforms[3u * slot + 1u]) != asuint(sdfPreviousDynamicTransforms[3u * slot + 1u]))) return false;
+    uint still = sdfMeshStillOf(record);
+    if ((still & SDF_MESH_STILL_PLACED) == 0u) return false;
+    if (((still & SDF_MESH_STILL_THINNED) != 0u) && any(SDF_THIN_VIEWER.xyz != sdfPreviousThinViewer().xyz) &&
+        (sdfMeshThinScale(record, SDF_THIN_VIEWER) != sdfMeshThinScale(record, sdfPreviousThinViewer()))) return false;
+    if (SDF_POSE_OVERLAY.y != 0u) {
+        uint slot = sdfMeshRecordWord(record + SDF_MESH_FRAME_SLOT_WORD);
+        if (sdfViewPoseSlot(slot) != slot) return false;
     }
     return true;
 }
 // Whether a draw stands where the preceding frame drew it: placed where it stood (sdfMeshDrawPlacedStill), and a bent
 // draw at the lean it held.
 bool sdfMeshDrawUnmoved(uint record) {
-    if (sdfMeshBends(record) && !sdfMeshBendStill(record)) return false;
+    if (((sdfMeshStillOf(record) & SDF_MESH_STILL_BENDS) != 0u) && !sdfMeshBendStill(record)) return false;
     return sdfMeshDrawPlacedStill(record);
 }
 // Whether the receiver a history surface names at a pixel (its stored identity) stands where the preceding frame saw it:
@@ -255,14 +259,12 @@ bool sdfProjectView(float4 rows[6], float3 relative, out float2 pixel) {
 // The preceding view's pixel positions are its jittered render coordinates: where its own sample grid sampled the
 // point. The returned ray parameter is Euclidean distance along the preceding camera's normalized ray. A cut or a
 // point behind that camera has no correspondence. The caller decides whether the position lies inside its history image.
-bool sdfReprojection(uint record, float3 currentPoint, out float2 previousPixel, out float previousT) {
+// A point where the preceding view saw it, in that view's jittered render pixels, and its ray distance there; false
+// while the view holds no preceding view, or for a point not past that view's near plane.
+bool sdfReprojectPoint(float3 previousPoint, out float2 previousPixel, out float previousT) {
     previousPixel = float2(0.0, 0.0);
     previousT = 0.0;
     if (passGroup.previousView[0].w == 0.0) {
-        return false;
-    }
-    float3 previousPoint;
-    if (!sdfPreviousPoint(record, sdfLoadVisibility(record), currentPoint, previousPoint)) {
         return false;
     }
     float3 relative = (previousPoint - passGroup.previousView[0].xyz);
@@ -272,5 +274,15 @@ bool sdfReprojection(uint record, float3 currentPoint, out float2 previousPixel,
     previousPixel -= passGroup.previousView[4].zw;
     previousT = length(relative);
     return true;
+}
+// A visibility record's point where the preceding view saw it (sdfPreviousPoint, sdfReprojectPoint).
+bool sdfReprojection(uint record, float3 currentPoint, out float2 previousPixel, out float previousT) {
+    previousPixel = float2(0.0, 0.0);
+    previousT = 0.0;
+    float3 previousPoint;
+    if ((passGroup.previousView[0].w == 0.0) || !sdfPreviousPoint(record, sdfLoadVisibility(record), currentPoint, previousPoint)) {
+        return false;
+    }
+    return sdfReprojectPoint(previousPoint, previousPixel, previousT);
 }
 #endif

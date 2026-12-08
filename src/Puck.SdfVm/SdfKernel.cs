@@ -52,6 +52,10 @@ public enum SdfKernel {
     /// transforms, once a pose set, into the posed vertices every reader of a vertex fetches (<see cref="SdfMeshPosed"/>),
     /// which the residency's upload dispatches ahead of its shadows.</summary>
     MeshPose,
+    /// <summary>The still kernel, on the mesh interface: every staged draw's still bits (<see cref="SdfMeshStill"/>) from the
+    /// draw records and the previous tables, which the residency's upload dispatches once it has copied and seeded
+    /// them.</summary>
+    MeshStill,
     /// <summary>The pyramid pass: the mesh depth pyramid the surface pass's occlusion reads, from the mesh target.</summary>
     MeshPyramid,
     /// <summary>The surface pass: every pixel's visibility record from the mesh target, screen-space occlusion and the

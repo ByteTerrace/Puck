@@ -135,6 +135,7 @@ public sealed partial class SdfWorldTables {
         WriteWorldBuffer(buffer: m_fieldEntriesRegion.Buffer(slot: slot), member: SdfWorldPackage.FieldEntries, set: set);
         WriteWorldBuffer(buffer: m_poseTableRegion.Buffer(slot: slot), member: SdfWorldPackage.MeshPoseTable, set: set);
         WriteWorldBuffer(buffer: PosedBufferOf(slot: slot), member: SdfWorldPackage.MeshPosed, set: set);
+        WriteWorldBuffer(buffer: m_meshDrawStill.Buffer!, member: SdfWorldPackage.MeshDrawStill, set: set);
         WriteLightAndSkySet(set: set, slot: slot);
 
         var samplers = WorldBinding(member: SdfWorldPackage.Samplers);
@@ -175,16 +176,24 @@ public sealed partial class SdfWorldTables {
     internal const int MeshSetPoseTable = 9;
     internal const int MeshSetPosed = 10;
     internal const int MeshSetPosedWritten = 11;
-    internal const int MeshSetBuffers = 12;
+    internal const int MeshSetPreviousTransforms = 12;
+    internal const int MeshSetPreviousMeshTransforms = 13;
+    internal const int MeshSetStillWritten = 14;
+    internal const int MeshSetBuffers = 15;
     internal const int MeshSetOcclusionBuffers = 6;
 
     // Writes the presentation's mesh region, a ring slot's draw records, the dynamic transforms the vertices of a mesh
     // with members ride, the sampled table a height field's draw is displaced by, the pose table and the slot's posed
     // vertices into a mesh pass set of the mesh interface, each only when the set does not already bind that buffer. A
     // raster or selection set binds the posed vertices it reads and the dummy at their writable binding; the pose
-    // kernel's set (posing) binds them writable alone.
-    internal void WriteMeshTables(nint set, int slot, IGpuBuffer?[] bound, bool posing = false) {
+    // kernel's set (posing) binds them writable alone. The previous tables go into every set, and the still words at
+    // their writable binding into the still kernel's set (stilling) alone, the dummy into every other.
+    internal void WriteMeshTables(nint set, int slot, IGpuBuffer?[] bound, bool posing = false, bool stilling = false) {
         var posed = PosedBufferOf(slot: slot);
+
+        WriteMeshBuffer(bound: ref bound[MeshSetPreviousTransforms], buffer: m_previousDynamicTransforms.Buffer!, member: SdfWorldPackage.PreviousDynamicTransforms, set: set);
+        WriteMeshBuffer(bound: ref bound[MeshSetPreviousMeshTransforms], buffer: m_previousMeshTransforms.Buffer!, member: SdfWorldPackage.PreviousMeshTransforms, set: set);
+        WriteMeshBuffer(bound: ref bound[MeshSetStillWritten], buffer: (stilling ? m_meshDrawStill.Buffer! : m_dummyBuffer), member: SdfWorldPackage.MeshDrawStillWritten, set: set);
 
         WriteMeshBuffer(bound: ref bound[MeshSetRegion], buffer: m_meshStore.Buffer, member: SdfWorldPackage.MeshRegion, set: set);
         WriteMeshBuffer(bound: ref bound[MeshSetDraws], buffer: m_meshRegion.Buffer(slot: slot), member: SdfWorldPackage.MeshDrawRecords, set: set);

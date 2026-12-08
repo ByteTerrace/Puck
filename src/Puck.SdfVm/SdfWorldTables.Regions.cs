@@ -147,7 +147,7 @@ public sealed partial class SdfWorldTables {
     /// grows by replacing its buffers. View-local readbacks remain charged to their recorders.</summary>
     public GpuMemoryBytes TableBytes {
         get {
-            var bytes = (new GpuMemoryBytes(DeviceLocal: (((((m_previousDynamicTransforms.Buffer!.SizeBytes + m_previousMeshTransforms.Buffer!.SizeBytes) + m_shadowHandoffBuffer.SizeBytes) + ScreenEmission.SizeBytes) + PosedBufferBytes) + (ulong)(m_shadows?.Bytes ?? 0L)), HostVisible: m_neutralLighting.SizeBytes));
+            var bytes = (new GpuMemoryBytes(DeviceLocal: (((((m_previousDynamicTransforms.Buffer!.SizeBytes + m_previousMeshTransforms.Buffer!.SizeBytes + m_meshDrawStill.Buffer!.SizeBytes) + m_shadowHandoffBuffer.SizeBytes) + ScreenEmission.SizeBytes) + PosedBufferBytes) + (ulong)(m_shadows?.Bytes ?? 0L)), HostVisible: m_neutralLighting.SizeBytes));
 
             bytes += m_meshHistoryCopies.OwnedBytes;
 

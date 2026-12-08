@@ -1,4 +1,6 @@
-// Runs the production reprojection against explicit visibility records, mesh matrices and camera rows.
+// Runs the production reprojection against explicit visibility records, mesh matrices and camera rows: the surface pass's
+// motion for a record's hit (sdfMeshTriangleMotion), from the still bits the upload's kernel would write for the draws
+// (sdfMeshStillBitsOf), then the preceding view's projection of the point it moves the hit to (sdfReprojectPoint).
 [[vk::binding(0, 3)]] StructuredBuffer<uint> sdfMeshRegion : register(t0, space3);
 [[vk::binding(1, 3)]] StructuredBuffer<float4> sdfDynamicTransforms : register(t1, space3);
 [[vk::binding(2, 3)]] StructuredBuffer<uint> sdfPreviousMeshTransforms : register(t2, space3);
@@ -27,9 +29,12 @@ struct MotionPass {
     float4 thinViewer;
 };
 static MotionPass passGroup;
+// The still words of the four draws, one word: CSMain fills it as the still kernel would.
+static uint sdfMeshDrawStill[1];
 void puckCountRejectedHit() {
 }
 #include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-reprojection.hlsli"
+#include "../../../../src/Puck.SdfVm/Assets/Shaders/Sdf/frame/sdf-mesh-still.hlsli"
 
 [numthreads(1, 1, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID) {
@@ -52,8 +57,31 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     for (uint row = 0u; row < 6u; row++) {
         passGroup.previousView[row] = motionCases[first + 1u + row];
     }
-    float2 pixel;
-    float t;
-    bool valid = sdfReprojection((SdfVisibilityWords * id.x), samplePoint.xyz, pixel, t);
+    sdfMeshDrawStill[0] = 0u;
+    [unroll] for (uint draw = 0u; (draw < 4u); draw++) {
+        sdfMeshDrawStill[0] |= (sdfMeshStillBitsOf(sdfMeshRecord(draw)) << (draw * SDF_MESH_STILL_BITS));
+    }
+
+    uint record = (SdfVisibilityWords * id.x);
+    SdfVisibility visibility = sdfLoadVisibility(record);
+    SdfMeshHit hit;
+    float2 pixel = float2(0.0, 0.0);
+    float t = 0.0;
+    bool valid = false;
+
+    if (sdfVisibilityHit(visibility) &&
+        sdfMeshResolveHit(sdfVisibilitySource(visibility.identity), sdfVisibilityRecords[record + SdfVisibilityTriangleWord], hit)) {
+        uint first = (3u * hit.triangleIndex);
+        float3 a, b, c, na, nb, nc;
+        float3 weights;
+        float3 motion;
+
+        sdfMeshWorldTriangle(hit.record, first, a, b, c, na, nb, nc);
+        bool weighted = sdfMeshBarycentric(a, b, c, samplePoint.xyz, weights);
+
+        if (sdfMeshTriangleMotion(hit.record, first, a, b, c, float4(weights, (weighted ? 1.0 : 0.0)), motion)) {
+            valid = sdfReprojectPoint((samplePoint.xyz + motion), pixel, t);
+        }
+    }
     motionResults[uint2(id.x, 0u)] = float4(pixel, t, (valid ? 1.0 : 0.0));
 }

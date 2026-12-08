@@ -262,6 +262,13 @@
 #define SDF_MESH_POSE_BEND_JOB      0xFFFFFFFFu
 #define SDF_MESH_POSE_FLOW_WORDS    8u
 
+// The still words (SdfMeshStill).
+#define SDF_MESH_STILL_DRAWS   8u
+#define SDF_MESH_STILL_BITS    4u
+#define SDF_MESH_STILL_PLACED  0x00000001u
+#define SDF_MESH_STILL_THINNED 0x00000002u
+#define SDF_MESH_STILL_BENDS   0x00000004u
+
 // The frame's sampled table (SdfFrameSampled): a handle with no entry, a displacement entry's header and its kinds, the reference height a height field's baked reference stands at, the table's header and a form band's words.
 #define SDF_FRAME_SAMPLED_NONE                 0xFFFFFFFFu
 #define SDF_FRAME_SAMPLED_HEADER_WORDS         13u

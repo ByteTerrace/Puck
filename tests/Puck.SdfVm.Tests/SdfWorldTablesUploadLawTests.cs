@@ -347,7 +347,7 @@ public sealed partial class SdfWorldTablesUploadLawTests {
 
         // The reserve allocates nothing; the engine reports it as the words it is provisioned for.
         Assert.Equal(expected: Reserve, actual: rig.Engine.ProgramWordCapacity);
-        _ = Assert.Throws<InvalidOperationException>(testCode: () => rig.Gpu.DeviceLocal(sizeBytes: (Reserve * sizeof(uint))));
+        _ = Assert.Throws<InvalidOperationException>(testCode: () => rig.Gpu.DeviceLocal(part: "program", sizeBytes: (Reserve * sizeof(uint))));
         Assert.Equal(
             expected: MemoryMarshal.AsBytes(span: Program(albedo: Vector3.One).CopyWords()).ToArray(),
             actual: rig.Gpu.DeviceLocal(sizeBytes: ((ulong)(words * sizeof(uint))))

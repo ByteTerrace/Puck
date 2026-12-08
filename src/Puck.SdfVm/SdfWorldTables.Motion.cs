@@ -1,4 +1,6 @@
 using Puck.Abstractions.Gpu;
+using Puck.Maths;
+using Puck.Shaders;
 
 namespace Puck.SdfVm;
 
@@ -19,6 +21,24 @@ public sealed partial class SdfWorldTables {
 
     private readonly GpuFittedBuffer m_previousDynamicTransforms;
     private readonly GpuFittedBuffer m_previousMeshTransforms;
+    // The still words (SdfMeshStill): what the records and the previous tables say of every staged draw's motion, which the
+    // still kernel writes once an upload has copied and seeded the previous tables (RecordStill), so a reader compares
+    // nothing itself.
+    private readonly GpuFittedBuffer m_meshDrawStill;
+    // The still kernel's set of each ring slot, allocated at its first use, and what each binds.
+    private readonly nint[] m_stillKernelSets = new nint[FrameRingSize];
+    private readonly IGpuBuffer?[][] m_stillKernelBound = [.. Enumerable.Range(start: 0, count: FrameRingSize).Select(selector: static _ => new IGpuBuffer?[MeshSetBuffers])];
+    // What the still words were last written from: their buffer, the records' revision and the staged draws.
+    private IGpuBuffer? m_stillBuffer;
+    private long m_stillMeshRevision = -1L;
+    private uint m_stillDrawCount;
+    // Whether the open upload changes what the still words compare: the records, a pose or the draw count (PosesMoved), the
+    // previous tables, which take the preceding frame's changed rows unless the upload keeps the motion history
+    // (KeepsMotion), or the words' own buffer. Read ahead of the upload's previous tables, whose copies it counts.
+    private bool StillOwed(bool keepsMotion) => (
+        !ReferenceEquals(objA: m_meshDrawStill.Buffer, objB: m_stillBuffer) || (m_meshRevision != m_stillMeshRevision) || (m_meshDrawCount != m_stillDrawCount) ||
+        (!keepsMotion && (PosesMoved || (m_previousTransformCopies.Count > 0) || (m_previousMeshCopies.Count > 0)))
+    );
 
     // Separate requests for the pre-upload advance and post-upload seeds, per retired upload slot.
     private readonly GpuBufferStridedCopy m_meshHistoryCopies;
@@ -382,8 +402,53 @@ public sealed partial class SdfWorldTables {
     private void EnsurePreviousMeshCapacity(int count) {
         var bytes = (((ulong)Math.Max(val1: 1, val2: count)) * MeshPoseBytes);
 
+        // The still words hold as many draws as the previous table, a buffer the World sets bind.
+        if (m_meshDrawStill.Fit(((ulong)SdfMeshStill.WordsOf(draws: Math.Max(val1: 1, val2: count))) * sizeof(uint))) { m_bindingRevision++; }
         if (!m_previousMeshTransforms.Fit(bytes)) { return; }
         m_bindingRevision++;
         m_seedMeshHistory = true;
+    }
+    // Records the open upload's still words: one dispatch over the staged draws, after the region copies and the previous
+    // tables' copies and seeds (RecordUpload), so the words compare what every pass of the frame reads, and before any of
+    // them reads the words. Every earlier reader finished before the upload opened (OpenUpload waited its fence), so the
+    // first barrier orders nothing but the kernel's writes after them. An upload that changes nothing they compare
+    // (StillOwed) leaves them standing.
+    private void RecordStill(nint commandBuffer, int slot, bool owed) {
+        if (!owed || (m_meshDrawCount == 0u) || !m_pipelines.IsBuilt(kernel: SdfKernel.MeshStill)) {
+            m_work.SkipPass(pass: StillPass);
+            return;
+        }
+        m_stillBuffer = m_meshDrawStill.Buffer;
+        m_stillMeshRevision = m_meshRevision;
+        m_stillDrawCount = m_meshDrawCount;
+        m_work.EnterPass(pass: StillPass);
+
+        var pipeline = Pipeline(kernel: SdfKernel.MeshStill);
+        var recorder = m_gpu.Recorder;
+        var still = m_meshDrawStill.Buffer!;
+        var words = SdfMeshStill.WordsOf(draws: (int)m_meshDrawCount);
+
+        if (m_stillKernelSets[slot] == 0) {
+            m_stillKernelSets[slot] = m_bindings.AllocateSet(
+                descriptorSetLayoutHandle: pipeline.GroupLayoutHandles[((int)ShaderInterfaceGroup.Pass)],
+                name: NameOf(detail: "still group", index: slot, part: "tables"),
+                poolHandle: m_pool
+            );
+        }
+        WriteMeshTables(bound: m_stillKernelBound[slot], set: m_stillKernelSets[slot], slot: slot, stilling: true);
+        recorder.BeginDebugGroup(commandBufferHandle: commandBuffer, label: "still");
+        recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: still.BufferHandle,
+            sourceAccessMask: GpuAccess.ShaderRead, sourceStageMask: TableReaders,
+            destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+        recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, pipelineHandle: pipeline.Handle);
+        recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, descriptorSetHandle: m_stillKernelSets[slot],
+            group: ((uint)ShaderInterfaceGroup.Pass), pipelineLayoutHandle: pipeline.LayoutHandle);
+        recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: m_meshDrawCount,
+            groupCountX: (uint)words.CeilingDivide(divisor: 64), groupCountY: 1u);
+        recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: still.BufferHandle,
+            sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
+            destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: TableReaders);
+        recorder.EndDebugGroup(commandBufferHandle: commandBuffer);
+        m_work.LeavePass();
     }
 }

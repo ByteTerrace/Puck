@@ -374,6 +374,11 @@ public static partial class SdfWorldPackage {
     public const string MeshPosed = "sdfMeshPosed";
     /// <summary>The pose kernel's writable binding of <see cref="MeshPosed"/>.</summary>
     public const string MeshPosedWritten = "sdfMeshPosedRW";
+    /// <summary>A residency's still words (<c>SdfMeshStill</c>): for every staged draw, whether it stands where the preceding
+    /// consumed frame placed it, which every reader of a draw's motion reads.</summary>
+    public const string MeshDrawStill = "sdfMeshDrawStill";
+    /// <summary>The still kernel's writable binding of <see cref="MeshDrawStill"/>.</summary>
+    public const string MeshDrawStillWritten = "sdfMeshDrawStillRW";
     /// <summary>The mesh visibility target the mesh pass draws and the surface pass reads: per pixel the ray parameter, the
     /// draw index plus one (zero where no mesh covers it) and the triangle.</summary>
     public const string MeshVisibility = "meshVisibility";
