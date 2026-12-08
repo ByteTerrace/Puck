@@ -122,6 +122,18 @@ void sdfViewsFilterStage(SdfPixel p) {
         sdfShadeTilesRW[sdfShadeTileProgramsWord(p.viewIndex, tile)] = sdfViewsTilePrograms;
         sdfShadeTilesRW[sdfShadeTileBinWord(p.viewIndex, tile)] = tileBin;
         InterlockedAdd(sdfShadeTilesRW[(sdfShadeBinsBase(p.viewIndex) + SdfShadeCountWord) + tileBin], 1u);
+        // A shaded bin's tile counts once for each owner its program mask marks (SdfWorldPackage.ShadeOwners), which the
+        // bins pass lists it under; at most one pass a bit of the mask.
+        if ((tileBin & SdfShadeBinShaded) != 0u) {
+            uint owners = sdfViewsTilePrograms;
+
+            for (uint visit = 0u; (visit < SDF_SHADE_OWNERS) && (owners != 0u); visit++) {
+                uint owner = firstbitlow(owners);
+
+                owners &= (owners - 1u);
+                InterlockedAdd(sdfShadeTilesRW[((sdfShadeBinsBase(p.viewIndex) + SDF_SHADE_OWNER_COUNT_WORD) + sdfShadeOwnerSlot(tileBin, owner))], 1u);
+            }
+        }
     }
 
     // The tiles that decided, as steps, and those whose own survey qualified, as texels; the bins pass counts those that

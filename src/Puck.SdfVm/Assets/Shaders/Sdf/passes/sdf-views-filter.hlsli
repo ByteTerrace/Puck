@@ -605,10 +605,12 @@ void sdfViewsFilterUnpack(uint2 words, out float ambient, out float4 shadows) {
 
 // A view's shade bins (SdfWorldPackage.ShadeTiles), over its 8x8 tiles in row order from the render extent's corner: a
 // header of each bin's tile count, the bin's first entry in the tile list, the scatter's cursor (SDF_SHADE_BINS words
-// each) and the view's light-index pool cursor; then each tile's program mask; then each tile's bin; then the tile list,
-// every bin's tiles together in bin order; then each tile's depth-cluster headers and occluder mask,
+// each), the view's light-index pool cursor, and each listed bin's owners' counts, first entries and cursors and the
+// owner list's overflow word (SDF_SHADE_OWNER_COUNT_WORD); then each tile's program mask; then each tile's bin; then the
+// tile list, every bin's tiles together in bin order; then each tile's depth-cluster headers and occluder mask,
 // SDF_SHADE_TILE_CLUSTER_WORDS words a tile (sdf-views-lights.hlsli); then each tile's traced-light shares,
-// SDF_SHADE_TILE_SHARE_WORDS words a tile. Past every view's block lie the views' cluster light-index pools, one share
+// SDF_SHADE_TILE_SHARE_WORDS words a tile; then the owner list (sdfShadeOwnerListWord). Past every view's block lie the
+// views' cluster light-index pools, one share
 // each of what the buffer holds there, whose words the host fits to what the filter pass's cursor last asked for
 // (SdfShadeLightPool): the cursor counts every word a tile asks for, those past the pool included, and a tile whose lists
 // do not fit stores none and walks the view's whole light table (SdfShadeTileUnpooled). Bin zero holds the tiles no pixel
@@ -631,7 +633,7 @@ static const uint SdfShadeTileUnpooled = 0xFFFFFFFFu;
 // The words of one view's block, its pool aside. The filter pass's recorder clears only its first SDF_SHADE_TILE_HEADER_WORDS
 // words (SdfWorldPackage.ShadeTiles holds why every other word is written before it is read).
 uint sdfShadeViewWords() {
-    return (SDF_SHADE_TILE_HEADER_WORDS + (((SDF_SHADE_TILE_PLANES + SDF_SHADE_TILE_CLUSTER_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) * sdfShadeTileCount()));
+    return (SDF_SHADE_TILE_HEADER_WORDS + ((((SDF_SHADE_TILE_PLANES + SDF_SHADE_TILE_CLUSTER_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) + SDF_SHADE_OWNER_ENTRIES) * sdfShadeTileCount()));
 }
 uint sdfShadeBinsBase(uint viewIndex) {
     return (viewIndex * sdfShadeViewWords());
@@ -655,6 +657,20 @@ uint sdfShadeTileLightsWord(uint viewIndex, uint tile) {
 uint sdfShadeTileSharesWord(uint viewIndex, uint tile) {
     return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + ((SDF_SHADE_TILE_PLANES + SDF_SHADE_TILE_CLUSTER_WORDS) * sdfShadeTileCount()))
         + (SDF_SHADE_TILE_SHARE_WORDS * tile));
+}
+// The owner list (SdfWorldPackage.ShadeOwners), after every tile's traced-light shares: each listed bin's tiles once for
+// each owner their program mask marks, an owner's tiles together, SDF_SHADE_OWNER_ENTRIES entries a tile of the view.
+uint sdfShadeOwnerListWord(uint viewIndex, uint entry) {
+    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + (((SDF_SHADE_TILE_PLANES + SDF_SHADE_TILE_CLUSTER_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) * sdfShadeTileCount()))
+        + entry);
+}
+// The entries the owner list holds.
+uint sdfShadeOwnerCapacity() {
+    return (SDF_SHADE_OWNER_ENTRIES * sdfShadeTileCount());
+}
+// An owner's place among the listed bins' owners: the shaded bin's first (bin one), then its quarter twin's (bin three).
+uint sdfShadeOwnerSlot(uint bin, uint owner) {
+    return (((bin >> 1u) * SDF_SHADE_OWNERS) + owner);
 }
 // The word capacity of each view's cluster light-index pool in shade bins of `bufferWords` words: an equal share of what
 // they hold past every view's block, which the host sized for the pool it fitted (SdfShadeLightPool), and the first word
@@ -690,10 +706,19 @@ uint2 sdfShadeQuarterSample(uint2 tileOrigin, uint cell) {
 
     return ((tileOrigin + (2u * uint2((cell % 4u), (cell / 4u)))) + uint2((phase % 2u), (phase / 2u)));
 }
-// The first word of a bin's job's indirect arguments (SdfWorldPackage.ShadeArgumentsWritten): three group counts, a
-// record for every tile of the view a bin, since a bin's jobs are at least one tile wide.
+// The indirect argument records of one view (SdfWorldPackage.ShadeArgumentsWritten): a record for every tile of the
+// view a bin, since a bin's jobs are at least one tile wide, then SDF_SHADE_OWNER_JOBS records for each listed bin's
+// owner. SdfShadeDispatch names the same records.
+uint sdfShadeArgumentViewRecords() {
+    return ((SDF_SHADE_BINS * sdfShadeTileCount()) + ((SDF_SHADE_OWNER_BINS * SDF_SHADE_OWNERS) * SDF_SHADE_OWNER_JOBS));
+}
+// The first word of a bin's job's indirect arguments: three group counts.
 uint sdfShadeArgumentWord(uint viewIndex, uint bin, uint job) {
-    return (3u * ((((viewIndex * SDF_SHADE_BINS) + bin) * sdfShadeTileCount()) + job));
+    return (3u * (((viewIndex * sdfShadeArgumentViewRecords()) + (bin * sdfShadeTileCount())) + job));
+}
+// The first word of the indirect arguments of a listed bin's owner's job.
+uint sdfShadeOwnerArgumentWord(uint viewIndex, uint bin, uint owner, uint job) {
+    return (3u * ((((viewIndex * sdfShadeArgumentViewRecords()) + (SDF_SHADE_BINS * sdfShadeTileCount())) + (sdfShadeOwnerSlot(bin, owner) * SDF_SHADE_OWNER_JOBS)) + job));
 }
 
 #endif

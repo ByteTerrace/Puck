@@ -437,6 +437,14 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_SHADE_TILE_PLANES", value: SdfWorldPackage.ShadeTilePlanes);
         declarations.Count(name: "SDF_SHADE_TILE_HEADER_WORDS", value: SdfWorldPackage.ShadeTileHeaderWords);
         declarations.Count(name: "SDF_SHADE_LIGHT_POOL_CURSOR_WORD", value: SdfWorldPackage.ShadeLightPoolCursorWord);
+        declarations.Count(name: "SDF_SHADE_OWNERS", value: SdfWorldPackage.ShadeOwners);
+        declarations.Count(name: "SDF_SHADE_OWNER_BINS", value: SdfWorldPackage.ShadeOwnerBins);
+        declarations.Count(name: "SDF_SHADE_OWNER_COUNT_WORD", value: SdfWorldPackage.ShadeOwnerCountWord);
+        declarations.Count(name: "SDF_SHADE_OWNER_OFFSET_WORD", value: SdfWorldPackage.ShadeOwnerOffsetWord);
+        declarations.Count(name: "SDF_SHADE_OWNER_CURSOR_WORD", value: SdfWorldPackage.ShadeOwnerCursorWord);
+        declarations.Count(name: "SDF_SHADE_OWNER_OVERFLOW_WORD", value: SdfWorldPackage.ShadeOwnerOverflowWord);
+        declarations.Count(name: "SDF_SHADE_OWNER_ENTRIES", value: SdfWorldPackage.ShadeOwnerEntries);
+        declarations.Count(name: "SDF_SHADE_OWNER_JOBS", value: SdfWorldPackage.ShadeOwnerJobs);
         declarations.Count(name: "SDF_SHADE_TILE_CLUSTER_WORDS", value: SdfWorldPackage.ShadeTileClusterWords);
         declarations.Count(name: "SDF_SHADE_TILE_SHARE_WORDS", value: SdfWorldPackage.ShadeTileShareWords);
         declarations.Count(name: "SDF_SHADE_TILE_SHARED_LIGHTS", value: SdfWorldPackage.ShadeTileSharedLights);

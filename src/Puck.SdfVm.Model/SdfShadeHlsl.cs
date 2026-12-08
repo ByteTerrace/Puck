@@ -34,6 +34,25 @@ public static partial class SdfShadeHlsl {
     /// sdf-pixel-entry.hlsli): a recording whose plan priced fewer programs than the residency's tier, which shades every
     /// pixel of a program it never priced plainly that frame.</summary>
     public const uint OwnsAllBit = 8u;
+    /// <summary>The first bit of a binned job's pushed index that names the owner whose tiles it shades, plus one
+    /// (<c>SdfWorldPackage.ShadeOwners</c>), in <see cref="OwnerBits"/> bits: zero for a job over its whole bin's tile
+    /// list. <c>SDF_SHADE_OWNER_SHIFT</c> in the generated include.</summary>
+    public const int OwnerShift = 4;
+    /// <summary>The bits of a binned job's owner field (<see cref="OwnerShift"/>).</summary>
+    public const int OwnerBits = 6;
+    /// <summary>The first bit of a binned job's pushed index that holds its first entry in its range: its bin's tile list,
+    /// or its owner's range of the owner list. <c>SDF_SHADE_ENTRY_SHIFT</c> in the generated include.</summary>
+    public const int EntryShift = (OwnerShift + OwnerBits);
+    /// <summary>Returns the owner a unit's tiles are listed under: the one tile bit its programs' identities mark
+    /// (<see cref="TileBit"/>), or -1 when they mark several, whose jobs then walk their whole bin.</summary>
+    /// <param name="identities">The unit's programs' identity words.</param>
+    /// <returns>The owner's bit, or -1.</returns>
+    public static int OwnerOf(IEnumerable<uint> identities) {
+        var mask = 0u;
+
+        foreach (var identity in identities) { mask |= TileBit(identity: identity); }
+        return (System.Numerics.BitOperations.PopCount(value: mask) == 1) ? System.Numerics.BitOperations.TrailingZeroCount(value: mask) : -1;
+    }
 
     /// <summary>Returns the bit of a binned tile's program word that a program sets from its identity's first word: one of
     /// the 30 below <see cref="TilePlain"/>, so two programs may share one and only keep extra groups alive.</summary>
@@ -90,6 +109,9 @@ public static partial class SdfShadeHlsl {
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_TILE_PLAIN {TilePlain}u\n");
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_TILE_PROGRAMS {~(TileInterpreted | TilePlain)}u\n");
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_OWNS_ALL {OwnsAllBit}u\n");
+        text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_OWNER_SHIFT {OwnerShift}u\n");
+        text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_OWNER_FIELD {(1u << OwnerBits) - 1u}u\n");
+        text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_ENTRY_SHIFT {EntryShift}u\n");
         if (programs is { Length: > 0 }) {
             uint mask = 0;
             foreach (var program in programs) {

@@ -154,8 +154,16 @@
 #define SDF_SHADE_BIN_QUARTER               2u
 #define SDF_SHADE_QUARTER_TILES             4u
 #define SDF_SHADE_TILE_PLANES               3u
-#define SDF_SHADE_TILE_HEADER_WORDS         13u
+#define SDF_SHADE_TILE_HEADER_WORDS         206u
 #define SDF_SHADE_LIGHT_POOL_CURSOR_WORD    12u
+#define SDF_SHADE_OWNERS                    32u
+#define SDF_SHADE_OWNER_BINS                2u
+#define SDF_SHADE_OWNER_COUNT_WORD          13u
+#define SDF_SHADE_OWNER_OFFSET_WORD         77u
+#define SDF_SHADE_OWNER_CURSOR_WORD         141u
+#define SDF_SHADE_OWNER_OVERFLOW_WORD       205u
+#define SDF_SHADE_OWNER_ENTRIES             4u
+#define SDF_SHADE_OWNER_JOBS                256u
 #define SDF_SHADE_TILE_CLUSTER_WORDS        9u
 #define SDF_SHADE_TILE_SHARE_WORDS          68u
 #define SDF_SHADE_TILE_SHARED_LIGHTS        8u

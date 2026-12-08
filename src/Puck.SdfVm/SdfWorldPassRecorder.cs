@@ -817,6 +817,10 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                         if ((unit == -1) && !selection.Interprets) { continue; }
                         var pipeline = (unit == -2) ? selection.Plain(SdfKernel.ViewsShade)
                             : (unit == -1) ? selection.Pipeline(SdfKernel.ViewsShade) : selection.Programs[unit].Pipeline(SdfKernel.ViewsShade);
+                        // The owner whose tiles of the shaded bins the kernel walks (SdfWorldPackage.ShadeOwners): the
+                        // plain kernel's and the interpreter's bits of a tile's program mask, or the unit's identity bit.
+                        var owner = (unit == -2) ? System.Numerics.BitOperations.TrailingZeroCount(value: SdfShadeHlsl.TilePlain)
+                            : (unit == -1) ? System.Numerics.BitOperations.TrailingZeroCount(value: SdfShadeHlsl.TileInterpreted) : selection.Programs[unit].Request.TileOwner;
                         var bound = false;
 
                         for (var bin = 0; bin < m_shadePlan.Bins.Count; bin++) {
@@ -827,7 +831,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                                 BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
                                 bound = true;
                             }
-                            m_shadePlan.RecordBin(bin: bin, pipeline: pipeline, recording: in recording, ownsAll: ((unit == -2) && !plain && selection.PlainOnly));
+                            m_shadePlan.RecordBin(bin: bin, owner: owner, pipeline: pipeline, recording: in recording, ownsAll: ((unit == -2) && !plain && selection.PlainOnly));
                         }
                     }
                     return;

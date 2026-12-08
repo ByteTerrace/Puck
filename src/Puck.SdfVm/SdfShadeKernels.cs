@@ -96,6 +96,10 @@ public sealed class SdfShadeKernels {
     };
     /// <summary>Gets the canonical programs, ordered by identity.</summary>
     public IReadOnlyList<SdfShadeProgram> Programs => m_programs;
+    /// <summary>Gets the owner a binned view lists this unit's tiles under (<see cref="SdfShadeHlsl.OwnerOf"/>): the one tile
+    /// bit its programs' identities mark, or -1 when they mark several, whose jobs then walk their whole bin.</summary>
+    public int TileOwner => m_tileOwner ??= SdfShadeHlsl.OwnerOf(identities: m_programs.Select(selector: static program => program.Words[SdfShadeProgram.IdentityVector * 4]));
+    private int? m_tileOwner;
 
     /// <summary>Returns the identity a specialization replaces: the bytecode content of each specialized kernel
     /// and the content key of the source it was compiled

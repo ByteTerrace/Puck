@@ -8,25 +8,35 @@
 void CSMain(uint3 id : SV_DispatchThreadID) {
 #if defined(SDF_VIEWS_BINNED)
     // A binned job (SdfShadeDispatch): the pushed index names its bin and whether the plain kernel owns every pixel of its
-    // tiles (SDF_SHADE_OWNS_ALL) in its low four bits, and its first entry in the bin's tile list above them. A full-rate
-    // group shades the tile its entry names; a quarter group shades SDF_SHADE_QUARTER_TILES tiles, sixteen lanes a tile,
-    // each lane one 2x2 cell's sample, which the jitter's phase rotates through the cell and the store below writes to the
-    // whole cell (sdf-views-filter.hlsli).
+    // tiles (SDF_SHADE_OWNS_ALL) in its low four bits, then the owner whose tiles it shades, plus one, or zero for the
+    // whole bin (SDF_SHADE_OWNER_SHIFT), then its first entry in its range: the bin's tile list, or the owner's range of
+    // the owner list, or the whole bin's where the owner list overflowed. A full-rate group shades the tile its entry
+    // names; a quarter group shades SDF_SHADE_QUARTER_TILES tiles, sixteen lanes a tile, each lane one 2x2 cell's sample,
+    // which the jitter's phase rotates through the cell and the store below writes to the whole cell
+    // (sdf-views-filter.hlsli).
     uint bin = (pushedIndex.index & (SDF_SHADE_OWNS_ALL - 1u));
     sdfShadeOwnsAllPixels = ((pushedIndex.index & SDF_SHADE_OWNS_ALL) != 0u);
-    uint binsBase = sdfShadeBinsBase(worldViewOf(id.z));
+    uint binView = worldViewOf(id.z);
+    uint binsBase = sdfShadeBinsBase(binView);
+    uint listed = ((pushedIndex.index >> SDF_SHADE_OWNER_SHIFT) & SDF_SHADE_OWNER_FIELD);
+    bool owned = ((listed != 0u) && (sdfShadeTiles[binsBase + SDF_SHADE_OWNER_OVERFLOW_WORD] == 0u));
+    uint ownerSlot = (owned ? sdfShadeOwnerSlot(bin, (listed - 1u)) : 0u);
     uint perGroup = sdfShadeBinTilesPerGroup(bin);
     uint lane = ((id.y * 8u) + (id.x % 8u));
-    uint entry = ((pushedIndex.index >> 4u) + ((id.x / 8u) * perGroup) + (lane / (64u / perGroup)));
+    uint entry = ((pushedIndex.index >> SDF_SHADE_ENTRY_SHIFT) + ((id.x / 8u) * perGroup) + (lane / (64u / perGroup)));
 
-    // Only a quarter bin's last group holds slots past the bin's tiles; such a lane stands on the bin's last tile. An
-    // empty bin leaves every lane of the group past its tiles, so the group leaves whole.
-    uint binTiles = sdfShadeTiles[(binsBase + SdfShadeCountWord) + bin];
+    // Only a quarter range's last group holds slots past the range's tiles; such a lane stands on the range's last tile.
+    // An empty range leaves every lane of the group past its tiles, so the group leaves whole.
+    uint binTiles = (owned ? sdfShadeTiles[(binsBase + SDF_SHADE_OWNER_COUNT_WORD) + ownerSlot] : sdfShadeTiles[(binsBase + SdfShadeCountWord) + bin]);
     if (binTiles == 0u) {
         return;
     }
+    // The word of the range's first entry: the bin's tile list and the owner list lie in the same buffer.
+    uint listBase = (owned
+        ? sdfShadeOwnerListWord(binView, sdfShadeTiles[(binsBase + SDF_SHADE_OWNER_OFFSET_WORD) + ownerSlot])
+        : sdfShadeListWord(binView, sdfShadeTiles[(binsBase + SdfShadeOffsetWord) + bin]));
     bool laneShades = (entry < binTiles);
-    uint tile = sdfShadeTiles[sdfShadeListWord(worldViewOf(id.z), (sdfShadeTiles[(binsBase + SdfShadeOffsetWord) + bin] + min(entry, (binTiles - 1u))))];
+    uint tile = sdfShadeTiles[listBase + min(entry, (binTiles - 1u))];
     // Uniform across the tile's lanes. Skip their visibility and lighting reads if none of these programs, or no pixel the
     // interpreter or the plain kernel owns (sdf-world-views-filter.comp.hlsl, sdfShadeOwnsBinned), lies in the tile.
 #if defined(SDF_SHADE_TILE_MASK)
@@ -36,21 +46,20 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
 #else
     uint tileMask = SDF_SHADE_TILE_INTERPRETED;
 #endif
-    laneShades = (laneShades && ((sdfShadeTiles[sdfShadeTileProgramsWord(worldViewOf(id.z), tile)] & tileMask) != 0u));
+    laneShades = (laneShades && ((sdfShadeTiles[sdfShadeTileProgramsWord(binView, tile)] & tileMask) != 0u));
     // A quarter group leaves whole when none of its tiles holds a pixel of this kernel: every lane reads the same tiles'
     // words, so the verdict is uniform across the group before any barrier, and no lane is left at the counters' barrier.
     if (perGroup != 1u) {
-        uint groupFirst = ((pushedIndex.index >> 4u) + ((id.x / 8u) * perGroup));
-        uint listBase = sdfShadeTiles[(binsBase + SdfShadeOffsetWord) + bin];
+        uint groupFirst = ((pushedIndex.index >> SDF_SHADE_ENTRY_SHIFT) + ((id.x / 8u) * perGroup));
         bool groupShades = false;
 
         [loop] for (uint member = 0u; (member < SDF_SHADE_QUARTER_TILES); member++) {
             uint memberEntry = (groupFirst + member);
 
             if (memberEntry < binTiles) {
-                uint memberTile = sdfShadeTiles[sdfShadeListWord(worldViewOf(id.z), (listBase + memberEntry))];
+                uint memberTile = sdfShadeTiles[listBase + memberEntry];
 
-                groupShades = or(groupShades, ((sdfShadeTiles[sdfShadeTileProgramsWord(worldViewOf(id.z), memberTile)] & tileMask) != 0u));
+                groupShades = or(groupShades, ((sdfShadeTiles[sdfShadeTileProgramsWord(binView, memberTile)] & tileMask) != 0u));
             }
         }
         if (!groupShades) {

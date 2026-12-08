@@ -55,9 +55,9 @@ public sealed class SdfShadeDispatch {
 
     // The pixels of one tile, which a group shades.
     private const ulong TilePixels = (SdfVisibility.GroupEdgePixels * SdfVisibility.GroupEdgePixels);
-    // The bits of a binned job's pushed index that name its bin and how its kernel owns pixels; its first entry in the
-    // bin's tile list fills the rest (sdf-pixel-entry.hlsli).
-    private const int BinBits = 4;
+    // The first bit of a binned job's pushed index above its bin, how its kernel owns pixels and the owner whose tiles it
+    // shades: its first entry in its range fills the rest (sdf-pixel-entry.hlsli).
+    private const int EntryShift = SdfShadeHlsl.EntryShift;
     // The bit of a binned job's pushed index, above its bin's, that has the plain kernel own every pixel of its tiles
     // (SdfShadeHlsl.OwnsAllBit).
     internal const uint OwnsAllBit = SdfShadeHlsl.OwnsAllBit;
@@ -305,16 +305,26 @@ public sealed class SdfShadeDispatch {
     // A bin's jobs, each reading its group count from the arguments the bins pass wrote from the bin's count
     // (sdf-world-views-bins.comp.hlsl), a record a tile a bin, its pushed index naming the bin and the job's first entry
     // in the bin's tile list: a job shades its width's groups' tiles.
-    // A plain kernel's job may own every pixel of its tiles (`ownsAll`, OwnsAllBit).
-    internal void RecordBin(in RenderGraphPackageRecording recording, int bin, IGpuComputePipeline pipeline, bool ownsAll = false) {
+    // A plain kernel's job may own every pixel of its tiles (`ownsAll`, OwnsAllBit). A kernel whose pixels one owner marks
+    // (`owner`, SdfWorldPackage.ShadeOwners) in a listed bin (the shaded bin and its quarter twin) walks that owner's tiles
+    // alone: its jobs read the owner's records past the bins' own, which the bins pass wrote from the owner's count, or
+    // from the whole bin's where the owner list overflowed. A bin of more jobs than an owner's records hold, or a kernel of
+    // several owners (-1), walks the whole bin.
+    internal void RecordBin(in RenderGraphPackageRecording recording, int bin, IGpuComputePipeline pipeline, bool ownsAll = false, int owner = -1) {
         var plan = m_bins[bin];
         var jobTiles = (plan.Width * plan.TilesPerGroup);
-        var flags = (((uint)bin) | (ownsAll ? OwnsAllBit : 0u));
+        var listed = ((owner >= 0) && !ownsAll && IsListedBin(bin: bin) && (plan.Jobs <= SdfWorldPackage.ShadeOwnerJobs));
+        var flags = (((uint)bin) | (ownsAll ? OwnsAllBit : 0u) | (listed ? (((uint)owner + 1u) << SdfShadeHlsl.OwnerShift) : 0u));
+        var first = (listed
+            ? (((ulong)SdfWorldPackage.ShadeBins * m_tiles) + (((ulong)(((uint)bin >> 1) * SdfWorldPackage.ShadeOwners) + (uint)owner) * SdfWorldPackage.ShadeOwnerJobs))
+            : ((ulong)(uint)bin * m_tiles));
 
         for (var job = 0U; (job < plan.Jobs); job++) {
-            DispatchIndirect(index: (flags | ((job * jobTiles) << BinBits)), pipeline: pipeline, record: (((ulong)(uint)bin * m_tiles) + job), recording: in recording);
+            DispatchIndirect(index: (flags | ((job * jobTiles) << EntryShift)), pipeline: pipeline, record: (first + job), recording: in recording);
         }
     }
+    // Whether a bin's tiles are listed by owner: the shaded bin and its quarter twin (SdfWorldPackage.ShadeOwnerBins).
+    private static bool IsListedBin(int bin) => ((bin & 1) != 0);
     // One indirect job: its pushed index, then the dispatch whose group counts the recording's arguments hold at a record.
     private static void DispatchIndirect(in RenderGraphPackageRecording recording, IGpuComputePipeline pipeline, uint index, ulong record) {
         var arguments = (recording.Arguments ?? throw new InvalidOperationException(message: "An indirect shading pass records with no indirect arguments."));
