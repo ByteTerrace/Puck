@@ -213,9 +213,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     private double FrameAllowanceSeconds => (m_volume.OwesViews ? m_tables.GpuWork.OwedAllowanceSeconds : m_tables.GpuWork.FrameAllowanceSeconds);
     // The origins one trace job holds at most: those whose measured cost fits the frame allowance.
     private int TraceOriginsPerJob => (int)CutRateOf(kind: JobKind.Trace).UnitsWithin(most: int.MaxValue, seconds: FrameAllowanceSeconds);
-    // The predicted rays one relight job holds at most: those whose measured cost fits the frame allowance,
-    // within SdfMeshIrradiance.RelightRaysCeiling, and within SdfMeshIrradiance.RelightRaysPerJob until a relight's
-    // timestamps have measured the rate (on a queue without timestamps, always). A probe predicted past it goes alone.
+    // The units one relight job holds at most (CutOrigins: its predicted rays and its probes at their exchange): those
+    // whose measured cost fits the frame allowance, within SdfMeshIrradiance.RelightRaysCeiling, and within
+    // SdfMeshIrradiance.RelightRaysPerJob until a relight's timestamps have measured the rate (on a queue without
+    // timestamps, always). A probe priced past it goes alone.
     private long RelightRaysWithinShare {
         get {
             var rate = CutRateOf(kind: JobKind.Relight);
@@ -244,15 +245,11 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         var batch = new RelightBatch(Probes: origins.Length, Stage: stage);
 
         return Begin(count: origins.Length, parts: answer.Parts, rows: rows, rowWords: SdfMeshProbeRelight.ResultWords, next: start => {
-            var predicted = rays.Span;
-            var bound = RelightRaysWithinShare;
-            var end = start + 1;
-            var taken = predicted[start];
+            var (end, taken, units) = CutOrigins(rays: rays.Span, start: start, bound: RelightRaysWithinShare, origin: CutRateOf(kind: JobKind.Relight).Exchange(feature: 0));
 
-            for (; (end < origins.Length) && ((taken + predicted[end]) <= bound); end++) { taken += predicted[end]; }
             return new Job(scene.Acquire(), origins[start..end]) {
                 Input = input.Slice(start: (start * SdfMeshProbeRelight.InputWords), length: ((end - start) * SdfMeshProbeRelight.InputWords)),
-                Lighting = lighting, VolumeWords = volumeWords, HitCapacity = hitCapacity, Rays = taken,
+                Lighting = lighting, VolumeWords = volumeWords, HitCapacity = hitCapacity, Rays = taken, Units = units,
                 Batch = batch, Publication = publication,
             };
         });
@@ -325,19 +322,17 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         var parts = new List<(int Start, int Count, Task<Memory<uint>> Answer)>();
 
         try {
-            var bound = CutRateOf(kind: JobKind.CameraSample).UnitsWithin(most: long.MaxValue, seconds: FrameAllowanceSeconds);
-            var predicted = rays.Span;
+            var rate = CutRateOf(kind: JobKind.CameraSample);
+            var bound = rate.UnitsWithin(most: long.MaxValue, seconds: FrameAllowanceSeconds);
+            var origin = rate.Exchange(feature: 0);
 
             for (var start = 0; (start < origins.Length);) {
-                var end = (start + 1);
-                var taken = predicted[start];
-
-                for (; (end < origins.Length) && ((taken + predicted[end]) <= bound); end++) { taken += predicted[end]; }
+                var (end, taken, units) = CutOrigins(rays: rays.Span, start: start, bound: bound, origin: origin);
                 var count = (end - start);
                 var partResult = new uint[(count * SdfMeshProbeRelight.CameraSampleOutputWords) + 1];
                 parts.Add(item: (start, count, SubmitAsync(job: new Job(scene.Acquire(), origins[start..end]) {
                     Input = new uint[] { (uint)start }, Lighting = lighting, CameraSample = true, VolumeWords = words, Publication = publication,
-                    Rays = taken, Result = partResult,
+                    Rays = taken, Units = units, Result = partResult,
                 })));
                 start = end;
             }
@@ -1262,7 +1257,13 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         }
         if (readback.GpuSeconds is { } seconds) {
             var kind = KindOf(query);
-            RateOf(kind: kind, rays: (query.Top is not null)).Observe(seconds: seconds, units: UnitsOf(query));
+            var rate = RateOf(kind: kind, rays: (query.Top is not null));
+
+            if (kind is JobKind.Relight or JobKind.CameraSample) {
+                rate.Observe(features: [query.Origins.Length, query.Rays], seconds: seconds, units: query.Units);
+            } else {
+                rate.Observe(seconds: seconds, units: UnitsOf(query));
+            }
             m_volume.Counters.Add(kind switch {
                 JobKind.CameraSample => SdfMeshIrradiance.GpuCameraSampleNanoseconds,
                 JobKind.Select => SdfMeshIrradiance.GpuSelectNanoseconds,
@@ -1428,17 +1429,33 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         /// about it, and the scene grows as a world lands. The trace rates rise at once to a costlier measurement and fall
         /// back by <see cref="SdfGpuWorkRate.Fall"/>, so one long trace cuts the next ones short. A first measurement
         /// replaces a prior, so the priors price only a device's first traces, and they sit past the slowest device's
-        /// measurement: the software walk's origin measured 34 µs on the RTX 2060 and 26 µs on RADV's RDNA 3.</para></remarks>
+        /// measurement: the software walk's origin measured 34 µs on the RTX 2060 and 26 µs on RADV's RDNA 3.</para>
+        /// <para>A relight's or a camera sample's job is two features, its origins and their predicted rays, sized in rays
+        /// (<see cref="SdfGpuWorkRate.Exchange"/> prices an origin in rays): every origin shades its hits and reads the
+        /// volume's bounce whatever rays it traces, so a rate of rays alone priced a job of 8,192 reused probes that
+        /// predicted a ray each at 6.2 ms, and it ran 66.8 ms on the RTX 2060, which measured about 8 µs an origin
+        /// beside 0.16 µs a ray. The prior prices an origin at <see cref="PriorOriginRays"/> rays.</para></remarks>
         internal SdfGpuWorkRate[] Jobs { get; } = [
             new(priorSecondsPerUnit: 4e-5),
             new(priorSecondsPerUnit: 4e-6),
+            OriginsAndRays(),
+            OriginsAndRays(),
             new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
             new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
-            new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
-            new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
-            new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
-            new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
+            OriginsAndRays(),
+            OriginsAndRays(),
         ];
+        /// <summary>The rays an origin of a relight or a camera sample is priced at before its kind is measured: the RTX
+        /// 2060's measured ratio of an origin's own work to a ray's, rounded.</summary>
+        internal const double PriorOriginRays = 50.0;
+        // The most rays an origin's own work may cost (SdfGpuWorkRate.Exchange): a fit that finds rays nearly free still
+        // cuts jobs by their origins.
+        private const double MostOriginRays = 4096.0;
+
+        // A relight's or a camera sample's rate: a job's origins, then its predicted rays, each a ray at 10 ns before a
+        // measurement.
+        private static SdfGpuWorkRate OriginsAndRays() =>
+            new(priorSecondsPerJob: 0.0, priorSecondsPerFeature: [(PriorOriginRays * 1e-8), 1e-8], mostExchange: [MostOriginRays]);
         /// <summary>Gets each structure job's rate by its kind (<c>StructureKind</c>): a triangle of a bottom's build or
         /// of its compaction's copy, or an instance of a top's build.</summary>
         /// <remarks>Each kind is measured apart, since a compaction copies a built structure while a build sorts its
@@ -1462,10 +1479,24 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     };
     private static JobKind KindOf(Job query) => query.CameraSample ? JobKind.CameraSample :
         query.Selection ? JobKind.Select : (query.Lighting is not null) ? JobKind.Relight : JobKind.Trace;
-    // The units a job's rate is measured in: a relight's or a camera sample's predicted rays (none for a relight of invalid
-    // probes alone, which measures nothing), a selection's tests (SelectTestsOf), and a trace's origins.
+    // Cuts a relight's or a camera sample's origins from `start`: the most consecutive ones whose units, each its predicted
+    // rays and `origin` rays for its own work (its rate's exchange), fit `bound`, at least one. Returns the end of the cut,
+    // its predicted rays and its units.
+    private static (int End, long Rays, long Units) CutOrigins(ReadOnlySpan<long> rays, int start, long bound, double origin) {
+        var end = (start + 1);
+        var taken = rays[start];
+        var units = (rays[start] + origin);
+
+        for (; (end < rays.Length) && ((units + rays[end] + origin) <= bound); end++) {
+            taken += rays[end];
+            units += (rays[end] + origin);
+        }
+        return (end, taken, (long)Math.Ceiling(units));
+    }
+    // The units a job's rate is measured in: a relight's or a camera sample's units as its cut sized them (Job.Units), a
+    // selection's tests (SelectTestsOf), and a trace's origins.
     private static long UnitsOf(Job query) => KindOf(query) switch {
-        JobKind.Relight or JobKind.CameraSample => query.Rays,
+        JobKind.Relight or JobKind.CameraSample => query.Units,
         JobKind.Select => query.Tests,
         _ => query.Origins.Length,
     };
@@ -1477,7 +1508,9 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         var kind = KindOf(query).ToString().ToLowerInvariant() + ((query.Top is null) ? string.Empty : "-rays");
         var lights = (query.Lighting is not { Length: > 0 } rows) ? string.Empty :
             query.Selection ? FormattableString.Invariant($" changes={rows[1].X} change-nodes={rows[1].Y} tests={query.Tests}") : FormattableString.Invariant($" lights={rows[0].Y} points={rows[0].Z}");
-        return FormattableString.Invariant($"{kind} origins={query.Origins.Length} units={UnitsOf(query)} stage={(query.Batch?.Stage ?? -1)} hit-capacity={query.HitCapacity}{lights}{((KindOf(query) == JobKind.Relight) ? DescribeRelight(query) : string.Empty)}");
+        var rays = (KindOf(query) is JobKind.Relight or JobKind.CameraSample) ? FormattableString.Invariant($" rays={query.Rays}") : string.Empty;
+
+        return FormattableString.Invariant($"{kind} origins={query.Origins.Length} units={UnitsOf(query)}{rays} stage={(query.Batch?.Stage ?? -1)} hit-capacity={query.HitCapacity}{lights}{((KindOf(query) == JobKind.Relight) ? DescribeRelight(query) : string.Empty)}");
     }
     // What decides a relight's cost: the probes it shades and, for each, the shadowing point lights in range of its
     // origin, each of which a hit texel traces a ray toward (sdfProbeShade).
@@ -1601,8 +1634,11 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         // The requester reserves the answer, including the fault word, before the job takes a device slot.
         public Memory<uint> Result;
         // A relight's or a camera sample's predicted rays, or a publish step's destinations and the slots its keying
-        // rebuilds, set as it is taken: its rate's units (UnitsOf).
+        // rebuilds (its rate's units, UnitsOf), set as it is taken.
         public long Rays;
+        // A relight's or a camera sample's units as its cut sized it: its rays and its origins at their exchange
+        // (Rates.Jobs), its rate's units (UnitsOf).
+        public long Units;
         public long Tests;
         public uint HitCapacity;
         // Whether the job recorded the hit cache's clear or the feedback table's, which its completion discharges.

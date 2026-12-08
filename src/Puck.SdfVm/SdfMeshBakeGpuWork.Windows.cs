@@ -35,10 +35,10 @@ internal sealed partial class SdfMeshBakeGpuWork {
             return null;
         }
         if (!pending.Untaken || (owed && !owesFrame)) { return null; }
-        if (queued && work < pending.LogicalBatch.SplitSampleWork) {
+        if (queued && (work < pending.LeastWork)) {
             // The window the hold drains the queue for is the least the rate sizes to the take's span, which its price must
             // name.
-            held = Math.Max(val1: pending.LogicalBatch.SplitSampleWork, val2: m_rate.LeastUnits(most: long.MaxValue, span: span));
+            held = Math.Max(val1: pending.LeastWork, val2: m_rate.LeastUnits(most: long.MaxValue, span: span));
             return null;
         }
         return pending.Take(work);
@@ -55,6 +55,9 @@ internal sealed partial class SdfMeshBakeGpuWork {
         // A surface lattice's plain and searched rows' work under the price the lattice was taken at: its windows are
         // sized by the rows they hold, the searched rows standing after the plain ones.
         private readonly (long Plain, long Searched) m_rowWork = price.RowWork(in logicalBatch.Lattices[0], logicalBatch.SplitSampleWork);
+        // The price the lattice was taken at, whose knee each window holds at least (BakePrice.LeastRows) and prices
+        // beside its rows (BakePrice.Units).
+        private readonly SdfMeshPathBake.BakePrice m_price = price;
         private readonly List<(int First, int Count)> m_returned = [];
         private SdfMeshPathBake.AnsweredSamples? m_samples;
         private int m_next;
@@ -72,6 +75,17 @@ internal sealed partial class SdfMeshBakeGpuWork {
         public bool Untaken {
             get {
                 lock (m_gate) { return (!m_cancelled && ((m_next < m_request.Samples) || (m_returned.Count > 0))); }
+            }
+        }
+        // The units of the least window the next take may hand out: the knee's rows of the range it takes from, or all of
+        // them, beside its heaviest row (Fit).
+        public long LeastWork {
+            get {
+                lock (m_gate) {
+                    var left = ((m_returned.Count > 0) ? m_returned[^1].Count : (m_request.Samples - m_next));
+
+                    return m_price.Units(work: (Math.Min(val1: Math.Max(val1: left, val2: 1), val2: m_price.LeastRows) * LogicalBatch.SplitSampleWork), critical: m_rowWork.Searched);
+                }
             }
         }
 
@@ -108,26 +122,35 @@ internal sealed partial class SdfMeshBakeGpuWork {
 
             return new BakeWindow(this, dispatch, first);
         }
-        // The samples from `first`, at least one and at most `left`, whose work fits `work`, and their work: a surface
-        // lattice's rows each at its own kind's work, every other lattice's at the lattice's average.
+        // The samples from `first`, at least the knee's rows (BakePrice.LeastRows) or all `left`, and at most `left`, whose
+        // units fit `work`, and their units: a surface lattice's rows each at its own kind's work, every other lattice's at
+        // the lattice's average, and beside them the knee's rows of the heaviest row taken (BakePrice.Units). Fewer rows than
+        // the knee would take as long on the queue, the device walking them no faster than its heaviest alone.
         private (int Count, long Work) Fit(int first, int left, long work) {
-            if (!m_request.Searches) {
-                var most = (int)Math.Clamp(work / LogicalBatch.SplitSampleWork, 1L, left);
+            var least = Math.Min(val1: left, val2: m_price.LeastRows);
 
-                return (most, (most * LogicalBatch.SplitSampleWork));
+            if (!m_request.Searches) {
+                var row = LogicalBatch.SplitSampleWork;
+                var reserve = m_price.Units(work: 0L, critical: row);
+                var most = (int)Math.Clamp(((work - reserve) / row), least, left);
+
+                return (most, m_price.Units(work: (most * row), critical: row));
             }
 
             var edges = m_request.Edges.Span.Slice(start: first, length: left);
             var count = 0;
             var taken = 0L;
+            var critical = 0L;
 
             for (; count < edges.Length; count++) {
                 var row = ((edges[count] == System.Numerics.Vector4.Zero) ? m_rowWork.Plain : m_rowWork.Searched);
+                var heaviest = Math.Max(val1: critical, val2: row);
 
-                if ((count > 0) && ((taken + row) > work)) { break; }
+                if ((count >= least) && (m_price.Units(work: (taken + row), critical: heaviest) > work)) { break; }
                 taken += row;
+                critical = heaviest;
             }
-            return (count, taken);
+            return (count, m_price.Units(work: taken, critical: critical));
         }
 
         // Copies one window's samples into the lattice's storage at the window's own range, from a reader of its own:

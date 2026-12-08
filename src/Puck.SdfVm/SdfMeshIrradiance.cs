@@ -368,8 +368,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public static readonly WorkKind StructuresBuilt = Registry.Declare(name: "sdf.mesh-gi.structures-built", unit: "structures", workClass: WorkClass.Pacing);
     /// <summary>Counts the answered probe jobs of each kind, indexed trace, relight, select, camera sample.</summary>
     public static readonly WorkKind[] GpuJobs = DeclareJobKinds(measure: "jobs", unit: "jobs");
-    /// <summary>Counts the units the answered probe jobs of each kind held (a relight's predicted rays,
-    /// a selection's tests, any other kind's origins), indexed as <see cref="GpuJobs"/>.</summary>
+    /// <summary>Counts the units the answered probe jobs of each kind held (a relight's or a camera sample's predicted rays
+    /// and its origins each at the rays its rate prices an origin's own work at, a selection's tests, a trace's origins),
+    /// indexed as <see cref="GpuJobs"/>.</summary>
     public static readonly WorkKind[] GpuJobUnits = DeclareJobKinds(measure: "job-units", unit: "units");
     /// <summary>Counts the wall time, in nanoseconds, from a worker's submission of each answered probe job to its
     /// answer, indexed as <see cref="GpuJobs"/>.</summary>
