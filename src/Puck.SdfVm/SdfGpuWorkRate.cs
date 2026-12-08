@@ -161,7 +161,7 @@ public sealed class SdfGpuWorkRate {
             // (a probe's rays into a forest rather than the open sky) runs many times its share on the queue every frame
             // waits behind, where relights priced at 1.2 ms ran 75 ms on the RTX 2060.
             units = ((seconds - m_fixed) / Math.Max(val1: m_perUnit, val2: m_peakPerUnit));
-            least = LeastUnitsLocked(bound: bound);
+            least = LeastUnitsLocked(bound: bound, span: seconds);
         }
         return ((units >= bound) ? bound : Math.Max(val1: least, val2: (double.IsNaN(d: units) ? 1L : (long)units)));
     }
@@ -172,26 +172,36 @@ public sealed class SdfGpuWorkRate {
     /// latest one measured, so the measurements reach the sizes that show the part a unit. Without that floor such a rate
     /// keeps its jobs as small as the ones it measured: a job whose fixed part fills the span (a bake window's dispatch,
     /// mask and copy under a millisecond's allowance) prices one more unit at about that whole part, sizes the next job at
-    /// a unit or two, and measures the same again.</summary>
+    /// a unit or two, and measures the same again. A caller that sizes its jobs to a span names it: once the latest job
+    /// measured the whole span it grows no further.</summary>
     /// <param name="most">The most units a job holds, at least one.</param>
+    /// <param name="span">The GPU time, in seconds, the caller's jobs are sized to; unbounded by default.</param>
     /// <returns>The units.</returns>
-    public long LeastUnits(long most) {
-        lock (m_gate) { return LeastUnitsLocked(bound: Math.Max(val1: 1L, val2: most)); }
+    public long LeastUnits(long most, double span = double.PositiveInfinity) {
+        lock (m_gate) { return LeastUnitsLocked(bound: Math.Max(val1: 1L, val2: most), span: span); }
     }
     // LeastUnits, under the gate. A rate grows its jobs only while a larger job measured less than a larger share of time:
     // a fixed part the measurements cannot yet tell from the units (all of one size, or jobs whose cost does not follow
     // their units). Once the latest job held more units than the one before it and its time grew by at least
     // ProportionalShare of their ratio, its units carry its cost, so jobs go back to what fits the span: grown without that
     // test, an exploring probe relight on the RTX 2060 doubled every job past the allowance to 8192 origins priced at
-    // 44 ms.
-    private long LeastUnitsLocked(long bound) {
+    // 44 ms. Nor does a job grow once the latest outran the span and took OutranGrowth of the smaller one's time or more:
+    // its units cost time, which more of them add to a job already past the span. A relight's rays cost what their scene
+    // does, so the proportional test may never pass, and on the RTX 2060 jobs doubled to 8192 origins that ran 60 to
+    // 170 ms; a job whose fixed part fills the span takes about the same time at any size and keeps growing.
+    private long LeastUnitsLocked(long bound, double span) {
         if ((m_fit is null) || !m_exploring || (m_lastUnits <= 0L)) { return 1L; }
-        if ((m_previousUnits > 0L) && (m_lastUnits > m_previousUnits) && (m_previousSeconds > 0.0) &&
-            ((m_lastSeconds / m_previousSeconds) >= (ProportionalShare * ((double)m_lastUnits / m_previousUnits)))) { return 1L; }
+        if ((m_previousUnits > 0L) && (m_lastUnits > m_previousUnits) && (m_previousSeconds > 0.0)) {
+            var grew = (m_lastSeconds / m_previousSeconds);
+
+            if ((grew >= (ProportionalShare * ((double)m_lastUnits / m_previousUnits))) || ((m_lastSeconds > span) && (grew >= OutranGrowth))) { return 1L; }
+        }
         return Math.Min(val1: bound, val2: ((m_lastUnits > (long.MaxValue / 2L)) ? long.MaxValue : (2L * m_lastUnits)));
     }
     // The share of a larger job's unit ratio its time must grow by to show that its units carry its cost (LeastUnitsLocked).
     private const double ProportionalShare = 0.75;
+    // The growth of a larger job's time over the smaller one's that, past the span, shows its units cost time (LeastUnitsLocked).
+    private const double OutranGrowth = 1.25;
     /// <summary>Folds a completed job's measured GPU time into a rate of one feature, its units.</summary>
     /// <param name="units">The job's units; a job of none measures nothing.</param>
     /// <param name="seconds">The job's measured GPU time, in seconds.</param>
@@ -235,12 +245,13 @@ public sealed class SdfGpuWorkRate {
             m_lastSeconds = seconds;
             Read();
             // The part a unit this job measured past the fit's fixed part: the peak rises to it at once and otherwise
-            // falls toward the mean by Fall of the gap a measurement. Only a rate of one feature keeps one, and only
-            // from a fit that tells the fixed part from the units: while it cannot (exploring), a fixed part the fit
-            // under-prices reads as a costly unit, and sizing by it would shrink every job toward one unit while its
-            // time stayed the fixed part's. The peak stays within MostPeakRatio of the mean, which bounds what a fit
-            // still wrong about its fixed part can shrink a job by.
-            var measuredPerUnit = ((m_exchange.Length != 0) || m_exploring) ? 0.0 : (Math.Max(val1: 0.0, val2: (seconds - m_fixed)) / units);
+            // falls toward the mean by Fall of the gap a measurement. Only a rate of one feature keeps one: a rate of
+            // several prices a pending job's units at the exchange of its submission, which its completion may move. A
+            // fixed part the fit under-prices reads as a costly unit, and sizing by it shrinks jobs whose time stays the
+            // fixed part's; the peak stays within MostPeakRatio of the mean, which bounds that shrinking. A fit that
+            // explores (its jobs' costs do not follow their units, as a relight's rays into a forest and into open sky
+            // do not) keeps its peak all the same: those are the jobs the mean prices short.
+            var measuredPerUnit = ((m_exchange.Length != 0) ? 0.0 : (Math.Max(val1: 0.0, val2: (seconds - m_fixed)) / units));
 
             m_peakPerUnit = Math.Min(val1: (MostPeakRatio * m_perUnit), val2: Math.Max(val1: measuredPerUnit, val2: (m_peakPerUnit + ((m_perUnit - m_peakPerUnit) * Fall))));
         }

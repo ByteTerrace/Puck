@@ -46,6 +46,6 @@ public readonly record struct SdfGpuWorkAllowance(double Seconds, bool Queued, b
     public long UnitsWithin(SdfGpuWorkRate rate, long most) {
         ArgumentNullException.ThrowIfNull(argument: rate);
 
-        return (Admits(seconds: rate.SecondsOf(units: rate.LeastUnits(most: most))) ? rate.UnitsWithin(most: most, seconds: Seconds) : 0L);
+        return (Admits(seconds: rate.SecondsOf(units: rate.LeastUnits(most: most, span: Seconds))) ? rate.UnitsWithin(most: most, seconds: Seconds) : 0L);
     }
 }

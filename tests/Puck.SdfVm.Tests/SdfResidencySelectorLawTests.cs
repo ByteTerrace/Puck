@@ -638,6 +638,21 @@ public sealed class SdfResidencySelectorLawTests {
         Assert.True(condition: (rate.SecondsOf(units: sized) < 0.001), userMessage: "the mean prices a job below the span its costliest units fill");
     }
     [Fact]
+    public void AnExploringRateStopsGrowingOnceAJobMeasuredTheSpan() {
+        var rate = new SdfGpuWorkRate(priorSecondsPerUnit: 1e-9, rise: SdfGpuWorkRate.Fall);
+
+        // Jobs whose times grow with their units, but by less than their ratio (a relight's rays cost what their scene
+        // does), keep the fit exploring.
+        rate.Observe(units: 1_000L, seconds: 0.020);
+        rate.Observe(units: 2_000L, seconds: 0.026);
+        rate.Observe(units: 4_000L, seconds: 0.033);
+
+        Assert.Contains(expectedSubstring: "exploring", actualString: rate.Describe());
+        // A job that outran the span and took longer than the smaller one grows no more; under an unbounded span it does.
+        Assert.Equal(expected: 1L, actual: rate.LeastUnits(most: long.MaxValue, span: 0.004));
+        Assert.Equal(expected: 8_000L, actual: rate.LeastUnits(most: long.MaxValue));
+    }
+    [Fact]
     public void ARateWhoseJobsCostTheirUnitsStopsGrowingPastTheSpan() {
         // Jobs costing a microsecond a unit, the span a millisecond: once a larger job measured a proportionally longer
         // time, its units carry its cost, and the jobs go back to what fits the span rather than doubling past it.
