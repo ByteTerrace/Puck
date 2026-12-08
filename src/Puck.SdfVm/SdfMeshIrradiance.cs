@@ -389,7 +389,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// indexed as <see cref="GpuJobs"/>.</summary>
     public static readonly WorkKind[] GpuJobFlightFrames = DeclareJobKinds(measure: "job-flight-frames", unit: "frames");
     /// <summary>Counts the GPU time, in nanoseconds, each answered probe job was priced at as it was taken (its kind's
-    /// rate, <see cref="SdfGpuWorkRate.SecondsOf"/>), which the kind's GPU counter measures against, indexed as
+    /// rate, <see cref="SdfGpuWorkRate.SecondsOf(long)"/>), which the kind's GPU counter measures against, indexed as
     /// <see cref="GpuJobs"/>.</summary>
     public static readonly WorkKind[] GpuJobPriceNanoseconds = DeclareJobKinds(measure: "job-price-nanoseconds", unit: "nanoseconds");
     private static WorkKind[] DeclareJobKinds(string measure, string unit) =>

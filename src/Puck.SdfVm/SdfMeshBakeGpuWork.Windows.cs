@@ -56,6 +56,9 @@ internal sealed partial class SdfMeshBakeGpuWork {
         // sized by the rows they hold, the searched rows standing after the plain ones.
         private readonly (long Plain, long Searched) m_rowWork = price.RowWork(in logicalBatch.Lattices[0], logicalBatch.SplitSampleWork);
         private readonly List<(int First, int Count)> m_returned = [];
+
+        // The price the lattice was taken at, which counts its windows' work and the walks their measurements fit.
+        public SdfMeshPathBake.BakePrice Price { get; } = price;
         private SdfMeshPathBake.AnsweredSamples? m_samples;
         private int m_next;
         private int m_answered;

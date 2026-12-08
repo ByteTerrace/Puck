@@ -1354,13 +1354,19 @@ public sealed partial class SdfMeshPathBake {
         public const int LeastRows = 1024;
         /// <summary>Returns the work of a lattice's samples over a field of <paramref name="instructions"/> instructions,
         /// at least one.</summary>
-        public long Of(in SdfMeshBakeRequest request, int instructions) {
-            var walk = (Setup + instructions);
-
-            if (!request.WithGradient) { return Math.Max(val1: 1L, val2: (long)Math.Ceiling(walk * request.Samples)); }
+        public long Of(in SdfMeshBakeRequest request, int instructions) =>
+            Math.Max(val1: 1L, val2: (long)Math.Ceiling((Setup + instructions) * Walks(request: in request)));
+        /// <summary>Returns the walks of a lattice's samples at this price: one a value sample, <see cref="Gradient"/> a
+        /// plain gradient sample and <see cref="Search"/> a searched surface row. Its work is these walks each of the walk's
+        /// setup and its instructions (<see cref="Of"/>), which the bake's rate measures as the two features it fits
+        /// (<see cref="SdfMeshBakeGpuWork"/>), so the work a take prices a job at is the work the rate converts to time.</summary>
+        /// <param name="request">The lattice.</param>
+        /// <returns>The walks.</returns>
+        public double Walks(in SdfMeshBakeRequest request) {
+            if (!request.WithGradient) { return request.Samples; }
             var searched = request.SearchedRows;
 
-            return Math.Max(val1: 1L, val2: (long)Math.Ceiling(walk * (((request.Samples - searched) * Gradient) + (searched * Search))));
+            return (((request.Samples - searched) * Gradient) + (searched * Search));
         }
         /// <summary>Returns the work of one plain sample and of one searched row of a lattice whose samples average
         /// <paramref name="perSample"/>, each at least one: the shares this price gives them of the lattice's work.</summary>
@@ -3899,7 +3905,10 @@ public sealed partial class SdfMeshPathBake {
         // The large pool keeps its arrays past the bake: a world in play restarts a bake at every program change, in each
         // residency, and the next one rents the same scratch. The process account trims the pool under pressure
         // (MemoryAccount.TrimCaches), which is what bounds the memory it holds.
-        SdfMeshBakeReport.Done(accounts: m_accounts, dispatches: DispatchReport, groups: [.. m_groups.Select(selector: static group => new SdfMeshBakeReport.Finished(Mesh: group.Mesh, Outcome: group.Outcome, Selector: group.Selector))], residency: Residency, residencyId: ResidencyId, seconds: m_seconds);
+        var dispatches = DispatchReport;
+        var price = PriceReport;
+
+        SdfMeshBakeReport.Done(accounts: m_accounts, dispatches: (((dispatches is null) && (price is null)) ? null : () => (dispatches?.Invoke() + price?.Invoke())), groups: [.. m_groups.Select(selector: static group => new SdfMeshBakeReport.Finished(Mesh: group.Mesh, Outcome: group.Outcome, Selector: group.Selector))], residency: Residency, residencyId: ResidencyId, seconds: m_seconds);
     }
 
     // How far off the surface, in the contour's finest cells, an unpinned vertex may lie and stay where the contour put it

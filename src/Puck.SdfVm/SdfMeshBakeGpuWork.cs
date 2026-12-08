@@ -53,10 +53,12 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
 
     private readonly SlotResources[] m_slots = new SlotResources[SdfGpuWork.SlotCount];
     private readonly byte[] m_block = new byte[SdfMeshBakeBlock.SizeBytes];
-    // The jobs' rate: a fixed part a dispatch, a part a tap (a walk's own setup) and a part an instruction a tap walks under
-    // its lattice's instance mask (SdfMeshBakeBatch.CostFeatures), sized in instruction walks, a tap counting as the
-    // price's setup (BakePrice.Setup, the rate's exchange of a tap). The prior is the old price: no fixed part, a tap at
-    // SampleSetupWork instructions and an instruction at a quarter nanosecond.
+    // The jobs' rate: a fixed part a dispatch, a part a priced walk (its own setup) and a part an instruction a priced walk
+    // runs under its lattice's instance mask (PricedFeaturesOf: each kernel's rows at its walks, BakePrice.Walks), sized in
+    // instruction walks, a walk counting as the price's setup (BakePrice.Setup, the rate's exchange of a walk). Its
+    // features count the work a take priced the job at, so its estimate of a job's units holds whatever each kernel's
+    // rows cost against the others'. The prior is the old price: no fixed part, a walk at SampleSetupWork instructions and
+    // an instruction at a quarter nanosecond.
     private readonly SdfGpuWorkRate m_rate = new(mostExchange: [MostSetupWork], priorSecondsPerFeature: [4e-9, (4e-9 / SdfMeshPathBake.SampleSetupWork)], priorSecondsPerJob: 0.0);
     // The most instructions a tap's own setup may cost (BakePrice.Setup): a fit that finds instructions nearly free still
     // sizes jobs by their taps.
@@ -79,6 +81,9 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     // The most and least a measured kernel's price may stray from its prior, so one odd reading never prices a kind
     // beyond reason.
     private const double MostPriceRatio = 16.0;
+    // The fewest rows of one kernel a job's span teaches its rate from (NoteKernels): past the lanes any device Puck is
+    // judged on runs at once, four times a window's least rows.
+    private const long ThroughputRows = (4L * SdfMeshPathBake.BakePrice.LeastRows);
     private const double LeastPriceRatio = 0.25;
 
     private bool m_disposed;
@@ -112,6 +117,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         m_bake = bake;
         m_captureArm = capture;
         bake.SamplesOnGpu = true;
+        bake.PriceReport = DescribePrice;
         m_gpu = tables.Gpu;
 
         using var scope = new GpuCreationScope();
@@ -166,10 +172,10 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
 
         var mostWork = allowance.UnitsWithin(most: long.MaxValue, rate: m_rate);
         var held = 0L;
+        var price = Price;
         job = TryResume(field, mostWork, allowance.Queued, owed, allowance.Seconds, ref held);
         if (job is null) {
             ref var pending = ref (owed ? ref m_owedSampling : ref m_backgroundSampling);
-            var price = Price;
 
             // The atlas a glyph samples is the one bound where the batch records (Record binds m_tables' World set), which
             // the residency binds its atlas into; the service's own tables may be another's.
@@ -184,13 +190,29 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         }
         if (job is BakeWindow window) { m_bake.NoteWindow(samples: window.Batch.Samples); }
         estimatedSeconds = m_rate.SecondsOf(DispatchOf(job).GpuWork);
-        lock (m_taken) { m_taken[job] = new Taken(Field: field, PricedFromPrior: !m_rate.Measured); }
+        lock (m_taken) { m_taken[job] = new Taken(Field: field, PricedFromPrior: !m_rate.Measured, Price: ((job is BakeWindow taken) ? taken.Owner.Price : price)); }
         return true;
     }
-    // Each job taken and not yet answered or handed back: the program it samples and whether its estimate came from the
-    // rate's prior, no job of the kind having been measured yet, which its job line reports (SdfMeshBakeReport.Job).
+    // Each job taken and not yet answered or handed back: the program it samples, whether its estimate came from the
+    // rate's prior, no job of the kind having been measured yet, which its job line reports (SdfMeshBakeReport.Job), and
+    // the price its work was counted at, which its measurement's features count its walks at (PricedFeaturesOf).
     private readonly Dictionary<object, Taken> m_taken = new(comparer: ReferenceEqualityComparer.Instance);
-    private readonly record struct Taken(SdfProgram Field, bool PricedFromPrior);
+    private readonly record struct Taken(SdfProgram Field, bool PricedFromPrior, SdfMeshPathBake.BakePrice Price);
+
+    // What the rate measures a job by, at the price its work was counted at: its walks (BakePrice.Walks) and their
+    // instructions, whose work and a walk's setup at the rate's exchange are the job's units, so the rate converts to time
+    // the very work a take priced the job at.
+    private static (double Walks, double Work) PricedFeaturesOf(SdfMeshBakeBatch batch, SdfMeshPathBake.BakePrice price) {
+        var (walks, work) = (0.0, 0.0);
+
+        foreach (var lattice in batch.Lattices) {
+            var latticeWalks = price.Walks(request: in lattice);
+
+            walks += latticeWalks;
+            work += (latticeWalks * lattice.Instructions);
+        }
+        return (walks, work);
+    }
 
     // The job's take, which leaves the jobs in hand.
     private Taken? Forget(object job) {
@@ -321,17 +343,17 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
     /// releases the slot as soon as they are copied, and decodes the batch there, each lattice's answer queued on the
     /// bake's pool ahead of its stages; a batch whose samples could not be read goes back to its groups.</remarks>
     public void Complete(object job, SdfGpuWorkReadback readback) {
+        var taken = Forget(job: job);
+
         if (readback.Measured && readback.GpuSeconds is { } seconds) {
             var dispatch = DispatchOf(job);
-            var (taps, work) = dispatch.CostFeatures;
+            var (walks, work) = PricedFeaturesOf(batch: dispatch, price: (taken?.Price ?? Price));
 
-            m_rate.Observe(features: [taps, work], seconds: seconds, units: dispatch.GpuWork);
+            m_rate.Observe(features: [walks, work], seconds: seconds, units: dispatch.GpuWork);
             KeepRate(now: false);
             m_bake.NoteGpu(seconds: seconds);
             NoteKernels(batch: DispatchOf(job), readback: readback);
         }
-
-        var taken = Forget(job: job);
 
         Readers.Enqueue(item: () => {
             // The job's price and its timestamps as the service holds them (SdfGpuWorkReadback), off the recording thread,
@@ -346,6 +368,15 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
             }
             Read(job, readback);
         });
+    }
+
+    // The done line's account of the pricing (SdfMeshPathBake.PriceReport): the price a row is charged at, the jobs' rate's
+    // fit and each kernel's.
+    private string DescribePrice() {
+        var price = Price;
+
+        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
+            handler: $" price=[gradient:{price.Gradient:0.###},search:{price.Search:0.###},setup:{price.Setup:0.#}] rate=[{m_rate.Describe()}] kernel-rates=[value:{m_kernelRates[0].SecondsPerUnit:G3}s,gradient:{m_kernelRates[1].SecondsPerUnit:G3}s,surface:{m_kernelRates[2].SecondsPerUnit:G3}s]");
     }
 
     /// <summary>Gets the price the next take charges each kind of sample (<see cref="SdfMeshPathBake.BakePrice"/>): the
@@ -419,6 +450,11 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
         if (readback.SpanCount == Kernels) {
             for (var kernel = 0; (kernel < Kernels); kernel++) { seconds[kernel] = readback.SpanSeconds(span: kernel); }
             for (var kernel = (int)SdfMeshBakeReport.Kernel.Value; (kernel <= (int)SdfMeshBakeReport.Kernel.Surface); kernel++) {
+                // A kernel's rate prices its rows at the device's throughput, so it learns only from a span wide enough to
+                // fill the device: a narrower one takes its heaviest row's walk whatever its rows, and taught as throughput
+                // it priced a searched row past its time, which held the surface lattices' windows at the least rows and
+                // kept them latency-bound (a window of 1,024 searched rows priced 355 ms ran 1.4 ms on the RTX 4070).
+                if (rows[kernel] < ThroughputRows) { continue; }
                 m_kernelRates[kernel - (int)SdfMeshBakeReport.Kernel.Value].Observe(units: work[kernel], seconds: seconds[kernel]);
             }
         }

@@ -17,6 +17,10 @@ public sealed partial class SdfMeshPathBake {
     /// background GPU work, <see cref="SdfGpuWork.Describe"/>), or <see langword="null"/> for nothing. It only reports:
     /// no mesh depends on it.</summary>
     public Func<string>? DispatchReport { get; set; }
+    /// <summary>Gets or sets what the done line reports of how the bake's GPU client priced its jobs (its rate's fit and
+    /// the price a take charges a row, <see cref="SdfMeshBakeGpuWork"/>), or <see langword="null"/> for nothing. It only
+    /// reports: no mesh depends on it.</summary>
+    internal Func<string>? PriceReport { get; set; }
     /// <summary>Gets or sets what the bake calls, on a worker, when work of its pool has finished since its last take, so
     /// a lattice may wait to be taken: the residency's background GPU work's wake (<see cref="SdfGpuWork.Wake"/>), which
     /// takes it then rather than at the next frame. Called at most once between two takes; <see langword="null"/> for
