@@ -102,10 +102,17 @@ public interface ISdfGpuWorkClient : IDisposable {
     /// <param name="readback">The bytes <see cref="SdfGpuWorkRecording.CopyToReadback"/> copied, released exactly
     /// once.</param>
     void Complete(object job, SdfGpuWorkReadback readback);
-    /// <summary>Hands a job back unanswered: recording or completion failed, the device had no room for what the job
-    /// holds, or the service is disposed before it completed. The client must not throw from this cleanup.</summary>
+    /// <summary>Hands a job back unanswered: recording or completion failed, or the service is disposed before it
+    /// completed. The client must not throw from this cleanup.</summary>
     /// <param name="job">The job.</param>
     void Abandon(object job);
+    /// <summary>Hands back a job the device had no room for before it consumed anything (<see cref="SdfGpuWorkDeferredException"/>,
+    /// a deferred memory refusal): its slot's memory is being made on the provisioning thread, and the service offers the
+    /// client a slot again within <see cref="SdfGpuWork.DeferralRetry"/>. A client that offers the same job again then
+    /// takes the memory made for it; one that gives the job up asks for it afresh later, by when the pool may have given
+    /// the memory back. By default the job is abandoned (<see cref="Abandon"/>). The client must not throw from this.</summary>
+    /// <param name="job">The job.</param>
+    void Defer(object job) => Abandon(job: job);
     /// <summary>Describes a taken job in a few <c>key=value</c> words, for the service's slow-job and device-loss lines:
     /// what kind of work it is and how much of it, so a long or hung submission names the work it was handed.</summary>
     /// <param name="job">The taken job.</param>
@@ -1183,13 +1190,19 @@ public sealed class SdfGpuWork : IDisposable {
     private void Doing(string label) {
         if (Volatile.Read(location: ref m_service) is { } service) { service.Doing = label; }
     }
+    // When a client last handed over no job because its next was priced past what was left (TryTake's hold), as an m_time
+    // timestamp, or zero for never.
+    private long m_roomWaitAt;
     // Gives back each buffer of a free slot that no job in the last window needed at its size: one no job used, and a
     // granular one whose largest use fits fewer granules, which the next job that needs it creates at its own size. A
     // free slot is the one Refill would reuse: no job in flight and its last readback released (Slot.IsFree), so no job
-    // and no client reads what goes.
+    // and no client reads what goes. Nothing goes while a client's next job has waited for room within the window: a
+    // service starved of room takes a job every few seconds, and one that gave its buffers back between them made a heap
+    // for every job (11-26 ms creations and a deferral each on Direct3D 12) and never saw the room it waited for go to work.
     private void ReleaseIdle() {
         var now = m_time.GetTimestamp();
         var window = ((long)(IdleSeconds * m_time.TimestampFrequency));
+        var waiting = ((m_roomWaitAt != 0L) && ((now - m_roomWaitAt) < window));
 
         foreach (var slot in m_slots) {
             if (!slot.IsFree || (slot.Held.Count == 0)) { continue; }
@@ -1197,6 +1210,10 @@ public sealed class SdfGpuWork : IDisposable {
                 var held = slot.Held[at];
 
                 if ((now - held.WindowStart) < window) { continue; }
+                if (waiting) {
+                    held.WindowStart = now;
+                    continue;
+                }
                 if ((held.WindowBytes == 0UL) || ((held.Sizing == GpuBufferSizing.Granule) && (held.Buffer.SizeBytes > GpuFittedBuffer.AllocationSize(GpuBufferSizing.Granule, 0, held.WindowBytes)))) {
                     Release(held: held);
                     slot.Held.RemoveAt(index: at);
@@ -1439,6 +1456,7 @@ public sealed class SdfGpuWork : IDisposable {
             if (!owed && (waiting is not null)) { _ = m_waiting.Remove(waiting); }
         }
         held = (allowance.Queued && (estimate > 0.0));
+        if (held) { m_roomWaitAt = m_time.GetTimestamp(); }
         if (owed && !held) { m_owedFirst = 0; }
         client = null;
         if (!held) { estimate = 0.0; }
@@ -1477,7 +1495,7 @@ public sealed class SdfGpuWork : IDisposable {
                 // nothing is handed back; a refusal after it consumed state faults the service instead of losing that.
                 recorder.EndDebugGroup(commandBufferHandle: commandBuffer);
                 recorder.EndCommandBuffer(commandBufferHandle: commandBuffer);
-                client.Abandon(job: job);
+                client.Defer(job: job);
                 m_deferrals++;
 
                 var now = m_time.GetTimestamp();

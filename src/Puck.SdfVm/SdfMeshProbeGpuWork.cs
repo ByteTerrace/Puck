@@ -52,10 +52,14 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
     // allowance and measured a fraction of it, and the work took a third of the share it was granted.
     // Each kind keeps one rate a path (RateOf): the software walk and the ray-query variant cost a unit tens of times
     // apart, and one rate fed by both prices whichever runs after a scene change (the walk until its top level stands) by
-    // what the other measured.
+    // what the other measured. A trace's unit is an origin, which no prediction prices (its rays meet as much of the scene
+    // as stands about it, and the scene grows as a world lands: 8.84 M triangles past the 17 K the first traces met), so a
+    // mean-following trace rate priced a job of 8192 origins at 11.8 ms that ran 317 ms and held the queue for twenty
+    // frames. The trace rates rise at once to a costlier measurement and fall back by SdfGpuWorkRate.Fall, so one long trace
+    // cuts the next ones short.
     private readonly SdfGpuWorkRate[] m_rates = [
-        new(priorSecondsPerUnit: SdfMeshProbeDepth.HitCount * 1e-8, rise: SdfGpuWorkRate.Fall),
-        new(priorSecondsPerUnit: SdfMeshProbeDepth.HitCount * 1e-8, rise: SdfGpuWorkRate.Fall),
+        new(priorSecondsPerUnit: SdfMeshProbeDepth.HitCount * 1e-8),
+        new(priorSecondsPerUnit: SdfMeshProbeDepth.HitCount * 1e-8),
         new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
         new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
         new(priorSecondsPerUnit: 1e-8, rise: SdfGpuWorkRate.Fall),
@@ -884,7 +888,9 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
         // job the device has no room for is handed back whole.
         var originBytes = (ulong)query.Origins.Length * 16;
         var originTable = recording.HostBuffer(part: "origins", bytes: originBytes, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit);
-        var hits = recording.DeviceBuffer(part: "hits", bytes: bytes + 4 + partialBytes, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit);
+        // In granules, so a slot whose jobs grow a little each (a trace cut to a rising allowance) keeps one buffer across
+        // them rather than making a heap for every step.
+        var hits = recording.DeviceBuffer(part: "hits", bytes: bytes + 4 + partialBytes, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Granule);
         var identities = recording.DeviceBuffer(part: "identities", bytes: 8, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit);
         var input = compute ? recording.HostBuffer(part: "input", bytes: (ulong)MemoryMarshal.AsBytes(query.Input.Span).Length, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit) : null;
         var lighting = compute ? recording.HostBuffer(part: "lighting", bytes: (ulong)MemoryMarshal.AsBytes(query.Lighting.AsSpan()).Length, usage: GpuBufferUsage.Storage, sizing: GpuBufferSizing.Fit) : null;
@@ -1314,6 +1320,34 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 return;
             }
             if (query.Step is { } lost) { Lose(step: lost); }
+        }
+        query.Scene.Dispose();
+        query.Answer.TrySetCanceled();
+    }
+    /// <inheritdoc/>
+    /// <remarks>A query handed back before it recorded anything is offered again ahead of every other query, its answer
+    /// still owed: cancelled, its coordinator listed again only on a later grant, seconds on, by when the pool had given
+    /// back the 64 MiB block its hits were made in, so a starved device deferred the same trace for good (the RTX 2060's
+    /// waystation and highland boots never settled). A publish step goes back as <see cref="Abandon"/> sends it, and a
+    /// structure build or a record read is abandoned.</remarks>
+    public void Defer(object job) {
+        if ((job is not Job query) || (query.Step is not null) || (query.RecordSlots is not null)) {
+            Abandon(job: job);
+            return;
+        }
+        lock (m_gate) {
+            Land(query: query);
+            if (!m_stopping && !m_disposed) {
+                query.Exclusive = false;
+                query.Serial = 0L;
+                query.Top = null;
+                var behind = m_pending.ToArray();
+
+                m_pending.Clear();
+                m_pending.Enqueue(item: query);
+                foreach (var queued in behind) { m_pending.Enqueue(item: queued); }
+                return;
+            }
         }
         query.Scene.Dispose();
         query.Answer.TrySetCanceled();
