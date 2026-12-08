@@ -231,6 +231,38 @@ bool sdfPreviousPoint(uint record, SdfVisibility visibility, float3 currentPoint
     previousPoint = (currentPoint + motion);
     return true;
 }
+// sdfPreviousPoint for a point of a record's hit other than its raster sample, such as a mirror ray's crossing of the
+// hit's tangent plane (sdf-reflection-march.hlsli). The plane holds the sample's displacement, which a rotating, skinned
+// or bent triangle does not share across its pixel, so a moved draw's displacement is found at the crossing itself from
+// its triangle (sdfMeshTriangleMotion), as the surface pass finds the sample's.
+bool sdfPreviousPointAt(uint record, SdfVisibility visibility, float3 crossing, out float3 previousPoint) {
+    previousPoint = crossing;
+    if (!sdfVisibilityHit(visibility)) {
+        return false;
+    }
+    uint draw = sdfVisibilitySource(visibility.identity);
+    SdfMeshHit hit;
+    if (draw >= passGroup.meshDraws) {
+        return false;
+    }
+    if (sdfMeshDrawUnmoved(sdfMeshRecord(draw))) {
+        return true;
+    }
+    if (!sdfMeshResolveHit(draw, sdfVisibilityRecordBuffer[record + SdfVisibilityTriangleWord], hit)) {
+        return false;
+    }
+    uint first = (3u * hit.triangleIndex);
+    float3 a, b, c, na, nb, nc;
+    float3 weights;
+    float3 motion;
+    sdfMeshWorldTriangle(hit.record, first, a, b, c, na, nb, nc);
+    bool weighted = sdfMeshBarycentric(a, b, c, crossing, weights);
+    if (!sdfMeshTriangleMotion(hit.record, first, a, b, c, float4(weights, (weighted ? 1.0 : 0.0)), motion)) {
+        return false;
+    }
+    previousPoint = (crossing + motion);
+    return true;
+}
 // A view's camera rows, as SdfFrameBlock.WritePreviousView lays them: position and validity, right and tan(fov / 2),
 // up and aspect, forward, render extent and jitter in render pixels, then the near distance and the unjittered frustum
 // offset. Projects a point, given relative to the view's eye, into the view's unjittered render pixels: continuous

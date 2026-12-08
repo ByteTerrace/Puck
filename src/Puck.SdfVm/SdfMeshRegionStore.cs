@@ -402,12 +402,19 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
         lock (m_gate) {
             if (m_disposed) { return; }
             marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
+            // Invariant: a plan owes an upload-carried copy (a compaction's moves, a grown or replaced region's carry)
+            // only while a slot is free to carry it, so the first upload to open records it (RecordOwed) before any
+            // pass reads the words it moves; one free slot carries every copy the frame's plans owe, in one flush. A plan
+            // runs on a pack worker, which polls no retirement, so it reads the slots the frame thread's service and the
+            // uploads left. With none free it moves nothing, and the region neither grows nor shrinks: its meshes wait a
+            // plan.
+            m_mayOweCopies = (m_freeUploadSlots.Count > 0);
             PrepareLimit();
             m_measurer = null;
             measured = ((measures && (planner is not null)) ? BeginMeasures(planner: planner) : 0);
             marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
             try {
-                m_arena.Plan(priorityOf: (m_priorityOf ??= PriorityOf));
+                m_arena.Plan(mayMove: m_mayOweCopies, priorityOf: (m_priorityOf ??= PriorityOf));
             } finally {
                 // The epoch stays the planner's for the rest of its staging (RankLanding reads it); only this plan's
                 // ranks measure through m_measurer.
@@ -423,6 +430,8 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
     // The parts of a plan its diagnostic line names: the limit and the staging's new measures, the arena's placing (each
     // placed mesh's priority measured), and applying the placements to the region and the residencies.
     private static readonly string[] PlanSteps = ["measure", "place", "apply"];
+    // Whether the plan in progress may owe an upload-carried copy (Plan's invariant).
+    private bool m_mayOweCopies = true;
     // The residency whose own staging runs the plan in progress, or null; the epoch the latest measuring plan began,
     // which every measure in that staging is stamped with; the residencies' uses named since their staging last
     // measured; and the arena's rank of a mesh, made once.
@@ -499,7 +508,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
         // plan emptied fits too, to the least region, so a region whose meshes all left gives its buffer back. A
         // forgetting owes a fit wherever it ran (ForgetArenaMeshes).
         m_fitOwed |= (m_arena.Moved.Count > 0);
-        if (m_fitOwed && !m_arena.HoldsMoveSources) {
+        if (m_fitOwed && !m_arena.HoldsMoveSources && m_mayOweCopies) {
             m_fitOwed = false;
             Fit(bytes: (((ulong)m_arena.Words) * sizeof(uint)));
         }
@@ -792,6 +801,8 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             if (!m_region.OwesMoves && !m_region.OwesCarry) { return false; }
             // An upload slot whose upload has completed since the last service comes back before the take.
             if ((m_freeUploadSlots.Count == 0) && (m_retired.Count > 0)) { m_retired.Poll(timeline: m_device.Services.QueueSubmitter.Timeline, release: static replaced => replaced.Dispose()); }
+            // Plan owes such a copy only while a slot is free, so a miss here breaks its invariant: the copy waits for the
+            // next upload while this one's passes may read the words it moves. Counted, so a reading shows it.
             if (!m_freeUploadSlots.TryPop(result: out var slot)) {
                 m_moveSlotMisses++;
                 return false;

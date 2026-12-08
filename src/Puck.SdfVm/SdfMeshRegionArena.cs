@@ -473,7 +473,9 @@ public sealed class SdfMeshRegionArena : IDisposable {
     /// <param name="priorityOf">How a named mesh ranks among those the plan places: the pixels a metre its nearest draw
     /// covers at its demand, higher first (<see cref="SdfMeshPriorityOrder"/>); <see langword="null"/> places them in the
     /// order they were named.</param>
-    public void Plan(Func<SdfMesh, float>? priorityOf = null) {
+    /// <param name="mayMove">Whether the plan may move placed meshes (compact): false while no copy could carry the moves
+    /// to the device before a reader reads their new words (the store's upload slots).</param>
+    public void Plan(Func<SdfMesh, float>? priorityOf = null, bool mayMove = true) {
         var changes = m_placementChanges;
 
         m_placed.Clear(); m_moved.Clear(); m_movedFrom.Clear(); m_forgotten.Clear();
@@ -495,7 +497,7 @@ public sealed class SdfMeshRegionArena : IDisposable {
 
         // Compaction waits for the copies of the moves before it, whose words a new move must not take.
         // One that moved nothing is not tried again until a placement changes.
-        if (!HoldsMoveSources && (m_placementChanges != m_stuckAtChanges) && (packedFits || (FreeWordsCost && Sparse())) && !Compact(fitRefused: packedFits)) {
+        if (mayMove && !HoldsMoveSources && (m_placementChanges != m_stuckAtChanges) && (packedFits || (FreeWordsCost && Sparse())) && !Compact(fitRefused: packedFits)) {
             m_stuckAtChanges = m_placementChanges;
         }
         Changed = (m_placementChanges != changes);

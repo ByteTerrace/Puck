@@ -14,6 +14,11 @@ public sealed partial class SdfMeshRegionStore {
     // so no plan places a mesh the region has no room for yet; when memory was refused rather than only deferred, the
     // grant also presses the bakes' budgets to it.
     private void PrepareLimit() {
+        // A plan that may owe no upload-carried copy (Plan) places nothing past what the region holds, so it grows nothing.
+        if (!m_mayOweCopies) {
+            SetArenaLimit(limitBytes: m_region.ByteCount);
+            return;
+        }
         if (HoldsGrowth()) {
             if (m_heldGrowthDeferred) {
                 SetArenaLimit(limitBytes: m_region.ByteCount);

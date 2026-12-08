@@ -166,7 +166,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
 
         var mostWork = allowance.UnitsWithin(most: long.MaxValue, rate: m_rate);
         var held = 0L;
-        job = TryResume(field, mostWork, allowance.Queued, owed, ref held);
+        job = TryResume(field, mostWork, allowance.Queued, owed, allowance.Seconds, ref held);
         if (job is null) {
             ref var pending = ref (owed ? ref m_owedSampling : ref m_backgroundSampling);
             var price = Price;
@@ -177,7 +177,7 @@ internal sealed partial class SdfMeshBakeGpuWork : ISdfGpuWorkClient {
                     glyphAtlas: m_tables.GlyphAtlasContent, exact: allowance.Exact)) {
                 var waits = ((heldWork == 0L) ? held : heldWork);
 
-                estimatedSeconds = m_rate.SecondsOf(units: ((waits == 0L) ? 0L : Math.Max(val1: waits, val2: m_rate.LeastUnits(most: long.MaxValue))));
+                estimatedSeconds = m_rate.SecondsOf(units: ((waits == 0L) ? 0L : Math.Max(val1: waits, val2: m_rate.LeastUnits(most: long.MaxValue, span: allowance.Seconds))));
                 return false;
             }
             job = batch.SplitSampleWork == 0L ? batch : (pending = new Sampling(field, batch, price)).Take(mostWork);

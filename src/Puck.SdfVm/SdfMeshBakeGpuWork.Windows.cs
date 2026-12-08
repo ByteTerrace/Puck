@@ -14,16 +14,16 @@ internal sealed partial class SdfMeshBakeGpuWork {
     private static SdfMeshBakeBatch DispatchOf(object job) =>
         job is BakeWindow window ? window.Batch : (SdfMeshBakeBatch)job;
 
-    private BakeWindow? TryResume(SdfProgram field, long work, bool queued, bool owed, ref long held) =>
-        TryResume(ref m_owedSampling, field, work, queued, owed, ref held) ??
-        TryResume(ref m_backgroundSampling, field, work, queued, owed, ref held);
+    private BakeWindow? TryResume(SdfProgram field, long work, bool queued, bool owed, double span, ref long held) =>
+        TryResume(ref m_owedSampling, field, work, queued, owed, span, ref held) ??
+        TryResume(ref m_backgroundSampling, field, work, queued, owed, span, ref held);
 
     // A program that shares the lattice's field (SdfProgram.SharesField: an edit to appearance or shading alone) samples
     // what the windows already answered sampled, so the lattice resumes under it; only another field cancels it, once
     // the windows in flight have answered. Each take hands out the lattice's next window while any is left, whatever
     // windows of it are still in flight: the windows are disjoint ranges of one lattice, so each frame's allowance queues
     // its own windows rather than one window a round trip through the queue.
-    private BakeWindow? TryResume(ref Sampling? pending, SdfProgram field, long work, bool queued, bool owed, ref long held) {
+    private BakeWindow? TryResume(ref Sampling? pending, SdfProgram field, long work, bool queued, bool owed, double span, ref long held) {
         if (pending is null) { return null; }
         if (pending.Finished) {
             pending = null;
@@ -36,8 +36,9 @@ internal sealed partial class SdfMeshBakeGpuWork {
         }
         if (!pending.Untaken || (owed && !owesFrame)) { return null; }
         if (queued && work < pending.LogicalBatch.SplitSampleWork) {
-            // The window the hold drains the queue for is the least the rate sizes, which its price must name.
-            held = Math.Max(val1: pending.LogicalBatch.SplitSampleWork, val2: m_rate.LeastUnits(most: long.MaxValue));
+            // The window the hold drains the queue for is the least the rate sizes to the take's span, which its price must
+            // name.
+            held = Math.Max(val1: pending.LogicalBatch.SplitSampleWork, val2: m_rate.LeastUnits(most: long.MaxValue, span: span));
             return null;
         }
         return pending.Take(work);

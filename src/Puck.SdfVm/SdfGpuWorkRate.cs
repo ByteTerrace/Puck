@@ -189,15 +189,29 @@ public sealed class SdfGpuWorkRate {
     // its units cost time, which more of them add to a job already past the span. A relight's rays cost what their scene
     // does, so the proportional test may never pass, and on the RTX 2060 jobs doubled to 8192 origins that ran 60 to
     // 170 ms; a job whose fixed part fills the span takes about the same time at any size and keeps growing.
+    // The size outran is remembered (m_outranUnits) while the fit explores, so a smaller job answering later does not
+    // double back up to it.
     private long LeastUnitsLocked(long bound, double span) {
         if ((m_fit is null) || !m_exploring || (m_lastUnits <= 0L)) { return 1L; }
         if ((m_previousUnits > 0L) && (m_lastUnits > m_previousUnits) && (m_previousSeconds > 0.0)) {
             var grew = (m_lastSeconds / m_previousSeconds);
 
-            if ((grew >= (ProportionalShare * ((double)m_lastUnits / m_previousUnits))) || ((m_lastSeconds > span) && (grew >= OutranGrowth))) { return 1L; }
+            if (grew >= (ProportionalShare * ((double)m_lastUnits / m_previousUnits))) { return 1L; }
+            // Only a rate of one feature stops so: a rate of several (the bake's windows) explores toward the line its
+            // features make, and its windows' fixed part, which fills a small span, must not hold them small.
+            if ((m_exchange.Length == 0) && (m_lastSeconds > span) && (grew >= OutranGrowth)) {
+                m_outranUnits = ((m_outranUnits == 0L) ? m_lastUnits : Math.Min(val1: m_outranUnits, val2: m_lastUnits));
+                return 1L;
+            }
         }
-        return Math.Min(val1: bound, val2: ((m_lastUnits > (long.MaxValue / 2L)) ? long.MaxValue : (2L * m_lastUnits)));
+
+        var doubled = Math.Min(val1: bound, val2: ((m_lastUnits > (long.MaxValue / 2L)) ? long.MaxValue : (2L * m_lastUnits)));
+
+        return (((m_outranUnits != 0L) && (doubled >= m_outranUnits)) ? 1L : doubled);
     }
+    // The fewest units a job held that outran its span and took OutranGrowth of the smaller job's time while the fit
+    // explored, zero for none; cleared once the fit stops exploring (Read).
+    private long m_outranUnits;
     // The share of a larger job's unit ratio its time must grow by to show that its units carry its cost (LeastUnitsLocked).
     private const double ProportionalShare = 0.75;
     // The growth of a larger job's time over the smaller one's that, past the span, shows its units cost time (LeastUnitsLocked).
@@ -309,6 +323,7 @@ public sealed class SdfGpuWorkRate {
         var floor = ((m_sumUnits > 0.0) ? (0.5 * (m_sumSeconds / m_sumUnits)) : 0.0);
 
         m_exploring = (m_measured && (!fit.Trusted || (unit < floor)));
+        if (!m_exploring) { m_outranUnits = 0L; }
         m_fixed = coefficients[0];
         if ((m_exploring || !(perUnit > 0.0)) && (floor > perUnit)) {
             perUnit = floor;

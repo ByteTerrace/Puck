@@ -26,8 +26,9 @@
 // interpolates its corners' frames by, so views never poses the triangle again. Past the barycentric plane lies the
 // motion plane, two words a pixel (sdfVisibilityMotionWord): where a hit's point stood in the preceding consumed frame, as
 // its displacement since (sdfVisibilityPackMotion), which the surface pass finds from the triangle it already placed
-// (sdfMeshTriangleMotion), so the resolve, the reflections and the debug views read the previous point and never place the
-// triangle again. A plane keeps each record on its own 32-byte sector; the storage is SDF_VISIBILITY_PIXEL_WORDS a pixel
+// (sdfMeshTriangleMotion), so the resolve and the debug views read the previous point of a raster sample and never place
+// the triangle again (the reflections, which reproject a crossing elsewhere in the pixel, place a moved draw's triangle
+// there, sdfPreviousPointAt). A plane keeps each record on its own 32-byte sector; the storage is SDF_VISIBILITY_PIXEL_WORDS a pixel
 // (SdfWorldPackage.VisibilityPixelByteLength).
 //
 // The identity names what the pixel sees: its kind (SDF_VISIBILITY_KIND_*) above SDF_VISIBILITY_KIND_SHIFT and its

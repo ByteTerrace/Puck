@@ -559,7 +559,7 @@ SdfReflectAnswer sdfReflectAlong(float4 rows[6], ViewportData view, uint viewInd
     float4 sum;
 
     if (!sdfVisibilityHit(hitVisibility) || (dot(hitNormal, direction) > 0.0) ||
-        !sdfPreviousPoint(hitRecord, hitVisibility, hitPoint, previousPoint) ||
+        !sdfPreviousPointAt(hitRecord, hitVisibility, hitPoint, previousPoint) ||
         !sdfReflectRead(previousPoint, travelled, roughness, 3.402823e+38, radius, visible, sum)) {
         return none;
     }

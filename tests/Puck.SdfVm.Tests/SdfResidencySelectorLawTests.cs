@@ -649,8 +649,11 @@ public sealed class SdfResidencySelectorLawTests {
 
         Assert.Contains(expectedSubstring: "exploring", actualString: rate.Describe());
         // A job that outran the span and took longer than the smaller one grows no more; under an unbounded span it does.
-        Assert.Equal(expected: 1L, actual: rate.LeastUnits(most: long.MaxValue, span: 0.004));
         Assert.Equal(expected: 8_000L, actual: rate.LeastUnits(most: long.MaxValue));
+        Assert.Equal(expected: 1L, actual: rate.LeastUnits(most: long.MaxValue, span: 0.004));
+        // A smaller job answering afterwards does not double back up to the size that outran the span.
+        rate.Observe(units: 2_000L, seconds: 0.026);
+        Assert.Equal(expected: 1L, actual: rate.LeastUnits(most: long.MaxValue, span: 0.004));
     }
     [Fact]
     public void ARateWhoseJobsCostTheirUnitsStopsGrowingPastTheSpan() {
