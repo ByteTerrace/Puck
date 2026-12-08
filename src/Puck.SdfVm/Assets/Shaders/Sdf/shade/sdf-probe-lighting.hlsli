@@ -2,21 +2,15 @@
 #define SDF_PROBE_LIGHTING_HLSLI
 #include "sdf-probe-trace.hlsli"
 #include "sdf-probe-radiance-rays.hlsli"
-struct ProbePass {
-    float4 meshIrradianceLevels[3];
-    float4 meshIrradianceSpacings[3];
-    uint meshIrradianceEpoch;
-};
-static ProbePass passGroup;
+// The volume's levels, read from the lighting rows in place at whatever level a reader computes (sdf-mesh-irradiance.hlsli).
+#define SDF_MESH_IRRADIANCE_LEVEL(level) sdfProbeLighting[3u + (2u * (level))]
+#define SDF_MESH_IRRADIANCE_SPACING(level) sdfProbeLighting[4u + (2u * (level))]
+static uint sdfProbeLightingEpoch;
 // The relight reads the volume only as the current lighting epoch left it (sdfMeshIrradianceHolds).
-#define SDF_MESH_IRRADIANCE_EPOCH passGroup.meshIrradianceEpoch
+#define SDF_MESH_IRRADIANCE_EPOCH sdfProbeLightingEpoch
 #include "sdf-mesh-irradiance.hlsli"
 void sdfProbeLightingSetup() {
-    [unroll] for (uint level = 0; level < 3; level++) {
-        passGroup.meshIrradianceLevels[level] = sdfProbeLighting[3 + 2 * level];
-        passGroup.meshIrradianceSpacings[level] = sdfProbeLighting[4 + 2 * level];
-    }
-    passGroup.meshIrradianceEpoch = (uint)sdfProbeLighting[SDF_PROBE_RELIGHT_EPOCH_ROW].z;
+    sdfProbeLightingEpoch = (uint)sdfProbeLighting[SDF_PROBE_RELIGHT_EPOCH_ROW].z;
 }
 // Whether a ray reaches `reach` unblocked; `toward` a point light at that distance, past the solid that holds it.
 bool probeClear(float3 positionWorld, float3 direction, float reach, uint lane, bool toward) {

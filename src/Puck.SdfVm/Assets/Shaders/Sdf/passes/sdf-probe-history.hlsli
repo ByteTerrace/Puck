@@ -184,7 +184,7 @@ bool sdfProbeHistoryHolds(float3 pushed, uint chosen) {
         return false;
     }
 
-    int3 low = passGroup.meshIrradianceLevels[chosen].xyz;
+    int3 low = SDF_MESH_IRRADIANCE_LEVEL(chosen).xyz;
     float3 unclamped = ((pushed / sdfMeshIrradianceSpacing(chosen)) - 0.5);
     bool held = (all(unclamped >= (float3)low) && all(unclamped < (float3)(low + sdfMeshIrradianceDims(chosen) - 1)));
 
@@ -193,7 +193,7 @@ bool sdfProbeHistoryHolds(float3 pushed, uint chosen) {
         int3 dims = sdfMeshIrradianceDims(finer);
 
         if ((finer < chosen) && all(spacing > 0.0) && all(dims > 0)) {
-            held = (held && (sdfMeshIrradianceBeyond(pushed, spacing, passGroup.meshIrradianceLevels[finer].xyz, dims) > sdfMeshIrradianceReach(spacing)));
+            held = (held && (sdfMeshIrradianceBeyond(pushed, spacing, SDF_MESH_IRRADIANCE_LEVEL(finer).xyz, dims) > sdfMeshIrradianceReach(spacing)));
         }
     }
     return held;

@@ -10,11 +10,20 @@
 #include "../field/sdf-octahedral.hlsli"
 #include "Shared/component.hlsli"
 
+// A level's window row (first cell in xyz, packed dims in w) and spacing row (spacing in xyz; the finest level's w holds
+// the floor), read at a computed level: from the pass block by default, a constant buffer a computed index reads in
+// place. A kernel holding the rows elsewhere defines both first: copied into a thread-private array, a computed index
+// would keep the array in thread memory for the kernel's life (sdf-probe-lighting.hlsli reads its lighting rows).
+#ifndef SDF_MESH_IRRADIANCE_LEVEL
+#define SDF_MESH_IRRADIANCE_LEVEL(level) passGroup.meshIrradianceLevels[(level)]
+#define SDF_MESH_IRRADIANCE_SPACING(level) passGroup.meshIrradianceSpacings[(level)]
+#endif
+
 // The volume's floor (SdfMeshIrradianceParameters.Floor): the lighting epoch its latest withdrawal of light started, plus
 // one, or zero for none. Carried in the fourth lane of the finest level's spacing, in the views' pass block
 // (SdfFrameBlock.WriteMeshIrradiance) and in the probe kernels' lighting rows (SdfMeshProbeRelight.FloorRow) alike.
 uint sdfMeshIrradianceFloor() {
-    return (uint)passGroup.meshIrradianceSpacings[0].w;
+    return (uint)SDF_MESH_IRRADIANCE_SPACING(0u).w;
 }
 // Whether a probe relit under the epoch its key word carries stands at or past the floor: within half the epoch's range
 // after it. Exact, never aliased: every probe a reader reaches, and the floor, lie within one epoch era, a quarter of
@@ -273,10 +282,10 @@ float sdfMeshProbeDepthVisibility(uint address, float3 toward, bool bounded, boo
 // A level's probe spacing along each axis, zero for a level not published, and its window: first cell and probes along
 // each axis.
 float3 sdfMeshIrradianceSpacing(uint level) {
-    return passGroup.meshIrradianceSpacings[level].xyz;
+    return SDF_MESH_IRRADIANCE_SPACING(level).xyz;
 }
 int3 sdfMeshIrradianceDims(uint level) {
-    uint packed = (uint)passGroup.meshIrradianceLevels[level].w;
+    uint packed = (uint)SDF_MESH_IRRADIANCE_LEVEL(level).w;
     return int3((packed & 1023u), ((packed >> 10) & 1023u), ((packed >> 20) & 1023u));
 }
 // A level's first slot in the volume: its slots follow the finer levels' windows.
@@ -537,7 +546,7 @@ uint sdfMeshIrradianceChosen(float3 pushed) {
 
         if (!held && all(levelSpacing > 0.0) && all(levelDims > 0)) {
             chosen = level;
-            held = (sdfMeshIrradianceBeyond(pushed, levelSpacing, passGroup.meshIrradianceLevels[level].xyz, levelDims) <= 0.0);
+            held = (sdfMeshIrradianceBeyond(pushed, levelSpacing, SDF_MESH_IRRADIANCE_LEVEL(level).xyz, levelDims) <= 0.0);
         }
     }
     return chosen;
@@ -583,7 +592,7 @@ SdfMeshProbes sdfMeshProbesAtComplete(float3 position, float3 normal, out bool c
         if (bounded && attempt > chosen && !cold) { continue; }
         uint level = bounded ? attempt : (attempt == SDF_MESH_IRRADIANCE_LEVELS ? chosen : 0u);
         float3 spacing = sdfMeshIrradianceSpacing(level);
-        int3 low = passGroup.meshIrradianceLevels[level].xyz;
+        int3 low = SDF_MESH_IRRADIANCE_LEVEL(level).xyz;
         int3 dims = sdfMeshIrradianceDims(level);
 
         if (!all(spacing > 0.0) || any(dims <= 0) || (attempt > SDF_MESH_IRRADIANCE_LEVELS && chosen == 0u)) {
