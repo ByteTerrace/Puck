@@ -105,8 +105,10 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     // The shared table: it keeps every slot's last packed transform across frames, so an owner at rest costs nothing.
     private DynamicTransform[] m_transforms;
     private int m_programSlots;
-    // The copies' root rows the table was laid for, past the program's slots (ResizesTable).
+    // The copies' root rows the table was laid for, past the program's slots (ResizesTable), and the copies the last pack
+    // seated (PackTransforms).
     private int m_tableRoots;
+    private int m_packedRoots;
 
     // The copies and template slots every frame publishes, rewritten in place, and the journal of the copies each pack
     // changed (another copy at an index, the copy at an index on another root slot or at another revision), which the dresser and the bake
@@ -743,6 +745,17 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
             position += copies.Count;
         }
+        // The root rows of copies the last pack seated that are gone park again, so the table past the copies holds what
+        // a table laid for them alone would: its content is a function of the copies standing, whatever came before.
+        var rootsEnd = Math.Min(val1: (m_programSlots + m_packedRoots), val2: m_transforms.Length);
+        var parked = new DynamicTransform(Position: ParkPosition, Orientation: Quaternion.Identity);
+
+        for (var root = (m_programSlots + copyCount); (!everything && !repack && (root < rootsEnd)); root++) {
+            if (m_transforms[root] == parked) { continue; }
+            m_transforms[root] = parked;
+            m_moved.Owe(count: 1, start: root);
+        }
+        m_packedRoots = copyCount;
         if (repack) {
             m_moved.CompleteRepack(
                 current: m_transforms,
@@ -759,7 +772,10 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     // never named by a slot or a draw.
     private bool ResizesTable(int rows) {
         if ((rows <= m_transforms.Length) && (m_transforms.Length <= Math.Max(val1: (4 * rows), val2: LeastTableRows))) { return false; }
+        var held = m_transforms.Length;
+
         Array.Resize(array: ref m_transforms, newSize: checked(rows + (rows / 2)));
+        if (m_transforms.Length > held) { m_transforms.AsSpan(start: held).Fill(value: new DynamicTransform(Position: ParkPosition, Orientation: Quaternion.Identity)); }
         return true;
     }
     // The rows a table keeps room for whatever few it needs (ResizesTable).

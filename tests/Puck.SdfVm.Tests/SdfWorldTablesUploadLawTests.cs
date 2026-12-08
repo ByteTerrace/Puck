@@ -899,9 +899,12 @@ public sealed partial class SdfWorldTablesUploadLawTests {
         Assert.Equal(expected: pools, actual: rig.Gpu.PoolsCreated.Count);
     }
 
-    private static SdfProgram Program(Vector3 albedo, float radius = 1f) {
+    // A sphere, placed by the dynamic slot `slots - 1` when `slots` is positive, so the program reads that many slots
+    // (SdfProgram.RequiredDynamicTransformCapacity).
+    private static SdfProgram Program(Vector3 albedo, float radius = 1f, int slots = 0) {
         var builder = new SdfProgramBuilder();
 
+        if (slots > 0) { _ = builder.TransformDynamic(slot: (slots - 1)); }
         builder.Sphere(
             material: builder.AddMaterial(material: new SdfMaterial(Albedo: albedo)),
             radius: radius
@@ -998,7 +1001,7 @@ public sealed partial class SdfWorldTablesUploadLawTests {
             };
         }
         // Uploads the program again into the same tables, as a rebuilt scene does.
-        public void UploadProgram(bool changedGeometry = false) => Engine.UploadProgram(program: (changedGeometry ? Program(albedo: Vector3.One, radius: 2f) : m_program));
+        public void UploadProgram(bool changedGeometry = false, int slots = 0) => Engine.UploadProgram(program: (changedGeometry ? Program(albedo: Vector3.One, radius: 2f, slots: slots) : m_program));
         // Drops the engine and builds another on the same device, as an owner does after a device loss.
         public void Rebuild() {
             Engine.Dispose();

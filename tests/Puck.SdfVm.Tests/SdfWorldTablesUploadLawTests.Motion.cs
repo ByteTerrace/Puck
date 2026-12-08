@@ -119,9 +119,10 @@ public sealed partial class SdfWorldTablesUploadLawTests {
         rig.Render(time: 0f, meshDraws: Draws(a: movedFirst, b: movedSecond));
         Assert.Equal(expected: 0UL, actual: rig.Gpu.BufferCopyBytesInto(part: HistoryPart));
     }
-    // A slot that changed owner has no previous pose of its own: changed program geometry in the same tables seeds every
-    // previous row, a reseated slot seeds its own, and an ordinary move beside it keeps its motion. The pose revisions
-    // move only on an upload that changes a pose.
+    // A slot that changed owner has no previous pose of its own: changed program geometry in the same tables seeds the
+    // previous rows of the slots the program reads, a reseated slot seeds its own, and an ordinary move beside them (a row
+    // past the program's slots included, as a rigid copy's root is) keeps its motion. The pose revisions move only on an
+    // upload that changes a pose.
     [Fact]
     public void AProgramUploadAndAReseatedSlotSeedTheirPreviousPosesWithoutARebuild() {
         using var rig = new Rig(slots: 4);
@@ -155,9 +156,12 @@ public sealed partial class SdfWorldTablesUploadLawTests {
         Assert.NotEqual(expected: before, actual: Current());
 
         rig.Move(slot: 1);
-        rig.UploadProgram(changedGeometry: true);
+        rig.Move(slot: 3);
+        rig.UploadProgram(changedGeometry: true, slots: 2);
         rig.Render(time: 0f);
-        Assert.Equal(expected: Current(), actual: Previous());
+        Assert.Equal(expected: Row(table: Current(), slot: 0), actual: Row(table: Previous(), slot: 0));
+        Assert.Equal(expected: Row(table: Current(), slot: 1), actual: Row(table: Previous(), slot: 1));
+        Assert.NotEqual(expected: Row(table: Current(), slot: 3), actual: Row(table: Previous(), slot: 3));
         Assert.Equal(expected: (still + 3), actual: rig.Engine.PoseRevision);
     }
     // A draw is continuous by identity, not by index: a list reordered at the same count, or a new draw at an index

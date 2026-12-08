@@ -55,10 +55,20 @@ public sealed partial class SdfWorldTables {
         m_shadowDensitySignature = ShadowDensitySignatureOf(program: program);
         m_requiredDynamicTransformCapacity = program.RequiredDynamicTransformCapacity;
         if (programChanged) { m_programRevision++; }
-        // A rebuild that gives a dynamic slot another owner is the producer's to say: the frame that adopts the program
-        // repacks the transform table and reseats exactly the rows whose owner or pose changed
-        // (SdfMovedTransforms.BeginRepack), which seeds those rows' history and their draws' alone.
-        if (geometryChanged) { m_programGeometryRevision++; }
+        if (geometryChanged) {
+            m_programGeometryRevision++;
+            // Changed instructions or bindings may give any slot the program reads another owner, which no journal
+            // proves absent (a producer may assign its slots anew, or seat a new owner on a departed one's pose), so the
+            // program's slots start a new history: their previous rows are seeded and the draws riding them cut. The
+            // rows past them (rigid copies' roots, which no program names) keep theirs; a copy seated on another root
+            // carries another identity, which cuts its draws' history itself (SdfMeshHistory.Observe).
+            var slots = program.RequiredDynamicTransformCapacity;
+
+            if (slots > 0) {
+                m_reseatedTransforms.Add(length: slots, start: 0);
+                m_programSlotCut = Math.Max(val1: m_programSlotCut, val2: slots);
+            }
+        }
         ReconfigureWork();
     }
 

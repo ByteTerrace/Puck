@@ -43,6 +43,8 @@ public sealed partial class SdfWorldTables {
     private readonly GpuUploadRuns m_meshTransformChanges = new(capacity: GpuRegion.MaxCopyRuns);
 
     private int m_meshCutTransformCount;
+    // The slots a program geometry change cut whose draws the next committed mesh staging has yet to cut (UploadProgram).
+    private int m_programSlotCut;
     private bool m_meshTransformCutsAll;
 
     private readonly GpuUploadRuns m_meshTransformReseats = new(capacity: GpuRegion.MaxCopyRuns);
@@ -55,10 +57,10 @@ public sealed partial class SdfWorldTables {
         m_meshCutTransformCount = frame.DynamicTransforms.Count;
         var moved = frame.MovedTransforms;
 
-        // A program rebuild forces nothing here: the frame adopting it reseats the rows it gave another owner
-        // (SdfMovedTransforms.BeginRepack), and a draw whose slot changed cuts its own history (SdfMeshHistory.Observe).
         m_meshTransformCutsAll = m_meshTransformCursor.Collect(moved?.Changes, frame.MovedTransformsSerial,
             frame.DynamicTransforms, m_meshCutTransformCount, 0, m_meshTransformChanges, m_meshTransformReseats);
+        // A program geometry change cuts the slots the program reads (UploadProgram), never the copies' roots past them.
+        if (!m_meshTransformCutsAll && (m_programSlotCut > 0)) { m_meshTransformReseats.Add(length: Math.Min(val1: m_programSlotCut, val2: m_meshCutTransformCount), start: 0); }
 
         if (m_meshTransformCutsAll) { SdfMeshHistory.ProcessWork.Count(kind: SdfMeshHistory.ReseatFallbacks); }
         if (!m_meshTransformCutsAll && (m_meshTransformReseats.Count == 0)) { return; }
@@ -74,7 +76,10 @@ public sealed partial class SdfWorldTables {
             if (MeshTransformWasReseated(draw: in draw)) { m_reseatedDraws.Add(length: 1, start: index); }
         }
     }
-    private void CommitMeshTransformCuts(SdfFrame frame) => m_meshTransformCursor.Commit();
+    private void CommitMeshTransformCuts(SdfFrame frame) {
+        m_meshTransformCursor.Commit();
+        m_programSlotCut = 0;
+    }
     private bool MeshTransformWasReseated(in SdfMeshDraw draw) {
         if (!m_meshTransformCutsAll && (m_meshTransformReseats.Count == 0)) { return false; }
         // FrameSlot -1 is a sentinel, not a base from which a positive member offset can make a valid dependency.

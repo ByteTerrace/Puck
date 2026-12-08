@@ -91,18 +91,27 @@ public sealed class SdfMeshDresser : IDisposable {
     /// <summary>Reconciles products, copy membership and poses without moving unrelated owners.</summary>
     public SdfFrame Dress(SdfFrame frame) {
         ObjectDisposedException.ThrowIf(condition: m_disposed, instance: this);
-        // A mutable local, not a using variable: the dress releases the access part way (Release), which a using
-        // variable's defensive copy would do to the copy alone.
-        var access = m_bake.PrepareFrame(frame: frame);
+        // A dress that must reconcile from empty (DressHeld's `again`) gives its access back before the next: the next
+        // prepares the bake's frame again, which waits for the bake's demand measure, and that takes the gate the access
+        // holds. The second dress starts over, so a frame is dressed at most twice.
+        while (true) {
+            // A mutable local, not a using variable: the dress releases the access part way (Release), which a using
+            // variable's defensive copy would do to the copy alone.
+            var access = m_bake.PrepareFrame(frame: frame);
+            bool again;
+            SdfFrame dressed;
 
-        try {
-            return DressHeld(access: ref access, frame: frame);
-        } finally {
-            access.Dispose();
+            try {
+                dressed = DressHeld(access: ref access, again: out again, frame: frame);
+            } finally {
+                access.Dispose();
+            }
+            if (!again) { return dressed; }
         }
     }
 
-    private SdfFrame DressHeld(SdfFrame frame, ref SdfMeshPathBake.FrameAccess access) {
+    private SdfFrame DressHeld(SdfFrame frame, ref SdfMeshPathBake.FrameAccess access, out bool again) {
+        again = false;
         m_faultThisDress |= SdfRowChecks.TakeDressFault();
         var retry = m_pending;
 
@@ -234,7 +243,8 @@ public sealed class SdfMeshDresser : IDisposable {
         // rows on an otherwise canonical locked frame, reconcile once from empty before publishing it.
         if (frame.TickLocked && !startOver && (m_program is not null) && !m_rows.Canonical) {
             m_pending = false;
-            return Dress(frame: frame);
+            again = true;
+            return frame;
         }
         if (SdfRowChecks.Enabled) { CheckDress(access: access, frame: frame); }
         m_writer.Publish(cause: (startOver ? (retry ? SdfMeshStagingCause.Retry : SdfMeshStagingCause.Rebuild) : null));
@@ -317,7 +327,8 @@ public sealed class SdfMeshDresser : IDisposable {
         var membership = (!fresh && !relook && (m_layout != access.CopyLayoutRevision) && !SamePlacements(copies: copies, state: state, canonical: canonical));
 
         if (!fresh && !relook && !membership) { return; }
-        var live = state.Placed.Count;
+        // The rows the placements held, at the stride they were bound at.
+        var held = (state.Placed.Count * state.Stride);
         var whole = (fresh || relook || canonical);
 
         m_dirtyPlacements.Clear();
@@ -347,8 +358,9 @@ public sealed class SdfMeshDresser : IDisposable {
         }
         if (relay || whole) {
             for (var placement = 0; (placement < state.Placed.Count); placement++) { BindPlacement(copy: state.Placed[placement], frame: frame, look: in look, matrices: ref matrices, placement: placement, run: state.Run, updated: ref updated, visited: ref visited); }
-            // Rows past the placements, of a run laid again in place, held placements that have since left.
-            for (var offset = rows; (!relay && (offset < (live * stride)) && (offset < state.Run.Count)); offset++) { m_writer.Vacate(offset: offset, run: state.Run); }
+            // Rows past the placements, of a run laid again in place, held placements that have since left (or a longer
+            // stride).
+            for (var offset = rows; (!relay && (offset < held) && (offset < state.Run.Count)); offset++) { m_writer.Vacate(offset: offset, run: state.Run); }
         } else {
             foreach (var placement in m_dirtyPlacements) {
                 if (placement >= state.Placed.Count) { continue; }
@@ -356,10 +368,12 @@ public sealed class SdfMeshDresser : IDisposable {
                 BindPlacement(copy: state.Placed[placement], frame: frame, look: in look, matrices: ref matrices, placement: placement, run: state.Run, updated: ref updated, visited: ref visited);
             }
             // The placements past the last that left: their rows draw nothing until a copy joins there.
-            for (var offset = rows; (offset < (live * stride)); offset++) {
+            for (var offset = rows; (offset < held); offset++) {
                 RemoveBindings(run: state.Run, first: offset, count: 1);
                 m_writer.Vacate(offset: offset, run: state.Run);
             }
+            // The placements stand in the order their moves left, not the copies' order a rebuild gives.
+            m_writer.Reorder();
         }
         if (old != state.Run) { m_writer.Free(run: old); }
     }

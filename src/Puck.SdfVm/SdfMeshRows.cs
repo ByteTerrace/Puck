@@ -151,7 +151,9 @@ public sealed class SdfMeshRows {
             m_table.Canonical = false;
         }
         /// <summary>Empties an allocated row, which then draws nothing until it is set again, and journals the change. An
-        /// empty row stays its run's, so an owner whose placements shrink keeps the rest where they stand.</summary>
+        /// empty row stays its run's, so an owner whose placements shrink keeps the rest where they stand. The row takes a
+        /// fresh occupancy, as an allocation's rows do, so a draw set there again is a new incarnation to every consumer,
+        /// one that skipped the empty frame included, and starts its history anew.</summary>
         /// <param name="run">The owner's run.</param>
         /// <param name="offset">The row's offset in <paramref name="run"/>.</param>
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="offset"/> lies outside <paramref name="run"/>.</exception>
@@ -171,9 +173,12 @@ public sealed class SdfMeshRows {
             m_table.m_claims.Release(mesh: mesh);
             m_table.LiveCount--;
             if (cell.Draw.Glass) { m_table.GlassCount--; }
-            cell = new Cell { Occupancy = cell.Occupancy, IdentityRevision = checked((m_table.Revision + 1)) };
+            cell = new Cell { Occupancy = checked(++m_table.m_occupancy), IdentityRevision = checked((m_table.Revision + 1)) };
             m_table.m_pending.Add(length: 1, start: row);
         }
+        /// <summary>Records that the owners' rows no longer stand in the order a rebuild from empty gives them, as an
+        /// allocation or a free does, so a tick-locked dress rebuilds them (<see cref="Canonical"/>).</summary>
+        public void Reorder() => m_table.Canonical = false;
         /// <summary>Sets an allocated row and journals every content or picking identity change.</summary>
         public void Set(Run run, int offset, in SdfMeshDraw draw, Owner owner) {
             ArgumentOutOfRangeException.ThrowIfNegative(offset);
