@@ -93,13 +93,15 @@
 #define SDF_SHADE_INPUTS 81u
 #define SDF_SHADE_FRAME SDF_SHADE_INPUTS
 static uint4 sdfShadeStampInputs[SDF_SHADE_INPUTS + 4u];
+uint4 sdfShadeStampRead(uint index) { return sdfShadeStampInputs[index]; }
+void sdfShadeStampWrite(uint index, uint4 value) { sdfShadeStampInputs[index] = value; }
 struct SdfShadeStamp { uint unused; };
-float4 sdfShadeStampLayerRotation(SdfShadeStamp stamp) { return asfloat(sdfShadeStampInputs[SDF_SHADE_FRAME]); }
-float3x3 sdfShadeStampDrawDirection(SdfShadeStamp stamp) { return float3x3(asfloat(sdfShadeStampInputs[SDF_SHADE_FRAME + 1u].xyz), asfloat(sdfShadeStampInputs[SDF_SHADE_FRAME + 2u].xyz), asfloat(sdfShadeStampInputs[SDF_SHADE_FRAME + 3u].xyz)); }
+float4 sdfShadeStampLayerRotation(SdfShadeStamp stamp) { return asfloat(sdfShadeStampRead(SDF_SHADE_FRAME)); }
+float3x3 sdfShadeStampDrawDirection(SdfShadeStamp stamp) { return float3x3(asfloat(sdfShadeStampRead(SDF_SHADE_FRAME + 1u).xyz), asfloat(sdfShadeStampRead(SDF_SHADE_FRAME + 2u).xyz), asfloat(sdfShadeStampRead(SDF_SHADE_FRAME + 3u).xyz)); }
 struct SdfShadeOutputs { uint assigned; uint4 o0; uint4 o1; uint4 o2; uint4 o3; uint4 o4; uint4 o5; uint4 o6; uint4 o7; uint4 o8; uint4 o9; uint4 o10; };
 struct SdfShadeBinding { uint4 range; uint arm; bool unstyled; };
 struct SdfShadeCarry { uint unused; };
-uint4 sdfShadeInput(SdfShadeStamp stamp, uint index) { return ((index < SDF_SHADE_INPUTS) ? sdfShadeStampInputs[index] : 0u); }
+uint4 sdfShadeInput(SdfShadeStamp stamp, uint index) { return ((index < SDF_SHADE_INPUTS) ? sdfShadeStampRead(index) : 0u); }
 void sdfShadeWriteOutputs(inout SdfShadeOutputs outputs, uint mask, uint4 value) {
 outputs.assigned |= mask;
 if ((mask & 1u) != 0u) outputs.o0 = value;
@@ -115,167 +117,167 @@ if ((mask & 512u) != 0u) outputs.o9 = value;
 if ((mask & 1024u) != 0u) outputs.o10 = value;
 }
 #define SDF_SHADE_INPUT_SURFACE_POSITION 0u
-void sdfShadeSet_surface_position(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[0] = uint4(asuint(value), 0u); }
+void sdfShadeSet_surface_position(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(0u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_LAYERPOSITION 1u
-void sdfShadeSet_surface_layerPosition(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[1] = uint4(asuint(value), 0u); }
+void sdfShadeSet_surface_layerPosition(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(1u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_OBJECTPOSITION 2u
-void sdfShadeSet_surface_objectPosition(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[2] = uint4(asuint(value), 0u); }
+void sdfShadeSet_surface_objectPosition(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(2u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_GEOMETRICNORMAL 3u
-void sdfShadeSet_surface_geometricNormal(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[3] = uint4(asuint(value), 0u); }
+void sdfShadeSet_surface_geometricNormal(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(3u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_NORMAL 4u
-void sdfShadeSet_surface_normal(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[4] = uint4(asuint(value), 0u); }
+void sdfShadeSet_surface_normal(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(4u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_CURVATURE 5u
-void sdfShadeSet_surface_curvature(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[5] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_surface_curvature(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(5u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_FOOTPRINT 6u
-void sdfShadeSet_surface_footprint(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[6] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_surface_footprint(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(6u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_PIXEL 7u
-void sdfShadeSet_surface_pixel(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[7] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_surface_pixel(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(7u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_RAYDIRECTION 8u
-void sdfShadeSet_surface_rayDirection(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[8] = uint4(asuint(value), 0u); }
+void sdfShadeSet_surface_rayDirection(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(8u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_CONTACT 9u
-void sdfShadeSet_surface_contact(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[9] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_surface_contact(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(9u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_THICKNESS 10u
-void sdfShadeSet_surface_thickness(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[10] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_surface_thickness(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(10u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_SHELTERED 11u
-void sdfShadeSet_surface_sheltered(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[11] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_surface_sheltered(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(11u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_PAINT_COVERAGE 12u
-void sdfShadeSet_paint_coverage(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[12] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_paint_coverage(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(12u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_CLOCK 13u
-void sdfShadeSet_clock(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[13] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_clock(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(13u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_MATERIAL_ALBEDO 14u
-void sdfShadeSet_material_albedo(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[14] = uint4(asuint(value), 0u); }
+void sdfShadeSet_material_albedo(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(14u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_MATERIAL_ROUGHNESS 15u
-void sdfShadeSet_material_roughness(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[15] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_material_roughness(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(15u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_MATERIAL_METAL 16u
-void sdfShadeSet_material_metal(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[16] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_material_metal(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(16u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_MATERIAL_SPECULAR 17u
-void sdfShadeSet_material_specular(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[17] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_material_specular(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(17u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_MATERIAL_COAT 18u
-void sdfShadeSet_material_coat(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[18] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_material_coat(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(18u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_MATERIAL_SHEEN 19u
-void sdfShadeSet_material_sheen(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[19] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_material_sheen(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(19u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_MATERIAL_WRAP 20u
-void sdfShadeSet_material_wrap(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[20] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_material_wrap(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(20u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_MATERIAL_FILL 21u
-void sdfShadeSet_material_fill(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[21] = uint4(asuint(value), 0u); }
+void sdfShadeSet_material_fill(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(21u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_MATERIAL_EMISSIVE 22u
-void sdfShadeSet_material_emissive(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[22] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_material_emissive(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(22u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_ALBEDO 23u
-void sdfShadeSet_surface_albedo(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[23] = uint4(asuint(value), 0u); }
+void sdfShadeSet_surface_albedo(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(23u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_ROUGHNESS 24u
-void sdfShadeSet_surface_roughness(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[24] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_surface_roughness(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(24u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_METAL 25u
-void sdfShadeSet_surface_metal(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[25] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_surface_metal(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(25u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_SPECULAR 26u
-void sdfShadeSet_surface_specular(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[26] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_surface_specular(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(26u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_COAT 27u
-void sdfShadeSet_surface_coat(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[27] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_surface_coat(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(27u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_SHEEN 28u
-void sdfShadeSet_surface_sheen(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[28] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_surface_sheen(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(28u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_WRAP 29u
-void sdfShadeSet_surface_wrap(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[29] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_surface_wrap(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(29u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_FILL 30u
-void sdfShadeSet_surface_fill(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[30] = uint4(asuint(value), 0u); }
+void sdfShadeSet_surface_fill(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(30u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_EMISSIVE 31u
-void sdfShadeSet_surface_emissive(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[31] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_surface_emissive(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(31u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_SURFACE_REVEAL 32u
-void sdfShadeSet_surface_reveal(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[32] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_surface_reveal(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(32u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_LANES_SLOT0 33u
-void sdfShadeSet_lanes_slot0(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[33] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_lanes_slot0(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(33u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_LANES_SLOT1 34u
-void sdfShadeSet_lanes_slot1(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[34] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_lanes_slot1(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(34u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_LANES_SLOT2 35u
-void sdfShadeSet_lanes_slot2(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[35] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_lanes_slot2(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(35u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_LANES_SLOT3 36u
-void sdfShadeSet_lanes_slot3(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[36] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_lanes_slot3(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(36u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_LANES_WORLD0 37u
-void sdfShadeSet_lanes_world0(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[37] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_lanes_world0(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(37u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_LANES_WORLD1 38u
-void sdfShadeSet_lanes_world1(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[38] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_lanes_world1(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(38u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_LANES_WORLD2 39u
-void sdfShadeSet_lanes_world2(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[39] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_lanes_world2(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(39u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_LANES_WORLD3 40u
-void sdfShadeSet_lanes_world3(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[40] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_lanes_world3(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(40u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_LIGHT_DIRECTION 41u
-void sdfShadeSet_light_direction(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[41] = uint4(asuint(value), 0u); }
+void sdfShadeSet_light_direction(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(41u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_LIGHT_POSITION 42u
-void sdfShadeSet_light_position(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[42] = uint4(asuint(value), 0u); }
+void sdfShadeSet_light_position(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(42u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_LIGHT_COLOR 43u
-void sdfShadeSet_light_color(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[43] = uint4(asuint(value), 0u); }
+void sdfShadeSet_light_color(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(43u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_LIGHT_WEIGHT 44u
-void sdfShadeSet_light_weight(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[44] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_light_weight(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(44u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_LIGHT_KIND 45u
-void sdfShadeSet_light_kind(inout SdfShadeStamp stamp, uint value) { sdfShadeStampInputs[45] = uint4(value, 0u, 0u, 0u); }
+void sdfShadeSet_light_kind(inout SdfShadeStamp stamp, uint value) { sdfShadeStampWrite(45u, uint4(value, 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_LIGHT_REACH 46u
-void sdfShadeSet_light_reach(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[46] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_light_reach(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(46u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_LIGHT_VISIBILITY 47u
-void sdfShadeSet_light_visibility(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[47] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_light_visibility(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(47u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_LIGHT_OCCLUSION 48u
-void sdfShadeSet_light_occlusion(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[48] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_light_occlusion(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(48u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_LIGHT_PROBESHARE 49u
-void sdfShadeSet_light_probeShare(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[49] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_light_probeShare(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(49u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_LIGHT_COSINE 50u
-void sdfShadeSet_light_cosine(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[50] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_light_cosine(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(50u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_COMPOSE_RADIANCE 51u
-void sdfShadeSet_compose_radiance(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[51] = uint4(asuint(value), 0u); }
+void sdfShadeSet_compose_radiance(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(51u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_COMPOSE_RIM 52u
-void sdfShadeSet_compose_rim(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[52] = uint4(asuint(value), 0u); }
+void sdfShadeSet_compose_rim(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(52u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_COMPOSE_SPECULAR 53u
-void sdfShadeSet_compose_specular(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[53] = uint4(asuint(value), 0u); }
+void sdfShadeSet_compose_specular(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(53u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_COMPOSE_ATTENUATION 54u
-void sdfShadeSet_compose_attenuation(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[54] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_compose_attenuation(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(54u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_COMPOSE_INDIRECT 55u
-void sdfShadeSet_compose_indirect(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[55] = uint4(asuint(value), 0u); }
+void sdfShadeSet_compose_indirect(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(55u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_COMPOSE_REFLECTION 56u
-void sdfShadeSet_compose_reflection(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[56] = uint4(asuint(value), 0u); }
+void sdfShadeSet_compose_reflection(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(56u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_COMPOSE_ENVIRONMENT 57u
-void sdfShadeSet_compose_environment(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[57] = uint4(asuint(value), 0u); }
+void sdfShadeSet_compose_environment(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(57u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_COMPOSE_ADAPTATION 58u
-void sdfShadeSet_compose_adaptation(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[58] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_compose_adaptation(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(58u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_COMPOSE_EXPOSURE 59u
-void sdfShadeSet_compose_exposure(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[59] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_compose_exposure(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(59u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_COMPOSE_LINE 60u
-void sdfShadeSet_compose_line(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[60] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_compose_line(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(60u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_EDGE_DEPTH 61u
-void sdfShadeSet_edge_depth(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[61] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_edge_depth(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(61u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_EDGE_CREASE 62u
-void sdfShadeSet_edge_crease(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[62] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_edge_crease(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(62u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_EDGE_OBJECT 63u
-void sdfShadeSet_edge_object(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[63] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_edge_object(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(63u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_EDGE_MATERIAL 64u
-void sdfShadeSet_edge_material(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[64] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_edge_material(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(64u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_EDGE_CREASECOSINE 65u
-void sdfShadeSet_edge_creaseCosine(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[65] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_edge_creaseCosine(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(65u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_EDGE_DEPTHGAP 66u
-void sdfShadeSet_edge_depthGap(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[66] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_edge_depthGap(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(66u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_INK_UNDER 67u
-void sdfShadeSet_ink_under(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[67] = uint4(asuint(value), 0u); }
+void sdfShadeSet_ink_under(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(67u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_INK_LINE 68u
-void sdfShadeSet_ink_line(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[68] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_ink_line(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(68u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_INK_EXPOSURE 69u
-void sdfShadeSet_ink_exposure(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[69] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_ink_exposure(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(69u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_PARTICLE_INCIDENT 70u
-void sdfShadeSet_particle_incident(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[70] = uint4(asuint(value), 0u); }
+void sdfShadeSet_particle_incident(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(70u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_PARTICLE_SHARE 71u
-void sdfShadeSet_particle_share(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[71] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_particle_share(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(71u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_PARTICLE_SPEED 72u
-void sdfShadeSet_particle_speed(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[72] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_particle_speed(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(72u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_PARTICLE_VELOCITY 73u
-void sdfShadeSet_particle_velocity(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[73] = uint4(asuint(value), 0u); }
+void sdfShadeSet_particle_velocity(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(73u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_PARTICLE_POSITION 74u
-void sdfShadeSet_particle_position(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[74] = uint4(asuint(value), 0u); }
+void sdfShadeSet_particle_position(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(74u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_PARTICLE_DISTANCE 75u
-void sdfShadeSet_particle_distance(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[75] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_particle_distance(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(75u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_PARTICLE_LANDED 76u
-void sdfShadeSet_particle_landed(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[76] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_particle_landed(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(76u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_PARTICLE_PIECE 77u
-void sdfShadeSet_particle_piece(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[77] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_particle_piece(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(77u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_PARTICLE_RANDOM 78u
-void sdfShadeSet_particle_random(inout SdfShadeStamp stamp, float value) { sdfShadeStampInputs[78] = uint4(asuint(value), 0u, 0u, 0u); }
+void sdfShadeSet_particle_random(inout SdfShadeStamp stamp, float value) { sdfShadeStampWrite(78u, uint4(asuint(value), 0u, 0u, 0u)); }
 #define SDF_SHADE_INPUT_PARTICLE_SCATTER 79u
-void sdfShadeSet_particle_scatter(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[79] = uint4(asuint(value), 0u); }
+void sdfShadeSet_particle_scatter(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(79u, uint4(asuint(value), 0u)); }
 #define SDF_SHADE_INPUT_PARTICLE_EMISSION 80u
-void sdfShadeSet_particle_emission(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampInputs[80] = uint4(asuint(value), 0u); }
+void sdfShadeSet_particle_emission(inout SdfShadeStamp stamp, float3 value) { sdfShadeStampWrite(80u, uint4(asuint(value), 0u)); }
 // The one read door: relative range first, whole allocation second. No authored address is absolute.
 uint4 sdfShadeRead(uint2 slice, uint relative) {
     if (relative >= slice.y || !sdfProgramRange(slice.x, slice.y, 1u)) return 0u;
@@ -1115,7 +1117,7 @@ SdfShadeStamp sdfShadeStamp(SdfMaterialData material, float3 position, float3 la
     float3 ray, float curvature, float footprint, float4 lanes, float contact, float thickness, float4 rotation, int frameSlot, SdfMeshHit hit,
     float4 barycentric, bool hasDirection, float3x3 direction) {
     SdfShadeStamp stamp = (SdfShadeStamp)0;
-    [unroll] for (uint input = 0u; input < SDF_SHADE_INPUTS; input++) { sdfShadeStampInputs[input] = 0u; }
+    [unroll] for (uint input = 0u; input < SDF_SHADE_INPUTS; input++) { sdfShadeStampWrite(input, 0u); }
     uint record = hit.record;
     float3x3 drawDirection;
     if (hasDirection) {
@@ -1128,10 +1130,10 @@ SdfShadeStamp sdfShadeStamp(SdfMaterialData material, float3 position, float3 la
             sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(0,1,0))),
             sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(0,0,1)))));
     }
-    sdfShadeStampInputs[SDF_SHADE_FRAME] = asuint(rotation);
-    sdfShadeStampInputs[SDF_SHADE_FRAME + 1u] = uint4(asuint(drawDirection[0]), 0u);
-    sdfShadeStampInputs[SDF_SHADE_FRAME + 2u] = uint4(asuint(drawDirection[1]), 0u);
-    sdfShadeStampInputs[SDF_SHADE_FRAME + 3u] = uint4(asuint(drawDirection[2]), 0u);
+    sdfShadeStampWrite(SDF_SHADE_FRAME, asuint(rotation));
+    sdfShadeStampWrite(SDF_SHADE_FRAME + 1u, uint4(asuint(drawDirection[0]), 0u));
+    sdfShadeStampWrite(SDF_SHADE_FRAME + 2u, uint4(asuint(drawDirection[1]), 0u));
+    sdfShadeStampWrite(SDF_SHADE_FRAME + 3u, uint4(asuint(drawDirection[2]), 0u));
     sdfShadeSet_surface_position(stamp, position);
     sdfShadeSet_surface_layerPosition(stamp, layerPosition);
     float3 objectPosition = frameSlot != SDF_TRANSFORM_SLOT_NONE ? layerPosition :

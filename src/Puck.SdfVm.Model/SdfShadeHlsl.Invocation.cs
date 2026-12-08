@@ -84,7 +84,7 @@ SdfShadeStamp sdfShadeStamp(SdfMaterialData material, float3 position, float3 la
     float3 ray, float curvature, float footprint, float4 lanes, float contact, float thickness, float4 rotation, int frameSlot, SdfMeshHit hit,
     float4 barycentric, bool hasDirection, float3x3 direction) {
     SdfShadeStamp stamp = (SdfShadeStamp)0;
-    [unroll] for (uint input = 0u; input < SDF_SHADE_INPUTS; input++) { sdfShadeStampInputs[input] = 0u; }
+    [unroll] for (uint input = 0u; input < SDF_SHADE_INPUTS; input++) { sdfShadeStampWrite(input, 0u); }
     uint record = hit.record;
     float3x3 drawDirection;
     if (hasDirection) {
@@ -97,10 +97,10 @@ SdfShadeStamp sdfShadeStamp(SdfMaterialData material, float3 position, float3 la
             sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(0,1,0))),
             sdfMeshCarryDirection(record, sdfMeshWorldDirection(record, float3(0,0,1)))));
     }
-    sdfShadeStampInputs[SDF_SHADE_FRAME] = asuint(rotation);
-    sdfShadeStampInputs[SDF_SHADE_FRAME + 1u] = uint4(asuint(drawDirection[0]), 0u);
-    sdfShadeStampInputs[SDF_SHADE_FRAME + 2u] = uint4(asuint(drawDirection[1]), 0u);
-    sdfShadeStampInputs[SDF_SHADE_FRAME + 3u] = uint4(asuint(drawDirection[2]), 0u);
+    sdfShadeStampWrite(SDF_SHADE_FRAME, asuint(rotation));
+    sdfShadeStampWrite(SDF_SHADE_FRAME + 1u, uint4(asuint(drawDirection[0]), 0u));
+    sdfShadeStampWrite(SDF_SHADE_FRAME + 2u, uint4(asuint(drawDirection[1]), 0u));
+    sdfShadeStampWrite(SDF_SHADE_FRAME + 3u, uint4(asuint(drawDirection[2]), 0u));
     sdfShadeSet_surface_position(stamp, position);
     sdfShadeSet_surface_layerPosition(stamp, layerPosition);
     float3 objectPosition = frameSlot != SDF_TRANSFORM_SLOT_NONE ? layerPosition :

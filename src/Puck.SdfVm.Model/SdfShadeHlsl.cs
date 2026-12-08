@@ -110,19 +110,33 @@ public static partial class SdfShadeHlsl {
         text.Append(System.Globalization.CultureInfo.InvariantCulture, $"#define SDF_SHADE_EDGE_FAR {SdfShadeOps.EdgeFar:0.0}\n");
 
         foreach (var op in SdfShadeOps.Table) { text.Append(value: "#define SDF_SHADE_").Append(value: op.Op.ToString().ToUpperInvariant()).Append(value: ' ').Append(value: ((uint)op.Op)).Append(value: "u\n"); }
-        // The stamp's inputs and the interpreter's registers are arrays the interpreter indexes by an operand, which the
-        // driver answers from memory; as one field each behind a switch, every one stayed in registers for the whole
-        // pixel. The inputs are one thread-private array rather than a stamp field, since a stamp passed by value copies
-        // an array member at every call: a thread holds one stamp at a time (sdfShadeStamp clears it). A straight-line arm
-        // indexes them by constants, which still promotes to registers. The stamp's frame (its layer rotation and draw
-        // direction, which the frame operations read) follows the inputs in the same array: as stamp fields, its 13 floats
-        // stayed in registers across every phase.
+        // The stamp: the inputs, then its frame (its layer rotation and draw direction, which the frame operations read),
+        // held outside the stamp struct, since a stamp passed by value copies its members at every call: a thread holds
+        // one stamp at a time (sdfShadeStamp clears it), read and written through sdfShadeStampRead and
+        // sdfShadeStampWrite. The interpreter indexes it by an operand, so for it the stamp is one thread-private array,
+        // which the driver answers from memory. A straight-line arm indexes it by constants alone, so for it every entry
+        // is a variable of its own behind a switch the constant index folds: an entry it never reads is dead, and the rest
+        // stay in registers. As one array, NVIDIA's Direct3D 12 compiler kept the arm's stamp in local memory, zeroed and
+        // filled every shaded pixel, where its Vulkan compiler promoted it.
         text.Append(value: "#define SDF_SHADE_INPUTS ").Append(value: SdfShadeOps.Inputs.Count).Append(value: "u\n");
         text.Append(value: "#define SDF_SHADE_FRAME SDF_SHADE_INPUTS\n");
-        text.Append(value: "static uint4 sdfShadeStampInputs[SDF_SHADE_INPUTS + 4u];\n");
+        var stampEntries = (SdfShadeOps.Inputs.Count + 4);
+        if (programs is null) {
+            text.Append(value: "static uint4 sdfShadeStampInputs[SDF_SHADE_INPUTS + 4u];\n");
+            text.Append(value: "uint4 sdfShadeStampRead(uint index) { return sdfShadeStampInputs[index]; }\n");
+            text.Append(value: "void sdfShadeStampWrite(uint index, uint4 value) { sdfShadeStampInputs[index] = value; }\n");
+        } else {
+            for (var i = 0; (i < stampEntries); i++) { text.Append(System.Globalization.CultureInfo.InvariantCulture, $"static uint4 sdfShadeStamp{i};\n"); }
+            text.Append(value: "uint4 sdfShadeStampRead(uint index) {\nswitch (index) {\n");
+            for (var i = 0; (i < stampEntries); i++) { text.Append(System.Globalization.CultureInfo.InvariantCulture, $"case {i}u: return sdfShadeStamp{i};\n"); }
+            text.Append(value: "default: return 0u;\n}\n}\n");
+            text.Append(value: "void sdfShadeStampWrite(uint index, uint4 value) {\nswitch (index) {\n");
+            for (var i = 0; (i < stampEntries); i++) { text.Append(System.Globalization.CultureInfo.InvariantCulture, $"case {i}u: sdfShadeStamp{i} = value; break;\n"); }
+            text.Append(value: "default: break;\n}\n}\n");
+        }
         text.Append(value: "struct SdfShadeStamp { uint unused; };\n");
-        text.Append(value: "float4 sdfShadeStampLayerRotation(SdfShadeStamp stamp) { return asfloat(sdfShadeStampInputs[SDF_SHADE_FRAME]); }\n");
-        text.Append(value: "float3x3 sdfShadeStampDrawDirection(SdfShadeStamp stamp) { return float3x3(asfloat(sdfShadeStampInputs[SDF_SHADE_FRAME + 1u].xyz), asfloat(sdfShadeStampInputs[SDF_SHADE_FRAME + 2u].xyz), asfloat(sdfShadeStampInputs[SDF_SHADE_FRAME + 3u].xyz)); }\n");
+        text.Append(value: "float4 sdfShadeStampLayerRotation(SdfShadeStamp stamp) { return asfloat(sdfShadeStampRead(SDF_SHADE_FRAME)); }\n");
+        text.Append(value: "float3x3 sdfShadeStampDrawDirection(SdfShadeStamp stamp) { return float3x3(asfloat(sdfShadeStampRead(SDF_SHADE_FRAME + 1u).xyz), asfloat(sdfShadeStampRead(SDF_SHADE_FRAME + 2u).xyz), asfloat(sdfShadeStampRead(SDF_SHADE_FRAME + 3u).xyz)); }\n");
         text.Append(value: "struct SdfShadeOutputs { uint assigned; ");
         for (var i = 0; (i < SdfShadeProgram.OutputCapacity); i++) { text.Append(value: "uint4 o").Append(value: i).Append(value: "; "); }
         // A material's program as the stage holds it: its slice and parameter ranges, and the straight-line arm a
@@ -137,7 +151,7 @@ public static partial class SdfShadeHlsl {
         if (carried == 0) { text.Append(value: "uint unused; "); }
         for (var i = 0; (i < carried); i++) { text.Append(value: "uint4 c").Append(value: i).Append(value: "; "); }
         text.Append(value: "};\n");
-        text.Append(value: "uint4 sdfShadeInput(SdfShadeStamp stamp, uint index) { return ((index < SDF_SHADE_INPUTS) ? sdfShadeStampInputs[index] : 0u); }\n");
+        text.Append(value: "uint4 sdfShadeInput(SdfShadeStamp stamp, uint index) { return ((index < SDF_SHADE_INPUTS) ? sdfShadeStampRead(index) : 0u); }\n");
         text.Append(value: "void sdfShadeWriteOutputs(inout SdfShadeOutputs outputs, uint mask, uint4 value) {\noutputs.assigned |= mask;\n");
         for (var i = 0; (i < SdfShadeProgram.OutputCapacity); i++) { text.Append(value: "if ((mask & ").Append(value: (1u << i)).Append(value: "u) != 0u) outputs.o").Append(value: i).Append(value: " = value;\n"); }
         text.Append(value: "}\n");
@@ -145,7 +159,7 @@ public static partial class SdfShadeHlsl {
             text.Append(value: "#define SDF_SHADE_INPUT_").Append(value: SdfShadeOps.Inputs[i].Name.Replace(newChar: '_', oldChar: '.').ToUpperInvariant()).Append(value: ' ').Append(value: i).Append(value: "u\n");
             var input = SdfShadeOps.Inputs[i];
             text.Append("void sdfShadeSet_").Append(input.Name.Replace('.', '_')).Append("(inout SdfShadeStamp stamp, ")
-                .Append(Type(input.Type)).Append(" value) { sdfShadeStampInputs[").Append(i).Append("] = ").Append(Encode("value", input.Type)).Append("; }\n");
+                .Append(Type(input.Type)).Append(" value) { sdfShadeStampWrite(").Append(i).Append("u, ").Append(Encode("value", input.Type)).Append("); }\n");
         }
         text.Append(value: Helpers);
         var signatures = new Dictionary<SdfShadeOp, List<(SdfShadeType[] Args, SdfShadeType Result)>>();
