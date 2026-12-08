@@ -12,8 +12,10 @@
 // - Where the coverage is below one, the sky's layers compose into the sky share in their authored order
 //   (sdfSkyCompose): the lowest field run's offset, then each point layer evaluated here at the pixel and each upper field
 //   run's scale and offset. The field runs are read from the grid the sky evaluated them on, filtered over the texels it
-//   evaluated; where it evaluated none beside the pixel, the composite evaluates every field layer here, and each counts
-//   its own evaluation. The sky share then passes through the haze and the medium to the far distance; the fog ends at the
+//   evaluated, which its dilation guarantees beside every pixel the sky shows through (sdf-sky-runs.comp.hlsl), so the
+//   composite evaluates the point kinds alone and holds no field kind's code (SDF_SKY_SUMMARIZED_FIELDS); a pixel with no
+//   evaluated texel beside it composes its point layers over black. The sky share then passes through the haze and the
+//   medium to the far distance; the fog ends at the
 //   sky, which is its colour at infinity. A wholly covered pixel reads no run. Behind glass the sky share is tinted by
 //   the glass's sky filter (frame/sdf-glass-sky-filter.hlsli), since the coverage carries only its luminance.
 // - The particles (passes/sdf-particles.comp.hlsl) add their light, read from their half-extent grid, after the media and
@@ -42,6 +44,7 @@
 //   after the image meter read the pixel, so a field view never moves the view's exposure.
 // - The editor grid and its cursor (shade/sdf-grid.hlsli) cover the composited pixel in the same view, after the image
 //   meter and before the field views, from the visibility record of the render pixel under it.
+#define SDF_SKY_SUMMARIZED_FIELDS
 #include "Shared/luma.hlsli"
 #include "Shared/transfer.hlsli"
 #include "Shared/low-discrepancy.hlsli"

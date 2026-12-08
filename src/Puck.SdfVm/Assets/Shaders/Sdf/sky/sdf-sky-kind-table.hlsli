@@ -41,5 +41,22 @@ float4 sdfSkyKindEvaluate(SdfSkyLayer layer, SdfSkySample sample) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
 }
+// A point layer's colour and alpha at a sample, as sdfSkyKindEvaluate gives it; a field kind, which the sky pass
+// evaluates and summarizes with its run, draws nothing here, so a kernel that reads only the summaries holds no field
+// kind's code.
+float4 sdfSkyKindEvaluatePoint(SdfSkyLayer layer, SdfSkySample sample) {
+    switch (layer.Kind) {
+    case SDF_SKY_KIND_STARS:
+        return sdfSkyStarsLayer(sdfSkyStarsOf(layer), layer, sample);
+    case SDF_SKY_KIND_DISC:
+        return sdfSkyDiscLayer(sdfSkyDiscOf(layer), layer, sample);
+    case SDF_SKY_KIND_PANEL:
+        return sdfSkyPanelLayer(sdfSkyPanelOf(layer), layer, sample);
+    case SDF_SKY_KIND_VIEW:
+        return sdfSkyViewLayer(sdfSkyViewOf(layer), layer, sample);
+    default:
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+}
 
 #endif // SDF_SKY_KIND_TABLE_HLSLI

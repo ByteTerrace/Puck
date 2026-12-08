@@ -12,15 +12,17 @@
 #ifndef SKY_KINDS_STARS_HLSLI
 #define SKY_KINDS_STARS_HLSLI
 
-static const float3 SdfStarSpectrum[7] = {      // blackbody tints, unit peak channel: 3000, 4000, 5000, 6500, 8000, 10000, 15000 K
-    float3(1.00, 0.71, 0.42),
-    float3(1.00, 0.82, 0.64),
-    float3(1.00, 0.89, 0.81),
-    float3(1.00, 0.98, 0.99),
-    float3(0.89, 0.91, 1.00),
-    float3(0.79, 0.85, 1.00),
-    float3(0.71, 0.80, 1.00)
-};
+// The blackbody tints, unit peak channel, at 3000, 4000, 5000, 6500, 8000, 10000 and 15000 K, by a chain of selects
+// rather than a constant array, which an unoptimized SPIR-V build copies into per-thread memory whatever its index.
+float3 sdfStarSpectrum(uint index) {
+    return ((index == 0u) ? float3(1.00, 0.71, 0.42)
+        : (index == 1u) ? float3(1.00, 0.82, 0.64)
+        : (index == 2u) ? float3(1.00, 0.89, 0.81)
+        : (index == 3u) ? float3(1.00, 0.98, 0.99)
+        : (index == 4u) ? float3(0.89, 0.91, 1.00)
+        : (index == 5u) ? float3(0.79, 0.85, 1.00)
+        : float3(0.71, 0.80, 1.00));
+}
 
 float4 sdfSkyStarsLayer(SdfSkyStars stars, SdfSkyLayer layer, SdfSkySample sample) {
     float3 direction = sample.local;
@@ -47,15 +49,7 @@ float4 sdfSkyStarsLayer(SdfSkyStars stars, SdfSkyLayer layer, SdfSkySample sampl
     float luminosity = min(1.0, (stars.LuminosityFloor * pow(max(((float)h2.x * SDF_INV_2POW32), 1e-6), -0.6666667)));
     float spectrum = (((float)h2.y * SDF_INV_2POW32) * 6.0);
     uint spectrumIndex = min((uint)spectrum, 5u);
-    float3 tint = float3(0.0, 0.0, 0.0);
-
-    // The span is chosen by comparison so every index is a constant: NVIDIA's Vulkan compiler copies a dynamically
-    // indexed constant array into per-thread memory.
-    [unroll] for (uint span = 0u; (span < 6u); span++) {
-        if (span == spectrumIndex) {
-            tint = lerp(SdfStarSpectrum[span], SdfStarSpectrum[(span + 1u)], (spectrum - (float)spectrumIndex));
-        }
-    }
+    float3 tint = lerp(sdfStarSpectrum(spectrumIndex), sdfStarSpectrum(spectrumIndex + 1u), (spectrum - (float)spectrumIndex));
 
     if ((sample.tier > SDF_SKY_TIER_LOW) && (((float)h2.z * SDF_INV_2POW32) < stars.TwinkleShare)) {
         // Two sines at distinct small harmonics of the period, phase-offset per star, multiplied: an irregular dip

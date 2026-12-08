@@ -190,6 +190,19 @@ public static class SdfSkyKindsHlsl {
         Line(line: "        return float4(0.0, 0.0, 0.0, 0.0);");
         Line(line: "    }");
         Line(line: "}");
+        Line(line: "// A point layer's colour and alpha at a sample, as sdfSkyKindEvaluate gives it; a field kind, which the sky pass");
+        Line(line: "// evaluates and summarizes with its run, draws nothing here, so a kernel that reads only the summaries holds no field");
+        Line(line: "// kind's code.");
+        Line(line: "float4 sdfSkyKindEvaluatePoint(SdfSkyLayer layer, SdfSkySample sample) {");
+        Line(line: "    switch (layer.Kind) {");
+        foreach (var kind in kinds.Where(predicate: static kind => (kind.Class != SdfSkyLayerClass.Field))) {
+            Line(line: $"    case {ConstantOf(kind: kind)}:");
+            Line(line: $"        return {kind.Evaluator}({kind.Decoder}(layer), layer, sample);");
+        }
+        Line(line: "    default:");
+        Line(line: "        return float4(0.0, 0.0, 0.0, 0.0);");
+        Line(line: "    }");
+        Line(line: "}");
         Line();
         Line(line: $"#endif // {TableGuard}");
 
