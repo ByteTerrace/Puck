@@ -13,8 +13,8 @@ namespace Puck.SdfVm;
 /// replaced buffer is a different object. Where a posed mesh's vertices, indices and members lie is its draw's record's,
 /// so a posed mesh that moves, lands or is replaced moves <see cref="Records"/>; a mesh landing or moving elsewhere in the
 /// store, which no posed draw reads, moves nothing. The tables enforce the rest: a stamp is kept only once the upload that
-/// recorded it was published, and while the store owes the copies that move standing meshes' words (<see cref="Moving"/>)
-/// the stamp equals no other.
+/// recorded it was published, and while standing meshes' words are in transit (<see cref="Moving"/>) the stamp equals no
+/// other, so the first stamp after the transit differs from every stamp taken during it.
 /// </para>
 /// </summary>
 /// <param name="Program">The program revision (<c>SdfWorldTables</c>' program words, which the kernel's set binds).</param>
@@ -30,8 +30,9 @@ namespace Puck.SdfVm;
 /// <param name="Pipeline">The pose kernel's pipeline handle, which a shader reload replaces.</param>
 /// <param name="Sets">The pose sets one dispatch each runs for.</param>
 /// <param name="Draws">The staged draws the pushed index names.</param>
-/// <param name="Moving">Zero, or a value no other stamp takes while the store owes the copies that move standing meshes'
-/// words or carry them into a grown region: until they are recorded, a record may name words not yet written.</param>
+/// <param name="Moving">Zero, or a value no other stamp takes while standing meshes' words are in transit
+/// (<c>SdfMeshRegionStore.OwesStandingCopies</c>): a move's copy may reach the queue after a pose that reads the record
+/// naming the new words, so the vertices are posed again once the transit ends.</param>
 public readonly record struct SdfPoseStanding(
     ulong Program,
     ulong Transforms,

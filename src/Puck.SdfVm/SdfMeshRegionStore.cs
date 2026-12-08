@@ -951,12 +951,14 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             }
         }
     }
-    /// <summary>Gets whether the store owes the copies that move standing meshes' words: a compaction's moves or a grown or
-    /// replaced region's carry, not yet recorded (<see cref="RecordOwed"/>). Until they are, a record may name words not
-    /// yet written. Safe to read from any thread.</summary>
+    /// <summary>Gets whether standing meshes' words are in transit: a compaction's moves or a grown or replaced region's
+    /// carry not yet recorded (<see cref="RecordOwed"/>), or moved meshes' former words still held because not every
+    /// residency has uploaded twice since (<see cref="SdfMeshRegionArena.HoldsMoveSources"/>). A move's copy may be
+    /// recorded into another residency's upload, submitted after one that already reads the record naming the new words,
+    /// so until the sources are released a read of a moved mesh may precede its copy. Safe to read from any thread.</summary>
     internal bool OwesStandingCopies {
         get {
-            lock (m_gate) { return (!m_disposed && (m_region.OwesMoves || m_region.OwesCarry)); }
+            lock (m_gate) { return (!m_disposed && (m_region.OwesMoves || m_region.OwesCarry || m_arena.HoldsMoveSources)); }
         }
     }
     /// <summary>Gets whether the store owes copies only a residency's upload carries (<see cref="RecordOwed"/> and

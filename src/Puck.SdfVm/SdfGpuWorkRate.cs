@@ -235,12 +235,18 @@ public sealed class SdfGpuWorkRate {
             m_lastSeconds = seconds;
             Read();
             // The part a unit this job measured past the fit's fixed part: the peak rises to it at once and otherwise
-            // falls toward the mean by Fall of the gap a measurement.
-            var measuredPerUnit = (Math.Max(val1: 0.0, val2: (seconds - m_fixed)) / units);
+            // falls toward the mean by Fall of the gap a measurement. Only a rate of one feature keeps one, and only
+            // from a fit that tells the fixed part from the units: while it cannot (exploring), a fixed part the fit
+            // under-prices reads as a costly unit, and sizing by it would shrink every job toward one unit while its
+            // time stayed the fixed part's. The peak stays within MostPeakRatio of the mean, which bounds what a fit
+            // still wrong about its fixed part can shrink a job by.
+            var measuredPerUnit = ((m_exchange.Length != 0) || m_exploring) ? 0.0 : (Math.Max(val1: 0.0, val2: (seconds - m_fixed)) / units);
 
-            m_peakPerUnit = Math.Max(val1: measuredPerUnit, val2: (m_peakPerUnit + ((m_perUnit - m_peakPerUnit) * Fall)));
+            m_peakPerUnit = Math.Min(val1: (MostPeakRatio * m_perUnit), val2: Math.Max(val1: measuredPerUnit, val2: (m_peakPerUnit + ((m_perUnit - m_peakPerUnit) * Fall))));
         }
     }
+    // The most a mean-following rate's peak part a unit may stand above its mean (m_peakPerUnit).
+    private const double MostPeakRatio = 16.0;
     /// <summary>Returns a mean-following rate's measurements (<see cref="RobustDecayedRegression.WriteTo"/>), so a later
     /// run of the same kind starts from them (<see cref="TryWarm"/>).</summary>
     /// <returns>The measurements' bytes: none for a rate that rises at once or has measured nothing.</returns>
