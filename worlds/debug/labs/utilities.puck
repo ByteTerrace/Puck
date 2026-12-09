@@ -1,0 +1,399 @@
+// The utilities lab: the standard's utility grids (../../standard/utilities.puck) on the stage's floor, each driven by
+// console lines and judged by state alone, so a change to the `components` transform, the row mirror it follows its
+// rows through, or the grid templates is proved here without the debug world. Boot it with
+// `--world worlds/debug/labs/utilities.puck`; its `test` blocks run under
+// `puck test worlds/debug/labs/utilities.puck --reproduce`, each a fresh World.
+//
+// What it holds, the Moth on the stage's floor and three grids:
+//
+//   - power: ports 1 to 4 in a line (links a, b, c) and ports 10 and 11 (link other), producers 1 (60) and 10 (80),
+//     consumers 2 (30), 4 (50) and 11 (70), shared by supply (shareSupply). Its links are switched (powerSwitch) and
+//     may be radio links (powerRadio) reaching between positions (powerX, powerY, powerZ in millimetres, reach in
+//     powerReach), resolved by linkReach. powerServings counts how often the policy served each port.
+//   - water: wells 1 and 2 feeding tank 3, served all or nothing (serveAllOrNothing), its links always on.
+//   - wide: 256 ports in 32 lines of 8 (link n joins n and n + 1), a producer at the head of each line and consumers
+//     at its second and last ports, for the claim that a split wakes only the ports it moves.
+//
+// From the console: `world.state.cell.set powerSwitch b 0` cuts the line at port 2, `world.state.cell.set powerSupply 1
+// 40` dims it, and `world.save.state powerPorts powerFrom powerTo powerSwitch` keeps what you built as the source.
+
+schema: "puck.world.definition.v1"
+documentId: "utilities"
+
+import "stage" defaults
+import "lab-standard"
+import "../still-noon"
+import "../../standard/skies"
+import "../../standard/utilities"
+
+metadata {
+  title: "Utilities lab"
+  description: "Utility grids grouped by the components transform, shared by supply, switched by reach."
+}
+
+let wideLines = 32
+let wideCount = (wideLines * 8)
+
+state {
+  world {
+    table powerPorts capacity(16) {
+      "1" = 1
+      "2" = 1
+      "3" = 1
+      "4" = 1
+      "10" = 1
+      "11" = 1
+    }
+    table powerFrom: Int capacity(32) {
+      a = 1
+      b = 2
+      c = 3
+      other = 10
+    }
+    table powerTo: Int capacity(32) {
+      a = 2
+      b = 3
+      c = 4
+      other = 11
+    }
+    table powerSwitch: Int capacity(32) {
+      a = 1
+      b = 1
+      c = 1
+      other = 1
+    }
+    table powerRadio: Int capacity(32)
+    table powerLive: Int capacity(32) ruleOwned
+    table powerX: Int capacity(16) bounds(-1000000000..1000000000)
+    table powerY: Int capacity(16) bounds(-1000000000..1000000000)
+    table powerZ: Int capacity(16) bounds(-1000000000..1000000000)
+    table powerReach: Int capacity(16) bounds(0..1000000)
+    table powerSupply: Int capacity(16) bounds(0..1000000) {
+      "1" = 60
+      "10" = 80
+    }
+    table powerDemand: Int capacity(16) bounds(0..1000000) {
+      "2" = 30
+      "4" = 50
+      "11" = 70
+    }
+    table powerServings: Int capacity(16) ruleOwned
+
+    table waterPorts capacity(8) {
+      "1" = 1
+      "2" = 1
+      "3" = 1
+    }
+    table waterFrom: Int capacity(8) {
+      well = 1
+      catcher = 2
+    }
+    table waterTo: Int capacity(8) {
+      well = 3
+      catcher = 3
+    }
+    table waterSupply: Int capacity(8) bounds(0..1000000) {
+      "1" = 0
+      "2" = 75
+    }
+    table waterDemand: Int capacity(8) bounds(0..1000000) {
+      "3" = 60
+    }
+
+    table widePorts capacity(wideCount) {
+      for i in range(1, (wideCount + 1)) {
+        $"{i}" = 1
+      }
+    }
+    table wideFrom: Int capacity(wideCount) {
+      for i in range(1, (wideCount + 1)) {
+        if (i % 8) != 0 {
+          $"{i}" = i
+        }
+      }
+    }
+    table wideTo: Int capacity(wideCount) {
+      for i in range(1, (wideCount + 1)) {
+        if (i % 8) != 0 {
+          $"{i}" = (i + 1)
+        }
+      }
+    }
+    table wideSupply: Int capacity(wideCount) bounds(0..1000000) {
+      for i in range(1, (wideCount + 1)) {
+        if (i % 8) == 1 {
+          $"{i}" = 80
+        }
+      }
+    }
+    table wideDemand: Int capacity(wideCount) bounds(0..1000000) {
+      for i in range(1, (wideCount + 1)) {
+        if ((i % 8) == 2) or ((i % 8) == 0) {
+          $"{i}" = 40
+        }
+      }
+    }
+    table wideServings: Int capacity(wideCount) ruleOwned
+
+    table swapPorts capacity(4) {
+      "1" = 1
+      "2" = 1
+      "3" = 1
+      "4" = 1
+    }
+    table swapFrom: Int capacity(8) {
+      a = 1
+      b = 1
+      c = 1
+    }
+    table swapTo: Int capacity(8) {
+      a = 2
+      b = 3
+      c = 4
+    }
+    table swapSupply: Int capacity(8) bounds(0..1000000) {
+      "1" = 90
+    }
+    table swapDemand: Int capacity(8) bounds(0..1000000) {
+      "2" = 30
+      "3" = 30
+      "4" = 30
+    }
+  }
+}
+
+linkReach(
+  from: "powerFrom",
+  to: "powerTo",
+  switched: "powerSwitch",
+  radio: "powerRadio",
+  x: "powerX",
+  y: "powerY",
+  z: "powerZ",
+  reach: "powerReach",
+  active: "powerLive"
+)
+utilityGrid(
+  name: "power",
+  ports: "powerPorts",
+  from: "powerFrom",
+  to: "powerTo",
+  supply: "powerSupply",
+  demand: "powerDemand",
+  capacity: 16,
+  active: "powerLive"
+)
+// Counts each serving before the policy below removes the port from powerChanged.
+rule "power-count-servings" {
+  forEach: powerChanged
+  mode: Level
+  powerServings[$each] = (powerServings[$each] ?? 0) + 1
+}
+shareSupply(grid: "power")
+
+utilityGrid(
+  name: "water",
+  ports: "waterPorts",
+  from: "waterFrom",
+  to: "waterTo",
+  supply: "waterSupply",
+  demand: "waterDemand",
+  capacity: 8
+)
+serveAllOrNothing(grid: "water")
+
+utilityGrid(
+  name: "wide",
+  ports: "widePorts",
+  from: "wideFrom",
+  to: "wideTo",
+  supply: "wideSupply",
+  demand: "wideDemand",
+  capacity: wideCount
+)
+rule "wide-count-servings" {
+  forEach: wideChanged
+  mode: Level
+  wideServings[$each] = (wideServings[$each] ?? 0) + 1
+}
+shareSupply(grid: "wide")
+
+// A full four-port grid, for the claim that replacing every port at once (four marks for the leavers and four for the
+// joiners in a four-cell swapChanged) serves the new ports a firing later and drops the old.
+utilityGrid(
+  name: "swap",
+  ports: "swapPorts",
+  from: "swapFrom",
+  to: "swapTo",
+  supply: "swapSupply",
+  demand: "swapDemand",
+  capacity: 4
+)
+shareSupply(grid: "swap")
+
+// Each test's claims are judged at its last tick. A derived cell reads -1 until the grid writes it.
+test "a group shares its supply and a separate group keeps its own" {
+  when {
+    ticks 4
+  }
+  expect {
+    (powerGroup[4] ?? -1) == 1
+    (powerGroup[11] ?? -1) == 10
+    (powerAvailable[1] ?? -1) == 60
+    (powerNeeded[1] ?? -1) == 80
+    (powerServed[2] ?? -1) == 22
+    (powerServed[4] ?? -1) == 37
+    (powerServed[11] ?? -1) == 70
+    (waterServed[3] ?? -1) == 60
+  }
+}
+
+test "a supply edit serves only its own group again" {
+  when {
+    ticks 4
+    seat1: world.state.cell.set powerSupply 1 40
+    ticks 4
+  }
+  expect {
+    (powerServed[4] ?? -1) == 25 and (powerServings[4] ?? -1) == 2 and (powerServings[11] ?? -1) == 1
+  }
+}
+
+test "a link that only closes a loop wakes nothing" {
+  when {
+    ticks 4
+    seat1: world.state.cell.set powerFrom backup 1
+    seat1: world.state.cell.set powerTo backup 4
+    seat1: world.state.cell.set powerSwitch backup 1
+    ticks 3
+    seat1: world.state.cell.set powerSwitch backup 0
+    ticks 3
+    seat1: world.state.cell.set powerSupply 1 40
+    ticks 4
+  }
+  expect {
+    (powerServed[4] ?? -1) == 25 and (powerServings[4] ?? -1) == 2
+  }
+}
+
+test "a cut splits a group" {
+  when {
+    ticks 4
+    seat1: world.state.cell.set powerSwitch b 0
+    ticks 4
+  }
+  expect {
+    (powerGroup[4] ?? -1) == 3 and (powerServed[4] ?? -1) == 0 and (powerServed[2] ?? -1) == 30 and (powerNeeded[3] ?? -1) == 50
+  }
+}
+
+test "a mended cut serves the joined group again" {
+  when {
+    ticks 4
+    seat1: world.state.cell.set powerSwitch b 0
+    ticks 4
+    seat1: world.state.cell.set powerSwitch b 1
+    ticks 4
+  }
+  expect {
+    (powerGroup[4] ?? -1) == 1 and (powerServed[4] ?? -1) == 37 and (powerServings[4] ?? -1) == 3
+  }
+}
+
+// With the line cut at port 2, a producer at port 5 reaches port 4 by radio from 10 m away, its reach exactly.
+let dockSteps = [
+  "powerSwitch b 0", "powerPorts 5 1", "powerSupply 5 50", "powerFrom dock 5", "powerTo dock 4", "powerRadio dock 1",
+  "powerSwitch dock 1", "powerReach 5 10000", "powerX 5 10000", "powerX 4 0", "powerY 5 0", "powerY 4 0", "powerZ 5 0",
+  "powerZ 4 0"
+]
+// A producer at port 12 wired to port 4.
+let spurSteps = ["powerPorts 12 1", "powerSupply 12 30", "powerFrom spur 4", "powerTo spur 12", "powerSwitch spur 1"]
+
+test "a radio link joins at exactly its reach" {
+  when {
+    ticks 4
+    for step in dockSteps {
+      seat1: world.state.cell.set {step}
+    }
+    ticks 20
+  }
+  expect {
+    (powerLive.dock ?? -1) == 1 and (powerGroup[5] ?? -1) == 3 and (powerServed[4] ?? -1) == 50
+  }
+}
+
+test "a radio link parts a millimetre past its reach" {
+  when {
+    ticks 4
+    for step in dockSteps {
+      seat1: world.state.cell.set {step}
+    }
+    ticks 20
+    seat1: world.state.cell.set powerX 5 10001
+    ticks 6
+  }
+  expect {
+    (powerLive.dock ?? -1) == 0 and (powerGroup[5] ?? -1) == 5 and (powerGroup[4] ?? -1) == 3 and (powerServed[4] ?? -1) == 0
+  }
+}
+
+test "a producer that joins adds its supply" {
+  when {
+    ticks 4
+    for step in spurSteps {
+      seat1: world.state.cell.set {step}
+    }
+    ticks 10
+  }
+  expect {
+    (powerGroup[12] ?? -1) == 1 and (powerSupplied[12] ?? -1) == 30 and (powerAvailable[1] ?? -1) == 90 and (powerServed[4] ?? -1) == 50
+  }
+}
+
+test "a producer that leaves takes its supply with it" {
+  when {
+    ticks 4
+    for step in spurSteps {
+      seat1: world.state.cell.set {step}
+    }
+    ticks 10
+    seat1: world.state.cell.remove powerPorts 12
+    ticks 6
+  }
+  expect {
+    // Port 12 was served when it joined and once more when it left.
+    (powerServings[12] ?? -1) == 2 and (powerGroup[12] ?? -1) == -1 and (powerSupplied[12] ?? -1) == -1 and (powerServed[12] ?? -1) == -1 and (powerAvailable[1] ?? -1) == 60 and (powerServed[4] ?? -1) == 37
+  }
+}
+
+test "a split of one line wakes its eight ports and none of the other 248" {
+  when {
+    ticks 4
+    seat1: world.state.cell.set wideFrom 4 0
+    ticks 4
+  }
+  expect {
+    (wideServed[8] ?? -1) == 0 and (wideGroup[5] ?? -1) == 5 and (wideGroup[4] ?? -1) == 1 and count(range(1, 9), i -> (wideServings[i] ?? -1) == 2) == 8 and count(range(9, (wideCount + 1)), i -> (wideServings[i] ?? -1) == 1) == (wideCount - 8)
+    (wideServed[wideCount] ?? -1) == 40
+  }
+}
+
+let swapSteps = [
+  "remove swapPorts 1", "remove swapPorts 2", "remove swapPorts 3", "remove swapPorts 4", "set swapPorts 5 1",
+  "set swapPorts 6 1", "set swapPorts 7 1", "set swapPorts 8 1", "set swapFrom d 5", "set swapFrom e 5",
+  "set swapFrom f 5", "set swapTo d 6", "set swapTo e 7", "set swapTo f 8", "set swapSupply 5 90", "set swapDemand 6 30",
+  "set swapDemand 7 30", "set swapDemand 8 30"
+]
+
+test "replacing every port of a full grid at once serves the new ports and drops the old" {
+  when {
+    ticks 4
+    for step in swapSteps {
+      seat1: world.state.cell.{step}
+    }
+    ticks 6
+  }
+  expect {
+    (swapGroup[6] ?? -1) == 5 and (swapServed[6] ?? -1) == 30 and (swapServed[7] ?? -1) == 30 and (swapServed[8] ?? -1) == 30 and (swapGroup[2] ?? -1) == -1 and (swapServed[2] ?? -1) == -1 and (swapServed[4] ?? -1) == -1 and count(swapChanged, c -> c != 0) == 0
+  }
+}

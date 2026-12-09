@@ -44,7 +44,7 @@ public class RuleCompileContext : IRuleCostContext {
         // section's row universe. Keep the compiler's metadata view over that same universe: resolving a generated
         // field by ordinal and then pricing it against only the authored rows would silently fall back to the
         // section-wide ceiling.
-        Rows = StateRowDeclaration.FromRows(StateCatalog.ExpandRows(section));
+        Rows = StateRowDeclaration.FromRows(rows: StateCatalog.ExpandRows(section: section));
         SimulationRateHz = simulationRateHz;
         Spaces = (section?.Spaces ?? []);
         Tables = (tables ?? []);
@@ -70,11 +70,17 @@ public class RuleCompileContext : IRuleCostContext {
 
     /// <summary>Resolves a document-owned each source; null leaves resolution to the core row and body vocabulary.</summary>
     public virtual RuleIteration? CompileIteration(StateChannelRef reference, string ruleName) => null;
-
-    /// <summary>Determines whether this host admits a slot for a persisted solver checkpoint.</summary>
-    /// <param name="name">The already resolved slot name.</param>
+    /// <summary>Determines whether a transform may publish what it derives into a row: a solver's checkpoint, a
+    /// projection's output. The row must be one only the rules write, so nothing else moves what the transform keeps
+    /// current.</summary>
+    /// <param name="name">The already resolved row name.</param>
     /// <returns>Whether its writes are under the rule host's control.</returns>
-    public virtual bool AdmitsSolverCheckpoint(string name) => true;
+    public virtual bool AdmitsPublication(string name) => true;
+    /// <summary>Returns the revision of the rules that sweep a row: a text that changes whenever one of those rules does,
+    /// so a transform that marks the row's keys for them can mark every key again when they change.</summary>
+    /// <param name="name">The already resolved row name.</param>
+    /// <returns>The revision, or the empty string when this host keeps none.</returns>
+    public virtual string RevisionOfSweeps(string name) => string.Empty;
 
     private bool[]? m_rowRests;
 
@@ -107,9 +113,11 @@ public class RuleCompileContext : IRuleCostContext {
     /// <returns><see langword="true"/> when the fact moves per binding; the default answers <see langword="false"/>,
     /// since only a host knows its own.</returns>
     public virtual bool FactMovesPerBinding(ICompiledFact fact) => false;
+
     /// <summary>Gets the most bodies the host expects to move on one tick of play, which prices a fact that moves per
     /// binding (<see cref="FactMovesPerBinding"/>); the default is every body.</summary>
     public virtual long MovingBodies => BodyCapacity;
+
     /// <summary>Returns the values a read can answer, from declarations: what <see cref="RuleBounds"/> carries through
     /// a program. A read of one cell of a fixed row answers the row's declared range, every whole number of it when
     /// the row is an Int row and the range is short; a derived context answers for its host's facts.</summary>
@@ -150,7 +158,7 @@ public class RuleCompileContext : IRuleCostContext {
     /// <returns><see langword="true"/> when the row rests.</returns>
     public bool RowRests(int rowOrdinal) {
         if (m_rowRests is null) {
-            var rows = StateCatalog.ExpandRows(Section);
+            var rows = StateCatalog.ExpandRows(section: Section);
             var rests = new bool[Catalog.Count];
 
             for (var ordinal = 0; (ordinal < rests.Length); ordinal++) {
@@ -187,25 +195,32 @@ public class RuleCompileContext : IRuleCostContext {
 
     /// <summary>Gets the section's rows.</summary>
     public IReadOnlyList<StateRowDeclaration> Rows { get; }
+
     /// <summary>Gets or sets the rule-scoped bound values the rule being compiled has declared so far — a binding's
     /// own expression sees only the bindings declared before it; the gate and effects see all of them.</summary>
     internal List<CompiledRuleLocal>? RuleLocals { get; set; }
-    internal Dictionary<string, int> LocalOrdinals { get; } = new(StringComparer.Ordinal);
+
+    internal Dictionary<string, int> LocalOrdinals { get; } = new(comparer: StringComparer.Ordinal);
+
     /// <summary>Gets or sets the set that records the ordinal of every local the program being compiled reads, or
     /// <see langword="null"/> when nothing records. Every <c>$local:</c> spelling resolves through one door, which
     /// adds to it, so the set is complete for whatever compiled while it was installed (<see cref="CompiledRule.Deferred"/>
     /// is derived from it).</summary>
     public HashSet<int>? LocalReads { get; set; }
+
     // Null compiles the rule as written and records where reads can become placement candidates.
     internal RuleCompiler.RulePlacement? Placement { get; set; }
-    internal Dictionary<string, CompiledRuleLocal> Substituted { get; } = new(StringComparer.Ordinal);
+
+    internal Dictionary<string, CompiledRuleLocal> Substituted { get; } = new(comparer: StringComparer.Ordinal);
     // The cell reads standing for those locals, by identity: each answers absence as its local did, whatever reads it.
-    internal HashSet<IRuleOperand> SubstitutedReads { get; } = new(ReferenceEqualityComparer.Instance);
+    internal HashSet<IRuleOperand> SubstitutedReads { get; } = new(comparer: ReferenceEqualityComparer.Instance);
     // The ordinals of the locals a reference reads through their slot rather than their value (a key binding), which
     // keep it.
     internal HashSet<int> SlotReads { get; } = [];
     internal Dictionary<RuleCompiler.BoundRead, RuleCompiler.ReadOccurrence> ReadOccurrences { get; } = [];
+
     internal bool SkipReadDiscovery { get; set; }
+
     // Whether a document project's own compile is running in the rule's scope (RuleExtension): its reads keep their
     // own schedule, so no let of it is placed and no local it did not declare may be read.
     /// <summary>Gets the per-compile scratch a family may cache into, cleared when the compile ends.</summary>
@@ -280,14 +295,13 @@ public class RuleCompileContext : IRuleCostContext {
         m_instanceBindings.RemoveAt(index: (m_instanceBindings.Count - 1));
         _ = m_releasedInstanceSlots.Remove(item: binding.Slot);
     }
-
     /// <summary>Returns the one kept distribution every bag query this context compiles over a row and draw count
     /// reads, created at the first.</summary>
     /// <param name="rowOrdinal">The bag row's catalog ordinal.</param>
     /// <param name="drawCount">The number of items drawn without replacement.</param>
     /// <returns>The distribution.</returns>
     public BagDrawDistribution BagDraw(int rowOrdinal, int drawCount) {
-        ref var distribution = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(dictionary: m_bagDraws, key: (rowOrdinal, drawCount), exists: out _);
+        ref var distribution = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(dictionary: m_bagDraws, exists: out _, key: (rowOrdinal, drawCount));
 
         return (distribution ??= new BagDrawDistribution(drawCount: drawCount, rowOrdinal: rowOrdinal));
     }
@@ -295,11 +309,14 @@ public class RuleCompileContext : IRuleCostContext {
     // Scope identity keeps pattern-local token bindings separate from the enclosing rule's bindings.
     // Each entry keeps the locals its program read, so a reuse records them as a fresh compile would (LocalReads).
     internal Dictionary<(ExpressionProgram Expression, BoundKey[]? Scope), (CompiledCellRef Reference, int[] Locals)> KeyExpressions { get; } = [];
+
     // The kind of the member the fold whose body is compiling visits, or null outside a fold body: what a key spelled
     // RuleFacts.FoldMemberKey reads.
     internal CellKind? FoldMember { get; set; }
     internal RuleCompiler.LexicalBinding? LexicalBinding { get; set; }
+
     private ProgramGraph? m_programs;
+
     internal ProgramGraph Programs => m_programs ??= new();
 
     /// <summary>Resets the per-compile scope between rules.</summary>
@@ -398,10 +415,11 @@ public class RuleCompileContext : IRuleCostContext {
         // A token domain is itself a row and may be keyed over another; the step count bounds a cycle the validator
         // refuses anyway.
         for (var step = 0; (step < StateCapacity.MaxRows); step++) {
-            var seeds = StateRows.FindStateRow(StateCatalog.ExpandRows(Section), row.Name);
-            if (seeds?.HasCell(key: key) == true || ((row.EffectiveDomain is StateDomain.CellsOf domain) &&
+            var seeds = StateRows.FindStateRow(StateCatalog.ExpandRows(section: Section), row.Name);
+
+            if ((seeds?.HasCell(key: key) == true) || ((row.EffectiveDomain is StateDomain.CellsOf domain) &&
                 (FindTopology(name: domain.Topology) is { } topology) &&
-                topology.TryCell(key: key, cell: out _))) {
+                topology.TryCell(cell: out _, key: key))) {
                 return true;
             }
             if ((row.EffectiveDomain is not StateDomain.KeysOf keysOf) || (FindRow(name: keysOf.Row) is not { } domainRow)) {
@@ -429,7 +447,7 @@ public class RuleCompileContext : IRuleCostContext {
             planned: Catalog.PlansReads(rowOrdinal: rowOrdinal),
             positional: (!row.HostOwned && (row.EffectiveDomain is StateDomain.CellsOf or StateDomain.Ring)),
             rowOrdinal: rowOrdinal,
-            slot: row.IsSlot && key.IsValid && Catalog.Keys[key] == StateRow.SlotKey,
+            slot: (row.IsSlot && key.IsValid && (Catalog.Keys[key] == StateRow.SlotKey)),
             valueKind: row.Kind
         );
     }
@@ -451,7 +469,7 @@ public class RuleCompileContext : IRuleCostContext {
     /// at the cells it holds or the room the arena has reserved for it, so neither a growth nor a write to any row
     /// moves a price (the work sheet and a search's allowance are text a recipient can be told).</remarks>
     public long RowCapacity(int rowOrdinal) {
-        var ceiling = (long)StateCapacity.MaxCellsPerRow;
+        var ceiling = ((long)StateCapacity.MaxCellsPerRow);
 
         // A token domain is itself a row and may be keyed over another; the walk ends at a row with no domain, and
         // the step count bounds a cycle the validator refuses anyway.
@@ -473,6 +491,7 @@ public class RuleCompileContext : IRuleCostContext {
         }
         return ceiling;
     }
+
     /// <inheritdoc/>
     /// <remarks>The state-neutral context declares no bodies; a document project whose host holds bodies answers its
     /// own capacity.</remarks>

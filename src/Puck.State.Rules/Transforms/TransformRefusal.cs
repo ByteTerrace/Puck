@@ -155,4 +155,8 @@ public enum TransformRefusal : byte {
     /// <summary>A <c>solveFinite</c> kernel's input or output slot cannot be used.</summary>
     [Refusal(door: "state.transform", condition: "a finite constraint input is absent or an output refuses its assignment", kind: RefusalKind.Verdict)]
     SolveFiniteState,
+
+    /// <summary>A <c>components</c> transform's output row refuses or does not retain a value it publishes.</summary>
+    [Refusal(door: "state.transform", condition: "a components transform's output row refuses or does not retain a value it publishes", kind: RefusalKind.Verdict)]
+    ComponentsPublication,
 }

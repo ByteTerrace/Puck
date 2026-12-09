@@ -1477,6 +1477,24 @@ export type CommandPhase = "Started" | "Active" | "Completed" | "Canceled";
 
 export type CommandValue = unknown;
 
+/**
+ * One amount a Components sums over each component.
+ */
+export type ComponentSum = {
+  /**
+   * The keyed Int row of each member's amount, under the member's key; a member with no cell counts zero. Its declared bounds keep a component's sum inside a 64-bit integer at the members row's capacity.
+   */
+  of: StateChannelRefNonNullable;
+  /**
+   * The keyed Int row each component's sum is written into, under its label's key.
+   */
+  into: StateChannelRefNonNullable;
+  /**
+   * An optional keyed Int row each member's amount is copied into as the projection last summed it, under the member's key, so a rule reading a member's share reads amounts consistent with the totals beside them.
+   */
+  held?: StateChannelRefNonNullable;
+};
+
 export type CreationBehaviorDocument = {
   /**
    * How the creation moves, as a free-text token a consuming world resolves as a kit name: a creation declaring swim inhabits the world's kit row named swim when a placement's inhabit facet omits an explicit kit (a world declaring no such kit rejects the placement loudly, naming every kit it declares). It is not a closed enum — the runtime answer to "how does it move" is the resolved WorldKit.Model, never this string parsed per frame. Null = walk.
@@ -5747,7 +5765,7 @@ export type StateSpace = {
 /**
  * The closed set of atomic state transforms. Each folds one candidate document and journals once.
  */
-export type StateTransform = StateTransformTransfer | StateTransformSetRay | StateTransformPushRay | StateTransformShuffle | StateTransformSort | StateTransformSolveFinite | StateTransformWriteSet | StateTransformBoardCombine | StateTransformArrange | StateTransformCopyRow | StateTransformClearEnclosed | StateTransformObserve | StateTransformMix | StateTransformMean | StateTransformNearest | StateTransformRemember | StateTransformVectorPoint | null;
+export type StateTransform = StateTransformTransfer | StateTransformSetRay | StateTransformPushRay | StateTransformShuffle | StateTransformSort | StateTransformSolveFinite | StateTransformWriteSet | StateTransformBoardCombine | StateTransformArrange | StateTransformCopyRow | StateTransformComponents | StateTransformClearEnclosed | StateTransformObserve | StateTransformMix | StateTransformMean | StateTransformNearest | StateTransformRemember | StateTransformVectorPoint | null;
 
 /**
  * Reorders an ordered zone of at most 20 tokens into the arrangement at a Lehmer rank read from an integer cell — the inverse of $reduce:arrangementRank: rank 0 is the token domain's own order, and a rank at or past k! refuses.
@@ -5832,6 +5850,45 @@ export type StateTransformClearEnclosed = {
    * The liberty range's inclusive high end. Defaults to the board's empty value.
    */
   boundaryUpper?: number | null;
+};
+
+/**
+ * Publishes the connected components of a graph its rows hold: under each member's key, the label of the component it belongs to, the least member id that component holds; and under each label, the component's sum of each of the members' amounts. The graph is the members and the links between them, a link joining its two ends while both are members (and, with Active, while its switch is on). The projection follows the rows it reads through their changes, so a firing's work is proportional to what moved since the last, and writes only cells whose value differs; what it publishes is a function of the rows alone.
+ */
+export type StateTransformComponents = {
+  $type?: "components";
+  /**
+   * The keyed row whose live keys are the members. A member's key spells its id, a positive integer; a cell under any other key is not a member.
+   */
+  members: StateChannelRefNonNullable;
+  /**
+   * The keyed Int row of each link's first end, a member id, under the link's own key.
+   */
+  from: StateChannelRefNonNullable;
+  /**
+   * The keyed Int row of each link's second end.
+   */
+  to: StateChannelRefNonNullable;
+  /**
+   * The keyed Int row each member's label is written into, under the member's key.
+   */
+  labels: StateChannelRefNonNullable;
+  /**
+   * The amounts summed over each component.
+   */
+  sums?: (ComponentSum | null)[] | null;
+  /**
+   * An optional keyed Int row by link key: a link joins its ends only while its cell there is positive. Without it, every link whose ends are both members joins them.
+   */
+  active?: StateChannelRefNonNullable;
+  /**
+   * An optional keyed Int row the projection sets to 1 under every member whose label, held amounts or component totals it rewrote, and under every member that left; the rules that read it remove each key they handled. It needs room for the members: a mark that finds the row full is owed to a later firing. Every sum names a Held row when it is given.
+   */
+  changed?: StateChannelRefNonNullable;
+  /**
+   * An optional Text slot, with Changed: it records the revision of the rules that sweep Changed, and when those rules change (a reload that edits them) every member is marked changed once, so the new rules see them all.
+   */
+  revision?: StateChannelRefNonNullable;
 };
 
 /**

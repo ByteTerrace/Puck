@@ -24,9 +24,11 @@ public static partial class RuleCompiler {
         ArgumentNullException.ThrowIfNull(argument: context);
         ArgumentNullException.ThrowIfNull(argument: rows);
         var start = rows.Count;
+
         try {
             var effect = ResolveStateTransformCore(context: context, resolved: out var resolved, ruleName: string.Empty, transform: transform);
             var reads = new List<CellAccess>();
+
             effect.CollectReads(into: reads);
             effect.CollectWrites(into: reads);
             foreach (var access in reads) { rows.Add(item: access.RowOrdinal); }
@@ -83,7 +85,6 @@ public static partial class RuleCompiler {
             return false;
         }
     }
-
     // A transform writes what it read into rows other readers see: a sort's order spells its keys, a mean its members, an
     // arrangement its rank. So no row it writes may be seen by a reader some row it reads withholds from, judged here
     // over the declared row policies alone (StateVisibility.Encloses). Cell policies are values: a state command sets
@@ -118,6 +119,7 @@ public static partial class RuleCompiler {
             }
         }
     }
+
     private static string DescribeAudience(StateVisibility? visibility) {
         if (
             (visibility is null) ||
@@ -157,7 +159,7 @@ public static partial class RuleCompiler {
             ArenaTransforms.CollectAccesses(transform: resolved, catalog: context.Catalog, binding: ArenaTransformBinding.None, reads: reads, writes: writes);
         }
         // A tally's or window's cells are its engine-owned table, which only its own operations write.
-        foreach (var ordinal in reads.Concat(writes)) {
+        foreach (var ordinal in reads.Concat(second: writes)) {
             if (context.FindRowAt(rowOrdinal: ordinal) is { EffectiveDomain: StateDomain.Tally } tally) {
                 throw new RuleException(detail: $"a transform addresses tally '{tally.Name.Value}', whose cells are the engine's table", refusal: RuleRefusal.EffectKindInadmissible, ruleName: ruleName);
             }
@@ -680,8 +682,8 @@ public static partial class RuleCompiler {
                 }
             case StateTransform.BoardCombine combine: {
                     var combineRow = combine.Row.Spelling;
-                    var combineOrdinal = LiveEnd(name: combineRow, live: out toRow, where: "boardCombine 'row'");
-                    var target = RowAt(ordinal: combineOrdinal, name: combineRow);
+                    var combineOrdinal = LiveEnd(live: out toRow, name: combineRow, where: "boardCombine 'row'");
+                    var target = RowAt(name: combineRow, ordinal: combineOrdinal);
 
                     if (
                         (target.EffectiveDomain is not StateDomain.CellsOf targetBoard) ||
@@ -801,15 +803,18 @@ public static partial class RuleCompiler {
 
                     break;
                 }
+            case StateTransform.Components components:
+                resolved = ResolveComponents(components: components, context: context, reads: reads, ruleName: ruleName, writes: writes);
+                break;
             case StateTransform.SolveFinite solve: {
-                    if (solve.Count is not null && (solve.Assignment is not null || solve.Knapsack is not null)) {
+                    if ((solve.Count is not null) && ((solve.Assignment is not null) || (solve.Knapsack is not null))) {
                         throw Invalid(message: "solveFinite counts the answers of a compatibility solve; an assignment or knapsack reports alternatives or ties instead");
                     }
                     resolved = (solve.Assignment, solve.Knapsack) switch {
-                        ({ }, { }) => throw Invalid(message: "solveFinite must select only one model"),
-                        ({ } assignment, null) => ResolveAssignment(context, solve, assignment, reads, writes, ruleName),
-                        (null, { } knapsack) => ResolveKnapsack(context, solve, knapsack, reads, writes, ruleName),
-                        _ => ResolveFiniteSolve(context, solve, reads, writes, ruleName),
+                        ( { }, { }) => throw Invalid(message: "solveFinite must select only one model"),
+                        ( { } assignment, null) => ResolveAssignment(assignment: assignment, context: context, reads: reads, ruleName: ruleName, solve: solve, writes: writes),
+                        (null, { } knapsack) => ResolveKnapsack(context: context, model: knapsack, reads: reads, ruleName: ruleName, solve: solve, writes: writes),
+                        _ => ResolveFiniteSolve(context: context, reads: reads, ruleName: ruleName, solve: solve, writes: writes),
                     };
                     break;
                 }
@@ -864,8 +869,9 @@ public static partial class RuleCompiler {
                     }
 
                     var enclosedOrigin = -1;
-                    var boundaryLower = enclosed.BoundaryLower ?? enclosedBoard.Empty;
-                    var boundaryUpper = enclosed.BoundaryUpper ?? enclosedBoard.Empty;
+                    var boundaryLower = (enclosed.BoundaryLower ?? enclosedBoard.Empty);
+                    var boundaryUpper = (enclosed.BoundaryUpper ?? enclosedBoard.Empty);
+
                     if (boundaryLower > boundaryUpper) {
                         throw Invalid(message: "clearEnclosed requires an ordered boundary range");
                     }
@@ -1080,9 +1086,9 @@ public static partial class RuleCompiler {
         var board = TransformWork.BoardWrite;
         var door = TransformWork.Door;
         var work = arena switch {
-            ArenaTransform.SetRay ray => RuleWork.Known(units: (context.FindRowAt(ray.RowOrdinal)?.EffectiveDomain is StateDomain.CellsOf rayBoard
-                ? (context.FindTopology(rayBoard.Topology)?.LongestRay(ray.Direction) ?? 0)
-                : 0) * (7L + TransformWork.PatternStep(pattern: ray.Pattern) + board)),
+            ArenaTransform.SetRay ray => RuleWork.Known(units: (((context.FindRowAt(rowOrdinal: ray.RowOrdinal)?.EffectiveDomain is StateDomain.CellsOf rayBoard)
+                ? (context.FindTopology(name: rayBoard.Topology)?.LongestRay(direction: ray.Direction) ?? 0)
+                : 0) * ((7L + TransformWork.PatternStep(pattern: ray.Pattern)) + board))),
             ArenaTransform.PushRay push => PushRayWork(
                 context: context,
                 push: push
@@ -1122,6 +1128,7 @@ public static partial class RuleCompiler {
                 arrange: arrange,
                 context: context
             ),
+            ArenaTransform.Components components => ComponentsWork(components: components, context: context),
             ArenaTransform.SolveFinite solve => FiniteSolveWork(context: context, solve: solve),
             ArenaTransform.SolveAssignment solve => AssignmentWork(context: context, solve: solve),
             ArenaTransform.SolveKnapsack solve => KnapsackWork(context: context, solve: solve),
@@ -1214,11 +1221,11 @@ public static partial class RuleCompiler {
         var topology = BoardTopology(context: context, rowOrdinal: enclosed.RowOrdinal);
         var cells = (topology?.CellCount ?? 0);
         var directions = ((long)(topology?.DirectionCount ?? 0));
-        var words = (long)BitWords.WordsFor(members: cells);
+        var words = ((long)BitWords.WordsFor(members: cells));
         var reads = (TransformWork.BoardRangeRead(cells: cells, context: context, lower: enclosed.Lower, rowOrdinal: enclosed.RowOrdinal, upper: enclosed.Upper)
             + TransformWork.BoardRangeRead(cells: cells, context: context, lower: enclosed.BoundaryLower, rowOrdinal: enclosed.RowOrdinal, upper: enclosed.BoundaryUpper));
 
-        return (((directions + (5L * words)) + reads) + (cells * (5L + (3L * directions)))) + TransformWork.BoardCellsWrite(cells: cells, words: words);
+        return ((((directions + (5L * words)) + reads) + (cells * (5L + (3L * directions)))) + TransformWork.BoardCellsWrite(cells: cells, words: words));
     }
     // Three word leases, each source's member cells (a board's planes, or a declared set's words beside the lowering
     // the caller prices), the algebra on the words, and the two set writes that split the board's cells between the
@@ -1232,7 +1239,7 @@ public static partial class RuleCompiler {
         }
 
         var cells = topology.CellCount;
-        var words = (long)topology.CellWords;
+        var words = ((long)topology.CellWords);
 
         if ((combine.Operation == BoardCombineOp.Copy) && (combine.LeftSet is null)) {
             return lefts.Max(selector: left => (TransformWork.TryPlaneWindow(context: context, lower: out var lower, rowOrdinal: left, width: out var width)
@@ -1257,8 +1264,8 @@ public static partial class RuleCompiler {
             ? Members(rowOrdinal: combine.RightRowOrdinal, set: combine.RightSet)
             : 0L);
 
-        return ((((3L * words) + left) + right) + BoardCombination.MembersWork(direction: combine.Direction, operation: combine.Operation, topology: topology))
-            + ((2L * TransformWork.BoardCellsDoor(words: words)) + words + TransformWork.BoardCellStores(cells: cells));
+        return (((((3L * words) + left) + right) + BoardCombination.MembersWork(direction: combine.Direction, operation: combine.Operation, topology: topology))
+            + (((2L * TransformWork.BoardCellsDoor(words: words)) + words) + TransformWork.BoardCellStores(cells: cells)));
     }
     private static CompiledTopology? BoardTopology(RuleCompileContext context, int rowOrdinal) => ((context.FindRowAt(rowOrdinal: rowOrdinal)?.EffectiveDomain is StateDomain.CellsOf board)
         ? context.FindTopology(name: board.Topology)
@@ -1323,8 +1330,8 @@ public static partial class RuleCompiler {
 
             foreach (var to in tos) {
                 var toMembers = context.RowCapacity(rowOrdinal: to);
-                var across = tokens * (door + TransformWork.Move(context: context, fromMembers: fromMembers,
-                    fromOrdinal: from, toMembers: toMembers, toOrdinal: to));
+                var across = (tokens * (door + TransformWork.Move(context: context, fromMembers: fromMembers,
+                    fromOrdinal: from, toMembers: toMembers, toOrdinal: to)));
                 var pair = (literal
                     ? ((from == to)
                         ? within

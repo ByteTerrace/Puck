@@ -9,6 +9,11 @@ public readonly record struct ArenaSortKey(int RowOrdinal, bool Descending);
 /// <param name="Source">The term's vector source.</param>
 /// <param name="Weight">The term's weight, in [-1000, 1000] and never zero.</param>
 public readonly record struct ArenaMixTerm(VectorSource Source, int Weight);
+/// <summary>One amount of an <see cref="ArenaTransform.Components"/>, its rows resolved.</summary>
+/// <param name="Of">The members' amounts row.</param>
+/// <param name="Into">The components' totals row.</param>
+/// <param name="Held">The members' held amounts row, or -1.</param>
+public readonly record struct ArenaComponentSum(int Of, int Into, int Held);
 /// <summary>A <see cref="StateTransform"/> with every row, cell key, board cell, topology direction, pattern, and
 /// admitted value already resolved against a catalog: the form the transform kernels apply and the only form that
 /// reaches a <see cref="StateArena"/>.</summary>
@@ -40,7 +45,6 @@ public abstract record ArenaTransform {
     /// <param name="CountExact">The row receiving 1 when the count is exact and 0 when it is a lower bound, or -1.</param>
     public sealed record SolveFinite(FiniteConstraintPlan Plan, IReadOnlyList<int> Inputs, IReadOnlyList<int> Outputs, CellKey Slot, int Budget,
         int Refusal = -1, int Count = -1, int CountBudget = 0, int CountExact = -1) : ArenaTransform;
-
     /// <summary>A compiled minimum-cost assignment with resolved state addresses; <c>Optimum</c>, <c>WorkRow</c>,
     /// <c>Checkpoint</c>, <c>Variant</c> and <c>Alternatives</c> are -1 when unnamed.</summary>
     public sealed record SolveAssignment(WeightedAssignment Model, int OpenTargets, int Checkpoint, int WorkRow,
@@ -151,6 +155,27 @@ public abstract record ArenaTransform {
     /// <param name="RowOrdinal">The written row's catalog ordinal.</param>
     /// <param name="FromRowOrdinal">The read row's catalog ordinal.</param>
     public sealed record CopyRow(int RowOrdinal, int FromRowOrdinal) : ArenaTransform;
+    /// <summary>Publishes a graph's connected components (<see cref="StateTransform.Components"/>) with its rows
+    /// resolved; an optional row's ordinal is -1.</summary>
+    /// <param name="Members">The members row.</param>
+    /// <param name="From">The links' first ends.</param>
+    /// <param name="To">The links' second ends.</param>
+    /// <param name="Active">The links' switches, or -1.</param>
+    /// <param name="Labels">The labels row.</param>
+    /// <param name="Sums">The summed amounts.</param>
+    /// <param name="Changed">The changed row, or -1.</param>
+    /// <param name="Revision">The revision slot, or -1.</param>
+    /// <param name="RevisionText">The revision of the rules that sweep the changed row, recorded in the revision slot.</param>
+    /// <param name="Slot">The arena's slot key, the revision slot's cell.</param>
+    /// <param name="MemberCapacity">The most members the members row holds.</param>
+    /// <param name="LinkCapacity">The most links the link rows hold.</param>
+    public sealed record Components(int Members, int From, int To, int Active, int Labels, IReadOnlyList<ArenaComponentSum> Sums,
+        int Changed, int Revision, string RevisionText, CellKey Slot, int MemberCapacity, int LinkCapacity) : ArenaTransform {
+        /// <summary>Gets what names one projection across recompiles: every row it reads and writes, and the
+        /// capacities its tables are sized by. A reload that leaves these alone keeps the projection it built.</summary>
+        public string Identity { get; } = ($"{Members},{From},{To},{Active},{Labels},{Changed},{Revision},{MemberCapacity},{LinkCapacity}|" +
+            string.Join(separator: '|', values: Sums.Select(selector: static sum => $"{sum.Of},{sum.Into},{sum.Held}")));
+    }
     /// <summary>Reorders an ordered zone by attribute rows over its token domain, stably.</summary>
     /// <param name="RowOrdinal">The ordered zone's catalog ordinal.</param>
     /// <param name="By">The attribute keys, in precedence order.</param>

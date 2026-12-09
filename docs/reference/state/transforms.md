@@ -111,8 +111,8 @@ analysis, scheduling, and work budgets](analysis.md) explains the budget.
 
 ## The scalar transforms
 
-There are eleven authored scalar transforms. `sort` resolves to one of two
-kernels, so the arena applies twelve. Appending to a history ring is not a
+There are twelve authored scalar transforms. `sort` resolves to one of two
+kernels, so the arena applies thirteen. Appending to a history ring is not a
 transform: it's the `pushState` effect, spelled `push row = value` (see
 [Rules and firing](rules.md)).
 
@@ -123,6 +123,7 @@ transform: it's the `pushState` effect, spelled `push row = value` (see
 | `sort` | `transform sort(row:, by:)` | Reorder stably by numeric keys. |
 | `arrange` | `transform arrange(row:, from:, fromKey:)` | Reorder a pile into the arrangement a rank names. |
 | `copyRow` | `transform copyRow(row:, from:)` | Write every cell of a keyed numeric row into the same key of another row of its kind, in one firing: a snapshot or restore of a whole row (chess keeps every piece's square before a move this way) without a binding per cell. |
+| `components` | `transform components(members:, from:, to:, labels:, …)` | Publish the connected components of a graph keyed rows hold, each member's component and each component's sums, doing only the work its rows' changes call for. |
 | `writeSet` | `transform writeSet(…)` | Write one value into the board cells a 64-bit mask or a declared set selects. |
 | `boardCombine` | `transform boardCombine(…)` | Rewrite a board from set operations over boards and declared sets. |
 | `setRay` | `transform setRay(…)` | Write over the longest run a pattern accepts along a ray. |
@@ -596,6 +597,71 @@ when its source or mask doesn't fit the knowledge row's topology. What a refresh
 knowledge follows a piece that moves are described in [Row and cell
 behavior](traits.md#remember-what-was-seen).
 
+## Group a graph with components
+
+`components` keeps the connected components of a graph its rows hold. The
+members are the live keys of one keyed row, each spelling a positive integer
+id. A link is a key in two Int rows naming its ends (`from`, `to`), and it
+joins them while both are members and, when an `active` row is named, while
+its cell there is positive. The transform writes each member's label, the
+least member id its component holds, into `labels` under the member's key, and
+for each sum, the component's total of the members' amounts into `into` under
+the label's key:
+
+```puck
+rule "power-group" {
+  mode: Level
+  transform components(
+    members: powerPorts, from: powerFrom, to: powerTo, active: powerLive,
+    labels: powerGroup,
+    sums: [
+      { of: powerSupply, into: powerAvailable, held: powerSupplied },
+      { of: powerDemand, into: powerNeeded, held: powerDemanded }
+    ],
+    changed: powerChanged, revision: powerRevision
+  )
+}
+```
+
+A firing does the work its rows' changes call for, not a pass over the graph.
+The transform follows every row it reads through the arena's change feed (an
+`ArenaRowMirror` each, rewinds included), so an idle graph costs a version read
+a row. A changed amount moves only its component's totals. An added link that
+joins two components relabels the smaller. A removed link outside the
+component's spanning forest changes nothing; one inside it probes both of the
+cut's sides through the forest under a small budget, so a large component that
+loses a small piece walks only that piece. Removing several links walks each
+broken component once. The graph is a `DynamicComponents`
+(`Puck.Abstractions.Collections`) whose tables are sized from the rows'
+capacities when the transform first fires, so a firing allocates nothing.
+
+What it writes is a function of the rows alone. Each cell is compared before it
+is written, writes go in member-id order with removals first, and a member that
+leaves has whatever was published under its key removed. The transform also
+follows the rows it writes, so a cell a rewind, an undo or another writer moved
+is written again on a later firing. A restore into a fresh arena rebuilds the
+graph and writes nothing that already matches.
+
+With `changed`, the transform sets 1 under every member whose label, held
+amounts or component totals it rewrote, and under every member that left, so
+rules that serve members read only those keys (`forEach: powerChanged`) and
+remove each one they handle. `held` rows copy each member's amounts as the
+totals beside them counted them, so a rule's share of a total reads amounts
+consistent with it; every sum names one when `changed` is given. `revision`, a
+Text slot, records the revision of the rules that sweep `changed`. A reload
+that edits one of those rules marks every member changed once, so the edited
+rule serves them all.
+
+The compiler refuses a row that is not a plain keyed row (no traits, eviction or
+pool), an Int amount row without bounds whose sum over the members row's
+capacity fits an Int, an output that declares bounds or that rules don't own,
+an output with less room than the members row, and two roles naming one row.
+A mark that finds `changed` full (its readers have not yet taken what they
+handled) is owed to a later firing, so the row needs room for the members
+alone. A write an output refuses at runtime
+refuses the firing with `ComponentsPublication`. The standard's utility grids
+are built on it ([utility networks](../../authoring/utility-networks.md)).
+
 ## What a transform may write
 
 A transform writes what it reads into the rows it writes: a sort's order spells
@@ -685,6 +751,7 @@ Each group of kernel refusals belongs to one transform:
 | `boardCombine` | `BoardCombineBoard`, `BoardCombineOperands` |
 | `arrange` | `ArrangeShape`, `ArrangeRankSource`, `ArrangeRankRange` |
 | `copyRow` | `CopyRowShape` |
+| `components` | `ComponentsPublication` |
 | `pushRay` | `PushRayBlocked`, `PushRayAddressing` |
 | `clearEnclosed` | `ClearEnclosedBoard`, `ClearEnclosedOrigin`, `ClearEnclosedRange` |
 | `observe` | `ObserveBoard`, `ObserveSources` |

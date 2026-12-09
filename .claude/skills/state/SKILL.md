@@ -11,6 +11,7 @@ description: "Maps Puck state and rule execution: arenas, journal scopes, row ve
 | Rewind state or track row changes | `ArenaJournal`, `StateArena`, `ArenaRowMirror` and `ArenaRowAggregate`. [Arena](../../../docs/reference/state/arena.md) |
 | Compile and evaluate a rule | `RuleCompiler`, `RuleEvaluator` and the compiled operands in `Puck.State.Rules`. `OutcomeAnalyzer` checks how callers use their results. |
 | Work with boards or search | `CompiledTopology`, `BoardQueries`, `BoardMask` and `IArenaSearchJudge` in Topology and Search. |
+| Add or change a transform | `StateTransform` in State, then `RuleCompiler.Transforms`, `ArenaTransform`, `ArenaTransforms.TryApply` and `Disclosure.CollectAccesses` in Rules. A transform that publishes derived cells writes through `ArenaTransforms.Publication` and asks `AdmitsPublication`; one that keeps derived state across firings (`components`) keys it by arena and follows its rows with `ArenaRowMirror`. [Transforms](../../../docs/reference/state/transforms.md) |
 | Work with random draws or distributions | State's generator traits and `StateGeneratorDistribution`, over the exact primitives in Maths. |
 
 ## Contracts that bite

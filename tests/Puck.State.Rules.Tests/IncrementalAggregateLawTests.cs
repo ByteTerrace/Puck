@@ -15,17 +15,17 @@ public sealed class IncrementalAggregateLawTests {
 
     // A fold that keeps the multiset it was handed, so the law sees every change the mirror delivered.
     private sealed class MultisetFold : IArenaRowAnswer<int> {
-        public Dictionary<long, int> Counts { get; } = [];
         public int Count { get; private set; }
+        public Dictionary<long, int> Counts { get; } = [];
 
-        public void Rebuild(ReadOnlySpan<long> values) {
+        public void Rebuild(ReadOnlySpan<CellKey> keys, ReadOnlySpan<long> values) {
             Counts.Clear();
             Count = 0;
             foreach (var value in values) { Add(value: value); }
         }
-        public bool TryChange(bool removes, long removed, bool adds, long added) {
+        public bool TryChange(CellKey key, bool removes, long removed, bool adds, long added) {
             if (removes) {
-                Assert.True(condition: Counts.TryGetValue(key: removed, value: out var held) && (held > 0), userMessage: $"the mirror removed {removed}, which the fold does not hold");
+                Assert.True(condition: (Counts.TryGetValue(key: removed, value: out var held) && (held > 0)), userMessage: $"the mirror removed {removed}, which the fold does not hold");
                 if (held == 1) { _ = Counts.Remove(key: removed); } else { Counts[removed] = (held - 1); }
                 Count--;
             }
@@ -33,6 +33,7 @@ public sealed class IncrementalAggregateLawTests {
             return true;
         }
         public int Answer() => Count;
+
         private void Add(long value) {
             Counts[value] = (Counts.GetValueOrDefault(key: value) + 1);
             Count++;
@@ -50,7 +51,7 @@ public sealed class IncrementalAggregateLawTests {
     private static long Evaluate(CompiledProgram program, IStateReader host, CellKind kind) {
         var outcome = RuleExpressions.EvaluateDetached(kind: kind, program: program, reader: host);
 
-        Assert.True(condition: outcome.TryFinite(out var value), userMessage: $"the program did not evaluate finite: {outcome}");
+        Assert.True(condition: outcome.TryFinite(raw: out var value), userMessage: $"the program did not evaluate finite: {outcome}");
         return value;
     }
     private static List<(CellKey Key, long Value)> Cells(ArenaEffectHost host, int row) {
@@ -82,19 +83,20 @@ public sealed class IncrementalAggregateLawTests {
         if ((roll < 30) && (cells.Count < 30)) {
             Assert.True(condition: arena.TryMint(key: out _, name: TransformFixture.Name(value: $"c{minted++}"), reason: out var reason, rowOrdinal: row, value: CellValue.Int(value: value)), userMessage: reason);
         } else if ((roll < 42) && (cells.Count > 0)) {
-            Assert.True(condition: arena.TryRemove(key: cells[(int)(rng.NextUInt32() % (uint)cells.Count)].Key, reason: out var reason, rowOrdinal: row), userMessage: reason);
+            Assert.True(condition: arena.TryRemove(key: cells[((int)(rng.NextUInt32() % ((uint)cells.Count)))].Key, reason: out var reason, rowOrdinal: row), userMessage: reason);
         } else if ((roll < 47) && (cells.Count > 1)) {
             var order = Enumerable.Range(start: 0, count: cells.Count).ToArray();
 
             for (var at = (order.Length - 1); (at > 0); --at) {
-                var swap = (int)(rng.NextUInt32() % (uint)(at + 1));
+                var swap = ((int)(rng.NextUInt32() % ((uint)(at + 1))));
+
                 (order[at], order[swap]) = (order[swap], order[at]);
             }
             Assert.True(condition: arena.TryReorder(order: order, reason: out var reason, rowOrdinal: row), userMessage: reason);
         } else if ((roll < 51) && (cells.Count < 30)) {
-            Assert.True(condition: arena.TryInsert(key: out _, name: TransformFixture.Name(value: $"c{minted++}"), position: (int)(rng.NextUInt32() % (uint)(cells.Count + 1)), reason: out var reason, rowOrdinal: row, value: CellValue.Int(value: value)), userMessage: reason);
+            Assert.True(condition: arena.TryInsert(key: out _, name: TransformFixture.Name(value: $"c{minted++}"), position: ((int)(rng.NextUInt32() % ((uint)(cells.Count + 1)))), reason: out var reason, rowOrdinal: row, value: CellValue.Int(value: value)), userMessage: reason);
         } else if (cells.Count > 0) {
-            Assert.True(condition: arena.TryWrite(key: cells[(int)(rng.NextUInt32() % (uint)cells.Count)].Key, operand: value, reason: out var reason, rowOrdinal: row, write: StateWriteKind.Set), userMessage: reason);
+            Assert.True(condition: arena.TryWrite(key: cells[((int)(rng.NextUInt32() % ((uint)cells.Count)))].Key, operand: value, reason: out var reason, rowOrdinal: row, write: StateWriteKind.Set), userMessage: reason);
         }
         return "";
     }
@@ -142,7 +144,7 @@ public sealed class IncrementalAggregateLawTests {
         Assert.True(condition: arena.TryMint(key: out _, name: TransformFixture.Name(value: "retaken"), reason: out var mint, rowOrdinal: bag, value: CellValue.Int(value: 4L)), userMessage: mint);
         arena.Commit(mark: retaken);
         _ = mirror.Sync(arena: arena, fold: fold, time: host.Time);
-        Assert.True(condition: (fold.Count == 4) && (fold.Counts.GetValueOrDefault(key: 4L) == 2), userMessage: $"the retaken slot left the mirror holding {fold.Count} numbers");
+        Assert.True(condition: ((fold.Count == 4) && (fold.Counts.GetValueOrDefault(key: 4L) == 2)), userMessage: $"the retaken slot left the mirror holding {fold.Count} numbers");
 
         for (var step = 0; (step < 600); ++step) {
             // Mostly a small spread, and now and then a value far outside it, so the distribution's table re-anchors.
@@ -160,22 +162,22 @@ public sealed class IncrementalAggregateLawTests {
             var recount = new Dictionary<long, int>();
 
             foreach (var held in values) { recount[held] = (recount.GetValueOrDefault(key: held) + 1); }
-            Assert.True(condition: (recount.Count == fold.Counts.Count) && recount.All(predicate: pair => (fold.Counts.GetValueOrDefault(key: pair.Key) == pair.Value)), userMessage: $"the mirrored multiset disagreed at {where}");
+            Assert.True(condition: ((recount.Count == fold.Counts.Count) && recount.All(predicate: pair => (fold.Counts.GetValueOrDefault(key: pair.Key) == pair.Value))), userMessage: $"the mirrored multiset disagreed at {where}");
 
             var rebuilt = GeneratingFunction.FromBagDraw(drawCount: DrawCount, values: values);
             var greatest = ((values.Length == 0) ? 0L : (values.Max() * DrawCount));
 
             for (var sum = 0L; (sum <= greatest); sum += ((sum < 40L) ? 1L : (1L + (rng.NextUInt32() % 23U)))) {
                 Assert.True(condition: arena.TryWrite(key: targetKey, operand: sum, reason: out var reason, rowOrdinal: target, write: StateWriteKind.Set), userMessage: reason);
-                Assert.True(condition: ((long)rebuilt.CountAt(exponent: sum)) == Evaluate(host: host, kind: CellKind.Int, program: count), userMessage: $"bagOdds count at {sum} disagreed at {where}");
+                Assert.True(condition: (((long)rebuilt.CountAt(exponent: sum)) == Evaluate(host: host, kind: CellKind.Int, program: count)), userMessage: $"bagOdds count at {sum} disagreed at {where}");
             }
-            Assert.True(condition: rebuilt.RoundedExpectedValue() == Evaluate(host: host, kind: CellKind.Int, program: expected), userMessage: $"bagOdds expectedInt disagreed at {where}");
-            Assert.True(condition: ((long)MultisetFingerprint.Empty(seed: FingerprintSeed).AddRange(elements: values).Value) == Evaluate(host: host, kind: CellKind.Int, program: fingerprint), userMessage: $"fingerprint disagreed at {where}");
+            Assert.True(condition: (rebuilt.RoundedExpectedValue() == Evaluate(host: host, kind: CellKind.Int, program: expected)), userMessage: $"bagOdds expectedInt disagreed at {where}");
+            Assert.True(condition: (((long)MultisetFingerprint.Empty(seed: FingerprintSeed).AddRange(elements: values).Value) == Evaluate(host: host, kind: CellKind.Int, program: fingerprint)), userMessage: $"fingerprint disagreed at {where}");
         }
         // The incremental path carried most of the reads: changes outnumber rebuilds, and the keys the change door and
         // the open scopes named, mints and removals among them, found most of them without a walk. What walks remain
         // are reads whose named keys outnumber the row's cells, where the walk is the cheaper way.
-        Assert.True(condition: (changed > 100) && (mirror.Changes > mirror.Rebuilds) && ((mirror.Walks * 5) < changed), userMessage: $"{changed} reads changed in place, {mirror.Changes} changes, {mirror.Rebuilds} rebuilds, {mirror.Walks} walks");
+        Assert.True(condition: ((changed > 100) && (mirror.Changes > mirror.Rebuilds) && ((mirror.Walks * 5) < changed)), userMessage: $"{changed} reads changed in place, {mirror.Changes} changes, {mirror.Rebuilds} rebuilds, {mirror.Walks} walks");
     }
 
     // 2^59: a member past 15 in magnitude overflows its scaled score (a fault), and a few large members of one sign
@@ -186,7 +188,7 @@ public sealed class IncrementalAggregateLawTests {
     // where a prefix leaves the carrier, a fault anywhere is the fold's, and a choice keeps the first member on a tie.
     private static Outcome Walk(long[] members, Func<long, long?> score, ExpressionOp operation) {
         var choosing = (operation is ExpressionOp.ArgMinimum or ExpressionOp.ArgMaximum);
-        var accumulator = (Int128)((operation == ExpressionOp.All) ? 1 : 0);
+        var accumulator = ((Int128)((operation == ExpressionOp.All) ? 1 : 0));
         long? best = null;
 
         foreach (var member in members) {
@@ -208,10 +210,10 @@ public sealed class IncrementalAggregateLawTests {
                     break;
             }
         }
-        return ((choosing && (best is null)) ? Outcome.Absent : Outcome.Finite(raw: (long)accumulator));
+        return ((choosing && (best is null)) ? Outcome.Absent : Outcome.Finite(raw: ((long)accumulator)));
     }
     private static long? Scaled(long member) {
-        var wide = ((Int128)member * Scale);
+        var wide = (((Int128)member) * Scale);
 
         return (((wide < long.MinValue) || (wide > long.MaxValue)) ? null : (long)wide);
     }
@@ -255,7 +257,7 @@ public sealed class IncrementalAggregateLawTests {
 
         for (var step = 0; (step < 800); ++step) {
             // Mostly members of either sign that score without overflow, and now and then one that faults when scaled.
-            var value = (((rng.NextUInt32() % 20U) == 0U) ? 40L : ((long)(rng.NextUInt32() % 25U) - 12L));
+            var value = (((rng.NextUInt32() % 20U) == 0U) ? 40L : (((long)(rng.NextUInt32() % 25U)) - 12L));
             var scope = Edit(host: host, minted: ref minted, rng: ref rng, row: bag, scopes: scopes, value: value);
 
             if (((rng.NextUInt32() % 3U) == 0U) && (scope.Length == 0)) { continue; }
@@ -266,28 +268,29 @@ public sealed class IncrementalAggregateLawTests {
                 var expected = Walk(members: members, operation: folds[index].Operation, score: folds[index].Score);
                 var actual = RuleExpressions.EvaluateDetached(kind: CellKind.Int, program: programs[index], reader: host);
 
-                Assert.True(condition: expected.Equals(actual), userMessage: $"'{folds[index].Infix}' answered {actual} where the walk answers {expected} at {where}");
+                Assert.True(condition: expected.Equals(other: actual), userMessage: $"'{folds[index].Infix}' answered {actual} where the walk answers {expected} at {where}");
                 _ = outcomes.Add(item: $"{folds[index].Operation}:{expected.Case}");
             }
         }
         // The edits reached every case each fold can answer: values and refusals for the sums, and values for the rest.
-        Assert.True(condition: outcomes.Contains(item: "Sum:Faulted") && outcomes.Contains(item: "Sum:Finite") && outcomes.Contains(item: "ArgMaximum:Faulted"), userMessage: string.Join(separator: ", ", values: outcomes));
+        Assert.True(condition: (outcomes.Contains(item: "Sum:Faulted") && outcomes.Contains(item: "Sum:Finite") && outcomes.Contains(item: "ArgMaximum:Faulted")), userMessage: string.Join(separator: ", ", values: outcomes));
     }
 
     private sealed class SumFold : IArenaRowAnswer<long> {
         private long m_sum;
 
-        public void Rebuild(ReadOnlySpan<long> values) {
+        public void Rebuild(ReadOnlySpan<CellKey> keys, ReadOnlySpan<long> values) {
             m_sum = 0L;
             foreach (var value in values) { m_sum += value; }
         }
-        public bool TryChange(bool removes, long removed, bool adds, long added) {
+        public bool TryChange(CellKey key, bool removes, long removed, bool adds, long added) {
             if (removes) { m_sum -= removed; }
             if (adds) { m_sum += added; }
             return true;
         }
         public long Answer() => m_sum;
     }
+
     private static long Walked(ArenaEffectHost host, int row) => Cells(host: host, row: row).Sum(selector: static cell => cell.Value);
 
     [Fact]
@@ -303,26 +306,27 @@ public sealed class IncrementalAggregateLawTests {
         var arena = host.Arena;
         int[] rows = [TransformFixture.Ordinal(context: context, name: "left"), TransformFixture.Ordinal(context: context, name: "right")];
         var selected = rows.ToHashSet();
-        var kept = rows.Select(selector: row => new BagDrawDistribution(rowOrdinal: row, drawCount: 2)).ToArray();
+        var kept = rows.Select(selector: row => new BagDrawDistribution(drawCount: 2, rowOrdinal: row)).ToArray();
         var rng = Pcg32XshRr.Create(state: 0x2E57_0715_143FUL, stream: 11UL);
 
         Check();
-        for (var trial = 0; trial < 48; trial++) {
-            arena.ConfigureUndo(plans: [new ArenaUndoPlan(Name: Group, Rows: rows, Depth: 1)]);
+        for (var trial = 0; (trial < 48); trial++) {
+            arena.ConfigureUndo(plans: [new ArenaUndoPlan(Depth: 1, Name: Group, Rows: rows)]);
             var image = arena.CaptureScope(rows: selected);
-            var from = (int)(rng.NextUInt32() & 1U);
+            var from = ((int)(rng.NextUInt32() & 1U));
             var candidates = Cells(host: host, row: rows[from]);
-            var member = candidates[(int)(rng.NextUInt32() % (uint)candidates.Count)].Key;
+            var member = candidates[((int)(rng.NextUInt32() % ((uint)candidates.Count)))].Key;
 
             arena.BeginUndoTurn(group: Group);
             arena.BeginUndoPass(group: Group);
             var mark = arena.BeginScope();
 
-            Assert.True(condition: arena.TryTransfer(fromOrdinal: rows[from], toOrdinal: rows[1 - from], key: member,
-                insertFirst: (rng.NextUInt32() & 1U) == 0U, reason: out var reason), userMessage: reason);
+            Assert.True(condition: arena.TryTransfer(fromOrdinal: rows[from], toOrdinal: rows[(1 - from)], key: member,
+                insertFirst: ((rng.NextUInt32() & 1U) == 0U), reason: out var reason), userMessage: reason);
             Check();
-            var value = 20L + (rng.NextUInt32() % 50U);
-            Assert.True(condition: arena.TryWrite(rowOrdinal: rows[1 - from], key: member, operand: value, write: StateWriteKind.Set,
+            var value = (20L + (rng.NextUInt32() % 50U));
+
+            Assert.True(condition: arena.TryWrite(rowOrdinal: rows[(1 - from)], key: member, operand: value, write: StateWriteKind.Set,
                 reason: out reason), userMessage: reason);
             arena.Commit(mark: mark);
             arena.EndUndoPass(group: Group);
@@ -338,20 +342,21 @@ public sealed class IncrementalAggregateLawTests {
 
             var capacity = (8 + (trial % 2));
             var relayout = new StateSection(Rows: [leftRow with { Capacity = capacity }, rightRow with { Capacity = capacity }]);
+
             Assert.True(condition: arena.TryRelayout(catalog: StateCatalog.Compile(section: relayout), section: relayout, time: host.Time,
                 reason: out reason), userMessage: reason);
             Check();
         }
 
         void Check() {
-            for (var index = 0; index < rows.Length; index++) {
+            for (var index = 0; (index < rows.Length); index++) {
                 var values = Cells(host: host, row: rows[index]).Select(selector: cell => cell.Value).ToArray();
                 var expected = GeneratingFunction.FromBagDraw(values: values, drawCount: 2);
+
                 Assert.Equal(expected: expected, actual: kept[index].Read(arena: arena, time: host.Time, scratch: arena.Scratch));
             }
         }
     }
-
     [Fact]
     public void DrawingNothingDoesNotBuildATableOverTheBagValueRange() {
         var section = new StateSection(Rows: [new StateRow(Name: TransformFixture.Name(value: "bag"), Kind: CellKind.Int,
@@ -360,9 +365,8 @@ public sealed class IncrementalAggregateLawTests {
         var host = TransformFixture.Host(context: context, section: section);
         var count = Compile(context: context, infix: "bagOdds(count, bag, 0, 0)", kind: CellKind.Int);
 
-        Assert.Equal(expected: 1L, actual: Evaluate(program: count, host: host, kind: CellKind.Int));
+        Assert.Equal(expected: 1L, actual: Evaluate(host: host, kind: CellKind.Int, program: count));
     }
-
     /// <summary>CONTRACT UNDER TEST: a cell a projection import writes outside every scope is reported under the key the
     /// slot holds once the import lands: a slot whose key is replaced names the key that left and the one that joined,
     /// and a free slot taken names the key that joined, so a kept fold over the row answers what the walk answers.</summary>
@@ -396,7 +400,6 @@ public sealed class IncrementalAggregateLawTests {
 
         Assert.True(condition: members.SetEquals(other: ["a", "b", "c"]), userMessage: $"the member moves named [{string.Join(separator: ", ", values: members)}]");
     }
-
     /// <summary>CONTRACT UNDER TEST: a kept fold over a row whose clock nests on another answers what the walk answers
     /// after the parent alone is reloaded at the same tick, which moves the parent's line and so every nested value,
     /// though nothing of the nested row's own storage moved.</summary>
@@ -437,33 +440,33 @@ public sealed class IncrementalAggregateLawTests {
 
     private static void Race(int threads, Action<int> read) {
         using var start = new Barrier(participantCount: threads);
-        var failure = (Exception?)null;
-        var running = Enumerable.Range(start: 0, count: threads).Select(selector: index => new Thread(start: () => {
+        var failure = ((Exception?)null);
+        var running = Enumerable.Range(count: threads, start: 0).Select(selector: index => new Thread(start: () => {
             try {
                 start.SignalAndWait();
                 read(obj: index);
             } catch (Exception caught) {
-                _ = Interlocked.CompareExchange(location1: ref failure, value: caught, comparand: null);
+                _ = Interlocked.CompareExchange(comparand: null, location1: ref failure, value: caught);
             }
         })).ToArray();
 
         foreach (var thread in running) { thread.Start(); }
         foreach (var thread in running) { thread.Join(); }
-        if (failure is not null) { throw new InvalidOperationException(message: "a racing read failed", innerException: failure); }
+        if (failure is not null) { throw new InvalidOperationException(innerException: failure, message: "a racing read failed"); }
     }
 
     /// <summary>CONTRACT UNDER TEST: folds on different rows whose first reads run at once each register their row with
     /// the arena's move feed, so a later write to any of them reaches its fold.</summary>
     [Fact]
     public void FoldsFirstReadAtOnceEachHearTheirRow() {
-        var section = new StateSection(Rows: Enumerable.Range(start: 0, count: RacingRows).Select(selector: index => new StateRow(
+        var section = new StateSection(Rows: Enumerable.Range(count: RacingRows, start: 0).Select(selector: index => new StateRow(
             Name: TransformFixture.Name(value: $"r{index}"),
             Kind: CellKind.Int,
             Capacity: 4,
             Cells: [TransformFixture.Cell(key: "a", value: index), TransformFixture.Cell(key: "b", value: 1L)]
         )).ToArray());
         var context = TransformFixture.Context(section: section);
-        var rows = Enumerable.Range(start: 0, count: RacingRows).Select(selector: index => TransformFixture.Ordinal(context: context, name: $"r{index}")).ToArray();
+        var rows = Enumerable.Range(count: RacingRows, start: 0).Select(selector: index => TransformFixture.Ordinal(context: context, name: $"r{index}")).ToArray();
 
         for (var trial = 0; (trial < RaceTrials); ++trial) {
             var host = TransformFixture.Host(context: context, section: section);
@@ -481,7 +484,6 @@ public sealed class IncrementalAggregateLawTests {
             }
         }
     }
-
     /// <summary>CONTRACT UNDER TEST: readers walking a linked row at once, none having walked it before, each read the
     /// row's members in order, and leave the row's positions as a later reader finds them.</summary>
     [Fact]
@@ -490,7 +492,7 @@ public sealed class IncrementalAggregateLawTests {
         var section = new StateSection(Rows: [new StateRow(Name: TransformFixture.Name(value: "bag"), Kind: CellKind.Int, Capacity: 48, Cells: [])]);
         var context = TransformFixture.Context(section: section);
         var bag = TransformFixture.Ordinal(context: context, name: "bag");
-        var expected = Enumerable.Range(start: 0, count: Members).Select(selector: static index => (long)index).ToArray();
+        var expected = Enumerable.Range(count: Members, start: 0).Select(selector: static index => ((long)index)).ToArray();
 
         for (var trial = 0; (trial < RaceTrials); ++trial) {
             var host = TransformFixture.Host(context: context, section: section);

@@ -54,9 +54,17 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
     private string? m_identityNamespace;
 
     /// <inheritdoc/>
-    public override bool AdmitsSolverCheckpoint(string name) =>
-        WorldDefinitionRows.FindStateRow(rows: Definition.State, name: name) is { RuleOwned: true, Verdict: null, Witness: null, Follows: null };
+    public override bool AdmitsPublication(string name) =>
+        (WorldDefinitionRows.FindStateRow(rows: Definition.State, name: name) is { RuleOwned: true, Verdict: null, Witness: null, Follows: null });
+    /// <inheritdoc/>
+    /// <remarks>The pin of every rule whose <c>forEach</c> sweeps the row, in document order, as the document spells
+    /// it.</remarks>
+    public override string RevisionOfSweeps(string name) {
+        var sweeps = (Definition.Rules ?? []).Where(predicate: rule => string.Equals(a: rule.ForEach?.Spelling, b: name, comparisonType: StringComparison.Ordinal));
 
+        return WorldDefinitionFingerprint.Of(canonical: System.Text.Encoding.UTF8.GetBytes(s: string.Join(separator: '\n',
+            values: sweeps.Select(selector: static rule => System.Text.Json.JsonSerializer.Serialize(value: rule, jsonTypeInfo: WorldJsonContext.Default.WorldRule)))));
+    }
     /// <inheritdoc/>
     public override Puck.State.Rules.RuleIteration? CompileIteration(StateChannelRef reference, string ruleName) {
         if (reference.Call is { Channel: "region" } region) {
@@ -123,11 +131,13 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
         WorldBodyFactOperand { Payload: UprightOperand upright } => IsEach(body: upright.BodyA),
         _ => false,
     });
+
     /// <inheritdoc/>
     /// <remarks>The population's <see cref="WorldBodiesDefaults.MovingBodies"/>.</remarks>
     public override long MovingBodies => Definition.Population.MovingBodies;
 
     private static bool IsEach(in CompiledBodyRef body) => ((body.Kind == CompiledBodyRefKind.Binding) && (((BoundKey)body.Index) == BoundKey.Each));
+
     /// <inheritdoc/>
     /// <remarks>A body's counter register answers its declared envelope (<see cref="WorldBodyStateReads.TryCounterBounds"/>),
     /// and two reads of one register for one body reference are one variable.</remarks>
@@ -307,6 +317,7 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
     /// <param name="name">The channel name.</param>
     /// <returns>The ordinal, or <c>-1</c>.</returns>
     public int ChannelOrdinal(string name) => (WorldInputCatalog.For(definition: Definition).TryGetLogicalId(id: out var logicalId, name: name) ? logicalId : -1);
+
     internal bool AdmitIdentityTraits(out string reason) =>
         WorldIdentityFactLane.TryAdmitTraits(
             row: WorldDefinitionRows.FindStateRow(Definition.AuthoredState, WorldIdentityFactLane.RowName)!,
@@ -370,7 +381,7 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
 
             foreach (var member in family.Ordinals()) {
                 if (FindRowAt(rowOrdinal: member) is { } memberRow) {
-                    members.AddRange(collection: PlacementOrdinals(row: memberRow, channel: channel, ruleName: ruleName));
+                    members.AddRange(collection: PlacementOrdinals(channel: channel, row: memberRow, ruleName: ruleName));
                 }
             }
             Scope[PlacementOrdinalsScope] = members;
@@ -384,16 +395,18 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
             refusal: WorldRuleRefusal.SpatialChannelMalformed,
             ruleName: ruleName
         ));
-        var ordinals = PlacementOrdinals(row, channel, ruleName);
+        var ordinals = PlacementOrdinals(channel: channel, row: row, ruleName: ruleName);
 
         Scope[PlacementOrdinalsScope] = ordinals;
 
         return ordinals;
     }
+
     internal int[] PlacementOrdinals(StateRowDeclaration row, string channel, string ruleName) {
-        var cells = StateRows.FindStateRow(StateCatalog.ExpandRows(Section), row.Name)?.Cells ?? [];
+        var cells = (StateRows.FindStateRow(StateCatalog.ExpandRows(section: Section), row.Name)?.Cells ?? []);
         var ordinals = new int[cells.Count];
-        for (var index = 0; index < ordinals.Length; index++) {
+
+        for (var index = 0; (index < ordinals.Length); index++) {
             ordinals[index] = PlacementOrdinal(channel, placementId: cells[index].Key.Value, ruleName: ruleName);
         }
         return ordinals;
@@ -407,6 +420,7 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
     /// <param name="placementId">The placement's id.</param>
     /// <returns><see langword="true"/> when the placement declares a net.</returns>
     public bool HasNet(string placementId) => HasPlacement(placementId: placementId, carries: static placement => (placement.Net is not null));
+
     // Whether the document declares a placement of an id that carries the facet a test asks for.
     private bool HasPlacement(string placementId, Func<WorldPlacement, bool> carries) {
         foreach (var placement in Definition.Placements) {
@@ -414,6 +428,7 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
         }
         return false;
     }
+
     /// <summary>Gets a value indicating whether the document declares a screen at an index.</summary>
     /// <param name="index">The screen index.</param>
     /// <returns><see langword="true"/> when the document declares the screen.</returns>

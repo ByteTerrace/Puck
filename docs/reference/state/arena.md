@@ -550,13 +550,16 @@ Nothing hashes, exports or checkpoints it.
 
 ### Keep an aggregate over a row by its changes
 
-An answer folded over every number of a row (a product, a sum, a distribution)
-is kept by `ArenaRowMirror`, which hands a fold (`IArenaRowFold`) only the
-numbers that left or joined the row since the last read. `ArenaRowAggregate`
-wraps a mirror and a fold for readers on several threads. The `bagOdds` and
-`fingerprint` operands are built on it, and so is every row fold (`sum`,
-`count`, `all`, `any`, `argmin`, `argmax`) whose body reads only its member
-(`FoldAggregate`, below).
+An answer folded over every number of a row (a product, a sum, a distribution,
+an index by key) is kept by `ArenaRowMirror`, which hands a fold
+(`IArenaRowFold`) only the cells whose numbers changed since the last read: each
+key with the number it lost and the number it took. `ArenaRowAggregate` wraps a
+mirror and a fold for readers on several threads. The `bagOdds` and
+`fingerprint` operands are built on it, so is every row fold (`sum`, `count`,
+`all`, `any`, `argmin`, `argmax`) whose body reads only its member
+(`FoldAggregate`, below), and so is the `components` transform, which follows
+each row it reads and writes by key
+([transforms](transforms.md#group-a-graph-with-components)).
 
 The mirror keeps the number it last handed the fold under each key. At each
 sync it compares that copy with the row at three sets of keys:

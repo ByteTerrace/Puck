@@ -61,6 +61,7 @@ public enum BoardCombineOp : byte {
 [JsonDerivedType(typeof(StateTransform.BoardCombine), "boardCombine")]
 [JsonDerivedType(typeof(StateTransform.Arrange), "arrange")]
 [JsonDerivedType(typeof(StateTransform.CopyRow), "copyRow")]
+[JsonDerivedType(typeof(StateTransform.Components), "components")]
 [JsonDerivedType(typeof(StateTransform.ClearEnclosed), "clearEnclosed")]
 [JsonDerivedType(typeof(StateTransform.Observe), "observe")]
 [JsonDerivedType(typeof(StateTransform.Mix), "mix")]
@@ -108,22 +109,23 @@ public abstract record StateTransform {
         /// <inheritdoc/>
         public override IReadOnlyList<StateSubject> Subjects() => Addressing(
             writes: (ChecksOnly ? [] : Destinations()).Concat(
-                Named(name: Assignment?.Checkpoint?.Spelling).Concat(Named(name: Assignment?.Work?.Spelling))
-                    .Concat(Named(name: Assignment?.Optimum?.Spelling)).Concat(Named(name: Assignment?.Alternatives?.Spelling))
-                    .Concat(Named(name: Knapsack?.Optimum?.Spelling))
-                    .Concat(Named(name: Knapsack?.Ties?.Spelling)).Concat(Named(name: Refusal?.Spelling))
-                    .Concat(Named(name: Count?.Into?.Spelling)).Concat(Named(name: Count?.Exact?.Spelling))),
-            reads: (Variables ?? []).Where(static variable => variable?.From is not null).Select(static variable => variable.From!.Spelling)
-                .Concat(Named(name: Assignment?.OpenTargets?.Spelling))
-                .Concat(Named(name: Assignment?.Variant?.Spelling))
-                .Concat(Named(name: Knapsack?.Capacity?.Spelling))
-                .Concat(Named(name: Knapsack?.Variant?.Spelling))
-                .Concat(ChecksOnly ? Destinations() : [])
+                second: Named(name: Assignment?.Checkpoint?.Spelling).Concat(second: Named(name: Assignment?.Work?.Spelling))
+                    .Concat(second: Named(name: Assignment?.Optimum?.Spelling)).Concat(second: Named(name: Assignment?.Alternatives?.Spelling))
+                    .Concat(second: Named(name: Knapsack?.Optimum?.Spelling))
+                    .Concat(second: Named(name: Knapsack?.Ties?.Spelling)).Concat(second: Named(name: Refusal?.Spelling))
+                    .Concat(second: Named(name: Count?.Into?.Spelling)).Concat(second: Named(name: Count?.Exact?.Spelling))),
+            reads: (Variables ?? []).Where(predicate: static variable => (variable?.From is not null)).Select(selector: static variable => variable.From!.Spelling)
+                .Concat(second: Named(name: Assignment?.OpenTargets?.Spelling))
+                .Concat(second: Named(name: Assignment?.Variant?.Spelling))
+                .Concat(second: Named(name: Knapsack?.Capacity?.Spelling))
+                .Concat(second: Named(name: Knapsack?.Variant?.Spelling))
+                .Concat(second: (ChecksOnly ? Destinations() : []))
         );
 
-        private bool ChecksOnly => Assignment is { CheckOnly: true } || Knapsack is { CheckOnly: true };
+        private bool ChecksOnly => ((Assignment is { CheckOnly: true }) || (Knapsack is { CheckOnly: true }));
+
         private IEnumerable<string> Destinations() =>
-            (Variables ?? []).Where(static variable => variable?.Into is not null).Select(static variable => variable.Into.Spelling);
+            (Variables ?? []).Where(predicate: static variable => (variable?.Into is not null)).Select(selector: static variable => variable.Into.Spelling);
     }
 
     // Lists the written names, then each read name not already listed.
@@ -164,7 +166,7 @@ public abstract record StateTransform {
         : [name.Trim()]
     );
     private static IEnumerable<string> VectorSubject(string? spelling) =>
-        VectorOperand.CellOf(spelling) is { } cell ? [cell.Name.Spelling] : [];
+        ((VectorOperand.CellOf(spelling: spelling) is { } cell) ? [cell.Name.Spelling] : []);
 
     /// <summary>Refreshes a knowledge board from its declared source and visibility mask; authority only.</summary>
     public sealed record Observe([property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef Row) : StateTransform {
@@ -345,6 +347,48 @@ public abstract record StateTransform {
         public override IReadOnlyList<StateSubject> Subjects() => Addressing(
             reads: [From.Spelling],
             writes: [Row.Spelling]
+        );
+    }
+    /// <summary>Publishes the connected components of a graph its rows hold: under each member's key, the label of the
+    /// component it belongs to, the least member id that component holds; and under each label, the component's sum of
+    /// each of the members' amounts. The graph is the members and the links between them, a link joining its two ends
+    /// while both are members (and, with <see cref="Active"/>, while its switch is on). The projection follows the rows
+    /// it reads through their changes, so a firing's work is proportional to what moved since the last, and writes only
+    /// cells whose value differs; what it publishes is a function of the rows alone.</summary>
+    /// <param name="Members">The keyed row whose live keys are the members. A member's key spells its id, a positive
+    /// integer; a cell under any other key is not a member.</param>
+    /// <param name="From">The keyed Int row of each link's first end, a member id, under the link's own key.</param>
+    /// <param name="To">The keyed Int row of each link's second end.</param>
+    /// <param name="Labels">The keyed Int row each member's label is written into, under the member's key.</param>
+    /// <param name="Sums">The amounts summed over each component.</param>
+    /// <param name="Active">An optional keyed Int row by link key: a link joins its ends only while its cell there is
+    /// positive. Without it, every link whose ends are both members joins them.</param>
+    /// <param name="Changed">An optional keyed Int row the projection sets to 1 under every member whose label, held
+    /// amounts or component totals it rewrote, and under every member that left; the rules that read it remove each
+    /// key they handled. It needs room for the members: a mark that finds the row full is owed to a later firing.
+    /// Every sum names a <see cref="ComponentSum.Held"/> row when it is given.</param>
+    /// <param name="Revision">An optional Text slot, with <see cref="Changed"/>: it records the revision of the rules
+    /// that sweep <see cref="Changed"/>, and when those rules change (a reload that edits them) every member is marked
+    /// changed once, so the new rules see them all.</param>
+    public sealed record Components(
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] StateChannelRef Members,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] StateChannelRef From,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] StateChannelRef To,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef Labels,
+        IReadOnlyList<ComponentSum>? Sums = null,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] StateChannelRef? Active = null,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef? Changed = null,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Names, WorldExportFacet.Action)] StateChannelRef? Revision = null
+    ) : StateTransform {
+        /// <inheritdoc/>
+        public override IReadOnlyList<StateSubject> Subjects() => Addressing(
+            writes: new[] { Labels.Spelling }
+                .Concat(second: (Sums ?? []).Where(predicate: static sum => (sum is not null)).Select(selector: static sum => sum.Into.Spelling))
+                .Concat(second: (Sums ?? []).Where(predicate: static sum => (sum?.Held is not null)).Select(selector: static sum => sum.Held!.Spelling))
+                .Concat(second: Named(name: Changed?.Spelling)).Concat(second: Named(name: Revision?.Spelling)),
+            reads: new[] { Members.Spelling, From.Spelling, To.Spelling }
+                .Concat(second: Named(name: Active?.Spelling))
+                .Concat(second: (Sums ?? []).Where(predicate: static sum => (sum is not null)).Select(selector: static sum => sum.Of.Spelling))
         );
     }
     /// <summary>Reorders an ordered zone of at most 20 tokens into the arrangement at a Lehmer rank read from an

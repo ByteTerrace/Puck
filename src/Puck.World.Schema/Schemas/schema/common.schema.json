@@ -8258,6 +8258,92 @@
       "additionalProperties": false,
       "title": "StateTransformCopyRow"
     },
+    "ComponentSum": {
+      "description": "One amount a Components sums over each component.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "of": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The keyed Int row of each member\u0027s amount, under the member\u0027s key; a member with no cell counts zero. Its declared bounds keep a component\u0027s sum inside a 64-bit integer at the members row\u0027s capacity."
+        },
+        "into": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The keyed Int row each component\u0027s sum is written into, under its label\u0027s key."
+        },
+        "held": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "An optional keyed Int row each member\u0027s amount is copied into as the projection last summed it, under the member\u0027s key, so a rule reading a member\u0027s share reads amounts consistent with the totals beside them.",
+          "default": null
+        }
+      },
+      "required": [
+        "of",
+        "into"
+      ],
+      "additionalProperties": false,
+      "title": "ComponentSum"
+    },
+    "StateTransformComponents": {
+      "description": "Publishes the connected components of a graph its rows hold: under each member\u0027s key, the label of the component it belongs to, the least member id that component holds; and under each label, the component\u0027s sum of each of the members\u0027 amounts. The graph is the members and the links between them, a link joining its two ends while both are members (and, with Active, while its switch is on). The projection follows the rows it reads through their changes, so a firing\u0027s work is proportional to what moved since the last, and writes only cells whose value differs; what it publishes is a function of the rows alone.",
+      "properties": {
+        "$type": {
+          "const": "components"
+        },
+        "members": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The keyed row whose live keys are the members. A member\u0027s key spells its id, a positive integer; a cell under any other key is not a member."
+        },
+        "from": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The keyed Int row of each link\u0027s first end, a member id, under the link\u0027s own key."
+        },
+        "to": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The keyed Int row of each link\u0027s second end."
+        },
+        "labels": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The keyed Int row each member\u0027s label is written into, under the member\u0027s key."
+        },
+        "sums": {
+          "description": "The amounts summed over each component.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ComponentSum"
+          },
+          "default": null
+        },
+        "active": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "An optional keyed Int row by link key: a link joins its ends only while its cell there is positive. Without it, every link whose ends are both members joins them.",
+          "default": null
+        },
+        "changed": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "An optional keyed Int row the projection sets to 1 under every member whose label, held amounts or component totals it rewrote, and under every member that left; the rules that read it remove each key they handled. It needs room for the members: a mark that finds the row full is owed to a later firing. Every sum names a Held row when it is given.",
+          "default": null
+        },
+        "revision": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "An optional Text slot, with Changed: it records the revision of the rules that sweep Changed, and when those rules change (a reload that edits them) every member is marked changed once, so the new rules see them all.",
+          "default": null
+        }
+      },
+      "required": [
+        "members",
+        "from",
+        "to",
+        "labels"
+      ],
+      "additionalProperties": false,
+      "title": "StateTransformComponents"
+    },
     "StateTransformClearEnclosed": {
       "description": "Clears every group of cells valued Lower..Upper beside the cell From names that has no liberty in the boundary range, writing the board\u0027s empty value over its members. The write-path twin of $board:enclosedAt, applied after the value lands.",
       "properties": {
@@ -8547,6 +8633,9 @@
         },
         {
           "$ref": "#/$defs/StateTransformCopyRow"
+        },
+        {
+          "$ref": "#/$defs/StateTransformComponents"
         },
         {
           "$ref": "#/$defs/StateTransformClearEnclosed"

@@ -464,6 +464,27 @@ run's directory (`puck.benchmark.run.v2`), keeps each chapter's measured rule
 sheet (`world.budget.rules --spent`) as raw answers at the chapter's start and
 end, so the firings each subject took are read there.
 
+### Utilities
+
+[utilities.puck](utilities.puck): the standard's utility grids
+([utilities.puck](../../standard/utilities.puck), [the guide](../../../docs/authoring/utility-networks.md))
+on the stage's floor, judged by state alone:
+
+- `power`: ports 1 to 4 in a line and ports 10 and 11 apart, shared by supply,
+  its links switched and able to reach by radio (`linkReach`); `powerServings`
+  counts how often the policy served each port;
+- `water`: two wells feeding a tank, served all or nothing;
+- `wide`: 256 ports in 32 lines of 8, for the claim that a split wakes only the
+  ports it moves.
+
+From the console, `world.state.cell.set powerSwitch b 0` cuts the power line,
+`world.state.cell.set powerSupply 1 40` dims it, and
+`world.save.state powerPorts powerFrom powerTo powerSwitch` keeps what you built
+as the source. Its `test` blocks are the verdicts
+(`puck test worlds/debug/labs/utilities.puck --reproduce`): sharing, a supply
+edit and a closed loop waking only what they should, cuts and mends, radio reach
+at its boundary, ports joining and leaving, and the wide grid's split.
+
 ### Surface
 
 [surface.puck](surface.puck): the standard's patterns (fractal noise, ridged

@@ -1,0 +1,137 @@
+// Utility grids: power, water, data or anything else that pools along links. A grid is ports joined by links; every port
+// a path of active links reaches shares one group, and each group pools its ports' supply and demand. A policy then
+// decides what each port is served. A module library: it hands its importers templates and emits no document.
+//
+// The importer owns the inputs, under names of its choosing, so it seeds them, grants their editing and saves them
+// (world.save.state):
+//
+//   ports           the ports: a keyed row whose keys are the ports' ids, positive whole numbers ("7"); the value is
+//                   free, so a row of the ports' models can be the ports row.
+//   from, to        each link's ends, port ids, under the link's own key ("pump-to-tank"). Links may come, go, repeat
+//                   or point at a port not yet built.
+//   supply, demand  each port's supply and demand, Int rows bounded inside 0..1000000.
+//   active          optional: each link's switch, on while positive (linkReach writes one). Without it every link
+//                   whose ends are both ports joins them.
+//
+// utilityGrid derives the rest, each row prefixed with the grid's `name`, every one written only by its rule:
+//
+//   <name>Group      each port's group: the least port id it reaches.
+//   <name>Available  each group's total supply, under its group id.
+//   <name>Needed     each group's total demand, under its group id.
+//   <name>Supplied   each port's supply as the totals beside it counted it.
+//   <name>Demanded   each port's demand, likewise.
+//   <name>Changed    the ports whose group, amounts or group totals moved, and the ports that left: what the policy
+//                    serves next. The policy removes each port it served.
+//   <name>Revision   the revision of the rules serving <name>Changed: a reload that edits the policy serves every port.
+//   <name>Served     what the policy serves each port.
+//
+// The grouping is the `components` transform (docs/reference/state/transforms.md), whose work follows what changed:
+// an idle grid costs nothing, a supply edit reaches only its own group, and a cut walks only the smaller side it
+// splits off. The policies below are two ordinary rules; a world replaces either with its own, which sweeps
+// <name>Changed the same way and removes each port it handled.
+
+// The grid's derived rows and the rule that keeps them. `capacity` is the ports row's capacity, which every derived row
+// matches.
+template utilityGrid(name, ports, from, to, supply, demand, capacity, active = null) {
+  state {
+    world {
+      table $"{name}Group": Int capacity(capacity) ruleOwned
+      table $"{name}Available": Int capacity(capacity) ruleOwned
+      table $"{name}Needed": Int capacity(capacity) ruleOwned
+      table $"{name}Supplied": Int capacity(capacity) ruleOwned
+      table $"{name}Demanded": Int capacity(capacity) ruleOwned
+      table $"{name}Changed": Int capacity(capacity) ruleOwned
+      slot $"{name}Revision": Text = "" ruleOwned
+      table $"{name}Served": Int capacity(capacity) ruleOwned
+    }
+  }
+
+  rule $"{name}-group" {
+    mode: Level
+    transform components(
+      members: ports,
+      from: from,
+      to: to,
+      active: active,
+      labels: $"{name}Group",
+      sums: [
+        { of: supply, into: $"{name}Available", held: $"{name}Supplied" },
+        { of: demand, into: $"{name}Needed", held: $"{name}Demanded" }
+      ],
+      changed: $"{name}Changed",
+      revision: $"{name}Revision"
+    )
+  }
+}
+
+// Serves each port its share of its group's supply: all it demands while the group supplies enough, otherwise its
+// demand scaled by supply over demand, rounded down, so a shortage dims every port of the group alike. A port that
+// left is served nothing.
+template shareSupply(grid) {
+  rule $"{grid}-share" {
+    forEach: $"{grid}Changed"
+    local group = $"{grid}Group"[$each] ?? 0
+    local available = $"{grid}Available"[group] ?? 0
+    local needed = $"{grid}Needed"[group] ?? 0
+    local want = $"{grid}Demanded"[$each] ?? 0
+    mode: Level
+    if group > 0 {
+      $"{grid}Served"[$each] = needed <= available ? want : (want * available) / needed
+    } else {
+      remove $"{grid}Served"[$each]
+    }
+    remove $"{grid}Changed"[$each]
+  }
+}
+
+// Serves each port all it demands while its group supplies enough for every port, and nothing otherwise.
+template serveAllOrNothing(grid) {
+  rule $"{grid}-all-or-nothing" {
+    forEach: $"{grid}Changed"
+    local group = $"{grid}Group"[$each] ?? 0
+    mode: Level
+    if group > 0 {
+      $"{grid}Served"[$each] = (
+        ($"{grid}Needed"[group] ?? 0) <= ($"{grid}Available"[group] ?? 0) ? ($"{grid}Demanded"[$each] ?? 0) : 0
+      )
+    } else {
+      remove $"{grid}Served"[$each]
+    }
+    remove $"{grid}Changed"[$each]
+  }
+}
+
+// Switches each link: on while its `switched` cell is on, and for a radio link (its `radio` cell on) only while one
+// end's `reach` covers the other end's position (`x`, `y`, `z`), all in millimetres, the boundary included. A position
+// may come from any rule, so a port can move. `active` is the switch row a utilityGrid reads; this rule owns it and
+// drops the switch of a link that no longer has a first end. Positions stay inside ±1000000000 and reach inside
+// 0..1000000, so every product fits an Int.
+template linkReach(from, to, switched, radio, x, y, z, reach, active) {
+  rule $"{active}-reach" {
+    forEach: from
+    local a = from[$each] ?? 0
+    local b = to[$each] ?? 0
+    local ar = reach[a] ?? 0
+    local br = reach[b] ?? 0
+    local r = ar > br ? ar : br
+    local dx = (x[a] ?? 2000000001) - (x[b] ?? -2000000001)
+    local dy = (y[a] ?? 2000000001) - (y[b] ?? -2000000001)
+    local dz = (z[a] ?? 2000000001) - (z[b] ?? -2000000001)
+    local near = r > 0 and dx >= 0 - r and dx <= r and dy >= 0 - r and dy <= r and dz >= 0 - r and dz <= r
+    when a > 0
+    mode: Level
+    active[$each] = (
+      b > 0 and
+          (switched[$each] ?? 0) > 0 and
+          ((radio[$each] ?? 0) == 0 or (near and dx * dx + dy * dy + dz * dz <= r * r)) ?
+        1 :
+      0
+    )
+  }
+  rule $"{active}-reach-drop" {
+    forEach: active
+    when (from[$each] ?? 0) <= 0
+    mode: Level
+    remove active[$each]
+  }
+}

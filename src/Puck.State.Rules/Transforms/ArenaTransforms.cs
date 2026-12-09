@@ -28,9 +28,10 @@ public static partial class ArenaTransforms {
         }
 
         return (transform switch {
-            ArenaTransform.SolveFinite solve => TrySolveFinite(context: in context, solve: solve, moved: out moved, refusal: out refusal),
-            ArenaTransform.SolveAssignment solve => TrySolveAssignment(context: in context, solve: solve, moved: out moved, refusal: out refusal),
-            ArenaTransform.SolveKnapsack solve => TrySolveKnapsack(context: in context, solve: solve, moved: out moved, refusal: out refusal),
+            ArenaTransform.Components components => TryComponents(components: components, context: in context, moved: out moved, refusal: out refusal),
+            ArenaTransform.SolveFinite solve => TrySolveFinite(context: in context, moved: out moved, refusal: out refusal, solve: solve),
+            ArenaTransform.SolveAssignment solve => TrySolveAssignment(context: in context, moved: out moved, refusal: out refusal, solve: solve),
+            ArenaTransform.SolveKnapsack solve => TrySolveKnapsack(context: in context, moved: out moved, refusal: out refusal, solve: solve),
             ArenaTransform.Arrange arrange => TryArrange(
             arrange: arrange,
             binding: in binding,
@@ -113,11 +114,11 @@ public static partial class ArenaTransforms {
             refusal: out refusal
         ),
             ArenaTransform.Shuffle shuffle => TryShuffle(
+            binding: in binding,
             context: in context,
             moved: out moved,
             refusal: out refusal,
-            shuffle: shuffle,
-            binding: in binding
+            shuffle: shuffle
         ),
             ArenaTransform.CopyRow copyRow => TryCopyRow(
             binding: in binding,
@@ -199,10 +200,9 @@ public static partial class ArenaTransforms {
     // Literal origins are compiled to ordinals. Only a dynamic key reads a name at firing time.
     private static bool TryBoardOrigin(StateArena arena, CompiledTopology topology, in ArenaTransformBinding binding, int literal, out int origin) {
         origin = literal;
-        return (!binding.BindsKey || (arena.Keys.TryGetName(binding.Key, out var name) && topology.TryCell(name.Value, out origin))) &&
-            (uint)origin < topology.CellCount;
+        return ((!binding.BindsKey || (arena.Keys.TryGetName(key: binding.Key, name: out var name) && topology.TryCell(name.Value, out origin))) &&
+            (((uint)origin) < topology.CellCount));
     }
-
     private static bool TryMemberRow(in ArenaTransformContext context, int rowOrdinal, TransformRefusal code, string verb, out ArenaRowLayout layout, out EffectRefusal refusal) {
         if (
             (((uint)rowOrdinal) >= ((uint)context.Arena.Layout.RowCount)) ||

@@ -8,8 +8,9 @@ public static partial class ArenaTransforms {
         Span<ulong> restrictions = stackalloc ulong[solve.Outputs.Count];
         Span<int> assignment = stackalloc int[solve.Outputs.Count];
 
-        for (var i = 0; i < restrictions.Length; i++) {
+        for (var i = 0; (i < restrictions.Length); i++) {
             var input = solve.Inputs[i];
+
             if (input < 0) {
                 restrictions[i] = ulong.MaxValue;
             } else if (arena.TryReadLiveNumber(rowOrdinal: input, key: solve.Slot, time: context.Time, value: out var mask)) {
@@ -30,24 +31,26 @@ public static partial class ArenaTransforms {
                 break;
         }
 
-        if (!solve.Plan.Satisfies(restrictions: restrictions, assignment: assignment)) {
+        if (!solve.Plan.Satisfies(assignment: assignment, restrictions: restrictions)) {
             return Refuse(code: TransformRefusal.SolveFiniteState, reason: "solveFinite assignment failed verification", refusal: out refusal);
         }
 
         var count = 0L;
         var exact = false;
+
         if (solve.Count >= 0) {
-            exact = solve.Plan.Count(restrictions: restrictions, workLimit: solve.CountBudget, workUsed: out _, count: out count)
-                != FiniteConstraintResult.WorkLimit;
+            exact = (solve.Plan.Count(restrictions: restrictions, workLimit: solve.CountBudget, workUsed: out _, count: out count)
+                != FiniteConstraintResult.WorkLimit);
         }
 
-        using var publish = new SolverPublication(in context, solve.Slot);
-        for (var i = 0; i < assignment.Length; i++) {
+        using var publish = new Publication(in context, solve.Slot);
+
+        for (var i = 0; (i < assignment.Length); i++) {
             if (!publish.TryCell(row: solve.Outputs[i], wanted: assignment[i], refusal: out refusal)) { return false; }
         }
-        return publish.TryOptionalCell(row: solve.Refusal, wanted: SolverAnswered, refusal: out refusal) &&
+        return (publish.TryOptionalCell(row: solve.Refusal, wanted: SolverAnswered, refusal: out refusal) &&
             publish.TryOptionalCell(row: solve.Count, wanted: count, refusal: out refusal) &&
-            publish.TryOptionalCell(row: solve.CountExact, wanted: exact ? 1L : 0L, refusal: out refusal) &&
-            publish.Commit(moved: out moved, refusal: out refusal);
+            publish.TryOptionalCell(row: solve.CountExact, wanted: (exact ? 1L : 0L), refusal: out refusal) &&
+            publish.Commit(moved: out moved, refusal: out refusal));
     }
 }

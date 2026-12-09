@@ -2,21 +2,24 @@ using System.Runtime.InteropServices;
 
 namespace Puck.State;
 
-/// <summary>An aggregate over a row's live numbers (a product, a sum, a distribution) that an
-/// <see cref="ArenaRowMirror"/> keeps current: it is handed the row's values whole, or the one value that left and the
-/// one that took its place, and never reads the row itself.</summary>
+/// <summary>What an <see cref="ArenaRowMirror"/> keeps current over a row's live numbers (a product, a sum, a
+/// distribution, an index by key): it is handed the row's cells whole, or the number one key's cell lost and the one it
+/// took, and never reads the row itself.</summary>
 public interface IArenaRowFold {
     /// <summary>Replaces everything the fold holds with the row's live numbers.</summary>
+    /// <param name="keys">Each number's key, parallel to <paramref name="values"/>; a key repeats only in a row that is not
+    /// plainly keyed. Valid only for the call.</param>
     /// <param name="values">The numbers, in no particular order; valid only for the call.</param>
-    void Rebuild(ReadOnlySpan<long> values);
-    /// <summary>Folds one number out, one in, or both.</summary>
+    void Rebuild(ReadOnlySpan<CellKey> keys, ReadOnlySpan<long> values);
+    /// <summary>Folds one key's change: the number its cell held out, the number it holds in, or both.</summary>
+    /// <param name="key">The cell's key.</param>
     /// <param name="removes">Whether <paramref name="removed"/> leaves the row.</param>
     /// <param name="removed">The number that leaves; a value the fold holds when <paramref name="removes"/> holds.</param>
     /// <param name="adds">Whether <paramref name="added"/> joins the row.</param>
     /// <param name="added">The number that joins.</param>
     /// <returns><see langword="false"/> when the fold cannot take the change in place; the mirror then rebuilds it
     /// once every change is known, so the fold may be left in any state.</returns>
-    bool TryChange(bool removes, long removed, bool adds, long added);
+    bool TryChange(CellKey key, bool removes, long removed, bool adds, long added);
 }
 /// <summary>How an <see cref="ArenaRowMirror.Sync"/> brought its fold up to the row.</summary>
 public enum ArenaRowSync : byte {
@@ -58,22 +61,26 @@ public sealed class ArenaRowMirror {
         public uint Mark;
     }
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct Change(bool Removes, long Removed, bool Adds, long Added);
+    private readonly record struct Change(CellKey Key, bool Removes, long Removed, bool Adds, long Added);
 
     private readonly Dictionary<CellKey, Held> m_held = [];
     private readonly List<ArenaCellMove> m_moves = [];
     private readonly List<CellKey> m_keys = [];
     private readonly HashSet<CellKey> m_distinct = [];
     private readonly List<Change> m_changes = [];
+
     private long[] m_values = [];
+    private CellKey[] m_valueKeys = [];
     private StateArena? m_arena;
     private ulong m_generation;
     private ulong m_tick;
     private ulong m_engineTick;
     private long m_place = -1L;
+
     // The keys whose copied number an open scope wrote at the last sync, which a rewind may take back with no change
     // reported; and whether some such key went unnamed, so only a walk finds them.
     private readonly List<CellKey> m_pending = [];
+
     private bool m_pendingUnknown;
     // The row repeats a key, so no copy by key can describe it: every sync rebuilds.
     private bool m_unkeyed;
@@ -171,7 +178,7 @@ public sealed class ArenaRowMirror {
             return ArenaRowSync.Rebuilt;
         }
         foreach (var change in CollectionsMarshal.AsSpan(list: m_changes)) {
-            if (!fold.TryChange(added: change.Added, adds: change.Adds, removed: change.Removed, removes: change.Removes)) {
+            if (!fold.TryChange(added: change.Added, adds: change.Adds, key: change.Key, removed: change.Removed, removes: change.Removes)) {
                 RebuildFromCopy(fold: fold);
                 return ArenaRowSync.Rebuilt;
             }
@@ -201,18 +208,18 @@ public sealed class ArenaRowMirror {
 
         if (System.Runtime.CompilerServices.Unsafe.IsNullRef(source: ref held)) {
             if (live) {
-                m_held.Add(key: key, value: new Held { Value = value, Mark = m_mark });
-                m_changes.Add(item: new Change(Added: value, Adds: true, Removed: 0L, Removes: false));
+                m_held.Add(key: key, value: new Held { Mark = m_mark, Value = value });
+                m_changes.Add(item: new Change(Added: value, Adds: true, Key: key, Removed: 0L, Removes: false));
             }
             return;
         }
         if (!live) {
-            m_changes.Add(item: new Change(Added: 0L, Adds: false, Removed: held.Value, Removes: true));
+            m_changes.Add(item: new Change(Added: 0L, Adds: false, Key: key, Removed: held.Value, Removes: true));
             _ = m_held.Remove(key: key);
             return;
         }
         if (held.Value != value) {
-            m_changes.Add(item: new Change(Added: value, Adds: true, Removed: held.Value, Removes: true));
+            m_changes.Add(item: new Change(Added: value, Adds: true, Key: key, Removed: held.Value, Removes: true));
             held.Value = value;
         }
     }
@@ -226,8 +233,8 @@ public sealed class ArenaRowMirror {
             ref var held = ref CollectionsMarshal.GetValueRefOrAddDefault(dictionary: m_held, exists: out var exists, key: key);
 
             if (!exists) {
-                held = new Held { Value = value, Mark = mark };
-                m_changes.Add(item: new Change(Added: value, Adds: true, Removed: 0L, Removes: false));
+                held = new Held { Mark = mark, Value = value };
+                m_changes.Add(item: new Change(Added: value, Adds: true, Key: key, Removed: 0L, Removes: false));
                 continue;
             }
             if (held.Mark == mark) {
@@ -236,7 +243,7 @@ public sealed class ArenaRowMirror {
             }
             held.Mark = mark;
             if (held.Value != value) {
-                m_changes.Add(item: new Change(Added: value, Adds: true, Removed: held.Value, Removes: true));
+                m_changes.Add(item: new Change(Added: value, Adds: true, Key: key, Removed: held.Value, Removes: true));
                 held.Value = value;
             }
         }
@@ -244,7 +251,7 @@ public sealed class ArenaRowMirror {
         foreach (var (key, held) in m_held) {
             if (held.Mark != mark) {
                 m_keys.Add(item: key);
-                m_changes.Add(item: new Change(Added: 0L, Adds: false, Removed: held.Value, Removes: true));
+                m_changes.Add(item: new Change(Added: 0L, Adds: false, Key: key, Removed: held.Value, Removes: true));
             }
         }
         foreach (var key in CollectionsMarshal.AsSpan(list: m_keys)) { _ = m_held.Remove(key: key); }
@@ -258,7 +265,11 @@ public sealed class ArenaRowMirror {
 
         m_held.Clear();
         while (arena.TryNextLiveNumber(cursor: ref cursor, key: out var key, rowOrdinal: RowOrdinal, time: in time, value: out var value)) {
-            if (count == m_values.Length) { Array.Resize(array: ref m_values, newSize: Math.Max(val1: 16, val2: (count * 2))); }
+            if (count == m_values.Length) {
+                Array.Resize(array: ref m_values, newSize: Math.Max(val1: 16, val2: (count * 2)));
+                Array.Resize(array: ref m_valueKeys, newSize: m_values.Length);
+            }
+            m_valueKeys[count] = key;
             m_values[count++] = value;
             if (m_unkeyed) { continue; }
             ref var held = ref CollectionsMarshal.GetValueRefOrAddDefault(dictionary: m_held, exists: out var exists, key: key);
@@ -268,11 +279,12 @@ public sealed class ArenaRowMirror {
                 m_held.Clear();
                 continue;
             }
-            held = new Held { Value = value, Mark = mark };
+            held = new Held { Mark = mark, Value = value };
         }
         Rebuilds++;
-        fold.Rebuild(values: m_values.AsSpan(start: 0, length: count));
+        fold.Rebuild(keys: m_valueKeys.AsSpan(length: count, start: 0), values: m_values.AsSpan(length: count, start: 0));
     }
+
     /// <summary>Rebuilds a fold from a row's live numbers once, following nothing afterwards.</summary>
     /// <param name="arena">The arena.</param>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
@@ -286,17 +298,28 @@ public sealed class ArenaRowMirror {
         ArgumentNullException.ThrowIfNull(argument: fold);
         ArgumentNullException.ThrowIfNull(argument: scratch);
         using var values = scratch.List<long>(capacity: arena.CellCount(rowOrdinal: rowOrdinal));
+        using var keys = scratch.List<CellKey>(capacity: arena.CellCount(rowOrdinal: rowOrdinal));
         var cursor = 0;
 
-        while (arena.TryNextLiveNumber(cursor: ref cursor, key: out _, rowOrdinal: rowOrdinal, time: in time, value: out var value)) { values.Add(item: value); }
-        fold.Rebuild(values: values.Span);
+        while (arena.TryNextLiveNumber(cursor: ref cursor, key: out var key, rowOrdinal: rowOrdinal, time: in time, value: out var value)) {
+            keys.Add(item: key);
+            values.Add(item: value);
+        }
+        fold.Rebuild(keys: keys.Span, values: values.Span);
     }
+
     private void RebuildFromCopy(IArenaRowFold fold) {
         var count = 0;
 
-        if (m_values.Length < m_held.Count) { m_values = new long[m_held.Count]; }
-        foreach (var held in m_held.Values) { m_values[count++] = held.Value; }
+        if (m_values.Length < m_held.Count) {
+            m_values = new long[m_held.Count];
+            m_valueKeys = new CellKey[m_held.Count];
+        }
+        foreach (var (key, held) in m_held) {
+            m_valueKeys[count] = key;
+            m_values[count++] = held.Value;
+        }
         Rebuilds++;
-        fold.Rebuild(values: m_values.AsSpan(start: 0, length: count));
+        fold.Rebuild(keys: m_valueKeys.AsSpan(length: count, start: 0), values: m_values.AsSpan(length: count, start: 0));
     }
 }

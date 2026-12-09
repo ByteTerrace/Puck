@@ -60,7 +60,7 @@ internal static class OddsQueryHelper {
                 return false;
         }
     }
-    public static bool RequiresTarget(OddsQuery query) => query is not (OddsQuery.Total or OddsQuery.Expected or OddsQuery.ExpectedInt);
+    public static bool RequiresTarget(OddsQuery query) => (query is not (OddsQuery.Total or OddsQuery.Expected or OddsQuery.ExpectedInt));
     public static CellKind ResultKind(OddsQuery query) => query switch {
         OddsQuery.Probability or OddsQuery.ProbabilityAtLeast or OddsQuery.ProbabilityAtMost or OddsQuery.Expected => CellKind.Fixed,
         _ => CellKind.Int,
@@ -154,7 +154,6 @@ public sealed class OddsOperand : RuleOperand {
         );
     }
 }
-
 /// <summary>An exact without-replacement bag-draw query (<see cref="RuleFacts.BagOddsPrefix"/>) evaluated over the
 /// live integer cells of a keyed state row: the answer
 /// <see cref="GeneratingFunction.FromBagDraw(ReadOnlySpan{long}, int, NumberTheoreticTransformPlan?, long)"/> gives for
@@ -250,7 +249,6 @@ public sealed class BagOddsOperand : RuleOperand {
             : Fact.Faulted(kind: ValueKind));
     }
 }
-
 /// <summary>The exact distribution of a draw without replacement from the live integer cells of a keyed state row, kept
 /// between reads and shared by every <see cref="BagOddsOperand"/> one compilation builds over the same row and draw count
 /// (<see cref="RuleCompileContext"/> hands out one per pair), so every query of one bag reads one distribution.</summary>
@@ -289,7 +287,7 @@ public sealed class BagDrawDistribution {
     /// <param name="scratch">The calling thread's scratch.</param>
     /// <returns>The distribution, or <see langword="null"/> for a bag the field or the rebuild bound refuses.</returns>
     public GeneratingFunction? Read(StateArena arena, in ArenaTime time, Puck.Abstractions.Memory.ScratchContext scratch) =>
-        (DrawCount == 0 ? GeneratingFunction.One : m_bag.Read(arena: arena, scratch: scratch, time: in time));
+        ((DrawCount == 0) ? GeneratingFunction.One : m_bag.Read(arena: arena, scratch: scratch, time: in time));
 
     // The bag's distribution, or null for a bag the field or the rebuild bound refuses. A table of BagDrawAccumulator
     // keeps it while the table fits MaxTableLength; a change it cannot take (a value outside the table's room) rebuilds
@@ -305,7 +303,7 @@ public sealed class BagDrawDistribution {
         private GeneratingFunction? m_answer;
         private bool m_answered;
 
-        public void Rebuild(ReadOnlySpan<long> values) {
+        public void Rebuild(ReadOnlySpan<CellKey> keys, ReadOnlySpan<long> values) {
             m_answered = false;
             if (m_values.Length < values.Length) { m_values = new long[Math.Max(val1: values.Length, val2: (m_values.Length * 2))]; }
             var sorted = m_values.AsSpan(start: 0, length: values.Length);
@@ -318,8 +316,9 @@ public sealed class BagDrawDistribution {
             var (least, greatest) = (sorted[0], sorted[^1]);
             // Room beyond the bag's present values, a quarter of their spread each way, so a value a little outside
             // them joins in place; without it when the room would not fit.
-            var pad = ((((Int128)greatest) - least) / 4) + 1;
-            var (low, high) = ((long)Int128.Max(x: long.MinValue, y: (least - pad)), (long)Int128.Min(x: long.MaxValue, y: (greatest + pad)));
+            var pad = (((((Int128)greatest) - least) / 4) + 1);
+
+            var (low, high) = (((long)Int128.Max(x: long.MinValue, y: (least - pad))), ((long)Int128.Min(x: long.MaxValue, y: (greatest + pad))));
 
             if (BagDrawAccumulator.TableLength(drawCount: drawCount, maximum: high, minimum: low) > MaxTableLength) {
                 (low, high) = (least, greatest);
@@ -336,7 +335,7 @@ public sealed class BagDrawDistribution {
             }
             m_table = table;
         }
-        public bool TryChange(bool removes, long removed, bool adds, long added) {
+        public bool TryChange(CellKey key, bool removes, long removed, bool adds, long added) {
             if ((m_table is not { } table) || (adds && !table.Holds(value: added))) {
                 return false;
             }
@@ -352,7 +351,7 @@ public sealed class BagDrawDistribution {
             try {
                 m_answer = ((m_table is { } table)
                     ? table.Distribution(maxWork: RebuildWork)
-                    : GeneratingFunction.FromBagDraw(drawCount: drawCount, maxWork: RebuildWork, values: m_values.AsSpan(start: 0, length: m_count)));
+                    : GeneratingFunction.FromBagDraw(drawCount: drawCount, maxWork: RebuildWork, values: m_values.AsSpan(length: m_count, start: 0)));
             } catch (OverflowException) {
                 m_answer = null;
             }
@@ -361,7 +360,6 @@ public sealed class BagDrawDistribution {
         }
     }
 }
-
 /// <summary>An exact Schwartz–Zippel multiset fingerprint (<see cref="RuleFacts.FingerprintPrefix"/>) over the live
 /// integer cells of a keyed state row through <see cref="MultisetFingerprint"/>.</summary>
 /// <remarks>The fingerprint is kept between reads by an <see cref="ArenaRowAggregate{TFold, TResult}"/>: a cell whose
@@ -409,8 +407,8 @@ public sealed class FingerprintOperand : RuleOperand {
         private readonly MultisetFingerprint m_empty = empty;
         private MultisetFingerprint m_value = empty;
 
-        public void Rebuild(ReadOnlySpan<long> values) => m_value = m_empty.AddRange(elements: values);
-        public bool TryChange(bool removes, long removed, bool adds, long added) {
+        public void Rebuild(ReadOnlySpan<CellKey> keys, ReadOnlySpan<long> values) => m_value = m_empty.AddRange(elements: values);
+        public bool TryChange(CellKey key, bool removes, long removed, bool adds, long added) {
             if (removes) { m_value = m_value.Remove(element: removed); }
             if (adds) { m_value = m_value.Add(element: added); }
             return true;

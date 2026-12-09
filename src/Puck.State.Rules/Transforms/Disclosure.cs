@@ -73,6 +73,7 @@ public static partial class ArenaTransforms {
             // checks every binding's.
             for (var index = 0; (memberReads && (index < transform.DisclosureMemberReads.Count)); index++) {
                 var read = transform.DisclosureMemberReads[index];
+
                 if ((binding.Each is not { } each) || (each == read.Member)) { Read(row: read.RowOrdinal); }
             }
             switch (transform) {
@@ -110,6 +111,11 @@ public static partial class ArenaTransforms {
                     Write(row: value.RowOrdinal, read: true); break;
                 case ArenaTransform.CopyRow value:
                     Write(row: binding.ToOr(own: value.RowOrdinal)); Read(row: binding.FromOr(own: value.FromRowOrdinal)); break;
+                case ArenaTransform.Components value:
+                    Read(row: value.Members); Read(row: value.From); Read(row: value.To); Read(row: value.Active);
+                    Write(row: value.Labels); Write(row: value.Changed); Write(row: value.Revision);
+                    foreach (var sum in value.Sums) { Read(row: sum.Of); Write(row: sum.Into); Write(row: sum.Held); }
+                    break;
                 case ArenaTransform.Mean value:
                     Write(row: value.IntoRowOrdinal); Read(row: value.FromRowOrdinal); Read(row: value.WhereRowOrdinal); break;
                 case ArenaTransform.Copy value:
