@@ -13,9 +13,9 @@ namespace Puck.SdfVm;
 /// found no room for included, and the filter's recorder reads it back (<see cref="DemandReadback"/>). The capacity is
 /// fitted to twice that demand, in steps of <see cref="StepWordsPerTile"/> words a tile of the extent, between one step and
 /// <see cref="MostWordsPerTile"/>: grown once a demand passes three quarters of it (half again the demand it was fitted
-/// to), and shrunk once demands have stood below a quarter of it for <see cref="ShrinkMeasurements"/> readings in a row
-/// (<see cref="GpuCapacityHysteresis"/>). Each move is a new preferred revision, which rebuilds the view's graph beside
-/// the installed one while the installed one renders
+/// to), and never shrunk: memory is sized up front and held for its owner's life (the runtime decision's
+/// garbage-collector ruling), so a view that turns away from its lights and back rebuilds nothing. Each growth is a new
+/// preferred revision, which rebuilds the view's graph beside the installed one while the installed one renders
 /// (<see cref="IShaderPipelineStorageCounter.PreferredRevision"/>). A pool not yet measured holds
 /// <see cref="InitialWordsPerTile"/> words a tile.
 /// <para>
@@ -34,10 +34,6 @@ internal sealed class SdfShadeLightPool {
     internal const ulong InitialWordsPerTile = 32;
     /// <summary>The most words a tile can ask for: both of its clusters' lists full.</summary>
     internal const ulong MostWordsPerTile = (2UL * SdfWorldPackage.ClusterLights);
-    /// <summary>The readings in a row a demand must stand below a quarter of the capacity before the pool shrinks to fit
-    /// it: about a second at the frame bar's sixty frames, so a view that turns away from its lights for a moment keeps its
-    /// pool.</summary>
-    internal const int ShrinkMeasurements = 60;
     /// <summary>The byte of the shade bins the demand is read from: view zero's cursor, at the buffer's start (the residency
     /// counts one viewport a view, <see cref="SdfWorldResidency.CountsFor"/>).</summary>
     internal const ulong CursorOffsetBytes = (SdfWorldPackage.ShadeLightPoolCursorWord * sizeof(uint));
@@ -48,7 +44,6 @@ internal sealed class SdfShadeLightPool {
     private readonly Lock m_gate = new();
     // The capacity in steps of a tile, zero before the first demand moved it.
     private ulong m_steps;
-    private GpuCapacityHysteresis m_moves;
     private long m_preferredRevision;
 
     /// <summary>Gets the revision of the capacity <see cref="CapacityAt"/> holds: it moves each time the pool grows or
@@ -74,9 +69,7 @@ internal sealed class SdfShadeLightPool {
         lock (m_gate) {
             var held = Held;
             var capacity = WordsOf(steps: held, tiles: tiles);
-            var fitted = (m_moves.Moves(after: ShrinkMeasurements, grows: (((demand * 4UL) > (capacity * 3UL)) && (held < MostSteps)), shrinks: (((demand * 4UL) < capacity) && (held > 1UL)))
-                ? Fit(demand: demand, tiles: tiles)
-                : held);
+            var fitted = ((((demand * 4UL) > (capacity * 3UL)) && (held < MostSteps)) ? Math.Max(val1: held, val2: Fit(demand: demand, tiles: tiles)) : held);
 
             if (fitted != held) {
                 m_steps = fitted;

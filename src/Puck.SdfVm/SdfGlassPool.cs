@@ -13,8 +13,9 @@ namespace Puck.SdfVm;
 /// last recorded at, which every tile the raster can write in lies inside. The capacity is fitted to twice the bound in
 /// steps of a <see cref="SdfWorldPackage.GlassPoolFloorDivisor"/>th of the grid's tiles, one step at the least and every
 /// tile at the most: grown once the bound passes half of it, so the raster's claim walks a table at most half full, whose
-/// longest runs (about the natural log of the slots over 0.19 at half load) stay well inside its bounded walk; and shrunk
-/// once the bound has stood below a quarter of it for <see cref="ShrinkRenders"/> decisions in a row. Each move is a new
+/// longest runs (about the natural log of the slots over 0.19 at half load) stay well inside its bounded walk. It never
+/// shrinks while the view holds glass: memory is sized up front and held for its owner's life (the runtime decision's
+/// garbage-collector ruling), so a view that looks away from its glass and back rebuilds nothing. Each growth is a new
 /// preferred revision, which rebuilds the
 /// view's graph beside the installed one while the installed one renders
 /// (<see cref="IShaderPipelineStorageCounter.PreferredRevision"/>), carrying the view's history and every other storage of
@@ -34,9 +35,6 @@ internal sealed class SdfGlassPool {
     /// <summary>The render pixels each part of the image is widened by on every side before it is counted in tiles: the
     /// raster's temporal jitter (under a pixel) and its coverage of pixel centers along a part's edge.</summary>
     internal const double BoundPadPixels = 2.0;
-    /// <summary>The decisions in a row a bound must stand below a quarter of the capacity before the pool shrinks to fit it:
-    /// about a second at the frame bar's sixty frames, so glass that leaves the view for a moment keeps its pool.</summary>
-    internal const int ShrinkRenders = 60;
 
     private readonly Lock m_gate = new();
     // The latest decision: the parts of the image the kept glass draws can cover, in normalized device coordinates (the
@@ -49,7 +47,6 @@ internal sealed class SdfGlassPool {
     private ulong[] m_bits = [];
     // The capacity the pool is held at, in tiles, before the floor and the grid clamp it; zero before it is first fitted.
     private ulong m_desired;
-    private GpuCapacityHysteresis m_moves;
     private long m_preferredRevision;
 
     /// <summary>Gets the revision of the capacity <see cref="CapacityAt"/> holds: it moves each time the pool grows or
@@ -75,9 +72,7 @@ internal sealed class SdfGlassPool {
             var bound = CountAt(width: width, height: height);
             var floor = StepOf(tiles: tiles);
             var held = Math.Clamp(value: Math.Max(val1: m_desired, val2: floor), min: 1UL, max: tiles);
-            var fitted = (m_moves.Moves(after: ShrinkRenders, grows: ((bound > (held / 2UL)) && (held < tiles)), shrinks: ((bound < (held / 4UL)) && (held > floor)))
-                ? Fit(bound: bound, tiles: tiles)
-                : held);
+            var fitted = (((bound > (held / 2UL)) && (held < tiles)) ? Fit(bound: bound, tiles: tiles) : held);
             SdfGlassWork.ProcessWork.Count(kind: SdfGlassWork.Decisions);
             SdfGlassWork.ProcessWork.Add(amount: (long)bound, kind: SdfGlassWork.Bound);
             SdfGlassWork.ProcessWork.Add(amount: (long)fitted, kind: SdfGlassWork.Capacity);
@@ -85,7 +80,7 @@ internal sealed class SdfGlassPool {
                 // Nothing has counted the pool yet, so no graph holds another capacity to rebuild from.
                 m_desired = fitted;
             } else if (fitted != held) {
-                SdfGlassWork.ProcessWork.Count(kind: ((fitted > held) ? SdfGlassWork.Grows : SdfGlassWork.Shrinks));
+                SdfGlassWork.ProcessWork.Count(kind: SdfGlassWork.Grows);
                 m_desired = fitted;
                 _ = Interlocked.Increment(location: ref m_preferredRevision);
             }
@@ -99,7 +94,6 @@ internal sealed class SdfGlassPool {
             m_whole = false;
             m_decision++;
             m_desired = 0UL;
-            m_moves.Reset();
         }
     }
     /// <summary>Returns the slots the pool holds for a graph allocated at a render extent: the fitted capacity, at least one

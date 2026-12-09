@@ -18,8 +18,6 @@ public static class SdfGlassWork {
     public static readonly WorkKind Capacity = new(name: "sdf.glass.capacity", unit: "slots", workClass: WorkClass.Pacing);
     /// <summary>Counts the pools grown to hold a rising bound.</summary>
     public static readonly WorkKind Grows = new(name: "sdf.glass.grows", unit: "pools", workClass: WorkClass.Pacing);
-    /// <summary>Counts the pools shrunk to a bound that stood low.</summary>
-    public static readonly WorkKind Shrinks = new(name: "sdf.glass.shrinks", unit: "pools", workClass: WorkClass.Pacing);
     /// <summary>Gets the process's glass pool counts.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.glass", kinds: [Decisions, Bound, Capacity, Grows, Shrinks]);
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.glass", kinds: [Decisions, Bound, Capacity, Grows]);
 }
