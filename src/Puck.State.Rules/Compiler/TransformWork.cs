@@ -204,50 +204,49 @@ public static class TransformWork {
     // A keyed store moves at most the cell its token left and the cell it entered on every board it is the token row
     // of, and the one cell its token stands on for every board it is the code row of; each recomputed cell scans the
     // board's token row and stores two lanes.
-    private static long Dependents(RuleCompileContext context, int rowOrdinal) {
-        var name = Name(
-            context: context,
-            rowOrdinal: rowOrdinal
-        );
-        var units = 0L;
-
-        foreach (var board in context.Rows) {
-            if (board.Inverse is not { } inverse) {
-                continue;
-            }
-
-            var scan = (context.RowCapacity(name: inverse.Tokens.Value) + BoardEntries);
-
-            if (string.Equals(a: inverse.Tokens.Value, b: name, comparisonType: StringComparison.Ordinal)) {
-                units += (2L * scan);
-            }
-            if (string.Equals(a: inverse.Codes.Value, b: name, comparisonType: StringComparison.Ordinal)) {
-                units += scan;
-            }
-        }
-
-        return units;
-    }
+    private static long Dependents(RuleCompileContext context, int rowOrdinal) =>
+        context.DerivedBoards.Dependents(name: Name(context: context, rowOrdinal: rowOrdinal));
     // A membership change may rebuild a positional view and every board derived from it, each cell of which scans
     // the board's token row and stores two lanes.
-    private static long Membership(RuleCompileContext context, int rowOrdinal, long members) {
-        var name = Name(
-            context: context,
-            rowOrdinal: rowOrdinal
-        );
-        var units = (members + 1L);
+    private static long Membership(RuleCompileContext context, int rowOrdinal, long members) =>
+        ((members + 1L) + context.DerivedBoards.Membership(name: Name(context: context, rowOrdinal: rowOrdinal)));
 
-        foreach (var board in context.Rows) {
-            if (
-                (board.Inverse is { } inverse) &&
-                (string.Equals(a: inverse.Tokens.Value, b: name, comparisonType: StringComparison.Ordinal) ||
-                string.Equals(a: inverse.Codes.Value, b: name, comparisonType: StringComparison.Ordinal))
-            ) {
-                units += (((long)board.CellCeiling) * (context.RowCapacity(name: inverse.Tokens.Value) + BoardEntries));
+    /// <summary>The boards derived from each row, priced by the row's name: what a keyed store into the row and a change
+    /// of its membership may recompute. A function of the context's declarations, derived in one walk of its rows when
+    /// first priced, so a price reads it in constant time rather than walking every row.</summary>
+    internal sealed class Boards {
+        private readonly Dictionary<string, long> m_dependents = new(comparer: StringComparer.Ordinal);
+        private readonly Dictionary<string, long> m_membership = new(comparer: StringComparer.Ordinal);
+
+        internal Boards(RuleCompileContext context) {
+            foreach (var board in context.Rows) {
+                if (board.Inverse is not { } inverse) {
+                    continue;
+                }
+
+                var tokens = inverse.Tokens.Value;
+                var codes = inverse.Codes.Value;
+                var scan = (context.RowCapacity(name: tokens) + BoardEntries);
+                var rebuild = (((long)board.CellCeiling) * scan);
+
+                Add(into: m_dependents, name: tokens, units: (2L * scan));
+                Add(into: m_dependents, name: codes, units: scan);
+                Add(into: m_membership, name: tokens, units: rebuild);
+                // A board whose token row is its code row rebuilds once when that row's membership changes.
+                if (!string.Equals(a: codes, b: tokens, comparisonType: StringComparison.Ordinal)) {
+                    Add(into: m_membership, name: codes, units: rebuild);
+                }
             }
         }
 
-        return units;
+        internal long Dependents(string name) => m_dependents.GetValueOrDefault(key: name);
+        internal long Membership(string name) => m_membership.GetValueOrDefault(key: name);
+
+        private static void Add(Dictionary<string, long> into, string name, long units) {
+            ref var held = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(dictionary: into, key: name, exists: out _);
+
+            held += units;
+        }
     }
     private static long Dimensions(RuleCompileContext context, int rowOrdinal) => ((context.FindRowAt(rowOrdinal: rowOrdinal) is { Kind: CellKind.Vector } row)
         ? (context.FindSpace(name: row.Space)?.Identity.Dimensions ?? StateCapacity.MaxVectorDimensions)
