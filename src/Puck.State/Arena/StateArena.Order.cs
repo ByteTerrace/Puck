@@ -23,7 +23,7 @@ public sealed partial class StateArena {
     private static bool UsesLinks(in ArenaRowLayout layout) => layout.HasColumn(column: ArenaColumn.NextSlot);
     private static bool IsLinkColumn(ArenaColumn column) => ((ArenaLayout.LinkColumns & (1UL << ((int)column))) != 0UL);
     private int HashCellExtent(in ArenaRowLayout layout) => (UsesLinks(layout: layout) ? (int)m_memberCounts[layout.Ordinal] : layout.CellCapacity);
-    // Positional views are derived from the links once per row generation. Head/tail operations never build one.
+    // Positional views are derived from the links once per position generation. Head/tail operations never build one.
     private int CellSlotAt(in ArenaRowLayout layout, int position) {
         if (!UsesLinks(layout: layout)) { return (layout.CellStart + position); }
         var row = layout.Ordinal;
@@ -37,8 +37,10 @@ public sealed partial class StateArena {
     // answer a position's slot, and the CellCapacity after them a slot's position (indexed by its offset in the row),
     // so a key's position and a position's key are both one read. The walk that fills one fills the other.
     //
+    // Only changes to links, count, or placement invalidate this view. A value refresh still moves RowGeneration,
+    // but must not rebuild the map before looking up the next position in the same row delivery.
     // Readers may share an arena no writer holds, so a view and the generation it answers for travel together in one
-    // table, and a reader trusts a table only when its stamp is the row's generation. A table is published only once
+    // table, and a reader trusts a table only when its stamp is the row's position generation. A table is published only once
     // filled and stamped. A stale one is refilled in place: no reader trusts it while the generation stands, and two
     // readers refilling it at once write the same entries, derived from the same links.
     private sealed class PositionTable(int[] view) {
@@ -49,7 +51,7 @@ public sealed partial class StateArena {
     private int[] PositionView(in ArenaRowLayout layout) {
         var row = layout.Ordinal;
         var capacity = layout.CellCapacity;
-        var generation = m_rowGenerations[row];
+        var generation = m_positionGenerations[row];
         var table = Volatile.Read(location: ref m_positions[row]);
 
         if ((table is not null) && (table.View.Length == (2 * capacity)) && (Volatile.Read(location: ref table.Generation) == generation)) {

@@ -102,7 +102,7 @@ public sealed partial class ArenaLayout {
     // key ordinals a cell.
     private const long IndexBytesPerCellSlot = (sizeof(int) + (4L * sizeof(int)));
     // A row's bookkeeping: its layout record, its versions, generations and stamps, and its key map's slack.
-    private const long BytesPerRow = 512L;
+    private const long BytesPerRow = 512L + sizeof(ulong); // position generation
     // A string a reference column points at: the object's header, length and terminator, then two bytes a UTF-16
     // code unit. Every slot of a text row reserves a text at its write door's length ceiling.
     private const long StringOverheadBytes = 32L;

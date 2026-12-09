@@ -748,13 +748,22 @@ public sealed partial class StateArena {
         var extent = ((layout.Shape == RowShape.Slot) ? layout.CellCapacity : Math.Min(layout.CellCapacity, m_memberCounts[rowOrdinal]));
 
         Visit(lanes: extent);
-        for (var position = 0; (position < extent); position++) {
-            var slot = CellSlotAt(layout: layout, position: position);
-            var ordinal = m_memberKeys[slot];
-
-            if (ordinal >= 0) {
-                resolved[ordinal] = slot;
+        if (UsesLinks(layout: layout)) {
+            // Restore and reservation apply can call this while the old position view still stands.
+            // Index the live chain itself; an intermediate shrink can have clipped the chain.
+            var local = m_headSlots[rowOrdinal];
+            for (var position = 0; position < extent && (uint)(local - 1) < (uint)layout.CellCapacity; position++) {
+                var slot = layout.CellStart + local - 1;
+                Add(slot);
+                local = m_nextSlots[slot];
             }
+        } else {
+            for (var position = 0; position < extent; position++) { Add(layout.CellStart + position); }
+        }
+
+        void Add(int slot) {
+            var ordinal = m_memberKeys[slot];
+            if (ordinal >= 0) { resolved[ordinal] = slot; }
         }
     }
     private bool TryAdmitMember(int rowOrdinal, CellName name, CellValue value, int position, out ArenaRowLayout layout, out CellValue admitted, out string reason) {

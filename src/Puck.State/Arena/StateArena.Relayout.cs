@@ -181,6 +181,7 @@ public sealed partial class StateArena {
         m_headSlots = source.m_headSlots;
         m_tailSlots = source.m_tailSlots;
         m_positions = source.m_positions;
+        m_positionGenerations = source.m_positionGenerations;
         m_maskWords = source.m_maskWords;
         m_memberCounts = source.m_memberCounts;
         m_memberKeys = source.m_memberKeys;

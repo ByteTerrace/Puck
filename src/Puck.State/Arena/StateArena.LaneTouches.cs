@@ -115,6 +115,7 @@ public sealed partial class StateArena {
     // image, a moved reservation): every watch over the row takes it whole.
     private void BumpRowGeneration(int row) {
         m_rowGenerations[row]++;
+        m_positionGenerations[row]++;
         if ((((uint)row) < ((uint)m_laneTouches.Length)) && (m_laneTouches[row] is { } watches)) {
             foreach (var watch in watches) { watch.MarkWhole(); }
         }

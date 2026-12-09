@@ -45,6 +45,8 @@ public sealed partial class StateArena {
     private ArenaColumnBuffer<int> m_headSlots;
     private ArenaColumnBuffer<int> m_tailSlots;
     private PositionTable?[] m_positions;
+    // Position views describe links and physical slots, not the values stored in them.
+    private ulong[] m_positionGenerations;
 
     private int[] m_reorderAt = [];
     private int[] m_reorderWhich = [];
@@ -169,6 +171,7 @@ public sealed partial class StateArena {
         m_headSlots = new(column: ArenaColumn.HeadSlot, layout: layout);
         m_tailSlots = new(column: ArenaColumn.TailSlot, layout: layout);
         m_positions = new PositionTable?[layout.RowCount];
+        m_positionGenerations = new ulong[layout.RowCount];
         m_memberCounts = new long[layout.RowCount];
         m_numbers = new long[BackingLength(grows: layout.Grows, used: layout.CellSlotCount)];
         m_memberKeys = new int[m_numbers.Length];
@@ -773,8 +776,10 @@ public sealed partial class StateArena {
     }
     private void BumpGeneration(ArenaColumn column, int index) {
         var (first, count) = RowsOf(column: column, index: index);
+        var changesPositions = IsLinkColumn(column) || (column == ArenaColumn.MemberCount);
 
         for (var row = first; (row < (first + count)); row++) {
+            if (changesPositions) { m_positionGenerations[row]++; }
             var before = m_rowGenerations[row]++;
 
             if (m_laneTouches.Length != 0) { NoteLaneTouch(row: row, column: column, index: index); }

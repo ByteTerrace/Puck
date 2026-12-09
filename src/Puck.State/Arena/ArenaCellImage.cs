@@ -7,9 +7,30 @@ public readonly record struct ArenaCellImage(CellName Key, CellValue Value, Stat
 public sealed partial class StateArena {
     /// <summary>Reads the stored columns needed by a presentation mirror.</summary>
     public ArenaCellImage ReadCellImage(int rowOrdinal, CellKey key) {
-        TryRead(rowOrdinal: rowOrdinal, key: key, value: out var value);
-        return new ArenaCellImage(Key: m_keys[key], Value: value, Behavior: Behavior(rowOrdinal: rowOrdinal, key: key), Clock: ReadClock(rowOrdinal, key));
+        return TryCellSlot(rowOrdinal: rowOrdinal, key: key, slot: out var slot)
+            ? CellImageAt(in m_layout[rowOrdinal], key, slot)
+            : new ArenaCellImage(Key: m_keys[key], Value: default);
     }
+
+    /// <summary>Visits the next held cell in row order and reads its snapshot image from the resolved slot.</summary>
+    /// <param name="rowOrdinal">The row's catalog ordinal.</param>
+    /// <param name="cursor">The position cursor, initially zero.</param>
+    /// <param name="image">The held image, or the default on exhaustion.</param>
+    /// <returns>Whether another held cell exists.</returns>
+    public bool TryNextCellImage(int rowOrdinal, ref int cursor, out ArenaCellImage image) {
+        if (TryNextSlot(rowOrdinal: rowOrdinal, cursor: ref cursor, key: out var key, slot: out var slot)) {
+            image = CellImageAt(in m_layout[rowOrdinal], key, slot);
+            return true;
+        }
+        image = default;
+        return false;
+    }
+
+    private ArenaCellImage CellImageAt(in ArenaRowLayout layout, CellKey key, int slot) => new(
+        Key: m_keys[key],
+        Value: BitWords.Contains(index: slot, words: m_presence) ? ValueAt(layout: in layout, slot: slot) : default,
+        Behavior: m_behaviors is null ? StateCellBehavior.Inherit : (StateCellBehavior)m_behaviors[slot],
+        Clock: ClockAt(slot));
 
     /// <summary>Starts replacing a mirror row from a committed snapshot, outside gameplay transaction execution.</summary>
     public void BeginProjectionRow(int rowOrdinal, int count) {
@@ -60,13 +81,26 @@ public sealed partial class StateArena {
         moved = false;
         ref readonly var layout = ref m_layout[rowOrdinal];
 
-        if (((uint)position) >= ((uint)m_memberCounts[rowOrdinal]) || (image.Value.Kind != layout.Kind) ||
-            !m_keys.TryResolve(key: out var key, name: image.Key)) {
-            return false;
-        }
+        if (((uint)position) >= ((uint)m_memberCounts[rowOrdinal]) || (image.Value.Kind != layout.Kind)) { return false; }
         var slot = CellSlotAt(layout: layout, position: position);
+        var key = KeyAtSlot(layout: in layout, slot: slot);
 
-        if (m_memberKeys[slot] != key.Ordinal) { return false; }
+        if (!key.IsValid || !m_keys[key].Equals(image.Key)) { return false; }
+        // A present integer with no optional cell columns is already in its final slot. Its
+        // snapshot differs only in the number, so neither the key index nor the storage flags move.
+        const ulong RowColumns = ArenaLayout.LinkColumns | (1UL << (int)ArenaColumn.CellCapacity);
+        if (layout.Kind == CellKind.Int && (layout.OptionalColumns & ~RowColumns) == 0UL &&
+            image.Clock is null && image.Behavior == StateCellBehavior.Inherit && image.Value.HasValue &&
+            BitWords.Contains(index: slot, words: m_presence)) {
+            if (m_numbers[slot] == image.Value.Raw) { return true; }
+            if (!TryAdmitValue(rowOrdinal: rowOrdinal, layout: in layout, row: m_rows[rowOrdinal], name: image.Key,
+                value: image.Value, admitted: out var number, reason: out var numberRefusal)) {
+                throw new InvalidOperationException(message: numberRefusal);
+            }
+            moved = m_numbers[slot] != number.Raw;
+            if (moved) { WriteNumber(column: ArenaColumn.Number, index: slot, value: number.Raw); }
+            return true;
+        }
         if (StoresProjection(layout: in layout, rowOrdinal: rowOrdinal, slot: slot, image: in image)) { return true; }
         ClearCell(rowOrdinal: rowOrdinal, slot: slot);
         if (!TryAdmitValue(rowOrdinal: rowOrdinal, layout: in layout, row: m_rows[rowOrdinal], name: image.Key,
