@@ -209,6 +209,7 @@ public static class WorldServerStepShell {
         ArgumentNullException.ThrowIfNull(server);
 
         using var work = HostFrameWork.MeasureWorld(server.InstanceIdentity);
+        using var part = HostFrameWork.Measure(HostFrameWorkPart.TickAuthorityPrepare);
         var resuming = server.Tick.PendingReason is not null;
 
         // Opening a new tick replays what the outbox recorded since the last collect (a socket task's operation
@@ -283,12 +284,14 @@ public static class WorldServerStepShell {
                     server.PendingReplayInputs = null;
                 }
             }
-            server.FlushMutationJournal?.Invoke();
-            server.FoldJournal();
+            using (HostFrameWork.Measure(HostFrameWorkPart.TickJournalFold)) {
+                server.FlushMutationJournal?.Invoke();
+                server.FoldJournal();
+            }
             // Close this tick's captured server-input group for an armed recording or an in-session history, or
             // compare and advance a drive (a no-op otherwise): the whole tick's intent and command stream has
             // reached the capture taps by now, submitted during ApplySnapshot before this step.
-            tape?.NoteTick();
+            using (HostFrameWork.Measure(HostFrameWorkPart.TickHistory)) { tape?.NoteTick(); }
         }
 
         return WorldExecutedTick.Finished;
@@ -311,7 +314,9 @@ public static class WorldServerStepShell {
 
         // The tick's recorded deliveries and callbacks reach the host loop's sinks, in order, before any hook reads the
         // completed tick.
-        server.Output.Collect(completedAt: completedAt);
+        using (HostFrameWork.Measure(HostFrameWorkPart.TickAuthorityCollect)) {
+            server.Output.Collect(completedAt: completedAt);
+        }
         publishTick(tick);
         work.Complete();
     }

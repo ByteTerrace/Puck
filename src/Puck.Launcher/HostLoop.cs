@@ -159,8 +159,9 @@ public sealed class HostLoop(
         // Set on the simulation's thread when a pending step can make progress, and taken by the service below.
         var progressed = 0;
         System.Runtime.ExceptionServices.ExceptionDispatchInfo? resumeFault = null;
-        Func<bool>? stepCollected = ((produce is null) && (pump is not null))
-            ? () => !pump.StepPending || (resumeFault is not null)
+        var headlessPacer = (produce is null) && (wait is null);
+        Func<bool>? resumeDueStep = headlessPacer && (pump is not null)
+            ? () => Interlocked.Exchange(location1: ref progressed, value: 0) != 0
             : null;
         // Resumes the open step beside the frame: it collects what finished and hands over what follows in the same
         // step. After produce it also continues the burst (continueBurst, with the iteration's step width): each step
@@ -192,7 +193,10 @@ public sealed class HostLoop(
         // (`progressed`) for the wait's next run or the frame's own resumption after produce.
         var resumeUnit = new WaitServiceUnit();
         var resume = ((pump is null) ? null : HostWaits.Serve(reason: in ResumeReason, service: remaining => {
-            if ((Volatile.Read(location: ref progressed) == 0) || !resumeUnit.Fits(remaining: remaining)) { return null; }
+            // Headless returns to the pump on progress instead of trying to fit collection inside a
+            // serviced wait. Earlier collection cannot delay another tick: that tick needs it first.
+            if (headlessPacer || (Volatile.Read(location: ref progressed) == 0) ||
+                !resumeUnit.Fits(remaining: remaining)) { return null; }
             _ = Interlocked.Exchange(location1: ref progressed, value: 0);
 
             var began = time.GetTimestamp();
@@ -297,15 +301,16 @@ public sealed class HostLoop(
                     wait();
                     resumeFault?.Throw();
                 } else if ((produce is null) && beside && !pacing.IsUnpaced && (pump is not null)) {
-                    // Headless has no presentation deadline. Sleep only to the next due tick, or, if it is
-                    // already due behind an open step, start a fresh control phase as soon as collection finishes.
+                    // Wake for the next tick deadline or when a pending step can make progress. Waking
+                    // early collects that step; Advance still starts another only when its time is due.
                     var debt = pump.UnbegunTicks;
                     var blocked = (debt >= stepTicks) && pump.StepPending;
                     var headlessDeadline = (blocked
                         ? time.GetTimestamp() + (frequency / (long)m_ratePerSecond)
                         : clock.DeadlineAfter(ticks: stepTicks - Math.Min(val1: debt, val2: stepTicks)));
 
-                    HostWaits.Pace(deadlineTimestamp: headlessDeadline, precisionWaiter: m_waiter, ready: (blocked ? stepCollected : null), time: time);
+                    HostWaits.Pace(deadlineTimestamp: headlessDeadline, precisionWaiter: m_waiter,
+                        ready: (pump.StepPending ? resumeDueStep : null), time: time);
                     resumeFault?.Throw();
                     timeline.NoteLate(ticks: Math.Max(val1: 0L, val2: (time.GetTimestamp() - headlessDeadline)));
                     timeline.Mark(phase: HostFramePhase.Wait);

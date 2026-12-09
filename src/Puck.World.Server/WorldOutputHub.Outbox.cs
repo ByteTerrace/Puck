@@ -1,3 +1,4 @@
+using Puck.Hosting;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Memory;
@@ -537,6 +538,7 @@ public sealed class WorldSinkRoute {
     // handler its composer gave, which detaches it, rather than unwinding the collect past the records after it.
     internal void ReplaySnapshot(in WorldSnapshot snapshot, in WorldStreamStamp stream) {
         if (m_faulted) { return; }
+        using var part = HostFrameWork.Measure(HostFrameWorkPart.TickSnapshotReplay);
         try { m_sink.DeliverSnapshot(in snapshot, in stream); } catch (Exception exception) { m_faulted = true; m_fault(exception); }
     }
     internal void ReplayDefinition(WorldDefinition definition, WorldDocumentVersion version, in WorldStreamStamp stream) {
@@ -549,6 +551,7 @@ public sealed class WorldSinkRoute {
     }
     internal void ReplayState(WorldDefinition definition, WorldDocumentVersion version, in WorldStateStamp stamp, in WorldStreamStamp stream) {
         if (m_faulted) { return; }
+        using var part = HostFrameWork.Measure(HostFrameWorkPart.TickStateReplay);
         try { m_sink.DeliverState(definition, version, in stamp, in stream); } catch (Exception exception) { m_faulted = true; m_fault(exception); }
     }
     internal void ReplayCut(in WorldStreamStamp stream, bool terminal) {

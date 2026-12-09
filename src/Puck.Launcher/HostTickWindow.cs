@@ -15,6 +15,8 @@ internal sealed class HostTickWindow {
     private readonly long m_startStamp;
     private readonly long m_shedAtStart;
     private readonly List<long> m_costs = new(capacity: 1024);
+    private readonly List<long> m_gaps = new(capacity: 1024);
+    private long m_previousCompletion;
     private HostFrameWorkTimes m_parts;
     private long m_simulate;
 
@@ -28,8 +30,13 @@ internal sealed class HostTickWindow {
         m_simulate = -openSimulate;
     }
 
-    // Records one completed tick's cost, in the timeline's clock ticks.
-    internal void AddTick(long cost) => m_costs.Add(cost);
+    // Records execution cost and spacing between completions. The opening and closing commands
+    // clip the window, so neither edge counts as a completion gap.
+    internal void AddTick(long cost, long stamp) {
+        if (m_costs.Count != 0) { m_gaps.Add(stamp - m_previousCompletion); }
+        m_costs.Add(cost);
+        m_previousCompletion = stamp;
+    }
     // Adds the named work and simulate phase of a closed iteration, or of the open one as the window ends.
     internal void AddIteration(in HostFrameWorkTimes parts, long simulate) {
         for (var part = 0; part < (int)HostFrameWorkPart.Count; part++) {
@@ -47,30 +54,39 @@ internal sealed class HostTickWindow {
     /// <returns>The object.</returns>
     internal JsonObject Describe(long now, long shed) {
         var count = m_costs.Count;
-        var costs = new double[count];
-        var total = 0.0;
-
-        for (var index = 0; index < count; index++) {
-            costs[index] = Milliseconds(m_costs[index]);
-            total += costs[index];
-        }
-        Array.Sort(array: costs);
-
+        var cost = Distribution(m_costs, out var total);
+        var gap = Distribution(m_gaps, out _);
         var seconds = ((now - m_startStamp) / (double)m_frequency);
-        var cost = HostFrameDistribution.Of(sorted: costs, total: total);
 
         return new JsonObject {
             ["ticks"] = count,
             ["seconds"] = seconds,
             ["ticksPerSecond"] = ((seconds > 0.0) ? (count / seconds) : 0.0),
             ["shed"] = (shed - m_shedAtStart),
-            ["tickMs"] = new JsonObject { ["mean"] = cost.Mean, ["p50"] = cost.P50, ["p99"] = cost.P99, ["max"] = cost.Max },
+            ["tickMs"] = DescribeDistribution(cost),
+            ["completionGapMs"] = DescribeDistribution(gap),
             ["tickTotalMs"] = total,
             ["simulatePhaseMs"] = Milliseconds(m_simulate),
             ["partsMs"] = HostFrameRecording.DescribeParts(m_parts, HostFrameWorkPart.TickIngress, HostFrameWorkPart.Count),
             ["partsMeanMs"] = HostFrameRecording.DescribeParts(m_parts, HostFrameWorkPart.TickIngress, HostFrameWorkPart.Count, divisor: Math.Max(1, count)),
         };
     }
+
+    private HostFrameDistribution Distribution(List<long> samples, out double total) {
+        var times = new double[samples.Count];
+        total = 0.0;
+        for (var index = 0; index < times.Length; index++) {
+            times[index] = Milliseconds(samples[index]);
+            total += times[index];
+        }
+        Array.Sort(times);
+        return HostFrameDistribution.Of(sorted: times, total: total);
+    }
+
+    private static JsonObject DescribeDistribution(HostFrameDistribution distribution) => new() {
+        ["mean"] = distribution.Mean, ["p50"] = distribution.P50,
+        ["p99"] = distribution.P99, ["max"] = distribution.Max
+    };
 
     private double Milliseconds(long ticks) => ((ticks * 1000.0) / m_frequency);
 }

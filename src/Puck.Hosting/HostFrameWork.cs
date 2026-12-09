@@ -81,6 +81,18 @@ public enum HostFrameWorkPart {
     /// <summary>Runs the console lines a control phase drains, apart from the work those lines reach through another
     /// named part.</summary>
     Console,
+    /// <summary>Closes authoritative inputs before handing the step to its worker.</summary>
+    TickAuthorityPrepare,
+    /// <summary>Replays the finished step's outbox on the host pump.</summary>
+    TickAuthorityCollect,
+    /// <summary>Replays state delivery into a host recipient on the collecting thread.</summary>
+    TickStateReplay,
+    /// <summary>Replays the tick snapshot into a host recipient. </summary>
+    TickSnapshotReplay,
+    /// <summary>Flushes and folds the committed edit journal.</summary>
+    TickJournalFold,
+    /// <summary>Closes replay and history bookkeeping after a completed authority step.</summary>
+    TickHistory,
     /// <summary>The number of named parts.</summary>
     Count
 }

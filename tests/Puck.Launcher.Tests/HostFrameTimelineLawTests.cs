@@ -85,6 +85,27 @@ public sealed class HostFrameTimelineLawTests {
         Assert.Equal(expected: 10L, actual: statistics.Steps);
     }
 
+    [Fact]
+    public void TickWindowDistinguishesExecutionFromSpacingAndExcludesItsEdges() {
+        var clock = new StepClock();
+        var timeline = new HostFrameTimeline(time: clock);
+
+        Assert.True(timeline.TryOpenTickWindow());
+        clock.Advance(microseconds: 50_000);
+        timeline.NoteTick(ticks: 2_000);
+        clock.Advance(microseconds: 15_000);
+        timeline.NoteTick(ticks: 3_000);
+        clock.Advance(microseconds: 19_000);
+        timeline.NoteTick(ticks: 4_000);
+        clock.Advance(microseconds: 60_000);
+
+        var window = timeline.CloseTickWindow()!;
+        Assert.Equal(3, window["ticks"]!.GetValue<int>());
+        Assert.Equal(3.0, window["tickMs"]!["mean"]!.GetValue<double>());
+        Assert.Equal(17.0, window["completionGapMs"]!["mean"]!.GetValue<double>());
+        Assert.Equal(19.0, window["completionGapMs"]!["max"]!.GetValue<double>());
+    }
+
     private static void Iteration(StepClock clock, HostFrameTimeline timeline, long produce, long wait, long late, int steps) {
         timeline.BeginIteration();
         timeline.Mark(phase: HostFramePhase.Input);

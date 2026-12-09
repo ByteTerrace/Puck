@@ -342,7 +342,7 @@ public sealed class HostFrameTimeline {
     public void NoteTick(long ticks) {
         m_tickCosts[((int)(m_tickCount % Capacity))] = ticks;
         Interlocked.Increment(location: ref m_tickCount);
-        m_tickWindow?.AddTick(cost: ticks);
+        m_tickWindow?.AddTick(cost: ticks, stamp: Time.GetTimestamp());
     }
 
     /// <summary>Opens a window over the simulation's ticks, which lasts until <see cref="CloseTickWindow"/>: every
