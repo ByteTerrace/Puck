@@ -22,7 +22,7 @@ public static class WorldPlacementAudiences {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: row);
 
-        return (StateVisibility.Restricts(policy: row.Visibility, cellPolicies: ArenaLayout.DeclaresCellVisibility(row: row)) || RestrictedByZone(definition: definition, row: row));
+        return (Restricts(row: row) || RestrictedByZone(definition: definition, row: row));
     }
     /// <summary>Returns whether a row lies in an ordered zone whose own policy can withhold from some principal.</summary>
     /// <param name="definition">The document declaring the row.</param>
@@ -32,16 +32,35 @@ public static class WorldPlacementAudiences {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: row);
 
-        var domain = (row.EffectiveDomain is StateDomain.KeysOf keys) ? keys.Row : row.Name;
-
-        foreach (var zone in definition.State) {
-            if ((zone?.EffectiveDomain is StateDomain.KeysOf { Ordered: true } ordered) && (ordered.Row == domain) &&
-                StateVisibility.Restricts(policy: zone.Visibility, cellPolicies: ArenaLayout.DeclaresCellVisibility(row: zone))) {
-                return true;
-            }
-        }
-        return false;
+        return IndexOf(definition: definition).ZoneDomains.Contains(item: DomainOf(row: row));
     }
+    // Whether a row's own policy, or a cell policy its storage admits, can withhold from some principal.
+    private static bool Restricts(WorldStateRow row) => StateVisibility.Restricts(policy: row.Visibility, cellPolicies: ArenaLayout.DeclaresCellVisibility(row: row));
+    // The domain an ordered zone keys a row by: the row it keys, or the row itself.
+    private static string DomainOf(WorldStateRow row) => ((row.EffectiveDomain is StateDomain.KeysOf keys) ? keys.Row : row.Name).Value;
+
+    // What a state section's declarations let withhold, by name: the domains a restricting ordered zone keys, and the rows
+    // CanWithhold answers true for, each name decided by its first declared row as FindStateRow finds it (a generated
+    // storage row withholds nothing by name). A pure function of the section's rows, derived once for each.
+    private sealed class WithholdingIndex {
+        public HashSet<string> ZoneDomains { get; } = new(comparer: StringComparer.Ordinal);
+        public HashSet<string> Rows { get; } = new(comparer: StringComparer.Ordinal);
+    }
+    private static readonly Puck.Abstractions.CodeDerivedTable<IReadOnlyList<WorldStateRow>, WithholdingIndex> Indexes = new();
+
+    private static WithholdingIndex IndexOf(WorldDefinition definition) => Indexes.GetValue(key: definition.State, derive: static rows => {
+        var index = new WithholdingIndex();
+        var named = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+        foreach (var zone in rows) {
+            if ((zone?.EffectiveDomain is StateDomain.KeysOf { Ordered: true } ordered) && Restricts(row: zone)) { _ = index.ZoneDomains.Add(item: ordered.Row.Value); }
+        }
+        foreach (var row in rows) {
+            if ((row is null) || !named.Add(item: row.Name.Value)) { continue; }
+            if (!row.Generated && (Restricts(row: row) || index.ZoneDomains.Contains(item: DomainOf(row: row)))) { _ = index.Rows.Add(item: row.Name.Value); }
+        }
+        return index;
+    });
     /// <summary>Returns the dealt or variant row through which a deal template can withhold from some principal, or
     /// <see langword="null"/> when neither can, or the placement deals nothing.</summary>
     /// <param name="definition">The document declaring the rows.</param>
@@ -100,6 +119,5 @@ public static class WorldPlacementAudiences {
         return false;
     }
     // Whether the row a name declares can withhold from some principal.
-    private static bool Withholds(WorldDefinition definition, string name) =>
-        ((WorldDefinitionRows.FindStateRow(definition.State, name) is { } row) && CanWithhold(definition: definition, row: row));
+    private static bool Withholds(WorldDefinition definition, string name) => IndexOf(definition: definition).Rows.Contains(item: name);
 }
