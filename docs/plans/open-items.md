@@ -224,11 +224,12 @@ names, and the session names below are the last ones seen. Nothing in the
 plan depends on an earlier session: every lead works from this file and
 [the wave](wave.md).
 
-**This session (owner):** the partners are read-only researchers who build
-and run only what the lead's benchmark requests name, and the lead machine
-writes all the code. [The wave](wave.md#this-session-the-performance-campaign)
-holds the protocol, which overrides the ownership and habits below while it
-stands.
+**This session (owner):** the lead machine writes the performance campaign's
+code, the RTX 2060 deduplicates and optimizes the worlds' `.puck` code on its
+own branch, and the Steam Machine is a read-only researcher that builds and
+runs only what the lead's benchmark requests name.
+[The wave](wave.md#this-session-the-performance-campaign) holds the protocol,
+which overrides the ownership and habits below while it stands.
 
 | Session | Machine | Owns and use it for |
 |---|---|---|

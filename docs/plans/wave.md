@@ -62,16 +62,21 @@ the owner. When the owner asks a question, the lead answers, adjusts and
 carries on.
 
 **Roles.**
-- **The lead machine (RTX 4070) is the only writer.** It changes code,
+- **The lead machine (RTX 4070) writes the campaign's code.** It changes code,
   builds, tests, reads its own hardware first, and lands on
   `pair-integration`. It develops on `pair-desktop-4070` and fast-forwards
   `pair-integration` to it before asking for a reading, so every request
   names a pushed integration commit.
-- **The partners (RTX 2060, Steam Machine) are read-only researchers.** They
-  change no tracked file, commit and push nothing, and start no lanes or
-  subagents. They build only what a request needs and run only what a
-  request names, so nothing of theirs can taint a reading. Between requests
-  they read the code and their own reports and send findings.
+- **The RTX 2060 deduplicates the worlds' `.puck` code (owner).** On
+  `pair-desktop-2060` it abstracts designs repeated across the worlds into
+  standard library modules where they belong and optimizes the `.puck` code,
+  and the lead merges that branch like any other. It still answers benchmark
+  requests, with its own work set aside while a reading runs.
+- **The Steam Machine is a read-only researcher.** It changes no tracked file,
+  commits and pushes nothing, and starts no lanes or subagents. It builds only
+  what a request needs and runs only what a request names, so nothing of its
+  own can taint a reading. Between requests it reads the code and its own
+  reports and sends findings.
 - **No player installs this session.** The partners measure Release builds
   from source at the requested commit, labelled developer builds.
 
