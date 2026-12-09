@@ -1143,6 +1143,7 @@ public sealed partial class ShaderPipelineRenderNode : ICaptureRequestTarget, ID
             m_installedUnrendered = true;
             // A rebuild of the installed pipeline after a device loss keeps its revision: the loss already withdrew the
             // sample, and the passes are the ones it had.
+            m_installedKey = key;
             m_installedRows = key.Rows;
             m_installedCounts = key.Counts;
             m_installedCounter = CounterOf(plan: key.Pipeline!.Plan);

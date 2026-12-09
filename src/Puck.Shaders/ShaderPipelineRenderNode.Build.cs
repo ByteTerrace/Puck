@@ -83,6 +83,8 @@ public sealed partial class ShaderPipelineRenderNode {
     private CompiledShaderPipeline? m_refusedPending;
     private bool m_refusedResize;
     private BuildKey m_buildKey;
+    // The key of the graph installed last, which a rebuild's diagnostic line names what moved against (NoteBuild).
+    private BuildKey m_installedKey;
     // Each advance of the node's builds (a produced frame, or a region bind that advances them as one does) is one more,
     // and the advance the running build started in, so a build is taken only by a later advance.
     private long m_advances;
@@ -393,6 +395,7 @@ public sealed partial class ShaderPipelineRenderNode {
     // Kept apart from EnsureBuild so the build's closure is allocated only when a build starts, never on a polled frame.
     private void StartBuild(BuildKey key) {
         m_buildResizes = OnlyResizes;
+        NoteBuild(key: key);
 
         if (m_buildResizes) {
             m_resizeBuildAdvance = m_advances;
@@ -422,6 +425,15 @@ public sealed partial class ShaderPipelineRenderNode {
             cancellationToken: token,
             request: request
         ));
+    }
+    // Names a build of an installed graph and what asked for it, against the key it replaces: a build allocates the graph's
+    // regions, images and recorders afresh, so one a running view starts is work and memory a frame pays for. The first
+    // build of a node, and a new pipeline's, are its arrival and name nothing.
+    private void NoteBuild(BuildKey key) {
+        if ((m_installedKey is not { Pipeline: not null } held) || !ReferenceEquals(objA: held.Pipeline, objB: key.Pipeline)) { return; }
+        if (Puck.Abstractions.EngineDiagnostics.For(source: "Puck.Shaders") is not { } diagnostics) { return; }
+        diagnostics.WriteLine(value: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
+            handler: $"[render-graph] rebuild {m_name}: extent {held.Width}x{held.Height}->{key.Width}x{key.Height} counts {held.CountRevision}->{key.CountRevision} preferred {held.PreferredRevision}->{key.PreferredRevision} render {held.RenderRevision}->{key.RenderRevision} rows {(held.Rows.Equals(key.Rows) ? "same" : "moved")} resize={m_resizePending} rebind={m_rebindPending} recount={m_recountPending}"));
     }
     // What the node should install next: a queued candidate, or the installed pipeline again at a requested extent or
     // with its arrays bound to other rows, both at the requested extent; or, after a device loss released the installed
