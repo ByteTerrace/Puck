@@ -259,16 +259,6 @@ render {
   // started with `--frame-bar` opens at that size, and a benchmark judges each iteration against that rate's period. The
   // Steam Deck's is its own panel in its native configuration.
   //
-  // The RTX 4070's table keeps the `high` look at 2560 by 1440 while holding 150+ GPU FPS (<= 6.67 ms/frame) across
-  // full-size scenes. Its views shade half of the display's width and height (`0.5`, 1280 by 720, an exact power-of-two
-  // step) and reconstruct native 2560 by 1440 over the eight-phase jittered temporal window, with `viewsRate.maxRate: 2`
-  // shading still smooth tiles at quarter rate. It keeps the high irradiance volume (`indirect: High`), high bloom, high
-  // sky quality and both shadowed light slots (`shadowLights: 2`), while taking the medium surface filter rates (6 AO,
-  // 8 shadow search, 8 shadow filter, 4 glass-frost taps), 24-step screen-space reflections, medium particle budget
-  // (131072), half-grid sky field, 1024-texel cascades and the medium distant/far shadow cadences, plus a full nested
-  // view ladder (up to `share: 1.0`, capped at `0.375` scale without shadows or redundant screen-space AO) so large and
-  // recursive painting or portal views stay bounded.
-  //
   // The RTX 2060's table is the `high` look along the 2060's own path, at 1920 by 1080. Its views shade three quarters
   // of the display's width and height and reconstruct the rest over time (the jittered temporal resolve the high
   // preset already runs), so the views, surface and probe-gather passes shade a little over half the pixels, and the
@@ -319,27 +309,6 @@ render {
         host: 8366
         growth: 139
         build: "rtx4070; 0.1.0-alpha+040a0f2c07540c9f41c18afc7c950c76e76f17dc; 2026-12-05; 9x60 ticks; host=check"
-      }
-      table: qualityTiers.high with {
-        surface: qualityTiers.medium.surface
-        reflections: { cell: 2, steps: 24 }
-        particles: qualityTiers.medium.particles
-        indirectBudget: qualityTiers.medium.indirectBudget
-        distantShadows: qualityTiers.medium.distantShadows with { frames: 4 }
-        farShadows: qualityTiers.medium.farShadows
-        shadowTexels: 1024
-        skyFieldScale: 0.5
-        renderScale: 0.5
-        nested [
-          { share: 0.0028, refreshHertz: 0, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.25 }
-          { share: 0.014, refreshHertz: 5, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.25 }
-          { share: 0.028, refreshHertz: 10, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.25 }
-          { share: 0.042, refreshHertz: 12, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.25 }
-          { share: 0.125, refreshHertz: 15, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.25 }
-          { share: 0.33, refreshHertz: 15, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.28125 }
-          { share: 0.5, refreshHertz: 20, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.34375 }
-          { share: 1.0, refreshHertz: 30, shadows: Off, ambientOcclusion: false, indirectLevels: 1, renderScale: 0.375 }
-        ]
       }
     }
     {
