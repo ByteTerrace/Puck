@@ -316,6 +316,8 @@ public sealed partial class SdfMeshPathBake {
     private readonly Dictionary<SdfMeshDemand.FrustumMotion, CameraWatches> m_frustums = [];
     private SdfMeshDemand.FrustumBound[] m_frustumBounds = [];
     private readonly List<SdfMeshDemand.FrustumMotion> m_retiredFrustums = [];
+    // The live entries a frustum watch's queue keeps when it drops its stale ones (MeasureDemands' Drain), reused.
+    private readonly List<((Group Group, long Stamp) Element, double Priority)> m_frustumLive = [];
 
     private sealed class CameraWatches {
         public PriorityQueue<(Group Group, long Stamp), double> Shift = new();
@@ -464,9 +466,18 @@ public sealed partial class SdfMeshPathBake {
                 watched++;
                 if (entry.Stamp == entry.Group.Watch.Stamp && Measure(group: entry.Group)) { due++; framed++; }
             }
+            // Stale entries (a group measured again, retired or delisted since it was queued) are dropped in place, so the
+            // queue keeps its storage rather than growing a new one back to its size.
             if (queue.Count > 2 * m_groups.Count + 64) {
-                queue = new(queue.UnorderedItems.Where(static entry =>
-                    entry.Element.Group.Listed && !entry.Element.Group.Retired && entry.Element.Stamp == entry.Element.Group.Watch.Stamp));
+                var live = m_frustumLive;
+
+                live.Clear();
+                foreach (var entry in queue.UnorderedItems) {
+                    if (entry.Element.Group.Listed && !entry.Element.Group.Retired && (entry.Element.Stamp == entry.Element.Group.Watch.Stamp)) { live.Add(item: entry); }
+                }
+                queue.Clear();
+                queue.EnqueueRange(items: live);
+                live.Clear();
             }
         }
         // The groups a change could only coarsen, a share a frame: a pixel that only rises asks a coarser tier, which the
@@ -684,8 +695,8 @@ public sealed partial class SdfMeshPathBake {
         if (!pinned && (box is { } one)) {
             bounds = Demand.BoundsOf(center: one.Center, half: one.Half, top: top, units: reading.Units, frustums: frustums);
         } else if (!pinned && (copies is not null)) {
-            foreach (var copy in copies) {
-                var (center, half, units) = CopyBox(center: group.DemandCenter, copy: copy, half: group.DemandHalf);
+            for (var at = 0; (at < copies.Count); at++) {
+                var (center, half, units) = CopyBox(center: group.DemandCenter, copy: copies[at], half: group.DemandHalf);
                 bounds = bounds.Join(other: Demand.BoundsOf(center: center, half: half, top: top, units: units, frustums: frustums));
             }
         }

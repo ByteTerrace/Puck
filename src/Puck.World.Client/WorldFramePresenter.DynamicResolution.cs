@@ -31,6 +31,20 @@ public sealed partial class WorldFramePresenter {
     /// governor's choice again from scratch once the view leaves native.</param>
     /// <returns>The same view with its live resolution and sky-field presentation overrides.</returns>
     public SdfViewSnapshot DressResolution(SdfViewSnapshot view, string name, uint width, uint height, bool native = false) {
+        ArgumentNullException.ThrowIfNull(argument: view);
+
+        return ResolveResolution(name: name, width: width, height: height, native: native).Dress(view: view);
+    }
+    /// <summary>Advances one view's resolution for the frame and returns what it dresses a view with
+    /// (<see cref="DressResolution"/>), so a caller building the view's snapshot sets those values as it builds it rather
+    /// than copying a built snapshot. Call it once a frame per view: it advances the view's controller.</summary>
+    /// <param name="name">The registered view name whose resolution policy applies.</param>
+    /// <param name="width">The allocated view width.</param>
+    /// <param name="height">The allocated view height.</param>
+    /// <param name="native">Whether the view renders at native scale this frame, as <see cref="DressResolution"/> takes
+    /// it.</param>
+    /// <returns>The view's live resolution, sky field fraction and bloom quality.</returns>
+    public WorldViewResolution ResolveResolution(string name, uint width, uint height, bool native = false) {
         var state = m_settings.Resolution(view: name);
         var ceiling = (native ? 1f : m_settings.Ceiling(view: name));
         var scale = ceiling;
@@ -48,12 +62,37 @@ public sealed partial class WorldFramePresenter {
         } else {
             state.Controller.Reset();
         }
-        return view with {
-            RenderScale = ceiling,
-            ResolvedRenderScale = scale,
-            UpscaleSharpness = m_settings.UpscaleSharpness,
-            Quality = view.Quality with { SkyFieldScale = m_settings.SkyFieldScale },
-            BloomQuality = m_settings.BloomQualityOf(view: name),
-        };
+        return new WorldViewResolution(
+            RenderScale: ceiling,
+            ResolvedRenderScale: scale,
+            UpscaleSharpness: m_settings.UpscaleSharpness,
+            SkyFieldScale: m_settings.SkyFieldScale,
+            BloomQuality: m_settings.BloomQualityOf(view: name)
+        );
     }
+}
+
+/// <summary>One view's live resolution for a frame (<see cref="WorldFramePresenter.ResolveResolution"/>): what a view's
+/// snapshot takes from its resolution policy, set as the snapshot is built.</summary>
+/// <param name="RenderScale">The view's allocation ceiling, a fraction of its size (<see cref="SdfViewSnapshot.RenderScale"/>).</param>
+/// <param name="ResolvedRenderScale">The grid the view renders this frame (<see cref="SdfViewSnapshot.ResolvedRenderScale"/>).</param>
+/// <param name="UpscaleSharpness">The sharpening its upscale applies (<see cref="SdfViewSnapshot.UpscaleSharpness"/>).</param>
+/// <param name="SkyFieldScale">The fraction of the grid its sky field shades at (<see cref="SdfViewQuality.SkyFieldScale"/>).</param>
+/// <param name="BloomQuality">The view's bloom quality (<see cref="SdfViewSnapshot.BloomQuality"/>).</param>
+public readonly record struct WorldViewResolution(float RenderScale, float ResolvedRenderScale, float UpscaleSharpness, float SkyFieldScale, BloomQuality BloomQuality) {
+    /// <summary>Returns a view's quality with the sky field fraction this resolution sets, its shading restrictions
+    /// kept.</summary>
+    /// <param name="quality">The view's quality.</param>
+    /// <returns>The quality to build the view with.</returns>
+    public SdfViewQuality Dress(SdfViewQuality quality) => (quality with { SkyFieldScale = SkyFieldScale });
+    /// <summary>Returns a built view with this resolution applied.</summary>
+    /// <param name="view">The view.</param>
+    /// <returns>A copy of <paramref name="view"/> carrying the resolution.</returns>
+    public SdfViewSnapshot Dress(SdfViewSnapshot view) => (view with {
+        RenderScale = RenderScale,
+        ResolvedRenderScale = ResolvedRenderScale,
+        UpscaleSharpness = UpscaleSharpness,
+        Quality = Dress(quality: view.Quality),
+        BloomQuality = BloomQuality,
+    });
 }

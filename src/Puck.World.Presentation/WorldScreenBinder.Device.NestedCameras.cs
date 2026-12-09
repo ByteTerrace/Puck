@@ -206,7 +206,7 @@ public sealed partial class WorldScreenBinder {
     }
     // Films each camera of a level into a frame after the views already in it, at the quality of the frame's first view
     // restricted as any nested view is (NestedQuality), and records where each landed.
-    private void FilmLevel(WorldNestedScreens<SessionFeed> level, WorldSessionMirror mirror, object target, List<SdfViewSnapshot> views) {
+    private void FilmLevel(WorldNestedScreens<SessionFeed> level, WorldSessionMirror mirror, object target, List<SdfViewSnapshot> views, byte audience = 0) {
         if (level.Cameras.Count == 0) {
             return;
         }
@@ -227,15 +227,22 @@ public sealed partial class WorldScreenBinder {
                 name: camera.Name,
                 target: target
             );
+            var resolution = ResolutionOf(name: camera.Name, width: camera.Camera.RenderWidth, height: camera.Camera.RenderHeight);
+
             views.Add(item: new SdfViewSnapshot(
                 Camera: snapshot,
                 Region: new NormalizedRect(Height: 1f, Width: 1f, X: 0f, Y: 0f)
             ) {
+                Audience = audience,
                 Bloom = Settings?.ResolveBloom(mirror.Definition.Render, camera.Camera.Rig.Bloom),
-                BloomQuality = (Settings?.BloomQualityOf(view: camera.Name) ?? Puck.Hosting.BloomQuality.Off),
-                Quality = NestedQuality(views: views, name: camera.Name),
+                BloomQuality = resolution.BloomQualityOr(own: (Settings?.BloomQualityOf(view: camera.Name) ?? Puck.Hosting.BloomQuality.Off)),
+                Quality = resolution.Dress(quality: NestedQuality(views: views, name: camera.Name)),
+                RenderScale = resolution.RenderScaleOr(own: 1f),
+                ResolvedRenderScale = resolution.ResolvedRenderScaleOr(own: 0f),
+                UpscaleSharpness = resolution.UpscaleSharpnessOr(own: 0f),
+                DemandHeight = camera.Camera.RenderHeight,
+                DisplayHeight = resolution.DisplayHeight,
             });
-            views[^1] = ResolveResolution(views[^1], camera.Name, camera.Camera.RenderWidth, camera.Camera.RenderHeight);
 
             if (Runtime?.NodeOf(instance: camera.Name) is { } node) {
                 node.Export = m_nestedViewExports.GetValueOrDefault(key: camera.Name);

@@ -49,6 +49,8 @@ public sealed partial class WorldScreenBinder {
             var camera = pose.Project(width: row.RenderWidth, height: row.RenderHeight);
 
             m_viewCameras[name] = camera;
+            var resolution = ResolutionOf(name: name, width: row.RenderWidth, height: row.RenderHeight);
+
             views.Add(item: new SdfViewSnapshot(
                 Camera: camera,
                 Region: new NormalizedRect(Height: 1f, Width: 1f, X: 0f, Y: 0f)
@@ -56,11 +58,14 @@ public sealed partial class WorldScreenBinder {
                 CutRevision = registration.CutRevision,
                 Source = registration,
                 Bloom = Settings?.ResolveBloom((BootDefinition()?.Render ?? WorldRenderDefaults.Absent), registration.Row.Rig.Bloom),
-                BloomQuality = (Settings?.BloomQualityOf(view: name) ?? Puck.Hosting.BloomQuality.Off),
-                Quality = NestedQuality(views: views, name: name),
+                BloomQuality = resolution.BloomQualityOr(own: (Settings?.BloomQualityOf(view: name) ?? Puck.Hosting.BloomQuality.Off)),
+                Quality = resolution.Dress(quality: NestedQuality(views: views, name: name)),
+                RenderScale = resolution.RenderScaleOr(own: 1f),
+                ResolvedRenderScale = resolution.ResolvedRenderScaleOr(own: 0f),
+                UpscaleSharpness = resolution.UpscaleSharpnessOr(own: 0f),
+                DemandHeight = row.RenderHeight,
+                DisplayHeight = resolution.DisplayHeight,
             });
-
-            views[^1] = ResolveResolution(views[^1], name, registration.Row.RenderWidth, registration.Row.RenderHeight);
             m_hostLevels.Add(item: null);
 
             if (Runtime?.NodeOf(instance: name) is { } node) {
@@ -100,18 +105,16 @@ public sealed partial class WorldScreenBinder {
 
             var first = views.Count;
 
+            // A camera the session's level shows films the World's residency for the session's disclosure too.
             FilmLevel(
+                audience: feed.Audience,
                 level: level,
                 mirror: feed.Mirror,
                 target: m_homeFilms,
                 views: views
             );
 
-            for (var index = first; (index < views.Count); index++) {
-                // A camera the session's level shows films the World's residency for the session's disclosure too.
-                views[index] = (views[index] with { Audience = feed.Audience });
-                m_hostLevels.Add(item: level);
-            }
+            for (var index = first; (index < views.Count); index++) { m_hostLevels.Add(item: level); }
         }
 
         m_nestedFilms.End(target: m_homeFilms);

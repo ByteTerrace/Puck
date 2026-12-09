@@ -75,7 +75,9 @@ public sealed partial class WorldCreationInstances {
     // listed attached row whose carrier is live and whose shown creation has the box.
     private bool TryFindCarrier(WorldScreenCarry carry, IWorldStampSource client, out Registration live, out int shapeSlot) {
         if (carry.Placements is { Count: > 0 } placements) {
-            foreach (var placementId in placements) {
+            for (var at = 0; (at < placements.Count); at++) {
+                var placementId = placements[at];
+
                 if (
                     m_rowSlots.TryGetValue(key: placementId, value: out var poolIndex) &&
                     (m_pool[poolIndex] is { Row.Attach: { } attach } candidate) &&

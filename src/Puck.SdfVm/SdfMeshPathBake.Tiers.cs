@@ -231,7 +231,8 @@ public sealed partial class SdfMeshPathBake {
         point = -1;
         units = float.PositiveInfinity;
         priority = 0f;
-        foreach (var copy in copies) {
+        for (var at = 0; (at < copies.Count); at++) {
+            var copy = copies[at];
             var (copyCenter, copyHalf, copyUnits) = CopyBox(center: center, copy: copy, half: half);
             var displayPixel = Demand.PixelAt(center: copyCenter, half: copyHalf, point: out var seen);
             var pixel = displayPixel / copyUnits;

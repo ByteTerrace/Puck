@@ -259,28 +259,31 @@ public sealed partial class WorldScreenBinder {
     // and holds to its frustum, the aperture from the viewer's eye.
     private SdfViewSnapshot SharedViewOf(SessionFeed feed) {
         var camera = CameraOf(feed: feed, fit: out var fit);
-        var view = ResolveResolution(
-            height: ((uint)(feed.Resolution?.Height ?? WorldViewInstances.DefaultSessionHeight)),
-            name: feed.RegistrationName,
-            view: new SdfViewSnapshot(
-                Camera: camera,
-                Region: new NormalizedRect(Height: 1f, Width: 1f, X: 0f, Y: 0f)
-            ) {
-                // The disclosure a home view draws the World's residency for; zero for every other feed.
-                Audience = feed.Audience,
-                Quality = (Settings?.NestedViewQuality(view: feed.RegistrationName) ?? default),
-                // A window shows the luminance beyond its glass, which the view looking through it exposes.
-                Unexposed = (feed.Projection == WorldScreenProjection.Window),
-                WindowAdaptation = feed.WindowAdaptation,
-            },
-            width: ((uint)(feed.Resolution?.Width ?? WorldViewInstances.DefaultSessionWidth))
-        );
+        var width = ((uint)(feed.Resolution?.Width ?? WorldViewInstances.DefaultSessionWidth));
+        var height = ((uint)(feed.Resolution?.Height ?? WorldViewInstances.DefaultSessionHeight));
+        var resolution = ResolutionOf(name: feed.RegistrationName, width: width, height: height);
+        // A fitted window measures its mesh demand in the display pixels its glass spans, once a dress has published a
+        // viewer, and in its own image before then.
+        var demand = (((fit is not null) && (WindowDemandOf(fitted: in camera) is > 0f and var shown)) ? shown : height);
 
-        if (fit is not { Window: var window }) { return view; }
-
-        return ((WindowDemandOf(fitted: in camera) is > 0f and var shown)
-            ? (view with { DemandHeight = shown, ImageWindow = window })
-            : (view with { ImageWindow = window }));
+        return new SdfViewSnapshot(
+            Camera: camera,
+            Region: new NormalizedRect(Height: 1f, Width: 1f, X: 0f, Y: 0f)
+        ) {
+            // The disclosure a home view draws the World's residency for; zero for every other feed.
+            Audience = feed.Audience,
+            Quality = resolution.Dress(quality: (Settings?.NestedViewQuality(view: feed.RegistrationName) ?? default)),
+            // A window shows the luminance beyond its glass, which the view looking through it exposes.
+            Unexposed = (feed.Projection == WorldScreenProjection.Window),
+            WindowAdaptation = feed.WindowAdaptation,
+            BloomQuality = resolution.BloomQualityOr(own: default),
+            RenderScale = resolution.RenderScaleOr(own: 1f),
+            ResolvedRenderScale = resolution.ResolvedRenderScaleOr(own: 0f),
+            UpscaleSharpness = resolution.UpscaleSharpnessOr(own: 0f),
+            DemandHeight = demand,
+            DisplayHeight = resolution.DisplayHeight,
+            ImageWindow = ((fit is { Window: var window }) ? window : default),
+        };
     }
     // The display pixels a fitted window's glass spans from the presentation's viewer, which its mesh demand measures
     // projected sizes in; zero before a dress has published a viewer, when the view measures in its own image. A window

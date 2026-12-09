@@ -107,16 +107,30 @@ public sealed partial class MimallocAllocator : IAllocator, IAllocatorStatistics
 
         if (json is null) { return default; }
         try {
-            using var document = JsonDocument.Parse(Marshal.PtrToStringUTF8(ptr: ((nint)json))!);
-            var committed = document.RootElement.GetProperty(propertyName: "committed");
+            // Read in place from mimalloc's UTF-8 block, so a poll allocates nothing on the managed heap: the top-level
+            // "committed" object's "current" and "peak", and the "reserved" object's "current".
+            var reader = new Utf8JsonReader(jsonData: MemoryMarshal.CreateReadOnlySpanFromNullTerminated(value: ((byte*)json)));
+            var section = StatisticsSection.None;
+            var (committed, peak, reserved) = (0L, 0L, 0L);
 
-            return new(
-                Committed: committed.GetProperty(propertyName: "current").GetInt64(),
-                CommittedPeak: committed.GetProperty(propertyName: "peak").GetInt64(),
-                Reserved: document.RootElement.GetProperty(propertyName: "reserved").GetProperty(propertyName: "current").GetInt64()
-            );
+            while (reader.Read()) {
+                if (reader.TokenType != JsonTokenType.PropertyName) { continue; }
+                if (reader.CurrentDepth == 1) {
+                    section = (reader.ValueTextEquals(utf8Text: "committed"u8) ? StatisticsSection.Committed : (reader.ValueTextEquals(utf8Text: "reserved"u8) ? StatisticsSection.Reserved : StatisticsSection.None));
+                    continue;
+                }
+                if ((reader.CurrentDepth != 2) || (section == StatisticsSection.None)) { continue; }
+                var current = reader.ValueTextEquals(utf8Text: "current"u8);
+
+                if (!current && !((section == StatisticsSection.Committed) && reader.ValueTextEquals(utf8Text: "peak"u8))) { continue; }
+                if (!reader.Read() || !reader.TryGetInt64(value: out var value)) { continue; }
+                if (section == StatisticsSection.Reserved) { reserved = value; } else if (current) { committed = value; } else { peak = value; }
+            }
+            return new(Committed: committed, CommittedPeak: peak, Reserved: reserved);
         } finally { mi_free(p: json); }
     }
+    // The top-level objects of mimalloc's statistics JSON that ReadStatistics reads.
+    private enum StatisticsSection : byte { None, Committed, Reserved }
     /// <inheritdoc/>
     public void Collect() => Loader.mi_collect(force: true);
     /// <inheritdoc/>

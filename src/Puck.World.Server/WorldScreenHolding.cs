@@ -26,7 +26,9 @@ public static class WorldScreenHolding {
         if (carry.Placements is { Count: > 0 } placements) {
             var rows = WorldPlacementIndex.Of(placements: definition.Placements).Rows;
 
-            foreach (var placementId in placements) {
+            for (var listed = 0; (listed < placements.Count); listed++) {
+                var placementId = placements[listed];
+
                 if (
                     rows.TryGetValue(key: placementId, value: out var row) &&
                     (row.Attach is { } attach) &&
