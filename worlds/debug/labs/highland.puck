@@ -1561,23 +1561,23 @@ routes [
           stand(2)
           highlandRun([0, 0, 0])
           highlandRun([-4, 0, -34])
-          { $type: "rest", seconds: 3, lookAt: [-6, 10, -86] }
+          { $type: "rest", seconds: 3, lookAt [-6, 10, -86] }
         ]
       }
       {
         name: "the hollow and its stream bed"
         steps [
           { $type: "pose", spawn: hollow }
-          { $type: "rest", seconds: 2, lookAt: [-47, -0.6, -13] }
+          { $type: "rest", seconds: 2, lookAt [-47, -0.6, -13] }
           highlandRun([-24, 0, 22])
-          { $type: "rest", seconds: 3, lookAt: [-60, -0.4, 40] }
+          { $type: "rest", seconds: 3, lookAt [-60, -0.4, 40] }
         ]
       }
       {
         name: "over the basin from the terrace"
         steps [
           { $type: "pose", spawn: terrace }
-          { $type: "rest", seconds: 3, lookAt: [46.5, 6.4, -50.5] }
+          { $type: "rest", seconds: 3, lookAt [46.5, 6.4, -50.5] }
           face(180, 3)
           face(270, 3)
         ]
@@ -1586,9 +1586,9 @@ routes [
         name: "along the track to the far rim"
         steps [
           { $type: "pose", spawn: ruins }
-          { $type: "rest", seconds: 2, lookAt: [74, 2.5, -16] }
+          { $type: "rest", seconds: 2, lookAt [74, 2.5, -16] }
           highlandRun([40, 0, 24])
-          { $type: "rest", seconds: 20, lookAt: [120, 20, 120] }
+          { $type: "rest", seconds: 20, lookAt [120, 20, 120] }
         ]
       }
     ]

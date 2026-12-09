@@ -122,7 +122,7 @@ things the test reads, so it is never noticed either.
 
 Confirmed. The frame reconciles the instance set before it binds access:
 
-`src/Puck.World.Client/WorldViewGraphHost.cs:642-645`
+`src/Puck.World.Client/WorldViewGraphHost.cs:651-654`
 
 ```csharp
         Reconcile(views: views);
