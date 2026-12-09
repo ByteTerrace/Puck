@@ -833,6 +833,17 @@ owners and lifetimes, with storage reclaimed or reused when those lifetimes
 end. GC-dependent cache lifetime and implicit reclamation are engine porting
 work; adding allocation alone to the host does not resolve them.
 
+**On a hosted OS the engine avoids the garbage collector at all costs (the
+owner's ruling).** Memory is sized and taken up front, when a world, a
+residency or a worker opens, from bounded pools with fixed capacities, and
+reused for the life of its owner. Bulk storage is native
+(`MimallocAllocator`, `OwnedBuffer`) with an explicit owner. A steady-state
+path (a frame, a tick, a background worker's batch, a measure) allocates
+nothing on the managed heap: a managed allocation there is a defect, fixed by
+reusing owned storage, not by tuning the collector. Collections during a
+settled route (`puck benchmark`'s per-chapter `gen0`, `gen1`, `gen2` and
+pause) and `puck host allocations` over it are the measures.
+
 **No new packages; every fold has an existing home.** No rewrite of
 `WorldBody`; no change to the name grammar (a namespace is a property of an
 import, never a character inside a name); no preservation of retired journal
