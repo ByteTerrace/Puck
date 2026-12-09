@@ -1046,6 +1046,10 @@ public sealed partial class WorldDocument {
         public bool Lends(ReadOnlyMemory<EntitySnapshot> entries) =>
             (System.Runtime.InteropServices.MemoryMarshal.TryGetArray(memory: entries, segment: out var segment) &&
             ReferenceEquals(objA: segment.Array, objB: m_storage.Entries));
+        public bool LendsCells(ReadOnlyMemory<FieldCellDelta> cells) =>
+            !cells.IsEmpty && System.Runtime.InteropServices.MemoryMarshal.TryGetArray(memory: cells, segment: out var segment) &&
+            ReferenceEquals(objA: segment.Array, objB: m_storage.Cells);
+
         public WorldSnapshotStorage Surrender() {
             var surrendered = m_storage;
 

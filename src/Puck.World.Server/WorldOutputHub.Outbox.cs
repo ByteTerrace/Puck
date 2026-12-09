@@ -106,7 +106,9 @@ public sealed partial class WorldOutputHub {
         public void HoldEntriesOf(in WorldSnapshot snapshot, IWorldSnapshotLender? lender) {
             Bytes = 0L;
             m_holders = 1;
-            if ((lender is not null) && lender.Lends(entries: snapshot.Entries)) {
+            if ((lender is not null) && (snapshot.Entries.IsEmpty
+                ? lender.LendsCells(cells: snapshot.FieldCells)
+                : lender.Lends(entries: snapshot.Entries))) {
                 m_adopted = lender.Surrender();
                 m_lender = lender;
                 m_heldEntries = snapshot.Entries;
@@ -347,18 +349,27 @@ public sealed partial class WorldOutputHub {
         WorldSnapshot held;
         var bytes = 0L;
 
-        if ((m_fanOutThread == Environment.CurrentManagedThreadId) && !snapshot.Entries.IsEmpty) {
-            Loan? parent = null;
-
+        Loan? parent = null;
+        var stateOnly = snapshot.Entries.IsEmpty;
+        if ((m_fanOutThread == Environment.CurrentManagedThreadId) && (!stateOnly || !snapshot.FieldCells.IsEmpty)) {
             foreach (var (entries, shared) in m_fanOutEntries) {
-                if (entries.Equals(snapshot.Entries) || shared.Covers(snapshot.Entries)) { parent = shared; break; }
+                // Empty entry spans cannot identify a fan-out over shared storage. The actual cell
+                // span can. Projected cell scratch not owned by the lender is still copied.
+                if (stateOnly
+                    ? shared.Covers(snapshot.FieldCells)
+                    : entries.Equals(snapshot.Entries) || shared.Covers(snapshot.Entries)) {
+                    parent = shared;
+                    break;
+                }
             }
-            if (parent is null) {
+            if ((parent is null) && (!stateOnly || (m_fanOutLender?.LendsCells(snapshot.FieldCells) == true))) {
                 parent = RentLoan();
                 parent.HoldEntriesOf(in snapshot, m_fanOutLender);
                 bytes += parent.Bytes;
                 m_fanOutEntries.Add((snapshot.Entries, parent));
             }
+        }
+        if (parent is not null) {
             lock (m_outboxLock) { parent.Share(); }
             held = loan.Hold(in snapshot, parent);
         } else {

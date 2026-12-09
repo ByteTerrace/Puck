@@ -57,8 +57,8 @@ public sealed partial class WorldServer {
             var cursor = 0;
             var position = 0;
 
-            while (m_arena.TryNextCell(cursor: ref cursor, key: out var key, rowOrdinal: row)) {
-                cells[next++] = new FieldCellDelta(Cell: position++, Field: 0, Raw: 0L, Row: row, Image: m_arena.ReadCellImage(key: key, rowOrdinal: row));
+            while (m_arena.TryNextCellImage(cursor: ref cursor, image: out var image, rowOrdinal: row)) {
+                cells[next++] = new FieldCellDelta(Cell: position++, Field: 0, Raw: 0L, Row: row, Image: image);
             }
         }
     }

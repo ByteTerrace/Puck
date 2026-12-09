@@ -62,6 +62,39 @@ public sealed class OutboxLawTests {
     }
 
     [Fact]
+    public void AStateOnlyTickSharesTheCarrierAcrossDeferredSubscribers() {
+        var definition = new WorldDefinition(
+            StateRaw: new WorldStateSection(World: [StateFixtures.IntSlot(name: "ticks")]),
+            Rules: [new WorldRule(CellName.Parse("count"), [new ActionEffect.AddState("ticks", Value: 1m)])]);
+        using var fixture = Fixtures.FreshServer(definition: definition);
+        var first = new Recorder();
+        var second = new Recorder();
+        using var firstSubscription = fixture.Server.AttachSink(first);
+        using var secondSubscription = fixture.Server.AttachSink(second);
+        var firstFrom = first.Records.Count;
+        var secondFrom = second.Records.Count;
+        var work = new WorldBootWork();
+
+        using (WorldBootWork.Attribute(work)) {
+            fixture.Step();
+            fixture.Step();
+        }
+
+        Assert.True(work.TryRead(WorldBootWork.OutboxRecords, out var records));
+        Assert.True(records >= 4);
+        Assert.True(work.TryRead(WorldBootWork.OutboxBytesCopied, out var copied));
+        // Each tick still copies the moved row ordinal for each recipient's state stamp.
+        // The cell images, which used to dwarf that metadata, are lent instead.
+        Assert.Equal(4L * sizeof(int), copied);
+        Assert.Equal(first.Records.Skip(firstFrom), second.Records.Skip(secondFrom));
+        var snapshots = first.Records.Skip(firstFrom).Where(static line => line.StartsWith("snapshot ", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, snapshots.Length);
+        Assert.All(snapshots, static line => Assert.Contains("bodies=[]", line));
+        Assert.Contains("$value=Int(1)", snapshots[0]);
+        Assert.Contains("$value=Int(2)", snapshots[1]);
+    }
+
+    [Fact]
     public void ASessionSinkDeliveringTwiceInOneTickHandsItsDeferredObserverBothRecordsIntactAtTheCollect() {
         using var fixture = Fixtures.FreshServer(CountingTable());
         var deferred = new Recorder();

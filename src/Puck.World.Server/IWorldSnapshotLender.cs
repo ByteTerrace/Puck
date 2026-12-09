@@ -20,6 +20,8 @@ internal sealed class WorldSnapshotStorage {
 internal interface IWorldSnapshotLender {
     // Whether the entries live in the storage the owner still holds: those of the snapshot it built last.
     bool Lends(ReadOnlyMemory<EntitySnapshot> entries);
+    // Whether a state-only delivery's nonempty cell span lives in the storage still held by the carrier.
+    bool LendsCells(ReadOnlyMemory<FieldCellDelta> cells);
     // Gives up the storage the owner's last snapshot lends; the owner builds its next snapshot elsewhere.
     WorldSnapshotStorage Surrender();
     // Hands surrendered storage back for the owner to build a later snapshot into. Safe from any thread.
