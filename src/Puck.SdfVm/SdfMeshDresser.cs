@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions;
 using Puck.Abstractions.Collections;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
@@ -79,6 +80,13 @@ public sealed class SdfMeshDresser : IDisposable {
     // which no group binding names) poses no row, so the slot walk stops there.
     private int m_slotEnd;
 
+    // Whether the latest dress reconciled from empty, and the groups it read: what its diagnostic line names.
+    private bool m_startedOver;
+    private int m_groupsVisited;
+    // The steps a long dress's diagnostic line names: preparing the bake's frame (which waits for its demand measure)
+    // and the dress itself.
+    private static readonly string[] DressSteps = ["bake-frame", "dress"];
+
     /// <summary>Creates a dresser and its private write capability.</summary>
     public SdfMeshDresser(SdfMeshPathBake bake) {
         m_bake = (bake ?? throw new ArgumentNullException(paramName: nameof(bake)));
@@ -94,18 +102,24 @@ public sealed class SdfMeshDresser : IDisposable {
         // A dress that must reconcile from empty (DressHeld's `again`) gives its access back before the next: the next
         // prepares the bake's frame again, which waits for the bake's demand measure, and that takes the gate the access
         // holds. The second dress starts over, so a frame is dressed at most twice.
+        Span<long> marks = stackalloc long[(DressSteps.Length + 1)];
+
         while (true) {
             // A mutable local, not a using variable: the dress releases the access part way (Release), which a using
             // variable's defensive copy would do to the copy alone.
+            marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
             var access = m_bake.PrepareFrame(frame: frame);
             bool again;
             SdfFrame dressed;
 
+            marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
             try {
                 dressed = DressHeld(access: ref access, again: out again, frame: frame);
             } finally {
                 access.Dispose();
             }
+            marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
+            LongSteps.Note(marks: marks, steps: DressSteps, source: "Puck.SdfVm", tag: (m_startedOver ? "[sdf.dress] long from empty" : "[sdf.dress] long"), countName: "groups", count: m_groupsVisited);
             if (!again) { return dressed; }
         }
     }
@@ -122,6 +136,7 @@ public sealed class SdfMeshDresser : IDisposable {
         var startOver = (retry || forced || ((m_rows.Count > 0) && ((m_rows.Count - m_rows.AllocatedCount) > (m_rows.Count / SdfMeshRows.PackingFreeDivisor))) ||
             (frame.TickLocked && (!m_rows.Canonical || CountsChange(access: access, frame: frame))));
 
+        m_startedOver = startOver;
         if (startOver) {
             StartOver();
             SdfMeshHistory.ProcessWork.Count(kind: SdfMeshHistory.DressTopologyBuilds);
@@ -174,6 +189,7 @@ public sealed class SdfMeshDresser : IDisposable {
         // Every group read is done and the rows claim every mesh they draw: the rest of the dress (copies' own meshes,
         // poses, clips, publishing) reads no group, so the bake's workers publish meanwhile. The row checks read the
         // groups again at the end, and keep the gate.
+        m_groupsVisited = groupsVisited;
         if (!SdfRowChecks.Enabled) { access.Release(); }
         // A copy's own mesh: read at every copy the journal names, and dropped where the list ended before it. Each of its
         // pieces takes one row, as a group's do (RowsOf), so a chunked mesh draws whole.

@@ -975,12 +975,17 @@ public sealed partial class SdfMeshPathBake {
             return new FrameAccess(owner: this, scope: EnterFrameGate(site: BakeGate.Frame));
         }
         // The measure the frame before posted reads what this frame changes: the group list, the copy index and inputs.
+        Span<long> marks = stackalloc long[(PrepareSteps.Length + 1)];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_measure.JoinMeasure();
         // An observation of the demand points held while that measure read them takes effect before the next is posted.
         Demand.ApplyStaged();
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
 
         var scope = EnterFrameGate(site: BakeGate.Frame);
 
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         try {
             m_preparedFrames++;
             _ = m_retiredGroups.RemoveAll(match: static retired => retired.Released);
@@ -1000,6 +1005,7 @@ public sealed partial class SdfMeshPathBake {
             m_copyCursor.Commit();
             (m_copyChangesSeen, m_copyChangesSerialSeen) = (frame.MeshCopyChanges, frame.MeshCopyChangesSerial);
             CopyFrameInputs(frame: frame, reindexed: reindexed);
+            marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
             // The bake reads only the baked handles: a frame whose height fields' heights alone moved changes nothing here.
             // A lost mesh (SdfMeshLibrary.Lose) restarts the bake on the same program, which bakes again only the groups
             // whose meshes were lost (Keeps). An operand moves with the frame's transforms, so its readers are visited every
@@ -1014,6 +1020,7 @@ public sealed partial class SdfMeshPathBake {
             } else if (!ReferenceEquals(objA: frame.Sampled.Baked, objB: m_sampled) || (m_operandReaders > 0)) {
                 Revisit(frame: frame);
             }
+            marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
             if (m_successors > 0) { Promote(frame: frame); }
             TakeLandedRungs(frame: frame);
             scope.Continue(site: BakeGate.Retier);
@@ -1024,17 +1031,26 @@ public sealed partial class SdfMeshPathBake {
                 scope.Continue(site: BakeGate.Retier);
             }
             FinishReplacements();
+            marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
             // The tiers are decided from the demand the frame before measured; this frame's measure and the groups' share
             // of priorities (Prioritize) run on the measure's lane while the frame is dressed and recorded.
             Retier(frame: frame);
+            marks[6] = System.Diagnostics.Stopwatch.GetTimestamp();
             ReleaseStandIns();
             TakeForms(frame: frame);
             m_measure.Post();
             scope.Continue(site: BakeGate.Judge);
             JudgeFloors();
+            marks[7] = System.Diagnostics.Stopwatch.GetTimestamp();
+            Puck.Abstractions.LongSteps.Note(marks: marks, steps: PrepareSteps, source: "Puck.SdfVm", tag: (reindexed ? "[sdf.bake] long frame reindexed" : "[sdf.bake] long frame"));
             return new FrameAccess(owner: this, scope: scope);
         } catch { scope.Dispose(); throw; }
     }
+
+    // The steps a long frame preparation's diagnostic line names, in the order PrepareFrame runs them: joining the posted
+    // demand measure, entering the bake's gate, indexing the copies and inputs, restarting or revisiting groups, promoting
+    // and landing, retiering, and the rest (stand-ins, forms, the next measure's post, floors).
+    private static readonly string[] PrepareSteps = ["join-measure", "gate", "index", "restart", "land", "retier", "post"];
 
     // Invariant: a frame that prepares while the posted measure runs reads and writes nothing the measure reads or writes
     // (the demand watch, the group list, the copy index and the frame inputs copied in), and the dresser reads through its

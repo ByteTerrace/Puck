@@ -90,6 +90,8 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     private readonly int[] m_builtRevisions;
     private readonly ISdfFrameDresser m_dresser;
     private readonly IReadOnlyList<ISdfSceneEmitter> m_emitters;
+    // Each emitter's type name, the steps of a long emitter preparation's diagnostic line (PrepareEmitters).
+    private readonly string[] m_emitterNames;
     // This frame's freshly-read components, and the STAGING half of the built record: captured before a build, promoted
     // into m_builtRevisions only once that build has returned. See CaptureRevisions/CaptureFrame for why both halves
     // of that ordering are load-bearing.
@@ -302,6 +304,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         m_storage = storage;
 
         m_emitters = [.. emitters];
+        m_emitterNames = [.. m_emitters.Select(selector: static emitter => emitter.GetType().Name)];
         m_dresser = dresser;
         m_slotBases = new int[m_emitters.Count];
         m_revisionOffsets = new int[(m_emitters.Count + 1)];
@@ -894,7 +897,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             (m_program is not { } program) || !ReferenceEquals(objA: program, objB: held.Program) || (m_programLayout != m_layout)) {
             return false;
         }
-        for (var index = 0; (index < m_emitters.Count); index++) { m_emitters[index].PrepareFrame(); }
+        PrepareEmitters();
 
         var slots = 0;
         var roots = 0;
@@ -936,7 +939,11 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         //
         // A frame holding the previous program while its successor builds packs only the moved transforms: a slot's owner
         // may differ between the two programs for the frames until the adoption, which repacks the whole table.
-        for (var index = 0; (index < m_emitters.Count); index++) { m_emitters[index].PrepareFrame(); }
+        Span<long> marks = stackalloc long[(PrepareSteps.Length + 1)];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
+        PrepareEmitters();
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         var slots = 0;
         var layoutChanged = false;
 
@@ -956,11 +963,13 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         if (ResizesTable(rows: (slots + roots))) { m_transformsPacked = false; }
         m_tableRoots = roots;
         rebuilt = AdoptBuild(waitForBuild: waitForBuild);
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         var moved = CaptureRevisions();
         var fits = ((m_program is not null) && (m_programLayout == m_layout));
 
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         if ((m_building is null) && (!fits || moved)) {
-            var emitted = System.Diagnostics.Stopwatch.GetTimestamp();
+            var emitted = marks[3];
             var builder = EmitProgram(
                 context: new SdfEmitContext(
                     Probe: false,
@@ -987,6 +996,8 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
                 fits = true;
             }
         }
+        marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: PrepareSteps, source: "Puck.SdfVm", tag: "[sdf.capture] long prepare", countName: "emitters", count: m_emitters.Count);
 
         // Emit updated the owners of slots, copies and templates together. Keep the previous complete frame until
         // its successor can present all three with the program that addresses them.
@@ -999,6 +1010,23 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         Waiting = ((WaitsForBuild && (m_building is not null)) ? LockedWaiting : null);
         return true;
     }
+
+    // Prepares every emitter for the frame, in list order, naming each one's time when they run long together.
+    private void PrepareEmitters() {
+        Span<long> marks = stackalloc long[(m_emitters.Count + 1)];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
+        for (var index = 0; (index < m_emitters.Count); index++) {
+            m_emitters[index].PrepareFrame();
+            marks[(index + 1)] = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+        LongSteps.Note(marks: marks, steps: m_emitterNames, source: "Puck.SdfVm", tag: "[sdf.capture] long emitters");
+    }
+
+    // The steps each capture phase's diagnostic line names, in the order the phase runs them.
+    private static readonly string[] PrepareSteps = ["emitters", "adopt", "revisions", "emit"];
+    private static readonly string[] PackSteps = ["transforms", "draws"];
+    private static readonly string[] FinishSteps = ["dress", "sampled", "pick", "compose"];
 
     private bool TemplateLayoutFits() {
         var index = 0;
@@ -1013,9 +1041,15 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
     // Only the source's transform and draw journals and its emitters' own packers run here.
     internal void PackCapture(bool rebuilt) {
+        Span<long> marks = stackalloc long[(PackSteps.Length + 1)];
+
         try {
+            marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
             PackTransforms(rebuilt: rebuilt);
+            marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
             ComposeMeshDraws();
+            marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
+            LongSteps.Note(marks: marks, steps: PackSteps, source: "Puck.SdfVm", tag: (rebuilt ? "[sdf.capture] long pack rebuilt" : "[sdf.capture] long pack"));
         } catch {
             m_transformsPacked = false;
             throw;
@@ -1024,6 +1058,9 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
     // Dresser callbacks can place cameras and windows in the host's graph, so finish on the frame thread.
     internal SdfFrame FinishCapture(uint width, uint height, float deltaSeconds, float interpolationAlpha) {
+        Span<long> marks = stackalloc long[(FinishSteps.Length + 1)];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         var dressed = m_dresser.Dress(
             deltaSeconds: deltaSeconds,
             height: height,
@@ -1037,8 +1074,11 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
         // The held program's fields as they stand after every emitter's PrepareFrame published this frame's values: a field
         // that moved makes a new set, and the program stands.
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_sampled = SdfSampledSet.Capture(program: m_program!, previous: (m_sampled ?? m_program!.Sampled));
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         dressed.PickMap = ComposePickMap();
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         // Every emitter writes its templates into the one composed program, so its ranges are already that program's.
         // Each emitter's forms ride its own slot range of the one table, which its pack placed them in. They describe the
         // emitters' latest emission, so a frame holding the previous program while its successor builds keeps the forms
@@ -1053,6 +1093,8 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         dressed.Compose(meshAssetSlots: m_meshAssetSlots, meshInstances: m_meshInstances, meshTemplateRanges: m_meshTemplateRanges, sampled: m_sampled, slotClips: ComposeSlotClips(),
             copyChanges: m_copyChanges.Reader, copyChangesSerial: m_copyChanges.Serial, meshForms: m_meshForms, formBands: ComposeFormBands(), incidentalInstances: m_incidentalInstances);
         dressed.ProgramDelta = (ReferenceEquals(objA: m_programDelta?.To, objB: dressed.Program) ? m_programDelta : null);
+        marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: FinishSteps, source: "Puck.SdfVm", tag: "[sdf.capture] long finish");
         // The composition's first frame names its emitters, so a composition of no shapes (a far product's, which emits
         // materials and host draws alone) reads as what it is.
         if (Frames == 0) { EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[world.render] envelope of {string.Join(separator: '+', values: m_emitters.Select(selector: static emitter => emitter.GetType().Name))}: {m_program!.Instances.Count} instances, {m_program.MaterialCount} materials, {m_program.WordCount} program words, {m_transforms.Length} dynamic slots, {m_meshAssetSlots.Count} geometry assets, {m_meshInstances.Count} rigid copies, {m_meshDraws.List.Draws.Count} host draws"); }

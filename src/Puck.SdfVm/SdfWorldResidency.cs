@@ -1153,6 +1153,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
     // The parts of a residency's frame submission its diagnostic line names: opening the upload, recording it, closing
     // (submitting) it and pumping the background work against it.
     private static readonly string[] SubmitSteps = ["open", "record", "close", "serve"];
+    // The steps a publish's diagnostic line names, in the order PublishCaptured runs them.
+    private static readonly string[] PublishSteps = ["demand", "observe", "dress"];
     // Opens the frame's one submission on the frame thread (SdfWorldTables.OpenUpload); false when the frame's upload is
     // already submitted. The upload's recording then runs on whichever thread holds the tables
     // (SdfWorldTables.RecordUpload), and SubmitOnce closes it on the frame thread.
@@ -1665,13 +1667,20 @@ public sealed partial class SdfWorldResidency : IDisposable {
     // Publishes a frame the residency's views render from: a full capture of its source (full), or a frame of content it
     // held (a converging capture's frozen frame, the content hold's fitted views).
     private void PublishCaptured(SdfFrame frame, bool full) {
+        Span<long> marks = stackalloc long[(PublishSteps.Length + 1)];
+
         // Every view draws the program's baked meshes, landed first where its views stand.
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         var demand = frame.CaptureDemandIfNeeded(height: m_height, previous: m_lastDisplayDemand);
         m_lastDisplayDemand = demand;
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (!ReferenceEquals(demand, DisplayDemand)) {
             MeshDemand.Observe(demand: demand);
         }
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         DressCaptured(frame);
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: PublishSteps, source: "Puck.SdfVm", tag: "[sdf.capture] long publish");
 
         m_frame = frame;
         m_pendingFrame = null;

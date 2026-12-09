@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions;
 using Puck.Maths;
 using Puck.SdfVm;
 using Puck.SignedDistance;
@@ -185,18 +186,32 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     private IReadOnlyDictionary<string, CompiledPlacementFrame>? m_preparedFrames;
 
     public void PrepareFrame() {
+        Span<long> marks = stackalloc long[(PrepareSteps.Length + 1)];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_screenSlots.Reconcile(declared: m_client.PresentationDefinition.ScreenFrames, derived: m_derivedFaceRows);
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         PrepareRegistrations();
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         var definition = m_client.PresentationDefinition;
         var fallbackViewer = (m_client.StateMirror.ViewPoint ?? ((definition.SpawnPoints is { Count: > 0 } spawns) ? spawns[0].Position.Value : Vector3.Zero));
 
         m_animator.Rigid.UpdateScatter(definition: definition, fallbackViewer: fallbackViewer, jobs: m_animator.Jobs, mirror: m_client.StateMirror);
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_animator.Rigid.PreparePreviews();
         m_animator.PrepareGuess(source: m_client);
+        marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_nets.Publish(definition: m_client.PresentationDefinition, read: m_netReader);
         m_nets.StepPartings(deltaSeconds: m_netDeltaSeconds, mirror: m_client.StateMirror);
         m_netDeltaSeconds = 0f;
+        marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: PrepareSteps, source: "Puck.World.Client", tag: "[world.scene] long prepare");
     }
+
+    // The steps a long preparation's diagnostic line names, in the order PrepareFrame runs them.
+    private static readonly string[] PrepareSteps = ["screens", "registrations", "scatter", "previews", "nets"];
+    // The steps a long reconcile's diagnostic line names, in the order ReconcileStamps runs them.
+    private static readonly string[] ReconcileSteps = ["census", "static", "animator"];
 
     internal void NoteScatterViewers(ReadOnlySpan<Vector3> viewers) => m_animator.Rigid.NoteScatterViewers(viewers: viewers);
     // The previews the seats' views show from the next frame on, and the root slot a seat's preview was last seated at
@@ -280,7 +295,9 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
 
     private void ReconcileStamps() {
         var definition = m_client.PresentationDefinition;
+        Span<long> marks = stackalloc long[(ReconcileSteps.Length + 1)];
 
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_census.Refresh(source: m_client);
         m_presentedStamps.Clear();
         foreach (var stamp in m_census.Stamps) {
@@ -288,7 +305,9 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
                 m_presentedStamps.Add(item: stamp);
             }
         }
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_animator.Rigid.ReconcileStatic(definition, definition.Placements, riding: true, overlays: ((m_overlays.Length == 0) ? m_overlays : Array.ConvertAll(array: m_overlays, converter: overlay => overlay with { Definition = m_client.PresentationFrames.Of(document: overlay.Definition) })));
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         m_animator.Reconcile(
             placementFrames: definition.PlacementFrames,
             looks: definition.Looks,
@@ -298,6 +317,8 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             bodyStamps: m_presentedStamps,
             lookAssignment: definition.LookAssignment
         );
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: ReconcileSteps, source: "Puck.World.Client", tag: "[world.scene] long reconcile", countName: "placements", count: definition.Placements.Count);
     }
 
     public IReadOnlyList<int> MeshAssetSlots => m_animator.Rigid.Slots;
