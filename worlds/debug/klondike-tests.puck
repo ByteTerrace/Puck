@@ -10,7 +10,6 @@ documentId: "klondike-tests"
 
 import "stage" defaults
 import "../gallery/game-stations"
-import "../games/chess-types"
 
 gameStationRoom(stations: [rootStation])
 

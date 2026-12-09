@@ -1,4 +1,5 @@
-// Holodeck chess on a game station of its own (game-stations.puck's gameStationRoom, chess-station.puck over chess.puck):
+// Holodeck chess on a game station of its own (game-stations.puck's gameStationRoom, the standard's chess station over
+// its rules, ../standard/games/chess):
 // `puck test worlds/debug/chess-tests.puck --reproduce`. The station shows chess from boot, so its 32 piece bodies stand
 // on the glass and settle, and the first settled board is read as the starting position. Seat 1 boots at the near chair
 // (White's), sits down with the context button and plays with the pointer straight down onto the glass: a square's
@@ -13,7 +14,6 @@ documentId: "chess-tests"
 
 import "stage" defaults
 import "../gallery/game-stations"
-import "../games/chess-types"
 
 gameStationRoom(stations: [rootStation])
 

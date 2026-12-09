@@ -9,7 +9,6 @@ documentId: "freecell-tests"
 
 import "stage" defaults
 import "../gallery/game-stations"
-import "../games/chess-types"
 
 let stations = [{ id: "one", at [0, -0.5, 0] }, { id: "two", at [4, -0.5, 0] }]
 

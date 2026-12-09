@@ -585,8 +585,12 @@ so a document names everything it composes in one ordered list.
 Enums travel with the document that defines them. Before lowering a world, the
 compiler reads the enum definitions supplied by its imports, so the
 ordinal used by a rule comes from the vocabulary the world composes. Keeping
-each enum declaration in its owning fragment lets chess and its callers share
-one member order. See [document imports](../reference/dsl.md#composing-document-imports).
+each enum declaration in its owning module lets the module and its callers
+share one member order. An enum is a declaration, so a library declares one at
+its top level and hands it to its importers with its templates, transitively
+and under any alias: the standard's chess rules import their vocabulary
+(`games/chess/types.puck`), and a world that imports the rules names
+`PieceKind.Queen` in its own rows with that one import. See [document imports](../reference/dsl.md#composing-document-imports).
 
 ### Ergonomic is optimal
 

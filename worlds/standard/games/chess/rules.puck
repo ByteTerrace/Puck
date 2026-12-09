@@ -1,16 +1,16 @@
-// The rules of chess as a library: the pieces, the board's game state, the settled-board judge (captures,
-// promotion, castling, en passant, check, the 75-move rule and repetition), the move door (`chessInputOf`, which the
-// console's and a replay's moves and a seated player's put-downs share) and a one-ply computer opponent searching
-// the same rules. One set of rules plays every game of a world at once, as the patience games do (klondike.puck): a
-// game is a station's place in the world's list (`$member` in every rule), each rule sweeps the games
-// (`forEach: gameStationOf`, one cell a game) or every game's pieces (`forEach: chessPieceCodeOf`, `$each` a piece),
-// and each game's state is the member at its place of a family of rows (`chessTurn[$member]`, `chessMoveOf[$member].from`,
-// `chessBoard[$member]`), so a move at one game wakes and costs that game's bindings alone, and each game's computer
-// search judges its own game's bindings alone (`chessSearch`, `member:`). A world imports it and expands each template
-// where its rows belong, in the order the game stations do (the rules run in document order):
+// The rules of chess as a library: the board's game state, the settled-board judge (captures, promotion, castling, en
+// passant, check, the 75-move rule and repetition), the move door (`chessInputOf`, which the console's and a replay's
+// moves and a seated player's put-downs share) and a one-ply computer opponent searching the same rules. It needs nothing
+// else: no pieces (pieces.puck is the standard's set, imported beside it by a world that stands them) and no table (a
+// game station's chess, station.puck, is one presentation of it). One set of rules plays every game of a world at once,
+// as the patience games do (klondike.puck): a game is its place in the world's list of games (`$member` in every rule),
+// each rule sweeps the games (`forEach: chessGameOf`, one cell a game) or every game's pieces
+// (`forEach: chessPieceCodeOf`, `$each` a piece), and each game's state is the member at its place of a family of rows
+// (`chessTurn[$member]`, `chessMoveOf[$member].from`, `chessBoard[$member]`), so a move at one game wakes and costs that
+// game's bindings alone, and each game's computer search judges its own game's bindings alone (`chessSearch`,
+// `member:`). A world imports it and expands each template where its rows belong (the rules run in document order):
 //
-//   import "../games/chess"
-//   import "../games/chess-types"
+//   import "../standard/games/chess/rules"
 //   state {
 //     chessBoardGrids(count: 1, cellSize: 0.2, origin: [-0.8, 1.25, -0.8], band: 0.3)
 //     world { chessGameState(keys: [map(range(0, 32), k => $"piece{k}")], settleTicks: 9) }
@@ -26,14 +26,12 @@
 //
 // A world whose board is drawn rather than stood with pieces passes `digital: true` to the judge: its
 // pieces are their cells alone and the board is always at rest. A world whose pieces are bodies (a game station's
-// holodeck, chess-station.puck) leaves the judge physical: each piece's cell is read from where its body settled, once
+// holodeck, station.puck) leaves the judge physical: each piece's cell is read from where its body settled, once
 // the board has rested and nothing holds the game (`chessHold`). Either may start its pieces on their squares
 // (`chessGameState(placed: true)`), and pass `restoresCells: true` to the put-down's judgement, so an arrangement judged
 // illegal is put back by writing its cells (a holodeck then stands its bodies where the cells say). Either may also
 // expand `chessFreshGame()`, the door (`chessFreshOf[$member].request`) that sets every piece back and starts the game
 // afresh. Each game's search job is its own (`chessSearch`), named by the world.
-//
-// The chess-types fragment supplies PieceKind, MoveKind and TurnColor to the chess rules and their callers.
 //
 // A world of physical pieces owns everything physical: each game's 32 piece placements, named by the keys it gives its
 // game's pieces (`chessGameState(keys:)`, piece n starting on `initialPieceCodes[n]`'s square), their bodies and looks,
@@ -41,8 +39,12 @@
 // `chessBoard<i>`, game i's member of the `chessBoard` family over its own grid of the same name), and posing the pieces
 // a move door relocates. A `chessBoard<i>` grid is cell = 8 * row + column, its rows running +Z and its columns +X; a rank
 // is a row (rank 1 on the -Z side, White's) and a file runs the other way, column = 7 - file. The judge reads the
-// arrangement once the game's pieces have rested `settleTicks` ticks. A game station's holodeck chess
-// (chess-station.puck) is the worked example.
+// arrangement once the game's pieces have rested `settleTicks` ticks. A game station's holodeck chess (station.puck) is
+// the worked example.
+//
+// The rules name their numbers by the chess vocabulary (types.puck: PieceKind, MoveKind, TurnColor), which comes with
+// them, so an importer names the same members in its own rows and rules.
+import "types"
 
 // The back rank's piece codes from file a to h (rook, knight, bishop, queen, king, bishop, knight, rook), White
 // positive and Black negative; the board's cells hold them by column.
@@ -185,6 +187,11 @@ template chessBoardGrids(count, cellSize, origin, band) {
 // first rests.
 template chessGameState(keys, settleTicks, placed = false) {
   let count = length(keys)
+
+  // The games every rule sweeps: one cell a game, `$member` its place.
+  table chessGameOf[count] as g capacity(1) {
+    at = g
+  }
 
   // Each game's pieces, keyed by its own keys: the cell each stands on (-1 off the board) and its code, the board they
   // make (its inverse), and what the start, the computer and a put-down hold of them.
@@ -386,7 +393,7 @@ template chessJudge(settleTicks, digital = false) {
       local rested = physics(quiescent, chessPieceCodeOf[$member]) and chessHold[$member] == 0
       when chessRested[$member] != rested
       mode: Level
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessRested[$member] = rested
     }
   }
@@ -394,14 +401,14 @@ template chessJudge(settleTicks, digital = false) {
   rule "tabletop-settle-hold-advance" {
     when chessRested[$member] == 1 and chessSettleHold[$member] < settleTicks
     mode: Level
-    forEach: gameStationOf
+    forEach: chessGameOf
     chessSettleHold[$member] += 1
   }
 
   rule "tabletop-settle-hold-reset" {
     when chessRested[$member] != 1
     mode: Level
-    forEach: gameStationOf
+    forEach: chessGameOf
     chessSettleHold[$member] = 0
   }
 
@@ -428,7 +435,7 @@ template chessJudge(settleTicks, digital = false) {
   rules "" when chessSettleHold[$member] == settleTicks {
     mode: Edge
     rule "tabletop-board-collisions" {
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessBoardCollisions[$member] = (
         count(chessPieceCellOf[$member], atLeast: 0, atMost: 63) +
         setBitCount(board(mask, chessBoard[$member], 0, 0)) -
@@ -438,7 +445,7 @@ template chessJudge(settleTicks, digital = false) {
 
     rule "tabletop-game-start-snapshot" {
       when chessGameStarted[$member] == 0 and chessBoardCollisions[$member] == 0
-      forEach: gameStationOf
+      forEach: chessGameOf
       transform boardCombine(left: chessBoard[$member], operation: Copy, row: chessLastLegal[$member])
     }
 
@@ -455,7 +462,7 @@ template chessJudge(settleTicks, digital = false) {
       )
       local kingAfter = turn == 0 ? board(mask, chessBoard[$member], 6, 6) : board(mask, chessBoard[$member], -6, -6)
       local target = sources & kingBefore != 0 ? destinations & kingAfter : destinations
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessMoveOf[$member].from = (
         sources == 0 ? -1 : trailingZeroCount(sources & kingBefore != 0 ? sources & kingBefore : sources)
       )
@@ -475,7 +482,7 @@ template chessJudge(settleTicks, digital = false) {
         chessLastLegal[$member][to] != 0 ? MoveKind.Capture :
         MoveKind.Quiet
       )
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessMoveOf[$member].mover = mover
       chessMoveOf[$member].kind = kind
       chessMoveOf[$member].captured = (
@@ -553,7 +560,7 @@ template chessJudge(settleTicks, digital = false) {
         (absolute(mover) == PieceKind.Pawn) and (to / 8 == (turn == TurnColor.White ? 7 : 0)) ? chessBoard[$member][to] :
         mover
       )
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessBoardMismatch[$member] = (
         setBitCount(changed & ~(footprint)) +
         (from >= 0) * (chessBoard[$member][from] != 0) +
@@ -568,7 +575,7 @@ template chessJudge(settleTicks, digital = false) {
     // knight or king standing on the mask's cells or by a slider; kingside runs toward column 0.
     rule "tabletop-castle-transit-attacked" {
       when chessMoveOf[$member].kind == MoveKind.Castle
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessCastleTransitOf[$member].wk = 0
       chessCastleTransitOf[$member].wq = 0
       chessCastleTransitOf[$member].bk = 0
@@ -637,7 +644,7 @@ template chessJudge(settleTicks, digital = false) {
         direction == 1 ? chessCastleTransitOf[$member].bq :
         chessCastleTransitOf[$member].bk
       )
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessCastleLegal[$member] = 0
       if chessMoveOf[$member].kind == MoveKind.Castle {
         chessCastleLegal[$member] = (
@@ -666,7 +673,7 @@ template chessJudge(settleTicks, digital = false) {
       local dx = absolute(to % 8 - from % 8)
       local dy = (to / 8 - from / 8) * (1 - 2 * turn)
       local middle = from + 8 * (1 - 2 * turn)
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessShapeLegal[$member] = 0
       if piece == PieceKind.Pawn {
         chessShapeLegal[$member] = (
@@ -737,7 +744,7 @@ template chessJudge(settleTicks, digital = false) {
           board(attacks, chessBoard[$member], -5, -5, "NE,SE,SW,NW")[kingSquare]
         )
       )
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessInCheckOf[$member][0] = closeHit | knightHit | slideHit
     }
 
@@ -771,13 +778,13 @@ template chessJudge(settleTicks, digital = false) {
           board(attacks, chessBoard[$member], 5, 5, "NE,SE,SW,NW")[kingSquare]
         )
       )
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessInCheckOf[$member][1] = closeHit | knightHit | slideHit
     }
 
     rule "tabletop-game-start-check" {
       when chessGameStarted[$member] == 0 and chessBoardCollisions[$member] == 0
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessPreviousInCheckOf[$member][0] = chessInCheckOf[$member][0]
       chessPreviousInCheckOf[$member][1] = chessInCheckOf[$member][1]
       chessGameStarted[$member] = 1
@@ -800,7 +807,7 @@ template chessJudge(settleTicks, digital = false) {
         (setBitCount(board(mask, chessBoard[$member], 6, 6)) == 1) and
         (setBitCount(board(mask, chessBoard[$member], -6, -6)) == 1)
       )
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessVerdict[$member] = (
         (
           (chessHalfmoveClock[$member] < 150) and
@@ -829,7 +836,7 @@ template chessJudge(settleTicks, digital = false) {
           ) and chessBoard[$member][to] == mover and chessShapeLegal[$member] and chessBoardMismatch[$member] == 0 and chessBoardCollisions[$member] == 0 and chessInCheckOf[$member][turn] == 0 and setBitCount(
             board(mask, chessBoard[$member], 6, 6)
           ) == 1 and setBitCount(board(mask, chessBoard[$member], -6, -6)) == 1)
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessPromotionPendingOf[$member][turn] = to
     }
 
@@ -850,7 +857,7 @@ template chessJudge(settleTicks, digital = false) {
         parallelBitDeposit(parallelBitExtract(lostKings, 1 << 3 | 1 << 59), 5) * 3
       )
       when chessVerdict[$member] == 1 and chessMoveOf[$member].kind != MoveKind.Illegal
-      forEach: gameStationOf
+      forEach: chessGameOf
       transaction {
         // A pawn move, capture or lost castling right makes every earlier position unreachable.
         chessHistoryReset[$member] = (
@@ -879,7 +886,7 @@ template chessJudge(settleTicks, digital = false) {
     // A reset starts a new stretch of play: every position of the old one is unreachable.
     rule "tabletop-history-prepare" {
       when chessHistoryPending[$member] == 1
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessRepetitionEnPassant[$member] = -1
       if chessHistoryReset[$member] == 1 {
         chessHistoryLength[$member] = 0
@@ -936,7 +943,7 @@ template chessJudge(settleTicks, digital = false) {
       local afterWest = after & ~(1 << ((victim - 1) & 63))
       local afterEast = after & ~(1 << ((victim + 1) & 63))
       when chessHistoryPending[$member] == 1 and target >= 0
-      forEach: gameStationOf
+      forEach: chessGameOf
       if ((target / 8) == (turn == TurnColor.White ? 5 : 2) and
         chessBoard[$member][victim] == -(sign) and
         chessBoard[$member][target] == 0 and
@@ -966,7 +973,7 @@ template chessJudge(settleTicks, digital = false) {
         chessTurn[$member] | chessCastleRights[$member] << 1 | chessRepetitionEnPassant[$member] + 1 << 5
       )
       when chessHistoryPending[$member] == 1
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessHistoryLength[$member] += 1
       chessPositionCounts[$member][position] += 1
       chessRepetitionCount[$member] = chessPositionCounts[$member][position]
@@ -974,7 +981,7 @@ template chessJudge(settleTicks, digital = false) {
 
     rule "tabletop-history-finish" {
       when chessHistoryPending[$member] == 1
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessHistoryPending[$member] = 0
     }
 
@@ -984,7 +991,7 @@ template chessJudge(settleTicks, digital = false) {
         chessBoardMismatch[$member] == 0 and
         chessPromotionPendingOf[$member][0] == -1 and
         chessPromotionPendingOf[$member][1] == -1)
-      forEach: gameStationOf
+      forEach: chessGameOf
       chessIllegalCount[$member] += 1
     }
   }
@@ -995,7 +1002,7 @@ template chessComputer(settleTicks) {
   rule "chess-ai-evaluate" {
     when search(ply) > 0
     mode: Level
-    forEach: gameStationOf
+    forEach: chessGameOf
     chessAiEvaluation[$member] = (
       100 *
         (setBitCount(board(mask, chessBoard[$member], 1, 1)) - setBitCount(board(mask, chessBoard[$member], -1, -1))) +
@@ -1048,7 +1055,7 @@ template chessComputer(settleTicks) {
     )
     when metadata != chessAiOf[$member].metadata
     mode: Level
-    forEach: gameStationOf
+    forEach: chessGameOf
     chessAiOf[$member].metadata = metadata
     chessAiRevision[$member] += 1
   }
@@ -1057,7 +1064,7 @@ template chessComputer(settleTicks) {
   // nothing holds it off and the game has not reached a draw limit.
   rule "chess-ai-enable" {
     mode: Level
-    forEach: gameStationOf
+    forEach: chessGameOf
     chessAiEnabled[$member] = (
       (chessAiSide[$member] == chessTurn[$member]) and
       (chessHold[$member] == 0) and
@@ -1165,7 +1172,7 @@ template chessMoveDone() {
   rule "chess-ai-finish" {
     when chessAiOf[$member].pending == 1
     mode: Level
-    forEach: gameStationOf
+    forEach: chessGameOf
     chessAiBestOf[$member].token = -1
     chessAiOf[$member].pending = 0
     chessAiEnabled[$member] = 0
@@ -1192,7 +1199,7 @@ template chessPutDown(settleTicks) {
     )
     when chessPutOf[$member].request == 1
     mode: Level
-    forEach: gameStationOf
+    forEach: chessGameOf
     if (mover * (1 - 2 * chessTurn[$member])) <= 0 or chessAiSide[$member] == chessTurn[$member] {
       chessPutOf[$member].request = 0
     } else if ready {
@@ -1210,7 +1217,7 @@ template chessPutDown(settleTicks) {
   rule "chess-put-before" {
     when chessPutDownOf[$member].judging == 1 and chessAiOf[$member].pending == 1
     mode: Level
-    forEach: gameStationOf
+    forEach: chessGameOf
     transform copyRow(row: chessPutBeforeOf[$member], from: chessPieceCellOf[$member])
     transform copyRow(row: chessPutBeforeCodeOf[$member], from: chessPieceCodeOf[$member])
   }
@@ -1224,7 +1231,7 @@ template chessPutJudged(settleTicks, restoresCells = false) {
       chessAiOf[$member].pending == 0 and
       chessSettleHold[$member] == settleTicks)
     mode: Level
-    forEach: gameStationOf
+    forEach: chessGameOf
     chessPutDownOf[$member].judging = 0
     chessPutDownOf[$member].revert = chessVerdict[$member] == 0
   }
@@ -1233,7 +1240,7 @@ template chessPutJudged(settleTicks, restoresCells = false) {
     rule "chess-play-revert-codes" {
       when chessPutDownOf[$member].revert == 1
       mode: Level
-      forEach: gameStationOf
+      forEach: chessGameOf
       transform copyRow(row: chessPieceCodeOf[$member], from: chessPutBeforeCodeOf[$member])
       transform copyRow(row: chessPieceCellOf[$member], from: chessPutBeforeOf[$member])
     }
@@ -1241,7 +1248,7 @@ template chessPutJudged(settleTicks, restoresCells = false) {
     rule "chess-play-revert-codes" {
       when chessPutDownOf[$member].revert == 1
       mode: Level
-      forEach: gameStationOf
+      forEach: chessGameOf
       transform copyRow(row: chessPieceCodeOf[$member], from: chessPutBeforeCodeOf[$member])
     }
   }
@@ -1251,7 +1258,7 @@ template chessPutSettled() {
   rule "chess-put-settled" {
     when chessPutDownOf[$member].revert == 1
     mode: Level
-    forEach: gameStationOf
+    forEach: chessGameOf
     chessPutDownOf[$member].revert = 0
   }
 }
@@ -1271,7 +1278,7 @@ template chessFreshGame() {
   rule "chess-fresh" {
     when search(ply) == 0 and chessFreshOf[$member].request == 1
     mode: Level
-    forEach: gameStationOf
+    forEach: chessGameOf
     transform copyRow(row: chessPieceCodeOf[$member], from: chessPieceStartCodeOf[$member])
     transform copyRow(row: chessPieceCellOf[$member], from: chessPieceStartCellOf[$member])
     chessTurn[$member] = 0

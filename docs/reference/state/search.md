@@ -387,7 +387,7 @@ an answer only when it still fits the position.
   completed answer. Increase the revision whenever you accept a new position,
   and apply an answer only while `best.revision` equals the current revision.
 
-A game station's holodeck chess (`worlds/games/chess-station.puck`, over the rules library's `chessMoveDoor`) applies its answer this way: `chess-ai-request` fires only when
+A game station's holodeck chess (`worlds/standard/games/chess/station.puck`, over the rules library's `chessMoveDoor`) applies its answer this way: `chess-ai-request` fires only when
 the station's `chessAiEnabled` is 1, its `chessAiBestOf` member's `revision` equals its `chessAiRevision`, and the physics has
 settled.
 

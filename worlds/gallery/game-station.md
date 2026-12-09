@@ -64,8 +64,9 @@ as one set of rules plus each station's own change ([Cost](#cost)).
   chess board's `chessStationBoardInkOf<i>` and `chessStationRingInkOf<i>`), its
   chairs (`gameStationChairOf<i>` and the presses beside it), its chess game
   (`chessTurn<i>`, `chessBoard<i>`, `chessPieceCellOf<i>` and the rest of
-  [`../games/chess.puck`](../games/chess.puck)'s `chessGameState`), its play at
-  the glass ([`../games/chess-station.puck`](../games/chess-station.puck)'s
+  the standard's chess rules' `chessGameState`,
+  [`../standard/games/chess/rules.puck`](../standard/games/chess/rules.puck)), its play at
+  the glass ([`../standard/games/chess/station.puck`](../standard/games/chess/station.puck)'s
   `chessStationState`) and its patience tables.
 - **The rules**, one set at the world's top level: the patience collection
   ([`solitaire.puck`](../games/solitaire.puck)), Klondike

@@ -190,17 +190,6 @@ Values: `cardHalfWidth`, `cardHalfHeight`, `cardHalfThickness`, `heartAspect`, `
 
 Values: `chanceTableWood`, `chanceTableBrass`, `chanceBagCards`.
 
-## chess-pieces.puck
-
-| Declaration | What it does |
-|---|---|
-| `chessPieceFoot()` | The foot every piece stands on: a rim in the trim, and a step in the body over it. |
-| `chessPieceCollar(name, y, r)` | A collar in the trim at 'y', 'r' across. |
-| `chessPieceShapes(kind)` |  |
-| `chessPiecePrototypes(prefix, sides)` |  |
-
-Values: `chessPieceKinds`.
-
 ## cinematic.puck
 
 | Declaration | What it does |
@@ -607,6 +596,59 @@ Values: `freeCameraBodies`.
 | `gameStationCommands(stations, catalog)` | 'station.game <station> <game>' shows a game on a station, as a tap on its menu does: the station is its place in the world's list, 0 for the first, as every station command names it. |
 
 Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStationGlass`, `gameStationMenu`, `gameStationMenuLabel`, `gameStationGap`, `gameStationMenuEm`, `gameStationStatusLine`, `gameStationFarLine`, `gameStationStatusEm`, `gameStationBoard`, `gameStationBoardMid`, `gameStationCell`, `gameStationColumns`, `gameStationRows`, `gameStationButtonsX1`, `gameStationBits`, `gameStationChairs`, `gameStationSeats`, `gameStationLook`, `gameStationChairOut`, `gameStationChairSetback`, `displayReading`, `displayReadingFar`.
+
+## games/chess/pieces.puck
+
+| Declaration | What it does |
+|---|---|
+| `chessPieceFoot()` | The foot every piece stands on: a rim in the trim, and a step in the body over it. |
+| `chessPieceCollar(name, y, r)` | A collar in the trim at 'y', 'r' across. |
+| `chessPieceShapes(kind)` |  |
+| `chessPiecePrototypes(prefix, sides)` |  |
+
+Values: `chessPieceKinds`.
+
+## games/chess/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `chessEnPassantFrom(source, occupied)` | Whether the pawn of the side to move on 'source' can take en passant: it stands on the victim's rank, and no rook, bishop or queen of the other side reaches the king along a ray over 'occupied', the occupancy once it has taken. |
+| `chessBoardGrids(count, cellSize, origin, band)` | Every game's board grid, expanded inside the world's 'state' block: game i's 'chessBoard<i>', 'cellSize' one square in metres, 'origin' the grid's corner in the frame of the placement that anchors it and 'band' how far above a square a piece still counts as standing on it; and the families of each game's boards ('chessBoard', 'chessLastLegal') and repetition tallies ('chessPositionCounts') whose members chessGameState declares. |
+| `chessGameState(keys, settleTicks, placed = false)` | Every game's state rows, expanded inside the world's 'state.world' block: 'keys' lists each game's 32 piece keys in piece order (the names of its piece placements), game i at place i. |
+| `chessSearch(name, index)` | Game 'index''s computer opponent, searching the same rules over its own game's rows alone: its judge binds every rule to the game's member ('member'), so a move at another game never restarts it. |
+| `chessJudge(settleTicks, digital = false)` | The settled-board judge: once a game's board has rested 'settleTicks' ticks, the rules read the arrangement off the board and judge it against the last legal position. |
+| `chessComputer(settleTicks)` | The computer opponent's evaluation and the revision that names the settled position its answer belongs to. |
+| `chessMoveDoor(settleTicks)` | The move door: a computer answer or a 'chessInputOf' request becomes one relocation of the pieces' cells, which the table then poses. |
+| `chessMoveDone()` | Closes a relocation once the table has posed it, and restarts the settle hold. |
+| `chessPutDown(settleTicks)` | The put-down path a move takes when a player makes it rather than the computer: the display door, through which a presentation of the game away from its board asks for a move (a game station's glass), and the capture of what the move is judged against. |
+| `chessPutJudged(settleTicks, restoresCells = false)` | The verdict on a put-down: an illegal arrangement is put back as it stood before it. |
+| `chessPutSettled()` |  |
+| `chessFreshGame()` | The fresh-game door of a drawn board: a request sets every piece on its starting square with its starting code and the game's turn, rights, clocks and doors as they stood at the start, then the judge reads the board again as at boot ('chessGameStarted' 0 takes the starting position as the last legal one once the board has settled). |
+
+Values: `backRankCodes`, `backRankByColumn`, `initialBoard`, `initialPieceCells`, `initialPieceCodes`, `orthogonalSteps`, `diagonalSteps`, `knightSteps`, `kingSteps`, `chessMoves`.
+
+## games/chess/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `chessStationSquareAt(cell)` | A square's centre in the station's frame, [x, z], and whether it is light (row + column even: column 0 of rank 1 is h1, so a1 is dark at the near chair's left). |
+| `chessStationPrototypeOf(code)` | The creation a piece code wears: White's codes positive, Black's negative, 0 none. |
+| `chessStationKeys(station)` | A station's piece keys, in piece order: the names of its piece placements, which key its cells in rules.puck's rows. |
+| `chessStationBodies(station)` | The holodeck's bodies for one station: piece 'n' is '<station>-piece<n>', spawning over its starting square in the board's frame. |
+| `chessStationSet(stations)` | What every station of a world shares, at the world's top level: the pieces' looks (each kind's, and each station's pawns', which 'holodeckLook' names) and the kit every piece body moves under. |
+| `chessStationPawnLooks(stations)` |  |
+| `chessStationSquarePaints(station, index, cell)` | A square's two paints on station 'index''s glass: its fill in the station's board ink and its ring in its own. |
+| `chessStationPanels(station, index)` | The board area's panels for a station's prototype: two ranks a panel, from the board area's near edge to its far edge, so each carries 32 paints. |
+| `chessStationPrototypes()` |  |
+| `chessStationDisplayState(stations, look = gameStationLook)` | What the world holds for the stations' boards: each station's square rings' inks (a member a station keyed by cell) and its two square inks, the inks and status lines every station's rules copy from, the creation each piece code wears (keyed by the code), and the pawns' looks. |
+| `chessStationBoard(station, index)` | Station 'index''s board: a placement at the station that anchors its chess board's grid (rules.puck's 'chessBoard<index>', which a settled piece's square is read against and a pose stands a body on), and the holodeck's 32 piece bodies, its pool keyed by the station's place. |
+| `chessStationGrids(count)` | Every station's board grid, inside the world's 'state' block: 15 cm squares on the glass, in the frame of the board placement that anchors it, so a pose and a settled read both land in it with no 'frame:' of their own. |
+| `chessStationState(stations, autoplay = null)` | The stations' chess state, inside the world's 'state.world' block, a member a station of each family: each chair's cursor, lifted square (-1 for none) and last pointed pick cell, whether the board was last drawn shown and the status line's last code; each square's ring code, keyed by cell ('chessStationCellNo' reads a key's cell); the code each piece's body was last materialized wearing; the turn and start the last legal arrangement was saved at and a fresh game's request to stand every body again; a station that plays itself its opening, the turn it last counted and the tick its game stalls at ('autoplay': each station's '{ start, stall, opening }', or null when none plays itself); the turns played ('chessStationPlies', counted across fresh games) and games set up afresh ('chessStationGames'); and the pieces' holodeck rows. |
+| `chessStationPlay(game, settleTicks, autoplay = false)` | The chairs' play and the game's upkeep, one set for every station after the judge and the doors and ahead of rules.puck's put-down templates. |
+| `chessStationHolodeck(game)` | The holodeck, one set for every station after every writer of a piece's cell (the judge, the doors, the put-down's revert and the fresh game) and ahead of rules.puck's 'chessPutSettled'. |
+| `chessStationGlass(game)` | The glass, one set for every station after the holodeck: the board's fills, the squares' rings and the status line. |
+
+Values: `chessStationSquare`, `chessStationPieceScale`, `chessStationX0`, `chessStationZ0`, `chessStationParity`, `chessStationDrop`, `chessStationHover`, `chessStationSpawn`, `chessStationRings`, `chessStationLineTexts`, `chessStationChairs`, `chessStationPieces`, `chessStationKinds`, `chessStationPawnSlots`, `chessHoloRows`.
 
 ## gravity.puck
 
@@ -1179,6 +1221,15 @@ Values: `rhythmWindows`, `rhythmPhrase`.
 
 Values: `travelCurves`.
 
+## route-steps.puck
+
+| Declaration | What it does |
+|---|---|
+| `stand(seconds)` | A route's steps in short ('routes' rows; the seat program that plays them is benchmark.puck's 'walker'): stand still, stand turned onto a heading, travel to a point at a pace, and press an action. |
+| `face(heading, seconds)` |  |
+| `goTo(point, pace, within = 0.5, direct = false)` |  |
+| `press(action, seconds)` |  |
+
 ## scatter.puck
 
 | Declaration | What it does |
@@ -1463,6 +1514,15 @@ Values: `daylightExposure`, `exposureAdaptation`, `localReflectance`, `standardB
 | `typingPlay(music, bench, words, seat = 1, radius = 1.8, lanes = 3, steps = 10, lives = 3, perWave = 6, streakCap = 10, heats = [ 3, 6 ], respawnSeconds = 1.5, overSeconds = 6, missSeconds = 0.3, keysPerStep = 8, leaveSources = ["gamepad.buttonEast"], restEffect = "caret", missEffect = "shake")` | 'words' is the tiers of the word list, easiest first, every tier the same length and every word lower-case letters no longer than 'typingSpan'. |
 
 Values: `typingSpan`.
+
+## utilities.puck
+
+| Declaration | What it does |
+|---|---|
+| `utilityGrid(name, ports, from, to, supply, demand, capacity, active = null)` | The grid's derived rows and the rule that keeps them. |
+| `shareSupply(grid)` | Serves each port its share of its group's supply: all it demands while the group supplies enough, otherwise its demand scaled by supply over demand, rounded down, so a shortage dims every port of the group alike. |
+| `serveAllOrNothing(grid)` | Serves each port all it demands while its group supplies enough for every port, and nothing otherwise. |
+| `linkReach(from, to, switched, radio, x, y, z, reach, active)` | Switches each link: on while its 'switched' cell is on, and for a radio link (its 'radio' cell on) only while one end's 'reach' covers the other end's position ('x', 'y', 'z'), all in millimetres, the boundary included. |
 
 ## vehicle.puck
 

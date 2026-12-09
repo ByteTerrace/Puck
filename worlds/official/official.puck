@@ -31,7 +31,6 @@ import "../standard/benchmark"
 import "../standard/visitors"
 import "../gallery/building/layout"
 import "../gallery/building/root"
-import "../games/chess-types"
 import "../gallery/painting-room"
 import "../gallery/route"
 

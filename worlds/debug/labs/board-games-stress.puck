@@ -3,7 +3,7 @@
 // station (../game-stations.puck): the twelve play one set of rules, each with its own state, piece bodies, topology and
 // search job, and a move at one station never restarts another's search (a search job judges its own station's bindings
 // alone, and restarts only when a row they read changes). Every station's computer plays both sides from its own opening
-// (../../games/chess-station.puck's `autoplay`), so all twelve lift pieces, settle and judge continuously, 384 rigid
+// (../../standard/games/chess/station.puck's `autoplay`), so all twelve lift pieces, settle and judge continuously, 384 rigid
 // piece bodies in all; a game that stops passing turns (a draw limit, a mate) is set up afresh, every body standing on
 // its starting square again. The stations open in four groups of three, eight ticks apart, so the worst tick sees three
 // stations changing together.
@@ -25,7 +25,6 @@ import "../still-noon"
 import "../../standard/skies"
 import "../../standard/inputs"
 import "../../gallery/game-stations"
-import "../../games/chess-types"
 
 metadata {
   title: "Board games stress lab"

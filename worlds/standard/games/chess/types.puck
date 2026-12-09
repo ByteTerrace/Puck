@@ -1,0 +1,29 @@
+// The vocabulary of chess: a piece code's magnitude (its sign is its side), a move's kind (the rules' `kind` cell of
+// `chessMoveOf`) and the side to move (`chessTurn`). A module library: the rules import it (rules.puck), so a world that
+// imports the rules has it too, and a world that wants only the vocabulary imports it alone. Either way a world names the
+// members in its own rows and rules (`slot promoteTo: PieceKind = Queen`, `chessTurn0 == White`).
+//
+//   import "../standard/games/chess/types"
+
+enum PieceKind {
+  None
+  Pawn
+  Knight
+  Bishop
+  Rook
+  Queen
+  King
+}
+
+enum MoveKind {
+  Illegal
+  Quiet
+  Capture
+  EnPassant
+  Castle
+}
+
+enum TurnColor {
+  White
+  Black
+}
