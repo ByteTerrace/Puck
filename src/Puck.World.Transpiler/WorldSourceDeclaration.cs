@@ -10,8 +10,9 @@ namespace Puck.World.Transpiler;
 /// (<see cref="WorldCompilation.DocumentNames"/>), and the lowering admits exactly the worlds read here, so the two
 /// never disagree.</summary>
 /// <param name="EmitsDocument">Whether the source emits a document. A module library does not: it names no schema and
-/// no basis, declares no world, hands over at least one <c>let</c>, <c>template</c>, <c>test</c> or un-faceted <c>export</c>, and every
-/// statement at its top level is one of those or an <c>import</c>, none of which reaches the document it is written
+/// no basis, declares no world, hands over at least one <c>let</c>, <c>template</c>, <c>test</c>, <c>enum</c> or
+/// un-faceted <c>export</c>, and every statement at its top level is one of those or an <c>import</c>, none of which
+/// reaches the document it is written
 /// in; the sources importing it carry what it defines. A library may import only other libraries: a document it
 /// imported would compose into nothing, and the import walk refuses it
 /// (<see cref="Puck.Transpiler.Modules.ModuleResolver"/>). A source of imports alone hands over nothing of its own,
@@ -44,7 +45,9 @@ public sealed record WorldSourceDeclaration(bool EmitsDocument, IReadOnlyList<st
                 case ImportNode:
                     imports = true;
                     break;
-                case LetNode or TemplateNode or TestDeclarationNode or ExportNode { FacetExplicit: false }:
+                // An enum a source declares at its top level, under a written name, is vocabulary it hands its importers,
+                // as it hands them its templates (ModuleResolver collects it beside them).
+                case LetNode or TemplateNode or TestDeclarationNode or ExportNode { FacetExplicit: false } or EnumDeclarationNode { NameExpression: null }:
                     hands = true;
                     break;
                 case ErrorStatementNode:

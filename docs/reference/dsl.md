@@ -206,10 +206,12 @@ included, compiles to the fraction in lowest terms), and structured traits (`dom
 and `WorldDecompiler` prints every representable row back as sugar.
 The word after `:` can also name an enum. `slot left: Element = Air` is an `Int` row whose cells are `Element`'s members,
 and every enum a world document declares reaches its `state.enums`. A document reads the enums carried by its
-composed document imports before it lowers its own declarations and rules. Put shared enums in a
-document fragment and import it wherever its types and members are used. For example, an importer of a fragment that
-declares `Element` can write `slot left: Element = Element.Air`. The fragment supplies the runtime definition in
-`state.enums`. A row or a record field naming an enum the composed world's `state.enums` does not hold is PUCK119, drawn
+composed document imports, and the enums its library imports hand it, before it lowers its own declarations and
+rules. Put shared enums at the top level of a library, beside the templates that name them, and import the library
+wherever its types and members are used: a library hands its enums to its importers as it hands them its templates,
+through any chain of library imports and under any alias. For example, an importer of a library that declares `Element`
+can write `slot left: Element = Element.Air`, and the importing world carries the runtime definition in `state.enums`.
+An enum declared in a document's `state` block travels to the documents that compose it in the same way. A row or a record field naming an enum the composed world's `state.enums` does not hold is PUCK119, drawn
 once by the validation of the composed world at the line that names it, and `table cards: Card` naming a record is
 PUCK107, since a table of records is a `pool`. Every refusal the validation of a composed world draws lands on the
 source's own line: the validator's path indexes the composed document, where an import's rows come first, and it is traced back into the source's own document before it is read against the source map.

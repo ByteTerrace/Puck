@@ -222,6 +222,44 @@ public sealed class ModuleExpansionTests {
 
         Assert.Contains(collection: refused.Diagnostics, filter: static diagnostic => diagnostic.Message.Contains(comparisonType: StringComparison.Ordinal, value: "'wanted'"));
     }
+    // An enum is a declaration a library hands over beside its templates: through a library that imports it and under an
+    // alias, the root names its members in its own rows' defaults and carries it once in state.enums.
+    [Fact]
+    public void ALibrarysEnumsReachItsImportersThroughOtherLibrariesAndAliases() {
+        using var directory = new TemporaryDirectory(prefix: "puck-module-enum-");
+
+        var rootPath = Path.Combine(path1: directory.RootPath, path2: "root.puck");
+
+        File.WriteAllText(contents: "enum Piece {\n    None\n    Pawn\n    Queen\n}", path: Path.Combine(path1: directory.RootPath, path2: "vocabulary.puck"));
+        File.WriteAllText(contents: "import \"vocabulary\"\ntemplate rulesState() {\n    slot promoted: Piece = Piece.Pawn\n}", path: Path.Combine(path1: directory.RootPath, path2: "rules.puck"));
+        File.WriteAllText(contents: """
+            schema: "puck.world.definition.v1"
+
+            import "rules" as chess
+            state {
+                world {
+                    chess.rulesState()
+                    slot wanted: Piece = Queen
+                }
+            }
+            """, path: rootPath);
+
+        var vocabulary = WorldCompileSession.Shared.CompileFile(Path.Combine(path1: directory.RootPath, path2: "vocabulary.puck"), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(condition: vocabulary.EmitsDocument);
+
+        var composed = WorldCompileSession.Shared.CompileFile(rootPath, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(condition: composed.Diagnostics.HasErrors, userMessage: composed.Diagnostics.FormatReport(""));
+        var state = Assert.IsType<JsonObject>(@object: composed.RequireJson()["state"]);
+        var piece = Assert.Single(collection: Assert.IsType<JsonArray>(@object: state["enums"]));
+
+        Assert.Equal("Piece", piece!["name"]!.ToString());
+        var rows = Assert.IsType<JsonArray>(@object: state["world"]).ToDictionary(keySelector: static row => row!["name"]!.ToString(), elementSelector: static row => row!);
+
+        Assert.Equal(1L, rows["promoted"]["value"]!.GetValue<long>());
+        Assert.Equal(2L, rows["wanted"]["value"]!.GetValue<long>());
+    }
     [Fact]
     public void ASourceOfImportsAloneIsAFragmentAndALibraryWithDeclarationsImportingADocumentIsStillRefused() {
         using var directory = new TemporaryDirectory(prefix: "puck-module-import-fragment-");
