@@ -39,7 +39,7 @@ public static class WorldSourceEdits {
 
         // A changed value is first rewritten where its text is, which may be a `let` its node reads; when that text
         // writes another node too, the value is written at its own node instead.
-        foreach (var inPlace in (bool[])[false, true]) {
+        foreach (var inPlace in ((bool[])[false, true])) {
             var plan = new Plan(inPlace: inPlace, original: original, own: own, source: source, sourcePath: sourcePath);
 
             foreach (var changed in Changes(before: original.Json, after: target, pointer: string.Empty)) {
@@ -70,19 +70,20 @@ public static class WorldSourceEdits {
 
         // One changed pointer; `target` holds what the source must lower to there.
         public bool TryChange(string changed, JsonObject target, out string reason) {
-            // State table shorthand maps the declaration rather than each seed; use that declaration's printer.
-            // A body generator has no seed spans to preserve, so it must not be replaced with a flat data table.
+            // A state table's seeds map onto its declaration rather than one node a seed, so a changed seed rewrites the
+            // table's cell body. A generated body (an initializer, a family, a compile-time for) has no seeds to keep.
             const string WorldRows = "/state/world/";
-            var cellsAt = changed.StartsWith(WorldRows, StringComparison.Ordinal)
-                ? changed.IndexOf("/cells", WorldRows.Length, StringComparison.Ordinal) : -1;
-            if (cellsAt >= 0 && m_entries.TryGetValue(changed[..cellsAt], out var tableOrigin) &&
-                SyntaxWalk.PathAt(own, tableOrigin.Span.Offset).OfType<StateTableDeclarationNode>().LastOrDefault() is { } table) {
-                if (table.Initializer is not null || table.FamilySize is not null || table.FamilyMembers is not null ||
-                    table.Cells.Any(static cell => cell is not StateCellEntryNode)) {
+            var cellsAt = (changed.StartsWith(comparisonType: StringComparison.Ordinal, value: WorldRows)
+                ? changed.IndexOf("/cells", WorldRows.Length, StringComparison.Ordinal) : -1);
+
+            if ((cellsAt >= 0) && m_entries.TryGetValue(key: changed[..cellsAt], value: out var tableOrigin) &&
+                (SyntaxWalk.PathAt(own, tableOrigin.Span.Offset).OfType<StateTableDeclarationNode>().LastOrDefault() is { } table)) {
+                if ((table.Initializer is not null) || (table.FamilySize is not null) || (table.FamilyMembers is not null) ||
+                    table.Cells.Any(predicate: static cell => (cell is not StateCellEntryNode))) {
                     reason = $"state table '{table.Name}' is generated; nothing written";
                     return false;
                 }
-                changed = changed[..cellsAt];
+                return TryCells(table: table, pointer: changed[..cellsAt], target: target, reason: out reason);
             }
 
             if ((At(root: original.Json, pointer: changed) is JsonArray before) && (At(pointer: changed, root: target) is JsonArray after) &&
@@ -149,6 +150,38 @@ public static class WorldSourceEdits {
             m_edits.Add(item: new Edit(Pointer: pointer, Span: origin.Span, Text: replacement.Replace(comparisonType: StringComparison.Ordinal, newValue: ("\n" + indent), oldValue: "\n")));
             return true;
         }
+
+        // Rewrites a table's cell body from the target, leaving the declaration's own text (its kind, bounds and modifiers
+        // as the author wrote them) as it stands. A table with no body gains one after its header.
+        private bool TryCells(StateTableDeclarationNode table, string pointer, JsonObject target, out string reason) {
+            if (m_edits.Any(predicate: edit => (edit.Pointer == pointer))) {
+                reason = string.Empty;
+                return true;
+            }
+            if (!TryEditable(pointer: pointer, reason: out reason) || !TryReplacement(pointer: pointer, reason: out reason, target: target, text: out var printed)) {
+                return false;
+            }
+            var printedBody = printed.IndexOf(value: '{');
+            // A declaration's span can run on over the trivia after it; the authored text ends at its last character.
+            var declaration = source.AsSpan(start: table.Offset, length: table.Length).TrimEnd();
+            var authoredBody = declaration.IndexOf(value: '{');
+
+            if (printedBody < 0) {
+                reason = $"state table '{table.Name}' printed no cell body; nothing written";
+                return false;
+            }
+            var span = ((authoredBody >= 0)
+                ? new SourceSpan(Offset: (table.Offset + authoredBody), Length: (declaration.Length - authoredBody), Line: 0, Column: 0)
+                : new SourceSpan(Offset: (table.Offset + declaration.Length), Length: 0, Line: 0, Column: 0));
+            var indentStart = (source.LastIndexOf(value: '\n', startIndex: Math.Max(val1: 0, val2: (table.Offset - 1))) + 1);
+            var prefix = source[indentStart..table.Offset];
+            var indent = (prefix.All(predicate: static character => (character is ' ' or '\t')) ? prefix : string.Empty);
+            var body = printed[printedBody..].TrimEnd().Replace(comparisonType: StringComparison.Ordinal, newValue: ("\n" + indent), oldValue: "\n");
+
+            m_edits.Add(item: new Edit(Pointer: pointer, Span: span, Text: ((authoredBody >= 0) ? body : (" " + body))));
+            return true;
+        }
+
         public bool TryApply(out string candidate, out string reason) {
             var builder = new StringBuilder(value: source);
             var previousStart = source.Length;
@@ -198,10 +231,10 @@ public static class WorldSourceEdits {
 
             // The target with each surviving row back at the index it had, so a change inside one is read where the
             // source map has its spans.
-            var aligned = (JsonObject)target.DeepClone();
+            var aligned = ((JsonObject)target.DeepClone());
 
             if (preservesOrder && (At(pointer: Parent(pointer: pointer), root: aligned) is { } holder)) {
-                holder[Segments(pointer: pointer)[^1]] =new JsonArray(items: [.. before.Select(selector: (row, index) => ((matched[index] >= 0) ? after[matched[index]] : row)?.DeepClone())]);
+                holder[Segments(pointer: pointer)[^1]] = new JsonArray(items: [.. before.Select(selector: (row, index) => ((matched[index] >= 0) ? after[matched[index]] : row)?.DeepClone())]);
             }
             for (var index = 0; (index < before.Count); index++) {
                 var next = (preservesOrder ? matched[index] : ((index < after.Count) ? index : -1));
@@ -238,7 +271,7 @@ public static class WorldSourceEdits {
 
                 if ((next < 0) && ((span.Offset + span.Length) > appendAt)) {
                     appendAt = (span.Offset + span.Length);
-                    appendLine = (source[appendAt - 1] == '\n');
+                    appendLine = (source[(appendAt - 1)] == '\n');
                 }
                 m_edits.Add(item: new Edit(Pointer: oldPointer, Span: span, Text: replacement.Replace(comparisonType: StringComparison.Ordinal, newValue: ("\n" + indent), oldValue: "\n")));
             }
@@ -269,8 +302,8 @@ public static class WorldSourceEdits {
 
                         // On the closing line's own start, as lines of their own, when the container closes on a line
                         // of its own; a row removed above ends where they begin.
-                        if ((closeLine > container.Offset) && source.AsSpan(start: closeLine, length: (close - closeLine)).IsWhiteSpace()) {
-                            _ = additions.Remove(startIndex: 0, length: 1).Append(value: '\n');
+                        if ((closeLine > container.Offset) && source.AsSpan(length: (close - closeLine), start: closeLine).IsWhiteSpace()) {
+                            _ = additions.Remove(length: 1, startIndex: 0).Append(value: '\n');
                             appendAt = closeLine;
                         } else {
                             appendAt = close;
@@ -278,7 +311,7 @@ public static class WorldSourceEdits {
                         }
                     }
                 } else if (appendLine) {
-                    _ = additions.Remove(startIndex: 0, length: 1).Append(value: '\n');
+                    _ = additions.Remove(length: 1, startIndex: 0).Append(value: '\n');
                 }
                 if (appendAt < 0) { reason = $"{pointer} has no authored section to append to"; return false; }
                 m_edits.Add(item: new Edit(Pointer: pointer, Span: new SourceSpan(Column: 0, Length: 0, Line: 0, Offset: appendAt), Text: additions.ToString()));
