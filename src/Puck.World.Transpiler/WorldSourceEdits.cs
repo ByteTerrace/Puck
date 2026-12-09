@@ -70,6 +70,21 @@ public static class WorldSourceEdits {
 
         // One changed pointer; `target` holds what the source must lower to there.
         public bool TryChange(string changed, JsonObject target, out string reason) {
+            // State table shorthand maps the declaration rather than each seed; use that declaration's printer.
+            // A body generator has no seed spans to preserve, so it must not be replaced with a flat data table.
+            const string WorldRows = "/state/world/";
+            var cellsAt = changed.StartsWith(WorldRows, StringComparison.Ordinal)
+                ? changed.IndexOf("/cells", WorldRows.Length, StringComparison.Ordinal) : -1;
+            if (cellsAt >= 0 && m_entries.TryGetValue(changed[..cellsAt], out var tableOrigin) &&
+                SyntaxWalk.PathAt(own, tableOrigin.Span.Offset).OfType<StateTableDeclarationNode>().LastOrDefault() is { } table) {
+                if (table.Initializer is not null || table.FamilySize is not null || table.FamilyMembers is not null ||
+                    table.Cells.Any(static cell => cell is not StateCellEntryNode)) {
+                    reason = $"state table '{table.Name}' is generated; nothing written";
+                    return false;
+                }
+                changed = changed[..cellsAt];
+            }
+
             if ((At(root: original.Json, pointer: changed) is JsonArray before) && (At(pointer: changed, root: target) is JsonArray after) &&
                 WorldDocumentBasis.TryFindRowKey(ambiguity: out _, basis: before, key: out var key, overlay: after)) {
                 return TryRows(after: after, before: before, key: key, pointer: changed, reason: out reason, target: target);

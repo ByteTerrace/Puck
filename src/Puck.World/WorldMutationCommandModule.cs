@@ -38,6 +38,7 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
     private static readonly CommandForms WorldUndoForms = CommandForms.Of(verb: "world.undo", "[n]");
     private static readonly CommandForms WorldRedoForms = CommandForms.Of(verb: "world.redo", "[n]");
     private static readonly CommandForms WorldSaveForms = CommandForms.Of(verb: "world.save", "[path]");
+    private static readonly CommandForms WorldSaveStateForms = CommandForms.Of(verb: "world.save.state", "<table> [table...]");
     private static readonly CommandForms WorldLoadForms = CommandForms.Of(verb: "world.load", "<path> [force]");
     private static readonly CommandForms WorldTextForms = CommandForms.Of(verb: "world.text", "[font]");
     private static readonly CommandForms WorldAdmissionForms = CommandForms.Of(verb: "world.admission", "add <row-json>", "remove <domain> [subject]", "pin <subject> <spki-base64>");
@@ -394,53 +395,30 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
             description: $"Writes a SESSION SNAPSHOT of the live world to a file in canonical form (stable member order, invariant numbers, LF newlines, one trailing newline) and compacts the journal (the saved definition becomes the new base, dirty → 0): {WorldSaveForms.Spelling}. The snapshot is the AUTHORED document: the live definition (mutations included), with a moved session lever folded into the section it belongs to when the document authors that section (render levers into render, the master volume into audio, the present target into host, the peer-source default into bodies, magazine selectors into screens) and the host's named machine declarations into machines; a section the document omits stays omitted, and an untouched section is written as authored. No argument writes back to the loaded world file. A .puck target is saved into its source tree: each changed authored node is rewritten in the source that authors it (an import's in the import, a value read from a let in the let), unrelated text is retained, the simulation's state stays as authored, and the recomposed snapshot is proved before writing. A template, compile-time for or module-generated row refuses by name; a generated duplicate requires an authored id. A private-draw source saves its complete live snapshot atomically beside the source, including generated rows. A refused edit can be saved to a JSON target declaring the source as its basis. A target file naming a basis stays a delta: the write is the proved minimal difference over its composed basis chain, and the echo names the preserved basis (or why the save degraded to flat).",
             forms: WorldSaveForms,
             handler: (context, args) => {
-                if (scheduleRoot.RefuseInsideArmedRun(
-                    definition: server.ReadView(context: context).Definition,
-                    verb: "world.save"
-                ) is { } saveArmed) {
-                    return CommandResult.Error(output: saveArmed);
+                var target = ((args.Count >= 1) ? args.Tail(start: 0) : definitionSource.SourcePath);
+
+                return Save(context: context, verb: "world.save", target: target, write: (snapshot, fingerprint) =>
+                    (WorldSaveSnapshot.TryWrite(snapshot, target, definitionSource, server.Compact, machineCatalog, fingerprint, out var result), result));
+            }
+        );
+        yield return CommandDefinition.WithWireArgs(
+            audience: CommandAudience.Host,
+            bindability: CommandBindability.Unbindable,
+            name: "world.save.state",
+            description: $"Writes the live cells of the named state tables into the loaded .puck source as their seeds, and nothing else: no other state, section or session lever is saved, and the journal is not compacted, so the edits stay undoable: {WorldSaveStateForms.Spelling}. Each table must be a plain data table (kind, bounds, capacity, overflow and cells only) authored in the loaded root, whose shape is unchanged since the source loaded; a table an import, a template, a compile-time for, an initializer or a family declares, a rule-owned or host-owned row, and a computed row refuse by name. A source with private draws refuses. Run world.reload after editing the table's declaration on disk.",
+            forms: WorldSaveStateForms,
+            handler: (context, args) => {
+                var target = definitionSource.SourcePath;
+
+                if ((args.Count == 0) || !target.EndsWith(value: ".puck", comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                    return CommandResult.Error(output: $"[world.save.state: name one or more tables of a world loaded from a .puck source — {WorldSaveStateForms.Spelling}]");
                 }
+                var tables = new HashSet<string>(comparer: StringComparer.Ordinal);
 
-                var target = ((args.Count >= 1)
-                    ? args.Tail(start: 0)
-                    : definitionSource.SourcePath
-                );
+                for (var index = 0; (index < args.Count); index++) { _ = tables.Add(item: args[index].ToString()); }
 
-                // The same EVERY-section hold world.load and world.undo pass, and for the same two reasons rather than
-                // for symmetry's sake: the file this writes IS a loadable world document carrying every section, so
-                // authoring one confers exactly what loading one does; and Compact() destroys the journal that
-                // world.undo is gated on. Without this, revoking a section refuses that section's mutations while a
-                // save still serializes the live values of that very section to disk — the revoke would hold live and
-                // leak durably.
-                if (!server.Grants.AllowsAllSections(
-                    principal: context.Principal,
-                    capability: WorldCapability.Mutate,
-                    deniedSection: out var savedSection,
-                    denial: out var saveVerdict
-                )) {
-                    return CommandResult.Error(output: $"[world.save: console cannot mutate every section (section:{savedSection.ToString().ToLowerInvariant()} — {saveVerdict.DescribeDenial()}) — a save writes every section and compacts the journal; nothing written]");
-                }
-
-                try {
-                    // The same completed-tick derivation WorldStateCommandModule's own read-backs use (NextInputTick
-                    // is m_lastCompletedTick + 1, and Step is its one writer) — the instant every cycling/dynamics
-                    // state cell settles at in the snapshot.
-                    var snapshot = WorldSaveSnapshot.Compose(
-                        audio: audioDirector,
-                        bindingBar: bindingBarVisibility,
-                        pacing: pacing,
-                        render: renderSettings,
-                        server: server,
-                        tick: (server.NextInputTick - 1UL)
-                    );
-
-                    return WorldSaveSnapshot.TryWrite(snapshot, target, definitionSource, server.Compact, machineCatalog,
-                        WorldBootComposition.MachineCatalogFingerprint(machineCatalog), out var result)
-                        ? new CommandResult(Output: $"[world.save: {result}]")
-                        : CommandResult.Error(output: $"[world.save: {result}]");
-                } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidDataException or System.Text.Json.JsonException)) {
-                    return CommandResult.Error(output: $"[world.save: could not write {target} ({exception.Message})]");
-                }
+                return Save(context: context, verb: "world.save.state", target: target, write: (snapshot, fingerprint) =>
+                    (WorldSaveSnapshot.TryWriteStateRows(snapshot, target, tables, definitionSource, machineCatalog, fingerprint, out var result), result));
             }
         );
         yield return CommandDefinition.WithWireArgs(
@@ -753,6 +731,42 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
     }
 
     // world.admission's edit forms, each composed into its one mutation; the mutation door decides who may apply it.
+    // The two save verbs' shared door. Writing a loadable world file confers what loading one does, so both take the
+    // EVERY-section hold world.load and world.undo pass: without it, revoking a section refuses that section's mutations
+    // while a save still writes its live values to disk, and the revoke holds live but leaks durably. world.save also
+    // compacts the journal world.undo is gated on.
+    private CommandResult Save(CommandContext context, string verb, string target, Func<WorldDefinition, string, (bool Saved, string Output)> write) {
+        if (scheduleRoot.RefuseInsideArmedRun(definition: server.ReadView(context: context).Definition, verb: verb) is { } armed) {
+            return CommandResult.Error(output: armed);
+        }
+        if (!server.Grants.AllowsAllSections(
+            principal: context.Principal,
+            capability: WorldCapability.Mutate,
+            deniedSection: out var section,
+            denial: out var verdict
+        )) {
+            return CommandResult.Error(output: $"[{verb}: console cannot mutate every section (section:{section.ToString().ToLowerInvariant()} — {verdict.DescribeDenial()}) — nothing written]");
+        }
+
+        try {
+            // The same completed-tick derivation WorldStateCommandModule's own read-backs use (NextInputTick is
+            // m_lastCompletedTick + 1, and Step is its one writer): the instant every cycling or dynamics state cell
+            // settles at in the snapshot.
+            var snapshot = WorldSaveSnapshot.Compose(
+                audio: audioDirector,
+                bindingBar: bindingBarVisibility,
+                pacing: pacing,
+                render: renderSettings,
+                server: server,
+                tick: (server.NextInputTick - 1UL)
+            );
+            var (saved, output) = write(snapshot, WorldBootComposition.MachineCatalogFingerprint(machineCatalog));
+
+            return (saved ? new CommandResult(Output: $"[{verb}: {output}]") : CommandResult.Error(output: $"[{verb}: {output}]"));
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidDataException or System.Text.Json.JsonException)) {
+            return CommandResult.Error(output: $"[{verb}: could not write {target} ({exception.Message})]");
+        }
+    }
     private CommandResult SubmitAdmission(CommandContext context, in WireArgs args) {
         WorldMutation mutation;
 

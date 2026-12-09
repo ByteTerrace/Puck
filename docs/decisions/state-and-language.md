@@ -749,7 +749,11 @@ work and its order are [S9](../plans/state-and-language.md#s9--the-authoring-con
   keeps `let`, `for` and modules. That work decided P1's printer: a save prints
   only changed values and new authored rows, so the decompiler's read-back of
   generated rows (ground, test, composition links) went, and P1 now covers the
-  constructs that write authored rows. The printer wraps long lines.
+  constructs that write authored rows. The printer wraps long lines. A save
+  keeps the simulation's state as authored, so promoting live cells to seeds is
+  its own verb: `world.save.state <table>...` writes only the named plain data
+  tables the loaded root authors, and refuses a generated, imported or computed
+  one by name.
 - **`sql { }` is deleted.** It is a second spelling of rows and rules that never
   printed back.
 

@@ -30,12 +30,30 @@ internal static class WorldSaveSnapshot {
                 ? $", imports: {imports.Count.ToString(CultureInfo.InvariantCulture)}" : note.Length > 0 ? $", {note}" : string.Empty;
             result = $"{target} ({bytes} bytes{derivation})";
         }
+        Publish(source: source, target: target, result: ref result);
+        compact();
+        return true;
+    }
+
+    /// <summary>Writes the live cells of the named state tables into the loaded <c>.puck</c> source as their seeds
+    /// (<see cref="WorldSourceSave.TrySaveStateRows"/>), compacting nothing.</summary>
+    internal static bool TryWriteStateRows(WorldDefinition snapshot, string target, IReadOnlySet<string> tables, WorldDefinitionSource source,
+        WorldMachineCatalog catalog, string catalogFingerprint, out string result) {
+        if (!WorldSourceSave.TrySaveStateRows(definition: snapshot, path: target, rows: tables, catalog: catalog, catalogFingerprint: catalogFingerprint,
+            bytesWritten: out var bytes, written: out var sources, reason: out result)) {
+            return false;
+        }
+        result = sources.Count == 0 ? $"{target} (unchanged)" : $"{target} ({bytes} bytes in {string.Join(", ", sources.Select(WorldDocumentLabel.Of))})";
+        Publish(source: source, target: target, result: ref result);
+        return true;
+    }
+
+    // A composition staged for the session saves through its staged copy: the saved document takes what was written.
+    private static void Publish(WorldDefinitionSource source, string target, ref string result) {
         if (source.CompositionOrigin is { } composition && Puck.Abstractions.PuckPaths.Comparer.Equals(Path.GetFullPath(target), composition.StagedPath)) {
             Puck.Confinement.AtomicFile.WriteAllBytesDurably(composition.SavedDocument, File.ReadAllBytes(target));
             result = Puck.Abstractions.PuckPaths.Normalize(composition.SavedDocument);
         }
-        compact();
-        return true;
     }
 
     /// <summary>Composes the save snapshot of <paramref name="server"/>'s live definition.</summary>

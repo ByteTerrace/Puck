@@ -49,7 +49,30 @@ public static class WorldSourceSave {
     /// <param name="catalogFingerprint">The machine metadata fingerprint used during composition.</param>
     /// <param name="catalog">The host's machine validation catalog.</param>
     /// <returns>Whether the sources were verified and written.</returns>
-    public static bool TrySave(WorldDefinition definition, string path, out long bytesWritten, out IReadOnlyList<string> written, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null) {
+    public static bool TrySave(WorldDefinition definition, string path, out long bytesWritten, out IReadOnlyList<string> written, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null) =>
+        TrySaveCore(definition, path, out bytesWritten, out written, out reason, catalogFingerprint, catalog, sourceRows: null);
+
+    /// <summary>Writes the live cells of the named state tables into the loaded source as their seeds, and nothing else:
+    /// each must be a plain data table authored in <paramref name="path"/> itself whose shape (kind, bounds, capacity,
+    /// overflow) still matches the live row. The recomposed document is proved as <see cref="TrySave(WorldDefinition, string, out long, out IReadOnlyList{string}, out string, string, IMachineValidationCatalog?)"/>
+    /// proves it before anything is written.</summary>
+    /// <param name="definition">The live snapshot whose state the cells are read from.</param>
+    /// <param name="path">The loaded <c>.puck</c> root.</param>
+    /// <param name="rows">The tables to write.</param>
+    /// <param name="bytesWritten">The bytes written.</param>
+    /// <param name="written">The sources written.</param>
+    /// <param name="reason">Why nothing was written, or empty.</param>
+    /// <param name="catalogFingerprint">The machine metadata fingerprint used during composition.</param>
+    /// <param name="catalog">The host's machine validation catalog.</param>
+    /// <returns>Whether the sources were verified and written.</returns>
+    public static bool TrySaveStateRows(WorldDefinition definition, string path, IReadOnlySet<string> rows,
+        out long bytesWritten, out IReadOnlyList<string> written, out string reason, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null) {
+        ArgumentNullException.ThrowIfNull(rows);
+        return TrySaveCore(definition, path, out bytesWritten, out written, out reason, catalogFingerprint, catalog, sourceRows: rows);
+    }
+
+    private static bool TrySaveCore(WorldDefinition definition, string path, out long bytesWritten, out IReadOnlyList<string> written,
+        out string reason, string catalogFingerprint, IMachineValidationCatalog? catalog, IReadOnlySet<string>? sourceRows) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: path);
         bytesWritten = 0;
@@ -61,6 +84,13 @@ public static class WorldSourceSave {
         var target = JsonNode.Parse(snapshot)!.AsObject();
         var save = WorldDefinitionFileSource.SourceSavePath(path);
         var basisName = Path.GetFileName(save)[..^".world.json".Length];
+        if (sourceRows is not null) {
+            reason = (sourceRows.Count == 0) ? "name at least one table"
+                : !File.Exists(path: path) ? $"{path} does not exist; seeds are written into the loaded source"
+                : privateDraws ? "a source with private draws saves its whole snapshot; seeds are not written into it"
+                : string.Empty;
+            if (reason.Length != 0) { return false; }
+        }
         if (!File.Exists(path: path)) {
             if (privateDraws) {
                 // A new entry imports the complete snapshot without asking the decompiler to invent generated names.
@@ -101,16 +131,20 @@ public static class WorldSourceSave {
             return false;
         }
 
-        KeepAuthoredSimulation(authored: canonical!, target: target);
-
-        var delta = WorldDocumentBasis.Diff(basis: canonical!, target: target);
-
-        if (!WorldDocumentBasis.TryMerge(basis: before!, composed: out var after, overlay: delta, reason: out reason, origins: origins)) {
-            return false;
-        }
-
-        if (!new SourceTree(origins: origins, root: root, sources: sources).TryApply(now: after, old: before, pointer: string.Empty, reason: out reason)) {
-            return false;
+        if (sourceRows is null) {
+            KeepAuthoredSimulation(authored: canonical!, target: target);
+            var delta = WorldDocumentBasis.Diff(basis: canonical!, target: target);
+            if (!WorldDocumentBasis.TryMerge(basis: before!, composed: out var after, overlay: delta, reason: out reason, origins: origins) ||
+                !new SourceTree(origins: origins, root: root, sources: sources).TryApply(now: after, old: before, pointer: string.Empty, reason: out reason)) {
+                return false;
+            }
+        } else {
+            var live = target;
+            target = (JsonObject)canonical!.DeepClone();
+            if (!TryPromoteStateRows(root.Document, target, live, sourceRows, out var changed, out reason)) {
+                return false;
+            }
+            root.Edited = changed;
         }
 
         var edited = sources.Values.Where(predicate: static source => source.Edited).OrderBy(comparer: PuckPaths.Comparer, keySelector: static source => source.Path).ToArray();
@@ -139,6 +173,54 @@ public static class WorldSourceSave {
         reason = string.Empty;
         return true;
     }
+
+    private static bool TryPromoteStateRows(JsonObject root, JsonObject authored, JsonObject live, IReadOnlySet<string> names, out bool changed, out string reason) {
+        changed = false;
+        static Dictionary<string, JsonObject> Tables(JsonObject document) =>
+            ((document["state"]?["world"] as JsonArray)?.OfType<JsonObject>() ?? [])
+                .ToDictionary(static row => row["name"]!.GetValue<string>(), StringComparer.Ordinal);
+
+        var local = Tables(root);
+        var seeds = Tables(authored);
+        var snapshot = Tables(live);
+        foreach (var name in names.Order(StringComparer.Ordinal)) {
+            if (!local.TryGetValue(name, out var localRow) || !seeds.TryGetValue(name, out var seed) || !snapshot.TryGetValue(name, out var current)) {
+                reason = $"state row '{name}' is not a live table authored in the loaded root";
+                return false;
+            }
+            if (!PlainTable(seed) || !PlainTable(current, live: true)) {
+                reason = $"state row '{name}' is not a plain editable int, fixed, bool or text table";
+                return false;
+            }
+
+            // Compare the row contract in both directions. A disk edit to the table's bounds, kind or capacity must
+            // not silently absorb values captured against the old contract.
+            var currentShape = (JsonObject)current.DeepClone();
+            var seedShape = (JsonObject)seed.DeepClone();
+            currentShape.Remove("cells");
+            currentShape.Remove("cellSlots");
+            currentShape.Remove("reservedCapacity");
+            seedShape.Remove("cells");
+            if (!JsonNode.DeepEquals(currentShape, seedShape)) {
+                reason = $"state row '{name}' changed shape; reload before saving its cells";
+                return false;
+            }
+            if (!JsonNode.DeepEquals(seed["cells"], current["cells"])) {
+                Keep(authored: current, target: seed, name: "cells");
+                Keep(authored: current, target: localRow, name: "cells");
+                changed = true;
+            }
+        }
+        reason = string.Empty;
+        return true;
+    }
+
+    private static bool PlainTable(JsonObject row, bool live = false) =>
+        row["capacity"] is not null && (row["kind"]?.GetValue<string>() is "Int" or "Fixed" or "Bool" or "Text") &&
+        row.All(member => (member.Key is "name" or "kind" or "min" or "max" or "capacity" or "overflow" or "cells") ||
+            (live && (member.Key is "cellSlots" or "reservedCapacity"))) &&
+        (row["cells"] is not JsonArray cells ||
+            cells.All(static cell => cell is JsonObject data && data.All(static member => member.Key is "key" or "value")));
 
     // A source writes the world as it starts, so what the simulation writes keeps its authored value: the `state`
     // section, and the response mask (`holding`) the sweep writes on a placement row from that state.
