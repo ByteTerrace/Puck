@@ -56,6 +56,7 @@ internal static class ConstructCorpus {
         ["transform/observe"] = Transform(call: "observe(row: deck)"),
         ["transform/transfer"] = Transform(call: "transfer(from: deck, to: bag)"),
         ["transform/copyRow"] = Transform(call: "copyRow(row: bag, from: deck)"),
+        ["transform/components"] = Transform(call: "components(members: deck, from: bag, to: deck, labels: bag, sums: [{ of: deck, into: bag, held: deck }], active: deck, changed: bag, revision: hp)"),
         ["transform/solveFinite"] = Transform(call: "solveFinite(variables: [{ into: hp, domain: 3 }], relations: [])"),
         ["transform/setRay"] = Transform(call: "setRay(row: deck, from: a, direction: north, pattern: p, value: 1)"),
         ["transform/pushRay"] = Transform(call: "pushRay(pool: tokens, cell: cell, value: kind, from: mover.cell, topology: board, direction: east, pattern: pushable, pushPattern: push, stopPattern: stop, empty: 0)"),
