@@ -145,6 +145,23 @@ struct SdfViewsEdgeEntry {
     float4 face;
     float3 ray;
 };
+SdfViewsEdgeEntry sdfViewsEdgeEntryBasis(float3 baseDir, float3 stepX, float3 stepY, int2 origin, uint entry) {
+    SdfViewsEdgeEntry read;
+
+    read.t = sdfViewsEdgeDepth(entry);
+    read.keys = sdfViewsEdgeKeys(entry);
+    read.face = float4(0.0, 0.0, 0.0, 0.0);
+    read.ray = float3(0.0, 0.0, 0.0);
+    if (read.t >= 0.0) {
+        uint2 at = uint2((entry % SDF_VIEWS_EDGE_TILE_EDGE), (entry / SDF_VIEWS_EDGE_TILE_EDGE));
+        float2 coord = (float2(origin + int2(at)) + 0.5);
+
+        read.face = sdfViewsEdgeFace(entry);
+        read.ray = normalize((baseDir + (coord.x * stepX)) + (coord.y * stepY));
+    }
+
+    return read;
+}
 SdfViewsEdgeEntry sdfViewsEdgeEntryAt(ViewportData view, int2 origin, float2 invDims, uint entry) {
     SdfViewsEdgeEntry read;
 
@@ -385,15 +402,18 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
             if (all(pixel >= 0) && all(pixel < dims)) {
                 uint record = worldVisibilityRecord(uint2(pixel), p.viewIndex);
                 float t = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
-                uint normal = sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord];
-                // The curvature's half with its sign and a NaN cleared, as max(curvature, 0) clears them.
-                uint curvature = (f32tof16(max(f16tof32(sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord] & 0xFFFFu), 0.0)) & 0x7FFFu);
-                uint2 keys = sdfVisibilityEdgeKeys(record);
 
-                // A miss records the far distance.
-                words = ((t < p.farDistance)
-                    ? uint4(asuint(t), normal, (keys.x | (curvature << SDF_VISIBILITY_MATERIAL_BITS)), keys.y)
-                    : uint4(asuint(SdfViewsEdgeMiss), SDF_VISIBILITY_ZERO_NORMAL, 0u, 0u));
+                // A miss records the far distance; skip normal, curvature and edge-key loads on sky pixels.
+                if (t < p.farDistance) {
+                    uint normal = sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord];
+                    // The curvature's half with its sign and a NaN cleared, as max(curvature, 0) clears them.
+                    uint curvature = (f32tof16(max(f16tof32(sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord] & 0xFFFFu), 0.0)) & 0x7FFFu);
+                    uint2 keys = sdfVisibilityEdgeKeys(record);
+
+                    words = uint4(asuint(t), normal, (keys.x | (curvature << SDF_VISIBILITY_MATERIAL_BITS)), keys.y);
+                } else {
+                    words = uint4(asuint(SdfViewsEdgeMiss), SDF_VISIBILITY_ZERO_NORMAL, 0u, 0u);
+                }
             }
 
             uint base = (SDF_VIEWS_EDGE_ENTRY_WORDS * index);
@@ -412,13 +432,20 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
     GroupMemoryBarrierWithGroupSync();
 
     float2 invDims = (1.0 / float2(dims));
+    float tanHalfFov = p.view.right.w;
+    float aspect = p.view.up.w;
+    float3 baseDir = ((p.view.forward.xyz + (((-aspect * tanHalfFov) + p.view.lens.y) * p.view.right.xyz)) + ((tanHalfFov + p.view.lens.z) * p.view.up.xyz));
+    float3 stepX = (((2.0 * aspect * tanHalfFov) * invDims.x) * p.view.right.xyz);
+    float3 stepY = (((-2.0 * tanHalfFov) * invDims.y) * p.view.up.xyz);
     uint column = (first % SDF_VIEWS_EDGE_TILE_EDGE);
     uint top = ((first / SDF_VIEWS_EDGE_TILE_EDGE) * SDF_VIEWS_EDGE_SEED_ROWS);
-    SdfViewsEdgeEntry entry = sdfViewsEdgeEntryAt(p.view, origin, invDims, ((top * SDF_VIEWS_EDGE_TILE_EDGE) + column));
+    SdfViewsEdgeEntry entry = sdfViewsEdgeEntryBasis(baseDir, stepX, stepY, origin, ((top * SDF_VIEWS_EDGE_TILE_EDGE) + column));
+    uint downM0 = 0u, downM1 = 0u, downM2 = 0u, downM3 = 0u, downM4 = 0u, downAny = 0u;
     bool marked = false;
 
     // A lane seeds a run of one column's entries, each with the entry across and the entry below it, so the entry below
-    // is the next one's and every entry it holds is read once. Both pairs' classes are decided before either marks.
+    // is the next one's and every entry it holds is read once. Vertical edge masks accumulate into scalar registers
+    // for the lane's single column and flush once after the run.
     [loop]
     for (uint run = 0u; (run < SDF_VIEWS_EDGE_SEED_ROWS); run++) {
         uint row = (top + run);
@@ -428,20 +455,37 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
         uint down = 0u;
 
         if (column < (SDF_VIEWS_EDGE_TILE_EDGE - 1u)) {
-            across = sdfViewsEdgePair(p.pixelFootprint, entry, sdfViewsEdgeEntryAt(p.view, origin, invDims, (at + 1u)));
+            across = sdfViewsEdgePair(p.pixelFootprint, entry, sdfViewsEdgeEntryBasis(baseDir, stepX, stepY, origin, (at + 1u)));
         }
         if (row < (SDF_VIEWS_EDGE_TILE_EDGE - 1u)) {
-            below = sdfViewsEdgeEntryAt(p.view, origin, invDims, (at + SDF_VIEWS_EDGE_TILE_EDGE));
+            below = sdfViewsEdgeEntryBasis(baseDir, stepX, stepY, origin, (at + SDF_VIEWS_EDGE_TILE_EDGE));
             down = sdfViewsEdgePair(p.pixelFootprint, entry, below);
         }
         sdfViewsEdgeMark(row, column, across);
-        sdfViewsEdgeMark((SDF_VIEWS_EDGE_TILE_EDGE + column), row, down);
+        if (down != 0u) {
+            uint bit = (1u << row);
+            if ((down & (1u << 0u)) != 0u) { downM0 |= bit; }
+            if ((down & (1u << 1u)) != 0u) { downM1 |= bit; }
+            if ((down & (1u << 2u)) != 0u) { downM2 |= bit; }
+            if ((down & (1u << 3u)) != 0u) { downM3 |= bit; }
+            if ((down & (1u << 4u)) != 0u) { downM4 |= bit; }
+            downAny |= bit;
+        }
         marked = (marked || ((across | down) != 0u));
         entry = below;
     }
-    // A lane that marked any pair says so once.
-    if (marked) {
-        InterlockedOr(sdfViewsTile[SDF_VIEWS_EDGE_SEEDED_WORD], 1u);
+    if (downAny != 0u) {
+        uint colBase = (SDF_VIEWS_EDGE_MASK_BASE + ((SDF_VIEWS_EDGE_TILE_EDGE + column) * SDF_VIEWS_EDGE_WORDS));
+        if (downM0 != 0u) { InterlockedOr(sdfViewsTile[colBase + 0u], downM0); }
+        if (downM1 != 0u) { InterlockedOr(sdfViewsTile[colBase + 1u], downM1); }
+        if (downM2 != 0u) { InterlockedOr(sdfViewsTile[colBase + 2u], downM2); }
+        if (downM3 != 0u) { InterlockedOr(sdfViewsTile[colBase + 3u], downM3); }
+        if (downM4 != 0u) { InterlockedOr(sdfViewsTile[colBase + 4u], downM4); }
+        InterlockedOr(sdfViewsTile[colBase + SdfEdgeAny], downAny);
+    }
+    // One store per wave with any marked pair.
+    if (WaveActiveAnyTrue(marked) && WaveIsFirstLane()) {
+        sdfViewsTile[SDF_VIEWS_EDGE_SEEDED_WORD] = 1u;
     }
 
     GroupMemoryBarrierWithGroupSync();
@@ -475,6 +519,8 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
 groupshared uint sdfViewsFilterShadowAnd;
 groupshared uint sdfViewsFilterShadowOr;
 groupshared uint sdfViewsFilterTintOr;
+groupshared uint sdfViewsFilterNormalAnd;
+groupshared uint sdfViewsFilterNormalOr;
 groupshared uint sdfViewsFilterOccAnd;
 groupshared uint sdfViewsFilterOccOr;
 
@@ -484,6 +530,11 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
     int2 origin = (int2(p.pixel - lane) - 2);
     int2 dims = int2(worldViewDims(p.view));
     float2 invDims = (1.0 / float2(dims));
+    float tanHalfFov = p.view.right.w;
+    float aspect = p.view.up.w;
+    float3 baseDir = ((p.view.forward.xyz + (((-aspect * tanHalfFov) + p.view.lens.y) * p.view.right.xyz)) + ((tanHalfFov + p.view.lens.z) * p.view.up.xyz));
+    float3 stepX = (((2.0 * aspect * tanHalfFov) * invDims.x) * p.view.right.xyz);
+    float3 stepY = (((-2.0 * tanHalfFov) * invDims.y) * p.view.up.xyz);
     uint tintPlane = (shadows ? sdfVisibilityTintPlane() : 0u);
 
 #if !defined(SDF_VIEWS_FILTER_PASS)
@@ -491,6 +542,8 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
         sdfViewsFilterShadowAnd = 0xFFFFFFFFu;
         sdfViewsFilterShadowOr = 0u;
         sdfViewsFilterTintOr = 0u;
+        sdfViewsFilterNormalAnd = 0xFFFFFFFFu;
+        sdfViewsFilterNormalOr = 0u;
         sdfViewsFilterOccAnd = 0xFFFFFFFFu;
         sdfViewsFilterOccOr = 0u;
     }
@@ -500,6 +553,8 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
     uint laneShadowAnd = 0xFFFFFFFFu;
     uint laneShadowOr = 0u;
     uint laneTintOr = 0u;
+    uint laneNormalAnd = 0xFFFFFFFFu;
+    uint laneNormalOr = 0u;
     uint laneOccAnd = 0xFFFFFFFFu;
     uint laneOccOr = 0u;
 
@@ -522,16 +577,19 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
                 // A miss records the far distance; skip shading, normal, shadow and tint loads on sky misses.
                 if (entryT < p.farDistance) {
                     uint shading = sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord];
-                    float3 direction = cameraRayDirection(p.view, ((float2(pixel) + 0.5) * invDims));
+                    float2 coord = (float2(pixel) + 0.5);
+                    float3 direction = normalize((baseDir + (coord.x * stepX)) + (coord.y * stepY));
 
-                    entry = (p.rayOrigin + (direction * entryT));
-                    occlusion = (shading >> 16u);
+                    entry = (direction * entryT);
+                    occlusion = ((shading >> 16u) & 0x7FFFu);
                     laneOccAnd &= occlusion;
                     laneOccOr |= occlusion;
                     if (shadows) {
                         packedNormal = sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord];
                         word = sdfVisibilityRecordBuffer[record + SdfVisibilityShadowWord];
-                        tintWord = sdfVisibilityRecordBuffer[sdfVisibilityTintWord(tintPlane, record)];
+                        tintWord = (((shading & SdfVisibilityHasTintBit) != 0u) ? sdfVisibilityRecordBuffer[sdfVisibilityTintWord(tintPlane, record)] : 0u);
+                        laneNormalAnd &= packedNormal;
+                        laneNormalOr |= packedNormal;
                         laneShadowAnd &= word;
                         laneShadowOr |= word;
                         laneTintOr |= tintWord;
@@ -540,16 +598,19 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
             }
 
             uint position = (4u * index);
-            uint shadowPair = (SDF_VIEWS_FILTER_SHADOW_BASE + (2u * index));
 
             sdfViewsTile[position] = asuint(entry.x);
             sdfViewsTile[position + 1u] = asuint(entry.y);
             sdfViewsTile[position + 2u] = asuint(entry.z);
             sdfViewsTile[position + 3u] = occlusion;
-            // Store packed octahedral normal (1 word) and unpack only in non-uniform shadow tiles.
-            sdfViewsTile[SDF_VIEWS_FILTER_NORMAL_BASE + index] = packedNormal;
-            sdfViewsTile[shadowPair] = word;
-            sdfViewsTile[shadowPair + 1u] = tintWord;
+            if (shadows) {
+                uint shadowPair = (SDF_VIEWS_FILTER_SHADOW_BASE + (2u * index));
+
+                // Store packed octahedral normal (1 word) and unpack only in non-uniform shadow tiles.
+                sdfViewsTile[SDF_VIEWS_FILTER_NORMAL_BASE + index] = packedNormal;
+                sdfViewsTile[shadowPair] = word;
+                sdfViewsTile[shadowPair + 1u] = tintWord;
+            }
         }
     }
     {
@@ -564,10 +625,14 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
         uint waveAnd = WaveActiveBitAnd(laneShadowAnd);
         uint waveOr = WaveActiveBitOr(laneShadowOr);
         uint waveTint = WaveActiveBitOr(laneTintOr);
+        uint waveNormAnd = WaveActiveBitAnd(laneNormalAnd);
+        uint waveNormOr = WaveActiveBitOr(laneNormalOr);
         if (WaveIsFirstLane()) {
             if (waveAnd != 0xFFFFFFFFu) { InterlockedAnd(sdfViewsFilterShadowAnd, waveAnd); }
             if (waveOr != 0u) { InterlockedOr(sdfViewsFilterShadowOr, waveOr); }
             if (waveTint != 0u) { InterlockedOr(sdfViewsFilterTintOr, waveTint); }
+            if (waveNormAnd != 0xFFFFFFFFu) { InterlockedAnd(sdfViewsFilterNormalAnd, waveNormAnd); }
+            if (waveNormOr != 0u) { InterlockedOr(sdfViewsFilterNormalOr, waveNormOr); }
         }
     }
 
@@ -577,7 +642,7 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
 void sdfViewsFilterTaps(SdfPixel p, bool shadows, bool hit, float3 surfacePoint, float3 normal, float t, out float ambient, out float4 shadowsOut, out float3 tint) {
     uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
     float invTolerance = (1.0 / max((2.0 * (p.pixelFootprint * t)), 1.0e-6));
-    float surfacePlane = dot(surfacePoint, normal);
+    float surfacePlane = dot((surfacePoint - p.rayOrigin), normal);
     float ambientSum = 0.0;
     float weight = 0.0;
     uint shadowAnd = sdfViewsFilterShadowAnd;
@@ -611,6 +676,51 @@ void sdfViewsFilterTaps(SdfPixel p, bool shadows, bool hit, float3 surfacePoint,
         }
         tint = float3(1.0, 1.0, 1.0);
         shadowsOut = ((shadows && hit) ? sdfUnpackShadowVisibility(shadowOr) : float4(1.0, 1.0, 1.0, 1.0));
+        return;
+    }
+
+    // Fast scalar path for single-role (key light) untinted shadow tiles with uniform cascade coverage:
+    // skips 3 unused shadow channels and, on flat surfaces (uniformNormal), all 16 octahedral normal unpacks.
+    bool singleRole = (((shadowAnd & 0xFF00FF00u) == 0xFF00FF00u) && (((shadowAnd ^ shadowOr) & 0x00FF0000u) == 0u));
+    if (singleRole && !hasTint) {
+        bool uniformNormal = (sdfViewsFilterNormalAnd == sdfViewsFilterNormalOr);
+        float invNormalSpan = (1.0 / (SdfViewsShadowNormalHigh - SdfViewsShadowNormalLow));
+        float shadowSumX = 0.0;
+        float shadowWeightX = 0.0;
+
+        if (hit) {
+            [loop]
+            for (uint y = 0u; (y < 4u); y++) {
+                uint rowBase = (((lane.y + y) * SDF_VIEWS_FILTER_WINDOW_EDGE) + lane.x);
+                [unroll]
+                for (uint x = 0u; (x < 4u); x++) {
+                    uint index = (rowBase + x);
+                    uint position = (4u * index);
+                    float occ = f16tof32(sdfViewsTile[position + 3u] & 0xFFFFu);
+                    float3 pos = asfloat(uint3(sdfViewsTile[position], sdfViewsTile[position + 1u], sdfViewsTile[position + 2u]));
+                    float w = ((occ < 0.0) ? 0.0 : saturate(1.0 - (abs(dot(pos, normal) - surfacePlane) * invTolerance)));
+                    uint codeX = (sdfViewsTile[SDF_VIEWS_FILTER_SHADOW_BASE + (2u * index)] & SDF_SHADOW_MASK);
+
+                    ambientSum += (w * occ);
+                    weight += w;
+                    if (codeX != SDF_SHADOW_UNQUERIED) {
+                        float nw = w;
+                        if (!uniformNormal) {
+                            float3 face = sdfVisibilityUnpackNormal(sdfViewsTile[SDF_VIEWS_FILTER_NORMAL_BASE + index]);
+                            nw *= saturate((dot(face, normal) - SdfViewsShadowNormalLow) * invNormalSpan);
+                        }
+                        shadowSumX += (nw * (float(codeX) * (1.0 / float(SDF_SHADOW_SCALE))));
+                        shadowWeightX += nw;
+                    }
+                }
+            }
+        }
+        uint covCode = ((shadowOr >> (2u * SDF_SHADOW_BITS)) & SDF_SHADOW_MASK);
+        float cov0 = ((covCode == SDF_SHADOW_UNQUERIED) ? 1.0 : (float(covCode) * (1.0 / float(SDF_SHADOW_SCALE))));
+
+        ambient = (hit ? (ambientSum / max(weight, 1.0e-4)) : 1.0);
+        tint = float3(1.0, 1.0, 1.0);
+        shadowsOut = float4(((shadowWeightX > 0.0) ? (shadowSumX / shadowWeightX) : 1.0), 1.0, cov0, 1.0);
         return;
     }
 

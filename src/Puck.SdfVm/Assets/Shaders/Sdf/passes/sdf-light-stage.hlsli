@@ -373,7 +373,12 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
                 // material layers' surfaces are traced at the row's, as before.
                 float traced = (programmed ? sdfMaterialGloss(material, shadeMaterial.roughness.xxxx).x : shadeMaterial.roughness);
                 SdfViewsScreenRead screenRead = sdfViewsScreenAt(sdfViewsScreenRead(p, surfacePoint, s.normal, s.t), shadeMaterial.roughness, traced);
-                SdfReflectionShare reflectionShare = sdfViewsReflectionShare(probes, reflectDirection);
+                SdfReflectionShare reflectionShare;
+                reflectionShare.added = float3(0.0, 0.0, 0.0);
+                reflectionShare.sky = 0.0;
+                if (!screenRead.kept || ((screenRead.hit + screenRead.open) < 1.0)) {
+                    reflectionShare = sdfViewsReflectionShare(probes, reflectDirection);
+                }
                 float3 sky = 0.0;
 
                 if (sdfViewsReflectionReadsSky(screenRead, reflectionShare)) {

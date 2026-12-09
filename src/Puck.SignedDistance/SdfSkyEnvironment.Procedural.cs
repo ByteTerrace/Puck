@@ -49,7 +49,37 @@ public static partial class SdfSkyEnvironment {
         }
         return (value / MathF.Max(x: total, y: 1e-6f));
     }
-    private static float Fbm2(Vector2 point, uint seed, uint octaves) => Fbm(new Vector3(value: point, z: 0f), seed, octaves, 0.5f, false);
+    private static float Fbm2(Vector2 point, uint seed, uint octaves) {
+        const uint Mask = (SdfVolume.NoisePeriodCells - 1u);
+        var value = 0f;
+        var amplitude = 0.5f;
+        var total = 0f;
+        var px = point.X;
+        var py = point.Y;
+
+        for (uint octave = 0; (octave < octaves); octave++) {
+            var fx = MathF.Floor(x: px);
+            var fy = MathF.Floor(x: py);
+            var x = (unchecked((uint)((int)fx)) & Mask);
+            var y = (unchecked((uint)((int)fy)) & Mask);
+            var nx = ((x + 1u) & Mask);
+            var ny = ((y + 1u) & Mask);
+            var u = Quintic(f: (px - fx));
+            var v = Quintic(f: (py - fy));
+            var key = unchecked(seed + octave);
+            var sample = float.Lerp(
+                amount: v,
+                value1: float.Lerp(amount: u, value1: Hash(x: x, y: y, z: key), value2: Hash(x: nx, y: y, z: key)),
+                value2: float.Lerp(amount: u, value1: Hash(x: x, y: ny, z: key), value2: Hash(x: nx, y: ny, z: key)));
+
+            value += (amplitude * sample);
+            total += amplitude;
+            px = ((px * 2f) + 17f);
+            py = ((py * 2f) + 17f);
+            amplitude *= 0.5f;
+        }
+        return (value / MathF.Max(x: total, y: 1e-6f));
+    }
     private static Vector4 Noise(SdfSkyNoise noise, float phase, SdfSkyTier tier, Vector3 d) {
         if (noise.Coverage <= 0f) { return Vector4.Zero; }
         var octaves = Math.Clamp(max: 8u, min: 1u, value: noise.Octaves);

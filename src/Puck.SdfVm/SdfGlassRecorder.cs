@@ -138,9 +138,12 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
             // answer written before any shading group reads it.
             var trace = tables.Pipeline(kernel: SdfKernel.GlassReflections);
             var answers = recording.Outputs[m_reflectionsOutput].Buffer!;
+            var arguments = (recording.Arguments ?? throw new InvalidOperationException(message: "The glass shading pass records with no indirect arguments."));
+            var records = (arguments.SizeBytes / ShaderPipelineDispatch.ArgumentBytes);
 
             BindCompute(pipeline: trace, recording: in recording, tables: tables, sets: m_sets);
-            m_shadePlan.RecordIndirect(in recording, trace);
+            recording.Recorder.DispatchIndirect(commandBufferHandle: recording.CommandBuffer, argumentBufferHandle: arguments.BufferHandle,
+                argumentBufferOffset: ((records - SdfWorldPackage.GlassReflectionArgumentsRecord) * ShaderPipelineDispatch.ArgumentBytes));
             recording.Recorder.OrderComputeBuffer(commandBufferHandle: recording.CommandBuffer, bufferHandle: answers.BufferHandle);
         }
         for (var unit = (singleShade ? 0 : -1); unit < selection.Programs.Count; unit++) {

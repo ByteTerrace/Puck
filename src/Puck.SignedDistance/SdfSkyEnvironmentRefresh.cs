@@ -60,16 +60,16 @@ public sealed class SdfSkyEnvironmentRefresh {
             if (!Held) {
                 if (images != m_imageCandidate) { m_hasRendered = false; }
                 m_imageCandidate = images;
+                m_candidateBlock = block;
+                layers.CopyTo(destination: m_candidateLayers);
                 if (images) {
                     m_imageChanged = true;
                 } else {
-                    SdfSkyEnvironment.Render(block: block, layers: layers, map: m_map);
+                    SdfSkyEnvironment.RenderParallel(block: in block, layers: m_candidateLayers, map: m_map);
                     SdfSkyEnvironment.Project(coefficients: m_candidate, map: m_map);
                     Projected = true;
                     m_sinceProjection = 0;
                 }
-                m_candidateBlock = block;
-                layers.CopyTo(destination: m_candidateLayers);
                 m_hasCandidate = true;
             }
         }

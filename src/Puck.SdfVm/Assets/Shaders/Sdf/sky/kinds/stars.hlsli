@@ -42,6 +42,19 @@ float4 sdfSkyStarsLayer(SdfSkyStars stars, SdfSkyLayer layer, SdfSkySample sampl
         return float4(0.0, 0.0, 0.0, 0.0);
     }
 
+    // Reject pixels outside the cell's maximum possible star disc before hashing luminosity, spectrum and twinkle.
+    float2 starUv = lerp(stars.Inset.xx, (1.0 - stars.Inset).xx, float2(((float)h.y * SDF_INV_2POW32), ((float)h.z * SDF_INV_2POW32)));
+    float3 starDirection = sdfOctDecode((((cellId + starUv) / density) * 2.0) - 1.0);
+    // Half the squared chord equals 1 - cos(angle) for unit directions, without subtracting a rounded dot product from
+    // one. For the small angles a star subtends this is angle²/2: compare against the radius squared over two, no acos.
+    float maxRadius = ((stars.RadiusFraction * 3.14159265) / density);
+    float3 chord = (direction - starDirection);
+    float separation = (0.5 * dot(chord, chord));
+
+    if (separation >= (0.5 * (maxRadius * maxRadius))) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
     uint3 h2 = sdfPcg3d(h);
     sdfCountSky(layer.Detail, 0u, 0u, 0u, 1u, 0u);
     float luminosity = min(1.0, (stars.LuminosityFloor * pow(max(((float)h2.x * SDF_INV_2POW32), 1e-6), -0.6666667)));
@@ -71,13 +84,7 @@ float4 sdfSkyStarsLayer(SdfSkyStars stars, SdfSkyLayer layer, SdfSkySample sampl
         luminosity *= (1.0 - (stars.TwinkleDepth * flicker));
     }
 
-    float2 starUv = lerp(stars.Inset.xx, (1.0 - stars.Inset).xx, float2(((float)h.y * SDF_INV_2POW32), ((float)h.z * SDF_INV_2POW32)));
-    float3 starDirection = sdfOctDecode((((cellId + starUv) / density) * 2.0) - 1.0);
-    // Half the squared chord equals 1 - cos(angle) for unit directions, without subtracting a rounded dot product from
-    // one. For the small angles a star subtends this is angle²/2: compare against the radius squared over two, no acos.
-    float radius = (((stars.RadiusFraction * 3.14159265) / density) * lerp(0.6, 1.0, sqrt(luminosity)));
-    float3 chord = (direction - starDirection);
-    float separation = (0.5 * dot(chord, chord));
+    float radius = (maxRadius * lerp(0.6, 1.0, sqrt(luminosity)));
     float coverage = smoothstep((0.5 * (radius * radius)), 0.0, separation);
 
     return float4(((stars.Brightness * luminosity) * tint), coverage);

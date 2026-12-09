@@ -186,9 +186,84 @@ bool sdfProbeWantedReceiver(ViewportData view, uint2 pixel, uint viewIndex, int 
     return true;
 #endif
 }
+// Lightweight receiver query for representative search and the 16-pixel mix loop using a hoisted linear ray basis.
+bool sdfProbeWantedReceiverBasis(ViewportData view, float3 baseDir, float3 stepX, float3 stepY, float footprint, uint2 pixel,
+    uint viewIndex, int viewMode, out float3 surfacePoint, out float3 normal, out uint packedNormal, out float2 tolerance) {
+#if defined(SDF_GLASS_PROBES_PASS)
+    surfacePoint = 0.0;
+    normal = 0.0;
+    packedNormal = 0u;
+    tolerance = 0.0;
+    if (!sdfDebugComposesFinal(passGroup.debugMode)) { return false; }
+    float t;
+    if (!sdfGlassProbeFront(pixel, t, packedNormal)) { return false; }
+    float2 coord = (float2(pixel) + 0.5);
+    float3 rayDir = normalize((baseDir + (coord.x * stepX)) + (coord.y * stepY));
+    surfacePoint = (view.position.xyz + (rayDir * t));
+    normal = sdfVisibilityUnpackNormal(packedNormal);
+    tolerance = sdfViewsProbeTolerance((footprint * t), abs(dot(rayDir, normal)));
+    return true;
+#else
+    uint record = worldVisibilityRecord(pixel, viewIndex);
+    uint identity = sdfVisibilityRecordBuffer[record + SdfVisibilityIdentityWord];
+
+    surfacePoint = float3(0.0, 0.0, 0.0);
+    normal = float3(0.0, 0.0, 0.0);
+    packedNormal = 0u;
+    tolerance = float2(0.0, 0.0);
+    if (sdfVisibilityKind(identity) == SDF_VISIBILITY_KIND_BACKGROUND) {
+        return false;
+    }
+    int material = asint(sdfVisibilityRecordBuffer[record + SdfVisibilityMaterialWord] & SdfVisibilityMaterialMask);
+    if (!sdfViewsProbesWanted(viewMode, material)) {
+        return false;
+    }
+    float t = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
+    float2 coord = (float2(pixel) + 0.5);
+    float3 rayDir = normalize((baseDir + (coord.x * stepX)) + (coord.y * stepY));
+
+    surfacePoint = (view.position.xyz + (rayDir * t));
+    packedNormal = sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord];
+    normal = sdfVisibilityUnpackNormal(packedNormal);
+    tolerance = sdfViewsProbeTolerance((footprint * t), abs(dot(rayDir, normal)));
+    return true;
+#endif
+}
+bool sdfProbeRepresentativeAt(ViewportData view, float3 baseDir, float3 stepX, float3 stepY, uint2 pixel, uint viewIndex,
+    int viewMode, out float3 surfacePoint, out uint packedNormal) {
+#if defined(SDF_GLASS_PROBES_PASS)
+    surfacePoint = 0.0;
+    packedNormal = 0u;
+    if (!sdfDebugComposesFinal(passGroup.debugMode)) { return false; }
+    float t;
+    if (!sdfGlassProbeFront(pixel, t, packedNormal)) { return false; }
+    float2 coord = (float2(pixel) + 0.5);
+    surfacePoint = (view.position.xyz + (normalize((baseDir + (coord.x * stepX)) + (coord.y * stepY)) * t));
+    return true;
+#else
+    uint record = worldVisibilityRecord(pixel, viewIndex);
+    uint identity = sdfVisibilityRecordBuffer[record + SdfVisibilityIdentityWord];
+
+    surfacePoint = float3(0.0, 0.0, 0.0);
+    packedNormal = 0u;
+    if (sdfVisibilityKind(identity) == SDF_VISIBILITY_KIND_BACKGROUND) {
+        return false;
+    }
+    int material = asint(sdfVisibilityRecordBuffer[record + SdfVisibilityMaterialWord] & SdfVisibilityMaterialMask);
+    if (!sdfViewsProbesWanted(viewMode, material)) {
+        return false;
+    }
+    float t = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
+    float2 coord = (float2(pixel) + 0.5);
+
+    surfacePoint = (view.position.xyz + (normalize((baseDir + (coord.x * stepX)) + (coord.y * stepY)) * t));
+    packedNormal = sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord];
+    return true;
+#endif
+}
 // Finds cell `cell`'s representative and leaves it in the ring's entry `ring`: none for a cell outside the view or with
 // no pixel that wants the lookup.
-void sdfProbeRepresentative(ViewportData view, uint viewIndex, int2 cell, uint2 dims, int viewMode, uint ring) {
+void sdfProbeRepresentative(ViewportData view, float3 baseDir, float3 stepX, float3 stepY, uint viewIndex, int2 cell, uint2 dims, int viewMode, uint ring) {
     float4 found = float4(0.0, 0.0, 0.0, 0.0);
     uint facing = SDF_VISIBILITY_ZERO_NORMAL;
     uint place = 0u;
@@ -201,11 +276,9 @@ void sdfProbeRepresentative(ViewportData view, uint viewIndex, int2 cell, uint2 
             uint candidate = sdfProbeOrder(rank);
             uint2 pixel = (origin + uint2((candidate % SDF_VIEWS_PROBE_RATE), (candidate / SDF_VIEWS_PROBE_RATE)));
             float3 surfacePoint;
-            float3 normal;
             uint packedNormal;
-            float2 tolerance;
 
-            if (all(pixel < dims) && sdfProbeWantedReceiver(view, pixel, viewIndex, viewMode, surfacePoint, normal, packedNormal, tolerance)) {
+            if (all(pixel < dims) && sdfProbeRepresentativeAt(view, baseDir, stepX, stepY, pixel, viewIndex, viewMode, surfacePoint, packedNormal)) {
                 found = float4(surfacePoint, 1.0);
                 facing = packedNormal;
                 place = candidate;
@@ -342,11 +415,27 @@ void sdfProbeGroupCull(uint groupLane) {
     float3 high = float3(puckFloatFromOrdered(sdfProbeGroupHigh[0]), puckFloatFromOrdered(sdfProbeGroupHigh[1]), puckFloatFromOrdered(sdfProbeGroupHigh[2]));
     uint lights = min(worldLightCount(), SdfProbeGroupLightBits);
 
-    [loop] for (uint light = groupLane; (light < lights); light += SdfProbeGroupCells) {
-        SdfLight record = sdfLights[light];
+    [loop] for (uint chunk = 0u; (chunk < lights); chunk += SdfProbeGroupCells) {
+        uint light = (chunk + groupLane);
+        uint bit = 0u;
 
-        if (!sdfLightRanged(record.Kind) || sdfLightReachesBox(record, sdfLightPlace(record), low, high, 0.0)) {
-            InterlockedOr(sdfProbeGroupLights[light >> 5u], (1u << (light & 31u)));
+        if (light < lights) {
+            SdfLight record = sdfLights[light];
+
+            if (!sdfLightRanged(record.Kind) || sdfLightReachesBox(record, sdfLightPlace(record), low, high, 0.0)) {
+                bit = (1u << (light & 31u));
+            }
+        }
+        uint wIdx = (light >> 5u);
+        uint baseWord = (chunk >> 5u);
+
+        [unroll] for (uint sub = 0u; (sub < 2u); sub++) {
+            if (wIdx == (baseWord + sub)) {
+                uint wb = WaveActiveBitOr(bit);
+                if ((wb != 0u) && WaveIsFirstLane()) {
+                    InterlockedOr(sdfProbeGroupLights[baseWord + sub], wb);
+                }
+            }
         }
     }
 }
@@ -448,15 +537,29 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
         sdfProbeGroupLights[lightWord] = 0u;
     }
 
+    float2 invDims = (1.0 / float2(dims));
+    float tanHalfFov = view.right.w;
+    float aspect = view.up.w;
+    float3 baseDir = ((view.forward.xyz + (((-aspect * tanHalfFov) + view.lens.y) * view.right.xyz)) + ((tanHalfFov + view.lens.z) * view.up.xyz));
+    float3 stepX = (((2.0 * aspect * tanHalfFov) * invDims.x) * view.right.xyz);
+    float3 stepY = (((-2.0 * tanHalfFov) * invDims.y) * view.up.xyz);
+    float footprint = ((2.0 * tanHalfFov) * invDims.y);
+
     // Every cell's representative: each lane its own cell's, and the first lanes a cell of the ring each.
-    sdfProbeRepresentative(view, viewIndex, int2(cell), dims, viewMode, sdfProbeRingEntry(local));
+    sdfProbeRepresentative(view, baseDir, stepX, stepY, viewIndex, int2(cell), dims, viewMode, sdfProbeRingEntry(local));
     if (groupLane < (SdfProbeRingCells - SdfProbeGroupCells)) {
         int2 ring = sdfProbeRingCell(groupLane);
 
-        sdfProbeRepresentative(view, viewIndex, (int2(firstCell) + ring), dims, viewMode, sdfProbeRingEntry(ring));
+        sdfProbeRepresentative(view, baseDir, stepX, stepY, viewIndex, (int2(firstCell) + ring), dims, viewMode, sdfProbeRingEntry(ring));
     }
     GroupMemoryBarrierWithGroupSync();
-    if (all(origin < dims) && all(cell < sdfViewsProbeCells()) && recorded) {
+    bool cellActive = (all(origin < dims) && all(cell < sdfViewsProbeCells()) && recorded);
+    bool cellPresent = false;
+    uint cellLanePlace = 0u;
+    uint cellExtras = 0u;
+    uint cellExtraPlaces = 0u;
+
+    if (cellActive) {
         uint own = sdfProbeRingEntry(local);
         bool present = (sdfProbeRingPoint[own].w != 0.0);
         uint lane = sdfProbeRingPlace[own];
@@ -481,7 +584,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
             float2 tolerance;
 
             // A cell with no representative holds no pixel that wants the lookup.
-            if (present && sdfProbeWantedReceiver(view, pixel, viewIndex, viewMode, surfacePoint, normal, packedNormal, tolerance)) {
+            if (present && sdfProbeWantedReceiverBasis(view, baseDir, stepX, stepY, footprint, pixel, viewIndex, viewMode, surfacePoint, normal, packedNormal, tolerance)) {
                 float2 fraction;
                 int2 base = (sdfViewsProbeMixBase(pixel, fraction) - int2(firstCell));
                 float4 bilinear = float4(((1.0 - fraction.x) * (1.0 - fraction.y)), (fraction.x * (1.0 - fraction.y)), ((1.0 - fraction.x) * fraction.y), (fraction.x * fraction.y));
@@ -493,9 +596,11 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
                     float4 representative = sdfProbeRingPoint[ring];
 
                     if (representative.w != 0.0) {
+                        uint rNormWord = sdfProbeRingNormal[ring];
+                        float3 rNormal = ((rNormWord == packedNormal) ? normal : sdfVisibilityUnpackNormal(rNormWord));
+
                         held[corner] = bilinear[corner];
-                        weights[corner] = (bilinear[corner]
-                            * sdfProbeBlend((surfacePoint - representative.xyz), sdfVisibilityUnpackNormal(sdfProbeRingNormal[ring]), normal, tolerance));
+                        weights[corner] = (bilinear[corner] * sdfProbeBlend((surfacePoint - representative.xyz), rNormal, normal, tolerance));
                     }
                 }
                 if (dot(weights, float4(1.0, 1.0, 1.0, 1.0)) > 1.0e-4) {
@@ -545,21 +650,36 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
                 sdfProbeHistoryStore(sdfViewsProbeHistoryRW, entry, false, float3(0.0, 0.0, 0.0), 0u, 0u, sdfMeshProbesNone());
             }
         } else {
-            uint first;
+            cellPresent = true;
+            cellLanePlace = lane;
+            cellExtras = extras;
+            cellExtraPlaces = extraPlaces;
+        }
+    }
+    uint jobAdd = (cellPresent ? (1u + cellExtras) : 0u);
+    uint extraAdd = (cellPresent ? cellExtras : 0u);
+    uint waveJobs = WaveActiveSum(jobAdd);
+    uint waveJobOff = WavePrefixSum(jobAdd);
+    uint waveJobBase = 0u;
+    if ((waveJobs != 0u) && WaveIsFirstLane()) {
+        InterlockedAdd(sdfProbeJobCount, waveJobs, waveJobBase);
+    }
+    uint firstJob = (WaveReadLaneFirst(waveJobBase) + waveJobOff);
 
-            InterlockedAdd(sdfProbeJobCount, (1u + extras), first);
-            sdfProbeCellState[groupLane] = (lane | (extras << 8u));
-            sdfProbeCellExtras[groupLane] = 0u;
-            if (extras != 0u) {
-                uint firstExtra;
+    uint waveExtras = WaveActiveSum(extraAdd);
+    uint waveExtraOff = WavePrefixSum(extraAdd);
+    uint waveExtraBase = 0u;
+    if ((waveExtras != 0u) && WaveIsFirstLane()) {
+        InterlockedAdd(sdfProbeExtraCount, waveExtras, waveExtraBase);
+    }
+    uint firstExtra = (WaveReadLaneFirst(waveExtraBase) + waveExtraOff);
 
-                InterlockedAdd(sdfProbeExtraCount, extras, firstExtra);
-                sdfProbeCellExtras[groupLane] = firstExtra;
-            }
-            sdfProbeJobs[first] = (groupLane | (lane << 6u));
-            [loop] for (uint extra = 0u; extra < extras; extra++) {
-                sdfProbeJobs[(first + 1u) + extra] = (groupLane | (((extraPlaces >> (4u * extra)) & 15u) << 6u) | ((extra + 1u) << 10u));
-            }
+    if (cellPresent) {
+        sdfProbeCellState[groupLane] = (cellLanePlace | (cellExtras << 8u));
+        sdfProbeCellExtras[groupLane] = ((cellExtras != 0u) ? firstExtra : 0u);
+        sdfProbeJobs[firstJob] = (groupLane | (cellLanePlace << 6u));
+        [loop] for (uint extra = 0u; extra < cellExtras; extra++) {
+            sdfProbeJobs[(firstJob + 1u) + extra] = (groupLane | (((cellExtraPlaces >> (4u * extra)) & 15u) << 6u) | ((extra + 1u) << 10u));
         }
     }
     GroupMemoryBarrierWithGroupSync();

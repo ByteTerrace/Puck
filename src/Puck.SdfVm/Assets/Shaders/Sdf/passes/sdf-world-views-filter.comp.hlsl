@@ -49,6 +49,8 @@ void sdfViewsFilterStage(SdfPixel p) {
         sdfViewsFilterShadowAnd = 0xFFFFFFFFu;
         sdfViewsFilterShadowOr = 0u;
         sdfViewsFilterTintOr = 0u;
+        sdfViewsFilterNormalAnd = 0xFFFFFFFFu;
+        sdfViewsFilterNormalOr = 0u;
         sdfViewsFilterOccAnd = 0xFFFFFFFFu;
         sdfViewsFilterOccOr = 0u;
     }
@@ -123,7 +125,7 @@ void sdfViewsFilterStage(SdfPixel p) {
             sdfViewsFilterRecordsRW[record] = words.x;
             sdfViewsFilterRecordsRW[record + 1u] = words.y;
             if (shadowFilter) {
-                sdfViewsFilterRecordsRW[record + 3u] = sdfPackShadowTint(tint);
+                sdfViewsFilterRecordsRW[record + 3u] = ((sdfViewsFilterTintOr != 0u) ? sdfPackShadowTint(tint) : 0u);
             }
             sdfWorkTexels = 1u;
         }

@@ -59,19 +59,19 @@ groupshared uint sdfGlassClusterLights[SDF_MAX_CLUSTER_LIGHTS];
 // The glass reflections (passes/sdf-glass-reflections.comp.hlsl) are laid out as the views' records, a cell a uint4, but
 // written this frame only in the tiles holding a slot of the glass pool: a cell of any other tile, which a pane's edge
 // pixel reaches among its nearest cells, holds an earlier frame's record or a fresh buffer's words, and reads as none.
+static uint sdfGlassCachedTile = 0xFFFFFFFFu;
+static uint sdfGlassCachedCapacity = 0u;
 uint sdfViewsReflectionCell(uint2 cell, uint viewIndex, uint cellEdge);
 uint4 sdfGlassReflectionRecord(uint2 cell, uint viewIndex, uint cellEdge) {
-    uint words;
-    uint stride;
-    uint slot;
-
-    sdfGlassTilesRW.GetDimensions(words, stride);
-
-    uint capacity = sdfGlassTileCapacity(words);
+    uint capacity = sdfGlassCachedCapacity;
     uint tile = sdfGlassTileOf(min((cell * cellEdge), (passGroup.imageExtent - 1u)), passGroup.imageExtent);
 
-    if ((tile >= capacity) || !sdfGlassSlotOf(SDF_CHECKED(sdfGlassTilesRW, sdfGlassTileSlotWord(capacity, tile), SdfGlassSiteTileSlot), slot)) {
-        return uint4(0u, 0u, SDF_VISIBILITY_ZERO_NORMAL, 0u);
+    if (tile != sdfGlassCachedTile) {
+        uint slot;
+
+        if ((tile >= capacity) || !sdfGlassSlotOf(SDF_CHECKED(sdfGlassTilesRW, sdfGlassTileSlotWord(capacity, tile), SdfGlassSiteTileSlot), slot)) {
+            return uint4(0u, 0u, SDF_VISIBILITY_ZERO_NORMAL, 0u);
+        }
     }
 
     uint word = (4u * sdfViewsReflectionCell(cell, viewIndex, cellEdge));
@@ -116,20 +116,28 @@ bool sdfGlassLitAt(float2 at, ViewportData view, uint2 extent, float4 plane, out
     float2 position = clamp(at - 0.5, 0.0, (float2(extent) - 1.0));
     uint2 first = uint2(position);
     float2 fraction = (position - float2(first));
+    float2 invExtent = (1.0 / float2(extent));
+    float tanHalfFov = view.right.w;
+    float aspect = view.up.w;
+    float3 baseDir = ((view.forward.xyz + (((-aspect * tanHalfFov) + view.lens.y) * view.right.xyz)) + ((tanHalfFov + view.lens.z) * view.up.xyz));
+    float3 stepX = (((2.0 * aspect * tanHalfFov) * invExtent.x) * view.right.xyz);
+    float3 stepY = (((-2.0 * tanHalfFov) * invExtent.y) * view.up.xyz);
+    float far = worldFarDistance(view);
     float total = 0.0;
     stored = 0.0;
 
-    [unroll] for (uint tap = 0u; tap < 4u; tap++) {
+    [loop] for (uint tap = 0u; tap < 4u; tap++) {
         uint2 corner = uint2(tap & 1u, tap >> 1u);
         float2 axis = lerp(1.0 - fraction, fraction, float2(corner));
         float weight = (axis.x * axis.y);
         if (weight <= 0.0) continue;
 
         uint2 pixel = min(first + corner, extent - 1u);
-        SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord(pixel, 0u, extent));
-        if (sdfVisibilityHit(visibility)) {
-            float3 ray = cameraRayDirection(view, (float2(pixel) + 0.5) / float2(extent));
-            if ((visibility.t * dot(plane.xyz, ray)) > plane.w) continue;
+        float visT = asfloat(SDF_CHECKED(sdfVisibilityRecordBuffer, (sdfVisibilityRecord(pixel, 0u, extent) + SdfVisibilityTWord), SdfGlassSiteVisibility));
+        if (visT < far) {
+            float2 coord = (float2(pixel) + 0.5);
+            float3 ray = normalize((baseDir + (coord.x * stepX)) + (coord.y * stepY));
+            if ((visT * dot(plane.xyz, ray)) > plane.w) continue;
         }
         stored += weight * lit.Load(int3(pixel, 0));
         total += weight;
@@ -164,12 +172,17 @@ SdfReflectionShare sdfGlassReflectionShare(SdfMeshProbes probes, float3 reflectD
 // its ray distance. The sky is read once for both. The pixel kernel calls this from one place, since each call inlines the
 // volume's reflection, the sky and the screen read whole.
 float3 sdfGlassEnvironment(SdfPixel p, float3 surfacePoint, float3 face, float t, SdfMeshProbes probes, float3 reflectDirection, int materialId, float roughness, bool screen) {
-    SdfReflectionShare share = sdfGlassReflectionShare(probes, reflectDirection);
     SdfViewsScreenRead read = sdfViewsScreenNone();
 
     if (screen) {
         float traced = sdfMaterialGloss(materialId, roughness.xxxx).x;
         read = sdfViewsScreenAt(sdfViewsScreenRead(p, surfacePoint, face, t), roughness, traced);
+    }
+    SdfReflectionShare share;
+    share.added = float3(0.0, 0.0, 0.0);
+    share.sky = 0.0;
+    if (!read.kept || ((read.hit + read.open) < 1.0)) {
+        share = sdfGlassReflectionShare(probes, reflectDirection);
     }
     bool open = (read.kept && (read.open > 0.0));
     float3 sky = (((share.sky > 0.0) || open) ? worldEnvironmentReflection(reflectDirection, roughness) : float3(0.0, 0.0, 0.0));
@@ -379,8 +392,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
     uint place = sdfGlassTilePlace(pixel);
     float storedScale = sdfStoredLightScale(passGroup.debugMode, passGroup.lightScale);
     ViewportData view = worldView();
-    SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord(pixel, 0u, extent));
-    float opaque = (sdfVisibilityHit(visibility) ? visibility.t : worldFarDistance(view));
+    float opaque = asfloat(SDF_CHECKED(sdfVisibilityRecordBuffer, (sdfVisibilityRecord(pixel, 0u, extent) + SdfVisibilityTWord), SdfGlassSiteVisibility));
     uint word = sdfGlassSumWord(sdfGlassSlots(), slot, place);
     SdfMeshHit nearHit;
     float nearT;
@@ -585,7 +597,9 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                 spreadSquared += (spread * spread);
 
                 float cosine = saturate(dot(normal, -rayDirection));
-                fresnel = (f0 + ((1.0 - f0) * pow((1.0 - cosine), 5.0)));
+                float u = (1.0 - cosine);
+                float u2 = (u * u);
+                fresnel = (f0 + ((1.0 - f0) * ((u2 * u2) * u)));
                 air = sdfAirTransmittance(origin, rayDirection, t);
 
                 if (!boundShade) {
@@ -695,7 +709,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                 nearLightLinework = linework;
                 nearEnvironment = ownEnvironment;
                 nearIncoming = incoming;
-                nearAnalyticOcclusion = sdfOccludersAmbient(tileLights.occluders, surfacePoint, normal, SDF_TRANSFORM_SLOT_NONE);
+                nearAnalyticOcclusion = occlusion;
             }
 
             float localGain = sdfLocalAdaptationGain(incoming);
@@ -769,7 +783,7 @@ void sdfGlassPixel(uint2 pixel, uint slot, SdfMeshProbes nearProbes, SdfLightLis
                 }
                 if (taken > 0u) {
                     through /= float(taken);
-                } else if (!sdfGlassLitAt(at, view, extent, transmissionPlane, through)) {
+                } else if (all(abs(at - own) < 1.0e-3) || !sdfGlassLitAt(at, view, extent, transmissionPlane, through)) {
                     through = lit.Load(int3(pixel, 0));
                 }
                 through.rgb /= storedScale;
@@ -835,8 +849,7 @@ bool sdfGlassPixelLightBounds(uint2 pixel, uint slot, uint2 extent, out float3 l
     }
 
     ViewportData view = worldView();
-    SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord(pixel, 0u, extent));
-    float opaque = (sdfVisibilityHit(visibility) ? visibility.t : worldFarDistance(view));
+    float opaque = asfloat(SDF_CHECKED(sdfVisibilityRecordBuffer, (sdfVisibilityRecord(pixel, 0u, extent) + SdfVisibilityTWord), SdfGlassSiteVisibility));
     float3 origin = view.position.xyz;
     float3 rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(extent)));
     float startRay = (worldSurfaceNearDistance(view) / dot(rayDirection, view.forward.xyz));
@@ -893,11 +906,22 @@ SdfLightList sdfGlassTileLights(uint2 pixel, uint slot, uint2 extent, uint lane,
     float3 rayLow;
     float3 rayHigh;
 
-    if (ownsPixel && sdfGlassPixelLightBounds(pixel, slot, extent, rayLow, rayHigh)) {
-        [unroll]
-        for (uint axis = 0u; (axis < 3u); axis++) {
-            InterlockedMin(sdfGlassLightBox[axis], puckOrderedFromFloat(rayLow[axis]));
-            InterlockedMax(sdfGlassLightBox[3u + axis], puckOrderedFromFloat(rayHigh[axis]));
+    bool hasBounds = (ownsPixel && sdfGlassPixelLightBounds(pixel, slot, extent, rayLow, rayHigh));
+    if (WaveActiveAnyTrue(hasBounds)) {
+        uint3 laneMin = (hasBounds
+            ? uint3(puckOrderedFromFloat(rayLow.x), puckOrderedFromFloat(rayLow.y), puckOrderedFromFloat(rayLow.z))
+            : uint3(PuckOrderedHighest, PuckOrderedHighest, PuckOrderedHighest));
+        uint3 laneMax = (hasBounds
+            ? uint3(puckOrderedFromFloat(rayHigh.x), puckOrderedFromFloat(rayHigh.y), puckOrderedFromFloat(rayHigh.z))
+            : uint3(PuckOrderedLowest, PuckOrderedLowest, PuckOrderedLowest));
+        uint3 waveMin = uint3(WaveActiveMin(laneMin.x), WaveActiveMin(laneMin.y), WaveActiveMin(laneMin.z));
+        uint3 waveMax = uint3(WaveActiveMax(laneMax.x), WaveActiveMax(laneMax.y), WaveActiveMax(laneMax.z));
+        if (WaveIsFirstLane()) {
+            [unroll]
+            for (uint axis = 0u; (axis < 3u); axis++) {
+                InterlockedMin(sdfGlassLightBox[axis], waveMin[axis]);
+                InterlockedMax(sdfGlassLightBox[3u + axis], waveMax[axis]);
+            }
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -999,6 +1023,8 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
     uint capacity = sdfGlassTileCapacity(words);
     uint tile = SDF_CHECKED(sdfGlassTilesRW, sdfGlassTileListWord(capacity, pushedIndex.index + group.x), SdfGlassSiteTileList);
     if (tile >= capacity) { return; }
+    sdfGlassCachedTile = tile;
+    sdfGlassCachedCapacity = capacity;
     // A listed tile the pool held no slot for has no sums: it shows nothing, and the tiles pass counted it.
     uint slot;
     bool slotted = sdfGlassSlotOf(SDF_CHECKED(sdfGlassTilesRW, sdfGlassTileSlotWord(capacity, tile), SdfGlassSiteTileSlot), slot);
@@ -1012,8 +1038,9 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
 
     if (place == 0u) { sdfGlassTileNeeded = 0u; }
     GroupMemoryBarrierWithGroupSync();
-    if (slotted && covered && sdfGlassPixelNeeds(pixel, slot, gathers)) {
-        InterlockedOr(sdfGlassTileNeeded, 1u);
+    bool laneNeeds = (slotted && covered && sdfGlassPixelNeeds(pixel, slot, gathers));
+    if (WaveActiveAnyTrue(laneNeeds) && WaveIsFirstLane()) {
+        sdfGlassTileNeeded = 1u;
     }
     GroupMemoryBarrierWithGroupSync();
     bool needed = (sdfGlassTileNeeded != 0u);

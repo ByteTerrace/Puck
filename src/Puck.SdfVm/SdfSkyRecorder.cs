@@ -194,9 +194,10 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     }
     // The sky's detail rows: its runs', then every layer label the composition's skies have packed, which only grow.
     public IReadOnlyList<string> WorkDetails(in FrameContext context) => m_view.Residency.SkyDetails.Labels;
-    // Only a composite whose sky holds a camera-visible infinity view layer reads detail demand every frame.
+    // Only a composite whose view holds a fitted camera-visible infinity view intersecting its frustum reads detail demand every frame.
     public bool AlwaysCountsWorkDetails(in FrameContext context) =>
-        ((m_kernel == SdfKernel.Composite) && (m_view.Residency.Frame is { } frame) && SkyHasCameraViewLayer(sky: frame.Sky));
+        ((m_kernel == SdfKernel.Composite) && (m_view.Residency.Frame is { } frame) && (frame.Views.Count > 0) &&
+            ViewHasActiveSkyView(sky: frame.Sky, view: m_view.SnapshotIn(frame: frame)));
     public ulong? Signature(in FrameContext context, RenderGraphExternalReads? reads) {
         var signature = m_owner.SignatureOf(instance: m_context.Instance, part: m_context.Part!, temporal: m_temporal, context: in context, reads: reads);
 
@@ -299,7 +300,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
             var commandBuffer = recording.CommandBuffer;
             // Bit 0: sky holds point/screen layers requiring CompositeFinal on uncovered pixels.
             // Bit 1: view holds active bounded volumes; CompositeSurface culls 8x8 tiles and defers hits with bit 31 set.
-            var compositeFlags = ((SkyNeedsFallbackComposite(sky: frame.Sky) ? 1u : 0u) | (hasVolumes ? 2u : 0u));
+            var compositeFlags = ((SkyNeedsFallbackComposite(sky: frame.Sky, view: in viewSnapshot) ? 1u : 0u) | (hasVolumes ? 2u : 0u));
 
             recorder.PushIndex(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, index: compositeFlags,
                 pipelineLayoutHandle: pipeline.LayoutHandle, stageFlags: GpuShaderStage.Compute);
@@ -362,9 +363,9 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         m_owner.MarkRendered(instance: m_context.Instance, view: in m_view);
     }
 
-    // CompositeSurface evaluates summarized field runs and analytic (non-screen) discs directly; only stars, panels,
-    // infinity views and textured discs defer uncovered 8x8 tiles to the indirect CompositeFinal pass.
-    private static bool SkyNeedsFallbackComposite(SdfSky sky) {
+    // CompositeSurface evaluates summarized field runs, analytic (non-screen) discs, and stars directly; only panels,
+    // textured discs, and fitted infinity views overlapping the camera frustum defer uncovered 8x8 tiles to CompositeFinal.
+    private static bool SkyNeedsFallbackComposite(SdfSky sky, in SdfViewSnapshot view) {
         var layers = sky.Layers;
 
         for (var index = 0; (index < layers.Length); index++) {
@@ -373,22 +374,84 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
             if ((layer.Opacity <= 0f) || ((layer.Visibility & SdfSkyVisibility.Camera) == 0)) {
                 continue;
             }
-            if (layer.Kind is SdfSkyLayerKind.Stars or SdfSkyLayerKind.Panel or SdfSkyLayerKind.View) {
+            if (layer.Kind == SdfSkyLayerKind.Panel) {
                 return true;
             }
             if ((layer.Kind == SdfSkyLayerKind.Disc) && (sky.ScreenAt(index: index) >= 0)) {
                 return true;
             }
         }
-        return false;
+        return ViewHasActiveSkyView(sky: sky, view: in view);
     }
-    private static bool SkyHasCameraViewLayer(SdfSky sky) {
-        foreach (ref readonly var layer in sky.Layers) {
-            if ((layer.Opacity > 0f) && ((layer.Visibility & SdfSkyVisibility.Camera) != 0) && (layer.Kind == SdfSkyLayerKind.View)) {
-                return true;
+    private static bool ViewHasActiveSkyView(SdfSky sky, in SdfViewSnapshot view) {
+        var bindings = view.SkyViews;
+
+        if ((bindings is null) || (bindings.Count == 0)) {
+            return false;
+        }
+        var layers = sky.Layers;
+
+        foreach (var binding in bindings) {
+            for (var index = 0; (index < layers.Length); index++) {
+                ref readonly var layer = ref layers[index];
+
+                if ((layer.Kind != SdfSkyLayerKind.View) || (layer.Opacity <= 0f) || ((layer.Visibility & SdfSkyVisibility.Camera) == 0) ||
+                    !string.Equals(a: sky.LabelAt(index: index), b: binding.Layer, comparisonType: StringComparison.Ordinal)) {
+                    continue;
+                }
+                var fitted = binding.Parameters;
+
+                fitted.Intensity = sky.Parameters<SdfSkyView>(index: index).Intensity;
+                if (SkyViewIntersectsCamera(fitted: in fitted, camera: view.Camera)) {
+                    return true;
+                }
+                break;
             }
         }
         return false;
+    }
+    // Exact conservative convex check: all perspective pixel rays are positive combinations of the four frustum corner rays.
+    private static bool SkyViewIntersectsCamera(in SdfSkyView fitted, in Puck.Abstractions.Cameras.CameraSnapshot camera) {
+        if ((fitted.Intensity <= 0f) || (fitted.Rect.Z <= fitted.Rect.X) || (fitted.Rect.W <= fitted.Rect.Y)) {
+            return false;
+        }
+        var halfY = camera.TanHalfFieldOfView;
+        var halfX = (camera.AspectRatio * halfY);
+        var offsetX = camera.FrustumOffset.X;
+        var offsetY = camera.FrustumOffset.Y;
+        var allBehind = true;
+        var allInFront = true;
+        var minX = float.PositiveInfinity;
+        var maxX = float.NegativeInfinity;
+        var minY = float.PositiveInfinity;
+        var maxY = float.NegativeInfinity;
+
+        for (var corner = 0; (corner < 4); corner++) {
+            var sx = (((corner & 1) == 0) ? -halfX : halfX);
+            var sy = (((corner & 2) == 0) ? -halfY : halfY);
+            var ray = ((camera.Forward + ((sx + offsetX) * camera.Right)) + ((sy + offsetY) * camera.Up));
+            var forward = Vector3.Dot(vector1: ray, vector2: fitted.Forward);
+
+            if (forward > 0f) {
+                allBehind = false;
+                var tx = (Vector3.Dot(vector1: ray, vector2: fitted.Right) / forward);
+                var ty = (Vector3.Dot(vector1: ray, vector2: fitted.Up) / forward);
+
+                if (tx < minX) { minX = tx; }
+                if (tx > maxX) { maxX = tx; }
+                if (ty < minY) { minY = ty; }
+                if (ty > maxY) { maxY = ty; }
+            } else {
+                allInFront = false;
+            }
+        }
+        if (allBehind) {
+            return false;
+        }
+        if (allInFront && ((maxX < fitted.Rect.X) || (minX > fitted.Rect.Z) || (maxY < fitted.Rect.Y) || (minY > fitted.Rect.W))) {
+            return false;
+        }
+        return true;
     }
     // Returns a histogram or the particle light to the compute stage's read and write after a transfer.
     private static void ToShader(IGpuBuffer buffer, IGpuRecorder recorder, nint commandBuffer, GpuAccess source) =>

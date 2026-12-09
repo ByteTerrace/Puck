@@ -163,12 +163,19 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
             texels = (listed * SDF_GLASS_TILE_PIXELS);
             puckCountDetail(SdfGlassTilesSlotsDetail, sdfGlassSlotCapacity(sums), 0u, 0u, 0u, 0u);
 
-            // The probe lookup's record, the buffer's last (SdfWorldPackage.GlassProbeArgumentsRecord).
-            uint record = ((arguments / 3u) - 1u) * 3u;
+            // The probe lookup's record (last) and the glass reflections' paired-tile record (second to last).
+            uint totalRecords = (arguments / 3u);
+            uint record = ((totalRecords - 1u) * 3u);
 
             sdfGlassArgumentsRW[record] = blocks;
             sdfGlassArgumentsRW[(record + 1u)] = 1u;
             sdfGlassArgumentsRW[(record + 2u)] = 1u;
+
+            uint reflRecord = ((totalRecords - 2u) * 3u);
+
+            sdfGlassArgumentsRW[reflRecord] = min(((listed + 1u) >> 1u), 65535u);
+            sdfGlassArgumentsRW[(reflRecord + 1u)] = 1u;
+            sdfGlassArgumentsRW[(reflRecord + 2u)] = 1u;
         }
         puckCountDetail(SdfGlassTilesClaimedDetail, claimed, 0u, 0u, 0u, 0u);
         puckCountDetail(SdfGlassTilesUnslottedDetail, unslotted, 0u, 0u, 0u, 0u);
@@ -210,8 +217,9 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 lane
             // The ray and the opaque hit the glass shading pass forms (sdfGlassPixel); a pixel past the grid's edge
             // holds no layer and takes the none word.
             bool covered = all(pixel < extent);
-            SdfVisibility visibility = sdfLoadVisibility(sdfVisibilityRecord((covered ? pixel : uint2(0u, 0u)), 0u, extent));
-            float opaque = (sdfVisibilityHit(visibility) ? visibility.t : far);
+            float opaque = (covered
+                ? asfloat(sdfVisibilityRecordBuffer[sdfVisibilityRecord(pixel, 0u, extent) + SdfVisibilityTWord])
+                : far);
             float3 rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(extent)));
 
             if (sdfGlassResolveFront(word, view.position.xyz, rayDirection, opaque)) {

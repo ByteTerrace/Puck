@@ -111,6 +111,9 @@ bool sdfResolveCameraStill() {
 // grazing angle changes its distance by a percent or so, while the two sides of a depth edge lie far further apart.
 static const float SdfResolveAirSurface = 0.02;
 
+float sdfYCoCgLuma(float3 color) {
+    return ((0.25 * color.r) + (0.5 * color.g) + (0.25 * color.b));
+}
 float3 sdfToYCoCg(float3 color) {
     return float3(
         ((0.25 * color.r) + (0.5 * color.g) + (0.25 * color.b)),
@@ -546,6 +549,9 @@ void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render, floa
                         bMin = min(bMin, ycc);
                         bMax = max(bMax, ycc);
                     }
+                    if (!same) {
+                        break;
+                    }
                 }
 
                 float baseTol = max(0.001, (0.06 * bMax.x));
@@ -555,20 +561,20 @@ void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render, floa
                     float2 contrast = float2(0.0, 0.0);
 
                     [loop] for (int a = -1; a <= 1; a++) {
-                        float rx0 = sdfToYCoCg(sdfResolveTileColorAt(at + int2(-2, a)).rgb).x;
-                        float rx1 = sdfToYCoCg(sdfResolveTileColorAt(at + int2(-1, a)).rgb).x;
-                        float rx2 = sdfToYCoCg(sdfResolveTileColorAt(at + int2(0, a)).rgb).x;
-                        float rx3 = sdfToYCoCg(sdfResolveTileColorAt(at + int2(1, a)).rgb).x;
-                        float rx4 = sdfToYCoCg(sdfResolveTileColorAt(at + int2(2, a)).rgb).x;
+                        float rx0 = sdfYCoCgLuma(sdfResolveTileColorAt(at + int2(-2, a)).rgb);
+                        float rx1 = sdfYCoCgLuma(sdfResolveTileColorAt(at + int2(-1, a)).rgb);
+                        float rx2 = sdfYCoCgLuma(sdfResolveTileColorAt(at + int2(0, a)).rgb);
+                        float rx3 = sdfYCoCgLuma(sdfResolveTileColorAt(at + int2(1, a)).rgb);
+                        float rx4 = sdfYCoCgLuma(sdfResolveTileColorAt(at + int2(2, a)).rgb);
 
                         contrast.x = max(contrast.x, max(abs(rx2 - rx0), max(abs(rx3 - rx1), abs(rx4 - rx2))));
                     }
                     [loop] for (int c = -1; c <= 1; c++) {
-                        float cy0 = sdfToYCoCg(sdfResolveTileColorAt(at + int2(c, -2)).rgb).x;
-                        float cy1 = sdfToYCoCg(sdfResolveTileColorAt(at + int2(c, -1)).rgb).x;
-                        float cy2 = sdfToYCoCg(sdfResolveTileColorAt(at + int2(c, 0)).rgb).x;
-                        float cy3 = sdfToYCoCg(sdfResolveTileColorAt(at + int2(c, 1)).rgb).x;
-                        float cy4 = sdfToYCoCg(sdfResolveTileColorAt(at + int2(c, 2)).rgb).x;
+                        float cy0 = sdfYCoCgLuma(sdfResolveTileColorAt(at + int2(c, -2)).rgb);
+                        float cy1 = sdfYCoCgLuma(sdfResolveTileColorAt(at + int2(c, -1)).rgb);
+                        float cy2 = sdfYCoCgLuma(sdfResolveTileColorAt(at + int2(c, 0)).rgb);
+                        float cy3 = sdfYCoCgLuma(sdfResolveTileColorAt(at + int2(c, 1)).rgb);
+                        float cy4 = sdfYCoCgLuma(sdfResolveTileColorAt(at + int2(c, 2)).rgb);
 
                         contrast.y = max(contrast.y, max(abs(cy2 - cy0), max(abs(cy3 - cy1), abs(cy4 - cy2))));
                     }
@@ -1660,9 +1666,9 @@ void sdfResolveTileRun(uint3 id, uint3 groupId, uint3 localId, uint lane) {
 
             glassFootprint = sdfResolveGlassFootprint((position - jitter), render);
             glassNear = (glassFootprint || sdfResolveGlassNear(position));
-            if (glassNear) {
-                InterlockedOr(sdfGlassWindowWanted, 1u);
-            }
+        }
+        if (WaveActiveAnyTrue(glassNear) && WaveIsFirstLane()) {
+            sdfGlassWindowWanted = 1u;
         }
         GroupMemoryBarrierWithGroupSync();
         // Lane 0 claims for the group, and a group near no glass claims nothing; no barrier waits on a branch over the

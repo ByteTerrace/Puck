@@ -107,13 +107,12 @@ static const uint SdfViewsListMaskWords = (SDF_MAX_CLUSTER_LIGHTS / 32u);
 groupshared uint sdfViewsSharedMasks[2u * SdfViewsListMaskWords];
 #endif
 
-void sdfViewsIntersectSlotZeroMask(uint slotRef) {
+uint sdfViewsSlotZeroMask(uint slotRef, uint activeMask) {
     uint first;
     uint stride;
 
     sdfViewsDecodeSlotRef(slotRef, first, stride);
 
-    uint activeMask = sdfViewsOccludedMask;
     uint slotZeroMask = 0u;
 
     [loop]
@@ -139,7 +138,7 @@ void sdfViewsIntersectSlotZeroMask(uint slotRef) {
             }
         }
     }
-    InterlockedAnd(sdfViewsOccludedMask, slotZeroMask);
+    return slotZeroMask;
 }
 
 bool sdfViewsTileOccludesTraced(uint lightIndex) {
@@ -370,24 +369,55 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     GroupMemoryBarrierWithGroupSync();
 
     float clampedT = max(t, 0.0);
+    uint tBits = asuint(clampedT);
+    uint waveMinT = WaveActiveMin(lit ? tBits : 0xFFFFFFFFu);
+    uint waveMaxT = WaveActiveMax(lit ? tBits : 0u);
 
-    if (lit) {
-        InterlockedMin(sdfViewsLightDepths[0], asuint(clampedT));
-        InterlockedMax(sdfViewsLightDepths[1], asuint(clampedT));
+    if (WaveIsFirstLane()) {
+        if (waveMinT != 0xFFFFFFFFu) { InterlockedMin(sdfViewsLightDepths[0], waveMinT); }
+        if (waveMaxT != 0u) { InterlockedMax(sdfViewsLightDepths[1], waveMaxT); }
     }
     GroupMemoryBarrierWithGroupSync();
 
     float split = (0.5 * (asfloat(sdfViewsLightDepths[0]) + asfloat(sdfViewsLightDepths[1])));
+    bool isNear = (lit && (clampedT <= split));
+    bool isFar = (lit && (clampedT > split));
+    uint ox = (lit ? puckOrderedFromFloat(surfacePoint.x) : 0u);
+    uint oy = (lit ? puckOrderedFromFloat(surfacePoint.y) : 0u);
+    uint oz = (lit ? puckOrderedFromFloat(surfacePoint.z) : 0u);
 
-    if (lit) {
-        uint box = ((clampedT > split) ? 6u : 0u);
+    if (WaveActiveAnyTrue(isNear)) {
+        uint nx0 = WaveActiveMin(isNear ? ox : PuckOrderedHighest);
+        uint ny0 = WaveActiveMin(isNear ? oy : PuckOrderedHighest);
+        uint nz0 = WaveActiveMin(isNear ? oz : PuckOrderedHighest);
+        uint nx1 = WaveActiveMax(isNear ? ox : PuckOrderedLowest);
+        uint ny1 = WaveActiveMax(isNear ? oy : PuckOrderedLowest);
+        uint nz1 = WaveActiveMax(isNear ? oz : PuckOrderedLowest);
 
-        [unroll]
-        for (uint axis = 0u; (axis < 3u); axis++) {
-            uint ordered = puckOrderedFromFloat(surfacePoint[axis]);
+        if (WaveIsFirstLane()) {
+            InterlockedMin(sdfViewsLightBoxes[0], nx0);
+            InterlockedMin(sdfViewsLightBoxes[1], ny0);
+            InterlockedMin(sdfViewsLightBoxes[2], nz0);
+            InterlockedMax(sdfViewsLightBoxes[3], nx1);
+            InterlockedMax(sdfViewsLightBoxes[4], ny1);
+            InterlockedMax(sdfViewsLightBoxes[5], nz1);
+        }
+    }
+    if (WaveActiveAnyTrue(isFar)) {
+        uint fx0 = WaveActiveMin(isFar ? ox : PuckOrderedHighest);
+        uint fy0 = WaveActiveMin(isFar ? oy : PuckOrderedHighest);
+        uint fz0 = WaveActiveMin(isFar ? oz : PuckOrderedHighest);
+        uint fx1 = WaveActiveMax(isFar ? ox : PuckOrderedLowest);
+        uint fy1 = WaveActiveMax(isFar ? oy : PuckOrderedLowest);
+        uint fz1 = WaveActiveMax(isFar ? oz : PuckOrderedLowest);
 
-            InterlockedMin(sdfViewsLightBoxes[box + axis], ordered);
-            InterlockedMax(sdfViewsLightBoxes[(box + 3u) + axis], ordered);
+        if (WaveIsFirstLane()) {
+            InterlockedMin(sdfViewsLightBoxes[6], fx0);
+            InterlockedMin(sdfViewsLightBoxes[7], fy0);
+            InterlockedMin(sdfViewsLightBoxes[8], fz0);
+            InterlockedMax(sdfViewsLightBoxes[9], fx1);
+            InterlockedMax(sdfViewsLightBoxes[10], fy1);
+            InterlockedMax(sdfViewsLightBoxes[11], fz1);
         }
     }
 
@@ -398,22 +428,31 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     uint ringEdge = ((SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE) + 2u);
     int2 ringCell = ((int2(p.pixel / SDF_VISIBILITY_GROUP_EDGE) * int(SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE))
         + (int2((lane % ringEdge), (lane / ringEdge)) - 1));
+    bool laneUnoccluded = false;
+    uint laneRefSlot = 0xFFFFFFFFu;
 
     if (lane < (ringEdge * ringEdge)) {
         cellSlotRef = sdfViewsCellSlotRef(ringCell, p.viewIndex);
         if (cellSlotRef == SdfViewsSlotUnoccluded) {
-            InterlockedOr(sdfViewsHasUnoccluded, 1u);
+            laneUnoccluded = true;
         } else if (sdfViewsSlotRefIsMeasured(cellSlotRef)) {
-            InterlockedMin(sdfViewsRefSlot, cellSlotRef);
+            laneRefSlot = min(laneRefSlot, cellSlotRef);
         }
     }
     if (lit) {
         extraSlotRef = sdfViewsPixelExtraSlotRef(p);
         if (extraSlotRef == SdfViewsSlotUnoccluded) {
-            InterlockedOr(sdfViewsHasUnoccluded, 1u);
+            laneUnoccluded = true;
         } else if (sdfViewsSlotRefIsMeasured(extraSlotRef)) {
-            InterlockedMin(sdfViewsRefSlot, extraSlotRef);
+            laneRefSlot = min(laneRefSlot, extraSlotRef);
         }
+    }
+    if (WaveActiveAnyTrue(laneUnoccluded) && WaveIsFirstLane()) {
+        sdfViewsHasUnoccluded = 1u;
+    }
+    uint waveRefSlot = WaveActiveMin(laneRefSlot);
+    if ((waveRefSlot != 0xFFFFFFFFu) && WaveIsFirstLane()) {
+        InterlockedMin(sdfViewsRefSlot, waveRefSlot);
     }
     if (passGroup.indirectApply.w > 0.0) {
         float least = 3.0e38;
@@ -424,8 +463,9 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
         if (lit) {
             least = min(least, sdfViewsPixelLeastReceived(p));
         }
-        if (least < 3.0e38) {
-            InterlockedMin(sdfViewsLightReceived, asuint(least));
+        uint waveLeast = WaveActiveMin(asuint(least));
+        if ((waveLeast < asuint(3.0e38)) && WaveIsFirstLane()) {
+            InterlockedMin(sdfViewsLightReceived, waveLeast);
         }
     }
 #else
@@ -442,6 +482,8 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     uint refSlot = sdfViewsRefSlot;
 
     if ((nearHeld || farHeld) && (sdfViewsHasUnoccluded == 0u) && sdfViewsSlotRefIsMeasured(refSlot)) {
+        uint initBit = 0u;
+
         if (lane < SdfViewsProbeListedLights) {
             uint refFirst;
             uint refStride;
@@ -452,19 +494,30 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
 
             if ((entry != 0u) && ((entry >> 16u) == 0u)) {
                 sdfViewsOccludedIds[lane] = entry;
-                InterlockedOr(sdfViewsOccludedMask, (1u << lane));
+                initBit = (1u << lane);
             } else {
                 sdfViewsOccludedIds[lane] = 0u;
             }
         }
+        uint waveInit = WaveActiveBitOr(initBit);
+        if ((waveInit != 0u) && WaveIsFirstLane()) {
+            InterlockedOr(sdfViewsOccludedMask, waveInit);
+        }
         GroupMemoryBarrierWithGroupSync();
 
-        if (sdfViewsOccludedMask != 0u) {
+        uint activeMask = sdfViewsOccludedMask;
+        if (activeMask != 0u) {
+            uint laneMask = 0xFFFFFFFFu;
+
             if (sdfViewsSlotRefIsMeasured(cellSlotRef) && (cellSlotRef != refSlot)) {
-                sdfViewsIntersectSlotZeroMask(cellSlotRef);
+                laneMask &= sdfViewsSlotZeroMask(cellSlotRef, activeMask);
             }
             if (sdfViewsSlotRefIsMeasured(extraSlotRef) && (extraSlotRef != refSlot)) {
-                sdfViewsIntersectSlotZeroMask(extraSlotRef);
+                laneMask &= sdfViewsSlotZeroMask(extraSlotRef, activeMask);
+            }
+            uint waveMask = WaveActiveBitAnd(laneMask);
+            if ((waveMask != 0xFFFFFFFFu) && WaveIsFirstLane()) {
+                InterlockedAnd(sdfViewsOccludedMask, waveMask);
             }
             GroupMemoryBarrierWithGroupSync();
         }
@@ -558,15 +611,39 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
 
     if ((nearBuffered > 0u) && (farBuffered > 0u)) {
         [loop]
-        for (uint nearIndex = lane; (nearIndex < nearBuffered); nearIndex += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-            if (sdfViewsListHolds(SDF_MAX_CLUSTER_LIGHTS, farBuffered, SDF_CLUSTER_LIGHTS_BUFFER[nearIndex])) {
-                InterlockedOr(sdfViewsSharedMasks[nearIndex >> 5u], (1u << (nearIndex & 31u)));
+        for (uint nearChunk = 0u; (nearChunk < nearBuffered); nearChunk += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
+            uint nearIndex = (nearChunk + lane);
+            uint bit = (((nearIndex < nearBuffered) && sdfViewsListHolds(SDF_MAX_CLUSTER_LIGHTS, farBuffered, SDF_CLUSTER_LIGHTS_BUFFER[nearIndex]))
+                ? (1u << (nearIndex & 31u)) : 0u);
+            uint wIdx = (nearIndex >> 5u);
+            uint baseWord = (nearChunk >> 5u);
+
+            [unroll]
+            for (uint sub = 0u; (sub < 2u); sub++) {
+                if (wIdx == (baseWord + sub)) {
+                    uint wb = WaveActiveBitOr(bit);
+                    if ((wb != 0u) && WaveIsFirstLane()) {
+                        InterlockedOr(sdfViewsSharedMasks[baseWord + sub], wb);
+                    }
+                }
             }
         }
         [loop]
-        for (uint farIndex = lane; (farIndex < farBuffered); farIndex += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-            if (sdfViewsListHolds(0u, nearBuffered, SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + farIndex])) {
-                InterlockedOr(sdfViewsSharedMasks[SdfViewsListMaskWords + (farIndex >> 5u)], (1u << (farIndex & 31u)));
+        for (uint farChunk = 0u; (farChunk < farBuffered); farChunk += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
+            uint farIndex = (farChunk + lane);
+            uint bit = (((farIndex < farBuffered) && sdfViewsListHolds(0u, nearBuffered, SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + farIndex]))
+                ? (1u << (farIndex & 31u)) : 0u);
+            uint wIdx = (farIndex >> 5u);
+            uint baseWord = (farChunk >> 5u);
+
+            [unroll]
+            for (uint sub = 0u; (sub < 2u); sub++) {
+                if (wIdx == (baseWord + sub)) {
+                    uint wb = WaveActiveBitOr(bit);
+                    if ((wb != 0u) && WaveIsFirstLane()) {
+                        InterlockedOr(sdfViewsSharedMasks[SdfViewsListMaskWords + (baseWord + sub)], wb);
+                    }
+                }
             }
         }
         GroupMemoryBarrierWithGroupSync();

@@ -18,11 +18,14 @@
 #include "../frame/sdf-debug-modes.hlsli"
 #include "../frame/sdf-environment.hlsli"
 #if defined(SDF_COMPOSITE_SURFACE_ONLY)
+#include "../field/sdf-octahedral.hlsli"
+#include "../field/sdf-hash.hlsli"
 #include "../isa/sdf-sky-kinds.hlsli"
 #include "../shade/sdf-sky-common.hlsli"
 void sdfCountSky(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
     puckCountDetail(detail, steps, texels, evaluations, hashes, loads);
 }
+#include "../sky/kinds/stars.hlsli"
 #if SDF_SKY_MAX_UPPER_FIELD_RUNS != 2
 #error SdfSkyUpperRuns holds two upper field runs as scalar fields to prevent local-memory array spilling.
 #endif
@@ -32,7 +35,7 @@ struct SdfSkyUpperRuns {
     float3 s1;
     float3 o1;
 };
-// Composes summarized field runs and analytic (non-screen) discs without including the procedural sky kind modules.
+// Composes summarized field runs, analytic (non-screen) discs, and stars without including heavy procedural field or texture modules.
 float3 sdfSkyComposeRunsAndDisc(float3 world, float3 base, SdfSkyUpperRuns runs) {
     SdfSkyBlock sky = sdfSky[0];
     float3 color = base;
@@ -63,6 +66,29 @@ float3 sdfSkyComposeRunsAndDisc(float3 world, float3 base, SdfSkyUpperRuns runs)
                         float3 offset;
 
                         sdfSkyAffine(layer.Blend, (disc.Color * disc.Intensity), alpha, scale, offset);
+                        color = ((scale * color) + offset);
+                    }
+                }
+            } else if (layer.Kind == SDF_SKY_KIND_STARS) {
+                float3 skyDir = sdfSkyFrameDirection(world);
+                float mask = (layer.Opacity * sdfSkyMaskWeight(layer, skyDir));
+
+                if (mask > 0.0) {
+                    SdfSkySample sample;
+
+                    sample.world = world;
+                    sample.local = rotatePointByQuaternion(skyDir, layer.Rotation);
+                    sample.tier = sky.Quality;
+                    sample.layer = index;
+
+                    float4 value = sdfSkyStarsLayer(sdfSkyStarsOf(layer), layer, sample);
+                    float alpha = (value.a * mask);
+
+                    if (alpha > 0.0) {
+                        float3 scale;
+                        float3 offset;
+
+                        sdfSkyAffine(layer.Blend, value.rgb, alpha, scale, offset);
                         color = ((scale * color) + offset);
                     }
                 }

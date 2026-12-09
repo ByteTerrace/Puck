@@ -94,6 +94,9 @@ public static partial class SdfWorldPackage {
     /// <summary>The record of the glass arguments the glass probe lookup dispatches by, counted from the buffer's end: the
     /// last (<see cref="GlassArgumentsWritten"/>).</summary>
     public const uint GlassProbeArgumentsRecord = 1;
+    /// <summary>The record of the glass arguments the glass reflection pass dispatches by, counted from the buffer's end:
+    /// two listed tiles per 32-lane group (<see cref="GlassArgumentsWritten"/>).</summary>
+    public const uint GlassReflectionArgumentsRecord = 2;
     /// <summary>The front faces a pixel's layer list holds: the nearest that many visible glass entries, ordered by
     /// distance whatever order they rasterized in, each of which the glass shading pass shades as an interface of its
     /// own. Every glass face still absorbs through the sums however many lie along the ray. <c>SdfIsaHlsl</c> generates
@@ -219,9 +222,9 @@ public static partial class SdfWorldPackage {
         // A count term scales with a basis, so the header scales with the viewports, as the shade bins' does: at one viewport
         // it is the header, and at more the capacity a kernel derives from the length only grows into the extra words.
         ShaderPipelineCountTerm[] tileCount = [Term(GlassTileHeaderWords, ShaderPipelineCountBasis.Viewports), .. PerTile(pixels: visibility.Count!, elements: GlassTileWords, perViewport: false)];
-        // A record of three group counts a job of the shading plan, which holds a tile at the least, and the probe lookup's
-        // record after them.
-        ShaderPipelineCountTerm[] argumentCount = [.. PerTile(pixels: visibility.Count!, elements: 3, perViewport: false), Term((3UL * GlassProbeArgumentsRecord), ShaderPipelineCountBasis.Viewports)];
+        // A record of three group counts a job of the shading plan, which holds a tile at the least, followed by the glass
+        // reflections' paired-tile record and the probe lookup's block record.
+        ShaderPipelineCountTerm[] argumentCount = [.. PerTile(pixels: visibility.Count!, elements: 3, perViewport: false), Term((3UL * GlassReflectionArgumentsRecord), ShaderPipelineCountBasis.Viewports)];
         var probeHistory = fragment.Resources.Single(predicate: static resource => (resource.Name == Parts.ProbeHistory));
         var passes = new List<RenderGraphFragmentPass>(capacity: (fragment.Passes.Count + 5));
         var after = false;

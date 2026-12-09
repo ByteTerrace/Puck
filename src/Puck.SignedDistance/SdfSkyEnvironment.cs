@@ -49,6 +49,19 @@ public static partial class SdfSkyEnvironment {
     private const double Band2Square = 0.54627421529603959;
     private const double Band2Zonal = 0.31539156525252005;
 
+    private static readonly Vector3[] Directions = BuildDirections();
+
+    private static Vector3[] BuildDirections() {
+        var directions = new Vector3[Texels];
+
+        for (var y = 0; (y < Size); y++) {
+            for (var x = 0; (x < Size); x++) {
+                directions[((y * Size) + x)] = Direction(x: x, y: y);
+            }
+        }
+        return directions;
+    }
+
     /// <summary>Returns the unit direction at a texel's centre.</summary>
     /// <param name="x">The texel's column, in [0, <see cref="Size"/>).</param>
     /// <param name="y">The texel's row, in [0, <see cref="Size"/>).</param>
@@ -214,11 +227,55 @@ public static partial class SdfSkyEnvironment {
             throw new ArgumentException(message: $"A map holds {Texels} texels; {map.Length} were given.", paramName: nameof(map));
         }
 
-        for (var y = 0; (y < Size); y++) {
+        var directions = Directions;
+
+        for (var index = 0; (index < Texels); index++) {
+            map[index] = Quantize(color: Evaluate(block: in block, direction: directions[index], layers: layers));
+        }
+    }
+    /// <summary>Renders the environment map into caller-owned arrays, parallelizing rows across the thread pool when any
+    /// lighting-visible layer evaluates heavy procedural octaves (<see cref="SdfSkyLayerKind.Clouds"/>,
+    /// <see cref="SdfSkyLayerKind.Noise"/> or <see cref="SdfSkyLayerKind.Aurora"/>) so a drifting sky does not stall the
+    /// frame thread.</summary>
+    /// <param name="block">The packed sky block.</param>
+    /// <param name="layers">Its layer table.</param>
+    /// <param name="map">Receives the map, <see cref="Texels"/> colours, row after row.</param>
+    internal static void RenderParallel(in SdfSkyBlock block, SdfSkyLayer[] layers, Vector3[] map) {
+        if (map.Length != Texels) {
+            throw new ArgumentException(message: $"A map holds {Texels} texels; {map.Length} were given.", paramName: nameof(map));
+        }
+        if (!HasHeavyProcedural(block: in block, layers: layers) || (Environment.ProcessorCount < 2)) {
+            Render(block: in block, layers: layers.AsSpan(), map: map.AsSpan());
+            return;
+        }
+
+        var copy = block;
+        var directions = Directions;
+        var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(value: (Environment.ProcessorCount / 2), min: 1, max: 8) };
+
+        _ = Parallel.For(fromInclusive: 0, toExclusive: Size, parallelOptions: options, body: y => {
+            var row = (y * Size);
+            var layerSpan = layers.AsSpan();
+
             for (var x = 0; (x < Size); x++) {
-                map[((y * Size) + x)] = Quantize(color: Evaluate(block: in block, direction: Direction(x: x, y: y), layers: layers));
+                var index = (row + x);
+
+                map[index] = Quantize(color: Evaluate(block: in copy, direction: directions[index], layers: layerSpan));
+            }
+        });
+    }
+    private static bool HasHeavyProcedural(in SdfSkyBlock block, ReadOnlySpan<SdfSkyLayer> layers) {
+        var count = Math.Min(val1: ((int)block.LayerCount), val2: layers.Length);
+
+        for (var index = 0; (index < count); index++) {
+            ref readonly var layer = ref layers[index];
+
+            if (IsLit(layer: in layer) && (layer.Opacity > 0f) &&
+                (layer.Kind is SdfSkyLayerKind.Clouds or SdfSkyLayerKind.Noise or SdfSkyLayerKind.Aurora)) {
+                return true;
             }
         }
+        return false;
     }
     /// <summary>Returns the colour the lighting sees in a world direction: the layers the lighting sees, but a disc,
     /// composed over black in their authored order (<c>sdfSkyEnvironmentColor</c>).</summary>

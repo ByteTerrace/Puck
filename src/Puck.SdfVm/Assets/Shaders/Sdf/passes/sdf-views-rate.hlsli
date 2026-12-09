@@ -93,7 +93,7 @@ bool sdfViewsRateReprojectsSmooth(float3 surfacePoint, uint identity) {
 // it hits, unmoved where, besides, its resolved draw has not moved, and still where the unmoved draw's material is no
 // screen and carries no narrow specular lobe. Every lane returns whether its hit reprojects smooth (sdfViewsRateReprojectsSmooth), for
 // sdfViewsRateSurveyEnd. It holds no barrier; `decides` (sdfViewsRateDecides) is uniform across the dispatch.
-bool sdfViewsRateSurveyBegin(bool decides, uint2 local, bool active, bool hit, uint2 keys, float3 surfacePoint, float3 normal,
+bool sdfViewsRateSurveyBegin(bool decides, bool cameraStill, uint2 local, bool active, bool hit, uint2 keys, float3 surfacePoint, float3 normal,
     SdfMeshHit resolved) {
     if (!decides || !active) {
         return false;
@@ -107,12 +107,18 @@ bool sdfViewsRateSurveyBegin(bool decides, uint2 local, bool active, bool hit, u
             if (sdfMeshDrawUnmoved(resolved.record)) {
                 word |= SdfViewsRateUnmoved;
                 if (keys.y < SDF_SCREEN_MATERIAL) {
-                    SdfMaterialData material = sdfMaterialLoad((int)keys.y);
+                    if (cameraStill) {
+                        // With a stationary camera, narrow specular lobes cannot glint from turning; resolve's own
+                        // smoothness bits (historyRate == 3) still keep sharp reflections and highlights at full rate.
+                        word |= (SdfViewsRateStill | SdfViewsRateNoGlint);
+                    } else {
+                        SdfMaterialData material = sdfMaterialLoad((int)keys.y);
 
-                    // The lobe the material's program can narrow to, which views writes after this survey.
-                    sdfMaterialEnvelope((int)keys.y, material);
-                    word |= (((material.roughness < 0.2) && ((material.specular > 0.0) || (material.metal > 0.0) || (material.coat > 0.0)))
-                        ? 0u : (SdfViewsRateStill | SdfViewsRateNoGlint));
+                        // The lobe the material's program can narrow to, which views writes after this survey.
+                        sdfMaterialEnvelope((int)keys.y, material);
+                        word |= (((material.roughness < 0.2) && ((material.specular > 0.0) || (material.metal > 0.0) || (material.coat > 0.0)))
+                            ? 0u : (SdfViewsRateStill | SdfViewsRateNoGlint));
+                    }
                 }
             }
         }
@@ -142,36 +148,46 @@ void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, 
 
     uint tile = sdfViewsRateGroupTile(local);
     bool anchor = (active && sdfViewsRateGroupAnchor(local));
-    uint cleared = 0u;
-
+    uint surfaceCleared = 0u;
     uint read = 0u;
-    // A lane past the extent shows nothing the filter reads, and its tile's anchor, past it too, wrote nothing.
-    // Reproject against history only for pixels on the anchor's surface whose tile still qualifies (non-glossy, unmoved),
-    // skipping millions of history reads per frame on glossy, moved, or edge tiles.
+
+    // Phase 1: check tile-wide surface continuity first so any tile with a silhouette, crease, or material edge clears
+    // its survey word before reading full-resolution planar historySurface buffers.
     if (active) {
         uint survey = sdfViewsRateAnchorWord[tile];
 
-        if (survey != 0u) {
-            if (!hit || !sdfViewsRateSameSurface(keys, surfacePoint, normal, sdfViewsRateAnchorKeys[tile], sdfViewsRateAnchorPoint[tile],
-                    sdfViewsRateAnchorNormal[tile], origin, footprint)) {
-                cleared = (SdfViewsRateSurface | SdfViewsRateStill | SdfViewsRateUnmoved | SdfViewsRateNoGlint);
-            } else if ((survey & SdfViewsRateStill) != 0u) {
-                read = 1u;
-                if (!sdfViewsRateReprojectsSmooth(surfacePoint, keys.x)) {
-                    cleared = SdfViewsRateStill;
-                }
-            }
+        if ((survey != 0u) && (!hit || !sdfViewsRateSameSurface(keys, surfacePoint, normal, sdfViewsRateAnchorKeys[tile], sdfViewsRateAnchorPoint[tile],
+                sdfViewsRateAnchorNormal[tile], origin, footprint))) {
+            surfaceCleared = (SdfViewsRateSurface | SdfViewsRateStill | SdfViewsRateUnmoved | SdfViewsRateNoGlint);
         }
     }
-    // One group atomic a tile a wave: a wave's lanes may hold any of the group's tiles, so each tile's lanes join their
-    // cleared bits among themselves.
     [unroll]
     for (uint each = 0u; (each < SDF_VIEWS_RATE_GROUP_TILES); each++) {
         if (tile == each) {
-            uint waveCleared = WaveActiveBitOr(cleared);
+            uint waveCleared = WaveActiveBitOr(surfaceCleared);
 
             if ((waveCleared != 0u) && WaveIsFirstLane()) {
                 InterlockedAnd(sdfViewsRateSurveyWord[each], ~waveCleared);
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // Phase 2: only whole single-surface unmoved non-glossy tiles query historySurface smoothness.
+    uint stillCleared = 0u;
+    if (active && ((sdfViewsRateSurveyWord[tile] & SdfViewsRateStill) != 0u)) {
+        read = 1u;
+        if (!sdfViewsRateReprojectsSmooth(surfacePoint, keys.x)) {
+            stillCleared = SdfViewsRateStill;
+        }
+    }
+    [unroll]
+    for (uint each2 = 0u; (each2 < SDF_VIEWS_RATE_GROUP_TILES); each2++) {
+        if (tile == each2) {
+            uint waveCleared = WaveActiveBitOr(stillCleared);
+
+            if ((waveCleared != 0u) && WaveIsFirstLane()) {
+                InterlockedAnd(sdfViewsRateSurveyWord[each2], ~waveCleared);
             }
         }
     }

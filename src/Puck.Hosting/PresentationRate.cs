@@ -33,6 +33,11 @@ public readonly record struct PresentationRate(int DisplayHertz, double GridHert
     /// a display presents a period apart read a few tenths of a millisecond either side of it, so without the slack a
     /// steady 60 Hz would update the 30 Hz tier on every frame. An interval may pass its period by this much.</summary>
     public const double ToleranceSeconds = 0.001;
+    /// <summary>The relative slack a fixed-grid floor allows for NTSC fractional refresh rates (such as 60000/1001 ≈
+    /// 59.94 Hz, 120000/1001 ≈ 119.88 Hz, and 144000/1001 ≈ 143.86 Hz, which sit 0.1% below nominal integer rates) and
+    /// minor EDID oscillator drift, capped by <see cref="ToleranceSeconds"/> so every interval stays within the same
+    /// absolute bound as an off-grid floor.</summary>
+    public const double SignalTolerance = 0.002;
     /// <summary>The latest frame's span, in pacing steps (1 / <see cref="DisplayHertz"/>), above which a frame off a grid
     /// lands on the pacing cadence: three quarters of a step.</summary>
     public const double PacedFrameLow = 0.75;
@@ -67,10 +72,11 @@ public readonly record struct PresentationRate(int DisplayHertz, double GridHert
             ? DisplayHertz
             : 0d));
     // The steps of a grid a floor's period spans: the most whole steps that still update at least `hertz` times a
-    // second, and at least one.
+    // second (within SignalTolerance, capped by ToleranceSeconds, so 59.94/119.88/143.86 Hz NTSC grids keep nominal
+    // whole-number divisors), and at least one.
     private static double GridSteps(double gridHertz, int hertz) => Math.Max(
         val1: 1d,
-        val2: Math.Floor(d: ((gridHertz / hertz) + 1e-9))
+        val2: Math.Floor(d: ((gridHertz * ((1d / hertz) + Math.Min(val1: ToleranceSeconds, val2: (SignalTolerance / hertz)))) + 1e-9))
     );
     /// <summary>Decides a floor: whether an item that last updated <paramref name="elapsedSeconds"/> of presentation time
     /// ago holds its update through this frame and still updates at least <paramref name="hertz"/> times a second.</summary>

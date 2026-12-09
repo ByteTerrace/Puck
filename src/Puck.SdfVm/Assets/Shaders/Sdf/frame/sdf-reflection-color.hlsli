@@ -39,23 +39,29 @@ float4 sdfReflectColorTexel(uint base, uint2 dims, uint level, uint2 texel) {
 // no lattice whatever the level.
 float4 sdfReflectColorLevel(SdfReflectDepthBases bases, float2 uv, uint2 dims, uint level) {
     uint base = sdfReflectDepthBaseOf(bases, level);
-    int2 last = (int2(sdfMeshPyramidExtent(dims, level)) - 1);
+    uint2 levelExtent = sdfMeshPyramidExtent(dims, level);
+    int2 last = (int2(levelExtent) - 1);
     float2 position = (((uv * float2(dims)) / float(1u << level)) - 0.5);
     float2 corner = floor(position);
     float4 wx = puckCubicBSplineWeights(position.x - corner.x);
     float4 wy = puckCubicBSplineWeights(position.y - corner.y);
     float4 color = float4(0.0, 0.0, 0.0, 0.0);
 
-    [unroll]
+    [loop]
     for (uint row = 0u; (row < 4u); row++) {
         float4 rowSum = float4(0.0, 0.0, 0.0, 0.0);
-        int y = clamp(((int)corner.y + ((int)row - 1)), 0, last.y);
+        uint y = uint(clamp(((int)corner.y + ((int)row - 1)), 0, last.y));
+        uint rowBase = (base + (y * levelExtent.x));
 
         [unroll]
         for (uint column = 0u; (column < 4u); column++) {
-            int x = clamp(((int)corner.x + ((int)column - 1)), 0, last.x);
+            uint x = uint(clamp(((int)corner.x + ((int)column - 1)), 0, last.x));
+            uint word = (2u * (rowBase + x));
+            float4 texel = puckUnpackHalf4(uint2(
+                SDF_CHECKED(sdfReflectionColorBuffer, word, SdfGlassSiteReflectionColor),
+                SDF_CHECKED(sdfReflectionColorBuffer, (word + 1u), SdfGlassSiteReflectionColor)));
 
-            rowSum += (puckComponent(wx, column) * sdfReflectColorTexel(base, dims, level, uint2(int2(x, y))));
+            rowSum += (puckComponent(wx, column) * texel);
         }
         color += (puckComponent(wy, row) * rowSum);
     }
@@ -70,12 +76,18 @@ float4 sdfReflectColorFootprint(float2 uv, uint2 dims, float radius, float4 hist
     float lod = clamp(log2(max(radius, 1.0)), 0.0, float(SDF_REFLECTION_COLOR_LEVELS));
     uint fine = min((uint)lod, (SDF_REFLECTION_COLOR_LEVELS - 1u));
     float blend = saturate(lod - float(fine));
+
+    if (blend >= 1.0) {
+        return sdfReflectColorLevel(bases, uv, dims, (fine + 1u));
+    }
+
     float4 color = history;
 
+#if !(defined(SDF_VIEWS_REFLECTIONS_PASS) && (SDF_REFLECT_STEP == 2))
     if (fine > 0u) {
         color = sdfReflectColorLevel(bases, uv, dims, fine);
     }
-
+#endif
     if (blend > 0.0) {
         color = lerp(color, sdfReflectColorLevel(bases, uv, dims, (fine + 1u)), blend);
     }

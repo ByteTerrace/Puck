@@ -42,11 +42,19 @@ struct SdfReflectSurface {
 // leaves its surface. Every step that traces or answers a pixel asks it, so a pixel views reads an answer for is one a
 // representative would trace from.
 bool sdfReflectSurfaceAt(SdfPixel p, out SdfReflectSurface surface) {
-    uint record = worldVisibilityRecord(p.pixel, p.viewIndex);
-
     surface = (SdfReflectSurface)0;
-    surface.visibility = sdfLoadVisibility(record);
-    if (!sdfDebugComposesFinal(passGroup.debugMode) || !sdfVisibilityHit(surface.visibility) || (surface.visibility.material >= SDF_SCREEN_MATERIAL)) {
+    if (!sdfDebugComposesFinal(passGroup.debugMode)) {
+        return false;
+    }
+
+    uint record = worldVisibilityRecord(p.pixel, p.viewIndex);
+    uint identity = sdfVisibilityRecordBuffer[record + SdfVisibilityIdentityWord];
+    if (sdfVisibilityKind(identity) == SDF_VISIBILITY_KIND_BACKGROUND) {
+        return false;
+    }
+
+    int material = asint(sdfVisibilityRecordBuffer[record + SdfVisibilityMaterialWord] & SdfVisibilityMaterialMask);
+    if (material >= SDF_SCREEN_MATERIAL) {
         return false;
     }
 
@@ -57,13 +65,16 @@ bool sdfReflectSurfaceAt(SdfPixel p, out SdfReflectSurface surface) {
 
     // Views runs the material's program later: the ray is traced at the glossiest lobe the program can write, and views
     // takes the share its written roughness keeps (sdfViewsScreenAt).
-    if (!sdfMaterialReflectEnvelope(surface.visibility.material, roughness, specular, metal, albedo)) {
+    if (!sdfMaterialReflectEnvelope(material, roughness, specular, metal, albedo)) {
         return false;
     }
     float glossy = sdfReflectGlossy(roughness);
     if (glossy < SdfReflectLeast) {
         return false;
     }
+    surface.visibility.identity = identity;
+    surface.visibility.material = material;
+    surface.visibility.t = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
     surface.normalWord = sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord];
     surface.normal = sdfVisibilityUnpackNormal(surface.normalWord);
     surface.direction = reflect(p.rayDirection, surface.normal);
@@ -156,9 +167,7 @@ SdfViewsScreenRead sdfReflectPixel(SdfPixel p) {
     }
 
     float3 surfacePoint = sdfPixelSurfacePoint(p, surface.visibility.t);
-    SdfViewsReflectionCells about = sdfViewsReflectionCellsAbout(p, surfacePoint, surface.normal, surface.visibility.t);
-    // The mirror ray leaves a pixel's footprint off the surface, as the cells' rays do (sdfReflectTrace).
-    float3 origin = (surfacePoint + (surface.normal * (p.pixelFootprint * surface.visibility.t)));
+    SdfViewsReflectionCells about = sdfViewsReflectionCellsAbout(p, surfacePoint, surface.normal, surface.visibility.t, surface.normalWord);
     // Each answer's weighted shares and colour (hit, open, then the colour under the hit share), the cells' as they stand
     // and with every re-aimable cell re-aimed, and the weights each sum counts.
     float kept = 0.0;
@@ -172,12 +181,13 @@ SdfViewsScreenRead sdfReflectPixel(SdfPixel p) {
     float lastSharp = 0.0;
     float lastVisible = 0.0;
     float4 lastColor = float4(0.0, 0.0, 0.0, 0.0);
-    // Conservative lower bound on specular lobe radius before scattered visibility lookups in sdfReflectAimedTravel.
     uint2 historyDims = passGroup.viewsRate.zw;
     bool hasHistory = ((passGroup.historyFrames != 0u) && (passGroup.previousView[0].w != 0.0) && all(historyDims != 0u));
-    float alpha2x = (2.0 * (surface.roughness * surface.roughness));
-    float originPrevDist = (hasHistory ? length(origin - passGroup.previousView[0].xyz) : 0.0);
-    float aimedReachScale = (hasHistory ? (SdfReflectAimedRadius * ((2.0 * passGroup.previousView[1].w) / float(historyDims.y))) : 0.0);
+    bool aimPrepared = false;
+    float3 origin = float3(0.0, 0.0, 0.0);
+    float alpha2x = 0.0;
+    float originPrevDist = 0.0;
+    float aimedReachScale = 0.0;
 
     [unroll]
     for (uint corner = 0u; (corner < 4u); corner++) {
@@ -187,11 +197,15 @@ SdfViewsScreenRead sdfReflectPixel(SdfPixel p) {
         if (weight <= 0.0) {
             continue;
         }
+        kept += weight;
+        if ((record.x | record.y) == 0u) {
+            aimedWeight += weight;
+            continue;
+        }
 
         SdfReflectAnswer answer = sdfReflectAnswerUnpack(record.xy);
         float confidence = (answer.hit + answer.open);
 
-        kept += weight;
         standing += (weight * float2(answer.hit, answer.open));
         standingColor += ((weight * answer.hit) * answer.color);
 
@@ -203,6 +217,13 @@ SdfViewsScreenRead sdfReflectPixel(SdfPixel p) {
         bool isSelf = all(min(((cell * (int)about.edge) + about.phase), about.last) == int2(p.pixel));
 
         if (hasHistory && !isSelf && (confidence > 0.0) && (answer.travel != 0.0) && !answer.moved) {
+            if (!aimPrepared) {
+                origin = (surfacePoint + (surface.normal * (p.pixelFootprint * surface.visibility.t)));
+                alpha2x = (2.0 * (surface.roughness * surface.roughness));
+                originPrevDist = length(origin - passGroup.previousView[0].xyz);
+                aimedReachScale = (SdfReflectAimedRadius * ((2.0 * passGroup.previousView[1].w) / float(historyDims.y)));
+                aimPrepared = true;
+            }
             float minTravel = ((answer.travel < 0.0) ? p.farDistance : ((1.0 - SdfReflectAimSlide) * answer.travel));
             float minLobe = (alpha2x * minTravel);
             bool mightBeSharp = ((minLobe <= (aimedReachScale * (originPrevDist + minTravel))) || (minLobe <= (SdfReflectAimedRadius * 1.0e-6)));
@@ -256,6 +277,14 @@ SdfViewsScreenRead sdfReflectPixel(SdfPixel p) {
     }
     if (kept <= 0.0) {
         return sdfViewsScreenNone();
+    }
+    if ((standing.x == 0.0) && (standing.y == 0.0)) {
+        SdfViewsScreenRead empty;
+        empty.kept = true;
+        empty.hit = 0.0;
+        empty.open = 0.0;
+        empty.color = float3(0.0, 0.0, 0.0);
+        return empty;
     }
 
     // The re-aimed answer where the re-aimed reads keep a quarter of the cells' weight or more, easing to the cells'

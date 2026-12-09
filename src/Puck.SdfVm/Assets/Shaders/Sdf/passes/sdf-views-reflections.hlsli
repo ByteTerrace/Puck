@@ -106,16 +106,17 @@ struct SdfViewsReflectionCells {
     // The cells and their edge.
     int2 cells;
     uint edge;
-    // The pixel's surface point relative to the eye, its geometric normal, and how far off a representative's tangent
-    // plane it may lie.
+    // The pixel's surface point relative to the eye, its geometric normal (and packed word), and how far off a
+    // representative's tangent plane it may lie.
     float3 relative;
     float3 normal;
+    uint normalWord;
     float planeTolerance;
 };
 
 // The cells about the pixel `p`, whose surface point is `surfacePoint` (absolute), its geometric normal `normal` (the
 // visibility record's) and its ray distance `t`, at a cell edge of passGroup.screenReflections.
-SdfViewsReflectionCells sdfViewsReflectionCellsAbout(SdfPixel p, float3 surfacePoint, float3 normal, float t) {
+SdfViewsReflectionCells sdfViewsReflectionCellsAbout(SdfPixel p, float3 surfacePoint, float3 normal, float t, uint normalWord = SDF_VISIBILITY_ZERO_NORMAL) {
     SdfViewsReflectionCells about;
 
     about.edge = passGroup.screenReflections;
@@ -126,6 +127,7 @@ SdfViewsReflectionCells sdfViewsReflectionCellsAbout(SdfPixel p, float3 surfaceP
     about.cells = int2(sdfViewsReflectionCells(about.edge));
     about.relative = (surfacePoint - passGroup.viewPosition);
     about.normal = normal;
+    about.normalWord = normalWord;
     about.planeTolerance = sdfViewsProbeTolerance((p.pixelFootprint * t), abs(dot(normal, p.rayDirection))).y;
     return about;
 }
@@ -152,12 +154,13 @@ float sdfViewsReflectionWeigh(SdfViewsReflectionCells about, SdfPixel p, uint co
         return 0.0;
     }
 
-    float3 representative = sdfVisibilityUnpackNormal(record.z);
+    bool sameNormal = (record.z == about.normalWord);
+    float3 representative = (sameNormal ? about.normal : sdfVisibilityUnpackNormal(record.z));
     float gap = abs(dot(about.relative, representative) - asfloat(record.w));
+    float facing = (sameNormal ? 1.0 : saturate((dot(about.normal, representative) - SdfViewsProbeFacing) / (0.5 * (1.0 - SdfViewsProbeFacing))));
 
     // Whole within half of each tolerance, nothing past it.
-    return (weight * (saturate(2.0 * (1.0 - (gap / about.planeTolerance))) *
-        saturate((dot(about.normal, representative) - SdfViewsProbeFacing) / (0.5 * (1.0 - SdfViewsProbeFacing)))));
+    return (weight * (saturate(2.0 * (1.0 - (gap / about.planeTolerance))) * facing));
 }
 // The share of the weighed cells' mean a pixel takes: whole once the weight it kept reaches half the tent's, easing to the
 // volume's reflection alone below it.

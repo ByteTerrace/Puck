@@ -56,6 +56,9 @@ static const uint SdfVisibilityFrameSlotWord = 4u;
 static const uint SdfVisibilityNormalWord = 5u;
 static const uint SdfVisibilityShadingWord = 6u;
 static const uint SdfVisibilityShadowWord = 7u;
+// Sign bit of the non-negative half-float ambient occlusion in SdfVisibilityShadingWord: set only when the pixel carries
+// a non-white transmitted shadow tint in the tint plane, letting surface and views-filter skip that separate plane elsewhere.
+static const uint SdfVisibilityHasTintBit = 0x80000000u;
 // The largest finite half: curvature past it saturates rather than becoming infinite.
 static const float SdfVisibilityHalfMax = 65504.0;
 
@@ -158,6 +161,9 @@ uint sdfVisibilityTintWord(uint record) {
 }
 // The key light's transmitted colour the surface pass measured at a pixel, unfiltered.
 float3 sdfLoadVisibilityTint(uint record) {
+    if ((sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord] & SdfVisibilityHasTintBit) == 0u) {
+        return float3(1.0, 1.0, 1.0);
+    }
     return sdfUnpackShadowTint(sdfVisibilityRecordBuffer[sdfVisibilityTintWord(record)]);
 }
 // The barycentric plane's word of the pixel whose record starts at `record`, one plane past the tint plane.
@@ -219,7 +225,7 @@ SdfSurfaceSample sdfLoadSurfaceSampleFrom(uint record, SdfVisibility visibility,
     sample.meshTriangle = (sample.hit ? sdfVisibilityRecordBuffer[record + SdfVisibilityTriangleWord] : 0u);
     sample.normal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
     sample.curvature = f16tof32(shading & 0xFFFFu);
-    sample.ambient = (loadRawAmbient ? f16tof32(shading >> 16u) : 1.0);
+    sample.ambient = (loadRawAmbient ? f16tof32((shading >> 16u) & 0x7FFFu) : 1.0);
     sample.shadows = (loadRawShadows ? sdfLoadVisibilityShadows(record) : float4(1.0, 1.0, 1.0, 1.0));
     sample.shadowTint = float3(1.0, 1.0, 1.0);
     return sample;
@@ -255,10 +261,16 @@ void sdfStoreVisibilityRecord(uint record, SdfVisibilityRecordValue value) {
     sdfVisibilityRecordBuffer[record + SdfVisibilityFrameSlotWord] = (((asuint(value.frameSlot + 1) & SdfVisibilityFrameSlotMask) | (value.cut ? SdfVisibilityCut : 0u))
         | ((value.objectKey >> (32u - SDF_VISIBILITY_MATERIAL_BITS)) << (SDF_VISIBILITY_FRAME_SLOT_BITS + 1u)));
     sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord] = sdfVisibilityPackNormal(value.normal);
+    uint packedTint = sdfPackShadowTint(value.shadowTint);
+    uint ambientHalf = (f32tof16(max(value.ambient, 0.0)) & 0x7FFFu);
     sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord] =
-        ((f32tof16(clamp(value.curvature, -SdfVisibilityHalfMax, SdfVisibilityHalfMax)) & 0xFFFFu) | ((f32tof16(value.ambient) & 0xFFFFu) << 16u));
+        ((f32tof16(clamp(value.curvature, -SdfVisibilityHalfMax, SdfVisibilityHalfMax)) & 0xFFFFu)
+            | (ambientHalf << 16u)
+            | ((packedTint != 0u) ? SdfVisibilityHasTintBit : 0u));
     sdfVisibilityRecordBuffer[record + SdfVisibilityShadowWord] = sdfPackShadowVisibility(value.shadows);
-    sdfVisibilityRecordBuffer[sdfVisibilityTintWord(record)] = sdfPackShadowTint(value.shadowTint);
+    if (packedTint != 0u) {
+        sdfVisibilityRecordBuffer[sdfVisibilityTintWord(record)] = packedTint;
+    }
     sdfVisibilityRecordBuffer[sdfVisibilityBarycentricWord(record)] = sdfVisibilityPackBarycentric(value.barycentric);
     sdfWorkTexels = 1u;
 }

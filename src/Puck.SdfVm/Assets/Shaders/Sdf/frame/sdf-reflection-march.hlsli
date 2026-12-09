@@ -57,7 +57,7 @@ static const float SdfReflectEdge = 0.08;
 // its colour is not the hit's; one showing a farther surface lies across the hit's own silhouette, where the colour is
 // the edge the screen showed. The weight is the share of the history's read that shows the hit, which falls continuously
 // to nothing as the hit's place crosses behind an occluder's edge.
-float sdfReflectHistoryRead(float2 position, uint2 extent, float previousT, out float4 color) {
+float sdfReflectHistoryRead(float2 position, uint2 extent, float previousT, bool loadColor, out float4 color) {
     float2 at = (position - 0.5);
     float2 corner = floor(at);
     float2 f = (at - corner);
@@ -76,11 +76,11 @@ float sdfReflectHistoryRead(float2 position, uint2 extent, float previousT, out 
         float weight = (((shown != 0u) && (shownT < (previousT * (1.0 - SdfHistoryDepthTolerance)))) ? 0.0 : (axes.x * axes.y));
 
         visible += weight;
-        if (weight > 0.0) {
+        if (loadColor && (weight > 0.0)) {
             color += (weight * sdfReflectionHistory.Load(int3(int2(texel), 0)));
         }
     }
-    color = ((visible > 0.0) ? (color / visible) : float4(0.0, 0.0, 0.0, 0.0));
+    color = ((loadColor && (visible > 0.0)) ? (color / visible) : float4(0.0, 0.0, 0.0, 0.0));
     return visible;
 }
 // The open sky's share at a position on the render grid, whose pixel i's sample lies at i + 0.5: the bilinear weights
@@ -260,7 +260,12 @@ uint sdfReflectClimb(SdfReflectRefused refused, uint level, uint2 pixel) {
 float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 start, float2 delta, SdfReflectRay ray, uint budget,
     out bool open, out bool exhausted, out float walked) {
     uint2 dims = passGroup.imageExtent;
-    float2 grid = float2(worldViewDims(view));
+    float2 invGrid = (1.0 / float2(worldViewDims(view)));
+    float tanHalfFov = view.right.w;
+    float aspect = view.up.w;
+    float3 baseDir = ((view.forward.xyz + (((-aspect * tanHalfFov) + view.lens.y) * view.right.xyz)) + ((tanHalfFov + view.lens.z) * view.up.xyz));
+    float3 stepX = (((2.0 * aspect * tanHalfFov) * invGrid.x) * view.right.xyz);
+    float3 stepY = (((-2.0 * tanHalfFov) * invGrid.y) * view.up.xyz);
     SdfReflectDepthBases bases = sdfReflectDepthBases(dims);
     float2 inverse = float2(((delta.x != 0.0) ? (1.0 / delta.x) : 1.0e30), ((delta.y != 0.0) ? (1.0 / delta.y) : 1.0e30));
     uint2 toward = uint2((delta.x >= 0.0) ? 1u : 0u, (delta.y >= 0.0) ? 1u : 0u);
@@ -289,10 +294,11 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
         float rayInverse = (ray.startInverse + (ray.rate * share));
         float2 edges = ((float2((texel + toward) << level) + nudge - start) * inverse);
         float leave = min(edges.x, edges.y);
+        float meets = 2.0;
 
         sdfWorkSteps++;
         if ((level > 0u) && (rayInverse > cellInverse)) {
-            float meets = (((ray.rate < 0.0) && (cellInverse > 0.0)) ? ((cellInverse - ray.startInverse) / ray.rate) : 2.0);
+            meets = (((ray.rate < 0.0) && (cellInverse > 0.0)) ? ((cellInverse - ray.startInverse) / ray.rate) : 2.0);
 
             if ((meets >= leave) || (meets > 1.0)) {
                 behindFrom = -1.0;
@@ -339,7 +345,8 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
             // leaves it decides.
             uint record = sdfVisibilityRecord(pixel, viewIndex, passGroup.imageExtent);
             float3 normal = sdfVisibilityUnpackNormal(SDF_CHECKED(sdfVisibilityRecordBuffer, (record + SdfVisibilityNormalWord), SdfGlassSiteVisibility));
-            float3 surface = (cameraRayDirection(view, ((float2(pixel) + 0.5) / grid)) * asfloat(SDF_CHECKED(sdfVisibilityRecordBuffer, (record + SdfVisibilityTWord), SdfGlassSiteVisibility)));
+            float2 coord = (float2(pixel) + 0.5);
+            float3 surface = (normalize((baseDir + (coord.x * stepX)) + (coord.y * stepY)) * asfloat(SDF_CHECKED(sdfVisibilityRecordBuffer, (record + SdfVisibilityTWord), SdfGlassSiteVisibility)));
             float approach = dot(ray.direction, normal);
             float entering = dot((sdfReflectRayPoint(ray, share) - surface), normal);
 
@@ -385,9 +392,9 @@ float sdfReflectMarch(float4 rows[6], ViewportData view, uint viewIndex, float2 
             share = leave;
         } else if (rayInverse > cellInverse) {
             // In front of everything the cell holds: the ray leaves it, unless it falls behind the cell's nearest surface
-            // first, where it enters the cell a level finer. An uncovered render pixel holds nothing.
+            // first, where it enters the cell a level finer. An uncovered render pixel holds nothing (`meets` was already
+            // computed above whenever level > 0 and rayInverse > cellInverse).
             behindFrom = -1.0;
-            float meets = (((ray.rate < 0.0) && (cellInverse > 0.0)) ? ((cellInverse - ray.startInverse) / ray.rate) : 2.0);
 
             if ((level > 0u) && (meets < leave) && (meets <= 1.0)) {
                 share = max(share, meets);
@@ -451,17 +458,19 @@ bool sdfReflectRead(float3 previousPoint, float travelled, float roughness, floa
 
     float4 shown;
 
-    visible = sdfReflectHistoryRead((uv * float2(historyDims)), historyDims, previousT, shown);
+    visible = sdfReflectHistoryRead((uv * float2(historyDims)), historyDims, previousT, (radius < 2.0), shown);
     if (visible <= 0.0) {
         return true;
     }
     color = sdfReflectColorFootprint(uv, historyDims, radius, shown);
 
     // The air between the preceding camera and the point, which the composite added after the history was written.
-    float3 previousDirection = (previousRay / max(previousT, 1.0e-6));
+    if (sdfAirActive()) {
+        float3 previousDirection = (previousRay / max(previousT, 1.0e-6));
 
-    color.rgb += (sdfReflectInScatter(sdfSampleTransport(saturate(color.a), previousT, passGroup.previousView[0].xyz, previousDirection), previousDirection)
-        * sdfStoredLightScale(passGroup.debugMode, passGroup.lightScale));
+        color.rgb += (sdfReflectInScatter(sdfSampleTransport(saturate(color.a), previousT, passGroup.previousView[0].xyz, previousDirection), previousDirection)
+            * sdfStoredLightScale(passGroup.debugMode, passGroup.lightScale));
+    }
     return true;
 }
 
