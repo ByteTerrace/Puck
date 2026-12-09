@@ -460,31 +460,9 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
         ArgumentNullException.ThrowIfNull(argument: materials);
 
         var key = (identity, geometry);
-        Variant source;
 
         refused = null;
-
-        lock (m_gate) {
-            if (!m_held.Contains(hash: key)) { _ = Revive(key: key); }
-            if (!m_held.TryGet(hash: key, value: out var held) || (held.Variants.Count == 0)) {
-                mesh = null;
-                return false;
-            }
-            // Every variant views the first one's restorable planes, so one lost is all lost.
-            if (held.Variants[0].Mesh.Lost) {
-                Cache.Count(kind: SdfMeshCache.TakesLost);
-                mesh = null;
-                return false;
-            }
-            foreach (var variant in held.Variants) {
-                if (variant.Materials.AsSpan().SequenceEqual(other: materials)) {
-                    mesh = variant.Mesh.Acquire();
-                    return true;
-                }
-            }
-            source = held.Variants[0];
-            _ = source.Mesh.Acquire();
-        }
+        if (TakeHeld(key: key, materials: materials, mesh: out mesh, source: out var source, claimSource: true) || (source is null)) { return (mesh is not null); }
 
         // The renumbered copy is made outside the gate the frame thread takes; the first variant held for these ids wins.
         SdfMesh? renumbered;
@@ -519,6 +497,49 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
         return true;
     }
 
+    /// <summary>Takes the mesh of a geometry only when the library holds it for exactly <paramref name="materials"/>, the
+    /// take that copies nothing: a caller holding a gate the frame takes uses it, and sends a take that would renumber
+    /// (<paramref name="renumbers"/>) to a worker, whose <see cref="TryTake(SdfMeshGeometry, int[], out SdfMesh?, out HostMemoryRefusedException?, UInt128)"/>
+    /// makes the renumbered copy.</summary>
+    /// <param name="geometry">The geometry.</param>
+    /// <param name="materials">The taking group's material ids, by their place in the geometry.</param>
+    /// <param name="mesh">The mesh, when this returns <see langword="true"/>; an owned claim the consumer releases.</param>
+    /// <param name="renumbers">Whether the library holds the geometry under other material ids, so a full take would
+    /// answer with a renumbered copy.</param>
+    /// <param name="identity">The taking bake's identity; only a mesh baked under it is taken.</param>
+    /// <returns><see langword="true"/> when a held variant carries exactly <paramref name="materials"/>.</returns>
+    internal bool TryTakeHeld(SdfMeshGeometry geometry, int[] materials, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMesh? mesh, out bool renumbers, UInt128 identity = default) {
+        ArgumentNullException.ThrowIfNull(argument: materials);
+
+        var taken = TakeHeld(key: (identity, geometry), materials: materials, mesh: out mesh, source: out var source, claimSource: false);
+
+        renumbers = (!taken && (source is not null));
+        return taken;
+    }
+    // The part of a take the gate covers: the held variant that carries the materials, claimed (true); otherwise the
+    // variant a renumbered copy would be made from (claimed when asked), or none when the library holds no readable mesh
+    // of the geometry. Every variant views the first one's restorable planes, so one lost is all lost.
+    private bool TakeHeld((UInt128 Identity, SdfMeshGeometry Geometry) key, int[] materials, out SdfMesh? mesh, out Variant? source, bool claimSource) {
+        mesh = null;
+        source = null;
+        lock (m_gate) {
+            if (!m_held.Contains(hash: key)) { _ = Revive(key: key); }
+            if (!m_held.TryGet(hash: key, value: out var held) || (held.Variants.Count == 0)) { return false; }
+            if (held.Variants[0].Mesh.Lost) {
+                Cache.Count(kind: SdfMeshCache.TakesLost);
+                return false;
+            }
+            foreach (var variant in held.Variants) {
+                if (variant.Materials.AsSpan().SequenceEqual(other: materials)) {
+                    mesh = variant.Mesh.Acquire();
+                    return true;
+                }
+            }
+            source = held.Variants[0];
+            if (claimSource) { _ = source.Mesh.Acquire(); }
+            return false;
+        }
+    }
     // Holds a geometry's first mesh under a bake identity within the byte budget and makes it its form's latest under
     // that identity; false when it held one already.
     private bool Hold(SdfMeshGeometry geometry, UInt128 identity, SdfMesh mesh, int[] materials, UInt128? form) {

@@ -958,11 +958,20 @@ public sealed partial class SdfMeshPathBake {
         }
         group.Identity = Identity.Value;
         var baked = floor;
-        var resident = baked is not null || Library.TryTake(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked) ||
-            (group.Dynamic && Library.TryTakeForm(form: group.Form, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked));
+        // A mesh the library holds for these materials is taken here. One it holds under other material ids is renumbered,
+        // which copies arrays as large as the mesh, so outside an eviction that take runs on the workers (TakeLanded,
+        // as a follower's does) and the replacement lands from there.
+        var renumbers = false;
+        var resident = baked is not null || Library.TryTakeHeld(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked, renumbers: out renumbers);
+
+        if (!resident && renumbers && eviction) {
+            resident = Library.TryTake(geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked);
+            renumbers = false;
+        }
+        if (!resident && !renumbers && group.Dynamic) { resident = Library.TryTakeForm(form: group.Form, identity: group.Identity, materials: group.MaterialOrder, mesh: out baked); }
         // An owed far product reads a group at its far tier whether or not a view does (FarDemand).
         var outside = (float.IsPositiveInfinity(old.DemandPixel) && !FarReads(group: group));
-        if (outside && !resident && !eviction && !fill && !retry) {
+        if (outside && !resident && !renumbers && !eviction && !fill && !retry) {
             // The queued tier may have lost its reader since it was chosen. Leave the old draws in
             // place. A later demand can request the tier again, including at the same resolution.
             group.Retired = true;
@@ -989,6 +998,11 @@ public sealed partial class SdfMeshPathBake {
             group.Stored = true;
             group.Took = true;
             return TierStart.Landed;
+        }
+        if (renumbers) {
+            group.Contouring = true;
+            ScheduleFollowed(group: group);
+            return TierStart.Baking;
         }
 
         if (outside) {
