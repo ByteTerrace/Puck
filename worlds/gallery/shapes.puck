@@ -348,6 +348,18 @@ template exhibit(label, extra = [], runs = [], subject = galleryPalette[0]) {
   textRuns: runs
 }
 
+// A one-shape exhibit, prototype `id`: its creation is the `shape` row (its `type` and whatever it sets), named
+// "subject" and standing in the exhibit material at the turntable's centre unless the row says otherwise, with the
+// palette and runs `exhibit` gives under `label`.
+template subjectExhibit(id, label, shape, extra = [], runs = [], subject = galleryPalette[0]) {
+  prototype $"{id}" {
+    document {
+      shapes [{ name: "subject", material: exhibitMaterial, position [0, 1.2, 0] } with shape]
+      exhibit(label: label, extra: extra, runs: runs, subject: subject)
+    }
+  }
+}
+
 // Each exhibit's copy, which its display's screen shows while the exhibit stands on the turntable: its title and a note
 // that says what the shape is and what to notice about it. The note strip wraps and shrinks to fit, so a note of up to
 // about 170 characters reads at its full size. A title stays under about 24 characters, so it fits both the list and
@@ -2070,65 +2082,59 @@ let pulsePetals = [
 // The domain folds, erosion and creation noise. A fold acts in creation space before the shape's own transform, and
 // a repeat or polar origin is engine-frame: an author-frame point [x, y, z] is origin [-x, y, -z].
 template foldPrototypes() {
-  prototype "shape-symmetry" {
-    document {
-      shape Capsule "subject" {
-        domain [
-          symmetry(normal: [-1, 0, 0])
-        ]
-        material: exhibitMaterial
-        position [-0.25, 1.2, 0]
-        rotation [0.258819, 0.965926, 0, 0]
-        scale [0.08, 0.25, 0.08]
-      }
-      exhibit(label: "SYMMETRY")
+  subjectExhibit(
+    "shape-symmetry",
+    "SYMMETRY",
+    {
+      type: "Capsule"
+      domain [
+        symmetry(normal: [-1, 0, 0])
+      ]
+      position [-0.25, 1.2, 0]
+      rotation [0.258819, 0.965926, 0, 0]
+      scale [0.08, 0.25, 0.08]
     }
-  }
-  prototype "shape-repeat" {
-    document {
-      shape Sphere "subject" {
-        domain [
-          repeat(spacing: [0.25, 1, 1], start: [-2, 0, 0], stop: [2, 0, 0])
-        ]
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.1, 0.1, 0.1]
-      }
-      exhibit(label: "REPEAT 5")
+  )
+  subjectExhibit(
+    "shape-repeat",
+    "REPEAT 5",
+    {
+      type: "Sphere"
+      domain [
+        repeat(spacing: [0.25, 1, 1], start: [-2, 0, 0], stop: [2, 0, 0])
+      ]
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.1, 0.1, 0.1]
     }
-  }
-  prototype "shape-repeat-grid" {
-    document {
-      shape Box "subject" {
-        domain [
-          repeat(spacing: [0.22, 1, 0.22], start: [-1, 0, -1], stop: [1, 0, 1])
-        ]
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.07, 0.07, 0.07]
-      }
-      exhibit(label: "REPEAT 3X3")
+  )
+  subjectExhibit(
+    "shape-repeat-grid",
+    "REPEAT 3X3",
+    {
+      type: "Box"
+      domain [
+        repeat(spacing: [0.22, 1, 0.22], start: [-1, 0, -1], stop: [1, 0, 1])
+      ]
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.07, 0.07, 0.07]
     }
-  }
+  )
   // Four copies: the symmetry fold keeps author +X, and the repeat lays three cells from engine x -0.375 to 0.125,
   // the last of which lies in the folded-away half.
-  prototype "shape-repeat-even" {
-    document {
-      shape Sphere "subject" {
-        domain [
-          symmetry(normal: [-1, 0, 0])
-          repeat(spacing: [0.25, 1, 1], start: [-1, 0, 0], stop: [1, 0, 0], origin: [-0.125, 0, 0])
-        ]
-        material: exhibitMaterial
-        position [-0.125, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.09, 0.09, 0.09]
-      }
-      exhibit(label: "REPEAT EVEN")
+  subjectExhibit(
+    "shape-repeat-even",
+    "REPEAT EVEN",
+    {
+      type: "Sphere"
+      domain [
+        symmetry(normal: [-1, 0, 0])
+        repeat(spacing: [0.25, 1, 1], start: [-1, 0, 0], stop: [1, 0, 0], origin: [-0.125, 0, 0])
+      ]
+      position [-0.125, 1.2, 0]
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.09, 0.09, 0.09]
     }
-  }
+  )
   // An unbounded lattice clipped by an intersection: the creation-wide scope keeps the clip off every other placement.
   // The sphere sits in the lattice's central cell, at the creation origin; a shape authored off it is never reached. The
   // clip box's faces lie on cell walls (0.09 + 0.18k), so it cuts no bead and leaves no sliver for the bake to fold.
@@ -2152,34 +2158,32 @@ template foldPrototypes() {
       exhibit(label: "REPEAT CLIPPED")
     }
   }
-  prototype "shape-polar-mirror" {
-    document {
-      shape Box "subject" {
-        domain [
-          polar(count: 5, axis: Y, mirror: true)
-        ]
-        material: exhibitMaterial
-        position [0, 1.2, -0.3]
-        rotation [0.258819, 0.965926, 0, 0]
-        scale [0.05, 0.25, 0.1]
-      }
-      exhibit(label: "POLAR MIRROR")
+  subjectExhibit(
+    "shape-polar-mirror",
+    "POLAR MIRROR",
+    {
+      type: "Box"
+      domain [
+        polar(count: 5, axis: Y, mirror: true)
+      ]
+      position [0, 1.2, -0.3]
+      rotation [0.258819, 0.965926, 0, 0]
+      scale [0.05, 0.25, 0.1]
     }
-  }
-  prototype "shape-polar-z" {
-    document {
-      shape Box "subject" {
-        domain [
-          polar(count: 8, axis: Z, origin: [0, 1.2, 0])
-        ]
-        material: exhibitMaterial
-        position [0, 1.5, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.04, 0.12, 0.04]
-      }
-      exhibit(label: "POLAR Z")
+  )
+  subjectExhibit(
+    "shape-polar-z",
+    "POLAR Z",
+    {
+      type: "Box"
+      domain [
+        polar(count: 8, axis: Z, origin: [0, 1.2, 0])
+      ]
+      position [0, 1.5, 0]
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.04, 0.12, 0.04]
     }
-  }
+  )
   prototype "shape-polar-stride" {
     document {
       shape Sphere "subject" {
@@ -2207,34 +2211,32 @@ template foldPrototypes() {
   // Each wallpaper tile sits inside its group's fundamental region of the cell (`SdfWallpaperFold.Fold`), in the
   // engine frame, so author [x, y, z] lands at [-x, y, -z]: Pmm's positive quadrant, P4M below the diagonal, P3M1's
   // wedge from 30 to 90 degrees and P6M's from 30 to 60. A tile outside its region folds onto nothing and draws nothing.
-  prototype "shape-wallpaper-pmm" {
-    document {
-      shape Box "subject" {
-        domain [
-          wallpaper(cell: [0.3, 0.3], group: Pmm, limit: [1, 1])
-        ]
-        material: exhibitMaterial
-        position [0.07, 1.2, 0.06]
-        rotation [0, 0.965926, 0, -0.258819]
-        scale [0.07, 0.03, 0.02]
-      }
-      exhibit(label: "WALLPAPER PMM")
+  subjectExhibit(
+    "shape-wallpaper-pmm",
+    "WALLPAPER PMM",
+    {
+      type: "Box"
+      domain [
+        wallpaper(cell: [0.3, 0.3], group: Pmm, limit: [1, 1])
+      ]
+      position [0.07, 1.2, 0.06]
+      rotation [0, 0.965926, 0, -0.258819]
+      scale [0.07, 0.03, 0.02]
     }
-  }
-  prototype "shape-wallpaper-p4m" {
-    document {
-      shape Box "subject" {
-        domain [
-          wallpaper(cell: [0.3, 0.3], group: P4M, limit: [1, 1])
-        ]
-        material: exhibitMaterial
-        position [0.08, 1.2, 0.025]
-        rotation [0, 0.965926, 0, -0.258819]
-        scale [0.07, 0.03, 0.02]
-      }
-      exhibit(label: "WALLPAPER P4M")
+  )
+  subjectExhibit(
+    "shape-wallpaper-p4m",
+    "WALLPAPER P4M",
+    {
+      type: "Box"
+      domain [
+        wallpaper(cell: [0.3, 0.3], group: P4M, limit: [1, 1])
+      ]
+      position [0.08, 1.2, 0.025]
+      rotation [0, 0.965926, 0, -0.258819]
+      scale [0.07, 0.03, 0.02]
     }
-  }
+  )
   // A hex group carries no limit: an intersection inside the creation-wide scope bounds the lattice. The clip is a
   // pointy-top hexagonal prism of inradius 0.45 stood upright, its flat faces 1.5 cells out on the lattice's mirror
   // planes, so every cut face is a tile's own flat section rather than a sliver a cell thin.
@@ -2288,38 +2290,36 @@ template foldPrototypes() {
       exhibit(label: "WALLPAPER P6M")
     }
   }
-  prototype "shape-wallpaper-stride" {
-    document {
-      shape Box "subject" {
-        domain [
-          wallpaper(cell: [0.3, 0.3], group: P4M, limit: [1, 1], materialStride: 1)
-        ]
-        material: accentMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.13, 0.04, 0.13]
-      }
-      exhibit(label: "WALLPAPER STRIDE", extra: [accent, { color: "#2B7BD9", roughness: 0.45 }])
-    }
-  }
+  subjectExhibit(
+    "shape-wallpaper-stride",
+    "WALLPAPER STRIDE",
+    {
+      type: "Box"
+      domain [
+        wallpaper(cell: [0.3, 0.3], group: P4M, limit: [1, 1], materialStride: 1)
+      ]
+      material: accentMaterial
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.13, 0.04, 0.13]
+    },
+    extra: [accent, { color: "#2B7BD9", roughness: 0.45 }]
+  )
   // A static placement supplies no render lanes, so the lane reads zero: halfway through this from/to window.
-  prototype "shape-erode" {
-    document {
-      shape Sphere "subject" {
-        erode {
-          lane: 0
-          from: -1
-          to: 1
-          noise: 6
-        }
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.45, 0.45, 0.45]
+  subjectExhibit(
+    "shape-erode",
+    "ERODE",
+    {
+      type: "Sphere"
+      erode {
+        lane: 0
+        from: -1
+        to: 1
+        noise: 6
       }
-      exhibit(label: "ERODE")
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.45, 0.45, 0.45]
     }
-  }
+  )
   // Creation noise displaces every shape and text run of the creation it sits in, with no per-shape or per-group
   // scope: the display plinth is a creation of its own, so the whole sphere lumps.
   prototype "shape-noise" {
@@ -2379,315 +2379,288 @@ template foldPrototypes() {
 // chamfered prisms and cylinders, a solid of revolution, and the path profile's holes, shear, closed stroke and radius
 // ramp.
 template formPrototypes() {
-  prototype "shape-superellipsoid-2" {
-    document {
-      shape Superellipsoid "subject" {
-        exponent: 2
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.45, 0.45, 0.45]
-      }
-      exhibit(label: "SUPER EXP 2")
+  subjectExhibit(
+    "shape-superellipsoid-2",
+    "SUPER EXP 2",
+    {
+      type: "Superellipsoid"
+      exponent: 2
+      scale [0.45, 0.45, 0.45]
     }
-  }
-  prototype "shape-superellipsoid-8" {
-    document {
-      shape Superellipsoid "subject" {
-        exponent: 8
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.45, 0.45, 0.45]
-      }
-      exhibit(label: "SUPER EXP 8")
+  )
+  subjectExhibit(
+    "shape-superellipsoid-8",
+    "SUPER EXP 8",
+    {
+      type: "Superellipsoid"
+      exponent: 8
+      scale [0.45, 0.45, 0.45]
     }
-  }
-  prototype "shape-prism-triangle" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.5, 0.45, 0.2]
-        taper: 0
-      }
-      exhibit(label: "TAPER 0")
+  )
+  subjectExhibit(
+    "shape-prism-triangle",
+    "TAPER 0",
+    {
+      type: "Prism"
+      scale [0.5, 0.45, 0.2]
+      taper: 0
     }
-  }
-  prototype "shape-prism-rectangle" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.45, 0.4, 0.2]
-        taper: 1
-      }
-      exhibit(label: "TAPER 1")
+  )
+  subjectExhibit(
+    "shape-prism-rectangle",
+    "TAPER 1",
+    {
+      type: "Prism"
+      scale [0.45, 0.4, 0.2]
+      taper: 1
     }
-  }
-  prototype "shape-polygon-3" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "Polygon"
-          sides: 3
-        }
-        scale [0.5, 0.5, 0.2]
+  )
+  subjectExhibit(
+    "shape-polygon-3",
+    "POLYGON 3",
+    {
+      type: "Prism"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "Polygon"
+        sides: 3
       }
-      exhibit(label: "POLYGON 3")
+      scale [0.5, 0.5, 0.2]
     }
-  }
-  prototype "shape-prism-rounding" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "Polygon"
-          sides: 6
-        }
-        rounding: 0.06
-        scale [0.5, 0.5, 0.2]
+  )
+  subjectExhibit(
+    "shape-prism-rounding",
+    "PRISM ROUNDING",
+    {
+      type: "Prism"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "Polygon"
+        sides: 6
       }
-      exhibit(label: "PRISM ROUNDING")
+      rounding: 0.06
+      scale [0.5, 0.5, 0.2]
     }
-  }
-  prototype "shape-prism-chamfer" {
-    document {
-      shape Prism "subject" {
-        chamfer: 0.06
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        profile {
-          kind: "Ellipse"
-        }
-        scale [0.55, 0.38, 0.2]
+  )
+  subjectExhibit(
+    "shape-prism-chamfer",
+    "PRISM CHAMFER",
+    {
+      type: "Prism"
+      chamfer: 0.06
+      profile {
+        kind: "Ellipse"
       }
-      exhibit(label: "PRISM CHAMFER")
+      scale [0.55, 0.38, 0.2]
     }
-  }
-  prototype "shape-cylinder-chamfer" {
-    document {
-      shape Cylinder "subject" {
-        chamfer: 0.08
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.4, 0.4, 0.4]
-      }
-      exhibit(label: "CYLINDER CHAMFER")
+  )
+  subjectExhibit(
+    "shape-cylinder-chamfer",
+    "CYLINDER CHAMFER",
+    {
+      type: "Cylinder"
+      chamfer: 0.08
+      scale [0.4, 0.4, 0.4]
     }
-  }
-  prototype "shape-revolve-solid" {
-    document {
-      shape Prism "subject" {
-        lift: "Revolve"
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.4, 0.4, 0]
-        taper: 0.3
-      }
-      exhibit(label: "REV SOLID")
+  )
+  subjectExhibit(
+    "shape-revolve-solid",
+    "REV SOLID",
+    {
+      type: "Prism"
+      lift: "Revolve"
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.4, 0.4, 0]
+      taper: 0.3
     }
-  }
+  )
   // An even-odd fill: a square whose right side is a cubic Bezier, holed by a circle of two arcs.
-  prototype "shape-path-holes" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "Path"
-          cornerRadius: 0
-          path {
-            tolerance: 0.002
-            contours [
-              {
-                start [-0.8, -0.8]
-                segments [
-                  {
-                    end [0.8, -0.8]
-                  }
-                  {
-                    end [0.8, 0.8]
-                    control [0.95, -0.3]
-                    control2 [0.6, 0.3]
-                  }
-                  {
-                    end [-0.8, 0.8]
-                  }
-                  {
-                    end [-0.8, -0.8]
-                  }
-                ]
-              }
-              {
-                start [0.35, 0]
-                segments [
-                  {
-                    end [-0.35, 0]
-                    arcCenter [0, 0]
-                  }
-                  {
-                    end [0.35, 0]
-                    arcCenter [0, 0]
-                  }
-                ]
-              }
-            ]
-          }
-        }
-        scale [0.5, 0.5, 0.1]
-      }
-      exhibit(label: "PATH HOLES")
-    }
-  }
-  prototype "shape-path-shear" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "Path"
-          cornerRadius: 0
-          path {
-            tolerance: 0.002
-            shear {
-              linear: 0.2
-              quadratic: 0.4
-              target: 0
+  subjectExhibit(
+    "shape-path-holes",
+    "PATH HOLES",
+    {
+      type: "Prism"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "Path"
+        cornerRadius: 0
+        path {
+          tolerance: 0.002
+          contours [
+            {
+              start [-0.8, -0.8]
+              segments [
+                {
+                  end [0.8, -0.8]
+                }
+                {
+                  end [0.8, 0.8]
+                  control [0.95, -0.3]
+                  control2 [0.6, 0.3]
+                }
+                {
+                  end [-0.8, 0.8]
+                }
+                {
+                  end [-0.8, -0.8]
+                }
+              ]
             }
-            contours [
-              {
-                start [-0.5, -0.7]
-                segments [
-                  {
-                    end [0.5, -0.7]
-                  }
-                  {
-                    end [0.5, 0.7]
-                  }
-                  {
-                    end [-0.5, 0.7]
-                  }
-                  {
-                    end [-0.5, -0.7]
-                  }
-                ]
-              }
-            ]
-          }
-        }
-        scale [0.5, 0.5, 0.1]
-      }
-      exhibit(label: "PATH SHEAR")
-    }
-  }
-  prototype "shape-path-closed-stroke" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "Path"
-          cornerRadius: 0
-          path {
-            tolerance: 0.002
-            stroke {
-              radiusStart: 0.06
-              radiusEnd: 0.06
+            {
+              start [0.35, 0]
+              segments [
+                {
+                  end [-0.35, 0]
+                  arcCenter [0, 0]
+                }
+                {
+                  end [0.35, 0]
+                  arcCenter [0, 0]
+                }
+              ]
             }
-            contours [
-              {
-                start [-0.6, 0]
-                closed: true
-                segments [
-                  {
-                    end [0.6, 0]
-                    control [-0.6, 0.85]
-                    control2 [0.6, 0.85]
-                  }
-                  {
-                    end [-0.6, 0]
-                    control [0.6, -0.85]
-                    control2 [-0.6, -0.85]
-                  }
-                ]
-              }
-            ]
-          }
+          ]
         }
-        scale [0.6, 0.6, 0.08]
       }
-      exhibit(label: "PATH CLOSED")
+      scale [0.5, 0.5, 0.1]
     }
-  }
+  )
+  subjectExhibit(
+    "shape-path-shear",
+    "PATH SHEAR",
+    {
+      type: "Prism"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "Path"
+        cornerRadius: 0
+        path {
+          tolerance: 0.002
+          shear {
+            linear: 0.2
+            quadratic: 0.4
+            target: 0
+          }
+          contours [
+            {
+              start [-0.5, -0.7]
+              segments [
+                {
+                  end [0.5, -0.7]
+                }
+                {
+                  end [0.5, 0.7]
+                }
+                {
+                  end [-0.5, 0.7]
+                }
+                {
+                  end [-0.5, -0.7]
+                }
+              ]
+            }
+          ]
+        }
+      }
+      scale [0.5, 0.5, 0.1]
+    }
+  )
+  subjectExhibit(
+    "shape-path-closed-stroke",
+    "PATH CLOSED",
+    {
+      type: "Prism"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "Path"
+        cornerRadius: 0
+        path {
+          tolerance: 0.002
+          stroke {
+            radiusStart: 0.06
+            radiusEnd: 0.06
+          }
+          contours [
+            {
+              start [-0.6, 0]
+              closed: true
+              segments [
+                {
+                  end [0.6, 0]
+                  control [-0.6, 0.85]
+                  control2 [0.6, 0.85]
+                }
+                {
+                  end [-0.6, 0]
+                  control [0.6, -0.85]
+                  control2 [-0.6, -0.85]
+                }
+              ]
+            }
+          ]
+        }
+      }
+      scale [0.6, 0.6, 0.08]
+    }
+  )
   // A linear radius ramp over the middle half of the stroke, along a clockwise arc and a line.
-  prototype "shape-path-stroke-ramp" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "Path"
-          cornerRadius: 0
-          path {
-            tolerance: 0.002
-            stroke {
-              radiusStart: 0.1
-              radiusEnd: 0.02
-              smooth: false
-              from: 0.25
-              to: 0.75
-            }
-            contours [
-              {
-                start [-0.6, -0.3]
-                segments [
-                  {
-                    end [0.6, -0.3]
-                    arcCenter [0, -0.3]
-                    clockwise: true
-                  }
-                  {
-                    end [0.6, 0.6]
-                  }
-                ]
-              }
-            ]
+  subjectExhibit(
+    "shape-path-stroke-ramp",
+    "PATH RAMP",
+    {
+      type: "Prism"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "Path"
+        cornerRadius: 0
+        path {
+          tolerance: 0.002
+          stroke {
+            radiusStart: 0.1
+            radiusEnd: 0.02
+            smooth: false
+            from: 0.25
+            to: 0.75
           }
-        }
-        scale [0.6, 0.6, 0.08]
-      }
-      exhibit(label: "PATH RAMP")
-    }
-  }
-  prototype "shape-sweep-braid" {
-    document {
-      shape Sweep "subject" {
-        material: exhibitMaterial
-        position [0, 0.7, 0]
-        rotation: rotate([0, 1, 0], 180)
-        curve {
-          a [0, 0, 0]
-          b [0.2, 0.5, 0]
-          c [0, 1.0, 0]
-          radiusStart: 0.04
-          radiusEnd: 0.04
-          strands: 4
-          strandOffset: 0.08
-          twist: 2
+          contours [
+            {
+              start [-0.6, -0.3]
+              segments [
+                {
+                  end [0.6, -0.3]
+                  arcCenter [0, -0.3]
+                  clockwise: true
+                }
+                {
+                  end [0.6, 0.6]
+                }
+              ]
+            }
+          ]
         }
       }
-      exhibit(label: "SWEEP BRAID")
+      scale [0.6, 0.6, 0.08]
     }
-  }
+  )
+  subjectExhibit(
+    "shape-sweep-braid",
+    "SWEEP BRAID",
+    {
+      type: "Sweep"
+      position [0, 0.7, 0]
+      rotation: rotate([0, 1, 0], 180)
+      curve {
+        a [0, 0, 0]
+        b [0.2, 0.5, 0]
+        c [0, 1.0, 0]
+        radiusStart: 0.04
+        radiusEnd: 0.04
+        strands: 4
+        strandOffset: 0.08
+        twist: 2
+      }
+    }
+  )
 }
 
 // Surfaces: palette channels, weathering, panels, trims, a world-space paint, text runs, volumes and a state-bound
@@ -2697,65 +2670,65 @@ template formPrototypes() {
 template surfacePrototypes(displays = galleryDisplays) {
   let paintCentre = exhibitWorld(stationOf(displays, "shape-paint-world"), [0, 1.2, 0])
   let tilesZ = exhibitWorld(stationOf(displays, "shape-paint-tiles"), [0, 0, 0])[2]
-  prototype "shape-metal" {
-    document {
-      shape Sphere "subject" {
-        material: accentMaterial
-        position [0, 1.2, 0]
-        scale [0.45, 0.45, 0.45]
+  subjectExhibit(
+    "shape-metal",
+    "METAL",
+    {
+      type: "Sphere"
+      material: accentMaterial
+      scale [0.45, 0.45, 0.45]
+    },
+    extra: [{ color: "#D4AF37", metal: 1, roughness: 0.25, specular: 0.5 }]
+  )
+  subjectExhibit(
+    "shape-coat",
+    "COAT",
+    {
+      type: "Sphere"
+      material: accentMaterial
+      scale [0.45, 0.45, 0.45]
+    },
+    extra: [{ color: "#B3261E", specular: 0.35, roughness: 0.4, coat: 0.5 }]
+  )
+  subjectExhibit(
+    "shape-sheen",
+    "SHEEN",
+    {
+      type: "Box"
+      chamfer: 0.08
+      material: accentMaterial
+      scale [0.38, 0.38, 0.38]
+    },
+    extra: [{ color: "#4A6FA5", roughness: 0.7, sheen: 1 }]
+  )
+  subjectExhibit(
+    "shape-emissive",
+    "EMISSIVE",
+    {
+      type: "Sphere"
+      material: accentMaterial
+      scale [0.45, 0.45, 0.45]
+    },
+    extra: [{ color: "#FFB347", emissive: 300 }]
+  )
+  subjectExhibit(
+    "shape-wrap-soften",
+    "WRAP SOFTEN",
+    {
+      type: "Sphere"
+      cells {
+        amplitude: 0.18
+        frequency: 4
+        mode: "F1"
+        randomness: 0.46
+        seed: 3751
       }
-      exhibit(label: "METAL", extra: [{ color: "#D4AF37", metal: 1, roughness: 0.25, specular: 0.5 }])
-    }
-  }
-  prototype "shape-coat" {
-    document {
-      shape Sphere "subject" {
-        material: accentMaterial
-        position [0, 1.2, 0]
-        scale [0.45, 0.45, 0.45]
-      }
-      exhibit(label: "COAT", extra: [{ color: "#B3261E", specular: 0.35, roughness: 0.4, coat: 0.5 }])
-    }
-  }
-  prototype "shape-sheen" {
-    document {
-      shape Box "subject" {
-        chamfer: 0.08
-        material: accentMaterial
-        position [0, 1.2, 0]
-        scale [0.38, 0.38, 0.38]
-      }
-      exhibit(label: "SHEEN", extra: [{ color: "#4A6FA5", roughness: 0.7, sheen: 1 }])
-    }
-  }
-  prototype "shape-emissive" {
-    document {
-      shape Sphere "subject" {
-        material: accentMaterial
-        position [0, 1.2, 0]
-        scale [0.45, 0.45, 0.45]
-      }
-      exhibit(label: "EMISSIVE", extra: [{ color: "#FFB347", emissive: 300 }])
-    }
-  }
-  prototype "shape-wrap-soften" {
-    document {
-      shape Sphere "subject" {
-        cells {
-          amplitude: 0.18
-          frequency: 4
-          mode: "F1"
-          randomness: 0.46
-          seed: 3751
-        }
-        material: accentMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.5, 0.5, 0.5]
-      }
-      exhibit(label: "WRAP SOFTEN", extra: [{ color: "#C9A27E", roughness: 0.6, wrap: 0.6, soften: 1 }])
-    }
-  }
+      material: accentMaterial
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.5, 0.5, 0.5]
+    },
+    extra: [{ color: "#C9A27E", roughness: 0.6, wrap: 0.6, soften: 1 }]
+  )
   prototype "shape-fill-bleed" {
     document {
       shape Sphere "subject" {
@@ -2999,38 +2972,36 @@ template surfacePrototypes(displays = galleryDisplays) {
       )
     }
   }
-  prototype "shape-panel-recess" {
-    document {
-      shape Box "subject" {
-        material: exhibitMaterial
-        panel {
-          inset: 0.06
-          depth: 0.03
-          material: accentMaterial
-        }
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.4, 0.35, 0.12]
+  subjectExhibit(
+    "shape-panel-recess",
+    "PANEL RECESS",
+    {
+      type: "Box"
+      panel {
+        inset: 0.06
+        depth: 0.03
+        material: accentMaterial
       }
-      exhibit(label: "PANEL RECESS", extra: [accent])
-    }
-  }
-  prototype "shape-panel-raise" {
-    document {
-      shape Box "subject" {
-        material: exhibitMaterial
-        panel {
-          inset: 0.06
-          depth: -0.03
-          material: accentMaterial
-        }
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.4, 0.35, 0.12]
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.4, 0.35, 0.12]
+    },
+    extra: [accent]
+  )
+  subjectExhibit(
+    "shape-panel-raise",
+    "PANEL RAISE",
+    {
+      type: "Box"
+      panel {
+        inset: 0.06
+        depth: -0.03
+        material: accentMaterial
       }
-      exhibit(label: "PANEL RAISE", extra: [accent])
-    }
-  }
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.4, 0.35, 0.12]
+    },
+    extra: [accent]
+  )
   // The trim band follows the thin slab hidden inside the box, round its equator.
   prototype "shape-trims" {
     document {
@@ -3212,16 +3183,16 @@ template surfacePrototypes(displays = galleryDisplays) {
       exhibit(label: "VOLUME CLOUD")
     }
   }
-  prototype "shape-state-color" {
-    document {
-      shape Sphere "subject" {
-        material: accentMaterial
-        position [0, 1.2, 0]
-        scale [0.45, 0.45, 0.45]
-      }
-      exhibit(label: "STATE COLOR", extra: [{ color: "state.galleryInputs.tint", roughness: 0.45, specular: 0.3 }])
-    }
-  }
+  subjectExhibit(
+    "shape-state-color",
+    "STATE COLOR",
+    {
+      type: "Sphere"
+      material: accentMaterial
+      scale [0.45, 0.45, 0.45]
+    },
+    extra: [{ color: "state.galleryInputs.tint", roughness: 0.45, specular: 0.3 }]
+  )
   // Glass: slot 4 an orange acrylic whose colour is reached 12 cm in, so the box holding the sphere reads clear orange
   // and deepest through its middle; slot 5 one window glass twice, as an 8 mm pane and a 6 cm block, which the same
   // depth tints faintly and deeply; slot 6 a frosted pane. Glass slots bake and draw apart from the opaque shapes: the
@@ -4038,67 +4009,62 @@ template galleryPrototypes(displays = galleryDisplays) {
       sizeAbout: learnCentre
     }
   }
-  prototype "shape-cylinder" {
-    document {
-      shape Cylinder "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.4, 0.5, 0.4]
-      }
-      exhibit(label: "CYLINDER", subject: exhibitSubjects.cylinder)
-    }
-  }
-  prototype "shape-capsule" {
-    document {
-      shape Capsule "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.3, 0.4, 0.3]
-      }
-      exhibit(label: "CAPSULE", subject: exhibitSubjects.capsule)
-    }
-  }
-  prototype "shape-ellipsoid" {
-    document {
-      shape Ellipsoid "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.5, 0.5, 0.5]
-      }
-      exhibit(label: "ELLIPSOID", subject: exhibitSubjects.ellipsoid)
-    }
-  }
-  prototype "shape-round-cone" {
-    document {
-      shape RoundCone "subject" {
-        material: exhibitMaterial
-        position [0, 0.95, 0]
-        scale [0.4, 0.4, 0.4]
-      }
-      exhibit(label: "ROUND CONE", subject: exhibitSubjects.roundCone)
-    }
-  }
-  prototype "shape-cone" {
-    document {
-      shape Cone "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.45, 0.5, 0.45]
-      }
-      exhibit(label: "CONE", subject: exhibitSubjects.cone)
-    }
-  }
-  prototype "shape-superellipsoid" {
-    document {
-      shape Superellipsoid "subject" {
-        exponent: 4
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.45, 0.45, 0.45]
-      }
-      exhibit(label: "SUPERELLIPSOID", subject: exhibitSubjects.superellipsoid)
-    }
-  }
+  subjectExhibit(
+    "shape-cylinder",
+    "CYLINDER",
+    {
+      type: "Cylinder"
+      scale [0.4, 0.5, 0.4]
+    },
+    subject: exhibitSubjects.cylinder
+  )
+  subjectExhibit(
+    "shape-capsule",
+    "CAPSULE",
+    {
+      type: "Capsule"
+      scale [0.3, 0.4, 0.3]
+    },
+    subject: exhibitSubjects.capsule
+  )
+  subjectExhibit(
+    "shape-ellipsoid",
+    "ELLIPSOID",
+    {
+      type: "Ellipsoid"
+      scale [0.5, 0.5, 0.5]
+    },
+    subject: exhibitSubjects.ellipsoid
+  )
+  subjectExhibit(
+    "shape-round-cone",
+    "ROUND CONE",
+    {
+      type: "RoundCone"
+      position [0, 0.95, 0]
+      scale [0.4, 0.4, 0.4]
+    },
+    subject: exhibitSubjects.roundCone
+  )
+  subjectExhibit(
+    "shape-cone",
+    "CONE",
+    {
+      type: "Cone"
+      scale [0.45, 0.5, 0.45]
+    },
+    subject: exhibitSubjects.cone
+  )
+  subjectExhibit(
+    "shape-superellipsoid",
+    "SUPERELLIPSOID",
+    {
+      type: "Superellipsoid"
+      exponent: 4
+      scale [0.45, 0.45, 0.45]
+    },
+    subject: exhibitSubjects.superellipsoid
+  )
   prototype "shape-plane" {
     document {
       shape Sphere "subject" {
@@ -4117,492 +4083,436 @@ template galleryPrototypes(displays = galleryDisplays) {
   }
 
   // Each primitive stretched unevenly.
-  prototype "shape-sphere-xyz" {
-    document {
-      shape Sphere "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.6, 0.4, 0.25]
-      }
-      exhibit(label: "SPHERE XYZ")
+  subjectExhibit(
+    "shape-sphere-xyz",
+    "SPHERE XYZ",
+    {
+      type: "Sphere"
+      scale [0.6, 0.4, 0.25]
     }
-  }
-  prototype "shape-box-xyz" {
-    document {
-      shape Box "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.6, 0.25, 0.15]
-      }
-      exhibit(label: "BOX XYZ")
+  )
+  subjectExhibit(
+    "shape-box-xyz",
+    "BOX XYZ",
+    {
+      type: "Box"
+      scale [0.6, 0.25, 0.15]
     }
-  }
-  prototype "shape-torus-xz" {
-    document {
-      shape Torus "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation [-0.5, 0, 0, 0.866025]
-        scale [0.7, 0.5, 0.4]
-      }
-      exhibit(label: "TORUS XZ")
+  )
+  subjectExhibit(
+    "shape-torus-xz",
+    "TORUS XZ",
+    {
+      type: "Torus"
+      rotation [-0.5, 0, 0, 0.866025]
+      scale [0.7, 0.5, 0.4]
     }
-  }
-  prototype "shape-torus-y" {
-    document {
-      shape Torus "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation [-0.5, 0, 0, 0.866025]
-        scale [0.5, 0.9, 0.5]
-      }
-      exhibit(label: "TORUS Y")
+  )
+  subjectExhibit(
+    "shape-torus-y",
+    "TORUS Y",
+    {
+      type: "Torus"
+      rotation [-0.5, 0, 0, 0.866025]
+      scale [0.5, 0.9, 0.5]
     }
-  }
-  prototype "shape-cylinder-xz" {
-    document {
-      shape Cylinder "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.5, 0.4, 0.25]
-      }
-      exhibit(label: "CYLINDER XZ")
+  )
+  subjectExhibit(
+    "shape-cylinder-xz",
+    "CYLINDER XZ",
+    {
+      type: "Cylinder"
+      scale [0.5, 0.4, 0.25]
     }
-  }
-  prototype "shape-capsule-xz" {
-    document {
-      shape Capsule "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.4, 0.3, 0.2]
-      }
-      exhibit(label: "CAPSULE XZ")
+  )
+  subjectExhibit(
+    "shape-capsule-xz",
+    "CAPSULE XZ",
+    {
+      type: "Capsule"
+      scale [0.4, 0.3, 0.2]
     }
-  }
-  prototype "shape-ellipsoid-xyz" {
-    document {
-      shape Ellipsoid "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.6, 0.35, 0.22]
-      }
-      exhibit(label: "ELLIPSOID XYZ")
+  )
+  subjectExhibit(
+    "shape-ellipsoid-xyz",
+    "ELLIPSOID XYZ",
+    {
+      type: "Ellipsoid"
+      scale [0.6, 0.35, 0.22]
     }
-  }
-  prototype "shape-round-cone-xyz" {
-    document {
-      shape RoundCone "subject" {
-        material: exhibitMaterial
-        position [0, 0.95, 0]
-        scale [0.55, 0.4, 0.3]
-      }
-      exhibit(label: "ROUND CONE XYZ")
+  )
+  subjectExhibit(
+    "shape-round-cone-xyz",
+    "ROUND CONE XYZ",
+    {
+      type: "RoundCone"
+      position [0, 0.95, 0]
+      scale [0.55, 0.4, 0.3]
     }
-  }
-  prototype "shape-cone-xz" {
-    document {
-      shape Cone "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.5, 0.5, 0.25]
-      }
-      exhibit(label: "CONE XZ")
+  )
+  subjectExhibit(
+    "shape-cone-xz",
+    "CONE XZ",
+    {
+      type: "Cone"
+      scale [0.5, 0.5, 0.25]
     }
-  }
-  prototype "shape-superellipsoid-xyz" {
-    document {
-      shape Superellipsoid "subject" {
-        exponent: 3
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.6, 0.3, 0.4]
-      }
-      exhibit(label: "SUPER XYZ")
+  )
+  subjectExhibit(
+    "shape-superellipsoid-xyz",
+    "SUPER XYZ",
+    {
+      type: "Superellipsoid"
+      exponent: 3
+      scale [0.6, 0.3, 0.4]
     }
-  }
+  )
 
   // The stretched cutters, in a hard cut and in a smooth one.
   stretchPrototype(id: "shape-stretch-cut", label: "STRETCH CUT", blend: "Subtraction", smooth: 0)
   stretchPrototype(id: "shape-stretch-smooth", label: "STRETCH SMOOTH", blend: "SmoothSubtraction", smooth: 0.04)
 
   // Each prism profile, extruded along local Z.
-  prototype "shape-trapezoid" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.5, 0.45, 0.2]
-        taper: 0.5
-      }
-      exhibit(label: "TRAPEZOID")
+  subjectExhibit(
+    "shape-trapezoid",
+    "TRAPEZOID",
+    {
+      type: "Prism"
+      scale [0.5, 0.45, 0.2]
+      taper: 0.5
     }
-  }
-  prototype "shape-rounded-rectangle" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        profile {
-          kind: "RoundedRectangle"
-          cornerRadius: 0.4
-        }
-        scale [0.5, 0.4, 0.2]
+  )
+  subjectExhibit(
+    "shape-rounded-rectangle",
+    "ROUNDED RECT",
+    {
+      type: "Prism"
+      profile {
+        kind: "RoundedRectangle"
+        cornerRadius: 0.4
       }
-      exhibit(label: "ROUNDED RECT")
+      scale [0.5, 0.4, 0.2]
     }
-  }
-  prototype "shape-polygon-6" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "Polygon"
-          sides: 6
-        }
-        scale [0.5, 0.5, 0.2]
+  )
+  subjectExhibit(
+    "shape-polygon-6",
+    "POLYGON 6",
+    {
+      type: "Prism"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "Polygon"
+        sides: 6
       }
-      exhibit(label: "POLYGON 6")
+      scale [0.5, 0.5, 0.2]
     }
-  }
-  prototype "shape-polygon-12" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "Polygon"
-          sides: 12
-        }
-        scale [0.5, 0.5, 0.2]
+  )
+  subjectExhibit(
+    "shape-polygon-12",
+    "POLYGON 12",
+    {
+      type: "Prism"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "Polygon"
+        sides: 12
       }
-      exhibit(label: "POLYGON 12")
+      scale [0.5, 0.5, 0.2]
     }
-  }
-  prototype "shape-polygon-12-xy" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "Polygon"
-          sides: 12
-        }
-        scale [0.6, 0.35, 0.2]
+  )
+  subjectExhibit(
+    "shape-polygon-12-xy",
+    "POLYGON 12 XY",
+    {
+      type: "Prism"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "Polygon"
+        sides: 12
       }
-      exhibit(label: "POLYGON 12 XY")
+      scale [0.6, 0.35, 0.2]
     }
-  }
-  prototype "shape-ellipse" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        profile {
-          kind: "Ellipse"
-        }
-        scale [0.6, 0.35, 0.2]
+  )
+  subjectExhibit(
+    "shape-ellipse",
+    "ELLIPSE",
+    {
+      type: "Prism"
+      profile {
+        kind: "Ellipse"
       }
-      exhibit(label: "ELLIPSE")
+      scale [0.6, 0.35, 0.2]
     }
-  }
-  prototype "shape-chamfered-rectangle" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        profile {
-          kind: "ChamferedRectangle"
-          cornerRadius: 0.3
-        }
-        scale [0.5, 0.4, 0.2]
+  )
+  subjectExhibit(
+    "shape-chamfered-rectangle",
+    "CHAMFER RECT",
+    {
+      type: "Prism"
+      profile {
+        kind: "ChamferedRectangle"
+        cornerRadius: 0.3
       }
-      exhibit(label: "CHAMFER RECT")
+      scale [0.5, 0.4, 0.2]
     }
-  }
-  prototype "shape-convex" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "Convex"
-          vertices: galleryPentagon
-          cornerRadius: 0.05
-        }
-        scale [0.5, 0.5, 0.2]
+  )
+  subjectExhibit(
+    "shape-convex",
+    "CONVEX",
+    {
+      type: "Prism"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "Convex"
+        vertices: galleryPentagon
+        cornerRadius: 0.05
       }
-      exhibit(label: "CONVEX")
+      scale [0.5, 0.5, 0.2]
     }
-  }
-  prototype "shape-path-fill" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "Path"
-          cornerRadius: 0
-          path {
-            tolerance: 0.001
-            contours [
-              {
-                start [0, -0.55]
-                segments [
-                  {
-                    end [0.5, -0.05]
-                  }
-                  {
-                    end [0, 0.45]
-                    arcCenter [0.25, 0.2]
-                  }
-                  {
-                    end [-0.5, -0.05]
-                    arcCenter [-0.25, 0.2]
-                  }
-                  {
-                    end [0, -0.55]
-                  }
-                ]
-              }
-            ]
-          }
-        }
-        scale [0.8, 0.8, 0.1]
-      }
-      exhibit(label: "PATH FILL")
-    }
-  }
-  prototype "shape-path-stroke" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "Path"
-          cornerRadius: 0
-          path {
-            tolerance: 0.001
-            stroke {
-              radiusStart: 0.08
-              radiusEnd: 0.025
-              smooth: true
-              from: 0
-              to: 1
+  )
+  subjectExhibit(
+    "shape-path-fill",
+    "PATH FILL",
+    {
+      type: "Prism"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "Path"
+        cornerRadius: 0
+        path {
+          tolerance: 0.001
+          contours [
+            {
+              start [0, -0.55]
+              segments [
+                {
+                  end [0.5, -0.05]
+                }
+                {
+                  end [0, 0.45]
+                  arcCenter [0.25, 0.2]
+                }
+                {
+                  end [-0.5, -0.05]
+                  arcCenter [-0.25, 0.2]
+                }
+                {
+                  end [0, -0.55]
+                }
+              ]
             }
-            contours [
-              {
-                start [-0.5, 0]
-                segments [
-                  {
-                    control [0, -0.8]
-                    end [0.5, 0]
-                  }
-                ]
-              }
-            ]
-          }
+          ]
         }
-        scale [0.8, 0.8, 0.08]
       }
-      exhibit(label: "PATH STROKE")
+      scale [0.8, 0.8, 0.1]
     }
-  }
+  )
+  subjectExhibit(
+    "shape-path-stroke",
+    "PATH STROKE",
+    {
+      type: "Prism"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "Path"
+        cornerRadius: 0
+        path {
+          tolerance: 0.001
+          stroke {
+            radiusStart: 0.08
+            radiusEnd: 0.025
+            smooth: true
+            from: 0
+            to: 1
+          }
+          contours [
+            {
+              start [-0.5, 0]
+              segments [
+                {
+                  control [0, -0.8]
+                  end [0.5, 0]
+                }
+              ]
+            }
+          ]
+        }
+      }
+      scale [0.8, 0.8, 0.08]
+    }
+  )
 
-  prototype "shape-path-stroke-xy" {
-    document {
-      shape Prism "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "Path"
-          cornerRadius: 0
-          path {
-            tolerance: 0.001
-            stroke {
-              radiusStart: 0.08
-              radiusEnd: 0.025
-              smooth: true
-              from: 0
-              to: 1
-            }
-            contours [
-              {
-                start [-0.5, 0]
-                segments [
-                  {
-                    control [0, -0.8]
-                    end [0.5, 0]
-                  }
-                ]
-              }
-            ]
+  subjectExhibit(
+    "shape-path-stroke-xy",
+    "PATH STROKE XY",
+    {
+      type: "Prism"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "Path"
+        cornerRadius: 0
+        path {
+          tolerance: 0.001
+          stroke {
+            radiusStart: 0.08
+            radiusEnd: 0.025
+            smooth: true
+            from: 0
+            to: 1
           }
+          contours [
+            {
+              start [-0.5, 0]
+              segments [
+                {
+                  control [0, -0.8]
+                  end [0.5, 0]
+                }
+              ]
+            }
+          ]
         }
-        scale [1.1, 0.5, 0.08]
       }
-      exhibit(label: "PATH STROKE XY")
+      scale [1.1, 0.5, 0.08]
     }
-  }
+  )
 
   // Each prism profile, revolved about local Y; scale z is the radial offset of the profile from the axis.
-  prototype "shape-revolve-trapezoid" {
-    document {
-      shape Prism "subject" {
-        lift: "Revolve"
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.2, 0.3, 0.3]
-        taper: 0.5
-      }
-      exhibit(label: "REV TRAPEZOID")
+  subjectExhibit(
+    "shape-revolve-trapezoid",
+    "REV TRAPEZOID",
+    {
+      type: "Prism"
+      lift: "Revolve"
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.2, 0.3, 0.3]
+      taper: 0.5
     }
-  }
-  prototype "shape-revolve-rounded-rectangle" {
-    document {
-      shape Prism "subject" {
-        lift: "Revolve"
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "RoundedRectangle"
-          cornerRadius: 0.5
-        }
-        scale [0.2, 0.3, 0.3]
+  )
+  subjectExhibit(
+    "shape-revolve-rounded-rectangle",
+    "REV ROUND RECT",
+    {
+      type: "Prism"
+      lift: "Revolve"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "RoundedRectangle"
+        cornerRadius: 0.5
       }
-      exhibit(label: "REV ROUND RECT")
+      scale [0.2, 0.3, 0.3]
     }
-  }
-  prototype "shape-revolve-polygon-6" {
-    document {
-      shape Prism "subject" {
-        lift: "Revolve"
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "Polygon"
-          sides: 6
-        }
-        scale [0.2, 0.2, 0.3]
+  )
+  subjectExhibit(
+    "shape-revolve-polygon-6",
+    "REV POLYGON 6",
+    {
+      type: "Prism"
+      lift: "Revolve"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "Polygon"
+        sides: 6
       }
-      exhibit(label: "REV POLYGON 6")
+      scale [0.2, 0.2, 0.3]
     }
-  }
-  prototype "shape-revolve-ellipse" {
-    document {
-      shape Prism "subject" {
-        lift: "Revolve"
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "Ellipse"
-        }
-        scale [0.15, 0.3, 0.3]
+  )
+  subjectExhibit(
+    "shape-revolve-ellipse",
+    "REV ELLIPSE",
+    {
+      type: "Prism"
+      lift: "Revolve"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "Ellipse"
       }
-      exhibit(label: "REV ELLIPSE")
+      scale [0.15, 0.3, 0.3]
     }
-  }
-  prototype "shape-revolve-chamfered-rectangle" {
-    document {
-      shape Prism "subject" {
-        lift: "Revolve"
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "ChamferedRectangle"
-          cornerRadius: 0.3
-        }
-        scale [0.2, 0.3, 0.3]
+  )
+  subjectExhibit(
+    "shape-revolve-chamfered-rectangle",
+    "REV CHAMFER",
+    {
+      type: "Prism"
+      lift: "Revolve"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "ChamferedRectangle"
+        cornerRadius: 0.3
       }
-      exhibit(label: "REV CHAMFER")
+      scale [0.2, 0.3, 0.3]
     }
-  }
-  prototype "shape-revolve-convex" {
-    document {
-      shape Prism "subject" {
-        lift: "Revolve"
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        profile {
-          kind: "Convex"
-          vertices: galleryPentagon
-          cornerRadius: 0.05
-        }
-        scale [0.2, 0.2, 0.3]
+  )
+  subjectExhibit(
+    "shape-revolve-convex",
+    "REV CONVEX",
+    {
+      type: "Prism"
+      lift: "Revolve"
+      rotation: rotate([0, 1, 0], 180)
+      profile {
+        kind: "Convex"
+        vertices: galleryPentagon
+        cornerRadius: 0.05
       }
-      exhibit(label: "REV CONVEX")
+      scale [0.2, 0.2, 0.3]
     }
-  }
+  )
 
   // Sweeps, the per-shape facets and a domain fold.
-  prototype "shape-sweep" {
-    document {
-      shape Sweep "subject" {
-        material: exhibitMaterial
-        position [0, 0.8, 0]
-        rotation: rotate([0, 1, 0], 180)
-        curve {
-          a [-0.4, 0, 0]
-          b [0, 1.0, 0.2]
-          c [0.4, 0, 0]
-          radiusStart: 0.08
-          radiusEnd: 0.08
-        }
+  subjectExhibit(
+    "shape-sweep",
+    "SWEEP",
+    {
+      type: "Sweep"
+      position [0, 0.8, 0]
+      rotation: rotate([0, 1, 0], 180)
+      curve {
+        a [-0.4, 0, 0]
+        b [0, 1.0, 0.2]
+        c [0.4, 0, 0]
+        radiusStart: 0.08
+        radiusEnd: 0.08
       }
-      exhibit(label: "SWEEP")
     }
-  }
-  prototype "shape-sweep-tapered" {
-    document {
-      shape Sweep "subject" {
-        material: exhibitMaterial
-        position [0, 0.8, 0]
-        rotation: rotate([0, 1, 0], 180)
-        curve {
-          a [-0.4, 0, 0]
-          b [0, 1.0, 0.2]
-          c [0.4, 0, 0]
-          radiusStart: 0.14
-          radiusEnd: 0.04
-          bulge: 0.06
-        }
+  )
+  subjectExhibit(
+    "shape-sweep-tapered",
+    "SWEEP TAPER",
+    {
+      type: "Sweep"
+      position [0, 0.8, 0]
+      rotation: rotate([0, 1, 0], 180)
+      curve {
+        a [-0.4, 0, 0]
+        b [0, 1.0, 0.2]
+        c [0.4, 0, 0]
+        radiusStart: 0.14
+        radiusEnd: 0.04
+        bulge: 0.06
       }
-      exhibit(label: "SWEEP TAPER")
     }
-  }
-  prototype "shape-sweep-strands" {
-    document {
-      shape Sweep "subject" {
-        material: exhibitMaterial
-        position [0, 0.7, 0]
-        rotation: rotate([0, 1, 0], 180)
-        curve {
-          a [0, 0, 0]
-          b [0, 0.5, 0]
-          c [0, 1.0, 0]
-          radiusStart: 0.04
-          radiusEnd: 0.04
-          strands: 3
-          strandOffset: 0.08
-          twist: 1.5
-        }
+  )
+  subjectExhibit(
+    "shape-sweep-strands",
+    "SWEEP STRANDS",
+    {
+      type: "Sweep"
+      position [0, 0.7, 0]
+      rotation: rotate([0, 1, 0], 180)
+      curve {
+        a [0, 0, 0]
+        b [0, 0.5, 0]
+        c [0, 1.0, 0]
+        radiusStart: 0.04
+        radiusEnd: 0.04
+        strands: 3
+        strandOffset: 0.08
+        twist: 1.5
       }
-      exhibit(label: "SWEEP STRANDS")
     }
-  }
+  )
   prototype "shape-rounding" {
     document {
       shape Cylinder "subject" {
@@ -4616,17 +4526,15 @@ template galleryPrototypes(displays = galleryDisplays) {
       sizeAbout: learnCentre
     }
   }
-  prototype "shape-chamfer" {
-    document {
-      shape Box "subject" {
-        chamfer: 0.1
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.4, 0.4, 0.4]
-      }
-      exhibit(label: "CHAMFER")
+  subjectExhibit(
+    "shape-chamfer",
+    "CHAMFER",
+    {
+      type: "Box"
+      chamfer: 0.1
+      scale [0.4, 0.4, 0.4]
     }
-  }
+  )
   prototype "shape-onion" {
     document {
       shape Sphere "subject" {
@@ -4644,126 +4552,113 @@ template galleryPrototypes(displays = galleryDisplays) {
       exhibit(label: "ONION")
     }
   }
-  prototype "shape-dilate" {
-    document {
-      shape Box "subject" {
-        dilate: 0.1
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.3, 0.3, 0.3]
-      }
-      exhibit(label: "DILATE")
+  subjectExhibit(
+    "shape-dilate",
+    "DILATE",
+    {
+      type: "Box"
+      dilate: 0.1
+      scale [0.3, 0.3, 0.3]
     }
-  }
-  prototype "shape-flare" {
-    document {
-      shape Cylinder "subject" {
-        flare {
-          amount: 0.8
-          bulge: 0.2
-          span: 1
-          top: 0.5
-          axis: 1
-          startScale: 1
+  )
+  subjectExhibit(
+    "shape-flare",
+    "FLARE",
+    {
+      type: "Cylinder"
+      flare {
+        amount: 0.8
+        bulge: 0.2
+        span: 1
+        top: 0.5
+        axis: 1
+        startScale: 1
+      }
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.25, 0.5, 0.25]
+    }
+  )
+  subjectExhibit(
+    "shape-shear",
+    "SHEAR",
+    {
+      type: "Box"
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.2, 0.5, 0.2]
+      shear {
+        linear: 0.3
+        quadratic: 0.6
+        target: 0
+        driver: 1
+      }
+    }
+  )
+  subjectExhibit(
+    "shape-bumps",
+    "BUMPS",
+    {
+      type: "Sphere"
+      bumps [
+        {
+          center [0.35, 0.2, 0.3]
+          radii [0.15, 0.15, 0.15]
+          push [0.08, 0.05, 0.07]
         }
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.25, 0.5, 0.25]
-      }
-      exhibit(label: "FLARE")
-    }
-  }
-  prototype "shape-shear" {
-    document {
-      shape Box "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.2, 0.5, 0.2]
-        shear {
-          linear: 0.3
-          quadratic: 0.6
-          target: 0
-          driver: 1
+        {
+          center [-0.3, -0.1, 0.35]
+          radii [0.2, 0.1, 0.1]
+          push [0.05, 0.02, -0.06]
         }
-      }
-      exhibit(label: "SHEAR")
+      ]
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.5, 0.5, 0.5]
     }
-  }
-  prototype "shape-bumps" {
-    document {
-      shape Sphere "subject" {
-        bumps [
-          {
-            center [0.35, 0.2, 0.3]
-            radii [0.15, 0.15, 0.15]
-            push [0.08, 0.05, 0.07]
-          }
-          {
-            center [-0.3, -0.1, 0.35]
-            radii [0.2, 0.1, 0.1]
-            push [0.05, 0.02, -0.06]
-          }
-        ]
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.5, 0.5, 0.5]
+  )
+  subjectExhibit(
+    "shape-cells-f1",
+    "CELLS F1",
+    {
+      type: "Sphere"
+      cells {
+        amplitude: 0.18
+        frequency: 4
+        mode: "F1"
+        randomness: 0.46
+        seed: 3751
       }
-      exhibit(label: "BUMPS")
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.5, 0.5, 0.5]
     }
-  }
-  prototype "shape-cells-f1" {
-    document {
-      shape Sphere "subject" {
-        cells {
-          amplitude: 0.18
-          frequency: 4
-          mode: "F1"
-          randomness: 0.46
-          seed: 3751
-        }
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.5, 0.5, 0.5]
+  )
+  subjectExhibit(
+    "shape-cells-f2",
+    "CELLS F2 F1",
+    {
+      type: "Sphere"
+      cells {
+        amplitude: 0.09
+        frequency: 4
+        mode: "F2MinusF1"
+        randomness: 0.2
+        seed: 3751
       }
-      exhibit(label: "CELLS F1")
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.5, 0.5, 0.5]
     }
-  }
-  prototype "shape-cells-f2" {
-    document {
-      shape Sphere "subject" {
-        cells {
-          amplitude: 0.09
-          frequency: 4
-          mode: "F2MinusF1"
-          randomness: 0.2
-          seed: 3751
-        }
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.5, 0.5, 0.5]
-      }
-      exhibit(label: "CELLS F2 F1")
+  )
+  subjectExhibit(
+    "shape-polar-fold",
+    "POLAR FOLD",
+    {
+      type: "Box"
+      domain [
+        polar(count: 6, axis: Y)
+      ]
+      position [0, 1.2, -0.35]
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.1, 0.3, 0.06]
     }
-  }
-  prototype "shape-polar-fold" {
-    document {
-      shape Box "subject" {
-        domain [
-          polar(count: 6, axis: Y)
-        ]
-        material: exhibitMaterial
-        position [0, 1.2, -0.35]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.1, 0.3, 0.06]
-      }
-      exhibit(label: "POLAR FOLD")
-    }
-  }
+  )
 
   blendPrototypes()
   foldPrototypes()
@@ -4780,51 +4675,45 @@ template galleryPrototypes(displays = galleryDisplays) {
 let reliefHalf = 0.36
 let reliefFrequency = 3.5 * 3.141592653589793 / reliefHalf
 template warpPrototypes() {
-  prototype "shape-warp" {
-    document {
-      shape Sphere "subject" {
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.42, 0.42, 0.42]
-        warp {
-          frequency [9, 7, 11]
-          amplitude: 0.04
-        }
+  subjectExhibit(
+    "shape-warp",
+    "DOMAIN WARP",
+    {
+      type: "Sphere"
+      rotation: rotate([0, 1, 0], 180)
+      scale [0.42, 0.42, 0.42]
+      warp {
+        frequency [9, 7, 11]
+        amplitude: 0.04
       }
-      exhibit(label: "DOMAIN WARP")
     }
-  }
+  )
   // The sine product is centred on the box, so a face at half extent h carries amplitude × |sin(frequency × h)| of it:
   // at frequency × h = 3π a face sits on a node and reads flat. A frequency of 3.5π / h puts every face on a crest of its
   // normal axis's sine, so each carries the whole amplitude, seven half-waves of dimples and bumps across.
-  prototype "shape-displace" {
-    document {
-      shape Box "subject" {
-        displace {
-          frequency [reliefFrequency, reliefFrequency, reliefFrequency]
-          amplitude: 0.022
-        }
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        rounding: 0.06
-        scale [reliefHalf, reliefHalf, reliefHalf]
+  subjectExhibit(
+    "shape-displace",
+    "SINE RELIEF",
+    {
+      type: "Box"
+      displace {
+        frequency [reliefFrequency, reliefFrequency, reliefFrequency]
+        amplitude: 0.022
       }
-      exhibit(label: "SINE RELIEF")
+      rotation: rotate([0, 1, 0], 180)
+      rounding: 0.06
+      scale [reliefHalf, reliefHalf, reliefHalf]
     }
-  }
-  prototype "shape-elongate" {
-    document {
-      shape Sphere "subject" {
-        elongate [0.28, 0, 0.12]
-        material: exhibitMaterial
-        position [0, 1.2, 0]
-        scale [0.16, 0.16, 0.16]
-      }
-      exhibit(label: "ELONGATE")
+  )
+  subjectExhibit(
+    "shape-elongate",
+    "ELONGATE",
+    {
+      type: "Sphere"
+      elongate [0.28, 0, 0.12]
+      scale [0.16, 0.16, 0.16]
     }
-  }
+  )
   // A jittered lattice of spheres, each cell's copy displaced and recoloured by its hash, clipped by a box whose faces
   // lie on cell walls, so no copy is cut into a sliver; the tumbled boxes' lattice (spacing 0.2) is clipped the same way.
   prototype "shape-jitter" {
