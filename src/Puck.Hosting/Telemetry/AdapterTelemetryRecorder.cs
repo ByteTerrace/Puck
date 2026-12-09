@@ -65,6 +65,13 @@ public sealed record AdapterTelemetrySummary(
     /// <summary>The share of loaded readings in which a power or thermal event must be active for the low clock to be the
     /// machine's own limit and not a lock.</summary>
     public const double ConstrainedShare = 0.5;
+    /// <summary>The utilization, in percent, from which a reading counts as the adapter running flat out: the driver's
+    /// governor boosts an adapter that has no idle time left, so only a lock or a limit holds its clock low there. Below
+    /// it a lighter load keeps up at the clock the governor chose, which says nothing about a lock.</summary>
+    public const double SaturatedUtilizationPercent = 95.0;
+    /// <summary>The share of loaded readings in which <see cref="AdapterClockEvents.ApplicationClocks"/> must be active for
+    /// the clock to be set by an application or a tool rather than the driver's governor.</summary>
+    public const double ApplicationClocksShare = 0.5;
 
     private static readonly AdapterClockEvents[] SingleEvents = [AdapterClockEvents.Idle, AdapterClockEvents.ApplicationClocks, AdapterClockEvents.PowerCap, AdapterClockEvents.HardwareSlowdown, AdapterClockEvents.SyncBoost, AdapterClockEvents.ThermalSlowdown, AdapterClockEvents.HardwareThermalSlowdown, AdapterClockEvents.PowerBrakeSlowdown, AdapterClockEvents.DisplayClocks];
 
@@ -111,22 +118,33 @@ public sealed record AdapterTelemetrySummary(
 
     private static AdapterSpread? Spread(IEnumerable<AdapterTelemetryReading> readings, Func<AdapterTelemetryReading, double?> select) => AdapterSpread.Of(samples: [.. readings.Select(selector: select).OfType<double>()]);
 
-    // Held when the adapter ran hard, its median graphics clock sat under the held share of the adapter's ceiling, and a
-    // power or thermal event was not active in half the loaded readings. A span that cannot be judged says why.
+    // Held when, with no power or thermal event active in half the loaded readings, either the clock was set by an
+    // application or a tool (ApplicationClocks in half of them), or the adapter ran flat out (SaturatedUtilizationPercent)
+    // with its median graphics clock under the held share of its ceiling. A loaded adapter with idle time left runs at the
+    // clock its governor chose for the load, which holds nothing. A span that cannot be judged says why.
     private static (string? Held, string? NotJudged) Judge(AdapterTelemetryInfo info, AdapterTelemetryReading[] loaded) {
         if (info.Unavailable is { } unavailable) { return (null, $"no adapter telemetry: {unavailable}"); }
         if (info.MaxGraphicsClockMhz is not { } ceiling) { return (null, "the adapter reports no highest graphics clock to judge against"); }
         if (loaded.Length < MinLoadedSamples) { return (null, $"{loaded.Length} loaded reading(s) (utilization of {LoadedUtilizationPercent:0}% or more), {MinLoadedSamples} needed"); }
 
-        var clock = OrderStatistics.Quantile(ascending: loaded.Select(selector: static reading => reading.GraphicsClockMhz!.Value).Order().ToArray(), fraction: 0.5);
         var constrained = loaded.Count(predicate: static reading => ((reading.ClockEvents ?? AdapterClockEvents.None) & AdapterClockEvents.Constrained) != AdapterClockEvents.None);
 
-        if ((clock >= (HeldClockFraction * ceiling)) || ((constrained / (double)loaded.Length) >= ConstrainedShare)) { return (null, null); }
+        if ((constrained / (double)loaded.Length) >= ConstrainedShare) { return (null, null); }
 
+        var clock = OrderStatistics.Quantile(ascending: loaded.Select(selector: static reading => reading.GraphicsClockMhz!.Value).Order().ToArray(), fraction: 0.5);
+        var applied = loaded.Count(predicate: static reading => ((reading.ClockEvents ?? AdapterClockEvents.None) & AdapterClockEvents.ApplicationClocks) != AdapterClockEvents.None);
+        var saturated = loaded.Where(predicate: static reading => (reading.UtilizationPercent >= SaturatedUtilizationPercent)).Select(selector: static reading => reading.GraphicsClockMhz!.Value).Order().ToArray();
+        var flatOut = ((saturated.Length >= MinLoadedSamples) ? OrderStatistics.Quantile(ascending: saturated, fraction: 0.5) : (double?)null);
+        var locked = ((applied / (double)loaded.Length) >= ApplicationClocksShare) && (clock < (HeldClockFraction * ceiling));
+
+        if (!locked && !((flatOut is { } held) && (held < (HeldClockFraction * ceiling)))) { return (null, null); }
+
+        var shown = (locked ? clock : flatOut!.Value);
         var load = loaded.Average(selector: static reading => reading.UtilizationPercent!.Value);
         var active = loaded.Select(selector: static reading => (reading.ClockEvents ?? AdapterClockEvents.None)).Aggregate(seed: AdapterClockEvents.None, func: static (all, next) => (all | next));
+        var cause = (locked ? "application clocks were active, so an application or a tool set the clock" : $"the adapter ran at {SaturatedUtilizationPercent:0}% utilization or more, where the driver boosts unless something holds it");
 
-        return (string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"GPU clock held: the graphics clock sat at a median {clock:0} MHz, {(clock / ceiling):P0} of the adapter's {ceiling:0} MHz ceiling, under {load:0}% utilization with no power or thermal limit active (clock events seen: {active}); a profiler's or a tool's clock lock is the usual cause"), null);
+        return (string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"GPU clock held: the graphics clock sat at a median {shown:0} MHz, {(shown / ceiling):P0} of the adapter's {ceiling:0} MHz ceiling, under {load:0}% utilization with no power or thermal limit active (clock events seen: {active}); {cause}"), null);
     }
 }
 

@@ -25,6 +25,22 @@ public sealed class AdapterTelemetryLawTests {
         Assert.Contains(expectedSubstring: "1920", actualString: summary.HeldReason);
     }
 
+    [Fact]
+    public void AnAdapterKeepingUpAtItsGovernorsClockIsNotHeld() {
+        var summary = AdapterTelemetrySummary.Of(info: Adapter, readings: Readings(count: 10, clock: 1875, utilization: 70));
+
+        Assert.Null(summary.HeldReason);
+        Assert.Null(summary.NotJudged);
+    }
+
+    [Fact]
+    public void AnAdapterFlatOutBelowItsCeilingIsHeld() {
+        var summary = AdapterTelemetrySummary.Of(info: Adapter, readings: Readings(count: 10, clock: 1875, utilization: 99));
+
+        Assert.NotNull(summary.HeldReason);
+        Assert.Contains(expectedSubstring: "1875", actualString: summary.HeldReason);
+    }
+
     [Theory]
     [InlineData(AdapterClockEvents.PowerCap)]
     [InlineData(AdapterClockEvents.ThermalSlowdown)]

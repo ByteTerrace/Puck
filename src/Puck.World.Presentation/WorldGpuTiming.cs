@@ -109,17 +109,24 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         ((Volatile.Read(location: ref m_adapter) is { } adapter) && (adapter.Latest?.GraphicsClockMhz is { } clock and > 0.0) && (adapter.Info.MaxGraphicsClockMhz is { } ceiling and > 0.0))
             ? Math.Min(val1: 1.0, val2: (clock / ceiling))
             : null;
-    /// <summary>Names when the adapter's latest measured graphics clock sits below
-    /// <see cref="AdapterTelemetrySummary.HeldClockFraction"/> of its ceiling, or <see langword="null"/> when at speed
-    /// or no clock reading is available.</summary>
-    /// <returns>The low-clock reason, or <see langword="null"/>.</returns>
-    public string? LowClockReason() =>
-        ((Volatile.Read(location: ref m_adapter) is { } adapter) &&
-            (adapter.Latest?.GraphicsClockMhz is { } clock and > 0.0) &&
-            (adapter.Info.MaxGraphicsClockMhz is { } ceiling and > 0.0) &&
-            ((clock / ceiling) < AdapterTelemetrySummary.HeldClockFraction))
-            ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"gpu-clock {clock:0}/{ceiling:0} MHz ({(clock / ceiling):P0})")
+    /// <summary>Names when the adapter's graphics clock was held below
+    /// <see cref="AdapterTelemetrySummary.HeldClockFraction"/> of its ceiling over the last <see cref="LowClockWindow"/>,
+    /// by the rule a span's summary judges (<see cref="AdapterTelemetrySummary.HeldReason"/>): a clock an application or
+    /// a tool set, or a low clock while the adapter ran flat out (still rising after an idle boot, or held). A load the
+    /// adapter keeps up with at the clock its governor chose names nothing.</summary>
+    /// <returns>The low-clock reason, or <see langword="null"/> when the clock was not held or no reading is
+    /// available.</returns>
+    public string? LowClockReason() {
+        if ((Volatile.Read(location: ref m_adapter) is not { } adapter) || (adapter.Info.MaxGraphicsClockMhz is not { } ceiling) || (ceiling <= 0.0)) { return null; }
+
+        var summary = adapter.Summarize(from: (Stopwatch.GetTimestamp() - ((long)(LowClockWindow.TotalSeconds * Stopwatch.Frequency))), to: 0L);
+
+        return ((summary.HeldReason is not null) && (summary.LoadedGraphicsClockMhz is { } loaded))
+            ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"gpu-clock {loaded.Median:0}/{ceiling:0} MHz ({(loaded.Median / ceiling):P0}) held")
             : null;
+    }
+    /// <summary>The span of recent adapter readings <see cref="LowClockReason"/> judges.</summary>
+    public static readonly TimeSpan LowClockWindow = TimeSpan.FromSeconds(seconds: 1);
 
     /// <summary>Copies each node's closing submission window, including the overlay pass, into a report.</summary>
     /// <returns>A detached report with explicit availability.</returns>

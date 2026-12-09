@@ -153,7 +153,8 @@ public static partial class BenchmarkCommand {
             programs that used most, and any other World or lease holder seen (`machine`). A run that no quiet reservation covered
             from its first chapter to its last (run it under `puck lease quiet`), whose other processes kept more than
             {Puck.Hosting.ForeignLoad.DisturbedShare:P0} of the machine's cores (at least {Puck.Hosting.ForeignLoad.DisturbedFloorCores:0.0}) busy above the reservation's settle baseline, that shared the machine with another World, or whose adapter's clock sat
-            under {AdapterTelemetrySummary.HeldClockFraction:P0} of its ceiling while loaded and not power or thermal limited, is DISTURBED: it is named in the summary
+            under {AdapterTelemetrySummary.HeldClockFraction:P0} of its ceiling, not power or thermal limited, while an application or a tool set it or the adapter ran at
+            {AdapterTelemetrySummary.SaturatedUtilizationPercent:0}% utilization or more, is DISTURBED: it is named in the summary
             line, stored as `conditions` in report.json and `machine.verdict` of the run, and its timings are not a verdict on the build.
             DISTURBED is kept for that interference. A run the World stood unsettled in at its opening or close (owed work
             past its bound, the device's own finding) is PARTIAL: its numbers are kept, named in `machine.partial`, and are

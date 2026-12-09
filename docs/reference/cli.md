@@ -3332,8 +3332,8 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   once its body is delivered. The route is then armed as a measured run (`settled required`) and the World resumes: it plays
   a warm-up of `WorldBenchmarkCommandModule.WarmupSeconds` of the world's ticks on the route's first pose, unrecorded, which
   brings the GPU clock an idle paused boot lowered back to speed and lands what the running pose and its moving lighting
-  ask for. The window's opening reads the whole `world.benchmark settled` stamp: while the World's work or GPU clock still
-  stands, a goal route's opening waits at the first pose with frames running, testing again each
+  ask for. The window's opening reads the whole `world.benchmark settled` stamp: while the World's work still stands, or
+  the GPU clock is held (the rule below that disturbs a run), a goal route's opening waits at the first pose with frames running, testing again each
   `WorldBenchmarkCommandModule.OpeningRetrySeconds` for at most `OpeningHoldSeconds`, and only then leaves the route unrun,
   naming what stood and how long it waited (a test-block route, every line of which is pinned from its first tick, does not
   wait); the device's own state alone (owed work past its bound) lets the route play, its report and every reading stamped
@@ -3409,7 +3409,9 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   World or gpu or heavy lease holder seen, and the verdict). A run is **disturbed**, in `machine.verdict`, in the report's
   top-level `conditions` and in the summary line, when other processes used more CPU than `HostCompetitionRecorder`'s share or
   core bar, another World was live, or the adapter's graphics clock sat under `AdapterTelemetrySummary.HeldClockFraction` of
-  its ceiling while loaded and not power or thermal limited (a clock lock held by a profiler or a tool). A disturbed run's
+  its ceiling, not power or thermal limited, while application clocks were active (a profiler's or a tool's lock) or the
+  adapter ran flat out (`SaturatedUtilizationPercent`), where the driver boosts unless something holds it. A load the adapter
+  keeps up with at the clock its governor chose holds nothing, and neither opens nor disturbs a run. A disturbed run's
   timings are not a verdict on the build ([the benchmark plan](../plans/benchmark.md)). The `boot` span is the statistics of the
   host's first iterations, from its first through the start of the first chapter, kept for the host's life in its boot
   recording (`HostFrameTimeline.Boot`, its first 16384 iterations); `truncated` says the host ran longer than that before the
