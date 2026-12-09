@@ -1595,8 +1595,9 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     // (RootFilmedViews). A session's footprint holds only while its consumer sees the glass it shows on large enough to
     // render (PortalSightOf), so a portal face out of view or too small schedules no level beneath it, and spans the
     // fraction of its consumer's image that holds the glass (WorldPortalVisibility.Coverage), quantized against the
-    // extent it held by the render graph's one footprint rule (RenderGraphExtent.Quantize), so a window renders at the
-    // extent it is seen at and reallocates only when its need leaves the held step's shrink band.
+    // extent it held by the glass-fitted footprint rule (RenderGraphExtent.QuantizeGlass): its camera is fitted to the
+    // glass, so a window renders a quarter octave at most above the extent it is seen at and reallocates only when its
+    // need passes that step or falls an octave below it.
     private void ResetFootprints() {
         MeasureDisplayShares(rates: FrameRates);
         m_footprints.Clear();
@@ -1908,8 +1909,8 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
                     var held = m_portalExtents.GetValueOrDefault(key: footprint.Producer);
 
                     held = (
-                        Width: RenderGraphExtent.Quantize(allocated: held.Width, fraction: coverage.Width),
-                        Height: RenderGraphExtent.Quantize(allocated: held.Height, fraction: coverage.Height)
+                        Width: RenderGraphExtent.QuantizeGlass(allocated: held.Width, fraction: coverage.Width),
+                        Height: RenderGraphExtent.QuantizeGlass(allocated: held.Height, fraction: coverage.Height)
                     );
                     m_portalExtents[footprint.Producer] = held;
                     m_footprints.Add(item: (footprint with {

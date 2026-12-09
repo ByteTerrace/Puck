@@ -16,13 +16,36 @@ public static class RenderGraphExtent {
     public const double ShrinkThreshold = 0.875;
     /// <summary>The steps each power-of-two octave is divided into.</summary>
     public const int StepsPerOctave = 16;
+    /// <summary>The steps each octave is divided into for a view whose camera is fitted to the glass it shows
+    /// (<see cref="QuantizeGlass"/>): its image maps onto the glass at any extent, so it can be allocated a coarser step
+    /// above its need and keep it while a walk moves its footprint.</summary>
+    public const int GlassStepsPerOctave = 4;
+    /// <summary>The fraction of its allocated extent a glass-fitted view's footprint must fall to before the allocation
+    /// shrinks: one octave.</summary>
+    public const double GlassShrinkThreshold = 0.5;
 
     /// <summary>Quantizes a footprint fraction.</summary>
     /// <param name="fraction">The fraction of the display axis the footprint needs; values above one are clamped to
     /// one, the display's own extent.</param>
     /// <returns>The quantized fraction in (0, 1], or zero for a footprint of zero.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="fraction"/> is negative or not finite.</exception>
-    public static double Quantize(double fraction) {
+    public static double Quantize(double fraction) => Quantize(fraction: fraction, steps: StepsPerOctave);
+    /// <summary>Quantizes the footprint of a view whose camera is fitted to the glass it shows against the fraction
+    /// already allocated: rounded up to one of <see cref="GlassStepsPerOctave"/> steps in its octave, growing at once and
+    /// shrinking only when the need falls to <see cref="GlassShrinkThreshold"/> of the allocation or below. The image maps
+    /// onto the glass whatever the extent's aspect, so the steps cost only pixels, and a walk toward or away from the glass
+    /// reallocates its targets once a quarter octave or an octave rather than every sixteenth.</summary>
+    /// <param name="fraction">The fraction of the display axis the footprint needs.</param>
+    /// <param name="allocated">The fraction currently allocated, or zero for none.</param>
+    /// <returns>The fraction to render at.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="fraction"/> is negative or not finite.</exception>
+    public static double QuantizeGlass(double fraction, double allocated) {
+        var needed = Quantize(fraction: fraction, steps: GlassStepsPerOctave);
+
+        return (((needed < allocated) && (needed > (allocated * GlassShrinkThreshold))) ? allocated : needed);
+    }
+    // Rounds a fraction up to one of `steps` (a power of two) equal steps of its power-of-two octave.
+    private static double Quantize(double fraction, int steps) {
         if (
             !double.IsFinite(d: fraction) ||
             (fraction < 0)
@@ -41,7 +64,7 @@ public static class RenderGraphExtent {
         }
 
         var step = Math.ScaleB(
-            n: ((Math.ILogB(x: fraction) + 1) - 4),
+            n: ((Math.ILogB(x: fraction) + 1) - System.Numerics.BitOperations.Log2(value: (uint)steps)),
             x: 1.0
         );
 
