@@ -2193,7 +2193,10 @@ let tideUnitWreckVolumes = [
 
 // Every court's four units (`tide-<kind>` and `tide-foe-<kind>`), one set of shapes each in its court's scheme, and the
 // wreck both courts leave.
-template tideUnitPrototypes() {
+// `media` is whether the four units carry their smoke and muzzle volumes. A frame holds a fixed number of volumes in
+// all (`SdfProgramBuilder.MaxVolumes`), which every body standing counts against, so a world that fields the units in
+// numbers passes false and its units show their fire by their lit muzzles alone.
+template tideUnitPrototypes(media = true) {
   for court in tideUnitCourts {
     prototype $"{court.prefix}-gleaner" {
       document {
@@ -2201,7 +2204,7 @@ template tideUnitPrototypes() {
         schema: "puck.creation.v2"
         palette: tideUnitRows(tideUnitGleanerPaints(court.scheme.coral), court.scheme)
         drivers: tideUnitGleanerDrivers
-        volumes: tideUnitGleanerVolumes
+        volumes: media ? tideUnitGleanerVolumes : []
         tideUnitGleanerShapes()
       }
     }
@@ -2211,7 +2214,7 @@ template tideUnitPrototypes() {
         schema: "puck.creation.v2"
         palette: tideUnitRows(tideUnitLancerPaints(court.scheme.coral), court.scheme)
         drivers: tideUnitLancerDrivers
-        volumes: tideUnitLancerVolumes
+        volumes: media ? tideUnitLancerVolumes : []
         tideUnitLancerShapes()
       }
     }
@@ -2221,7 +2224,7 @@ template tideUnitPrototypes() {
         schema: "puck.creation.v2"
         palette: tideUnitRows(tideUnitBulwarkPaints(court.scheme.coral), court.scheme)
         drivers: tideUnitBulwarkDrivers
-        volumes: tideUnitBulwarkVolumes
+        volumes: media ? tideUnitBulwarkVolumes : []
         tideUnitBulwarkShapes()
       }
     }
@@ -2231,7 +2234,7 @@ template tideUnitPrototypes() {
         schema: "puck.creation.v2"
         palette: tideUnitRows(tideUnitKitePaints(court.scheme.coral), court.scheme)
         drivers: tideUnitKiteDrivers
-        volumes: tideUnitKiteVolumes
+        volumes: media ? tideUnitKiteVolumes : []
         tideUnitKiteShapes()
       }
     }

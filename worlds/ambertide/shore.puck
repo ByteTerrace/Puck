@@ -316,6 +316,26 @@ let shoreCellBlocks = map(
   range(0, shoreCells * shoreCells),
   c => ((shoreCellWet[c] == 1) or shoreRockAt(shoreCellX(c), shoreCellZ(c)) or (shoreCellDrop(c) > shoreSteep)) ? 1 : 0
 )
+// The cells a headland's outcrops stand in, which are blocked too: the cell under each rock's middle and each cell
+// beside it whose centre the rock's plan reaches. A game blocks these as it sets up, since asking every cell about
+// every rock costs the compile more than these few cells are worth.
+function shoreOutcropCellsOf(rock) = let reach = (maximum(rock.half[0], rock.half[2]) + 0.2) in
+let x = floor((rock.at[0] + shoreHalf) / shoreCell) in
+let z = floor((rock.at[1] + shoreHalf) / shoreCell) in
+filter(
+  flatMap(range(-1, 2), dz => map(range(-1, 2), dx => [(x + dx), (z + dz)])),
+  at => (at[0] >= 0) and
+    (at[0] < shoreCells) and
+    (at[1] >= 0) and
+    (at[1] < shoreCells) and
+    (hypotenuse(
+      (((at[0] + 0.5) * shoreCell) - shoreHalf - rock.at[0]),
+      (((at[1] + 0.5) * shoreCell) - shoreHalf - rock.at[1])
+    ) < reach)
+)
+let shoreOutcropCells = distinct(
+  flatMap(shoreOutcrops, rock => map(shoreOutcropCellsOf(rock), at => (at[1] * shoreCells) + at[0]))
+)
 
 // ---- The ground's paint ----
 

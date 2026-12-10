@@ -15,6 +15,7 @@ import "sky"
 import "shore"
 import "rules"
 import "court-units"
+import "court-structures"
 
 metadata {
   title: "Ambertide"
@@ -61,14 +62,12 @@ tideRules(player: player)
 tideKits()
 tidePlay()
 
-// The courts' units (court-units.puck): their rig rows, their looks and their prototypes.
+// The courts' units and structures (court-units.puck, court-structures.puck): their rig rows, their looks and their
+// prototypes, and the look of nothing a structure wears while it is down.
 tideUnitRig()
-looks: tideUnitLooks()
+tideDownRig()
+looks: concat(tideUnitLooks(), tideStructureLooks(), [stillLook("tide-none", creation(prototypeId: "tide-none"))])
 
-// Stand-in bodies for the structures until their looks land: one plain marker a kind.
-for kind in filter(tideKinds, kind => not tideIsUnit(kind.code)) {
-  markerBody($"tide-{kind.name}", "#2B7A78")
-}
 floorSlab("shore-reserve", shoreHalf + 4, shoreHalf + 4, [0, shoreReserve, 0])
 
 prototypes {
@@ -76,7 +75,9 @@ prototypes {
   shoreCoverPrototypes()
   tideMarkPrototypes()
   tideAmberPrototypes()
-  tideUnitPrototypes()
+  // Without their media: forty unit bodies with two volumes each pass what one frame holds.
+  tideUnitPrototypes(media: false)
+  tideStructurePrototypes()
 }
 
 placements {
