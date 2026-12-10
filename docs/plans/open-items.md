@@ -1781,9 +1781,9 @@ the build, since its decision 2 is a trust boundary.
 - [high] The authority's own process presents its full state to every local
   seat: the deal's per-reader disclosure (`WorldPlacementDeal`, through
   `WorldStateDisclosure.Disclose`) reaches the wire and a seat's console but no
-  local view, so at the game station every Crazy Eights hand, the computers'
-  and a remote player's alike, draws face up on the hosting machine
-  (`worlds/standard/games/cards/crazy-eights-station.puck`'s hidden racks). Each
+  local view, so at the game station every Crazy Eights and Hearts hand, the
+  computers' and a remote player's alike, draws face up on the hosting machine
+  (`worlds/standard/games/cards/card-station.puck`'s hidden racks). Each
   local view needs the disclosure its seat reads, as a remote seat already gets;
   the same view-scoped reading would let a holographic prompt show only to the
   player it serves (the game station's SELECT A GAME plates, which the other
@@ -5470,18 +5470,15 @@ bodies, judges the game from where they settle and releases them when the game
 changes or ends ([decision](../decisions/play.md)); rules, physical reading,
 geometry, the holodeck pool and the station shell are each usable alone.
 
-- [high] Crazy Eights for four players: the table now seats a player at each
-  edge (`gameStationPlaces`), but Crazy Eights seats only the near and far
-  places (`eightsChairs`, SOUTH and NORTH), so a player at the left or right
-  place watches while the computer plays WEST and EAST. Seat the left place as
-  WEST and the right as EAST, each with its cursor, its raised rack and its
-  score line, the computer playing any seat whose chair stands empty.
 - [high] Open and hidden hands (the owner's ruling, game-station.md): seeing the
   computer's hands helps a player learning, and the competitive game deals
   every hand but your own face down. Make it a table choice on each seated
-  player's console: open hands deal the computer seats' cards face up for every
-  reader; hidden hands deal them as backs, for a local view as for a remote one,
-  which needs [the per-seat local disclosure](#a-multi-seat-client).
+  player's console, for every seated card game (Crazy Eights and Hearts, both
+  over `card-station.puck`'s racks): open hands deal the computer seats' cards
+  face up for every reader; hidden hands deal them as backs, for a local view as
+  for a remote one, which needs [the per-seat local disclosure](#a-multi-seat-client).
+  Today a local World's shared screen draws every rack face up (the operator's
+  view, disclosure decision 2), while a remote seat already sees backs.
 - [high] Physical cards on the holodeck: the 52 cards are a pool
   (`cardStationPool`, the station's deck patience and Crazy Eights share) but kinematic `cardSlab` bodies posed into the slot
   graph. Make them rigid card bodies that stack, are picked up, flipped, set
@@ -5508,7 +5505,7 @@ geometry, the holodeck pool and the station shell are each usable alone.
   `patience-step`, `chess-station-step-*`, `chess-station-cancel-*`; an edge
   read from input events in `worlds/standard/game-station.puck`, or a
   one-tick-pulse proof); `maxFirings`-bounded sweeps opening 32 pieces
-  (`chess-ai-relocate-*`, `chess-station-hover-*`, `chess-ai-request`,
+  (`chess-computer-relocate-*`, `chess-station-hover-*`, `chess-computer-request`,
   `chess-input-move`; a proof at most one gate holds); the realistic tick
   pricing a cascade as its dearest line; Go's per-stone sweeps (`go-sync-mark`,
   `go-sync-keep`, `go-read-stones`), floods and whole-board folds that the

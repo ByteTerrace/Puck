@@ -102,13 +102,15 @@ as one set of rules plus each station's own change ([Cost](#cost)).
   `chessStationState`) and its patience tables.
 - **The rules**, one set at the world's top level: the station's deck standing while
   a card game is shown (`cardStationRules`,
-  [`station-deck.puck`](../standard/games/cards/station-deck.puck)), the patience collection
+  [`card-station.puck`](../standard/games/cards/card-station.puck)), the patience collection
   ([`solitaire.puck`](../standard/games/cards/solitaire.puck)), Klondike
   ([`klondike.puck`](../standard/games/cards/klondike.puck)), FreeCell
   ([`freecell.puck`](../standard/games/cards/freecell.puck)), the patience layout
-  (`patienceSetRules`) and Crazy Eights
-  ([`crazy-eights.puck`](../standard/games/cards/crazy-eights.puck)), which sweep the stations' tables
-  (`forEach: solitaireTable`, and each game its own, `klondikeTable`, `freecellTable` and `crazyEightsTable`, each
+  (`patienceSetRules`), Crazy Eights
+  ([`crazy-eights.puck`](../standard/games/cards/crazy-eights.puck)) and Hearts
+  ([`hearts.puck`](../standard/games/cards/hearts.puck)), each over the card tables
+  ([`table.puck`](../standard/games/cards/table.puck)), which sweep the stations' tables
+  (`forEach: solitaireTable`, and each game its own, `klondikeTable`, `freecellTable`, `crazyEightsTable` and `heartsTable`, each
   playing while the station shows that game) or a family whose member `i` is station `i`'s
   (`forEach: cardStationCardOf`); then the chairs, each station's touches (one
   sweep a station, `forEach: contacts(<id>-table)`) and the chooser

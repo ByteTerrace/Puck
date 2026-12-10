@@ -6,12 +6,12 @@
 //
 // Every station is a game table that swaps games through its chooser, the way a display station swaps shapes, and holds
 // its own game of each. Its board is a holodeck (../standard/holodeck.puck): the game shown stands its tokens on the glass
-// as real bodies (chess's pieces, ../standard/games/chess/station.puck; the cards patience and Crazy Eights share,
-// ../standard/games/cards/station-deck.puck; checkers' men, ../standard/games/checkers/station.puck) and the station
+// as real bodies (chess's pieces, ../standard/games/chess/station.puck; the cards every card game shares,
+// ../standard/games/cards/card-station.puck; checkers' men, ../standard/games/checkers/station.puck) and the station
 // releases them when it shows another; Sudoku draws its board
 // and pad on a board creation the station wears while it shows Sudoku (../standard/games/sudoku/station.puck), and Crazy
-// Eights deals its hidden hands as placements each reader is shown as it may read them
-// (../standard/games/cards/crazy-eights-station.puck). Every station plays one set of rules: each rule sweeps the
+// Eights and Hearts deal their hidden hands as placements each reader is shown as it may read them
+// (../standard/games/cards/card-station.puck's racks). Every station plays one set of rules: each rule sweeps the
 // stations, `$member` (or a patience rule's `$each`) a station's place in the world's list, and each station's state is
 // a cell under its place or its member of a family of rows, so a move at one station wakes and costs that station alone,
 // its computer's search (`chessComputerSearch-<id>`) judges its own game alone, and twelve stations price as one set and each

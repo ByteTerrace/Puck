@@ -1416,8 +1416,8 @@ Built with it:
   routed worlds' paintings back to the valley each drew a second full
   residency of the debug world (`routed$session$18$0$shared`, 7,163 to 7,343
   groups), because the sessions are handed less than the whole scene: the
-  card faces of a hiding deal (today a Crazy Eights station's racks,
-  `worlds/standard/games/cards/crazy-eights-station.puck`), which a reader not
+  card faces of a hiding deal (today a card station's racks,
+  `worlds/standard/games/cards/card-station.puck`), which a reader not
   allowed to read a card is dealt as a back. The lead's ruling kept
   disclosure whole and funded the two gaps, so a window now draws its world
   from the one residency that holds it.
