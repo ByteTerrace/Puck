@@ -100,7 +100,7 @@ match, `tide.go`, `tide.advance`, `tide.pick`, `tide.stop`, `tide.hold`, `tide.b
   scout flies; then the match runs until a court has no keep and no ark, and everything stops where it stands.
 - **The status panel** reads the court's amber and its income over the last minute, its supply against its cap, the
   tide, the match's clock and phase (and who won), the works' line and how far the unit in hand is, what is picked,
-  where the court was last struck, and the keys. The fog (`tideSeen1`, the cells the seat's court sees now) is in the
+  where the court was last struck, its way back while it has no gleaner, and the keys. The fog (`tideSeen1`, the cells the seat's court sees now) is in the
   state for a view to draw.
 
 - **The ground.** A unit walks from the middle of one two-metre cell to the middle of the next, straight or on the
@@ -118,7 +118,12 @@ match, `tide.go`, `tide.advance`, `tide.pick`, `tide.stop`, `tide.hold`, `tide.b
   depot, where it unloads a piece every half second. So a field is stripped from the side its gleaners come from.
   Each ebb a field grows back one step out from its lode: a cell gains one where it, a field cell beside it, or the
   lode touches amber, up to its ring's richness. A gleaner that sees an armed foe near hauls home what it has. A
-  standing keep yields a piece of amber a second besides, so a court that has lost every gleaner can make another.
+  standing keep yields a piece of amber a second besides.
+- **The way back.** A court that has lost its economy stays in the match while a keep stands. With its depot down, its
+  gleaners unload at the ring round its first keep. With no gleaner standing and no way to make one (no works, or not
+  the amber), a keep fields a gleaner free a minute after the last one fell and each minute after
+  (`tideKeepFieldTicks`, 0 turns it off); the status panel says so. The foe can deny it by striking the gleaner down
+  or the keep. Without a works its plan saves for one before any other structure.
 - **Supply.** Each unit standing counts against its court's supply; the cap is 8 and 6 more for each mill standing, up
   to the 20 units a court's pool holds. The works waits while supply is full, so a lost mill is a slower court.
 - **The works** makes what its line holds, in the order asked, up to five; it waits for the amber, and a unit rolls out
@@ -159,7 +164,7 @@ match, `tide.go`, `tide.advance`, `tide.pick`, `tide.stop`, `tide.hold`, `tide.b
   after its level's delay, a mill when supply runs short, and sentinels to three at the ramp nearer a foe it sees. It
   keeps its works busy with what counters what it has seen. When its headland is struck its soldiers at home advance
   on the place, and walk back once it has been quiet. Once the grace and its level's tides have passed, it pushes on
-  a slack or falling tide when it has the soldiers (one fewer for each tide the match runs on, down to three) and its
+  a slack or falling tide when it has the soldiers (two fewer for each tide the match runs past its grace, down to three) and its
   court can walk from its rally ground to the target: the seat's gleaners it has seen, else the depot, else the keep. It breaks off when the push has lost too much of its strength or the
   turn is called. A push's bulwarks brace when a structure comes within their braced reach and lift to go on once
   none is, and the guard's bulwarks brace where they stand their ground. At high water it raids with its kites at the
