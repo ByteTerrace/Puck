@@ -1,0 +1,175 @@
+// The match: health, knock-outs and rounds for a few fighters on one screen. A module library: it hands its importers a
+// template and emits no document.
+//
+// What a hit does is rules. The engine reports where a strike first meets a body (physics.md's strikes, read as
+// `forEach: strikes()`), and this module's rules read those meetings: each strike a world lists takes its damage off the
+// body it met, shoves it (back along its facing when met from the front, forward when met from behind) and freezes it for a
+// moment, so a hit has weight. Hitstop is the struck body's own clock: `bodies.localTimeRate` names the `combatRate`
+// register, 1 at rest and 0 while the body is frozen, so its motion, its actions and its strikes hold while the world's
+// rules and every other body run on.
+//
+// A fighter at no health is knocked out: its drive is held (timers.puck's `lapsingFlag` with `gatesDrive`, `down`) until the
+// round resets. A round ends when one fighter or none stands; the last one standing wins it, and a fighter that has won
+// `wins` rounds wins the match. A few seconds on, every fighter stands at its spawn point at full health, and the match
+// begins afresh after one is won.
+//
+//   import "../standard/combat/match"
+//   combatMatch(
+//     fighters: 4,
+//     spawns: ["south-west", "north-east", "north-west", "south-east"],
+//     hits: [{ name: "jab", damage: 8, push: 9 }, { name: "swing", damage: 14, push: 6 }]
+//   )
+//
+// The rows, keyed by the fighter's body index (the seats' bodies stand first, one to a seat):
+//
+//   combatHealth[b]    health, `health` at a round's start
+//   combatBonus[b]     damage added to every hit the fighter lands (a powered form, a weapon): zero at rest. Each module
+//                      that adds to it takes its share back itself, so a reset leaves it to them
+//   combatLast[b]      the body that last struck the fighter, -1 for none
+//   combatWins[b]      rounds won in this match
+//   downOn[b]          1 while the fighter is knocked out (`lapsingFlag`'s, read by every rule that asks whether it acts)
+//   combatPhase        0 while a round is fought, 1 from its end until the reset, 2 once a match is won
+//   combatRound        the round of the match, from 1
+//   combatAlive        the fighters still standing
+//   combatWinner       the round's winner, -1 for none (a double knock-out)
+//   combatEpoch        counts resets: another module's rule that resets its rows reads it change
+//
+// A world adds `combatResetAt`-gated rows of its own beside these and reads `combatPhase == 0` as "a round is on".
+
+import "../timers"
+
+// A round's pause between its end and the reset, in seconds, and how long a knock-out holds (a round never lasts so long).
+let combatPause = 3
+let combatDownSeconds = 600
+
+// One fighter's hit: the strike `name` (a kit action's `strike`) takes `damage` and shoves `push` metres a second for a
+// quarter of a second; the struck body freezes for `stop` seconds.
+function combatHit(name, damage, push, stop = 0.1) = { name: name, damage: damage, push: push, stop: stop }
+
+// The rows and rules of a match of `fighters` bodies, the first body indices. `spawns` names the spawn point each stands at
+// when a round begins (`pose(spawnPoint:)`), `health` the health they start with, `wins` the rounds that win the match and
+// `hits` the strikes that wound (`combatHit`).
+template combatMatch(fighters, spawns, hits, health = 100, wins = 2) {
+  lapsingFlag(name: "down", keys: range(0, fighters), gatesDrive: true)
+
+  // The body's own clock: 1 in normal time, 0 while a hit holds it.
+  bodies {
+    localTimeRate: "combatRate"
+  }
+
+  state {
+    body [
+      { name: "combatRate", kind: "Counter", initial: 1 }
+    ]
+    world {
+      table combatHealth capacity(fighters) = map(range(0, fighters), k => health)
+      table combatBonus capacity(fighters) = map(range(0, fighters), k => 0)
+      table combatLast capacity(fighters) = map(range(0, fighters), k => -1)
+      table combatWins capacity(fighters) = map(range(0, fighters), k => 0)
+      table combatStopUntil capacity(fighters) = map(range(0, fighters), k => 0)
+      slot combatPhase = 0
+      slot combatRound = 1
+      slot combatAlive = fighters
+      slot combatWinner = -1
+      slot combatScored = 0
+      slot combatResetAt = 0
+      slot combatEpoch = 0
+    }
+  }
+
+  // Each strike of the list: damage and shove, one rule apiece. A meeting counts only while a round is fought, only on a
+  // fighter still standing, and never a fighter on itself.
+  for hit in hits {
+    rule $"combat-hit-{hit.name}" {
+      forEach: strikes()
+      local target = strike(each, struck)
+      local source = strike(each, striker)
+      when strike(each, name, hit.name) == 1 and
+        combatPhase == 0 and
+        target < fighters and
+        target != source and
+        downOn[target] == 0
+      mode: Level
+      combatHealth[target] = maximum(0, combatHealth[target] - (hit.damage + combatBonus[source]))
+      combatLast[target] = source
+      if absolute(strike(each, angle)) > 90 {
+        planarImpulse(key: target, bodyDirection: [0, 0, -1], speed: hit.push, durationSeconds: 0.25)
+      }
+      if absolute(strike(each, angle)) <= 90 {
+        planarImpulse(key: target, bodyDirection: [0, 0, 1], speed: hit.push, durationSeconds: 0.25)
+      }
+      setBodyState(key: target, state: "combatRate", expression: 0)
+      schedule combatStopUntil[target] in hit.stop * 1s
+    }
+  }
+
+  // The hitstop's end: a frozen body thaws on the tick its freeze is up.
+  rule "combat-thaw" {
+    local b = bodyIndex(each)
+    when b < fighters and bodyState(each, combatRate) == 0 and $tick >= combatStopUntil[b]
+    mode: Level
+    forEach: $players
+    setBodyState(key: b, state: "combatRate", expression: 1)
+  }
+
+  // A fighter at no health is out until the round resets.
+  rule "combat-knock-out" {
+    local b = bodyIndex(each)
+    when b < fighters and combatHealth[b] <= 0 and downOn[b] == 0
+    mode: Level
+    forEach: $players
+    downOn[b] = 1
+    schedule downUntil[b] in combatDownSeconds * 1s
+    combatAlive -= 1
+  }
+
+  // The round ends with one fighter or none standing, and the reset comes a pause on.
+  rule "combat-round-over" {
+    when combatPhase == 0 and combatAlive <= 1
+    mode: Level
+    combatPhase = 1
+    combatScored = 0
+    schedule combatResetAt in combatPause * 1s
+  }
+
+  // The last fighter standing wins the round; a fighter at `wins` rounds wins the match.
+  rule "combat-score" {
+    local b = bodyIndex(each)
+    when combatPhase == 1 and combatScored == 0 and b < fighters and downOn[b] == 0
+    mode: Level
+    forEach: $players
+    combatWins[b] += 1
+    combatWinner = b
+    combatScored = 1
+    if combatWins[b] >= wins {
+      combatPhase = 2
+    }
+  }
+
+  // The reset: every fighter at its spawn point at full health, standing, and thawed; a won match starts from no wins.
+  rule "combat-reset" {
+    when combatPhase >= 1 and $tick >= combatResetAt
+    mode: Level
+    for k in range(0, fighters) {
+      pose(key: k, spawnPoint: spawns[k])
+      combatHealth[k] = health
+      combatLast[k] = -1
+      downOn[k] = 0
+      setBodyState(key: k, state: "combatRate", expression: 1)
+      if combatPhase == 2 {
+        combatWins[k] = 0
+      }
+    }
+    if combatPhase == 2 {
+      combatRound = 1
+    }
+    if combatPhase == 1 {
+      combatRound += 1
+    }
+    combatAlive = fighters
+    combatWinner = -1
+    combatScored = 0
+    combatPhase = 0
+    combatEpoch += 1
+  }
+}

@@ -1,0 +1,244 @@
+// Gems and the powered form: stones that lie at set places, are taken by whoever reaches one first, are knocked loose by a
+// hit, and change a fighter that holds enough of them into a powered form for a time. A module library: it hands its
+// importers a template and emits no document; the importing document composes ../place.puck for the reaches' carrier. It
+// reads the match's rows (match.puck: `combatPhase`, `combatEpoch`,
+// `combatBonus`, `downOn`) and writes none of the match's own but `combatBonus`.
+//
+// A gem is a body of a holodeck pool (../holodeck.puck): standing while it lies at its pad, released while a fighter
+// holds it, so a taken stone leaves the pad and a knocked-loose one is seen to come back. Each pad's reach
+// (../reach.puck) sweeps the bodies standing in it; the first fighter of the sweep takes the stone (a firing's writes
+// are seen by the firings after it, so a stone taken closes its own gate and the second fighter in the same reach finds
+// it gone). A hit on a fighter holding stones knocks the one it took last back onto its pad. A fighter that holds `need`
+// stones at once spends them all and wears its powered form for `seconds`: its `suit` register, the register the standard
+// player module's kit and look selectors read (../player/player.puck), steps from the form it wears to the form `powered`
+// names for it, so the kit that grants the powered move and the look that plays the form transition follow the same tick.
+// When the time is up the register steps back and the stones stay spent until the next round puts every one back on its
+// pad.
+//
+//   import "../standard/combat/gems"
+//   combatGems(
+//     fighters: 4,
+//     pads: [{ id: "gem-0", at: [0, 0, 0] }],
+//     prototype: "lantern-gem",
+//     base: [0, 2, 3, 4],
+//     powered: [1, 5, 6, 7]
+//   )
+//
+// The rows, keyed by the fighter's body index unless they say another:
+//
+//   gemCount[b]        stones held
+//   gemTop[b]          the pad index of the stone taken last, -1 for none, and `gemUnder[b]` the one before it
+//   gemLive[id]        per stone: 1 while it lies at its pad (the holodeck pool's own row)
+//   gemTaken[id]       per stone: the fighter that took it this tick, -1 for none, which the pool's door reads
+//   powerFormOn[b]     1 while the fighter wears its powered form; `powerFormUntil[b]` is the tick it ends
+//   powerFormLeft[b]   whole seconds of it left, counted down once a second, for a screen to show
+//   powerFormBonus[b]  damage the form adds to every hit, held while it is worn
+
+import "../timers"
+import "../holodeck"
+import "../kits"
+import "../reach"
+import "match"
+
+// The holodeck rows the stones' pool lives in.
+let gemRows = { live: "gemLive", at: "gemAt", shown: "gemShown", since: "gemSince" }
+
+// How far from its pad's middle a stone can be reached, metres, and how far above and below it.
+let gemReachRadius = 1
+let gemReachHeight = 2
+// How long a stone that came back onto its pad stays out of reach, seconds: the fighter that lost it is shoved clear first.
+let gemSettle = 1
+
+// The stone at pad `index`: the pool's body for it.
+function gemBody(pad, index, prototype, look) = { id: pad.id, prototype: prototype, look: look, at: pad.at, yaw: 0 }
+
+// A gem economy of `fighters` bodies over `pads` (each `{ id, at }`), the stones wearing the
+// creation `prototype` under `look`. A fighter holding `need` stones wears the form `powered[i]` in place of `base[i]` (the
+// two lists pair, whatever form its `suit` register names), for `seconds`, with `bonus` more damage on every hit. `kit` names
+// the stones' body kit.
+template combatGems(
+  fighters,
+  pads,
+  prototype,
+  base,
+  powered,
+  look = prototype,
+  kit = "combatGem",
+  need = 3,
+  seconds = 12,
+  bonus = 6
+) {
+  let padCount = length(pads)
+  let bodies = map(pads, (pad, i) => gemBody(pad, i, prototype, look))
+
+  heldKit(kit)
+  lapsingFlag(name: "powerForm", keys: range(0, fighters))
+
+  placements {
+    holodeckPool(bodies: bodies, kit: kit, pool: "gems", rows: gemRows)
+    for pad in pads {
+      reach(
+        id: $"{pad.id}-reach",
+        box: {
+          x0: pad.at[0] - gemReachRadius
+          x1: pad.at[0] + gemReachRadius
+          y0: pad.at[1] - 0.6
+          y1: pad.at[1] + gemReachHeight
+          z0: pad.at[2] - gemReachRadius
+          z1: pad.at[2] + gemReachRadius
+        }
+      )
+    }
+  }
+
+  state {
+    world {
+      holodeckState(bodies: bodies, pools: ["gems"], shown: 1, rows: gemRows)
+      table gemTaken capacity(auto) {
+        for pad in pads {
+          [pad.id] = -1
+        }
+      }
+      table gemReturn capacity(auto) {
+        for pad in pads {
+          [pad.id] = 0
+        }
+      }
+      table gemFreeAt capacity(auto) {
+        for pad in pads {
+          [pad.id] = 0
+        }
+      }
+      table gemCount capacity(fighters) = map(range(0, fighters), k => 0)
+      table gemTop capacity(fighters) = map(range(0, fighters), k => -1)
+      table gemUnder capacity(fighters) = map(range(0, fighters), k => -1)
+      table powerFormLeft capacity(fighters) = map(range(0, fighters), k => 0)
+      table powerFormNext capacity(fighters) = map(range(0, fighters), k => 0)
+      table powerFormBonus capacity(fighters) = map(range(0, fighters), k => 0)
+      slot gemEpoch = 0
+    }
+  }
+
+  // A stone taken: the fighter in a pad's reach that comes first takes it while a round is on and it holds fewer than
+  // `need`. The pool's own door (below) releases the body in the same tick.
+  for (pad, padIndex) in pads {
+    rule $"gem-take-{pad.id}" {
+      forEach: region($"{pad.id}-reach")
+      local b = bodyIndex(each)
+      when b < fighters and
+        combatPhase == 0 and
+        gemLive[pad.id] == 1 and
+        gemTaken[pad.id] < 0 and
+        $tick >= gemFreeAt[pad.id] and
+        gemCount[b] < need and
+        downOn[b] == 0 and
+        powerFormOn[b] == 0
+      mode: Level
+      gemTaken[pad.id] = b
+      gemCount[b] += 1
+      gemUnder[b] = gemTop[b]
+      gemTop[b] = padIndex
+    }
+  }
+
+  // The pool's doors: a taken stone is released, and one knocked loose or returned by a reset is asked for again.
+  rule "gem-release" {
+    when gemTaken[$each] >= 0 and gemLive[$each] == 1
+    mode: Level
+    forEach: gemLive
+    holodeckSet(live: 0, liveRow: gemLive, at: gemAt)
+    gemTaken[$each] = -1
+  }
+  rule "gem-return" {
+    when gemReturn[$each] == 1 and gemLive[$each] == 0
+    mode: Level
+    forEach: gemLive
+    holodeckSet(live: 1, liveRow: gemLive, at: gemAt)
+    gemReturn[$each] = 0
+    schedule gemFreeAt[$each] in gemSettle * 1s
+  }
+
+  // A hit on a fighter holding stones knocks the one taken last back onto its pad.
+  rule "gem-knock" {
+    forEach: strikes()
+    local target = strike(each, struck)
+    when combatPhase == 0 and
+      target < fighters and
+      target != strike(each, striker) and
+      downOn[target] == 0 and
+      gemCount[target] > 0
+    mode: Level
+    for (pad, padIndex) in pads {
+      if gemTop[target] == padIndex {
+        gemReturn[pad.id] = 1
+      }
+    }
+    gemCount[target] -= 1
+    gemTop[target] = gemUnder[target]
+    gemUnder[target] = -1
+  }
+
+  // `need` stones held: all spent, the form worn for `seconds`, and the hits it lands heavier by `bonus`.
+  rule "gem-form-on" {
+    forEach: $players
+    local b = bodyIndex(each)
+    when b < fighters and gemCount[b] >= need and powerFormOn[b] == 0
+    mode: Level
+    powerFormOn[b] = 1
+    schedule powerFormUntil[b] in seconds * 1s
+    powerFormLeft[b] = seconds
+    schedule powerFormNext[b] in 1s
+    gemCount[b] = 0
+    gemTop[b] = -1
+    gemUnder[b] = -1
+    powerFormBonus[b] = bonus
+    combatBonus[b] += bonus
+    for i in range(0, length(base)) {
+      if bodyState(each, suit) == base[i] {
+        setBodyState(key: b, state: "suit", expression: powered[i])
+      }
+    }
+  }
+
+  // The seconds left, counted down as they pass.
+  rule "gem-form-count" {
+    forEach: $players
+    local b = bodyIndex(each)
+    when b < fighters and powerFormOn[b] == 1 and $tick >= powerFormNext[b]
+    mode: Level
+    powerFormLeft[b] = maximum(0, powerFormLeft[b] - 1)
+    schedule powerFormNext[b] in 1s
+  }
+
+  // The form's end, by the clock or by the round's reset: the base form's register value and the base kit's damage back.
+  rule "gem-form-off" {
+    forEach: $players
+    local b = bodyIndex(each)
+    when b < fighters and powerFormOn[b] == 0 and powerFormBonus[b] > 0
+    mode: Level
+    combatBonus[b] -= powerFormBonus[b]
+    powerFormBonus[b] = 0
+    powerFormLeft[b] = 0
+    for i in range(0, length(base)) {
+      if bodyState(each, suit) == powered[i] {
+        setBodyState(key: b, state: "suit", expression: base[i])
+      }
+    }
+  }
+
+  // A round's reset puts every stone back on its pad and every fighter's holdings and form away.
+  rule "gem-reset" {
+    when gemEpoch != combatEpoch
+    mode: Level
+    gemEpoch = combatEpoch
+    for pad in pads {
+      gemReturn[pad.id] = 1
+    }
+    for k in range(0, fighters) {
+      gemCount[k] = 0
+      gemTop[k] = -1
+      gemUnder[k] = -1
+      powerFormOn[k] = 0
+    }
+  }
+}
