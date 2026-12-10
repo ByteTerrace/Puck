@@ -9,6 +9,7 @@ schema: "puck.world.definition.v1"
 documentId: "hearts-disclosure"
 import "stage" defaults
 import "../standard/games/cards/hearts"
+import "disclosure-sessions"
 
 bodies {
   localSeats: 4
@@ -24,37 +25,10 @@ state {
 }
 heartsGame()
 
-// The sessions the harness observes from: the authority's name decides the tier. The editor session may also write
-// the restricted rows it names, so its drawn writes reach the mutation path rather than stopping at a missing grant.
-admission [
-  {
-    disclosure: Replica
-    domain: "replica"
-    grants [{ budget: 64, capability: Observe, subject: "all" }]
-    mode: FederatedAuthority
-  }
-  {
-    disclosure: Presentation
-    domain: "presentation"
-    grants [{ budget: 64, capability: Observe, subject: "all" }]
-    mode: FederatedAuthority
-  }
-  {
-    disclosure: Replica
-    domain: "editor"
-    grants: concat(
-      [
-        { budget: 64, capability: Observe, subject: "all" }
-        { budget: 64, capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell,RemoveStateCell" }
-      ],
-      map(
-        ["heartsSealedOf0", "heartsHeld1Of0", "heartsHand1Of0", "heartsHeld3Of0", "heartsAct1Of0", "cardSuit"],
-        row => { budget: 64, capability: Edit, subject: $"state:{row}" }
-      )
-    )
-    mode: FederatedAuthority
-  }
-]
+// The editor session may also write the table's restricted rows.
+admission: disclosureSessions(
+  ["heartsSealedOf0", "heartsHeld1Of0", "heartsHand1Of0", "heartsHeld3Of0", "heartsAct1Of0", "cardSuit"]
+)
 
 schedule {
   settleTicks: 4
