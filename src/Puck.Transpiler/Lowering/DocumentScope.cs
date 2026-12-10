@@ -22,6 +22,12 @@ public interface IDocumentVocabulary {
         value = null;
         return false;
     }
+    /// <summary>Returns whether <see cref="TryLowerValue"/> may lower a value no schema position governs differently by
+    /// the field it fills: a binding's value is kept once for every field this answers <see langword="false"/> for, and
+    /// once for each field this answers <see langword="true"/> for.</summary>
+    /// <param name="fieldKey">The field.</param>
+    /// <returns><see langword="true"/> when the field's name can change a value lowered for it.</returns>
+    bool LowersByField(string fieldKey) => false;
     /// <summary>Gets whether specialized lowering records its inputs and effects for kept evaluations.</summary>
     bool RecordsValues => false;
     /// <summary>Returns the physical unit contract of <paramref name="memberName"/> on <paramref name="context"/>:
@@ -276,9 +282,19 @@ public sealed partial class DocumentScope {
     [SideTable(reason: "records the refusal a vocabulary bound to each constant")]
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ExpressionNode, DocumentBindingRefusal> RefusedBindings = new();
 
-    // Each binding's value by the expression bound, the field it lowered for and the destination unit contract,
-    // memoized on the scope that owns it (MemoFor), shared with every scope derived without a fresh memo.
+    // Each binding's value by the expression bound, the destination unit contract it lowered for and, where the field's
+    // name can change the value (MemoField), the field, memoized on the scope that owns it (MemoFor), shared with every
+    // scope derived without a fresh memo.
     private readonly DocumentBindingMemo m_values;
+    // The field a binding's memo entry is kept under. A binding evaluates at no schema position, so its value depends on
+    // the field it is read for only through the destination's unit contract, which the memo key holds beside this, and
+    // through a vocabulary that lowers by the field's name (IDocumentVocabulary.LowersByField). Every other read (in a
+    // field, in a function's argument position, in an interpolation's hole) reads one value, kept under no field, so a
+    // let read in a palette, a text run and a function's argument is evaluated once. A dimension's refusal is judged
+    // where the binding is read (DocumentLowering.Evaluate checks the reading expression in its own field), so the reads
+    // the memo answers are judged as before.
+    private string? MemoField(string? fieldKey) => (((fieldKey is not null) && Vocabulary.LowersByField(fieldKey: fieldKey)) ? fieldKey : FieldIndependent);
+    private const string FieldIndependent = "$value";
     private readonly DocumentBindings<(DocumentScope Scope, IReadOnlyList<string>? RequiredExports, DocumentByNeed? TemplateBinding)> m_arguments;
     private readonly Dictionary<string, DocumentScope> m_templateScopes;
     private readonly HashSet<string> m_evaluating;
@@ -449,7 +465,7 @@ public sealed partial class DocumentScope {
         var byNeed = DocumentLowering.ByNeedOf(expression: expression);
         var memo = MemoFor(byNeed: byNeed, lexical: lexical);
         var destination = DocumentDimensions.DestinationOf(fieldKey: fieldKey, scope: this);
-        var key = new DocumentBindingKey(Expression: expression, Field: fieldKey, Destination: destination);
+        var key = new DocumentBindingKey(Expression: expression, Field: MemoField(fieldKey: fieldKey), Destination: destination);
 
         if (!memo.TryGetValue(key: key, value: out var cached) || !Budget.ReadHeight(height: cached.Height)) {
             var arithmetic = DocumentLowering.CarriesArithmetic(expression: expression);

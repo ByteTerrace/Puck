@@ -52,6 +52,9 @@ public sealed class CartridgeVocabulary : IDocumentVocabulary {
     /// <returns><see langword="true"/> for an expression field.</returns>
     public static bool IsExpressionField(string fieldKey) => ExpressionFields.Contains(item: fieldKey);
     /// <inheritdoc />
+    /// <remarks>An expression field lowers an expression that reads machine state into its run-time spelling.</remarks>
+    public bool LowersByField(string fieldKey) => IsExpressionField(fieldKey: fieldKey);
+    /// <inheritdoc />
     /// <remarks>Only an expression that reads machine state is lowered here, since generic lowering cannot evaluate
     /// it; a value compile-time bindings decide lowers generically wherever it stands, so a <c>let</c> record whose
     /// member shares an expression field's name (<c>{ x: 64 }</c>) keeps its value. The emitter spells the expression
