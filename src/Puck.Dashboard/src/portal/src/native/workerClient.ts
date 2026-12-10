@@ -95,6 +95,9 @@ export function connectWorkerEngine(worker: EngineWorker, bootRequest: WorkerReq
     tableWrite: (handle, row, key, value) => call("tableWrite", handle, row, key, value) as ReturnType<WorldEngine["tableWrite"]>,
     tableHash: (handle) => call("tableHash", handle) as ReturnType<WorldEngine["tableHash"]>,
     tableClose: (handle) => call("tableClose", handle) as ReturnType<WorldEngine["tableClose"]>,
+    interfaceFont: (base64) => call("interfaceFont", base64) as ReturnType<WorldEngine["interfaceFont"]>,
+    tableFrame: (handle, surface, width, height) => call("tableFrame", handle, surface, width, height) as ReturnType<WorldEngine["tableFrame"]>,
+    tableActivate: (handle, surface, node) => call("tableActivate", handle, surface, node) as ReturnType<WorldEngine["tableActivate"]>,
   });
 
   // A worker that booted from an official build hands back its compiled module, for the session's next engine.

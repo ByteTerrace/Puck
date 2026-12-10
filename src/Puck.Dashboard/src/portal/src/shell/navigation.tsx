@@ -1,4 +1,4 @@
-import { RiBookOpenLine, RiDatabase2Line, RiHistoryLine, RiPlanetLine } from "@remixicon/react";
+import { RiBookOpenLine, RiDatabase2Line, RiGamepadLine, RiHistoryLine, RiPlanetLine } from "@remixicon/react";
 import type { ReactNode } from "react";
 import type { Section } from "./sections";
 
@@ -19,6 +19,7 @@ export const navigation: readonly NavigationGroup[] = [
   {
     items: [
       { description: "Author and preview worlds", icon: <RiPlanetLine size={18} />, label: "World Studio", section: "studio" },
+      { description: "Play Puck's card games", icon: <RiGamepadLine size={18} />, label: "Play", section: "play" },
       { description: "Engine manual and API", icon: <RiBookOpenLine size={18} />, label: "Documentation", section: "docs" },
     ],
     label: "Puck",

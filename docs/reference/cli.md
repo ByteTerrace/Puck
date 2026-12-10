@@ -796,7 +796,8 @@ the packages), the world documents it authors, every world the `--worlds`
 package itself authors fully composed (each resolved through its whole imports
 graph, parsed, migrated, validated, and re-serialized, the package manifest's
 entry first and named as the manifest's `entry`, every other world one a visitor
-opens on its own, such as the website's tables), and every off-disk asset a music/table/tune/patch row
+opens on its own, such as the website's tables), every text font those worlds declare (published as a `font` asset
+pinned by the sha256 of its bytes, so a page letters a table in the world's own font), and every off-disk asset a music/table/tune/patch row
 references—all content-addressed under
 `<tree>/objects/sha256/<hex[0..2]>/<hex64>` (the same layout `puck publish`'s
 dry-run and `Puck.Launcher.Release.DirectoryReleaseSource` already read) and

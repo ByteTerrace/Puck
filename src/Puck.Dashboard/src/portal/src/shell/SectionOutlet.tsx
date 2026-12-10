@@ -13,6 +13,7 @@ const AuditView = lazy(() => import("../components/AuditView"));
 const DataExplorer = lazy(() => import("../components/DataExplorer"));
 const Documentation = lazy(() => import("../components/Documentation"));
 const WorldStudio = lazy(() => import("../components/world/WorldStudio"));
+const TablePlayPage = lazy(() => import("../components/tables/TablePlayPage"));
 
 interface SectionOutletProps {
   context: HostContextValue | undefined;
@@ -58,6 +59,8 @@ export function SectionOutlet({ context, section, tokenCredential }: SectionOutl
           <DataExplorer tokenCredential={tokenCredential} userObjectId={userObjectId!} />
         ) : section === "audit" ? (
           <AuditView tokenCredential={tokenCredential} userObjectId={userObjectId!} />
+        ) : section === "play" ? (
+          <TablePlayPage />
         ) : (
           <WorldStudio />
         )}

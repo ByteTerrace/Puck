@@ -223,8 +223,58 @@ export interface TableWriteDecision {
   detail: string;
 }
 
+/** One glyph of a laid-out text run, at its pen position from the node's left edge. */
+export interface InterfaceGlyph {
+  text: string;
+  x: number;
+}
+
+/** One paint command of a laid-out interface node, in viewport units (CSS pixels). */
+export interface InterfacePaint {
+  kind: "Box" | "Text" | "Image";
+  fill: string | null;
+  stroke: string | null;
+  strokeWidth: number;
+  radius: number;
+  ink: string | null;
+  em: number;
+  baseline: number;
+  glyphs: InterfaceGlyph[] | null;
+  image: string | null;
+}
+
+/** One laid-out interface node: its id (stable across frames), its rectangle, its paint, and what a screen reader and
+ * focus read of it. */
+export interface InterfaceNode {
+  id: string;
+  role: "button" | "text" | "img" | "group";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  paint: InterfacePaint[];
+  label: string | null;
+  enabled: boolean;
+  focusOrder: number;
+}
+
+/** An interface surface laid out for one viewport, as the table's seat is shown it. */
+export interface InterfaceFrame {
+  scale: number;
+  width: number;
+  height: number;
+  nodes: InterfaceNode[];
+}
+
 /** The engine handle every host implementation (inline or worker) exposes identically. */
 export interface WorldEngine {
+  /** Sets the font (a TrueType or OpenType file, base64) every interface surface measures and places its text in. */
+  interfaceFont(base64: string): Promise<void>;
+  /** Lays one of a running table's interface surfaces out for a viewport, as its seat is shown it. */
+  tableFrame(handle: string, surface: string, width: number, height: number): Promise<InterfaceFrame>;
+  /** Activates a node of a table's surface as its seat, the one path every activation takes; reports whether it
+   * submitted a write, which the next `tableStep` decides. */
+  tableActivate(handle: string, surface: string, node: string): Promise<boolean>;
   /** Boots a world's authority in the engine over a standalone document for the one seat (a principal token, `seat1`)
    * the page plays as: every later read and write of the table is that seat's. */
   tableOpen(json: string, seat: string): Promise<{ ok: true; handle: string; rateHz: number } | { ok: false; errors: EngineDiagnostic[]; error: string | null }>;

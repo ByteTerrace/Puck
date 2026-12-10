@@ -6,7 +6,7 @@
 // throws versus returns an `ok:false` arm, which export an engine build may lack) exist in exactly one place.
 import { wasmCallCounts } from "./wasmCounts";
 import { EngineCapabilityMissing, type SourceCompileResult, type SourceComposeResult, type SourceDiagnostic, type SourceSeverity } from "./engineTypes";
-import type { CellKindName, CellValue, EngineCell, EngineCore, EngineCostBound, EngineCostReport, EngineDiagnostic, EngineHostOptions, JudgeTrace, LspIdleResult, LspMessage, ParseResult, RowInfo, SourceMap, TableRow, TableWriteDecision } from "./engineTypes";
+import type { CellKindName, CellValue, EngineCell, EngineCore, EngineCostBound, EngineCostReport, EngineDiagnostic, EngineHostOptions, JudgeTrace, LspIdleResult, LspMessage, ParseResult, RowInfo, SourceMap, TableRow, TableWriteDecision, InterfaceFrame } from "./engineTypes";
 
 /** The raw `[JSExport]` surface `main.mjs`'s `createEngine()` resolves — every member synchronous, taking and
  * returning JSON strings (see `Puck.World.Browser.Exports.BrowserExports`). */
@@ -40,6 +40,9 @@ export interface RawBrowserExports {
   TableWrite?(handle: string, row: string, key: string, value: string): string;
   TableHash?(handle: string): string;
   TableClose?(handle: string): string;
+  InterfaceFont?(base64: string): string;
+  TableFrame?(handle: string, surface: string, width: string, height: string): string;
+  TableActivate?(handle: string, surface: string, node: string): string;
 }
 
 /** `main.mjs`'s own `createEngine(options)` signature — the subset `wrapRawExports`'s callers need. */
@@ -330,6 +333,20 @@ export function wrapRawExports(raw: RawBrowserExports, disposeCore?: () => void)
     },
     async tableClose(handle) {
       requireExport(raw, "TableClose")(handle);
+    },
+    async interfaceFont(base64) {
+      checkAcknowledged(requireExport(raw, "InterfaceFont")(base64));
+    },
+    async tableFrame(handle, surface, width, height) {
+      const result = JSON.parse(requireExport(raw, "TableFrame")(handle, surface, String(width), String(height))) as
+        { ok: boolean; frame: InterfaceFrame | null; error: string | null };
+      if (!result.ok || !result.frame) throw new Error(result.error ?? `tableFrame: handle '${handle}' laid no frame.`);
+      return result.frame;
+    },
+    async tableActivate(handle, surface, node) {
+      const result = JSON.parse(requireExport(raw, "TableActivate")(handle, surface, node)) as { ok: boolean; submitted: boolean; error: string | null };
+      if (!result.ok) throw new Error(result.error ?? `tableActivate: handle '${handle}' names no running table.`);
+      return result.submitted;
     },
     async dispose() {
       disposeCore?.();
