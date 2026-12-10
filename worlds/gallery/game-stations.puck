@@ -31,12 +31,13 @@ import "../standard/games/chess/station"
 import "../standard/games/cards/klondike-station"
 import "../standard/games/cards/freecell-station"
 import "../standard/games/cards/crazy-eights-station"
+import "../standard/games/cards/hearts-station"
 import "../standard/games/sudoku/station"
 import "../standard/games/tictactoe/station"
 import "../standard/games/checkers/station"
 
-// The catalog, in the order the chooser browses it: chess, Klondike and FreeCell, Sudoku, Crazy Eights, tic-tac-toe and
-// checkers, each a game of its own as the shape catalog lists each exhibit as its own row, with the description the
+// The catalog, in the order the chooser browses it: chess, Klondike and FreeCell, Sudoku, Crazy Eights, tic-tac-toe,
+// checkers and Hearts, each a game of its own as the shape catalog lists each exhibit as its own row, with the description the
 // chooser shows each seated player, broken where its two lines read best, and the hologram it turns.
 let gameStationCatalog = [
   {
@@ -81,11 +82,18 @@ let gameStationCatalog = [
     description: "Move diagonally and jump your opponent's pieces to capture them.\nReach the far side to crown a king."
     emblem: "checkersEmblem"
   }
+  {
+    id: "hearts"
+    title: "HEARTS"
+    description: "Pass three cards, then follow suit and duck the tricks that hold hearts\nand the queen of spades. The lowest score wins."
+    emblem: "heartsEmblem"
+  }
 ]
 let gameStationSudoku = 3
 let gameStationCrazyEights = 4
 let gameStationTictactoe = 5
 let gameStationCheckers = 6
+let gameStationHearts = 7
 
 // The ticks the pieces must stay at rest after a move before the board is judged.
 let chessGameSettleTicks = 9
@@ -93,7 +101,7 @@ let chessGameSettleTicks = 9
 // A station's bodies at most: its largest token game's bodies, Crazy Eights' 52 cards (the station's deck,
 // ../standard/games/cards/card-station.puck) with its stock and cursor markers
 // (../standard/games/cards/crazy-eights-station.puck), since its holodeck stands one game's tokens at a time (the
-// solitaires' 52 cards with their cursor and held markers, chess's 32 pieces, ../standard/games/chess/station.puck, and
+// solitaires' and Hearts' 52 cards with their markers, chess's 32 pieces, ../standard/games/chess/station.puck, and
 // checkers' 24 men with their 24 crowns are fewer).
 let gameStationBodies = 56
 let gameStationChessBodies = 32
@@ -123,6 +131,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
   klondikeStationSet(stations: stations)
   freecellStationSet(stations: stations)
   crazyEightsStationSet(stations: stations)
+  heartsStationSet(stations: stations)
   chessStationSet(stations: stations)
   checkersStationSet()
 
@@ -145,7 +154,11 @@ template gameStationSet(stations, autoplay = null, start = null) {
         catalog: gameStationCatalog,
         boardPanels: gameStationBoardPanels(
           chessStationBands,
-          concat(chessStationPaints(surface, index), crazyEightsStationPaints(surface, index))
+          concat(
+            chessStationPaints(surface, index),
+            crazyEightsStationPaints(surface, index),
+            heartsStationPaints(surface, index)
+          )
         )
       )
       sudokuStationPrototype(station: surface, index: index)
@@ -165,6 +178,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
     klondikeSlotsGraph()
     freecellSlotsGraph()
     crazyEightsSlotsGraph()
+    heartsSlotsGraph()
     world {
       gameStationState(stations: stations, catalog: gameStationCatalog, start: first)
       chessGameState(
@@ -179,6 +193,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
       freecellStationState(stations: stations)
       sudokuStationState(stations: stations)
       crazyEightsStationState(stations: stations)
+      heartsStationState(stations: stations)
       tictactoeStationState(stations: stations)
       checkersStationState(stations: stations)
     }
@@ -188,12 +203,14 @@ template gameStationSet(stations, autoplay = null, start = null) {
     chessSearch(name: $"chessAI-{station.id}", index: index)
   }
 
-  cardStationRules(games: [1, 2, gameStationCrazyEights])
+  cardStationRules(games: [1, 2, gameStationCrazyEights, gameStationHearts])
   cardPatterns()
   klondikeGame()
   freecellGame()
   crazyEightsGame(seats: 4)
   crazyEightsComputer(seats: 4)
+  heartsGame()
+  heartsComputer()
 
   gameStationRules(stations: stations, catalog: gameStationCatalog)
 
@@ -213,6 +230,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
   freecellStationRules(row: 2)
   sudokuStationRules(game: gameStationSudoku)
   crazyEightsStationRules(game: gameStationCrazyEights)
+  heartsStationRules(game: gameStationHearts)
   tictactoeStationRules(game: gameStationTictactoe)
   checkersStationRules(game: gameStationCheckers)
 }
@@ -306,6 +324,7 @@ function gameStationSetCommands(stations) = concat(
   freecellStationCommands(stations),
   sudokuCommands(stations),
   crazyEightsStationCommands(stations),
+  heartsStationCommands(stations),
   tictactoeCommands(stations),
   checkersCommands(stations)
 )

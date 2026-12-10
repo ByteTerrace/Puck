@@ -766,7 +766,7 @@ camera-operator lab (`worlds/debug/labs/camera-operator.puck`) proves it.
 
 **The game station is the table, and its board is a holodeck** (the owner's
 direction). The multi-game station (`worlds/standard/game-station.puck`) is
-where board and card games are played. When it shows a game that uses tokens,
+where the worlds play board and card games. When it shows a game that uses tokens,
 its board materializes that game's tokens as real bodies (the standard chess
 set, `worlds/standard/games/chess/pieces.puck`; the deck's cards): players pick them
 up, set them down and knock them over, and the game is judged from where they
@@ -774,6 +774,36 @@ physically settle. When the game changes or ends the tokens dematerialize, so
 the board is dynamic and ephemeral but physical while it stands. The old
 physical chess table is retired with no side-by-side comparison kept, and the
 single-purpose game displays retire as the owner migrates them.
+
+**The web and the phone are entry points to Puck (the owner's rulings).** Anyone
+may play there. Each card game is playable on the website and on a phone on its
+own, solo or with others, under the same rules as the gallery's stations: the
+same `.puck` modules in the same engine, never a reimplementation. A web or
+phone player sits at the same table as players in the engine when the table's
+rules allow it, so one game can mix players on all three. The website's game
+pages start the Puck companion app, which grows into a full app in the direction
+Zelda Notes points: the game publishes a player's play and the app reads it, and
+the app grants what a world then redeems. [The web and phone plan](../plans/web-and-phone.md)
+builds it.
+
+**A phone's presentation is first class (the owner's ruling).** A game's phone
+presentation is designed as if the phone were the player's only view of Puck,
+with the same rules and the same look as the station, so a player who plays
+chess in the gallery is at home playing it on the phone. The owner's words:
+"Imagine Puck chess, but designed first on the phone. Same rule engine, same
+aesthetic, but the UX/UI is designed as if the phone/web is the only viewpoint
+the user ever has." The phone is one more perspective on the table, as
+[one world, many perspectives](#the-game) rules, and the seamless move between
+the web, the phone and the engine is the experience being built.
+
+**Stations show live games (the owner's ruling).** A station nobody is using may
+show other players' games in progress as its idle play, wherever those players
+sit, when its author wants that.
+
+**Who may sit, play and watch is authored (the owner's ruling).** Whether a
+table can be watched, who may join it and whether its hands are open are rules
+of play the player, the group and the table author, each with a neutral engine
+default; the engine decides none of them.
 
 **The pieces are modules an author composes** (the owner's direction), each
 named for what it does and usable without the others: game rules independent of

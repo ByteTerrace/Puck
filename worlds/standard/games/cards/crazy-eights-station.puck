@@ -84,6 +84,12 @@ function crazyEightsMarkers(station) = [
   }
 ]
 
+// Each place's seat, chair and fields' keys (cardStationHandsState), for the rules that fold over every place.
+let crazyEightsPlaceKeys = map(
+  gameStationPlaces,
+  place => { seat: place.side + 1, chair: place.name, middle: $"{place.name}Middle", name: $"{place.name}Name" }
+)
+
 // Whether a cell's point lies on the stock.
 function crazyEightsOnStock(x, z) = (absolute(x - crazyEightsStockAt[0]) <= cardStationHalfWide + 0.02 and
   absolute(z - crazyEightsStockAt[1]) <= cardStationHalfTall + 0.02)
@@ -180,22 +186,20 @@ template crazyEightsSlotsGraph() {
 }
 
 // The stations' state, inside the world's `state.world` block beside the station's deck's and the card deck's: the game
-// at one table a station, none playing until its station shows it; each seat's racks and each place's cursor
-// (cardStationHandsState) and the shown racks; the suit each place offers while its seat names one and whether it is
-// offering; the status lines and the score lines' inks; and the markers' pool.
+// at one table a station, none playing until its station shows it; each seat's racks and each place's cursor, with the
+// suit each place offers while its seat names one and whether it is offering (cardStationHandsState); the shown racks;
+// the status lines and the score lines' inks; and the markers' pool.
 template crazyEightsStationState(stations) {
   let count = length(stations)
 
   crazyEightsState(count: count, seats: 4, pace: 40, playing: 0)
-  cardStationHandsState(game: crazyEightsNames, count: count, seats: 4)
+  cardStationHandsState(
+    game: crazyEightsNames,
+    count: count,
+    seats: 4,
+    fields: [{ name: "Name", value: 0 }, { name: "Offered", value: 0 }]
+  )
   cardRackState(game: crazyEightsNames, rack: crazyEightsShownRack, count: count, seats: 4, hidden: false)
-  for row in ["crazyEightsNameOf", "crazyEightsOfferedOf"] {
-    table $"{row}"[count] capacity(4) {
-      for place in gameStationPlaces {
-        [place.name] = 0
-      }
-    }
-  }
   cardStationStatusState(game: crazyEightsNames, count: count, lines: crazyEightsLineTexts)
   cardStationScoreState(game: crazyEightsNames, count: count)
 
@@ -292,7 +296,8 @@ function crazyEightsStationCommands(stations) = [
 function crazyEightsBetween(m) = crazyEightsStage[m] == 0 or crazyEightsStage[m] == 5 or crazyEightsStage[m] == 6
 
 // Whether seat s's hand at station m has been counted and shown, so it stands in the shown rack.
-function crazyEightsShown(m, s) = crazyEightsCounted[m] == 1 and $"crazyEightsSortedShown{s}"[m] == crazyEightsRackCountOf[m][s - 1]
+function crazyEightsShown(m, s) = crazyEightsCounted[m] == 1 and
+  $"crazyEightsSortedShown{s}"[m] == cardRackCount(crazyEightsNames, cardHandRack, m, s)
 
 // A pick on a card of the hand plays it, on the seat's turn.
 rule template crazyEightsPickCard(m, s, place, card) {
@@ -316,7 +321,7 @@ rule template crazyEightsPickStock(m, s, place, k) {
 // The pointer over the stock puts the cursor there.
 rule template crazyEightsPointStock(m, s, place, x, z) {
   if crazyEightsOnStock(x, z) {
-    crazyEightsMiddleOf[m][place] = 1
+    crazyEightsPlacesOf[m][$"{place}Middle"] = 1
   }
 }
 
@@ -379,10 +384,10 @@ template crazyEightsStationRules(game) {
   rule "crazy-eights-markers" {
     local stocked = count(crazyEightsStockShownOf[$member]) > 0
     local marking = crazyEightsStage[$member] == 3 and sum(
-      gameStationPlaces,
-      place => (crazyEightsTurn[$member] == place.side + 1 and
-        gameStationChairOf[$member][place.name] == 1 and
-        crazyEightsMiddleOf[$member][place.name] == 1)
+      crazyEightsPlaceKeys,
+      keys => (crazyEightsTurn[$member] == keys.seat and
+        gameStationChairOf[$member][keys.chair] == 1 and
+        crazyEightsPlacesOf[$member][keys.middle] == 1)
     ) > 0
     local slot = (
       (crazyEightsMarkerOf[$member][$each] == 0) ? (stocked ? crazyEightsStockSlot : crazyEightsAwaySlot) :
@@ -439,13 +444,13 @@ template crazyEightsStationRules(game) {
     // A seat set to name a suit is offered its eight's own suit first.
     rule $"crazy-eights-offer-{place.name}" {
       local naming = crazyEightsNaming[$member] == s
-      when crazyEightsOfferedOf[$member][place.name] != naming
+      when crazyEightsPlacesOf[$member][$"{place.name}Offered"] != naming
       mode: Level
       forEach: gameStationOf
       if naming {
-        crazyEightsNameOf[$member][place.name] = crazyEightsSuit[$member]
+        crazyEightsPlacesOf[$member][$"{place.name}Name"] = crazyEightsSuit[$member]
       }
-      crazyEightsOfferedOf[$member][place.name] = naming
+      crazyEightsPlacesOf[$member][$"{place.name}Offered"] = naming
     }
 
     // While the seat names a suit, left and right step through the suits, and the pick names the suit shown.
@@ -455,7 +460,7 @@ template crazyEightsStationRules(game) {
       when crazyEightsTable[$member] == 1 and crazyEightsNaming[$member] == s and across != 0
       mode: Level
       forEach: gameStationOf
-      crazyEightsNameOf[$member][place.name] = (crazyEightsNameOf[$member][place.name] + across + 4) % 4
+      crazyEightsPlacesOf[$member][$"{place.name}Name"] = (crazyEightsPlacesOf[$member][$"{place.name}Name"] + across + 4) % 4
     }
     rule $"crazy-eights-name-pick-{place.name}" {
       when (crazyEightsTable[$member] == 1 and
@@ -464,7 +469,7 @@ template crazyEightsStationRules(game) {
         (gameStationEdgesOf[$member][place.name] & gameStationBits.pick) != 0)
       mode: Level
       forEach: gameStationOf
-      $"crazyEightsAct{s}Of"[$member].suit = crazyEightsNameOf[$member][place.name]
+      $"crazyEightsAct{s}Of"[$member].suit = crazyEightsPlacesOf[$member][$"{place.name}Name"]
     }
   }
 
@@ -477,7 +482,7 @@ template crazyEightsStationRules(game) {
 // its place offers), the discard pile being shuffled, the hands shown, the hand's winner, or the match's.
 function crazyEightsStatusCode(t) = let stage = crazyEightsStage[t] in
   let naming = crazyEightsNaming[t] in
-  let offer = sum(gameStationPlaces, place => (place.side + 1 == naming) * crazyEightsNameOf[t][place.name]) in
+  let offer = sum(crazyEightsPlaceKeys, keys => (keys.seat == naming) * crazyEightsPlacesOf[t][keys.name]) in
   (stage <= 2) ? 0 :
   (
     (stage == 3) ? (

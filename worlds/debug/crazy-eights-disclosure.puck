@@ -18,7 +18,7 @@ gameStationRoom(stations: [rootStation], activation: [Eager, Eager, Eager, Eager
 // The editor session may also write the game's and the station's restricted rows.
 admission: disclosureSessions(
   ["crazyEightsStockOf0", "crazyEightsHeld1Of0", "crazyEightsHand1Of0", "crazyEightsStockShownOf0", "crazyEightsAct1Of0",
-    "crazyEightsRackFace1Of0", "crazyEightsRackFaced1Of0"
+    "crazyEightsRackFace1Of0"
   ]
 )
 

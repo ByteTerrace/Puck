@@ -83,6 +83,9 @@ Architecture: [worlds](../architecture/worlds.md).
   vehicles, 500 lights) behind a gallery painting.
 - [Play](play.md): remaining reference-game engineering, cross-authority party
   finder and MCP adapter.
+- [Puck on the web and the phone](web-and-phone.md): card and board games as
+  table worlds played from a browser, a phone and the engine alike, phone
+  presentations, stations watching live tables and the companion app.
 - [The toybox](toybox.md): stairs, rental stalls, the cartridge library, the
   flaw puzzle, the central tree and climbing.
 - [Instrument and dance play](instrument-play.md): beat-judged bard play and
