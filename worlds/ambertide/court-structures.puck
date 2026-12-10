@@ -393,7 +393,7 @@ template tideStructureMast(label, foot, height, bottom, top, bays, bar, material
     material: material
     position: foot + [0, height / 2, reach]
     rotation: rotate([1, 0, 0], (0 - tilt) * 1rad)
-    scale [fit, fit, bar * 1.2]
+    scale [fit, fit, bar * 0.8]
     profile: face
     domain [tideStructureMirrorZ(foot[2])]
     group: group
@@ -403,7 +403,7 @@ template tideStructureMast(label, foot, height, bottom, top, bays, bar, material
     material: material
     position: foot + [reach, height / 2, 0]
     rotation: compose(rotate([0, 1, 0], 90), rotate([1, 0, 0], (0 - tilt) * 1rad))
-    scale [fit, fit, bar * 1.2]
+    scale [fit, fit, bar * 0.8]
     profile: tideStructureMastFace(slant, bottom, top, bays, bar, fit)
     domain [tideStructureMirrorX(foot[0])]
     group: group
@@ -1910,7 +1910,7 @@ template tideStructureHex(label, foot, radius, height, material, group, parent, 
 }
 // A casemate: a solid hexagonal frustum of cobalt glaze on `foot`, `bottom` and `top` out to its corners at its foot
 // and its brow, `height` tall, turned `turn` degrees, with the ivory core showing as a brow `thick` thick on its top. The
-// frustum is a hexagonal prism cut by one leaning plane folded six ways (an intersection), so it is eight flat faces
+// frustum is a hexagonal prism cut by six leaning planes (intersections), so it is eight flat faces
 // and nothing the bake must refine. The intersection takes everything before it in its group, so a casemate comes
 // first in its group after the piece root it hangs from, which it must wholly hold.
 template tideStructureCasemate(label, foot, bottom, top, height, thick, group, parent, turn = 0, plate = 2, core = 4) {
@@ -1919,18 +1919,20 @@ template tideStructureCasemate(label, foot, bottom, top, height, thick, group, p
   let tilt = arcTangent2(ab - at, height)
   let reach = 6
   tideStructureHex($"{label}-body", foot, bottom, height, plate, group, parent, turn: turn)
-  shape Box $"{label}-cut" {
-    blend: Intersection
-    material: plate
-    position: foot + rotatePoint(
-      rotate([0, 1, 0], turn),
-      [0, (height / 2) - (sine(tilt) * reach), 0 - (((ab + at) / 2) - (cosine(tilt) * reach))]
-    )
-    rotation: compose(rotate([0, 1, 0], turn), rotate([1, 0, 0], tilt * 1rad))
-    scale [reach, reach, reach]
-    domain [polar(count: 6, axis: Y, origin: foot)]
-    group: group
-    parent: parent
+  // One cut a face: a polar fold on an intersecting shape cuts nothing, so the six are written out.
+  for k in range(0, 6) {
+    shape Box $"{label}-cut-{k}" {
+      blend: Intersection
+      material: plate
+      position: foot + rotatePoint(
+        rotate([0, 1, 0], turn + (60 * k)),
+        [0, (height / 2) - (sine(tilt) * reach), 0 - (((ab + at) / 2) - (cosine(tilt) * reach))]
+      )
+      rotation: compose(rotate([0, 1, 0], turn + (60 * k)), rotate([1, 0, 0], tilt * 1rad))
+      scale [reach, reach, reach]
+      group: group
+      parent: parent
+    }
   }
   tideStructureHex($"{label}-brow", foot + [0, height, 0], top * 0.92, thick, core, group, parent, turn: turn)
 }
@@ -2198,7 +2200,7 @@ template tideStructureFoeMill() {
   for (rod, k) in tideStructureFoeMillRods {
     shape Box $"foe-mill-rod-drive-{k}" {
       material: tideStructureSlateDeep
-      position [0, rod[1] - 0.2, rod[2]]
+      position [0, rod[1] - 0.2, rod[2] * 0.5]
       scale [0.1, 0.05, 0.1]
       group: 4 + k
       parent: "foe-mill-root"
@@ -2365,7 +2367,7 @@ template tideStructureFoeDepot() {
   }
   shape Box "foe-depot-plate" {
     material: tideStructureCobalt
-    position [0, 1.79, -0.84]
+    position [0, 1.79, 1.14]
     rotation: rotate([1, 0, 0], -30)
     scale [2.35, 0.6, 0.08]
     domain [tideStructureMirrorZ(0.15)]
