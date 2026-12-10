@@ -89,7 +89,10 @@ public static partial class ArenaTransforms {
             );
         }
 
+        // Every stored cost lies inside the cost row's declared window, since every write is admitted against it, so its
+        // upper bound sizes the search's frontier, as the compiler's price assumed (RuleCompiler.BoardDistanceWork).
         _ = BoardQueries.Distances(
+            costCeiling: arena.Rows[distance.CostRowOrdinal].AdmittedRange(symbols: null).Upper,
             costs: costs,
             distances: field,
             goals: goals,

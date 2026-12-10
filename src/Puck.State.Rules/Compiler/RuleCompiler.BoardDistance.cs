@@ -100,7 +100,10 @@ public static partial class RuleCompiler {
     }
     // The field's leases (the costs, the goals' words, the row's current values and the field), the cost board's read
     // and the row's, the goals' member cells (a board's planes, or a declared set's words beside the lowering the caller
-    // prices), the search (BoardQueries.DistancesWork), and a compare of every cell and a store of each that changes.
+    // prices), the search for the frontier the cost row's declared upper bound chooses, as the kernel chooses it
+    // (BoardQueries.DistancesWork: its scratch in elements, its operations over that scratch as a solver's register
+    // operations), a compare of every cell, and an arena cell store of each that can change: every cell on a first
+    // firing.
     private static long BoardDistanceWork(RuleCompileContext context, ArenaTransform.BoardDistance distance, int[] goals) {
         if (BoardTopology(context: context, rowOrdinal: distance.RowOrdinal) is not { } topology) {
             return 0L;
@@ -119,7 +122,10 @@ public static partial class RuleCompiler {
             return ((2L * words) + TransformWork.BoardRangeRead(cells: topology.CellCount, context: context, lower: empty, rowOrdinal: rowOrdinal, upper: empty));
         }
 
-        return ((((((3L * cells) + words) + (2L * cells)) + goals.Max(selector: Members)) + BoardQueries.DistancesWork(topology: topology))
-            + (cells * (1L + TransformWork.BoardWrite)));
+        var ceiling = (context.FindRowAt(rowOrdinal: distance.CostRowOrdinal)?.AdmittedRange(symbols: null).Upper ?? long.MaxValue);
+        var search = BoardQueries.DistancesWork(costCeiling: ceiling, topology: topology);
+
+        return (((((((3L * cells) + words) + (2L * cells)) + goals.Max(selector: Members)) + search.Leased)
+            + TransformWork.SolverOperations(operations: (search.Operations + cells))) + (cells * TransformWork.BoardWrite));
     }
 }
