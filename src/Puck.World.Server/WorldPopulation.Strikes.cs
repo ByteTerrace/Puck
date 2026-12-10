@@ -318,6 +318,10 @@ public sealed partial class WorldPopulation {
             (startPosition + ((endPosition - startPosition) * time)),
             ((startOrientation == endOrientation) ? endOrientation : FixedQuaternion.Slerp(amount: time, from: startOrientation, to: endOrientation))
         );
+    // The bounds' arithmetic (FixedDirectedRounding's saturating ceilings), named as the chord bounds read it.
+    private static long Norm(FixedVector3 vector) => FixedDirectedRounding.SaturatingCeilingMagnitude(vector: vector);
+    private static long Product(long left, long right) => FixedDirectedRounding.SaturatingCeilingProduct(a: left, b: right);
+    private static long Sum(long left, long right) => left.AddSaturating(right: right);
     // The least sub-step count whose chord bound bend/(8n²) is within the tolerance, at most MaxSubSteps.
     private static int SubSteps(long bend, long tolerance) {
         for (var steps = 1; (steps < MaxSubSteps); steps++) {
@@ -398,10 +402,4 @@ public sealed partial class WorldPopulation {
         static FixedQ4816 Lane(long raw, Int128 duration) =>
             FixedQ4816.FromRawBits(value: ((long)Int128.Clamp(value: (((((Int128)raw) * FixedTickConversion.TicksPerSecond) << FixedQ4816.FractionBitCount) / duration), min: long.MinValue, max: long.MaxValue)));
     }
-    private static long Norm(FixedVector3 vector) =>
-        (FixedDirectedRounding.TryCeilingMagnitude(result: out var norm, x: vector.X.Value, y: vector.Y.Value, z: vector.Z.Value) ? norm : long.MaxValue);
-    private static long Product(long left, long right) =>
-        (FixedDirectedRounding.TryCeilingProduct(a: left, b: right, fractionBitsA: FixedQ4816.FractionBitCount, fractionBitsB: FixedQ4816.FractionBitCount,
-            fractionBitsOut: FixedQ4816.FractionBitCount, result: out var product) ? product : long.MaxValue);
-    private static long Sum(long left, long right) => left.AddSaturating(right: right);
 }

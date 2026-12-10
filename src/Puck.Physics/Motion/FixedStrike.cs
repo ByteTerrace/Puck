@@ -260,12 +260,8 @@ public readonly record struct FixedStrike(string Name, FixedQ4816 Radius, FixedV
 
     // The arithmetic every bound above runs on: nonnegative Q48.16 raws, each product rounded up once, saturating at the
     // carrier's top, so a bound that does not fit reads as the largest raw.
-    private static long Norm(FixedVector3 vector) =>
-        (FixedDirectedRounding.TryCeilingMagnitude(result: out var norm, x: vector.X.Value, y: vector.Y.Value, z: vector.Z.Value) ? norm : long.MaxValue);
-    private static long Product(long left, long right) =>
-        (FixedDirectedRounding.TryCeilingProduct(a: left, b: right, fractionBitsA: Bits, fractionBitsB: Bits, fractionBitsOut: Bits, result: out var product)
-            ? product
-            : long.MaxValue);
+    private static long Norm(FixedVector3 vector) => FixedDirectedRounding.SaturatingCeilingMagnitude(vector: vector);
+    private static long Product(long left, long right) => FixedDirectedRounding.SaturatingCeilingProduct(a: left, b: right);
     private static long Sum(long left, long right) => left.AddSaturating(right: right);
     // A Q48.16 raw read as that many raws, rounded up: one raw of a unit quantity times a length of `value` metres moves
     // a point by `value` raws.
