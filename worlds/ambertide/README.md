@@ -46,14 +46,14 @@ lands. Nothing on screen is a placeholder.
 ## How it plays
 
 The seat is the Duskwing Survey, on the south-west headland; the second court, played by the world's own rules, holds
-the north-east. Each starts with a keep, a mill, a depot, a works, sentinels, gleaners, lancers and bulwarks.
+the north-east. Each starts with a keep, a mill, a depot, a works, sentinels, gleaners, lancers, bulwarks and a kite.
 
 | Input | What it does |
 |---|---|
 | Move (left stick, WASD) | Pans the view over the shore; the view's zoom is the seat's own. |
 | Left mouse button, south face button | Picks the unit under the cursor; held and dragged, every unit of the court in the box. |
 | Right mouse button, east face button | Sends what is picked to the cell under the cursor. A unit sent onto a foe fights it. |
-| Z, X, C | Asks the works for a gleaner, a lancer or a bulwark, paid in amber. |
+| Z, X, C, F | Asks the works for a gleaner, a lancer, a bulwark or a kite, paid in amber (on the pad: the west, north and right shoulder buttons and the right trigger). |
 | V, B, then the left button | Places a sentinel or a mill on the cell under the cursor, where the frame shows green. |
 
 - **The tide.** The status panel names the tide's stage and counts down to the next. A cell floods when the water
@@ -61,9 +61,15 @@ the north-east. Each starts with a keep, a mill, a depot, a works, sentinels, gl
   until it leaves.
 - **Amber.** The ebb leaves amber on the flats. A gleaner drives to the nearest, loads, and hauls it to its court's
   depot; the works spends it.
-- **Fighting.** A lancer skirmishes, a bulwark holds a line, a sentinel guards the ground round it. Each shot is a
-  body that flies to its mark. A court whose keep falls has lost.
-- **The second court** gathers, builds its force and raids on an ebb once it has the soldiers for it.
+- **Fighting.** A lancer skirmishes, a bulwark holds a line, a sentinel guards the ground round it, and a kite flies.
+  Each shot is a body that flies to its mark. A court whose keep falls has lost.
+- **Flying.** A kite holds its height over everything: the sea, the scarps and every structure are nothing to it, and it
+  never blocks or is blocked by a unit on the ground. Two kites never share a cell of the air, so a flight sent to one
+  cell settles in a cluster about it. It is fast and fragile, and it strikes anything on the ground, a bulwark hardest,
+  since a bulwark cannot strike what flies. Lancers and sentinels can, and three lancers or a sentinel bring a kite down.
+- **The second court** gathers, builds its force and raids on an ebb once it has the soldiers for it. At high water,
+  when its soldiers cannot cross, it sends its kites at the seat's gleaners and depot, and they fly home when the water
+  falls or one is badly hurt.
 
 ## How it is built
 
@@ -81,7 +87,6 @@ as it falls; a fallen unit flies apart as a wreck.
 
 ## What is open
 
-- Kites are built and rigged but have no orders yet, so nothing flies.
 - No fog of war, minimap or sound.
 - The status panel is text; a command bar with the makes and the places as buttons is owed.
 - Units carry no smoke or muzzle volumes until the frame's volume table holds a population's worth.
