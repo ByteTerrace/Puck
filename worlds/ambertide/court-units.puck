@@ -26,6 +26,7 @@ import "../standard/styles"
 import "../standard/rig"
 import "../standard/form-transition"
 import "../standard/mirror"
+import "shore"
 
 let tideUnitKinds = ["gleaner", "lancer", "bulwark", "kite"]
 
@@ -137,49 +138,14 @@ function tideUnitWear(seed) = {
     { threshold: 0.62, surface { color: tideUnitPalette.scorch, roughness: 1, metal: 0 } }
   ]
 }
-// The line and the light the units are drawn in, the structures' own (court-structures.puck's `tideStructureStyle`):
-// one hard band under a bright salt haze, a cool shade lifted by the pan's bounce, a thin drafted warm-dark line.
-let tideUnitInk = {
-  weight: 0.03
-  thin: 0.7
-  bold: 2.2
-  tint [0.13, 0.11, 0.1]
-  silhouette: 1
-  crease: 0.6
-  objects: 0.8
-  materials: 0
-  fold: 0.6
-  far: 0.55
-  uneven: 0
-  wobble: 0
-  wobbleScale: 1
-  hatch: 0
-  hatchPitch: 0.2
-  hatchWidth: 0.05
-  hatchSpacing: 8
-  hatchThreshold: 0.2
-  hatchSoftness: 0.2
-  hatchLevel: 1000
-}
-let tideUnitStyle = {
-  threshold: 0.24
-  softness: 0.06
-  shadowTint [0.6, 0.63, 0.82]
-  specularSize: 0.03
-  combined: 0
-  restore: 0.7
-  bleed: 0.2
-  form: 0.3
-  bands: 1
-  ink: tideUnitInk
-}
+// The units wear the world's one treatment and ink, the shore's (shore.puck's `shoreStyle`), as the structures do.
 function tideUnitPanel(color, seed, roughness = 0.7, specular = 0.06) = celMaterial(
   { color: color, roughness: roughness, specular: specular, wrap: 0.35, weathering: tideUnitWear(seed) },
-  tideUnitStyle
+  shoreStyle
 )
 function tideUnitPlain(color, roughness = 0.6, specular = 0.08, metal = 0) = celMaterial(
   { color: color, roughness: roughness, specular: specular, metal: metal, wrap: 0.3 },
-  tideUnitStyle
+  shoreStyle
 )
 
 // The palette, in slot order. `paints` are the per-unit paints of the hull, armour and accent slots (marks and

@@ -45,8 +45,9 @@
 import "../standard/styles"
 import "../standard/rig"
 import "../standard/form-transition"
+import "shore"
 
-// ---- The courts' colours and the light they are drawn in ----
+// ---- The courts' colours ----
 
 // The Survey's colour masses, shared with the units (court-units.puck keeps its own copy of the same values) and the
 // game: charcoal tar for hulls, frames and piles, saffron for roofs, panels and marks, bone canvas, raw copper and its
@@ -74,43 +75,8 @@ let tideCourtFoePalette = {
   lamp: "#7CF2FF"
 }
 
-// The line both courts are drawn with: a thin warm-dark line, drafted rather than wobbly, that holds a far silhouette.
-let tideStructureInk = {
-  weight: 0.03
-  thin: 0.7
-  bold: 2.2
-  tint [0.13, 0.11, 0.1]
-  silhouette: 1
-  crease: 0.6
-  objects: 0.8
-  materials: 0
-  fold: 0.6
-  far: 0.55
-  uneven: 0
-  wobble: 0
-  wobbleScale: 1
-  hatch: 0
-  hatchPitch: 0.2
-  hatchWidth: 0.05
-  hatchSpacing: 8
-  hatchThreshold: 0.2
-  hatchSoftness: 0.2
-  hatchLevel: 1000
-}
-// The light of a bright salt haze: one hard band, a cool blue-violet shade lifted by the white pan's bounce, and a small
-// specular so the cobalt glaze catches the sun.
-let tideStructureStyle = {
-  threshold: 0.24
-  softness: 0.06
-  shadowTint [0.6, 0.63, 0.82]
-  specularSize: 0.03
-  combined: 0
-  restore: 0.7
-  bleed: 0.2
-  form: 0.3
-  bands: 1
-  ink: tideStructureInk
-}
+// Both courts wear the world's one treatment and ink, the shore's (shore.puck's `shoreStyle`), so a structure is lit
+// and lined as the ground it stands on.
 
 // The palette slots, the same indices for both courts so the shared helpers serve either. The Survey's names first; the
 // second court's names for the same slots follow.
@@ -165,11 +131,11 @@ function tideStructureWear(seed) = {
 }
 function tideStructureWorn(color, seed, roughness = 0.7, specular = 0.04) = celMaterial(
   { color: color, roughness: roughness, specular: specular, weathering: tideStructureWear(seed) },
-  tideStructureStyle
+  shoreStyle
 )
 function tideStructurePlain(color, roughness = 0.6, specular = 0.04, metal = 0) = celMaterial(
   { color: color, roughness: roughness, specular: specular, metal: metal },
-  tideStructureStyle
+  shoreStyle
 )
 function tideStructureGlow(color, glow, lane = null) = (lane == null) ? {
   color: color
@@ -189,8 +155,8 @@ function tideStructureGlow(color, glow, lane = null) = (lane == null) ? {
 // The rows both courts share: the salt crust at a foot, the amber, the brine and the recesses.
 let tideStructureCrustRow = tideStructurePlain("#EFEBE2", roughness: 0.95)
 let tideStructureMoltenRow = tideStructureGlow("#FFB43C", 16000, tideStructureLoadLane)
-let tideStructureIngotRow = celPaint({ color: "#E8952A", roughness: 0.3, specular: 0.15 }, tideStructureStyle)
-let tideStructureBrineRow = celPaint({ color: "#E9A3A8", roughness: 0.1, specular: 0.25 }, tideStructureStyle)
+let tideStructureIngotRow = celPaint({ color: "#E8952A", roughness: 0.3, specular: 0.15 }, shoreStyle)
+let tideStructureBrineRow = celPaint({ color: "#E9A3A8", roughness: 0.1, specular: 0.25 }, shoreStyle)
 
 function tideStructureSurveyPalette(scheme) = [
   tideStructureWorn(scheme.tar, 8101, roughness: 0.8)
@@ -198,7 +164,7 @@ function tideStructureSurveyPalette(scheme) = [
   tideStructureWorn(scheme.saffron, 8103, roughness: 0.55)
   tideStructurePlain(scheme.saffronDeep, roughness: 0.6)
   tideStructureWorn(scheme.bone, 8105, roughness: 0.9)
-  celPaint({ color: scheme.copper, roughness: 0.35, metal: 1 }, tideStructureStyle)
+  celPaint({ color: scheme.copper, roughness: 0.35, metal: 1 }, shoreStyle)
   tideStructurePlain(scheme.verdigris, roughness: 0.7)
   tideStructureGlow(scheme.lamp, 9000)
   tideStructureGlow("#FFC765", 4500)
@@ -219,7 +185,7 @@ function tideStructureFoePalette(scheme) = [
   tideStructureWorn(scheme.cobalt, 8203, roughness: 0.22, specular: 0.14)
   tideStructurePlain(scheme.cobaltDeep, roughness: 0.3, specular: 0.1)
   tideStructureWorn(scheme.ivory, 8205, roughness: 0.6)
-  celPaint({ color: scheme.bronze, roughness: 0.35, metal: 1 }, tideStructureStyle)
+  celPaint({ color: scheme.bronze, roughness: 0.35, metal: 1 }, shoreStyle)
   tideStructurePlain(scheme.glazeTeal, roughness: 0.25, specular: 0.12)
   tideStructureGlow(scheme.lamp, 9000)
   tideStructureGlow("#A6F6FF", 6000)
