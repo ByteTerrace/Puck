@@ -28,8 +28,6 @@ public sealed partial class SdfProgram {
                 if (!float.IsFinite(f: edge.A.X) || !float.IsFinite(f: edge.A.Y) || !float.IsFinite(f: edge.B.X) || !float.IsFinite(f: edge.B.Y) ||
                     !float.IsFinite(f: edge.RadiusA) || !float.IsFinite(f: edge.RadiusB) || (edge.RadiusA < 0f) || (edge.RadiusB < 0f) ||
                     (Vector2.DistanceSquared(value1: edge.A, value2: edge.B) < (SdfPathProfile.MinEdgeLength * SdfPathProfile.MinEdgeLength)) ||
-                    ((MathF.Abs(x: edge.A.X) + edge.RadiusA) > 1f) || ((MathF.Abs(x: edge.A.Y) + edge.RadiusA) > 1f) ||
-                    ((MathF.Abs(x: edge.B.X) + edge.RadiusB) > 1f) || ((MathF.Abs(x: edge.B.Y) + edge.RadiusB) > 1f) ||
                     ((instruction.Data1.Y == 0f) && ((edge.RadiusA != 0f) || (edge.RadiusB != 0f))) ||
                     ((instruction.Data1.Y == 1f) && ((edge.RadiusA <= 0f) || (edge.RadiusB <= 0f)))) {
                     throw new ArgumentException(message: "Invalid path edge.");
