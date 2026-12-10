@@ -71,10 +71,11 @@ public sealed class SdfCompositionFrameSourceLawTests {
         Assert.Null(@object: source.Waiting);
         Assert.False(condition: gate.TimedOut);
     }
-    // THE LAW (C0.4): a slot layout change while a build stands films nothing, names the layout's build, and never waits
-    // for the standing build; the program emitted for the new layout lands on a later frame, with every slot packed.
+    // THE LAW: a slot keeps its row while its owner holds its seat. Another owner taking rows while a build stands, past
+    // the table's end, moves no row the held program addresses, so the frames go on filming the held program with every
+    // standing slot packed where it was, and the build lands on a later frame.
     [Fact]
-    public void ALayoutChangeWhileABuildStandsFilmsNothingUntilTheNewLayoutsProgramLands() {
+    public void ASeatTakenWhileABuildStandsMovesNoStandingRowAndTheFramesGoOnFilming() {
         var emitter = new RadiusEmitter();
         using var gate = new BuildGate();
         var source = new SdfCompositionFrameSource(dresser: emitter, emitters: [emitter]);
@@ -83,26 +84,30 @@ public sealed class SdfCompositionFrameSourceLawTests {
         gate.Open();
 
         var first = Settle(source: source);
+        var seat = emitter.Seat;
 
         gate.Close();
         emitter.Radius = 2f;
         Assert.Same(expected: first.Program, actual: Capture(source: source)!.Program);
         Assert.True(condition: source.Building);
-        emitter.Slots = 3;
+        _ = emitter.Seats.Take(count: 300, tag: "other");
 
-        // The standing build was emitted under the old layout, so no frame can pack under the held program; the frame
-        // answers at once, filming nothing, while the standing build is still held by its gate.
-        Assert.Null(@object: Capture(source: source));
-        Assert.Equal(expected: SdfCompositionFrameSource.LayoutWaiting, actual: source.Waiting);
-        Assert.Null(@object: Capture(source: source));
+        // The table grows past the new seat, and the held program's rows stand: the frame films at once, waiting for
+        // nothing, while the standing build is still held by its gate.
+        var grown = Capture(source: source)!;
+
+        Assert.Same(expected: first.Program, actual: grown.Program);
+        Assert.Null(@object: source.Waiting);
+        Assert.Equal(expected: seat, actual: emitter.Seat);
+        Assert.True(condition: (grown.DynamicTransforms.Count >= emitter.Seats.End), userMessage: $"the table holds {grown.DynamicTransforms.Count} rows for {emitter.Seats.End}");
+        Assert.Equal(expected: 2f, actual: grown.DynamicTransforms[(seat + 1)].Position.X);
+        Assert.Equal(expected: 0L, actual: source.LayoutWaits);
         gate.Open();
 
-        var relaid = Settle(source: source);
+        var adopted = Settle(source: source, until: frame => !ReferenceEquals(objA: frame.Program, objB: first.Program));
 
-        // The table keeps room past its slots (SdfCompositionFrameSource.ResizesTable), so it holds at least the three.
-        Assert.True(condition: (relaid.DynamicTransforms.Count >= 3), userMessage: $"the table holds {relaid.DynamicTransforms.Count} rows for 3 slots");
-        Assert.Equal(expected: 2f, actual: relaid.Program.Instances[0].Radius);
-        Assert.Equal(expected: 2f, actual: relaid.DynamicTransforms[1].Position.X);
+        Assert.Equal(expected: 2f, actual: adopted.Program.Instances[0].Radius);
+        Assert.Equal(expected: 2f, actual: adopted.DynamicTransforms[(seat + 1)].Position.X);
         Assert.Null(@object: source.Waiting);
         Assert.False(condition: gate.TimedOut);
     }
@@ -129,14 +134,15 @@ public sealed class SdfCompositionFrameSourceLawTests {
         Assert.Equal(expected: 3L, actual: OwedRows(source: source));
         Assert.Equal(expected: 2f, actual: adopted.DynamicTransforms[1].Position.X);
     }
+    // THE LAW: an emission the builder refuses (an instance left open) throws from the capture that emits it, builds
+    // nothing, and the next frame emits again.
     [Fact]
-    public void ABackgroundBuildThatThrowsThrowsWhenItIsAdoptedAndTheNextFrameEmitsAgain() {
+    public void AnEmissionThatThrowsThrowsFromItsCaptureAndTheNextFrameEmitsAgain() {
         var emitter = new RadiusEmitter();
         var source = new SdfCompositionFrameSource(dresser: emitter, emitters: [emitter]);
 
         _ = Settle(source: source);
         emitter.Unbalanced = true;
-        _ = Capture(source: source);
         source.BeginConvergence(request: new FrameCaptureRequest(path: "converge.png"));
 
         InvalidOperationException? thrown = null;
@@ -208,9 +214,13 @@ public sealed class SdfCompositionFrameSourceLawTests {
     }
 
     // One sphere instance of the radius the test sets, whose every change moves the emitter's revision; an unbalanced
-    // emission leaves an instance open, which the build refuses. Of its dynamic slots, a repack poses the first at the
-    // origin and the second at the radius along X; a change of their count moves the composition's slot layout.
+    // emission leaves an instance open, which the build refuses. Of the two slots of its seat, a pack that owes them poses
+    // the first at the origin and the second at the radius along X.
     private sealed class RadiusEmitter : ISdfSceneEmitter, ISdfFrameDresser {
+        public RadiusEmitter() => Seat = Seats.Take(count: 2, tag: "radius");
+
+        public SdfSlotSeats Seats { get; } = new();
+        public int Seat { get; }
         public bool TickLocked { get; set; }
         private SdfProgram? m_dressed;
         private int m_revision;
@@ -229,9 +239,7 @@ public sealed class SdfCompositionFrameSourceLawTests {
                 m_revision++;
             }
         }
-        public int Slots { get; set; } = 2;
         public int RevisionComponentCount => 1;
-        public int DynamicSlotCount => Slots;
 
         public void WriteRevision(Span<int> destination) => destination[0] = m_revision;
         public void Emit(SdfProgramBuilder builder, in SdfEmitContext context) {
@@ -248,8 +256,8 @@ public sealed class SdfCompositionFrameSourceLawTests {
                 return;
             }
 
-            slots[context.SlotBase] = new DynamicTransform(Orientation: Quaternion.Identity, Position: Vector3.Zero);
-            slots[(context.SlotBase + 1)] = new DynamicTransform(Orientation: Quaternion.Identity, Position: (Vector3.UnitX * Radius));
+            slots[Seat] = new DynamicTransform(Orientation: Quaternion.Identity, Position: Vector3.Zero);
+            slots[(Seat + 1)] = new DynamicTransform(Orientation: Quaternion.Identity, Position: (Vector3.UnitX * Radius));
         }
         public SdfFrame Dress(SdfProgram program, DynamicTransform[] transforms, SdfMovedTransforms moved, SdfMeshDrawList meshDraws, uint width, uint height, float deltaSeconds, float interpolationAlpha) {
             var changed = !ReferenceEquals(objA: program, objB: m_dressed);

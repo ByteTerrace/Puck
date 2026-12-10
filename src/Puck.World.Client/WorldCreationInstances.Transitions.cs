@@ -77,7 +77,7 @@ public sealed partial class WorldCreationInstances {
 
     // Finds each body's drawn form, begins the plays a hand-over owes, steps every play, writing its pieces' slots and
     // publishing its bands, and ends the plays that finished. Runs once a pack, after the pool's slots are written.
-    private void StepFormTransitions(DynamicTransform[] transforms, IWorldStampSource client, SdfMovedTransforms moved, int slotBase, float deltaSeconds) {
+    private void StepFormTransitions(DynamicTransform[] transforms, IWorldStampSource client, SdfMovedTransforms moved, float deltaSeconds) {
         m_formClock += Math.Max(val1: deltaSeconds, val2: 0f);
         foreach (var body in m_formBodies) {
             if (!TryFindBody(bodyIndex: body, live: out var named, poolIndex: out var namedIndex)) { continue; }
@@ -91,7 +91,7 @@ public sealed partial class WorldCreationInstances {
             }
             if (drawn is null) { continue; }
             if (m_formDrawn.TryGetValue(key: body, value: out var before) && !ReferenceEquals(objA: before, objB: drawn)) {
-                if (drawn.Look?.Transition?.ArriveFrom(look: before.Look?.Name.Value) is { } arrive) { BeginPlay(live: drawn, index: drawnIndex, effect: arrive, arriving: true, transforms: transforms, rootSlot: (slotBase + drawn.SeatStart)); }
+                if (drawn.Look?.Transition?.ArriveFrom(look: before.Look?.Name.Value) is { } arrive) { BeginPlay(live: drawn, index: drawnIndex, effect: arrive, arriving: true, transforms: transforms, rootSlot: drawn.SeatStart); }
                 // The form drawn before is one the body still keeps while it lingers.
                 var bodyForms = m_bodyForms[body];
                 var beforeIndex = -1;
@@ -104,7 +104,7 @@ public sealed partial class WorldCreationInstances {
                 }
 
                 if ((beforeIndex >= 0) && before.FormLingers && (before.Look?.Transition?.LeaveTo(look: drawn.Look?.Name.Value) is { } leave) && ReferenceEquals(objA: m_pool[beforeIndex], objB: before)) {
-                    BeginPlay(live: before, index: beforeIndex, effect: leave, arriving: false, transforms: transforms, rootSlot: (slotBase + before.SeatStart));
+                    BeginPlay(live: before, index: beforeIndex, effect: leave, arriving: false, transforms: transforms, rootSlot: before.SeatStart);
                 }
             }
             m_formDrawn[body] = drawn;
@@ -130,7 +130,7 @@ public sealed partial class WorldCreationInstances {
             }
 
             var elapsed = play.Play.Elapsed(clock: m_formClock);
-            var rootSlot = (slotBase + live.SeatStart);
+            var rootSlot = live.SeatStart;
             var root = transforms[rootSlot];
 
             if (play.Pieces is { } pieces) {
@@ -148,7 +148,7 @@ public sealed partial class WorldCreationInstances {
                 WakeEntry(index: play.Index);
             }
         }
-        StepDetaches(transforms: transforms, client: client, moved: moved, slotBase: slotBase, deltaSeconds: deltaSeconds);
+        StepDetaches(transforms: transforms, client: client, moved: moved, deltaSeconds: deltaSeconds);
         if (m_bandScratch.Count == 0) {
             if (hadBands) { m_poolBands = []; }
         } else if ((m_poolBands is not List<SdfFormBand> currentBands) || !CollectionsMarshal.AsSpan(list: currentBands).SequenceEqual(other: CollectionsMarshal.AsSpan(list: m_bandScratch))) {

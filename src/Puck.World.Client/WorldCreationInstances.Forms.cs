@@ -23,9 +23,10 @@ namespace Puck.World.Client;
 // What a form coming or going costs the program: its own part and nothing else. Each registration is a segment of the
 // composed program (EmitSegments, SdfProgramSegments), emitted alone when it is admitted or what it emits moves, kept
 // while it stands and dropped when it leaves, and it holds seats nothing else moves: its instance ordinals and material
-// ids in the program, its dynamic slots in the pool (SeatPool). So admitting a form emits that form, releasing one emits
-// nothing, no other registration's instances, materials or slots move, and the program's words go back to what they
-// were once the old form has left. The pool keeps no form the authored resident sets do not name: a form kept dormant
+// ids in the program, and its dynamic slots in the one seat space every owner of the composition's transform table takes
+// its rows from (SeatPool, SdfSlotSeats), so no other registration, rigid template, screen or emitter shifts when it
+// comes, goes or the table grows. So admitting a form emits that form, releasing one emits nothing, no other owner's
+// instances, materials or slots move, and the program's words go back to what they were once the old form has left. The pool keeps no form the authored resident sets do not name: a form kept dormant
 // stays in the program, a power suit's is about a quarter of a million words, and a switch back costs one form's
 // emission, so which forms are worth their words is the author's to say (WorldRowSelector.Resident).
 //
@@ -49,7 +50,6 @@ public sealed partial class WorldCreationInstances {
     private readonly List<int> m_formBodies = [];
     private readonly List<SdfMeshFormRange> m_formRanges = [];
     private bool m_formRangesDirty = true;
-    private int m_formRangesSlotBase = -1;
     // The forms a body wearing each look keeps resident, kept between reconciles: the reconcile that admitted them already
     // resolved the looks and their creations, and every later one asks again only once the looks or the assignment move.
     private Dictionary<string, SwitchingLook[]> m_switching = new(comparer: StringComparer.Ordinal);
@@ -339,17 +339,16 @@ public sealed partial class WorldCreationInstances {
 
     private static bool SameHash(WorldPrototype creation, WorldPrototype other) => string.Equals(a: creation.Hash, b: other.Hash, comparisonType: StringComparison.Ordinal);
 
-    // Publishes each body's forms' slots once a reconcile or the slot base moved them, the named form first.
-    private void PublishForms(int slotBase) {
-        if (!m_formRangesDirty && (slotBase == m_formRangesSlotBase)) { return; }
+    // Publishes each body's forms' slots once a reconcile or a seat moved them, the named form first.
+    private void PublishForms() {
+        if (!m_formRangesDirty) { return; }
         m_formRangesDirty = false;
-        m_formRangesSlotBase = slotBase;
         m_formRanges.Clear();
         foreach (var body in m_formBodies) {
             if (!TryFindBody(bodyIndex: body, live: out var named, poolIndex: out _) || (named.Form is not { } namedForm)) { continue; }
-            m_formRanges.Add(item: new SdfMeshFormRange(Form: namedForm, FirstSlot: (slotBase + named.SeatStart), Named: true, SlotCount: named.SeatLength));
+            m_formRanges.Add(item: new SdfMeshFormRange(Form: namedForm, FirstSlot: named.SeatStart, Named: true, SlotCount: named.SeatLength));
             foreach (var index in m_bodyForms[body]) {
-                if (m_pool[index] is { Form: { } form } other) { m_formRanges.Add(item: new SdfMeshFormRange(Form: form, FirstSlot: (slotBase + other.SeatStart), Named: false, SlotCount: other.SeatLength, Lingers: other.FormLingers)); }
+                if (m_pool[index] is { Form: { } form } other) { m_formRanges.Add(item: new SdfMeshFormRange(Form: form, FirstSlot: other.SeatStart, Named: false, SlotCount: other.SeatLength, Lingers: other.FormLingers)); }
             }
         }
     }

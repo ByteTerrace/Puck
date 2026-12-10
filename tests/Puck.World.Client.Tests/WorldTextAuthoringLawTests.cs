@@ -30,7 +30,7 @@ public sealed class WorldTextAuthoringLawTests {
         var builder = new SdfProgramBuilder();
 
         pool.Emit(builder, WorldBakedColors.Of(definition: Fixtures.BuildDocument()), 
-            slotBase: 0, textCatalog: fonts);
+            textCatalog: fonts);
         var program = builder.Build();
 
         Assert.Equal(expected: 2, actual: program.Instances.Count);
@@ -59,7 +59,7 @@ public sealed class WorldTextAuthoringLawTests {
         var builder = new SdfProgramBuilder();
 
         pool.Emit(builder, WorldBakedColors.Of(definition: Fixtures.BuildDocument()), 
-            slotBase: 0, textCatalog: fonts);
+            textCatalog: fonts);
         var program = builder.Build();
 
         Assert.Equal(2, program.Instances.Count);
@@ -70,7 +70,7 @@ public sealed class WorldTextAuthoringLawTests {
         Assert.Equal(expected: 0, actual: text.Slot);
         Assert.Equal(expected: 1, actual: box.Slot);
         Assert.True(condition: (box.BakesSeparately && text.BakesSeparately));
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
 
         CreationDomainParentLawTests.Advance(client: ClientFixtures.Client(definition: CreationDomainParentLawTests.Definition(creation: creation, scale: 2f)), pool: pool, tick: 1UL, transforms: transforms);
         Assert.Equal(2, transforms.Length);

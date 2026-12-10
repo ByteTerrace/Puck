@@ -81,6 +81,11 @@ public sealed partial class SdfMeshIrradianceScene {
             var geometry = instance.Geometry;
             using var held = geometry.Mesh.Hold();
             using var materialHold = instance.Mesh.Hold();
+
+            // A mesh the store lost since its geometry was built reads as nothing (SdfMesh.Held.Readable), while the
+            // geometry still counts its triangles: its draw emits nothing until its group has baked again.
+            if (!held.Readable || !materialHold.Readable) { continue; }
+
             var positions = held.Positions.Span;
             var indices = held.LevelIndices(geometry.Level).Span;
             var materials = materialHold.LevelMaterials(geometry.Level).Span;

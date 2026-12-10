@@ -2126,25 +2126,6 @@ The frame thread's CPU work, largest first:
     copies what moved (`SdfProgramDelta.TryRunsFrom`,
     `SdfWorldResidency.UploadProgram`). Each segment wants its own addressed
     words.
-  - A slot region that grows emits more than the change. The rigid
-    templates' slots and the screens' follow the pool's articulated region
-    (`WorldCreationInstances.EmitSegments`' `rigidSlot`,
-    `WorldSceneEmitter.EmitSegments`' `screenSlot`), and an emitter whose
-    slot base moved emits every segment again
-    (`SdfCompositionFrameSource.EmitSegments`). Three costs follow. The
-    frames show the last complete frame until the build lands
-    (`SdfCompositionFrameSource.LayoutWaiting`), since the held program
-    reads the old slots. The build plans against the table as the old
-    layout packed it (`StartBuild`'s copy for `SdfMeshPathBake.PlanAhead`),
-    so the frame that adopts it plans every group that reads a moved slot
-    again (`PosesHeld`): one `[sdf.bake] long adoption of changes` of 12 to
-    15 ms over 127 groups at the Moth lab's first switch (RTX 2060, D3D12,
-    no verdict). And the rigid copies' root rows, which follow the program's
-    slots in the table, all move. The capacities are geometric, so it is
-    once per doubling. The fix is one seat space for the composition's
-    slots, which registrations, rigid assets, screens and copy roots hold
-    seats in as segments hold ordinals, so growth moves nothing and no
-    frame waits.
   - The scene's screens and static placements are one segment
     (`WorldSceneEmitter.EmitSegments`' `SceneSegment`): a placement's
     response, a seat's route or the continuum's presentation emits every

@@ -36,7 +36,7 @@ public sealed partial class WorldCreationInstances {
     private readonly List<Registration> m_detachGone = [];
 
     // Reads each drawn form's off set, begins the plays a crossing owes, steps them, and hides what is off and unmoved.
-    private void StepDetaches(DynamicTransform[] transforms, IWorldStampSource client, SdfMovedTransforms moved, int slotBase, float deltaSeconds) {
+    private void StepDetaches(DynamicTransform[] transforms, IWorldStampSource client, SdfMovedTransforms moved, float deltaSeconds) {
         // Every body's worn form while it is drawn, not only the bodies a form change keeps a second form for.
         m_detachBodies.Clear();
         for (var body = 0; (body < m_bodySlots.Length); body++) {
@@ -53,7 +53,7 @@ public sealed partial class WorldCreationInstances {
 
             if ((index >= m_poolCount) || !ReferenceEquals(objA: m_pool[index], objB: live)) { continue; }
 
-            var rootSlot = (slotBase + live.SeatStart);
+            var rootSlot = live.SeatStart;
             var pieces = live.Motion.Pieces;
             bool[] now;
 

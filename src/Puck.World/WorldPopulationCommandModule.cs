@@ -444,9 +444,9 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
                 );
             }
         }
-        var slotUse = ((stamps?.ReadSlotUsage() is { } slots)
-            ? string.Create(CultureInfo.InvariantCulture, $"stamp dynamic slots: articulated {slots.ArticulatedUsed}/{slots.ArticulatedCapacity} ({slots.ArticulatedFreeRuns} free run(s)), rigid templates {slots.RigidUsed}/{slots.RigidCapacity} ({slots.RigidFreeRuns} free run(s)), guess {slots.GuessUsed}/{slots.GuessCapacity}")
-            : "stamp dynamic slots unavailable: no stamp pool");
+        var slotUse = ((stamps?.Seats is { } seats)
+            ? $"dynamic slot seats: {seats.Describe()}"
+            : "dynamic slot seats unavailable: no stamp pool");
         var stampPool = string.Create(CultureInfo.InvariantCulture,
             $"geometry assets shared; transforms and draws allocated from the live scene; {slotUse}; CPU query power memo {Puck.SignedDistance.Queries.SdfFieldEvaluator.PowerMemoRetainedBytes} byte(s) current-generation process-shared managed payload");
         var farDistance = WorldRenderFarDistance.Resolve(defaults: server.Definition.Render);
