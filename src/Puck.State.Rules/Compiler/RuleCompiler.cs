@@ -537,21 +537,6 @@ public static partial class RuleCompiler {
         CellKind result;
 
         try {
-            expression = CompileExpression(
-                context: context,
-                expression: local.Expression,
-                kind: kind,
-                result: out result,
-                resultKind: local.Kind,
-                ruleName: rule.Name,
-                verb: $"local '{name}'"
-            );
-        } catch (RuleException first) when ((local.Kind is null)) {
-            kind = ((kind == CellKind.Int)
-                ? CellKind.Fixed
-                : CellKind.Int
-            );
-
             try {
                 expression = CompileExpression(
                     context: context,
@@ -562,9 +547,28 @@ public static partial class RuleCompiler {
                     ruleName: rule.Name,
                     verb: $"local '{name}'"
                 );
-            } catch (RuleException) {
-                throw first;
+            } catch (RuleException first) when ((local.Kind is null)) {
+                kind = ((kind == CellKind.Int)
+                    ? CellKind.Fixed
+                    : CellKind.Int
+                );
+
+                try {
+                    expression = CompileExpression(
+                        context: context,
+                        expression: local.Expression,
+                        kind: kind,
+                        result: out result,
+                        resultKind: local.Kind,
+                        ruleName: rule.Name,
+                        verb: $"local '{name}'"
+                    );
+                } catch (RuleException) {
+                    throw first;
+                }
             }
+        } catch (RuleException refusal) {
+            throw refusal.Within(segment: "expression");
         }
 
         return new CompiledRuleLocal(

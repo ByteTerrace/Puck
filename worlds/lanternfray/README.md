@@ -83,11 +83,11 @@ replaced by the kit when it lands; the swing has no binding today, which the kit
 
 | File | What it holds |
 |---|---|
-| `lanternfray.puck` | The root: the gallery's set, the seats and spawn points, and the shared screen's layouts. |
+| `lanternfray.puck` | The root: the gallery's set, the seats and spawn points, the court and the game. |
 | `lantern.puck` | A library of the world's shared values: the court's measures and places, the colours, what each strike wounds for. |
 | `arena.puck` | The court: floor, terrace, walls, trellis, lanterns, and the shutter with the rules that glide it. |
 | `cast.puck` | The Moth's two forms and three fighters' creations, forms and looks, the powered form's halo attachments, the strike stand-ins and the avatar the standard player seats. |
-| `rules.puck` | The game: the standard's combat modules composed with this court's values, the gem and pole prototypes, the globe, the shared camera and the status panel. |
+| `rules.puck` | The game, over the cast it imports and refines: the standard's combat modules composed with this court's values, the gem and pole prototypes, the globe, the shared camera, the layouts that show it at every seat count and the status panel. |
 | `dusk.puck` | The hour: the standard's day cycle held at golden hour. |
 | `lanternfray-tests.puck` | The checks: `puck test worlds/lanternfray/lanternfray-tests.puck --reproduce`. |
 

@@ -1,6 +1,6 @@
 // Lanternfray's game: the standard's combat modules (../standard/combat/) composed with this court's values, the shared
-// camera over the four fighters and the screen that says how each stands. A document fragment: it composes into the world
-// their rows, rules, prototypes, camera and panel.
+// camera over the four fighters and the screen that says how each stands. A document fragment: it refines the cast it
+// imports (cast.puck) and composes into the world their rows, rules, prototypes, camera and panel.
 //
 // What is the arena's own, chosen here and nowhere in the engine or the standard: how much a strike wounds (lantern.puck's
 // `lanternHits`), the health a round starts with and the rounds that win a match, the gems' pads, the form's length and
@@ -11,6 +11,7 @@ import "../standard/combat/match"
 import "../standard/combat/gems"
 import "../standard/combat/props"
 import "lantern"
+import "cast"
 
 let lanternFighters = 4
 let lanternNames = ["MOTH", "TALLOW", "CINDER", "GNAT"]
@@ -172,6 +173,15 @@ cameras [
     height: 1080
   )
 ]
+
+// Every seat count the cast's player module lays out shows that one camera, the whole window, in place of its chase panes.
+views {
+  for name in ["play", "play-2", "play-3", "play-4"] {
+    layout $"{name}" {
+      slots [{ x: 0, y: 0, width: 1, height: 1, camera: "lantern-frame" }]
+    }
+  }
+}
 
 // ---- the screen that says how each fighter stands ---------------------------------------------------------------------
 

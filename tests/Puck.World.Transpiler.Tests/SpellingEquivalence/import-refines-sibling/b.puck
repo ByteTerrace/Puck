@@ -1,0 +1,4 @@
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+import "framed"

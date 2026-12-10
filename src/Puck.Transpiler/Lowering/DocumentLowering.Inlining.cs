@@ -13,11 +13,15 @@ public static partial class DocumentLowering {
     /// <param name="bindsOnce">Whether a parameter its body reads more than once, given an argument the compiler does not
     /// know, is bound by a <c>let</c> around the inlined body (whose consumer evaluates it once), rather than written
     /// in at every read.</param>
+    /// <param name="traceOrigins">Whether every node an inlined body brings carries where it was authored
+    /// (<see cref="ExpressionNode.Origin"/>): the body's own source and span, with the calls that inlined it as related
+    /// locations. A node written where the expression stands, an argument included, carries none, so an expression
+    /// that inlines nothing comes back as itself.</param>
     /// <returns>The expression in the operand vocabulary, with resolved function calls inlined.</returns>
-    public static ExpressionNode InlineFunctions(ExpressionNode expression, DocumentScope scope, bool bindsOnce = false) {
+    public static ExpressionNode InlineFunctions(ExpressionNode expression, DocumentScope scope, bool bindsOnce = false, bool traceOrigins = false) {
         ArgumentNullException.ThrowIfNull(argument: expression);
         ArgumentNullException.ThrowIfNull(argument: scope);
-        return new FunctionInliner(scope, bindsOnce: bindsOnce, outer: scope).Apply(expression: expression);
+        return new FunctionInliner(scope, bindsOnce: bindsOnce, outer: scope, trace: traceOrigins).Apply(expression: expression);
     }
     /// <summary>Runs one function body under its declaration's source and the shared recursion guard.</summary>
     /// <param name="call">The invocation.</param>
@@ -42,10 +46,15 @@ public static partial class DocumentLowering {
         }, refused);
     }
 
-    private sealed record OperandArgument(ExpressionNode Source, DocumentScope Scope, SyntaxNode[] Expanding, bool InBody, bool CaptureConstants, IReadOnlySet<string>? Shadowed)
+    private sealed record OperandArgument(ExpressionNode Source, DocumentScope Scope, SyntaxNode[] Expanding, bool InBody, bool CaptureConstants, IReadOnlySet<string>? Shadowed, SourceOrigin? Written)
         : DocumentBoundExpression(Source, Scope);
+    // The origin an argument written where the traced expression stands carries: no place of its own, so an inlined body
+    // around it does not claim it.
+    private static readonly SourceOrigin WrittenInPlace = new(ModuleInstancePath: null, SourcePath: null, Span: SourceSpan.None);
     // `outer` is the scope the inlined operand is lowered in afterwards, where every name the inliner leaves is read.
-    private sealed class FunctionInliner(DocumentScope scope, bool inBody = false, IReadOnlySet<string>? shadowed = null, bool captureConstants = false, bool bindsOnce = false, DocumentScope? outer = null) : PuckSyntaxRewriter {
+    // Under `trace`, `own` is where the nodes this inliner writes were authored (an inlined body's source, with the calls
+    // that inlined it), or null for the traced expression's own nodes, which stay as written.
+    private sealed class FunctionInliner(DocumentScope scope, bool inBody = false, IReadOnlySet<string>? shadowed = null, bool captureConstants = false, bool bindsOnce = false, DocumentScope? outer = null, bool trace = false, SourceOrigin? own = null) : PuckSyntaxRewriter {
         // Internal parameter names use reserved syntax that source binders cannot declare.
         [ThreadStatic]
         private static int Fresh;
@@ -59,17 +68,28 @@ public static partial class DocumentLowering {
             var inner = new HashSet<string>(collection: (((IEnumerable<string>?)shadowed) ?? []), comparer: StringComparer.Ordinal);
 
             foreach (var binder in binders) { inner.Add(item: binder.Name); }
-            return new FunctionInliner(inBody: inBody, scope: scope, shadowed: inner, captureConstants: captureConstants, bindsOnce: bindsOnce, outer: outer);
+            return new FunctionInliner(inBody: inBody, scope: scope, shadowed: inner, captureConstants: captureConstants, bindsOnce: bindsOnce, outer: outer, trace: trace, own: own);
         }
+        // Each node keeps the origin a nearer inlining gave it: an argument's, written by the inliner its caller binds it
+        // to, or an inner call's body. Every other node this inliner writes stands where `own` says.
         protected override ExpressionNode RewriteExpression(ExpressionNode expression) {
+            var rewritten = RewriteOwn(expression: expression);
+
+            return (((own is null) || (rewritten.Origin is not null))
+                ? rewritten
+                : (rewritten with { Origin = (ReferenceEquals(objA: own, objB: WrittenInPlace) ? own : (own with { Span = rewritten.Span })) }));
+        }
+        // Where the arguments of a call this inliner inlines were written: where its own nodes stand.
+        private SourceOrigin? ArgumentOrigin => (trace ? (own ?? WrittenInPlace) : null);
+        private ExpressionNode RewriteOwn(ExpressionNode expression) {
             using var evaluation = scope.Budget.Enter(span: expression.Span);
 
             switch (expression) {
                 case OperandArgument argument:
                     return ExpandAsBound(argument.Scope, argument.Expanding,
-                        () => new FunctionInliner(argument.Scope, argument.InBody, argument.Shadowed, argument.CaptureConstants, bindsOnce, outer).Apply(expression: argument.Source));
+                        () => new FunctionInliner(argument.Scope, argument.InBody, argument.Shadowed, argument.CaptureConstants, bindsOnce, outer, trace, argument.Written).Apply(expression: argument.Source));
                 case DocumentBoundExpression argument:
-                    return new FunctionInliner(argument.Scope, inBody: true, captureConstants: (argument is LazyArgument { IsDefault: true }), bindsOnce: bindsOnce, outer: outer).Apply(expression: argument.Source);
+                    return new FunctionInliner(argument.Scope, inBody: true, captureConstants: (argument is LazyArgument { IsDefault: true }), bindsOnce: bindsOnce, outer: outer, trace: trace, own: ArgumentOrigin).Apply(expression: argument.Source);
                 case IndexExpressionNode { Target: IdentifierExpressionNode target, Index: LiteralExpressionNode } index when
                     (captureConstants && (shadowed?.Contains(item: target.Name) != true) &&
                      scope.TryReadBinding(name: target.Name, value: out var indexed) && (indexed is System.Text.Json.Nodes.JsonArray or System.Text.Json.Nodes.JsonObject)):
@@ -129,7 +149,7 @@ public static partial class DocumentLowering {
                         var body = scope.WithConstants(scope.Constants.Derive()).WithLocals(lambdaLocals: scope.Locals);
 
                         body.BindArgument(let.Name, let.Value, scope);
-                        return new FunctionInliner(inBody: inBody, scope: body, shadowed: shadowed, captureConstants: captureConstants, bindsOnce: bindsOnce, outer: outer).Apply(expression: let.Body);
+                        return new FunctionInliner(inBody: inBody, scope: body, shadowed: shadowed, captureConstants: captureConstants, bindsOnce: bindsOnce, outer: outer, trace: trace, own: own).Apply(expression: let.Body);
                     }
                 case CallExpressionNode { IsBuiltin: false } call when
                     ((shadowed?.Contains(item: call.Name) != true) && (CallableNamed(call.Name, scope) is { } callee)):
@@ -187,7 +207,7 @@ public static partial class DocumentLowering {
             var refused = new LiteralExpressionNode(0m, Offset: call.Offset, Length: call.Length, Line: call.Line, Column: call.Column);
             List<(string Name, ExpressionNode Value)>? once = null;
             var bodyScope = BindCall(call, callee, scope, (formal, argument, lexical, isDefault) => {
-                var bound = new OperandArgument(argument, lexical, ExpandingFunctions(scope: lexical), (isDefault || inBody), (isDefault || captureConstants), (isDefault ? null : shadowed));
+                var bound = new OperandArgument(argument, lexical, ExpandingFunctions(scope: lexical), (isDefault || inBody), (isDefault || captureConstants), (isDefault ? null : shadowed), ArgumentOrigin);
 
                 if (!bindsOnce || Reads(name: formal.Name, node: callee.Body, vocabulary: scope.Vocabulary) < 2 ||
                     Known(expression: argument, scope: lexical, binders: (isDefault ? null : shadowed))) {
@@ -198,18 +218,30 @@ public static partial class DocumentLowering {
                 var name = $"$argument:{++Fresh}";
 
                 (once ??= []).Add(item: (name, Apply(expression: bound)));
-                return new OperandArgument(new IdentifierExpressionNode(Name: name), lexical, [], false, false, null);
+                return new OperandArgument(new IdentifierExpressionNode(Name: name), lexical, [], false, false, null, ArgumentOrigin);
             });
 
             if (bodyScope is null) { return refused; }
             // The body reads its constants where it was declared, as a default does: a name left for the operand to
             // resolve would be read where the call stands, so a caller's binder of the same name would capture it.
-            var result = InlineCall(call, callee, scope, () => new FunctionInliner(bodyScope, inBody: true, captureConstants: true, bindsOnce: bindsOnce, outer: outer).Apply(expression: callee.Body), ((ExpressionNode)refused));
+            var result = InlineCall(call, callee, scope, () => new FunctionInliner(bodyScope, inBody: true, captureConstants: true, bindsOnce: bindsOnce, outer: outer,
+                trace: trace, own: (trace ? BodyOrigin(call: call, callee: callee) : null)).Apply(expression: callee.Body), ((ExpressionNode)refused));
 
             for (var at = ((once?.Count ?? 0) - 1); (at >= 0); at--) {
                 result = new LetExpressionNode(Name: once![at].Name, Value: once[at].Value, Body: result, Offset: call.Offset, Length: call.Length, Line: call.Line, Column: call.Column) { Parenthesized = true };
             }
             return result with { Parenthesized = (call.Parenthesized || result.Parenthesized) };
+        }
+        // Where an inlined body's nodes were authored: the source the callee was declared in, each node at its own span,
+        // with this call as the nearest related location ahead of the calls that inlined the caller.
+        private SourceOrigin BodyOrigin(CallExpressionNode call, DocumentCallable callee) {
+            var caller = (own?.SourcePath ?? scope.SourcePath);
+
+            return new SourceOrigin(
+                ModuleInstancePath: null,
+                SourcePath: (callee.DefinitionPath ?? (DocumentScope.DefinitionPathOf(value: callee.Declaration) ?? callee.Scope.SourcePath)),
+                Span: SourceSpan.None
+            ) { Related = new DiagnosticRelated(Message: $"Called '{call.Name}' here.", Next: own?.Related, SourcePath: caller, Span: call.Span) };
         }
         // Whether a scope gives a name a meaning of its own: a local, a bound argument or a constant.
         private static bool Binds(DocumentScope scope, string name) => (scope.Locals.ContainsKey(key: name) ||

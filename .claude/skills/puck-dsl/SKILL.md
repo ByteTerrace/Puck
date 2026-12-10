@@ -10,7 +10,7 @@ description: "Maps the .puck parser, lowering, modules, let, template, for, map 
 | Syntax, spans, printing or diagnostics | `Puck.Transpiler`: `PuckParser`, `PuckPrinter`, `SourceLexemes` and `PuckDiagnosticCodes`. |
 | AST children and bindings | `SyntaxChildrenGenerator` generates child traversal. `SyntaxScopes.Binds` defines the names visible to child nodes. |
 | Compile-time evaluation and imports | `DocumentLowering`, `DocumentScope`, `DocumentKeptEvaluations` and `PuckSourceTable`. |
-| Rule operands and kinded folds | `OperandBinder` resolves document bindings, `ExpressionSpelling.TryCompileSyntax` emits the bound tree, and `RuleCompiler` resolves each runtime let read in its consumer's kind. `ProgramClosures` caches each kind's result on first read. |
+| Rule operands and kinded folds | `OperandBinder` resolves document bindings, `ExpressionSpelling.TryCompileSyntax` emits the bound tree, and `RuleCompiler` resolves each runtime let read in its consumer's kind. `ProgramClosures` caches each kind's result on first read. An inlined function body's nodes carry their origin (`DocumentLowering.InlineFunctions` with `traceOrigins`, `ExpressionNode.Origin`, `SyntaxNode.Origin`); `WorldDocumentEmitter.ProgramNode` registers each instruction's origin at its pointer, and a `RuleException` names its instruction, so a rule refusal lands on the authored line. |
 | Host composition and vocabulary | `WorldCompileSession`, `WorldDocumentMembers`, the world vocabulary and `Puck.GamingBricks.Transpiler` for cartridge forms. |
 | Editor analysis | `Puck.World.Transpiler/Lsp` shares the compiler's scopes and source spans. |
 

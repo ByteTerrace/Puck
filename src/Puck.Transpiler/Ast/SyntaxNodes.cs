@@ -353,6 +353,17 @@ public abstract record ExpressionNode(int Offset = 0, int Length = 0, int Line =
     /// <summary>Gets whether explicit parentheses make this value an expression when used as a cell key.</summary>
     public bool Parenthesized { get; init; }
     internal (int Open, int Close)? Group { get; init; }
+    /// <summary>Gets where this node was authored when an inlining brought it from another place: the source of the
+    /// function body it came from and the calls that inlined it, or <see langword="null"/> for a node standing where it
+    /// was written. Only an inlining that traces origins sets it (<see cref="Lowering.DocumentLowering.InlineFunctions"/>);
+    /// record copies keep it, and structural identity ignores it.</summary>
+    public SourceOrigin? Origin { get; init; }
+
+    /// <inheritdoc/>
+    public virtual bool Equals(ExpressionNode? other) => (ReferenceEquals(objA: this, objB: other) ||
+        ((other is not null) && base.Equals(other: other) && (Parenthesized == other.Parenthesized) && Nullable.Equals(n1: Group, n2: other.Group)));
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(value1: base.GetHashCode(), value2: Parenthesized, value3: Group);
 }
 /// <summary>A literal scalar value (string, integer, float, boolean, or null) with optional unit suffix.</summary>
 /// <param name="Value">The parsed raw value object.</param>

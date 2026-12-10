@@ -8,15 +8,26 @@ public static partial class ExpressionSpelling {
     /// <param name="program">The emitted program, or an empty program on refusal.</param>
     /// <param name="error">The refusal, or an empty string on success.</param>
     /// <returns>Whether the operand can be emitted.</returns>
-    public static bool TryCompileSyntax(SyntaxNode syntax, out ExpressionProgram program, out string error) {
+    public static bool TryCompileSyntax(SyntaxNode syntax, out ExpressionProgram program, out string error) =>
+        TryCompileSyntax(error: out error, origins: out _, program: out program, syntax: syntax);
+    /// <summary>Compiles a bound operand tree to its expression program, reporting where each instruction whose syntax
+    /// carried an origin (<see cref="SyntaxNode.Origin"/>) was authored.</summary>
+    /// <param name="syntax">The operand with its document bindings resolved.</param>
+    /// <param name="program">The emitted program, or an empty program on refusal.</param>
+    /// <param name="origins">Each instruction's origin, innermost syntax first; empty when no syntax carried one or on
+    /// refusal.</param>
+    /// <param name="error">The refusal, or an empty string on success.</param>
+    /// <returns>Whether the operand can be emitted.</returns>
+    public static bool TryCompileSyntax(SyntaxNode syntax, out ExpressionProgram program, out IReadOnlyList<InstructionOrigin> origins, out string error) {
         ArgumentNullException.ThrowIfNull(syntax);
 
         try {
-            program = EmitProgram(ResolveSyntax(NumberBindings(syntax), binder: null));
+            (program, origins) = EmitTracedProgram(ResolveSyntax(NumberBindings(syntax), binder: null));
             error = string.Empty;
             return true;
         } catch (Exception failure) when (failure is SyntaxException or ArgumentException or FormatException) {
             program = EmptyProgram;
+            origins = [];
             error = failure.Message;
             return false;
         }
@@ -63,11 +74,12 @@ public static partial class ExpressionSpelling {
     public static SyntaxNode ReadState(StateChannelRef name, StateChannelRef? key = null) =>
         new StateRead(Name: name.Name ?? string.Empty, Key: null, TypedName: name, TypedKey: key);
 
-    private static ExpressionProgram EmitProgram(SyntaxNode syntax) {
+    private static ExpressionProgram EmitProgram(SyntaxNode syntax) => EmitTracedProgram(syntax: syntax).Program;
+    private static (ExpressionProgram Program, IReadOnlyList<InstructionOrigin> Origins) EmitTracedProgram(SyntaxNode syntax) {
         var builder = new ProgramBuilder();
         var instructions = new List<Instruction>();
         syntax.Emit(into: instructions, builder: builder);
-        return new ExpressionProgram(Instructions: instructions) { Subprograms = builder.Subprograms };
+        return (new ExpressionProgram(Instructions: instructions) { Subprograms = builder.Subprograms }, builder.Origins(main: instructions));
     }
 
     private static SyntaxNode NumberBindings(SyntaxNode syntax) {
@@ -91,7 +103,14 @@ public static partial class ExpressionSpelling {
         }
     }
 
-    private static SyntaxNode ResolveSyntax(SyntaxNode node, string? binder) => node switch {
+    // A resolved node stands where the source node was authored, so it keeps the source node's origin unless its own
+    // resolution placed one nearer.
+    private static SyntaxNode ResolveSyntax(SyntaxNode node, string? binder) {
+        var resolved = ResolveSyntaxNode(node: node, binder: binder);
+
+        return (((node.Origin is null) || (resolved.Origin is not null)) ? resolved : (resolved with { Origin = node.Origin }));
+    }
+    private static SyntaxNode ResolveSyntaxNode(SyntaxNode node, string? binder) => node switch {
         SourceGroup group => ResolveSyntax(group.Value, binder),
         SourceCall call => ResolveSyntaxCall(call, binder),
         SourceName { Quoted: false } name when name.Name == binder => new Member(name.Name),

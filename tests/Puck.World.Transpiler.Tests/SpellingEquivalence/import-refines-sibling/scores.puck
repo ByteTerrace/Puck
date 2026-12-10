@@ -1,0 +1,5 @@
+state {
+  world {
+    slot score = 0
+  }
+}

@@ -1,0 +1,14 @@
+// The seats' split for two refined to one pane, beside the scores.
+import "seats"
+
+state {
+  world {
+    slot score = 0
+  }
+}
+
+views {
+  layout "play-2" {
+    slots [{ x: 0, y: 0, width: 1, height: 1 }]
+  }
+}

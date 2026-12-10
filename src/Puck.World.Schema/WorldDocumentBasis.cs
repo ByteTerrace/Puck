@@ -793,7 +793,7 @@ public static class WorldDocumentBasis {
             if (restated is not JsonArray) {
                 var earlier = OwnerOf(node: existing, owners: owners);
 
-                throw new JsonException(message: $"{path}: '{earlier}' and '{overlayName}' both author this list, and it cannot merge by row identity — restate the whole list in the importing file to resolve the collision.");
+                throw new JsonException(message: $"{path}: '{earlier}' and '{overlayName}' both author this list, and it cannot merge by row identity — {SiblingResolution(earlier: earlier, later: overlayName, what: "the whole list")}.");
             }
 
             return existing;
@@ -929,10 +929,14 @@ public static class WorldDocumentBasis {
             if (childRestated is null) {
                 var earlier = OwnerOf(node: (existing ?? target), owners: owners);
 
-                throw new JsonException(message: $"{memberPath}: '{earlier}' and '{overlayName}' both author this member — restate it in the importing file to resolve the collision.");
+                throw new JsonException(message: $"{memberPath}: '{earlier}' and '{overlayName}' both author this member — {SiblingResolution(earlier: earlier, later: overlayName, what: "it")}.");
             }
         }
     }
+    // The two ways out of a collision between sibling imports, which are peers: the importing file settles the value, or
+    // one import refines the other by importing it, and only the refining one is imported beside the rest.
+    private static string SiblingResolution(string earlier, string later, string what) =>
+        $"restate {what} in the importing file, or refine it in one of the two by importing the other there ('{later}' importing '{earlier}') and import only that one here";
     // An overlay node to place in a merge's target: the node itself, detached from the overlay object that holds it, when
     // the merge consumes its overlay (the composer owns every tree it merges and reads none again); a copy otherwise. A
     // list's row is always copied, since the list walks read an overlay's rows by index to its end.
