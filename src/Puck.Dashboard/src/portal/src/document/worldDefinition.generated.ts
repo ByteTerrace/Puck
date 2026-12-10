@@ -3228,7 +3228,7 @@ export type PalettePaintDocument = {
    */
   stroke?: number | null;
   /**
-   * The shape whose frame carries the paint, in that shape's local frame as a shape-riding volume is; null paints in the frame of the slot that owns the hit, or world space on a static placement. A static placement draws no parented paint.
+   * The shape whose frame carries the paint, in that shape's local frame as a shape-riding volume is; null paints in the local frame of the shape whose surface it lands on, or world space on a static placement. A static placement draws no parented paint.
    */
   parent?: string | null;
   /**
@@ -3299,7 +3299,7 @@ export type PalettePaintDocumentVariant2 = {
    */
   stroke?: number | null;
   /**
-   * The shape whose frame carries the paint, in that shape's local frame as a shape-riding volume is; null paints in the frame of the slot that owns the hit, or world space on a static placement. A static placement draws no parented paint.
+   * The shape whose frame carries the paint, in that shape's local frame as a shape-riding volume is; null paints in the local frame of the shape whose surface it lands on, or world space on a static placement. A static placement draws no parented paint.
    */
   parent?: string | null;
   /**

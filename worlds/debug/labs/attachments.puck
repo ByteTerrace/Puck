@@ -7,8 +7,8 @@
 //   helm  (register attachHelm)   1 a visor that defines the open slot, so the figure's eyes glow
 //                                 2 a crest, adding shapes and a stripe painted on the torso
 //
-// `body.register attachArm 1 <body>` and `body.register attachHelm 1 <body>` dress the figure (0 takes a choice off);
-// `world.looks` prints the choices, and `body.where placement:attach-figure` names the figure's body. Boot it with
+// `body.register attachArm 1 placement:attach-figure` and `body.register attachHelm 1 placement:attach-figure` dress the
+// figure (0 takes a choice off); `world.looks` prints the choices. Boot it with
 // `--world worlds/debug/labs/attachments.puck`; `debug.go figure` stands a body before the figure.
 
 schema: "puck.world.definition.v1"
@@ -97,7 +97,8 @@ placements {
 }
 
 // The figure's frame: +Y up, -Z its front, +X its right. Its shapes are ids 1 to 19; the arm choice's 20 to 39 and the
-// helm choice's 40 to 59, the cases of one choice sharing theirs since a body wears one of them at a time.
+// helm choice's 40 to 59, the cases of one choice sharing theirs since a body wears one of them at a time. A capsule's
+// segment runs from its position up its own Y by half its Y scale, so each limb's position is its lower end.
 let figureGrey = "#8E8A84"
 let figureDark = "#4C4A48"
 // The eyes' own colour, which the visor's definition replaces with its glow.
@@ -149,47 +150,48 @@ prototypes {
         id: 4
         material: 2
         position [-0.3, 1.02, 0]
-        scale [0.055, 0.36, 0.055]
+        scale [0.055, 0.68, 0.055]
         swings [swing("sway", [1, 0, 0], 0.35, [-0.3, 1.38, 0])]
       }
       shape Capsule "forearm-left" {
         id: 5
         material: 0
-        position [-0.3, 0.68, 0]
-        scale [0.05, 0.34, 0.05]
+        position [-0.3, 0.7, 0]
+        scale [0.05, 0.6, 0.05]
         parent: "arm-left"
       }
       shape Capsule "arm-right" {
         id: 6
         material: 2
         position [0.3, 1.02, 0]
-        scale [0.055, 0.36, 0.055]
+        scale [0.055, 0.68, 0.055]
         swings [swing("sway", [1, 0, 0], -0.35, [0.3, 1.38, 0])]
       }
       shape Capsule "forearm-right" {
         id: 7
         material: 0
-        position [0.3, 0.68, 0]
-        scale [0.05, 0.34, 0.05]
+        position [0.3, 0.7, 0]
+        scale [0.05, 0.6, 0.05]
         parent: "arm-right"
       }
       shape Capsule "leg-left" {
         id: 8
         material: 2
-        position [-0.11, 0.05, 0]
-        scale [0.07, 0.74, 0.07]
+        position [-0.11, 0.08, 0]
+        scale [0.07, 1.56, 0.07]
       }
       shape Capsule "leg-right" {
         id: 9
         material: 2
-        position [0.11, 0.05, 0]
-        scale [0.07, 0.74, 0.07]
+        position [0.11, 0.08, 0]
+        scale [0.07, 1.56, 0.07]
       }
       drivers [{ name: "sway", signal: "time", cadence: 0.6, when ["always"] }]
     }
   }
 
-  // Arm, case 1: a blaster on the right forearm, riding it, and a flow volume streaming forward from its muzzle.
+  // Arm, case 1: a blaster on the right forearm, riding it, and a flow volume streaming forward from its muzzle, placed
+  // in the muzzle's frame.
   prototype "attach-arm-blaster" {
     attachesTo: "attach-figure"
     document {
@@ -214,13 +216,13 @@ prototypes {
         {
           kind: "flow"
           parent: "blaster-muzzle"
-          position [0.3, 0.72, -0.62]
+          position [0, 0, -0.37]
           rotation: rotate([1, 0, 0], -90)
           halfExtent [0.12, 0.35, 0.12]
           width: 0.05
           spread: 2
           speed: 2.5
-          intensity: 40
+          intensity: 150000
           ramp: blasterRamp
         }
       ]
@@ -273,7 +275,8 @@ prototypes {
     }
   }
 
-  // Helm, case 2: a crest over the head, and a stripe painted down the torso's front on slot 0.
+  // Helm, case 2: a crest over the head, and a stripe painted down the torso's front on slot 0, in the torso's frame so
+  // the head and forearms sharing the slot stay unpainted.
   prototype "attach-helm-crest" {
     attachesTo: "attach-figure"
     document {
@@ -282,7 +285,7 @@ prototypes {
       paletteAttach [
         {
           slot: 0
-          paints [{ type: Box, color: crestStripe, position [0, 1.12, -0.13], scale [0.035, 0.3, 0.05] }]
+          paints [{ type: Box, color: crestStripe, parent: "torso", position [0, 0, -0.13], scale [0.035, 0.3, 0.05] }]
         }
       ]
       shape Box "crest" {

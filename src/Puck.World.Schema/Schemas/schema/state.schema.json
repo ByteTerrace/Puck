@@ -968,7 +968,7 @@
                           "default": null
                         },
                         "parent": {
-                          "description": "The shape whose frame carries the paint, in that shape\u0027s local frame as a shape-riding volume is; null paints in the frame of the slot that owns the hit, or world space on a static placement. A static placement draws no parented paint.",
+                          "description": "The shape whose frame carries the paint, in that shape\u0027s local frame as a shape-riding volume is; null paints in the local frame of the shape whose surface it lands on, or world space on a static placement. A static placement draws no parented paint.",
                           "type": [
                             "string",
                             "null"

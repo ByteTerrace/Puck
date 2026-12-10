@@ -121,8 +121,10 @@ public sealed partial class WorldBody {
                 // The swept portal-crossing scan's segment start. A carried body's pose is derived from its carrier
                 // (WorldBody.FollowCarrier, after both advance passes), so its own step does nothing more. A rigid kit
                 // hands the whole step to the population's rigid solve: it is prepared here and solved with every other
-                // rigid body once all of them have advanced (WorldPopulation.Rigid.cs).
+                // rigid body once all of them have advanced (WorldPopulation.Rigid.cs). Its tick-stamped register input
+                // lands here as an ordinary step's does.
                 m_previousPosition = m_position;
+                ApplyDurableInput(tick: tick);
                 if (m_carriedByIndex >= 0) { AdvanceActionState(stepTicks); }
             }
             return false;

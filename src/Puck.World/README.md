@@ -2796,6 +2796,10 @@ printf 'world.status\nbody.where 0\nworld.grants console\n' |
   dotnet run --project src/Puck.World -c Release -- --world worlds/debug --exit-after-seconds 6
 ```
 
+A body verb's trailing `[body]` is a body index (a local seat or a population
+entry) or `placement:<id>`, the body inhabiting that placement:
+`body.state placement:attach-figure` reads the attachment lab's figure.
+
 `world.screenshot <path.png>` is the cheap pixel assertion, but it REQUESTS a
 capture of a following composed frame. A tick wait lets rendering progress;
 confirm the capture completion before reading the file. Its stdout echo says `pending <path>`

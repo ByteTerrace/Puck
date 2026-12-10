@@ -665,8 +665,9 @@ palette slot 1, which it leaves open. Two choices dress it:
 | `attachHelm` | 1 | A visor over the eyes that defines slot 1, so the eyes glow cyan |
 | `attachHelm` | 2 | A crest over the head and a red stripe painted down the torso |
 
-`body.where placement:attach-figure` names the figure's body; `body.register
-attachArm 1 <body>` dresses it and `0` takes a choice off. `world.looks` prints
+`body.register attachArm 1 placement:attach-figure` dresses the figure and `0`
+takes a choice off; any body verb addresses the figure as
+`placement:attach-figure`. `world.looks` prints
 the choices. Judge on a settled scene: each attachment rides its bone through
 the arm's swing, the figure keeps drawing what it wore until the new
 composition's meshes land (no blank frame), the visor's glow reaches the base's

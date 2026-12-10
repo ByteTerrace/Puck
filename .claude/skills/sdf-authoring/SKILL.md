@@ -45,7 +45,7 @@ A creation's `volumes` are up to `SdfProgramBuilder.MaxVolumes` bounded media: e
 | `kind` | `"flow"` or `"cloud"` | required |
 | `position`, `rotation`, `halfExtent` | finite; `halfExtent` positive on every axis | required |
 | `ramp` | 1 to 4 `{ density, color }` stops, density strictly increasing in [0, 1], color `#RRGGBB` | required |
-| `parent` | the `name` of a shape in the same creation; the volume rides that shape's live frame | the creation root |
+| `parent` | the `name` of a shape in the same creation; the volume rides that shape's live frame, and its `position` and `rotation` are in that shape's frame (about its rest position) | the creation root |
 | `axis` | > 0; flow only | 2 × `halfExtent.y` |
 | `width` | > 0; a flow's radius at the mouth, a cloud's noise-cell size | `halfExtent.x` |
 | `spread` | ≥ 0; flow only: the far end's radius as a share of `width` (0 tapers to a point, 1 a straight column, above 1 a widening cone) | 0 |

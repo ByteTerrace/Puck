@@ -285,7 +285,7 @@ public sealed record PalettePaintTextDocument(
 /// <param name="Stroke">The half-width of the band painted about the primitive's surface, in the frame's units; null
 /// or zero fills the primitive.</param>
 /// <param name="Parent">The shape whose frame carries the paint, in that shape's local frame as a shape-riding volume
-/// is; null paints in the frame of the slot that owns the hit, or world space on a static placement. A static
+/// is; null paints in the local frame of the shape whose surface it lands on, or world space on a static placement. A static
 /// placement draws no parented paint.</param>
 /// <param name="Taper">Prism only: the top-to-bottom width ratio.</param>
 /// <param name="Profile">Prism only: the cross-section; a path profile is refused.</param>
