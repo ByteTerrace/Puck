@@ -108,6 +108,10 @@ Decisions: [rendering](../decisions/rendering.md),
   question (what changed, what is near, what a surface is, what work costs,
   whether something is settled), each judged from the code, with the merges
   and fixes in order.
+- [Presentation residency](residency.md): one delivered scene a device for
+  every seat, window and sky that may read it, the invariants and the doors
+  that enforce them, one draw decision for replacement and refusal, and the
+  live readings that close the redesign.
 - [Streaming and memory](streaming-and-memory.md): one memory account,
   residency staged by demand, floors and eviction, sparse backing, lighting on
   the same demand, areas and tiles, and each device's memory bar; its research

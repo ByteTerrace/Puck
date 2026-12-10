@@ -4,7 +4,7 @@ A seat, a window, and a sky layer can show the same world. They should pay for o
 
 ## Ownership and invariants
 
-Each invariant names the one place that enforces it. Where a row says "not yet", the gap is open work in [the wave](wave.md).
+Each invariant names the one place that enforces it. The open work is [the readings](#readings-that-decide-the-change) at the end of this page, which take the checks the systems table names.
 
 | Invariant | Enforcement |
 |---|---|

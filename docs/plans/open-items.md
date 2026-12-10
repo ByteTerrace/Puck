@@ -770,7 +770,7 @@ instead. Items 10 and 11 run in `Puck.SdfVm.Tests`.
      collector's settings.
    - Memory: `host.memory`, `world.residency` and `world.budget` in the same
      World, and `puck host heap --pid <pid>` for the large object heap
-     ([memory](#memory-on-the-deck-tier)).
+     ([memory](streaming-and-memory.md#defects-beside-the-build)).
 3. **`cpu-frame-2`.** `world.rows check on` reports no mismatch while bodies
    move; standing still at the rate range, `world.counters world.field-queries`
    shows resting feet reusing their probes and `sdf.instances.records.posed`
@@ -1180,7 +1180,7 @@ reads with no explanation.
    leads.
 8. [high] **Memory** ([residency](#residency-and-streaming); owned by the RTX
    2060 partner): cut shadow layers (about 370 MB on the 4070) and screen-size
-   targets (about 650 MB); close [the Deck tier's packet](#memory-on-the-deck-tier)
+   targets (about 650 MB); close [the Deck tier's memory items](streaming-and-memory.md#defects-beside-the-build)
    so a world is resident once however many views show it, far or unseen work
    streams, each device holds its host and device bars in play, and a player's
    bake degrades rather than fails.
@@ -1603,7 +1603,7 @@ work off the frame thread; the cuts in
    feet are hundreds of probes a frame over a zone-sized field, so a query's
    cost must follow the neighbourhood, not the world.
 3. **Background garbage leaves the shared heap.** Left:
-   [the cold-bake churn list](#engine-job-system), and a `gc-verbose` trace
+   [the cold-bake churn list](engine-job-system.md#defects-beside-the-build), and a `gc-verbose` trace
    during a cold bake read by generation and allocating thread.
 4. **A tick costs what changed.** Left for a crowd, largest first as sampling
    of the city's tick attributes it:
@@ -1879,135 +1879,11 @@ Owner: a strongest-judgement lane designs, a specialist builds · high · Next:
 [the CPU frame](#the-cpu-frame) orders [the plan](engine-job-system.md)'s
 structural steps: where the tick runs and the pool's design (J1) with the
 frame fork, then the control plane's device and present waits (C0.6), then the
-attach and live-request steps. The garbage cuts below and the replay burst's
-tick budget run beside it as ordinary work. This packet holds the defects
-beside the plan.
+attach-order and live-request steps. The plan holds its build order,
+[the defects beside it](engine-job-system.md#defects-beside-the-build) and
+[memory ownership](engine-job-system.md#memory-ownership).
 
-- [medium] On Vulkan under lockstep the control gap's tail during a lighting
-  convergence is simulation and produce work, where D3D12 reads `simulate` at
-  zero (`FixedStepPump.TryStep`, `FixedStepPump.Hold`; inferred from code).
-  Name the work with `host.frames` on the tick lane and a `dotnet-trace` of a
-  stepping iteration.
-- [medium] Rated items' phases are not balanced (`PresentationPhases`): a long
-  frame can land two items half a period apart on one frame, and nothing
-  weighs a view's cost against a screen's. A phase on the shared presentation
-  clock restores the spread but changes what `PresentationRate.Holds`
-  promises: decide that first. Placement by cost belongs in J1's frame plan.
-- [high] Concurrency is hand-rolled across the engine (`lock`, `Task.Run`,
-  `new Thread`, `ThreadPool`, `Parallel.For`), densest in the bake and
-  irradiance code; C0 and J1 move it. Beside them: make thread ownership of
-  the state arena, the frame thread and each GPU queue a checked type, prefer
-  publish-once hand-off to shared state under locks, and research a schedule
-  explorer (Microsoft Coyote) beside the `--workers` harness. A background
-  `Parallel.For` waits on pool helpers not yet started, so
-  `SdfMeshIrradiance.Placement` and `BatchTraced` move to `PoolFork` once its
-  helper count carries their degree.
-- [medium · unconfirmed] A tick-cadence screen source asked for at the tick's
-  own rate has a new image only on a step's frame, so it would upload beside
-  every tick (`RenderGraphScheduler`'s `SourceDue`). Read it with the
-  scheduler's phase law at 30 Hz, then decide whether it uploads on the frame
-  after the step.
-- [low] `WorldViewPaneMappingLawTests.APortalFaceNoConsumerSeesSchedulesNothingUnlessItsWorldArrives`
-  fails its arriving case: a session whose world's meshes still arrive behind
-  the camera is not scheduled. Owner: rendering.
-- [medium · unconfirmed] `WorldDocument.AttachSink`'s attach primer reaches
-  `WorldDisclosureImages.Current` without `WorldServer.AuthorityGate`, so a
-  frame-thread attach could read the arena while another thread writes it.
-  Route the attach through the authority operation as a peer's attach does,
-  with a lock-order audit; it goes with C0.
-- [medium] A synchronous door whose caller's deadline passes with the tick
-  still open leaves it pending (`WaitDeadline.Synchronous`): freeze the row or
-  abandon the tick, designed with C0's incomplete-tick rules, auditing the
-  pump's caller-supplied deadlines. `WorldTestBatch.CompleteLeg` replays a
-  whole leg as one pump operation and holds a frame for it.
-- [high] Managed allocation churn: gen-1 collections dominate the slow frames
-  (gen-1 pauses of 20 ms and more), and zero steady gen0 is not reached.
-  Attribute allocation by thread (`dotnet-trace --profile gc-verbose` on a
-  windowed World in motion, beside `host.frames`' `frameThreadAllocatedBytes`)
-  and cut it at its sources, in measured order:
-  - steady frame: a probe cache replacement of another size still allocates
-    native arrays (`SdfMeshIrradiance.ProbeCache`);
-    `CacheRetention.EnforceSetsCore` enumerates the store on every write;
-    smaller, `BindingBarSeatComposer.PlacedSlots` and
-    `WorldMachineHost.State`'s strings;
-  - cold bake: stage outputs not backed by native `Products`
-    (`SdfContour.SplitAtCreases`, `SdfMeshMaterialCut.Build`,
-    `SdfDualContouring.ExtractRefined`), `SdfMeshWeld`'s
-    `Dictionary<Vector3, int>` per group, `Merge`'s bookkeeping, and stage
-    tables still leased via `RentedScope.Rent`. Read the `done` line's
-    `allocated:` on the next cold bake;
-  - young collections: fewer young objects referenced from old containers
-    (`StateCell`, `WorldStateRow`, `UpsertStateRow`, the state journal).
-
-  Continue with owned storage through `IAllocator` and `MimallocAllocator`.
-- [low] Open from the allocation cuts: `SdfCompositionFrameSource` keeps the
-  last emission's objects alive into gen2; `WorldRigidAssets` matches a
-  template only on total material count, so one avatar joining invalidates
-  every template, and its `TemplateScratch` is a second cache beside
-  `WorldPlacementStamper`'s; `WorldSeatBindings` checks overlay gates in three
-  places with two change detectors for one fact; `WorldSessionSceneEmitter`
-  and `WorldAdjacencySceneEmitter` still allocate avatar material arrays.
-- [high] Kit bodies' advance stays serial and is most of a creature crowd's
-  tick, so the per-partition kit transaction, not the rigid step (T2), carries
-  the parallel tick's main gain. A kit advance is one arena transaction on
-  the one journal (`BeginKitStep`; foreign effects and selector commits in
-  `WorldInputRuntime.Effects.cs`). A State and Server design with its own
-  cross-family review, after T1 to T3 measure what stays serial. A town's
-  inhabitants are kit bodies.
-- [high] Rule admission is priced in time (`WorldRuleTimePricing`) from each
-  device's figures in `worlds/standard/quality.puck`; the Steam Deck borrows
-  the 2060's until measured (`puck bench rules --device steamdeck`). Left
-  unpriced: the rule part's fixed per-tick host work
-  (`WorldRuleHost.EvaluateWorldRules`); host effects that charge a door
-  without counting it (`WorldIdentityFactEffect`,
-  `WorldPlacementEffectCost.DocumentCost`); the host unit
-  (`WorldRuleSpent.HostUnits`, priced at the check figure until
-  `RuleCalibrationBench` gains a host leg); and the search lane
-  (`SearchCapacity.MaxWorkUnitsPerStep`).
-- [medium] The rule phase's remaining volatile and visit costs are
-  [the plan](engine-job-system.md)'s.
-- [medium] Rule programs evaluate as closure trees (`ProgramClosures`). Left:
-  common-subexpression elimination of pure reads within a rule (needs a
-  structural operand identity); one version snapshot per sweep
-  (`RuleEvaluator.VersionsMatch`); order-free folds (`all`, `any`, `count`)
-  in vector lanes; binding-invariant gates decided once per sweep. A tree
-  deeper than `ProgramClosures.MaxDepth` answers `Domain`; lower it without
-  recursion if an author ever needs one.
-- [medium] Snapshot emission's entity rows are a small share of its cost:
-  profile the serial tail and `DeliverSnapshot` before T3 or R1 assumes
-  otherwise.
-- [medium] A held body's motion no pack has posed yet is outside its bound,
-  and a held body shows its held pose for the one frame the rate views lag a
-  camera cut (`PresentationRate.Holds`, `MotionReach`).
-- A remote `WorldSessionMirror`'s per-property pose reads
-  (`WorldSessionSceneEmitter`) can compose a frame from two ticks: use the
-  coherent copy (`WorldSessionMirror.CaptureBodyImage`). Owner: federation.
-- [medium] Publication readers retry in a loop where one atomic step would do
-  (`LatestSlotPublication.TryAcquireLatest`, `SingleSlotPublication`,
-  `SdfMeshIrradianceScene.Acquire`): move the rings' acquire onto
-  `PublishBuffer<T>`'s index mechanism, keeping slot counts and GPU lifetime
-  checks. Needs a camera or probe-kernel run.
-
-#### Memory ownership
-
-Owner: the job system's designer, with the streaming plan's owner · medium ·
-Next: [the CPU frame](#the-cpu-frame)'s item 3 and
-[memory](#memory-on-the-deck-tier)'s owned storage, then the bake stages whose
-arrays no owner claims. [The plan](engine-job-system.md) designs memory
-ownership with scheduling; the account is described in the
-[dotnet-performance reference](../../.claude/skills/dotnet-performance/SKILL.md).
-
-- [medium] Managed working memory per admitted bake group is not all in its
-  peak, so the account cannot pace the collections it causes: the planar
-  merge's, collapse's and chunks' per-place tables are charged but managed,
-  and stage outputs are arrays no owner claims.
-- The job system's image check is a tolerant still comparison: build a verb,
-  or a capture option, comparing two stills against a noise floor measured
-  from repeat captures and reporting the regions beyond it, reusing the
-  tick-exact motion comparison's tolerance
-  ([procedure](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture)).
-
-#### Other frame-time findings
+### Other frame-time findings
 
 Owner: rendering and presentation specialists, the lead taking the readings ·
 high · Next: the readings on the integration head
@@ -2513,172 +2389,12 @@ Owner: rendering lane · high · Next:
 floor and eviction, an engine gap that goes first; then what is left of
 [step 7, the backing](streaming-and-memory.md#step-7-the-backing): page-only
 reservation credit and physical compaction, and Vulkan's sparse destination's
-first windowed boot and hardware qualification. Steps 0 to 3 owe their
-windowed readings, and the indexed-read prototype one more window on the build
-its [design](streaming-and-memory.md#sparse-backing-design-for-review) froze.
-The plan owns decisions, order and checks; this packet holds the defects
-beside it.
-
-- [high] **The GI owners break the RTX 2060's device bar.** On the player
-  build (Vulkan, 1920×1080) device memory peaked well past its 4.6 GB cap,
-  led by the probe-trace hit cache, mesh irradiance, probe feedback and the
-  resolve's `historyWindow`, and the route's second loop fell to two thirds
-  of the first's rate. The hit cache, irradiance table and feedback follow the
-  quality table's `indirect` tier (`SdfMeshIrradiance.Layout`,
-  `HitCapacityOf`), so the lever is the tier's levels. Two things do not
-  follow the table: the resolve's window (`SdfWorldPackage.HistoryWindowWords`
-  per output pixel, at a compile-time `SDF_TEMPORAL_PERIOD`), whose shorter
-  period on the 2060 needs the resolve compiled once per period; and the
-  `MemoryClass.Fixed` render graph and shadows, which read over the limit, as
-  does `SdfLightingHold`'s coarsest rung. Check: the 2060's route holds
-  device memory under its cap and the second loop matches the first;
-  `host.memory families` names the owners first.
-- [high] **Host memory: the large object heap is mostly gaps** held open by a
-  few long-lived arrays (4.4 GB managed, 2.8 GB LOH, about 0.2 GB live large
-  objects on the 2060's player build). The rule is in
-  [data and memory](../../.claude/skills/dotnet-performance/SKILL.md):
-  reference-free scratch and tables are native (`OwnedBuffer<T>`). Still
-  managed:
-  - the presentation field's evaluator (`SdfFieldEvaluator` per
-    `WorldQueryField.PartOf`, about 68 MiB a palette edit): move side data to
-    tables indexed by instruction so the stream holds no references, keep its
-    tables owned, and give `WorldClient.StaticField` reader holds
-    (`ReaderEpochs`); the program constructor's analysis tables add about
-    6 MiB a build;
-  - landed and far meshes built as managed records (`SdfMeshPlanarMerge.Merge`,
-    `SdfMeshCollapse.Levels`, `SdfMeshChunks.Bake`, `SdfMeshCluster.Build`)
-    before `SdfMesh.NativeCopy`: write into an `SdfMeshStorage`.
-
-  Check: the 2060's route ends under its host bar with the LOH flat across
-  loops, and `puck host heap` reads live large objects near the heap's
-  large-object bytes.
-- [medium] **Read the native allocator's slack on the 2060's route.**
-  `MimallocAllocator` purges, commits by use and returns idle workers' pages
-  (`MemoryAccount.WaitIdle`); whether that is enough is unread.
-  Check: the resident native-allocator row tracks the named owners within a
-  stated slack (`host.memory`'s native row and residual). If live blocks pin
-  empty pages, give mesh payloads and the irradiance volume their own heap.
-- [high] Measure the session-residency fix on the 4070: a cold debug-world
-  boot built 55 residencies and the device pool held 15.5 GB. A boot session
-  cannot share the boot world's residency while a row its scene reads withholds
-  from it, as a hiding deal's face rows do (`WorldFramePresenter.AttachSharedWindow`
-  is the sharing path).
-  Read the residency count, the pool's
-  held and peak bytes and the cascade families at the spawn and in the
-  painting wing.
-- [high] On D3D12 the mesh region refused meshes instead of coarsening, so
-  the lake, the glacier's ice and the falls did not draw. The causes are fixed
-  at source (`SdfResidencySelector.Budget`, `SdfResidencyGrant.LimitBytes`,
-  `SdfMeshPathBake.Retier`) but do not hold under a small device budget: the
-  2060's D3D12 still read thousands of `region-refused`. Check: a settled
-  D3D12 world reads `region-refused=0` with a raised `detail-bias`, on the
-  4070 and on the 2060 with its table applied, the lake drawn from `glacier`.
-- [medium · unconfirmed] Under the `rtx2060` profile a source build's bakes
-  never settled (`world.wait bakes` kept chasing detail); whether a build that
-  may bake still chases a moving tier bias there (`SdfMeshTier.Biased`) is
-  unread.
-- [medium] Before sparse external targets are used, keep exact host-word
-  coverage of disjoint writes across remapping (`GpuRegion.StageOwed` re-owes
-  only the known prefix); step 7 owns it with a remapping law.
-- [low] `GpuBufferPages.Lease.IsCurrent` rescans pages after any unrelated
-  revision; step 7 owns revision-aware validation before sparse churn.
-- [medium] Background GPU work is serviced inside D3D12's swap chain wait but
-  not inside Vulkan's present wait (`VulkanRenderer.TryWaitForPresentQueue`),
-  so a paced Vulkan host steps it at its pumps alone. C0.6 owns the Vulkan
-  half.
-- [medium] The ray-query structures (`SdfMeshProbeGpuWork.Rays.cs`,
-  `SdfMeshTraceBottoms`) and the estimated trace words
-  (`SdfMeshIrradianceScene.EstimateGpuWords`) sit outside `SdfLightingHold`,
-  and a second scene of one world reserves shared trace words again. Ask the
-  device's prebuild size per traced geometry as its mesh is first named, and
-  reserve shared geometries once in `SdfMeshProbeScenes`.
-- [medium] A volume's words stand twice (`SdfMeshIrradiance`'s host copy and
-  the probe service's feedback table), and a relayout or reattach sends the
-  whole volume through a host snapshot (`SdfMeshIrradiance.Gpu.cs`'s
-  `volumeSnapshot`): stage from the volume words under a hold of `m_blocks`
-  and size staging by chunks.
-- [low] A mesh region's staging states no class
-  (`SdfResidencySelector.RegionStagingOwner`), so an oversized flush is
-  admitted past the limit: reserve the staging with the flush that sizes it.
-- [low] A store read finding no workspace within
-  `SdfMeshStore.WorkspacePatience` is a miss that rebakes; it could wait as a
-  deferred job does.
-- [medium] A fixed reservation (a shader pipeline's replacement) is refused at
-  a full pool and elastic storage does not give way (`SHADERPIPE_BUDGET`); the
-  plan's step 5 gives way.
-- [low] A test schedule admits no authored command (`WorldScheduleCommands`,
-  `WorldSchedule`): admit them under the step's own principal.
-- [medium] The `seams` route walks no free flight yet, and a benchmark run
-  does not drive the mixed-sound recording `capture.start` offers.
-- `world.instance.stop` on a routed world leaves its per-view residencies in
-  `world.residency`, and the garden painting's windows stay `waiting` for
-  hundreds of ticks; whether either is intended is unconfirmed.
-- `world.residency`'s per-group `resident` count and `all-resident` stamp are
-  not reset by a device loss.
-- [unconfirmed] Vulkan loses the device now and then on the benchmark route
-  and recovers; `VK_EXT_device_fault` named instruction pointers, the last
-  checkpoint `beacon-eye/sdf.world$pyramid`. At the next loss read
-  `stderr.log`; if it names the same pass, look in
-  `passes/sdf-mesh-pyramid.comp.hlsl` for an out-of-range read.
-- [unconfirmed] A pane-mapping law fails because its fake host's boot session
-  is never reached from the walk's seeds: check whether an authored root
-  leaves a world's views unseeded in a real World.
-- A world field's height-field reference (`SdfHeightField.Publish`, from
-  `WorldFieldEmitter`) keys a new mesh whenever a column turns wet or dry, so
-  water rebakes as it settles; whether the reference should hold every column
-  that can rise is the field owner's design question.
-- One group in the debug world has a mesh no draw names, unidentified.
-- [low] The mesh store holds older sets to a share of its volume
-  (`SdfMeshStore.RetainedSets`, `CapacityOf`): retire by age of last use if a
-  store fills with them. A waiting group takes a finer rung only when its own
-  bake lands it (`SdfMeshPathBake.TakeLandedRungs`).
-- [medium] A heap walk (`puck host heap --pid <pid> --min-mib 2 --depth 2`)
-  names large tenants no step bounds: `WorldComposedDocument` (about 36 MB)
-  and `ComposedLayer` (about 10 MB), which a player's process could release
-  after boot; a `FieldCellDelta[]` in `WorldSnapshotStorage`; and pooled
-  2–64 MiB arrays in `SharedArrayPoolThreadLocalArray`, the shape of one
-  `System.Text.Json` write of about 13 million characters (not
-  `ContentDigest.HashText`). Find that write with a trace from process start
-  and stream it; give every large tenant an owner row or a reason.
-- [medium] A reload or boot serializes whole documents into growing byte
-  buffers: one `world.reload` sampled about 520 MiB, led by
-  `CanonicalJsonDocument.SerializeCompact`,
-  `CreationDocumentJsonConverter.Write` and `CreationDocumentJson.Read`. A
-  serialization whose reader only hashes or compares needs no array.
-- [low] Step 2 names the trace scene's current hierarchy only; a scene a job
-  still borrows sits in the managed residual until its last claim ends.
-- [low] `SdfMeshProbeScenes.Upload.Dispose` swallows faulted export work: count
-  it on cancel.
-- [low · plausible] A probe job cancelled by the admission timeout never reads
-  as stale-scene evidence (`SdfMeshProbeGpuWork`'s `AdmissionWait`,
-  `m_traceOwed`), so the scene cannot rebuild while a bake is pending: count
-  the timeout as evidence.
-
-#### Memory on the Deck tier
-
-Owner: the streaming plan's owner with the job system's designer · high ·
-Next: the memory reading on the integration head
-([verification debts](#verification-debts), item 2), then owned storage for
-the largest tenants it names. The bar is read by
-[the plan's recipe](streaming-and-memory.md#how-the-bars-are-read).
-
-- [high] The RTX 2060 held about twice its 6 GiB host bar over the route, and
-  the 4070 more than 20 GiB of private bytes, both before later cuts; the head
-  is unread. Trimming tenants one at a time has not met the bar. The
-  replacement is [the job system](engine-job-system.md)'s one byte-accounting
-  owner: large derived products (program words, mesh workspace, lattices,
-  probe tables) in owned storage the account can see, bound and evict, and the
-  managed heap holding only what the collector should walk. Anything a world
-  holds must be evictable by the residency that asked for it.
-- [medium] Under the 2060's profile a player build declined over a hundred
-  stored mesh loads for lack of host room, keeping coarser tiers
-  (`sdf.mesh-cache`'s `loads-declined`).
-- [medium] `WorldCameraClearance` keeps a whole CPU `SdfFieldEvaluator`
-  alive, tens of megabytes; the cut is in its instructions' and certificates'
-  layout. Next: `puck host heap` on a windowed World.
-- [medium] Several gigabytes of managed heap are unnamed by any owner row,
-  and the bar is read on private bytes; the residency packet's large-object,
-  heap-walk and allocator-slack items own it.
+hardware qualification. Steps 0 to 3 owe their windowed readings, and the
+indexed-read prototype one more window on the build its
+[design](streaming-and-memory.md#sparse-backing-design-for-review) froze.
+The plan holds the decisions, order and checks, and
+[the defects beside the build](streaming-and-memory.md#defects-beside-the-build),
+memory on the Deck tier among them.
 
 ### Lighting and GI
 
@@ -4997,7 +4713,7 @@ compared stop by stop with `--attach` on one World for both runs.
   residency while the previous set is held, and re-bakes groups the store
   evicted. `SdfMeshStore` now keeps held sets and bounds intermediates, so
   whether the crossing still re-bakes needs a new reading
-  ([memory](#memory-on-the-deck-tier)).
+  ([memory](streaming-and-memory.md#defects-beside-the-build)).
 - [low] A windowed `world.debug-view report colliders --json` once threw a
   `DivideByZeroException`; read it windowed again, and if it throws, catch it
   in `WorldDiagnostics` with the exception's `ToString()`.
