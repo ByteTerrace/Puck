@@ -511,10 +511,13 @@ public readonly record struct WorldGameplayCue(string Name, string? Payload, int
 /// <param name="LatchSeconds">How long a press stays armed waiting for the gate (the jump buffer).</param>
 public sealed record ActionTrigger(IReadOnlyList<ActionEffect> Effects, ActionPredicate? Gate = null, float LatchSeconds = 0f);
 /// <summary>One authored action: what fires on press, on release, and on a body fact's edge.</summary>
-/// <param name="OnPress">The press trigger.</param>
+/// <param name="OnPress">What a press may be, in the order the alternatives outrank one another: while a press is
+/// armed, the first trigger still inside its own latch whose gate holds fires and consumes the press, so a press fires
+/// at most one of them (a jump that is a wall jump on a face and a ground jump otherwise lists the wall jump first).
+/// Each trigger's latch runs from the press, so alternatives may wait different lengths.</param>
 /// <param name="OnRelease">The release trigger.</param>
 /// <param name="OnFact">The fact-edge triggers.</param>
-public sealed record ActionSpec(ActionTrigger? OnPress = null, ActionTrigger? OnRelease = null, IReadOnlyList<ActionFactTrigger>? OnFact = null);
+public sealed record ActionSpec(IReadOnlyList<ActionTrigger>? OnPress = null, ActionTrigger? OnRelease = null, IReadOnlyList<ActionFactTrigger>? OnFact = null);
 /// <summary>A trigger that fires on a body fact, level or edge.</summary>
 /// <param name="Fact">The body fact.</param>
 /// <param name="Effects">The effects applied in order.</param>

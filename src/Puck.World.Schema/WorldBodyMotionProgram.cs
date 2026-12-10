@@ -355,15 +355,15 @@ public static partial class BodyActionSpecFactory {
 
         var recencyFacts = new List<ActionFact>();
         var recencyWindows = new List<ulong>();
-        var onPress = CompileTrigger(
-            trigger: spec.OnPress,
+        var onPress = (spec.OnPress ?? []).Select(selector: trigger => CompileTrigger(
+            trigger: trigger,
             recencyFacts: recencyFacts,
             recencyWindows: recencyWindows,
             stateSlots: stateSlots,
             program: program,
             actionName: actionName,
             channels: channels
-        );
+        )!).ToArray();
         var onRelease = CompileTrigger(
             trigger: spec.OnRelease,
             recencyFacts: recencyFacts,

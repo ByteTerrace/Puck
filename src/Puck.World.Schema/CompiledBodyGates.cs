@@ -16,7 +16,12 @@ public sealed record CompiledTrigger(CompiledGate Gate, ulong LatchTicks, Compil
 public readonly record struct CompiledFactTrigger(ActionFact Fact, CompiledGate Gate, ActionTriggerMode Mode, CompiledBodyInstruction[] Effects);
 /// <summary>A lane binding compiled once before simulation: both trigger channels plus the recency-clock table (one
 /// slot per authored <c>recently</c> instance across both gates — the per-tick clock updater walks it).</summary>
-public sealed record CompiledActionSpec(CompiledTrigger? OnPress, CompiledTrigger? OnRelease, CompiledFactTrigger[] OnFact, ActionFact[] RecencyFacts, ulong[] RecencyWindows);
+public sealed record CompiledActionSpec(CompiledTrigger[] OnPress, CompiledTrigger? OnRelease, CompiledFactTrigger[] OnFact, ActionFact[] RecencyFacts, ulong[] RecencyWindows) {
+    /// <summary>Gets the longest latch among the press alternatives, in engine ticks: how long the lane's one press
+    /// clock runs. An alternative with a shorter latch is armed only while the clock still reads above the
+    /// difference.</summary>
+    public ulong PressLatchTicks { get; } = ((OnPress.Length == 0) ? 0UL : OnPress.Max(selector: static trigger => trigger.LatchTicks));
+}
 /// <summary>One compiled row of a kit's <c>shaping</c> table — the unified velocity-shaping law
 /// <see cref="BodyMotionOp.ShapeVelocity"/> reads. The first row whose <see cref="When"/> gate opens governs the
 /// whole tick; a row carries exactly one of <see cref="Along"/> (used alone for the whole-vector response law, or

@@ -748,33 +748,40 @@ public sealed partial class WorldBody {
                 if (clock != m_laneRecency.Read[(recencyStart + slot)]) { m_laneRecency.Write[(recencyStart + slot)] = clock; }
             }
 
-            if (binding.OnPress is { } press) {
+            if (binding.OnPress.Length != 0) {
+                // The lane keeps one press clock, which runs for the longest latch among the alternatives.
+                var longest = binding.PressLatchTicks;
                 var latch = (pressed
-                    ? press.LatchTicks
+                    ? longest
                     : Action.LaneLatch[ordinal].SubtractSaturating(right: scratch.StepTicks)
                 );
 
                 if (Action.LaneLatch[ordinal] != latch) { ActionEdit.LaneLatch[ordinal] = latch; }
 
-                // LatchSeconds 0 means THIS TICK ONLY, which is what the field always documented. Demanding a
-                // strictly positive latch made zero structurally dead — a zero-latch press could never fire, however
-                // open its gate was. The press is pending when its latch is still running OR when this very tick is
-                // its edge; consuming it still clears the latch.
-                if (
-                    (pressed || (Action.LaneLatch[ordinal] > 0)) &&
-                    GateOpen(
-                    gate: press.Gate,
-                    intent: in scratch.Intent,
-                    recencyLane: ordinal
-                )
-                ) {
-                    if (ApplyEffects(
-                        effects: press.Effects,
-                        scratch: ref scratch,
-                        logicalChannel: logicalChannel
-                    )) {
-                        if (InputEpoch != inputEpoch) { return; }
-                        ActionEdit.LaneLatch[ordinal] = 0;
+                // An alternative is armed on the tick of the press, and afterwards while the clock still reads above
+                // what its own shorter latch leaves of the longest, so a latch of zero is that tick alone. The first
+                // armed alternative whose gate holds fires, and its firing consumes the press for every other.
+                for (var alternative = 0; (alternative < binding.OnPress.Length); alternative++) {
+                    var press = binding.OnPress[alternative];
+
+                    if (
+                        (pressed || (latch > (longest - press.LatchTicks))) &&
+                        GateOpen(
+                        gate: press.Gate,
+                        intent: in scratch.Intent,
+                        recencyLane: ordinal
+                    )
+                    ) {
+                        if (ApplyEffects(
+                            effects: press.Effects,
+                            scratch: ref scratch,
+                            logicalChannel: logicalChannel
+                        )) {
+                            if (InputEpoch != inputEpoch) { return; }
+                            ActionEdit.LaneLatch[ordinal] = 0;
+                        }
+
+                        break;
                     }
                 }
             }

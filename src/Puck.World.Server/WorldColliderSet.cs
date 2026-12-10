@@ -133,6 +133,20 @@ public sealed partial class WorldColliderSet : IContactField {
     private readonly int[] m_passSlots;
     private readonly ulong[] m_rowPasses;
 
+    // The live rows met from one side (WorldSolid.From), in row order; each live row's place among them, -1 for a row
+    // met from every side; and each one's direction in its own frame, unit length.
+    private readonly int[] m_sidedRows;
+    private readonly int[] m_rowSideOrdinals;
+    private readonly FixedVector3[] m_sideDirections;
+    // The sided rows the body whose sweeps are in progress passes, one bit each in m_sidedRows order, set only by
+    // HoldPasses, and the masks its scopes have finished with.
+    private ulong[] m_passedSides;
+    private readonly Stack<ulong[]> m_sideMasks = new();
+    // Names the mask in m_passedSides among every mask this set has held, zero while it passes no row: equal names mean
+    // equal masks, so a holdable answer cast under one is given again only under the same one (TryHoldableStamp).
+    private ulong m_passedSidesName;
+    private ulong m_sideMaskNames;
+
     private readonly FixedStaticColliderSet m_bornSupportSet = new();
     private static readonly FixedStaticColliderSet EmptyColliders = new(colliders: []);
 
@@ -140,13 +154,22 @@ public sealed partial class WorldColliderSet : IContactField {
     /// held mask (<see cref="HoldPasses"/>) sets bit <c>i</c> when it holds the counter in slot <c>i</c> nonzero. Empty
     /// when no row is gated, so a world without passes reads no register.</summary>
     internal ReadOnlySpan<int> PassSlots => m_passSlots;
+    /// <summary>Gets the length, in 64-bit words, of the mask <see cref="PassedSides"/> writes and
+    /// <see cref="HoldPasses"/> reads: one bit for each live row met from one side. Zero when no row is.</summary>
+    internal int SideMaskWords => m_passedSides.Length;
 
-    // Whether the sweep in progress leaves a live row out: the support its ride displaces, or a row one of whose passes
-    // the moving body holds. Every query of the live rows asks it, through QueryAttachedSet or PosedField.
-    private bool Excludes(int row) => ((row == m_rideExcludedRow) || ((m_rowPasses[row] & m_heldPasses) != 0UL));
+    // Whether the sweep in progress leaves a live row out: the support its ride displaces, a row one of whose passes
+    // the moving body holds, or a sided row the moving body does not stand clear of. Every query of the live rows asks
+    // it, through QueryAttachedSet or PosedField.
+    private bool Excludes(int row) => ((row == m_rideExcludedRow) || ((m_rowPasses[row] & m_heldPasses) != 0UL) || PassesSide(row: row));
+    private bool PassesSide(int row) {
+        var ordinal = m_rowSideOrdinals[row];
+
+        return ((ordinal >= 0) && ((m_passedSides[(ordinal >> 6)] & (1UL << (ordinal & 63))) != 0UL));
+    }
     private void RefreshExcluded() {
         m_dynamicVersion++;
-        m_excluding = ((m_rideExcludedRow >= 0) || (m_heldPasses != 0UL));
+        m_excluding = ((m_rideExcludedRow >= 0) || (m_heldPasses != 0UL) || (m_passedSidesName != 0UL));
         if (!m_excluding) { return; }
         m_excludedGripOverrides.Clear();
         for (var index = 0; (index < m_movingHoldableRows.Count); index++) {
@@ -174,27 +197,102 @@ public sealed partial class WorldColliderSet : IContactField {
     }
 
     /// <summary>Leaves out, for every query until the scope ends, each live row one of whose passes the given mask
-    /// holds: the sweeps of the one body that holds them. A scope opened inside another holds its own mask and gives the
-    /// outer one back when it ends. Only <see cref="WorldPopulation.HoldPasses"/> calls it, from the serial step: a body
-    /// that holds a pass never steps in a kit partition, so the set is never read with a mask while another thread
-    /// queries it.</summary>
+    /// holds and each sided row the given mask passes: the sweeps of the one body they were read for. A scope opened
+    /// inside another holds its own masks and gives the outer ones back when it ends. Only
+    /// <see cref="WorldPopulation.HoldPasses"/> calls it, from the serial step: a body that passes a row never steps in
+    /// a kit partition, so the set is never read with a mask while another thread queries it.</summary>
     /// <param name="held">The pass bits the body holds, in <see cref="PassSlots"/> order.</param>
-    /// <returns>The scope, which restores the previous mask when disposed.</returns>
-    internal PassSweep HoldPasses(ulong held) {
+    /// <param name="sides">The sided rows the body passes, as <see cref="PassedSides"/> wrote them:
+    /// <see cref="SideMaskWords"/> words.</param>
+    /// <returns>The scope, which restores the previous masks when disposed.</returns>
+    internal PassSweep HoldPasses(ulong held, scoped ReadOnlySpan<ulong> sides) {
         var previous = m_heldPasses;
 
-        if (held == previous) { return default; }
+        if ((held == previous) && sides.SequenceEqual(other: m_passedSides)) { return default; }
+
+        var outer = m_passedSides;
+        var outerName = m_passedSidesName;
+        var mask = (m_sideMasks.TryPop(result: out var spare) ? spare : new ulong[outer.Length]);
+
+        sides.CopyTo(destination: mask);
         m_heldPasses = held;
+        m_passedSides = mask;
+        m_passedSidesName = (sides.ContainsAnyExcept(value: 0UL) ? ++m_sideMaskNames : 0UL);
         RefreshExcluded();
-        return new PassSweep(owner: this, previous: previous);
+        return new PassSweep(owner: this, previous: previous, outerSides: outer, outerSidesName: outerName);
     }
 
-    internal readonly ref struct PassSweep(WorldColliderSet? owner, ulong previous) {
+    internal readonly ref struct PassSweep(WorldColliderSet? owner, ulong previous, ulong[]? outerSides, ulong outerSidesName) {
         public void Dispose() {
             if (owner is null) { return; }
+            owner.m_sideMasks.Push(item: owner.m_passedSides);
             owner.m_heldPasses = previous;
+            owner.m_passedSides = outerSides!;
+            owner.m_passedSidesName = outerSidesName;
             owner.RefreshExcluded();
         }
+    }
+
+    // How far past a body's own bounds PassedSides looks for a sided row beyond the travel the body last made: a metre,
+    // more than a step carries a body from rest. A row further off cannot be met this step, so how the body stands to
+    // it is not asked.
+    private static readonly FixedQ4816 SideLead = FixedQ4816.One;
+
+    /// <summary>Writes the sided rows (<see cref="WorldSolid.From"/>) a body at a pose passes: each row within its
+    /// reach whose colliders it does not stand clear of along the row's side, its lowest point along that direction
+    /// lower than their highest by more than the contact skin. A body standing on such a row therefore meets it, and
+    /// one below it, beside it below its top, or part way through it does not.</summary>
+    /// <param name="position">The body's world position.</param>
+    /// <param name="orientation">The body's world orientation.</param>
+    /// <param name="volumes">The body's convex volumes, scaled.</param>
+    /// <param name="travel">The distance, in metres, the body moved in its last step.</param>
+    /// <param name="passed">The mask written, <see cref="SideMaskWords"/> words: bit <c>i</c> set when the body passes
+    /// the <c>i</c>-th sided row.</param>
+    /// <returns><see langword="true"/> when the body passes at least one row.</returns>
+    internal bool PassedSides(FixedVector3 position, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, FixedQ4816 travel, Span<ulong> passed) {
+        passed.Clear();
+        if ((m_sidedRows.Length == 0) || volumes.IsEmpty) { return false; }
+
+        var bounds = FixedAabb.Empty;
+
+        foreach (ref readonly var volume in volumes) {
+            bounds = bounds.Enclose(other: FixedColliderBounds.WorldBounds(orientation: in orientation, position: position, volume: in volume));
+        }
+        bounds = bounds.Grow(margin: (((travel + travel) + SideLead) + ContactReach));
+
+        var any = false;
+
+        for (var ordinal = 0; (ordinal < m_sidedRows.Length); ordinal++) {
+            var posed = m_posedRows[m_sidedRows[ordinal]];
+
+            if (!posed.Posed || !bounds.Intersects(other: in posed.SideBox)) { continue; }
+
+            var lowest = FixedQ4816.MaxValue;
+
+            foreach (ref readonly var volume in volumes) {
+                lowest = FixedQ4816.Min(x: lowest, y: FixedColliderBounds.MinimumProjection(normal: posed.SideAxis, orientation: in orientation, position: position, volume: in volume));
+            }
+            if (lowest < (posed.SideTop - m_solver.ContactSkin)) {
+                passed[(ordinal >> 6)] |= (1UL << (ordinal & 63));
+                any = true;
+            }
+        }
+        return any;
+    }
+    // Gives each live row met from one side its place among them and its unit direction in its own frame.
+    private static (int[] Rows, int[] Ordinals, FixedVector3[] Directions) SideGates(IReadOnlyList<MovingSolidRow> rows) {
+        var sided = new List<int>();
+        var ordinals = new int[rows.Count];
+        var directions = new List<FixedVector3>();
+
+        for (var row = 0; (row < rows.Count); row++) {
+            ordinals[row] = -1;
+            if (rows[row].Placement.Solid!.From is not { } from) { continue; }
+            ordinals[row] = sided.Count;
+            sided.Add(item: row);
+            directions.Add(item: FixedVector3.FromVector3(value: from).Normalize());
+        }
+        return (sided.ToArray(), ordinals, directions.ToArray());
     }
 
     // Gives each distinct pass register the live rows name a bit, in first-named order, and each live row the mask of
@@ -276,6 +374,8 @@ public sealed partial class WorldColliderSet : IContactField {
     private WorldColliderSet(FixedStaticCollider[] colliders, FixedStaticCollider[] holdableColliders, bool[] holdableGrantedByOverride, FixedWorldCollision tuning, IReadOnlyList<MovingSolidRow> attachedRows, (int[] Slots, ulong[] Rows) passes, bool movingOnly, bool defaultGrip, FixedStaticContactField? previousStatic = null, FixedStaticContactField? previousHoldable = null) {
         m_defaultGrip = defaultGrip;
         (m_passSlots, m_rowPasses) = passes;
+        (m_sidedRows, m_rowSideOrdinals, m_sideDirections) = SideGates(rows: attachedRows);
+        m_passedSides = new ulong[((m_sidedRows.Length + 63) >> 6)];
         m_colliders = colliders;
         m_holdableGrantedByOverride = holdableGrantedByOverride;
         m_attachedRows = attachedRows;
@@ -1718,7 +1818,7 @@ public sealed partial class WorldColliderSet : IContactField {
     /// <inheritdoc/>
     /// <remarks>Declines during a ride sweep, whose left-out support no stamp names.</remarks>
     public bool TryHoldableStamp(out ContactHoldableStamp stamp) {
-        stamp = new ContactHoldableStamp(Mask: m_heldPasses, Revision: m_holdableRevision);
+        stamp = new ContactHoldableStamp(Mask: m_heldPasses, Revision: m_holdableRevision, Sides: m_passedSidesName);
 
         return (m_rideExcludedRow < 0);
     }

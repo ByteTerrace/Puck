@@ -30,6 +30,23 @@ framing shown while `<name>Shown` is 1: `<command>` plays it from the start and
 `<command>.stop` hands the view back, and a route plays it with the same lines.
 Its lab is [`../debug/labs/cinematic.puck`](../debug/labs/cinematic.puck).
 
+[side-on.puck](side-on.puck) is the seat of a game seen from the side, a
+platformer or a side-scrolling exploration game. A world seats its player
+through the player module with the chase camera left out
+(`player(avatar: …, chase: false)`) and expands `sideOnCamera(…)`, a fixed view
+square onto the lane that frames a focus the rules keep a little ahead of the
+body and inside the world's bounds, with `sideOnInputs()` (the `up` and `down`
+channels) and `sideOnControls()` (a binding page that runs the body along the
+lane and binds nothing across it). The camera is a perspective one, so scenery
+standing behind and in front of the lane moves against it as the view travels.
+The moves are player actions ([player/actions.puck](player/actions.puck)):
+`jumpAction`'s `buffer`, `coyote`, `wall` (`wallJump`) and `drop`
+(`dropThrough`), `wallSlideAction` and `glideAction`; a form's own fall arc and
+feel are `playerForm`'s `gravity`, `sink` and `motion`. A platform a body
+jumps up through is a placement whose solid is met from above
+(`solid { from [0, 1, 0] }`). Its lab is
+[`../debug/labs/platforming.puck`](../debug/labs/platforming.puck).
+
 [machines.puck](machines.puck) writes a hosted machine's row for each engine Puck
 ships (`brickMachine`, `advancedBrickMachine`, `deckMachine`), each engine's
 picture (`brickVideo`, `advancedBrickVideo`, `deckVideo`, and `videoAspect`), and

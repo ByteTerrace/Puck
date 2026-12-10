@@ -413,27 +413,38 @@ public sealed class WorldCameraProgramValidationLawTests {
         ),
         expected: "must include a 'fov' op"
     );
-    // views.seatRig is the ONE interactive program: seatControl declares a live yaw/pitch band, and only an orbit op
-    // can express it.
+    // A seat rig that reaches an orbit op takes live yaw and pitch input, which seatControl bounds, so it needs one. A
+    // rig that reaches none frames a fixed view and validates without.
     [Fact]
-    public void ASeatRigWithoutAnOrbitOpIsRefusedByName() {
-        var denied = (Fixtures.BuildDocument() with {
+    public void ASeatRigNeedsSeatControlOnlyWhereItReachesAnOrbitOp() {
+        var orbitWithoutControl = (Fixtures.BuildDocument() with {
+            ViewsRaw = (Fixtures.BuildDocument().Views with { SeatControlRaw = null }),
+        });
+        var fixedWithoutControl = (Fixtures.BuildDocument() with {
             ViewsRaw = (Fixtures.BuildDocument().Views with {
+                SeatControlRaw = null,
                 SeatRigRaw = Program(
-            "seatChase",
-            Fov()
-        ),
+                    "seatFixed",
+                    Fov()
+                ),
             }),
         });
 
         Assert.False(condition: WorldDefinitionValidator.TryValidateLocally(
-            definition: denied,
+            definition: orbitWithoutControl,
             reason: out var reason
         ));
         Assert.Contains(
             actualString: reason,
             comparisonType: StringComparison.Ordinal,
-            expectedSubstring: "views.seatRig must reach an 'orbit' op"
+            expectedSubstring: "views.seatControl is required beside a views.seatRig that reaches an 'orbit' op"
+        );
+        Assert.True(
+            condition: WorldDefinitionValidator.TryValidateLocally(
+                definition: fixedWithoutControl,
+                reason: out var fixedReason
+            ),
+            userMessage: fixedReason
         );
         Assert.True(
             condition: WorldDefinitionValidator.TryValidateLocally(

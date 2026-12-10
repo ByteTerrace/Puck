@@ -4252,6 +4252,11 @@
           "$ref": "#/$defs/StringListNullable",
           "description": "Body registers (state.body counters) that let a body through: a body holding any of them nonzero meets none of the row\u0027s colliders, and every other body meets them all. The authority decides it from the moving body\u0027s own registers at each of its sweeps, so a rule that writes the register (a carried key, a spell, a puzzle\u0027s reward) is the predicate. null or empty: every body meets the row.",
           "default": null
+        },
+        "from": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "The side the row is met from, a direction in the row\u0027s own frame, of any length: a body meets the row\u0027s colliders only while it stands clear of them on that side, its lowest point along the direction no lower than their highest, and passes through them otherwise. A platform a body jumps up through and lands on names [0, 1, 0]; a gate a body walks through one way names the way it may not go back. The authority decides it from the moving body\u0027s pose at the start of each of its steps. null: the row is met from every side.",
+          "default": null
         }
       },
       "additionalProperties": false,

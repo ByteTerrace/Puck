@@ -1809,7 +1809,7 @@ public static partial class WorldModelShape {
         T(typeof(global::Puck.World.ActionSpec), true, JsonTypeInfoKind.Object, null,
             [],
             [
-                M("onPress", typeof(global::Puck.World.ActionTrigger), typeof(global::Puck.World.ActionSpec), "OnPress", Read | Write, static value => ((global::Puck.World.ActionSpec)value).OnPress),
+                M("onPress", typeof(global::System.Collections.Generic.IReadOnlyList<global::Puck.World.ActionTrigger>), typeof(global::Puck.World.ActionSpec), "OnPress", Read | Write, static value => ((global::Puck.World.ActionSpec)value).OnPress),
                 M("onRelease", typeof(global::Puck.World.ActionTrigger), typeof(global::Puck.World.ActionSpec), "OnRelease", Read | Write, static value => ((global::Puck.World.ActionSpec)value).OnRelease),
                 M("onFact", typeof(global::System.Collections.Generic.IReadOnlyList<global::Puck.World.ActionFactTrigger>), typeof(global::Puck.World.ActionSpec), "OnFact", Read | Write, static value => ((global::Puck.World.ActionSpec)value).OnFact),
             ],
@@ -7886,6 +7886,7 @@ public static partial class WorldModelShape {
             [
                 M("margin", typeof(global::System.Single), typeof(global::Puck.World.WorldSolid), "Margin", Read | Write, static value => ((global::Puck.World.WorldSolid)value).Margin, unit: "m"),
                 M("passes", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.String>), typeof(global::Puck.World.WorldSolid), "Passes", Read | Write, static value => ((global::Puck.World.WorldSolid)value).Passes, text: "a per-body slot name"),
+                M("from", typeof(global::Puck.Assets.Documents.DocumentVector3), typeof(global::Puck.World.WorldSolid), "From", Read | Write, static value => ((global::Puck.World.WorldSolid)value).From, kind: WorldNameKind.State, role: WorldNameRole.Binding, facet: WorldExportFacet.Binding),
                 M("gated", typeof(global::System.Boolean), typeof(global::Puck.World.WorldSolid), "Gated", None),
             ],
             []),
@@ -8843,6 +8844,10 @@ public static partial class WorldModelShape {
             [],
             []),
         T(typeof(global::System.Collections.Generic.IReadOnlyList<global::Puck.World.ActionStateSlot>), true, JsonTypeInfoKind.Enumerable, typeof(global::Puck.World.ActionStateSlot),
+            [],
+            [],
+            []),
+        T(typeof(global::System.Collections.Generic.IReadOnlyList<global::Puck.World.ActionTrigger>), true, JsonTypeInfoKind.Enumerable, typeof(global::Puck.World.ActionTrigger),
             [],
             [],
             []),

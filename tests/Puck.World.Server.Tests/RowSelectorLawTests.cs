@@ -487,7 +487,7 @@ public sealed class RowSelectorLawTests {
         var seatKit = document.Kits[0];
         var kit = seatKit with {
             ActionsRaw = new Dictionary<string, ActionSpec>(comparer: StringComparer.Ordinal) {
-                [Suit] = new ActionSpec(OnPress: new ActionTrigger(Effects: [Write(state: Suit, value: 0m)])),
+                [Suit] = new ActionSpec(OnPress: [new ActionTrigger(Effects: [Write(state: Suit, value: 0m)])]),
             },
         };
 

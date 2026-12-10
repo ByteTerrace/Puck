@@ -794,9 +794,9 @@ export type ActionPredicateNullable2 = ActionPredicateCompareState | ActionPredi
 
 export type ActionSpec = {
   /**
-   * The press trigger.
+   * What a press may be, in the order the alternatives outrank one another: while a press is armed, the first trigger still inside its own latch whose gate holds fires and consumes the press, so a press fires at most one of them (a jump that is a wall jump on a face and a ground jump otherwise lists the wall jump first). Each trigger's latch runs from the press, so alternatives may wait different lengths.
    */
-  onPress?: ActionTrigger | null;
+  onPress?: (ActionTrigger | null)[] | null;
   /**
    * The release trigger.
    */
@@ -17822,6 +17822,10 @@ export type WorldSolid = {
    * Body registers (state.body counters) that let a body through: a body holding any of them nonzero meets none of the row's colliders, and every other body meets them all. The authority decides it from the moving body's own registers at each of its sweeps, so a rule that writes the register (a carried key, a spell, a puzzle's reward) is the predicate. null or empty: every body meets the row.
    */
   passes?: StringListNullable | null;
+  /**
+   * The side the row is met from, a direction in the row's own frame, of any length: a body meets the row's colliders only while it stands clear of them on that side, its lowest point along the direction no lower than their highest, and passes through them otherwise. A platform a body jumps up through and lands on names [0, 1, 0]; a gate a body walks through one way names the way it may not go back. The authority decides it from the moving body's pose at the start of each of its steps. null: the row is met from every side.
+   */
+  from?: DocumentVector3;
 };
 
 /**

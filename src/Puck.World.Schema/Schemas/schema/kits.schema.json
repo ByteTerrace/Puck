@@ -877,8 +877,14 @@
               ],
               "properties": {
                 "onPress": {
-                  "$ref": "./common.schema.json#/$defs/ActionTrigger",
-                  "description": "The press trigger.",
+                  "description": "What a press may be, in the order the alternatives outrank one another: while a press is armed, the first trigger still inside its own latch whose gate holds fires and consumes the press, so a press fires at most one of them (a jump that is a wall jump on a face and a ground jump otherwise lists the wall jump first). Each trigger\u0027s latch runs from the press, so alternatives may wait different lengths.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "$ref": "./common.schema.json#/$defs/ActionTrigger"
+                  },
                   "default": null
                 },
                 "onRelease": {

@@ -598,6 +598,12 @@ continues. Its full control table is
 `views.seatRig` authors framing, `views.seatControl` authors the
 world's `World|Body` yaw reference and pitch envelope, and
 `seatDefaults.seatCameraFeel` authors portable sensitivity/inversion/arming/rate.
+A seat rig that reaches an `orbit` op takes live yaw and pitch input, which
+`seatControl` bounds, so it needs one. A rig that reaches none frames a fixed
+view and may leave `seatControl` out: no look input, follow, crossing or jump
+turns its look, and the frame its camera-framed movement resolves in is the way
+the rig's own picture faces (`WorldSeatViewState.NotePresented`). The
+standard's side-on camera (`worlds/standard/side-on.puck`) is one.
 `world.view.camera [player] [full|<key>,<key>...]` reads the last composed
 camera's eye, target, forward direction and vertical field of view. The
 `source` is `seat`, `framing` or `override`. The `camera` field names an

@@ -1955,6 +1955,9 @@ public static partial class WorldDefinitionValidator {
                     errors: errors
                 );
                 ValidateSolidPasses(definition: definition, errors: errors, path: $"{path}.solid", solid: placementSolid);
+                if ((placementSolid.From is { } from) && (!VectorFunctions.IsFinite(vector: from) || (from.LengthSquared() <= 0f))) {
+                    errors.Add(item: $"{path}.solid.from must be finite and nonzero.");
+                }
 
                 foreach (var variantId in SolidVariantIds(placement: placement)) {
                     if (!TryFindRow(key: variantId, map: creationsById, row: out var variantCreation)) { continue; }
