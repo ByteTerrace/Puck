@@ -1,5 +1,5 @@
-// The model sheet of Ambertide's court units (court-units.puck): the four units stand in a row 4 m apart on a neutral
-// floor under a clear day, facing -Z, and a copy of each walks a loop behind them, so each unit is judged standing and
+// The model sheet of Ambertide's court units (court-units.puck): the four units stand in a row 4 m apart on a salt-white
+// floor (the pan they are read against) under a clear day, facing -Z, and a copy of each walks a loop behind them, so each unit is judged standing and
 // moving. The seat is an overhead camera over the row (../standard/overhead.puck). Boot it with
 // `--world worlds/ambertide/sheet-units.puck`.
 //
@@ -38,7 +38,7 @@ bindingOverlays [overheadControls()]
 
 tideUnitRig()
 
-floorSlab("floor", 30, 30, material: { color: "#B9B3A8", roughness: 0.85, specular: 0.03 })
+floorSlab("floor", 30, 30, material: { color: "#E9E6DF", roughness: 0.9, specular: 0.03 })
 
 // Where each unit stands, and the loop the walking copies patrol: a 12 by 6 m rectangle behind the row, each copy one
 // corner ahead of the next. The kite hovers 2.2 m up, where the game flies it, and patrols at that height.
