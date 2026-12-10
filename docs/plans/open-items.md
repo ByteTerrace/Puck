@@ -3345,22 +3345,12 @@ lifecycle lows as one pass.
 ### The valley's terrain
 
 Owner: geometry and bake lane (sdf-authoring, rendering, physics) · ordinary ·
-Next: the engine gaps first: a sector's bound, the relief's caps and a mask for
-relief inside a basin ([the terrain pass](terrain-pass.md)'s steps 4 and 3),
-then terrain programs and far shadows (steps 6 and 7); step 2 and the sets
-(step 8) follow. Relief contact is [certified field contact](#certified-field-contact).
-
-- [medium] Noise bake detail forces whole-surface refinement: `OwnFinal`
-  clamps its factor to at least 2 (`SdfMeshPathBake`).
-- A scoped static creation's instance bound is a sphere about its origin
-  (`WorldPlacementStamper`'s scoped branch; 770 m for a sector), so the
-  coarse-axis cap, not the declared spacing, sets its cell: bound about the
-  shapes, measuring the triangles first.
-- Creation limits sized for props bound terrain:
-  `CreationNoiseDocument.MaxAmplitude` (4 m) and `ShapeDocument.MaxSmooth`
-  (0.5 m).
-- At `valley-slope` on Vulkan with bakes pending the frame once blew out to
-  white: re-check under the image meter.
+[The terrain pass](terrain-pass.md#open-order-of-work) owns the work and its
+order: the image meter, the relief's relative caps (the fixed
+`CreationNoiseDocument.MaxAmplitude` and `ShapeDocument.MaxSmooth` sized for
+props), the relief mask's remainder, terrain programs, far shadows, aerial
+perspective and the standard sets. Relief contact is
+[certified field contact](#certified-field-contact).
 
 ### The visual bar
 

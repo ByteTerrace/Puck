@@ -1803,6 +1803,31 @@ every group samples the whole program. A group lying under a
 larger neighbour (an axis line on the floor, a wall of the test room) then bakes
 empty, and quads take their neighbours' materials.
 
+### Terrain source tiles
+
+A static relieved creation larger than one tile emits one static instance per
+cell of a world-axis grid (`WorldPlacementStamper.SourceTilesOf`), each the
+creation's field cut by the cell's box grown into its neighbours, so each is
+its own group, demanded, baked at the tier its demand chooses, kept and
+evicted like any group. Neighbours overlap and each tile is closed on its own
+([the seam rule](../../../plans/streaming-and-memory.md#the-source-tile-and-its-seam-rule)).
+A tile holds only the shapes whose boxes, grown by their blend's radius and
+the relief's amplitude, can change the sign of its field: an
+intersection-family shape reaches everything accumulated before it, so it is
+never left out. Its closing face takes the palette slot of the first shape
+that adds solid to it. Only a tile whose own cell can hold surface is emitted,
+its box the hull of the eighth-edge cells that can, grown by the overlap: the
+copy's drawn field's affine enclosure over a box must admit a zero, tested
+down an octree so a box proved wholly solid or wholly air drops every cell
+under it (`WorldPlacementStamper.SurfaceOf`). The same descent certifies the
+copy's solid core, the widest ball about its origin that reaches no cell left
+open (`SdfSolidCore`), which the first tile carries (`SdfInstanceRange.Core`):
+the bake's demand counts no demand point a core hides a box from, so ground
+past a body's horizon bakes nothing finer than what no view asks. A closed
+tile's planned box is its own box, not its sphere's cube (`SdfMeshBakeGroup`),
+so its demand is measured to where it is. What tiles still owe is in
+[the terrain pass](../../../plans/terrain-pass.md#what-the-bake-needs).
+
 ### A region cell in two rounds
 
 A region cell is one the final lattice refines only because a region asks for
