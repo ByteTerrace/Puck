@@ -37,11 +37,9 @@ bodies {
 }
 gravity: uniformGravity()
 
-// The rules' share of a tick, raised while `boardDistance` is priced by its heap's bound and not by the work it does
-// on a board whose costs are small whole numbers; the share returns to the standard's once that price is the kernel's.
+// The game counts its tides, reloads and build times in ticks of a thirtieth of a second.
 simulation {
   rateHz: 30
-  rulePercent: 90
 }
 
 // The seat's view opens over its own court's headland.
