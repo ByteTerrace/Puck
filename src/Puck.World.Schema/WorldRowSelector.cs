@@ -57,23 +57,14 @@ public sealed record WorldRowSelector(
     public static string? Match<TRegisters>(IReadOnlyList<WorldRowSelector> selectors, in TRegisters registers) where TRegisters : struct, IRegisters {
         ArgumentNullException.ThrowIfNull(argument: selectors);
 
-        const long Fraction = ((1L << Puck.Maths.FixedQ4816.FractionBitCount) - 1L);
-
         for (var index = 0; (index < selectors.Count); index++) {
             var selector = selectors[index];
 
             if ((selector.Avatar is { } avatar) && !string.Equals(a: registers.Claim, b: avatar, comparisonType: StringComparison.Ordinal)) {
                 continue;
             }
-            if (registers.TryRead(selector: index, raw: out var raw) && ((raw & Fraction) == 0L)) {
-                var value = (raw >> Puck.Maths.FixedQ4816.FractionBitCount);
-                var cases = selector.Cases;
-
-                for (var caseIndex = 0; (caseIndex < cases.Count); caseIndex++) {
-                    if (cases[caseIndex].Value == value) {
-                        return cases[caseIndex].Row;
-                    }
-                }
+            if (registers.TryRead(selector: index, raw: out var raw) && (WorldRegisterCases.Find(cases: selector.Cases, raw: raw) is var found and >= 0)) {
+                return selector.Cases[found].Row;
             }
             if (selector.Otherwise is { } otherwise) {
                 return otherwise;
@@ -100,4 +91,38 @@ public sealed record WorldRowSelector(
 /// <param name="Value">The register value, a whole number; a counter holding a fraction matches no case.</param>
 /// <param name="Row">The kit or look row name the value selects.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record WorldRowSelectorCase(long Value, [property: DocumentText("a kit or look row name")] string Row);
+public sealed record WorldRowSelectorCase(long Value, [property: DocumentText("a kit or look row name")] string Row) : IWorldRegisterCase;
+/// <summary>A case a body register's value picks: one entry of a row selector or a look's attachment choice.</summary>
+public interface IWorldRegisterCase {
+    /// <summary>Gets the register value the case answers, a whole number.</summary>
+    long Value { get; }
+}
+/// <summary>
+/// The one reading of which case a body register's value picks, shared by every per-body choice a register makes (a row
+/// selector, <see cref="WorldRowSelector.Match"/>, and a look's attachment choice, <see cref="WorldLookAttachment"/>), so
+/// the server's selection, the client's composition and the tools agree on it.
+/// </summary>
+public static class WorldRegisterCases {
+    private const long Fraction = ((1L << Puck.Maths.FixedQ4816.FractionBitCount) - 1L);
+
+    /// <summary>Returns the first case whose value a register holds: a counter holding a whole number matches the case
+    /// naming that number, and one holding a fraction matches none. Allocates nothing; a list of any case type passes
+    /// here through the list's covariance, so the scan is one non-generic method with no runtime type lookup.</summary>
+    /// <param name="cases">The cases, in the order they are read.</param>
+    /// <param name="raw">The register's value as raw Q48.16 bits.</param>
+    /// <returns>The matching case's index, or -1 when none matches.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="cases"/> is <see langword="null"/>.</exception>
+    public static int Find(IReadOnlyList<IWorldRegisterCase> cases, long raw) {
+        ArgumentNullException.ThrowIfNull(argument: cases);
+
+        if ((raw & Fraction) != 0L) { return -1; }
+
+        var value = (raw >> Puck.Maths.FixedQ4816.FractionBitCount);
+
+        for (var index = 0; (index < cases.Count); index++) {
+            if (cases[index].Value == value) { return index; }
+        }
+
+        return -1;
+    }
+}

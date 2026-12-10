@@ -443,7 +443,7 @@ public static partial class WorldDefinitionValidator {
                     shading = false;
                 }
             }
-            if (aligned) { return new WorldValidationRowChange(Private: shading, Rows: rows); }
+            if (aligned) { return new WorldValidationRowChange(Private: shading, Rows: WithAttachments(creations: later, rows: rows)); }
             rows.Clear();
         }
 
@@ -457,7 +457,24 @@ public static partial class WorldDefinitionValidator {
                 rows.Add(item: index);
             }
         }
-        return new WorldValidationRowChange(Private: false, Rows: rows);
+        return new WorldValidationRowChange(Private: false, Rows: WithAttachments(creations: later, rows: rows));
+    }
+    // The changed rows and every attachment row of a changed row: an attachment is judged composed onto its base, so a
+    // base's change judges its attachments again.
+    private static List<int> WithAttachments(IReadOnlyList<WorldPrototype> creations, List<int> rows) {
+        if (rows.Count == 0) { return rows; }
+
+        var changed = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+        foreach (var index in rows) {
+            if (creations[index]?.Id.Value is { } id) { _ = changed.Add(item: id); }
+        }
+        for (var index = 0; (index < creations.Count); index++) {
+            if ((creations[index]?.AttachesTo is { } basis) && changed.Contains(item: basis) && !rows.Contains(item: index)) { rows.Add(item: index); }
+        }
+        rows.Sort();
+
+        return rows;
     }
 
     // The state rows a binding resolves against: each authored row by its name, the first of a duplicated name.

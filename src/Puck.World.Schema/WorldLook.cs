@@ -78,6 +78,31 @@ public readonly record struct WorldLookMotion(
         SecondsPerFrame: 0f
     );
 }
+/// <summary>One attachment choice of a creation look: each body's own value of a <c>state.body</c> counter picks the
+/// attachment the case for that value names, which the body wears composed onto the look's creation
+/// (<see cref="Puck.World.Authoring.CreationAttachments"/>). A register holding a value no case names attaches nothing
+/// for the choice. The register is body state, so the choice is the body's and goes where the body goes, as a row
+/// selector's does (<see cref="WorldRowSelector"/>); a change composes the new creation off the frame and the body draws
+/// its current one until the new one's meshes land.</summary>
+/// <param name="Name">The choice's name, unique within its look.</param>
+/// <param name="BodyState">The <c>state.body</c> counter whose value picks the case.</param>
+/// <param name="Cases">The value-to-attachment mapping, each value at most once. Cases of one choice are exclusive, so
+/// their attachments may share shape, driver and frame names with one another.</param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorldLookAttachment(
+    [property: DocumentText("an attachment choice's name")] string Name,
+    [property: DocumentText("a per-body slot name")] string BodyState,
+    IReadOnlyList<WorldLookAttachmentCase> Cases
+);
+/// <summary>One case of a <see cref="WorldLookAttachment"/>: the attachment a body's register value picks.</summary>
+/// <param name="Value">The register value, a whole number; a counter holding a fraction matches no case.</param>
+/// <param name="PrototypeId">The attachment row (<see cref="WorldPrototype.AttachesTo"/> naming the look's creation)
+/// the value picks.</param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorldLookAttachmentCase(
+    long Value,
+    [property: DocumentName(WorldNameKind.Prototype, WorldNameRole.Names)] string PrototypeId
+) : IWorldRegisterCase;
 /// <summary>One look row — the appearance peer of <see cref="WorldKit"/>'s way of moving. Every appearance a world
 /// offers is a row of this data, never a renderer branch; <c>world.looks</c> prints these names.</summary>
 /// <param name="Name">The look's stable kebab-case name, authored literally or through a Text state cell; it is unique
@@ -94,6 +119,12 @@ public sealed record WorldLook(DocumentIdentifier Name, WorldLookSource Source, 
     /// <see cref="WorldFormTransition"/>), or <see langword="null"/>, the default, for an instant switch.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorldFormTransition? Transition { get; init; }
+    /// <summary>Gets the look's attachment choices (see <see cref="WorldLookAttachment"/>), read in order, or
+    /// <see langword="null"/>, the default, for none: a body wearing the look wears its creation composed with the
+    /// attachment each choice's register picks, at runtime, and wears the creation alone where no choice picks one.
+    /// Only a look whose source names a creation literally carries them.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<WorldLookAttachment>? Attachments { get; init; }
     /// <summary>Gets the implicit single look every body wears when a world authors no <c>looks</c> section — the
     /// empty appearance.</summary>
     public static WorldLook Implicit { get; } = new WorldLook(

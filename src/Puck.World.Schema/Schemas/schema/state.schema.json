@@ -918,6 +918,14 @@
                     ],
                     "default": null
                   },
+                  "open": {
+                    "description": "Whether a creation attached to this one may define the slot outright (Define): the values here draw while no attachment does. Null or false keeps the slot the creation\u0027s own, so an attachment can add paints to it but never replace it.",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "default": null
+                  },
                   "paints": {
                     "description": "Gets up to MaxPalettePaints paints, each drawn over the one before; null or empty paints none. The list is owned (a lattice field\u0027s material sits in a cached state row).",
                     "type": [

@@ -123,21 +123,19 @@ public static class WorldSessionCapture {
                 continue;
             }
 
-            var canonical = Puck.World.Authoring.CreationCanonicalizer.Canonicalize(
-                document: creation.Document,
-                source: creation.Id
-            );
+            // The row's own canonical hash: an attachment row hashes its document as an attachment.
+            var canonical = creation.CanonicalHash;
 
             if (string.Equals(
                 a: authored,
-                b: canonical.Hash,
+                b: canonical,
                 comparisonType: StringComparison.Ordinal
             )) {
                 continue;
             }
 
             captured ??= new List<WorldPrototype>(collection: creations);
-            captured[index] = (creation with { HashRaw = canonical.Hash });
+            captured[index] = (creation with { HashRaw = canonical });
         }
 
         return (((IReadOnlyList<WorldPrototype>?)captured) ?? creations);

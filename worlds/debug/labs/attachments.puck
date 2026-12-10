@@ -1,0 +1,298 @@
+// The attachment lab (README.md): a body whose look builds its creation at runtime from a base and the attachments its
+// own registers pick. The figure facing the seat is a small base of primitive bones, its arms swinging on one driver,
+// with one palette slot left open for an attachment to set. Its look carries two choices:
+//
+//   arm   (register attachArm)    1 an arm blaster, a flow volume streaming from its muzzle
+//                                 2 a shield on the left forearm, wobbling on a driver of its own
+//   helm  (register attachHelm)   1 a visor that defines the open slot, so the figure's eyes glow
+//                                 2 a crest, adding shapes and a stripe painted on the torso
+//
+// `body.register attachArm 1 <body>` and `body.register attachHelm 1 <body>` dress the figure (0 takes a choice off);
+// `world.looks` prints the choices, and `body.where placement:attach-figure` names the figure's body. Boot it with
+// `--world worlds/debug/labs/attachments.puck`; `debug.go figure` stands a body before the figure.
+
+schema: "puck.world.definition.v1"
+documentId: "lab-attachments"
+
+import "stage" defaults
+import "../still-noon"
+import "lab-standard"
+import "lab-kit"
+import "../../standard/inter"
+import "../../standard/kits"
+import "../../standard/rig"
+
+metadata {
+  title: "Attachment lab"
+  description: "A body composed at runtime from a base creation and the attachments its registers pick: an arm and a helm choice, two cases each."
+}
+
+bodies {
+  capacity: 12
+  localSeats: 4
+  networkPlayers: 8
+  seatSpawns [hero]
+}
+
+spawnPoints [
+  { id: "hero", position [0, 0, 4], yawDegrees: 0 }
+  { id: "figure", position [0, 0, 1.8], yawDegrees: 0 }
+]
+
+commands [
+  goCommand(
+    help: "Poses a body at one of the attachment lab's places (hero on the floor, figure just before the figure) and returns the view to the play layout's chase camera."
+  )
+]
+
+interText()
+
+labSign(
+  id: "attach-sign",
+  title: "ATTACHMENT LAB",
+  note: "The figure wears its base plus what its registers pick: body.register attachArm 1|2 and attachHelm 1|2 on its body, 0 to take one off.",
+  x: -2.6,
+  z: 1.5
+)
+
+// The registers the figure's two choices read. Zero, every body's first value, attaches nothing.
+state {
+  body [
+    { name: "attachArm", kind: "Counter", initial: 0, envelope { $type: "set", values [0, 1, 2] } }
+    { name: "attachHelm", kind: "Counter", initial: 0, envelope { $type: "set", values [0, 1, 2] } }
+  ]
+}
+
+// The figure stands where it is placed: a volumeless body no rule moves.
+heldKit("attach-stand")
+
+looks [
+  {
+    name: "attach-figure"
+    scale: 1
+    source: creation(prototypeId: `attach-figure`)
+    motion { cues [], replayFrames: false, secondsPerFrame: 0 }
+    attachments [
+      {
+        name: "arm"
+        bodyState: "attachArm"
+        cases [{ value: 1, prototypeId: `attach-arm-blaster` }, { value: 2, prototypeId: `attach-arm-shield` }]
+      }
+      {
+        name: "helm"
+        bodyState: "attachHelm"
+        cases [{ value: 1, prototypeId: `attach-helm-visor` }, { value: 2, prototypeId: `attach-helm-crest` }]
+      }
+    ]
+  }
+]
+
+placements {
+  placement "attach-figure" {
+    prototype: "attach-figure"
+    position [0, 0, 0]
+    yawDegrees: 180
+    inhabit: pointInhabit(kit: "attach-stand", look: "attach-figure", source: "Idle")
+  }
+}
+
+// The figure's frame: +Y up, -Z its front, +X its right. Its shapes are ids 1 to 19; the arm choice's 20 to 39 and the
+// helm choice's 40 to 59, the cases of one choice sharing theirs since a body wears one of them at a time.
+let figureGrey = "#8E8A84"
+let figureDark = "#4C4A48"
+// The eyes' own colour, which the visor's definition replaces with its glow.
+let figureEyes = "#3A3D42"
+let visorGlow = "#48E0FF"
+let crestStripe = "#C8452E"
+// The blaster's stream, from its thin deep-blue edge to its dense pale core.
+let blasterDeep = "#1A4CFF"
+let blasterBright = "#5FB4FF"
+let blasterCore = "#E8F6FF"
+let blasterRamp = [
+  { density: 0, color: blasterDeep }
+  { density: 0.5, color: blasterBright }
+  { density: 1, color: blasterCore }
+]
+
+prototypes {
+  // The base: primitive bones, the arms swinging on one driver, the eyes in slot 1, which it leaves open.
+  prototype "attach-figure" {
+    document {
+      name: "attach-figure"
+      schema: "puck.creation.v2"
+      palette [
+        { color: figureGrey, roughness: 0.6, specular: 0.04 }
+        { color: figureEyes, roughness: 0.4, specular: 0.1, open: true }
+        { color: figureDark, roughness: 0.7, specular: 0.03 }
+      ]
+      shape Box "torso" {
+        id: 1
+        material: 0
+        position [0, 1.12, 0]
+        scale [0.22, 0.3, 0.13]
+        rounding: 0.04
+      }
+      shape Sphere "head" {
+        id: 2
+        material: 0
+        position [0, 1.62, 0]
+        scale [0.15, 0.15, 0.15]
+      }
+      shape Box "eyes" {
+        id: 3
+        material: 1
+        position [0, 1.64, -0.13]
+        scale [0.09, 0.025, 0.03]
+        rounding: 0.01
+      }
+      shape Capsule "arm-left" {
+        id: 4
+        material: 2
+        position [-0.3, 1.02, 0]
+        scale [0.055, 0.36, 0.055]
+        swings [swing("sway", [1, 0, 0], 0.35, [-0.3, 1.38, 0])]
+      }
+      shape Capsule "forearm-left" {
+        id: 5
+        material: 0
+        position [-0.3, 0.68, 0]
+        scale [0.05, 0.34, 0.05]
+        parent: "arm-left"
+      }
+      shape Capsule "arm-right" {
+        id: 6
+        material: 2
+        position [0.3, 1.02, 0]
+        scale [0.055, 0.36, 0.055]
+        swings [swing("sway", [1, 0, 0], -0.35, [0.3, 1.38, 0])]
+      }
+      shape Capsule "forearm-right" {
+        id: 7
+        material: 0
+        position [0.3, 0.68, 0]
+        scale [0.05, 0.34, 0.05]
+        parent: "arm-right"
+      }
+      shape Capsule "leg-left" {
+        id: 8
+        material: 2
+        position [-0.11, 0.05, 0]
+        scale [0.07, 0.74, 0.07]
+      }
+      shape Capsule "leg-right" {
+        id: 9
+        material: 2
+        position [0.11, 0.05, 0]
+        scale [0.07, 0.74, 0.07]
+      }
+      drivers [{ name: "sway", signal: "time", cadence: 0.6, when ["always"] }]
+    }
+  }
+
+  // Arm, case 1: a blaster on the right forearm, riding it, and a flow volume streaming forward from its muzzle.
+  prototype "attach-arm-blaster" {
+    attachesTo: "attach-figure"
+    document {
+      name: "attach-arm-blaster"
+      schema: "puck.creation.v2"
+      shape Cylinder "blaster" {
+        id: 20
+        material: 2
+        position [0.3, 0.72, -0.08]
+        rotation: rotate([1, 0, 0], 90)
+        scale [0.07, 0.16, 0.07]
+        parent: "forearm-right"
+      }
+      shape Sphere "blaster-muzzle" {
+        id: 21
+        material: 0
+        position [0.3, 0.72, -0.25]
+        scale [0.045, 0.045, 0.045]
+        parent: "blaster"
+      }
+      volumes [
+        {
+          kind: "flow"
+          parent: "blaster-muzzle"
+          position [0.3, 0.72, -0.62]
+          rotation: rotate([1, 0, 0], -90)
+          halfExtent [0.12, 0.35, 0.12]
+          width: 0.05
+          spread: 2
+          speed: 2.5
+          intensity: 40
+          ramp: blasterRamp
+        }
+      ]
+    }
+  }
+
+  // Arm, case 2: a shield on the left forearm, wobbling on a driver it adds.
+  prototype "attach-arm-shield" {
+    attachesTo: "attach-figure"
+    document {
+      name: "attach-arm-shield"
+      schema: "puck.creation.v2"
+      shape Box "shield" {
+        id: 20
+        material: 0
+        position [-0.38, 0.75, -0.02]
+        scale [0.02, 0.2, 0.15]
+        rounding: 0.015
+        parent: "forearm-left"
+        swings [swing("wobble", [0, 0, 1], 0.12, [-0.32, 0.75, -0.02])]
+      }
+      shape Sphere "shield-boss" {
+        id: 21
+        material: 2
+        position [-0.405, 0.75, -0.02]
+        scale [0.035, 0.035, 0.035]
+        parent: "shield"
+      }
+      drivers [{ name: "wobble", signal: "time", cadence: 1.7, when ["always"] }]
+    }
+  }
+
+  // Helm, case 1: a visor over the eyes that defines the open slot 1, so the base's eyes glow with it.
+  prototype "attach-helm-visor" {
+    attachesTo: "attach-figure"
+    document {
+      name: "attach-helm-visor"
+      schema: "puck.creation.v2"
+      paletteAttach [
+        { slot: 1, define { color: visorGlow, emissive: 60, roughness: 0.2, specular: 0.3 } }
+      ]
+      shape Box "visor" {
+        id: 40
+        material: 2
+        position [0, 1.66, -0.1]
+        scale [0.13, 0.05, 0.05]
+        rounding: 0.02
+        parent: "head"
+      }
+    }
+  }
+
+  // Helm, case 2: a crest over the head, and a stripe painted down the torso's front on slot 0.
+  prototype "attach-helm-crest" {
+    attachesTo: "attach-figure"
+    document {
+      name: "attach-helm-crest"
+      schema: "puck.creation.v2"
+      paletteAttach [
+        {
+          slot: 0
+          paints [{ type: Box, color: crestStripe, position [0, 1.12, -0.13], scale [0.035, 0.3, 0.05] }]
+        }
+      ]
+      shape Box "crest" {
+        id: 40
+        material: 2
+        position [0, 1.8, 0.02]
+        scale [0.02, 0.06, 0.14]
+        rounding: 0.015
+        parent: "head"
+      }
+    }
+  }
+}

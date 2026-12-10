@@ -32,6 +32,10 @@ A creation's frame is up +Y, forward −Z and right +X. Follow `CreationDocument
 - Contact and render paths admit different details. Check the contact result for sweeps, trims, relief or a render-only fold before using a visual boundary for gameplay.
 - Inspect each stamp's scopes and work. Moving a shape between detail tiers does not by itself reduce the admitted program size.
 
+## Attachments
+
+A look builds a body's creation at runtime from a base and the attachment rows (`attachesTo`) its `attachments` choices pick from body registers. `CreationAttachments.Compose` is the one composer, `CreationCanonicalizer.Validate(document, onto)` judges an attachment composed onto its base, `WorldDefinitionValidator.ValidateLookAttachments` proves every combination, `WorldPrototype.Compose` caches a composition by its inputs' hashes, and `WorldBodyStampCensus` composes on a worker and hands the result to the form path. An attachment carries only shapes, drivers, volumes, frames and `paletteAttach`; it defines only slots its base marks `open`. Inspect one composition with `puck creation stats --prototype <base> --choose <register>=<value>`. [Attachments](../../../docs/rendering/sdf/handbook/authoring-scenes.md#attachments-compose-a-creation-at-runtime)
+
 ## Volumes
 
 A creation's `volumes` are up to `SdfProgramBuilder.MaxVolumes` bounded media: emissive `flow` media and `cloud` density volumes, lit by the scene. They are presentation only, with no field and no collider. `VolumeDocument` holds each field's meaning and default, and `CreationCanonicalizer.ValidateVolumes` refuses by name every value outside the table below, so a shipped creation never reaches the shader with a value it would clamp silently.

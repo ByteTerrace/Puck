@@ -63,7 +63,9 @@ public sealed class WorldRigidAssetLawTests {
         Assert.Same(first.Program, crowd.Program);
         Assert.Equal(1, source.ProgramBuilds);
         Assert.Equal(materials, crowd.Program.MaterialCount);
-        Assert.Equal(601, crowd.DynamicTransforms.Count); // one local template, one root per actual copy
+        // One local template slot and one root a copy, in a table the frame source sizes with room past its rows.
+        Assert.Equal(1, emitter.DynamicSlotCount);
+        Assert.InRange(actual: crowd.DynamicTransforms.Count, low: 601, high: (4 * 601));
         Assert.Equal(600, crowd.MeshInstances.Count);
 
         // Supply the one completed local bake. The frame path must expand it into every host identity.

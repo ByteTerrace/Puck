@@ -163,7 +163,9 @@ public sealed class WorldStateLease {
     /// nothing and allocates nothing; any other arrival first releases the templates held. A lease bound to no mirror
     /// acquires nothing, and a template whose <c>$body</c> key names a body the lease has none of is skipped.</summary>
     /// <param name="first">The first document object the body presents, such as its creation's
-    /// <see cref="WorldPrototype"/> or the document, whose templates every body reads, or <see langword="null"/>.</param>
+    /// <see cref="WorldPrototype"/> or the document, whose templates every body reads, or <see langword="null"/>. A
+    /// composed creation (<see cref="WorldPrototype.ComposedFrom"/>) presents the templates of every row it was composed
+    /// from.</param>
     /// <param name="second">The second document object, such as the body's <see cref="WorldLook"/>, or
     /// <see langword="null"/>.</param>
     public void Arrive(object? first, object? second) {
@@ -191,7 +193,12 @@ public sealed class WorldStateLease {
 
         var manifest = mirror.Manifest;
 
-        if (first is not null) {
+        // A composed creation is no row of the document: it carries the templates of the rows it was composed from.
+        if (first is WorldPrototype { ComposedFrom: { } inputs }) {
+            foreach (var input in inputs) {
+                AcquireTemplates(templates: manifest.TemplatesOf(owner: input));
+            }
+        } else if (first is not null) {
             AcquireTemplates(templates: manifest.TemplatesOf(owner: first));
         }
         if (second is not null) {

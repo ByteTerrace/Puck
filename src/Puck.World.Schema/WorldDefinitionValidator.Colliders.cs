@@ -76,6 +76,10 @@ public static partial class WorldDefinitionValidator {
                     errors.Add(item: $"{path}.prototypeId '{fromCreation.PrototypeId}' names no creation row.");
                     break;
                 }
+                if (creation.AttachesTo is { } attachedTo) {
+                    errors.Add(item: $"{path}.prototypeId '{fromCreation.PrototypeId}' names an attachment of '{attachedTo}', which is never worn on its own; a body collides as a creation of its own.");
+                    break;
+                }
 
                 var shapes = (creation.Document.Shapes ?? []);
                 if (shapes.Count < 1) {

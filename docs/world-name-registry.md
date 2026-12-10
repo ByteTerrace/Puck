@@ -3664,6 +3664,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `prototypes[].lights[][tube].bounce` | State | Binding | Binding | `WorldRenderLight.Bounce` |
 | `prototypes[].lights[][tube].bounce.clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
 | `prototypes[].lights[][tube].bounce{keys}.value….clock` | Clock | Names | Read | `IWorldKeyTrack.Clock` |
+| `prototypes[].attachesTo` | Prototype | Names | Read | `WorldPrototype.AttachesTo` |
 | `prototypes[].document{state}` | State | Binding | Binding | `CreationDocument.state binding` |
 | `placements.rows[].id` | Placement | Declares |  | `WorldPlacement.Id` |
 | `placements.rows[].prototypeId` | Prototype | Names | Read | `WorldPlacement.PrototypeId` |
@@ -4052,6 +4053,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `looks.rows[].transition.switches[].leave.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
 | `looks.rows[].transition.detach.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
 | `looks.rows[].transition.attach.direction` | State | Binding | Binding | `WorldFormEffect.Direction` |
+| `looks.rows[].attachments[].cases[].prototypeId` | Prototype | Names | Read | `WorldLookAttachmentCase.PrototypeId` |
 | `looks.assignment.rows` | State | Binding | Binding | `WorldRowAssignment.Rows` |
 | `dynamics[].name` | Dynamics | Declares |  | `DynamicsRow.Name` |
 | `hud.defaults.cursor.visible[all].predicates[]…` | | | | re-enters `OverlayPredicate` |
@@ -9907,6 +9909,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `looks.rows[].transition.detach.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
 | `looks.rows[].transition.attach.edgeColor` | `WorldFormEffect.EdgeColor` | a color literal |
 | `looks.rows[].transition.attach.moteColor` | `WorldFormEffect.MoteColor` | a color literal |
+| `looks.rows[].attachments[].name` | `WorldLookAttachment.Name` | an attachment choice's name |
+| `looks.rows[].attachments[].bodyState` | `WorldLookAttachment.BodyState` | a per-body slot name |
 | `looks.assignment.sequence.name` | `WorldSequence.Name` | a sequence name |
 | `looks.assignment.select[].name` | `WorldRowSelector.Name` | a row selector's name |
 | `looks.assignment.select[].bodyState` | `WorldRowSelector.BodyState` | a per-body slot name |

@@ -566,7 +566,7 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
     private static void LatchLook(Registration live, BodyStamp stamp) {
         var motion = stamp.Look.Motion;
 
-        live.Motion = new CreationMotionPlan(rig: live.Rig.Follow(partDynamics: motion.PartDynamics));
+        live.Motion = CreationMotionPlan.Of(rig: live.Rig.Follow(partDynamics: motion.PartDynamics));
         var frames = (stamp.Creation.Document.Frames ?? []);
 
         live.Look = stamp.Look;
@@ -1291,6 +1291,18 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
             Orientation: Quaternion.Normalize(value: (transform.Orientation * shape.Rotation.Value)));
 
         return true;
+    }
+    /// <summary>Gets the creation a live body wears in this pool: the form its look names, which for a look with
+    /// attachment choices is the composed creation (<see cref="WorldPrototype.ComposedFrom"/>) the body's registers
+    /// picked once it was composed.</summary>
+    /// <param name="bodyIndex">The population entity index.</param>
+    /// <param name="creation">The worn creation, or <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> when the pool registers a form the body wears; <see langword="false"/> for a body
+    /// it does not draw, or one the rigid catalog copies.</returns>
+    public bool TryBodyCreation(int bodyIndex, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldPrototype? creation) {
+        creation = (TryFindBody(bodyIndex: bodyIndex, live: out var live, poolIndex: out _) ? live.Creation : null);
+
+        return (creation is not null);
     }
     /// <summary>Resolves a live body's root dynamic transform, or false when its render stamp is absent.</summary>
     public bool TryBodyTransformSlot(int bodyIndex, out int transformSlot) => TryBodyTransformSlot(bodyIndex: bodyIndex, slotCount: out _, transformSlot: out transformSlot);

@@ -170,8 +170,13 @@ public sealed partial class WorldRigidAssets {
     /// <param name="creation">The creation.</param>
     /// <param name="look">The look a body wears it with, whose part followers count as writers, or
     /// <see langword="null"/>.</param>
-    /// <returns><see langword="true"/> when the creation is rigid.</returns>
+    /// <returns><see langword="true"/> when the creation is rigid; never for a composed creation
+    /// (<see cref="WorldPrototype.ComposedFrom"/>) or one worn with a look's attachment choices.</returns>
     public static bool IsRigid(WorldPrototype creation, WorldLook? look = null) {
+        // A composed creation is no row of the document, whose rows are the catalog's templates by id: the stamp pool
+        // draws it as a form of its body, and draws its base there too, so a body changes between them as forms do.
+        if ((creation.ComposedFrom is not null) || (look?.Attachments is { Count: > 0 })) { return false; }
+
         return (Metadata(creation: creation).Rigid && ((look is null) || !creation.Rig.Follow(partDynamics: look.Motion.PartDynamics).HasPartMotion));
     }
 
