@@ -869,6 +869,16 @@ public static partial class WorldFactsVocabulary {
                 effectType: typeof(WorldEffect.ApplyRigidImpulse)
             ),
             new WorldFactsEffectArm(
+                compile: static (effect, ruleName, context) => WorldFactsCompiler.ResolveCarry(context: context, effect: ((WorldEffect.CarryBody)effect), ruleName: ruleName),
+                discriminator: "carryBody",
+                effectType: typeof(WorldEffect.CarryBody)
+            ),
+            new WorldFactsEffectArm(
+                compile: static (effect, ruleName, context) => WorldFactsCompiler.ResolveRelease(context: context, effect: ((WorldEffect.ReleaseCarried)effect), ruleName: ruleName),
+                discriminator: "releaseCarried",
+                effectType: typeof(WorldEffect.ReleaseCarried)
+            ),
+            new WorldFactsEffectArm(
                 compile: static (effect, ruleName, context) => WorldFactsCompiler.ResolveFieldPaint(
                     context: context,
                     effect: ((WorldEffect.PaintField)effect),

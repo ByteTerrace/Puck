@@ -340,6 +340,28 @@ including a pad press 1/64 s into its tick meeting that much later (`puck test
 worlds/debug/labs/strikes.puck --reproduce`). Places: `start`, and `ahead`, 2 m
 north facing it.
 
+### Fighting kit
+
+[fighting-kit.puck](fighting-kit.puck): the standard's fighting kit
+([fighting/](../../standard/fighting/fighting.puck)) on two Moths on the stage,
+each in her mech suit as a fighter (`fighterForm`): a light strike, a rotating
+heavy strike, an evade, a grab, a throw and a guard beside her own walk, jump
+and suit actions, and a carry point. Seat 1 fights on the keyboard (J light, K
+heavy, L evade, U grab and throw, I guard, from `fightingControls()`); every move
+is also `body.press <channel>`. Everything a hit does is the standard's rules:
+damage, a push, hitstop through each fighter's own clock (`fightTime`), and a
+guard graded by its press's time against the strike's contact, inside the
+three-tick parry window a parry, outside it a block. The tell: every windup
+runs on her dash hook, which leans her and burns her back pods over the strike's
+own startup. What to read: `body.state 1` for the struck Moth's `fightHealth`,
+`fightGrade` (0 hit, 1 block, 2 parry, 3 evaded), `fightGradeLead` and
+`fightTime`; `body.where` for `strike=` and, through a grab and a throw,
+`carrying=` and `carriedBy=`. Its `test` blocks prove a hit, a rotating strike,
+a near miss, a trade, an evade, a guard either side of the parry window by
+seven ten-thousandths of a second, and a grab then a throw (`puck test
+worlds/debug/labs/fighting-kit.puck --reproduce`). Places: `start`, and `ahead`,
+1.5 m north facing it.
+
 ### Companion
 
 [companion.puck](companion.puck): the standard companion

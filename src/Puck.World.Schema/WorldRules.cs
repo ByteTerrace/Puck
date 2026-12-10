@@ -188,6 +188,8 @@ public enum WorldRuleRefusal : byte {
     KinematicsMalformed,
     [Refusal(door: "world.rule.compile", condition: "a '$fired:' channel does not spell '$fired:<bodyRef>:<channel>:tick|time' with a channel the document declares", kind: RefusalKind.Verdict)]
     FiredMalformed,
+    [Refusal(door: "world.rule.compile", condition: "a 'releaseCarried' effect authors a launch that is not finite or a negative launchSeconds", kind: RefusalKind.Verdict)]
+    CarryMalformed,
     [Refusal(door: "world.rule.compile", condition: "a '$record:', '$recordFind:', '$recordCount:' or '$recordFree:' channel does not spell its body reference, then a pool and the slot, key field, value and field its read names as cell names and literals", kind: RefusalKind.Verdict)]
     IdentityRecordReadMalformed,
     [Refusal(door: "world.rule.compile", condition: "an '$inGroup:' channel does not spell '$inGroup:<bodyRef>:<group>' with a group id", kind: RefusalKind.Verdict)]
@@ -236,4 +238,7 @@ public enum WorldRuleEffectRefusal : byte {
 
     [Refusal(door: "world.rule.effect", condition: "an 'applyRigidImpulse' effect's magnitude cell is absent, or the resulting impulse is not representable or exceeds the world's declared rigid speed ceiling", kind: RefusalKind.Verdict)]
     RigidImpulseOutOfRange,
+
+    [Refusal(door: "world.rule.effect", condition: "a 'carryBody' or 'releaseCarried' effect is refused by the population's carry check (no carry facet, out of reach, already carrying, nothing carried, a released pose that penetrates, a launch over the rigid speed ceiling), or names a body another carry of the firing names", kind: RefusalKind.Verdict)]
+    CarryRefused,
 }

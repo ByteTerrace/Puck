@@ -28,25 +28,46 @@ public sealed partial class WorldBody {
         : null
     );
 
-    /// <summary>Attempts to begin carrying <paramref name="target"/>: this body's kit must author a carry facet,
-    /// <paramref name="target"/> must carry a rigid kit facet neither body may already be a party to another carry
-    /// relationship, <paramref name="target"/> must sit within the carrier's own live-scaled reach, and
-    /// <paramref name="target"/>'s own live-scaled <see cref="RigidMass"/> must not exceed the carrier's own
-    /// live-scaled carry ceiling (<see cref="FixedWorldCarry.MaxCarryMass"/> × this body's Scale³, the same mass law
-    /// <see cref="ScaleRigid"/> derives against). On success <paramref name="target"/>'s rigid velocity is zeroed
-    /// (its own integration is suspended — <see cref="FollowCarrier"/> takes over every tick) and it wakes from
-    /// rest.</summary>
+    /// <summary>Attempts to begin carrying <paramref name="target"/> (<see cref="CanBeginCarry"/>), and on success
+    /// zeroes <paramref name="target"/>'s rigid velocity (its own integration or step is suspended —
+    /// <see cref="FollowCarrier"/> takes over every tick), ends any strike it held and wakes it from rest.</summary>
     /// <param name="target">The candidate body to pick up.</param>
     /// <param name="targetIndex">The candidate's population index.</param>
     /// <param name="selfIndex">This body's own population index — refuses carrying itself.</param>
     /// <param name="reason">The refusal, by name, on failure; empty on success.</param>
     internal bool TryBeginCarry(WorldBody target, int targetIndex, int selfIndex, out string reason) {
+        if (!CanBeginCarry(reason: out reason, selfIndex: selfIndex, target: target, targetIndex: targetIndex)) { return false; }
+
+        m_carryingIndex = targetIndex;
+        target.NotifyPopulationWake();
+        target.m_carriedByIndex = selfIndex;
+        target.m_rigidVelocity = FixedVector3.Zero;
+        target.m_angularVelocity = FixedVector3.Zero;
+        target.m_resting = false;
+        target.m_restingHoldTicks = 0UL;
+        // A carried body takes no step, so a strike it held would hang in the air with its clock stopped: the carry ends it.
+        target.m_strike = default;
+        return true;
+    }
+    /// <summary>Returns whether this body could begin carrying <paramref name="target"/>, changing nothing: this body's
+    /// kit must author a carry facet, <paramref name="target"/> must have a collider, neither body may already be a party
+    /// to another carry relationship, <paramref name="target"/> must sit within the carrier's own live-scaled reach, and
+    /// a rigid <paramref name="target"/>'s own live-scaled <see cref="RigidMass"/> must not exceed the carrier's own
+    /// live-scaled carry ceiling (<see cref="FixedWorldCarry.MaxCarryMass"/> × this body's Scale³, the same mass law
+    /// <see cref="ScaleRigid"/> derives against). A kinematic target (a walker) has no rigid mass and weighs nothing
+    /// against the ceiling; its reach still bounds it.</summary>
+    /// <param name="target">The candidate body to pick up.</param>
+    /// <param name="targetIndex">The candidate's population index.</param>
+    /// <param name="selfIndex">This body's own population index — refuses carrying itself.</param>
+    /// <param name="reason">The refusal, by name, on failure; empty on success.</param>
+    /// <returns><see langword="true"/> when the carry may begin.</returns>
+    internal bool CanBeginCarry(WorldBody target, int targetIndex, int selfIndex, out string reason) {
         if (m_carry is not { } carry) {
             reason = "its kit carries no carry facet";
             return false;
         }
-        if (!target.IsRigid) {
-            reason = $"body:{targetIndex} carries no rigid kit facet";
+        if (target.m_collider is null) {
+            reason = $"body:{targetIndex} has no collider to carry";
             return false;
         }
         if (targetIndex == selfIndex) {
@@ -100,13 +121,6 @@ public sealed partial class WorldBody {
             return false;
         }
 
-        m_carryingIndex = targetIndex;
-        target.NotifyPopulationWake();
-        target.m_carriedByIndex = selfIndex;
-        target.m_rigidVelocity = FixedVector3.Zero;
-        target.m_angularVelocity = FixedVector3.Zero;
-        target.m_resting = false;
-        target.m_restingHoldTicks = 0UL;
         reason = "";
         return true;
     }
@@ -143,21 +157,52 @@ public sealed partial class WorldBody {
         return ((probePosition != m_position) || resolution.Unproved);
     }
 
-    /// <summary>Ends this body's active carry, handing <paramref name="target"/> back to the rigid solver with this
-    /// body's own current world velocity (<see cref="ApproximateWorldVelocity"/>) — a released body leaves with the
-    /// carrier's motion rather than snapping to rest. A no-op (never a refusal) when this body carries nothing;
-    /// there is nothing a retry could change about "already released".</summary>
+    /// <summary>Ends this body's active carry, handing <paramref name="target"/> back to its own motion with this
+    /// body's own current world velocity (<see cref="ApproximateWorldVelocity"/>) plus <paramref name="launch"/> turned
+    /// by this body's facing (<see cref="LaunchVelocity"/>): a released body leaves with the carrier's motion rather
+    /// than snapping to rest, and a thrown one with the throw. A rigid target takes the sum as its rigid velocity; a
+    /// kinematic one takes it split along its up into its vertical and planar velocity, the launch's planar part riding
+    /// as an overlay for <paramref name="launchTicks"/> when that is positive. A no-op (never a refusal) when this body
+    /// carries nothing; there is nothing a retry could change about "already released".</summary>
     /// <param name="target">The carried body — the caller resolves it from <see cref="Carrying"/>.</param>
-    internal void EndCarry(WorldBody target) {
+    /// <param name="launch">The launch velocity in this body's frame, in metres a second; zero for a plain release.</param>
+    /// <param name="launchTicks">How long a kinematic target's planar launch rides, in engine ticks.</param>
+    internal void EndCarry(WorldBody target, FixedVector3 launch = default, ulong launchTicks = 0UL) {
         if (m_carryingIndex < 0) {
             return;
         }
 
+        var carried = ApproximateWorldVelocity();
+        var thrown = m_orientation.Rotate(vector: launch);
+
         target.m_carriedByIndex = -1;
-        target.m_rigidVelocity = ApproximateWorldVelocity();
         target.m_angularVelocity = FixedVector3.Zero;
         m_carryingIndex = -1;
+        if (target.IsRigid) {
+            target.m_rigidVelocity = (carried + thrown);
+            return;
+        }
+
+        target.m_rigidVelocity = FixedVector3.Zero;
+        if (launchTicks == 0UL) {
+            target.SplitVelocity(resetVerticalRemainder: true, velocity: (carried + thrown));
+        } else {
+            var up = target.m_up;
+            var rise = (up * FixedVector3.Dot(left: thrown, right: up));
+
+            target.SplitVelocity(resetVerticalRemainder: true, velocity: (carried + rise));
+            target.m_overlayVelocity = (thrown - rise);
+            target.m_overlayRemaining = launchTicks;
+            target.m_overlayAccumulator.Reset();
+        }
+        if (target.m_verticalVelocity > FixedQ4816.Zero) { target.m_grounded = false; }
+        target.NotifyPopulationWake();
     }
+    /// <summary>Returns the velocity a carried rigid target would leave with on a release launched by
+    /// <paramref name="launch"/>, so a release is judged against the world's rigid speed ceiling before it lands.</summary>
+    /// <param name="launch">The launch velocity in this body's frame, in metres a second.</param>
+    /// <returns>This body's world velocity plus the launch turned by its facing.</returns>
+    internal FixedVector3 LaunchVelocity(FixedVector3 launch) => (ApproximateWorldVelocity() + m_orientation.Rotate(vector: launch));
     /// <summary>Clears this body's own <see cref="Carrying"/> without touching any other body — the carrier-side
     /// half of an orphaned relationship's cleanup (its target went inactive, lost its rigid facet, or the mirror
     /// otherwise broke), applied by <see cref="WorldPopulation"/>'s per-tick sweep rather than

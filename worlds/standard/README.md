@@ -275,6 +275,21 @@ World settings (light, air, floor, gravity, bodies, spawn points) are never a pl
 The Moth is the gallery's avatar ([`../gallery/avatars/moth/`](../gallery/avatars/moth/contract.puck)), with three
 power suits worn from the equipment kit below; the plain walker (`walker.puck`) is a one-form avatar on the same module.
 
+## Fighting
+
+[`fighting/`](fighting/fighting.puck) is the fighting kit: a fighter is a player form whose action list adds the kit's
+moves ([`fighting/moves.puck`](fighting/moves.puck)'s `fighterForm`, a library): a light strike, a heavy strike that
+swings round the body, an evade, a grab, a throw and a guard, each on its own channel, each strike the engine's
+(`strike`), its windup on a `tell` timer the avatar's rig and look animate. The document
+[`fighting/fighting.puck`](fighting/fighting.puck) declares the channels, the fighter's registers and the tuning, and
+holds what a meeting does as rules a world overrides by name: a hit's damage, push and hitstop (through each body's
+own clock, `bodies.localTimeRate: fightTime`), an evade's window, a guard graded by its press's time against the
+contact (`fired(…)` against `strike(each, …)`: a parry inside `fightParryTicks`, a block outside it), a grab that
+picks up the fighter it meets (`carryBody`) and a throw that releases and launches it in one operation
+(`releaseCarried`). [`contexts/fighting.puck`](contexts/fighting.puck)'s `fightingControls()` binds the moves to the
+keyboard beside the on-foot page. The fighting-kit lab proves it
+([`../debug/labs/fighting-kit.puck`](../debug/labs/fighting-kit.puck)).
+
 ## Equipment
 
 [`equipment/`](equipment/README.md) is the kit a creation is dressed from: the equipment slots (`slots.puck`) and the

@@ -242,7 +242,14 @@ Puck.World extends the rule compiler the way any host does (see
   (`worlds/standard/fighting/`, proven in `worlds/debug/labs/fighting-kit.puck`).
   Its key family answers `$pair:`. Its effect arms cover body motion and
   impulses (`setVerticalVelocity`, `scaleVerticalVelocity`, `planarImpulse`,
-  `applyRigidImpulse`), `startTimer`, `designate`, `emitCue`,
+  `applyRigidImpulse`), carrying (`carryBody(key:, targetKey:)` picks a body up
+  by the relationship `body.carry` begins, a walker as well as a rigid prop, and
+  `releaseCarried(key:, launch:, launchSeconds:)` lets it go and launches it in
+  one operation: the carrier's velocity plus `launch` in the carrier's frame, a
+  walker's planar part riding as an overlay for `launchSeconds`, with no launch
+  the plain release; either refuses whole with
+  `WorldRuleEffectRefusal.CarryRefused`, so a refused throw leaves the body held),
+  `startTimer`, `designate`, `emitCue`,
   `pose` and `poseCell`, `paintField`, placement and HUD panel upserts and
   removals, `editState`, `setIdentityFact`, `setBodyState`, `holdProducer` and
   `releaseProducer`, and `save`. `editState(key: $each, state: lampWarmth, value:
