@@ -28,7 +28,7 @@ host {
 let player = 1
 
 bodies {
-  capacity: tideEntities + 1
+  capacity: tideEntities + tideShots + 1
   localSeats: 1
   networkPlayers: 0
   seatSpawns [view]

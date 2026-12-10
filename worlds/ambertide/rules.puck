@@ -157,6 +157,16 @@ let tideKinds = [
 ]
 // How many cells a works runs south: its door opens onto the cell past the middle of that side.
 let tideWorksDeep = filter(tideKinds, kind => kind.code == 4)[0].deep
+// The kinds the seat places: the ones its pool holds more of than its opening base stands.
+let tidePlaced = filter(tideKinds, kind => kind.code == 2 or kind.code == 5)
+// Whether a structure may stand on a cell: clear turf on a headland's top, with nothing built or standing on it.
+function tideSiteClear(n) = (tideGround[n] >= 160) and
+  (tideBlock[n] == 0) and
+  (tideBuilt[n] == 0) and
+  (tideUnitAt[n] == 0)
+// The shots: how many bodies fly them, and how many ticks one flies before it is put away.
+let tideShots = 10
+let tideShotTicks = 11
 // The kinds a works makes: every unit that walks.
 let tideMade = filter(tideKinds, kind => kind.code >= 11 and kind.code <= 13)
 // A court's free entity of a kind, the lowest numbered, or 0 when every one stands.
@@ -444,7 +454,15 @@ template tideState(player = 1) {
 
   // The seat: the cell under its pointer (-1 for none), whether its buttons are down, the cell a drag began on, and
   // the box a finished drag picks within, by column and row, for the one tick it picks.
-  table tideSeat capacity(16) bounds(-1..100000) {
+  table tideSeat capacity(24) bounds(-1..100000) {
+    // The structure kind the seat is placing (0 for none), what its cursor shows (0 a plain cell, 1 a site that will
+    // take the structure, 2 one that will not), 1 for the one tick a press asks to place it, and whether each of its
+    // place buttons is down.
+    placing = 0
+    mark = 0
+    place = 0
+    place2 = 0
+    place5 = 0
     hover = -1
     pickDown = 0
     orderDown = 0
@@ -464,6 +482,34 @@ template tideState(player = 1) {
   slot tideCall: Text = "The ebb"
   slot tideCountdown = 0 bounds(0..100000)
   slot tidePicks = 0 bounds(0..1000)
+  // Where the seat's cursor is drawn: the middle of the cell under the pointer, on its ground.
+  slot tideCursorX: Fixed = 0
+  slot tideCursorY: Fixed = 0
+  slot tideCursorZ: Fixed = 0
+  // A structure being raised from the seat's order: its number, its north-west cell, and its kind while it waits.
+  table tideRaising capacity(3) bounds(0..100000) {
+    entity = 0
+    cell = 0
+    pending = 0
+  }
+  // The shots: the body the next one flies with, the cell it leaves from, whether that cell is on a headland, and 1
+  // while one waits to be launched; the point it flies to; and, by shot body, the tick it is put away at.
+  table tideShot capacity(4) bounds(0..100000) {
+    next = tideEntities + 1
+    from = 0
+    high = 0
+    pending = 0
+  }
+  table tideShotTo: Fixed capacity(3) {
+    x = 0
+    y = 0
+    z = 0
+  }
+  table tideShotUntil capacity(tideShots) bounds(0..1000000000) {
+    for s in range(1, tideShots + 1) {
+      $"{tideEntities + s}" = 0
+    }
+  }
 }
 
 // Stands unit `e` of `court` on `cell` at full strength. It is set down from just over the headlands' height and lands
@@ -660,6 +706,11 @@ template tideRules(player = 1) {
     local hover = (pointed >= 0) ? pointed : under
     when tideSeat.hover != hover
     tideSeat.hover = hover
+    if hover >= 0 {
+      tideCursorX = tideCentreX(hover)
+      tideCursorY = tideGround[hover] * 0.01
+      tideCursorZ = tideCentreZ(hover)
+    }
   }
   // The pick button: a press marks where a drag begins, and its release picks the seat's own units in the box from
   // there to the pointer, which for a click is one cell.
@@ -669,7 +720,11 @@ template tideRules(player = 1) {
     local from = tideSeat.dragFrom
     when held != tideSeat.pickDown
     tideSeat.pickDown = held
-    if held {
+    if held and tideSeat.placing > 0 {
+      // While a structure is being placed the press places it, and begins no drag.
+      tideSeat.place = 1
+      tideSeat.dragFrom = -1
+    } else if held {
       tideSeat.dragFrom = hover
     } else if hover >= 0 and from >= 0 {
       tideSeat.x0 = minimum(tideX(hover), tideX(from))
@@ -718,12 +773,89 @@ template tideRules(player = 1) {
     )
     when held != tideSeat.orderDown
     tideSeat.orderDown = held
-    if held and hover >= 0 and picked > 0 {
+    if held and tideSeat.placing > 0 {
+      // While a structure is being placed the press lets it go.
+      tideSeat.placing = 0
+      tideSeat.mark = 0
+    } else if held and hover >= 0 and picked > 0 {
       tideAsk.entity = 0
       tideAsk.cell = hover
       tideAsk.spread = (picked <= 1) ? 0 : (picked <= 9) ? 1 : 2
       tideAsk.pending = 1
     }
+  }
+
+  // Placing a structure. A place button takes up a kind or puts it down again. While one is held the cursor shows
+  // whether the cells from the pointer east and south will take it: clear turf on a headland, with the amber to pay
+  // and a body free. A press on a site that will raises it there; it comes into use once its building time is up.
+  for kind in tidePlaced {
+    rule $"tide-place-button-{kind.name}" {
+      local held = channel(1, $"tidePlace{kind.code}") >= 0.5
+      when held != tideSeat[$"place{kind.code}"]
+      tideSeat[$"place{kind.code}"] = held
+      if held {
+        tideSeat.placing = (tideSeat.placing == kind.code) ? 0 : kind.code
+        tideSeat.mark = 0
+      }
+    }
+    rule $"tide-site-{kind.name}" {
+      local c = maximum(tideSeat.hover, 0)
+      local east = minimum(c + kind.wide - 1, tideCells - 1)
+      local south = minimum(c + (kind.deep - 1) * tideSize, tideCells - 1)
+      local far = minimum(c + (kind.deep - 1) * tideSize + kind.wide - 1, tideCells - 1)
+      local fits = (tideSeat.hover >= 0) and (tideX(c) + kind.wide <= tideSize) and (tideZ(c) + kind.deep <= tideSize)
+      local ok = (
+        fits and
+        tideSiteClear(c) and
+        tideSiteClear(east) and
+        tideSiteClear(south) and
+        tideSiteClear(far) and
+        (tideStock[player] >= kind.cost) and
+        (tideFree(player, kind.code) > 0)
+      )
+      when tidePhase == 3 and tideSeat.placing == kind.code
+      if tideSeat.place == 1 and ok {
+        tideRaising.entity = tideFree(player, kind.code)
+        tideRaising.cell = c
+        tideRaising.pending = kind.code
+        tideStock[player] += 0 - kind.cost
+        tideSeat.placing = 0
+        tideSeat.mark = 0
+      } else if ok and tideSeat.mark != 1 {
+        tideSeat.mark = 1
+      } else if not ok and tideSeat.mark != 2 {
+        tideSeat.mark = 2
+      }
+    }
+    rule $"tide-raised-{kind.name}" {
+      // A sweep of the bodies, since it poses one: an entity's number is its body's index.
+      forEach: $bodies
+      local cell = tideRaising.cell
+      when tideRaising.pending == kind.code and tideNumber[$each] == tideRaising.entity
+      tideAlive[$each] = 1
+      tideHealth[$each] = tideHealthMax[$each]
+      tideAt[$each] = cell
+      tideHurt[$each] = 0
+      tideFoe[$each] = -1
+      tideReady[$each] = $tick + kind.time
+      $"tideFoeOf{3 - player}"[$each] = 1
+      for dz in range(0, kind.deep) {
+        for dx in range(0, kind.wide) {
+          tideBuilt[cell + dz * tideSize + dx] = tideNumber[$each]
+        }
+      }
+      poseCell(
+        key: `each`,
+        topology: tideGrid,
+        expression: cell,
+        offset: [(kind.wide - 1) * shoreCell / 2, shoreTop, (kind.deep - 1) * shoreCell / 2]
+      )
+      tideRaising.pending = 0
+    }
+  }
+  rule "tide-place-done" {
+    when tideSeat.place == 1
+    tideSeat.place = 0
   }
 
   // The make buttons: a press asks the seat's works for one more of a kind.
@@ -769,9 +901,9 @@ template tideRules(player = 1) {
       when tideAsk.pending == 1 and ((tideNextSlot % length(tideOrderSlots)) + 1) == k
       transform boardCombine(row: tideGoals[k], operation: Clear)
       for step in tideGatherSteps {
-        if maximum(absolute(step[0]), absolute(step[1])) <= spread and (tideX(cell) + step[0]) >= 0 and (tideX(
-            cell
-          ) + step[0]) < tideSize and (tideZ(cell) + step[1]) >= 0 and (tideZ(cell) + step[1]) < tideSize {
+        if maximum(absolute(step[0]), absolute(step[1])) <= spread and (tideX(cell) + step[0]) >= 0 and (
+            tideX(cell) + step[0]
+          ) < tideSize and (tideZ(cell) + step[1]) >= 0 and (tideZ(cell) + step[1]) < tideSize {
           tideGoals[k][cell + step[1] * tideSize + step[0]] = 1
         }
       }
@@ -1020,13 +1152,9 @@ template tideRules(player = 1) {
     forEach: tideAt
     local at = tideAt[$each]
     local left = maximum(0, tideHealth[$each] - 9)
-    when (tidePhase == 3 and
-      tideAlive[$each] == 1 and
-      tideIs[$each] >= 11 and
-      tideIs[$each] <= 13 and
-      at >= 0 and
-      (tideGround[at] + tideAwash + 8) < tideWaterCm and
-      $tick >= tideSoak[$each])
+    when tidePhase == 3 and tideAlive[$each] == 1 and tideIs[$each] >= 11 and tideIs[$each] <= 13 and at >= 0 and (
+        tideGround[at] + tideAwash + 8
+      ) < tideWaterCm and $tick >= tideSoak[$each]
     maxFirings: 8
     tideHealth[$each] = left
     tideHurt[$each] = 1 - (left * 1.0) / tideHealthMax[$each]
@@ -1108,12 +1236,9 @@ template tideRules(player = 1) {
     }
   }
   rule "tide-foe-raid" {
-    when (tidePhase == 3 and
-      tideStage == tideEbb and
-      tideFoeRaided != tideCount and
-      tideCount >= 1 and
-      ($tick + tideEbbTicks - 600) >= tideStageUntil and
-      (tideStanding(2, 12) + tideStanding(2, 13)) >= 6)
+    when tidePhase == 3 and tideStage == tideEbb and tideFoeRaided != tideCount and tideCount >= 1 and (
+        $tick + tideEbbTicks - 600
+      ) >= tideStageUntil and (tideStanding(2, 12) + tideStanding(2, 13)) >= 6
     tideFoeRaided = tideCount
     tideFoeOrder = tideRaidField
   }
@@ -1159,6 +1284,52 @@ template tideRules(player = 1) {
       }
     }
   }
+  // A blow is seen: the tick after a body strikes, a shot leaves the cell it stands on for where its foe stands. One
+  // shot leaves a tick, on the next of the shot bodies in turn, from over a headland or over the flats as the striker
+  // stands, and each is put away when its flight is up.
+  rule "tide-shoot" {
+    forEach: tideAt
+    local at = tideAt[$each]
+    when (tideShot.pending == 0 and
+      tideAlive[$each] == 1 and
+      tideDamage[$each] > 0 and
+      tideFoe[$each] >= 0 and
+      (tideStruck[$each] + 1) == $tick and
+      at >= 0)
+    maxFirings: 1
+    tideShot.from = at
+    tideShot.high = (tideGround[at] > 90) ? 1 : 0
+    tideShotTo.x = bodyPosition(cell, tideFoe, $each, x)
+    tideShotTo.y = bodyPosition(cell, tideFoe, $each, y) + 0.9
+    tideShotTo.z = bodyPosition(cell, tideFoe, $each, z)
+    tideShot.pending = 1
+  }
+  for high in [0, 1] {
+    rule $"tide-shot-off-{high}" {
+      forEach: $bodies
+      when tideShot.pending == 1 and tideShot.high == high and bodyIndex(each) == tideShot.next
+      poseCell(key: `each`, topology: tideGrid, expression: tideShot.from, offset: [0, 1.3 + high * shoreTop, 0])
+      designate(
+        key: $each,
+        kind: Point,
+        register: "shot",
+        pointX: tideShotTo.x,
+        pointY: tideShotTo.y,
+        pointZ: tideShotTo.z
+      )
+      tideShotUntil[$each] = $tick + tideShotTicks
+      tideShot.next = (tideShot.next >= tideEntities + tideShots) ? tideEntities + 1 : tideShot.next + 1
+      tideShot.pending = 0
+    }
+  }
+  rule "tide-shot-home" {
+    forEach: $bodies
+    when tideShotUntil[$each] > 0 and $tick >= tideShotUntil[$each]
+    tideShotUntil[$each] = 0
+    designate(key: $each, kind: Clear, register: "shot")
+    poseCell(key: `each`, topology: tideGrid, expression: 0, offset: [0, shoreReserve + 3, 0])
+  }
+
   // A striker's turret follows the body it last struck, and its fire shows for a few ticks.
   rule "tide-track" {
     forEach: tideAt
@@ -1220,6 +1391,7 @@ template tideRules(player = 1) {
 template tideKits() {
   targetRegisters [
     { name: "order", maximumRange: 1000, maximumHalfAngleDegrees: 180, requiresLineOfSight: false }
+    { name: "shot", maximumRange: 1000, maximumHalfAngleDegrees: 180, requiresLineOfSight: false }
   ]
   bodyMotionPrograms [
     {
@@ -1229,7 +1401,15 @@ template tideKits() {
       target: designated(register: "order")
       version: "puck.body.program.v1"
     }
+    {
+      kind: Producer
+      name: "tideFly"
+      operations [SenseNearestInCone, ProduceSteeringIntent, FaceSensorTarget]
+      target: designated(register: "shot")
+      version: "puck.body.program.v1"
+    }
   ]
+  looks [stillLook("tide-shot", creation(prototypeId: "tide-shot"))]
   kits: concat(
     map(
       filter(tideKinds, kind => kind.speed > 0),
@@ -1262,6 +1442,45 @@ template tideKits() {
         collider: capsule(endpoint: [0, 1.5, 0], radius: 0.6)
         motion: stillMotion
       }
+      // A shot: a weightless body that hovers where it is put and flies level, fast, at the point it is given.
+      {
+        name: "tide-shot"
+        bodyMotionProgram: "walk"
+        mass: 0
+        motion {
+          upTurn: floatTurn
+          holds [
+            {
+              name: "hover"
+              bond: Free
+              hold: Lift
+              forward: Heading
+              lift: 1
+              speed: 42
+              gravity: standardGravity
+              thrust: 1
+            }
+          ]
+          moveFrame: World
+          shaping [{ along { engage: 4000, release: 4000 }, turnScale: 1 }]
+          speed { value: 42 }
+          stepHeight: 0
+          turn { falloff: 1, maxPitch: 1.5, pitchRate: 0, rate: 30 }
+        }
+        producers {
+          tideFly {
+            channels {}
+            scalars {
+              approach: 1
+              approachAltitudeGain: 0
+              standoffRadius: 0.5
+              orbit: 0
+              inwardGain: 3
+              turnScale: 3
+            }
+          }
+        }
+      }
     ]
   )
 }
@@ -1279,6 +1498,30 @@ template tidePlacements(looks, player = 1) {
       occupancy: tidePick
       topology: tideGrid
       surface: shoreTop / 2
+    }
+  }
+  // The seat's cursor: a frame on the cell under the pointer, moved by the cursor's slots; while a structure is being
+  // placed it shows whether the site will take it.
+  placement "tide-cursor" {
+    prototype: "tide-cursor"
+    position [0, 0, 0]
+    shift {
+      x: "state.tideCursorX"
+      y: "state.tideCursorY"
+      z: "state.tideCursorZ"
+    }
+    respond [
+      { when: state(state: tideSeat, key: mark, comparison: Equal, value: 1), prototypeId: "tide-cursor-yes" }
+      { when: state(state: tideSeat, key: mark, comparison: Equal, value: 2), prototypeId: "tide-cursor-no" }
+    ]
+  }
+  // The shot bodies, authored before the entities so the population numbers them after: a shot's body index is past
+  // every entity's.
+  for s in range(0, tideShots) {
+    placement $"tide-shot-{s}" {
+      prototype: "tide-shot"
+      position [(s - 5) * 2, shoreReserve + 3, -20]
+      inhabit: pointInhabit(kit: "tide-shot", look: "tide-shot", source: producer(name: "tideFly"))
     }
   }
   // The amber: a drift a cell wherever the ebb left some, the larger the more lies there.
@@ -1379,8 +1622,60 @@ template tideAmberPrototypes() {
   }
 }
 
-// The marks the seat draws: the ring under a picked unit, and the nothing it shows otherwise.
+// The seat's cursor: four corner pieces of a frame a cell wide, lying just over the ground, in `color`.
+template tideCursorPrototype(id, color, glow) {
+  prototype $"{id}" {
+    document {
+      name: id
+      schema: "puck.creation.v2"
+      palette [{ color: color, roughness: 0.4, emissive: glow, castsShadow: false }]
+      for (corner, i) in [[-1, -1], [1, -1], [1, 1], [-1, 1]] {
+        shape Box $"along-{i}" {
+          material: 0
+          position [corner[0] * 0.66, 0.07, corner[1] * 0.92]
+          scale [0.3, 0.035, 0.045]
+        }
+        shape Box $"across-{i}" {
+          material: 0
+          position [corner[0] * 0.92, 0.07, corner[1] * 0.66]
+          scale [0.045, 0.035, 0.3]
+        }
+      }
+    }
+  }
+}
+// A shot: a short bright bolt that flies point first.
+template tideShotPrototype() {
+  prototype "tide-shot" {
+    document {
+      name: "tide-shot"
+      schema: "puck.creation.v2"
+      palette [
+        { color: "#FFF3C4", roughness: 0.3, emissive: 9000, castsShadow: false }
+        { color: "#FF9A4A", roughness: 0.4, emissive: 2600, castsShadow: false }
+      ]
+      shape Capsule "core" {
+        material: 0
+        position [0, 0, 0.1]
+        rotation: rotate([1, 0, 0], 90)
+        scale [0.05, 0.5, 0.05]
+      }
+      shape Capsule "wake" {
+        material: 1
+        position [0, 0, 0.5]
+        rotation: rotate([1, 0, 0], 90)
+        scale [0.075, 0.8, 0.075]
+      }
+    }
+  }
+}
+
+// The marks the seat draws: its cursors, its shots, the ring under a picked unit, and the nothing it shows otherwise.
 template tideMarkPrototypes() {
+  tideCursorPrototype("tide-cursor", "#F4EBCB", 60)
+  tideCursorPrototype("tide-cursor-yes", "#7CF0A0", 260)
+  tideCursorPrototype("tide-cursor-no", "#FF6B5A", 260)
+  tideShotPrototype()
   prototype "tide-none" {
     document {
       name: "tide-none"
@@ -1440,11 +1735,22 @@ let tideActions = [
     scale: 1
     sources ["keyboard.c", "gamepad.rightShoulder"]
   }
+  { channel: "tidePlace2", id: "place-mill", label: "Mill", scale: 1, sources ["keyboard.b"] }
+  {
+    channel: "tidePlace5"
+    id: "place-sentinel"
+    label: "Sentinel"
+    scale: 1
+    sources ["keyboard.v", "gamepad.leftShoulder"]
+  }
 ]
 template tidePlay() {
   bindingOverlays [overheadControls(actions: tideActions)]
 
-  channels: map(tideMade, kind => { composition: true, name: $"tideMake{kind.code}", shape: Binary })
+  channels: concat(
+    map(tideMade, kind => { composition: true, name: $"tideMake{kind.code}", shape: Binary }),
+    map(tidePlaced, kind => { composition: true, name: $"tidePlace{kind.code}", shape: Binary })
+  )
 
   commands [
     {
@@ -1486,7 +1792,7 @@ template tidePlay() {
     panels [
       {
         id: "tide-status"
-        rect { x: 0.012, y: 0.02, width: 0.27, height: 0.13 }
+        rect { x: 0.012, y: 0.02, width: 0.27, height: 0.16 }
         layer: Over
         style: Panel
         elements [
@@ -1515,8 +1821,15 @@ template tidePlay() {
             id: "works"
             kind: Text
             style: Dim
-            rect { x: 0.04, y: 0.77, width: 0.92, height: 0.17 }
+            rect { x: 0.04, y: 0.62, width: 0.92, height: 0.14 }
             template: "Z gleaner {state.tideQueue1.11}   X lancer {state.tideQueue1.12}   C bulwark {state.tideQueue1.13}"
+          }
+          {
+            id: "sites"
+            kind: Text
+            style: Dim
+            rect { x: 0.04, y: 0.81, width: 0.92, height: 0.14 }
+            template: "V sentinel 120   B mill 150   then pick a clear site"
           }
         ]
       }
