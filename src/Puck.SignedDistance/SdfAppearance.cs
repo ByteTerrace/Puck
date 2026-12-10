@@ -260,7 +260,11 @@ public sealed class SdfAppearance {
     /// <returns>The vectors.</returns>
     public static int VectorsOf(IReadOnlyList<SdfMaterial> materials) {
         ArgumentNullException.ThrowIfNull(argument: materials);
-
+        return checked(((MaterialVectorsPerEntry * materials.Count) + TailVectorsOf(materials: materials)));
+    }
+    // The vectors a palette's materials take after their own rows: each paint's PaintVectorsPerEntry and its side table,
+    // and each shade program's code and parameters.
+    internal static int TailVectorsOf(IReadOnlyList<SdfMaterial> materials) {
         var paints = 0;
         var shades = 0;
 
@@ -269,7 +273,7 @@ public sealed class SdfAppearance {
             if (material.Shade is { } shade) { shades = checked((shades + ((shade.Words.Length + shade.ParameterWords.Length) / WordsPerVector))); }
         }
 
-        return checked((((MaterialVectorsPerEntry * materials.Count) + paints) + shades));
+        return checked((paints + shades));
     }
 
     /// <summary>The words a shade binding spans: two vectors (<see cref="WriteShadeBinding"/>).</summary>
