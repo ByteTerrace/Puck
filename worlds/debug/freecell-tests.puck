@@ -1,4 +1,4 @@
-// The FreeCell scenarios (../games/freecell.puck, ../games/patience-station.puck) on two game stations of their own
+// The FreeCell scenarios (../standard/games/cards/freecell.puck and station.puck) on two game stations of their own
 // (game-stations.puck's gameStationRoom), `one` showing FreeCell and `two` showing chess:
 // `puck test worlds/debug/freecell-tests.puck --reproduce`. Each station deals by itself, from its own seeded stream, once
 // FreeCell is shown. Piles are 0 to 3 the free cells, 4 to 7 the foundations and 8 to 15 the columns. What any one

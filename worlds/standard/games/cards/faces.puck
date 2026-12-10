@@ -1,7 +1,8 @@
 // The standard deck: 52 playing-card faces and a back as signed-distance creations, one prototype each
-// (`card-<suit>-<rank>`, suit c d h s, rank a 2 .. 10 j q k, and `card-back`). It is a library: import it
+// (`card-<suit>-<rank>`, suit c d h s, rank a 2 .. 10 j q k, and `card-back`). It is a library needing no game, as the
+// games need no faces (deck.puck holds the deck's rules-side vocabulary): import it
 //
-//   import "../standard/cards"
+//   import "../standard/games/cards/faces"
 //
 // and expand `cardDeckPrototypes(variant: "light")` inside the world's `prototypes` block, so the prototypes belong to
 // the importing document and its rows name them freely. Give each card body the look of its prototype: the faces bake
@@ -15,7 +16,7 @@
 // figures, and the rank and suit index share the suit's colour. `prefix` renames the prototypes (`card` by default), so
 // a world can carry both variants under two prefixes.
 
-import "mirror"
+import "../../mirror"
 
 // Playing card dimensions (standard 2.5" x 3.5" proportion)
 let cardHalfWidth = 0.88

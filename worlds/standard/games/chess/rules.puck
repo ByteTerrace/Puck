@@ -3,7 +3,7 @@
 // moves and a seated player's put-downs share) and a one-ply computer opponent searching the same rules. It needs nothing
 // else: no pieces (pieces.puck is the standard's set, imported beside it by a world that stands them) and no table (a
 // game station's chess, station.puck, is one presentation of it). One set of rules plays every game of a world at once,
-// as the patience games do (klondike.puck): a game is its place in the world's list of games (`$member` in every rule),
+// as the patience games do (../cards/klondike.puck): a game is its place in the world's list of games (`$member` in every rule),
 // each rule sweeps the games (`forEach: chessGameOf`, one cell a game) or every game's pieces
 // (`forEach: chessPieceCodeOf`, `$each` a piece), and each game's state is the member at its place of a family of rows
 // (`chessTurn[$member]`, `chessMoveOf[$member].from`, `chessBoard[$member]`), so a move at one game wakes and costs that

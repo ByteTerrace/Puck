@@ -281,11 +281,27 @@ others. Chess ([`games/chess/`](games/chess/)) is four:
 | [`types.puck`](games/chess/types.puck) | The vocabulary: `PieceKind`, `MoveKind`, `TurnColor`, for the world's own rows and rules (`slot promoteTo: PieceKind = Queen`). |
 | [`rules.puck`](games/chess/rules.puck) | The rules: every game's state, the judge (drawn or physical), the move and put-down doors, the fresh-game door and the computer opponent. It imports the vocabulary, so the world has it too. |
 | [`pieces.puck`](games/chess/pieces.puck) | The Staunton set in miniature (`chessPiecePrototypes`), each side's body and trim the world's palette entries. |
-| [`station.puck`](games/chess/station.puck) | Chess on the game station: the board painted on the glass, the pieces stood by its holodeck, and the chairs' play. It composes the rules and the pieces, and the world imports the rules beside it. |
+| [`station.puck`](games/chess/station.puck) | Chess on the game station: the board painted on the glass, the pieces stood by its holodeck, and the chairs' play. It imports the rules and the pieces, so a world importing it has both. |
 
 A world that only plays imports `rules` and judges a drawn board (`chessJudge(digital: true)`); one that only shows
 pieces imports `pieces`; one that stands its own pieces under the rules imports both. Each library's header shows the
 templates it expands and the order its rules run in.
+
+The card games ([`games/cards/`](games/cards/)) share one deck:
+
+| Library | What it hands a world |
+|---|---|
+| [`deck.puck`](games/cards/deck.puck) | The deck every card game shares: `Suit`, each card's rank and suit (`cardDeckState`, once a world), `cardKey`, and the patterns games match runs with (`cardPatterns`, once a world). |
+| [`faces.puck`](games/cards/faces.puck) | The deck's art: 52 faces and a back as creations (`cardDeckPrototypes`), in a light or dark variant. No game needs it. |
+| [`klondike.puck`](games/cards/klondike.puck) | Klondike over the deck: its tables (`klondikeTable`, each playing while 1), each table's mailbox and piles, and its rules. |
+| [`freecell.puck`](games/cards/freecell.puck) | FreeCell over the deck, shaped as Klondike is (`freecellTable`). |
+| [`solitaire.puck`](games/cards/solitaire.puck) | Both games on one set of tables, each table showing one (`solitaireTable`), with the console's commands. |
+| [`station.puck`](games/cards/station.puck) | Patience on the game station: the layout on the glass, the cards a holodeck pool, and the near chair's play. It brings the collection. |
+
+A world playing one game imports that game alone and expands the deck's state and patterns beside the game's
+([`../debug/patience-alone-tests.puck`](../debug/patience-alone-tests.puck) plays both that way, each on tables of its
+own); one showing cards with no game imports `faces`; the game station's patience imports `station`. A new card game
+builds on `deck.puck` as these two do: its own tables row, its own mailbox, and the deck's rows and patterns.
 
 ## The documents
 
@@ -432,7 +448,7 @@ over `architecture.puck`'s `faceFill` and `faceText`, which the gallery's consol
 `gameStationTokenBlank`, a creation that shows nothing for a placement a game needs but draws none. Every station
 of a world plays one set of rules (`gameStationRules`, each rule sweeping the stations), and its state is a cell
 under its place in the world's list or its member of a family of rows. A game draws itself on a station from its own
-state: `games/chess/station.puck` and `../games/patience-station.puck`. `holodeck.puck` is a pool of bodies a board materializes for the game it
+state: `games/chess/station.puck` and `games/cards/station.puck`. `holodeck.puck` is a pool of bodies a board materializes for the game it
 shows and releases when the game changes or ends: each body an inhabited placement admitted by its pool's one cell
 (`holodeckShown`, written through `holodeckShow`, so a game switch is one write) and counted by its own (`holodeckLive`,
 written through `holodeckSet`), and posed once it exists (`holodeckStands`, `holodeckMark`),

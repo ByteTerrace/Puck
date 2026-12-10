@@ -129,7 +129,7 @@ template patienceState(stations) {
   let count = length(stations)
 
   for z in range(2, 9) {
-    pile $"klondikeDown{z}Of"[count] of solitaireCards capacity(z - 1)
+    pile $"klondikeDown{z}Of"[count] of cardDeck capacity(z - 1)
   }
   table patienceMarkerOf[count] as s capacity(2) {
     $"{stations[s].id}-cursor" = 0

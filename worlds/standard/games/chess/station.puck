@@ -5,10 +5,9 @@
 // over; the game is judged from where they settle, by the rules' physical judge, never by a second implementation. A
 // module library: what the world holds per station (each station's board placement and piece bodies, its board's paints)
 // and the one set of rules every station plays, which sweep the stations (`$member` a station's place in the world's
-// list) as the rules sweep their games, station i playing game i. A world imports the rules beside it, since it expands
-// the rules' templates too:
+// list) as the rules sweep their games, station i playing game i. Importing it brings the rules, the pieces and the
+// vocabulary with it, whose templates the world expands beside the station's:
 //
-//   import "../standard/games/chess/rules"
 //   import "../standard/games/chess/station"
 //   chessStationSet(stations: ss)                  // at the world's top level: the looks and the pieces' kit
 //   prototypes { gameStationPrototype(station: s, index: i, catalog: c, boardPanels: chessStationPanels(s, i))  chessStationPrototypes() }
@@ -94,7 +93,7 @@ let chessStationKinds = flatMap(
 // The slots a pawn starts in: the only pieces whose code, and so whose look, changes while their body stands.
 let chessStationPawnSlots = filter(range(0, 32), i => absolute(initialPieceCodes[i]) == 1)
 
-// The holodeck rows of the stations' pieces, apart from the patience cards' (patience-station.puck): each piece body's
+// The holodeck rows of the stations' pieces, apart from the patience cards' (../cards/station.puck): each piece body's
 // cells keyed by its placement, and each station's pool keyed by its place in the list.
 let chessHoloRows = { live: "chessLive", at: "chessAt", shown: "chessShown", since: "chessSince" }
 

@@ -1,0 +1,57 @@
+// The 52-card deck as a game's vocabulary and data, which every card game shares: the suits (`Suit`), each card's rank
+// and suit, and the patterns a game matches its piles against. A module library: a world imports it, or a game that
+// imports it (klondike.puck, freecell.puck), and expands the deck's state once whatever games share it:
+//
+//   import "../standard/games/cards/deck"
+//   state { world { cardDeckState() } }     // the deck's rows, once a world
+//   cardPatterns()                          // its patterns, once a world, for a game that matches runs
+//
+// A card is keyed 0 to 51 by suit * 13 + rank - 1 (`cardKey`), a rank running 1 (ace) to 13 (king). A suit's parity is
+// its colour: Spades and Clubs even and black, Hearts and Diamonds odd and red. The deck's faces are a separate library
+// (faces.puck), so a game played as cells alone needs no art, and a world showing cards needs no game.
+
+enum Suit {
+  Spades
+  Hearts
+  Clubs
+  Diamonds
+}
+
+// A card's key from its suit (a `Suit` ordinal) and its rank.
+function cardKey(suit, rank) = (suit * 13) + rank - 1
+
+// The deck's rows, expanded inside the world's `state.world` block once: the 52 cards (`cardDeck`, which a game's piles
+// hold), and each card's rank and suit keyed by the card.
+template cardDeckState() {
+  table cardDeck capacity(52) = range(0, 52)
+  table cardRank: Int domain(keysOf(row: cardDeck)) capacity(52) {
+    for i in range(0, 52) {
+      $"{i}" = (i % 13) + 1
+    }
+  }
+  table cardSuit: Int domain(keysOf(row: cardDeck)) capacity(52) {
+    for i in range(0, 52) {
+      $"{i}" = floor(i / 13)
+    }
+  }
+}
+
+// The deck's patterns, expanded at the world's top level once: a pile's length from a card to its end (matched with
+// `prefix`), and whether its cards from one on run down a rank at a time in alternating colours.
+template cardPatterns() {
+  pattern cardLength: Int {
+    value: "1"
+    symbols {
+      one = 1
+    }
+    match: any*
+  }
+  pattern cardRun: Int {
+    value: "1 + (cardRank[$token] == cardRank[$previous] - 1) * (cardSuit[$token] % 2 != cardSuit[$previous] % 2)"
+    symbols {
+      face = 1..2
+      next = 2
+    }
+    match: face next*
+  }
+}

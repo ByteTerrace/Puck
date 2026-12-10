@@ -4,22 +4,12 @@ Game rules a table imports, as libraries: each emits no document of its own,
 and a world expands its templates where the rows belong. The table, its pieces,
 looks, seats and presentation stay in the world that stands it.
 
-Chess is the standard's ([`../standard/games/chess/`](../standard/games/chess/)):
-its vocabulary, rules, pieces and game-station presentation are separate
-libraries a world composes as it needs ([the standard's games](../standard/README.md#games)).
-The games here move there as they become reusable modules.
-
-[`klondike.puck`](klondike.puck) and [`freecell.puck`](freecell.puck) are
-patience as rules over piles, each one template a world expands where it wants
-a game, which [`solitaire.puck`](solitaire.puck) collects and switches between.
-[`patience-station.puck`](patience-station.puck) draws them on the standard's
-game station ([`../standard/game-station.puck`](../standard/game-station.puck))
-from their own state: the deck's cards, a holodeck pool posed into the slots the
-piles name. The
-holodeck itself is the standard's
-([`../standard/holodeck.puck`](../standard/holodeck.puck)). The debug world's
-station ([`../debug/game-station.md`](../gallery/game-station.md)) is the worked
-example.
+Chess and the patience games are the standard's: chess in
+[`../standard/games/chess/`](../standard/games/chess/), and Klondike and FreeCell
+over one shared deck in [`../standard/games/cards/`](../standard/games/cards/).
+Each is a set of libraries a world composes as it needs
+([the standard's games](../standard/README.md#games)). The games here move there
+as they become reusable modules.
 
 Four hidden-information games, each the debug world's table and a fixture of
 the [disclosure plan](../../docs/plans/disclosure.md)'s noninterference

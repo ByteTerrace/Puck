@@ -126,47 +126,6 @@ Values: `plinthCream`, `plinthOchre`, `plinthTeal`, `plinthScreen`, `plinthBrass
 
 Values: `cameraBoom`.
 
-## cards.puck
-
-| Declaration | What it does |
-|---|---|
-| `courtRound(depth, cap)` | A figure layer's edge rounding: 0.9 of the layer's depth (courtRelief plus courtStep for each depth it stands in front of the shapes behind), never past 'cap', the most the layer's own outline can round. |
-| `courtMirrored(isLower, p)` | A court figure is two halves, the upper written out and the lower derived from it with 'isLower' 0 or 1 ('mirror.puck'): the Jack's lower half is the upper reflected across Y = 0, the Queen's and the King's the upper turned half way about Z, and each shape's rotation, a half turn about an axis in the plane, takes the axis a quarter turn about Z. |
-| `courtTurned(isLower, p)` |  |
-| `courtHalfRotation(isLower, q)` |  |
-| `frameRing(name, outer, inner, z, depth, material)` |  |
-| `cardFaceBorder()` |  |
-| `cardFaceOrnaments()` |  |
-| `courtField()` | The court field: the plate each court figure's layers stand on. |
-| `courtFaceBorder()` |  |
-| `cardBase(backMat)` |  |
-| `pathRim(name, contour, x, y, frame, flipped, z, depth, material)` | The rim of a mark drawn from a closed path: its outline stroked by the rim width, whose inner half the core covers. |
-| `pathCore(name, contour, x, y, frame, flipped, z, depth, material)` |  |
-| `clubMark(name, x, y, size, flipped, rimZ, coreZ, rimDepth, coreDepth, rimMat, coreMat)` | A pip is drawn mirrored across x when upright (the path suits' [0, 1, 0, 0] turn) and turned half-way when flipped, so the bow keeps the same hand in both orientations. |
-| `spadeMark(name, x, y, size, flipped, rimZ, coreZ, rimDepth, coreDepth, rimMat, coreMat)` |  |
-| `pathMark(name, suit, x, y, size, flipped, rimZ, coreZ, rimDepth, coreDepth, rimMat)` | Hearts and diamonds are one closed path each, with their aspect baked into the outline. |
-| `suitMark(name, suit, x, y, size, flipped = 0, rimZ = -0.0215, coreZ = -0.0235, rimDepth = 0.0045, coreDepth = 0.0075, rimMat = 2)` |  |
-| `cardIndices(rankPath, suit)` |  |
-| `courtRect(cornerRadius)` |  |
-| `courtFraction(row)` |  |
-| `courtBlend(row)` |  |
-| `courtSmooth(row)` |  |
-| `courtRowRotation(isLower, row)` |  |
-| `courtRowRound(row)` |  |
-| `courtLayers(half, isLower, turned, rows)` | The layers of one half, in order. |
-| `courtJack()` |  |
-| `courtQueen(suit)` |  |
-| `courtKing()` |  |
-| `makeAce(id, pal, backMat, suit)` |  |
-| `makePipCard(id, pal, backMat, rankGlyph, suit, pips)` |  |
-| `makeJack(id, pal, backMat, suit)` |  |
-| `makeQueen(id, pal, backMat, suit)` |  |
-| `makeKing(id, pal, backMat, suit)` |  |
-| `makeBack(id, pal, backMat)` |  |
-| `cardDeckPrototypes(variant, prefix = "card")` | Expands the 52 faces and the back of one variant ("light" or "dark") as prototypes named '<prefix>-<suit>-<rank>' and '<prefix>-back'. |
-
-Values: `cardHalfWidth`, `cardHalfHeight`, `cardHalfThickness`, `heartAspect`, `courtZ`, `courtRelief`, `courtStep`, `courtFigureScale`, `courtBarCornerRadius`, `lightTheme`, `darkTheme`, `backSlot`, `cardVariants`, `suitDiamonds`, `heartBow`, `heartLobeRadius`, `heartArcSteps`, `heartOutline`, `heartPoints`, `suitHearts`, `glyphA`, `glyph2`, `glyph3`, `glyph4`, `glyph5`, `glyph6`, `glyph7`, `glyph8`, `glyph9`, `glyph10`, `glyphJ`, `glyphQ`, `glyphK`, `cardPipColumn`, `pips2`, `pips3`, `pips4`, `pips5`, `pips6`, `pips7`, `pips8`, `pips9`, `pips10`, `suits`, `pipRanks`, `frameScale`, `goldBandOuter`, `goldBandInner`, `hairlineOuter`, `hairlineInner`, `pinstripeOuter`, `pinstripeInner`, `courtMouldingOuter`, `courtMouldingInner`, `courtLipOuter`, `courtLipInner`, `ornamentBead`, `suitRimWidth`, `clubBend`, `clubLobes`, `clubStemFrame`, `clubStemSpecs`, `clubStemBows`, `clubStems`, `clubStemContour`, `spadeTipLean`, `spadeBodyContour`, `spadeStemContour`, `courtEllipse`, `courtRoundFraction`, `courtJackLayers0`, `courtJackLayers1`, `courtQueenLayers0`, `courtQueenLayers1`, `courtQueenLayers2`, `courtQueenLayers3`, `courtQueenLayers4`, `courtQueenLayers5`, `courtKingLayers0`, `courtKingLayers1`.
-
 ## chance-tables.puck
 
 | Declaration | What it does |
@@ -596,6 +555,110 @@ Values: `freeCameraBodies`.
 | `gameStationCommands(stations, catalog)` | 'station.game <station> <game>' shows a game on a station, as a tap on its menu does: the station is its place in the world's list, 0 for the first, as every station command names it. |
 
 Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStationGlass`, `gameStationMenu`, `gameStationMenuLabel`, `gameStationGap`, `gameStationMenuEm`, `gameStationStatusLine`, `gameStationFarLine`, `gameStationStatusEm`, `gameStationBoard`, `gameStationBoardMid`, `gameStationCell`, `gameStationColumns`, `gameStationRows`, `gameStationButtonsX1`, `gameStationBits`, `gameStationChairs`, `gameStationSeats`, `gameStationLook`, `gameStationChairOut`, `gameStationChairSetback`, `displayReading`, `displayReadingFar`.
+
+## games/cards/deck.puck
+
+| Declaration | What it does |
+|---|---|
+| `cardKey(suit, rank)` | A card's key from its suit (a 'Suit' ordinal) and its rank. |
+| `cardDeckState()` | The deck's rows, expanded inside the world's 'state.world' block once: the 52 cards ('cardDeck', which a game's piles hold), and each card's rank and suit keyed by the card. |
+| `cardPatterns()` | The deck's patterns, expanded at the world's top level once: a pile's length from a card to its end (matched with 'prefix'), and whether its cards from one on run down a rank at a time in alternating colours. |
+
+## games/cards/faces.puck
+
+| Declaration | What it does |
+|---|---|
+| `courtRound(depth, cap)` | A figure layer's edge rounding: 0.9 of the layer's depth (courtRelief plus courtStep for each depth it stands in front of the shapes behind), never past 'cap', the most the layer's own outline can round. |
+| `courtMirrored(isLower, p)` | A court figure is two halves, the upper written out and the lower derived from it with 'isLower' 0 or 1 ('mirror.puck'): the Jack's lower half is the upper reflected across Y = 0, the Queen's and the King's the upper turned half way about Z, and each shape's rotation, a half turn about an axis in the plane, takes the axis a quarter turn about Z. |
+| `courtTurned(isLower, p)` |  |
+| `courtHalfRotation(isLower, q)` |  |
+| `frameRing(name, outer, inner, z, depth, material)` |  |
+| `cardFaceBorder()` |  |
+| `cardFaceOrnaments()` |  |
+| `courtField()` | The court field: the plate each court figure's layers stand on. |
+| `courtFaceBorder()` |  |
+| `cardBase(backMat)` |  |
+| `pathRim(name, contour, x, y, frame, flipped, z, depth, material)` | The rim of a mark drawn from a closed path: its outline stroked by the rim width, whose inner half the core covers. |
+| `pathCore(name, contour, x, y, frame, flipped, z, depth, material)` |  |
+| `clubMark(name, x, y, size, flipped, rimZ, coreZ, rimDepth, coreDepth, rimMat, coreMat)` | A pip is drawn mirrored across x when upright (the path suits' [0, 1, 0, 0] turn) and turned half-way when flipped, so the bow keeps the same hand in both orientations. |
+| `spadeMark(name, x, y, size, flipped, rimZ, coreZ, rimDepth, coreDepth, rimMat, coreMat)` |  |
+| `pathMark(name, suit, x, y, size, flipped, rimZ, coreZ, rimDepth, coreDepth, rimMat)` | Hearts and diamonds are one closed path each, with their aspect baked into the outline. |
+| `suitMark(name, suit, x, y, size, flipped = 0, rimZ = -0.0215, coreZ = -0.0235, rimDepth = 0.0045, coreDepth = 0.0075, rimMat = 2)` |  |
+| `cardIndices(rankPath, suit)` |  |
+| `courtRect(cornerRadius)` |  |
+| `courtFraction(row)` |  |
+| `courtBlend(row)` |  |
+| `courtSmooth(row)` |  |
+| `courtRowRotation(isLower, row)` |  |
+| `courtRowRound(row)` |  |
+| `courtLayers(half, isLower, turned, rows)` | The layers of one half, in order. |
+| `courtJack()` |  |
+| `courtQueen(suit)` |  |
+| `courtKing()` |  |
+| `makeAce(id, pal, backMat, suit)` |  |
+| `makePipCard(id, pal, backMat, rankGlyph, suit, pips)` |  |
+| `makeJack(id, pal, backMat, suit)` |  |
+| `makeQueen(id, pal, backMat, suit)` |  |
+| `makeKing(id, pal, backMat, suit)` |  |
+| `makeBack(id, pal, backMat)` |  |
+| `cardDeckPrototypes(variant, prefix = "card")` | Expands the 52 faces and the back of one variant ("light" or "dark") as prototypes named '<prefix>-<suit>-<rank>' and '<prefix>-back'. |
+
+Values: `cardHalfWidth`, `cardHalfHeight`, `cardHalfThickness`, `heartAspect`, `courtZ`, `courtRelief`, `courtStep`, `courtFigureScale`, `courtBarCornerRadius`, `lightTheme`, `darkTheme`, `backSlot`, `cardVariants`, `suitDiamonds`, `heartBow`, `heartLobeRadius`, `heartArcSteps`, `heartOutline`, `heartPoints`, `suitHearts`, `glyphA`, `glyph2`, `glyph3`, `glyph4`, `glyph5`, `glyph6`, `glyph7`, `glyph8`, `glyph9`, `glyph10`, `glyphJ`, `glyphQ`, `glyphK`, `cardPipColumn`, `pips2`, `pips3`, `pips4`, `pips5`, `pips6`, `pips7`, `pips8`, `pips9`, `pips10`, `suits`, `pipRanks`, `frameScale`, `goldBandOuter`, `goldBandInner`, `hairlineOuter`, `hairlineInner`, `pinstripeOuter`, `pinstripeInner`, `courtMouldingOuter`, `courtMouldingInner`, `courtLipOuter`, `courtLipInner`, `ornamentBead`, `suitRimWidth`, `clubBend`, `clubLobes`, `clubStemFrame`, `clubStemSpecs`, `clubStemBows`, `clubStems`, `clubStemContour`, `spadeTipLean`, `spadeBodyContour`, `spadeStemContour`, `courtEllipse`, `courtRoundFraction`, `courtJackLayers0`, `courtJackLayers1`, `courtQueenLayers0`, `courtQueenLayers1`, `courtQueenLayers2`, `courtQueenLayers3`, `courtQueenLayers4`, `courtQueenLayers5`, `courtKingLayers0`, `courtKingLayers1`.
+
+## games/cards/freecell.puck
+
+| Declaration | What it does |
+|---|---|
+| `fcZonesOf(keep)` |  |
+| `freecellIdle()` |  |
+| `freecellAsked(kind)` |  |
+| `freecellState(count, playing = 1)` | FreeCell's state for 'count' tables, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; each table's mailbox as one row a field; and each table's deck and sixteen piles as pile families. |
+| `freecellGame()` | The game's rules, once in the world whatever the number of tables. |
+
+Values: `fcPowers`, `fcZones`, `fcFields`.
+
+## games/cards/klondike.puck
+
+| Declaration | What it does |
+|---|---|
+| `kdZonesOf(keep)` | The zone table of the piles in 'keep' alone: a transfer or a match between piles a table picks live is priced by the dearest pile the table holds, so each rule names only the piles it can choose. |
+| `klondikeIdle()` |  |
+| `klondikeAsked(kind)` |  |
+| `klondikeState(count, playing = 1)` | Klondike's state for 'count' tables, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; each table's mailbox as one row a field; and each table's piles as pile families. |
+| `klondikeReveal(z)` | A column turns its next card face up once its face-up part is empty: the last card of its face-down pile moves over. |
+| `klondikeGame()` | The game's rules, once in the world whatever the number of tables. |
+
+Values: `kdFields`, `kdColumns`, `kdFoundations`, `kdDown`, `kdDealTo`, `kdZones`, `kdGather`, `kdGatherLast`, `kdDowns`.
+
+## games/cards/solitaire.puck
+
+| Declaration | What it does |
+|---|---|
+| `solitaireState(count)` | The collection's state for 'count' tables: the deck's rows once, the game each table shows, and each game's own state, its tables off until shown. |
+| `solitaireGame()` | The deck's patterns and every game's rules, once in the world, each game switched on at the tables that show it ahead of its rules, so a table's game plays the tick it is shown. |
+| `patienceCommands(stations)` | The console's lines into the tables' games, the same requests a seat makes through each game's mailbox. |
+
+## games/cards/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `patienceBodies(station)` | A station's bodies, in order: the cursor outline, the 52 cards and the held-run outline. |
+| `patienceDeck()` | The deck, once a world: its faces and the two outlines as prototypes and looks, and the kit every card body wears. |
+| `patienceStationPool(station)` | One station's cards as a holodeck pool, each spawning inside its table's cap and posed onto the glass once it stands. |
+| `patienceHome(station)` | Where every body of a station is placed: at the station's centre, just under its glass, turned with it. |
+| `patienceStationCards(station, index = 0, holodeck = true)` | One station's bodies: its cursor and held outlines, which stand always and lie inside its table's cap while no patience game is shown there, and its cards, a holodeck pool keyed by the station's place in the list, 'index' (or, with 'holodeck: false', standing always as the outlines do). |
+| `patienceOutline(name, color)` | A card's outline, four flat bars round a card. |
+| `patienceSpot(name, depth)` | A pile's outline on the glass, glowing faintly: shown, or sunk under the glass while its game is not. |
+| `patienceStationPrototypes()` |  |
+| `patienceStationSpots(station, index)` | Each pile's outline on the glass of station 'index' (its place in the world's list): Klondike's thirteen and FreeCell's sixteen, each shown while its game is. |
+| `patienceLocal(x, z)` | A point of the glass in a card body's home frame: every body of a station is placed at the station's centre, just under the glass (patienceStationCards), so 'x' across and 'z' away on the glass lie here. |
+| `patienceSlotsGraph()` | Every slot a card can lie in, in the frame of the placement that put the card's body down, inside the world's 'state' block: one graph serves every station, since a pose reads it in the posed body's own placement's frame (poseCell's 'frame: 'placement:$each''). |
+| `patienceDisplayState(stations, holodeck = true)` | The layout's state, once a world inside its 'state.world' block: the tables every station's rules read (each pile's first slot, Klondike's and FreeCell's; the deepest slot a Klondike pile's cursor reaches, its last or for the stock the 24th layer the glass draws; the top row's piles by column; the status lines), each station's fields, and each station's member of the families: its cards' numbers and its outlines' bodies keyed by placement (the poses sweep them and name each body by its key), the slot each card lies in as the glass last read it and the card each slot holds; and the cards' holodeck pool, whose 'holodeckAt' holds the slot and face each card was last posed at. |
+| `patienceRead(game, turn, base, pile, under)` | Each pile's cards read their depth: how many cards of the pile stand before them, and of the pile 'under' it in the same column (a Klondike column's face-down part, "" for none). |
+| `patienceSetRules(holodeck = true)` | The layout's rules, one set for every station at the world's top level, after the patience games' (solitaireGame): a rule about a station sweeps the stations' tables ('forEach: solitaireTable', '$each' the station's place in the list) and a rule about a station's cards sweeps a family ('$member' the station's place, '$each' the card), so a change at one station wakes and costs that station's bindings alone. |
+| `patienceStationRules(klondike, freecell)` | The stations' own patience rules, one set for every station at the world's top level, each sweeping the stations' tables ('forEach: solitaireTable', '$each' a station's place in the list): what reads a station's chairs (the standard's gameStationRules) and writes its menu's status line. |
+
+Values: `patienceCardScale`, `patienceCardHalfWide`, `patienceCardHalfTall`, `patienceCardLayer`, `patienceFan`, `patiencePitch`, `patienceFreePitch`, `patienceCentreX`, `patienceTopRowZ`, `patienceTableauZ`, `patienceSurface`, `kCaps`, `kBase`, `kSlotCount`, `kColumn`, `kTopRow`, `kTopRowZones`, `kSlotX`, `kReadTurns`, `kReadCount`, `fCaps`, `fBase`, `fDeckBase`, `fSlotCount`, `fSlotX`, `patienceAwaySlot`, `patienceSuits`, `patienceRanks`, `patienceFaces`, `patienceFaceUp`, `patienceFaceDown`, `patienceLineTexts`, `patienceFields`.
 
 ## games/chess/pieces.puck
 

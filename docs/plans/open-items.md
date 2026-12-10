@@ -5035,7 +5035,7 @@ duplicate is fixed when found; this packet holds one only between waves. A
   interface results as leads. `Puck.Maths`' `Research` and `Oracle` stay.
 - The `.puck` sources under-use the language: `suits.puck` holds thousands of
   decimal literals and raw quaternions with pasted band groups (a uniform row
-  table waits on G13); `cards.puck` traces rank glyphs as polylines though the
+  table waits on G13); `games/cards/faces.puck` traces rank glyphs as polylines though the
   engine draws text (a look change the owner reviews); `controls.puck` spells
   the twelve pad sources twice; `*-tests.puck` repeat input lines where `for`
   and `repeat n` serve.
@@ -5324,7 +5324,8 @@ geometry, the holodeck pool and the station shell are each usable alone.
   asset's template rows carry the largest scale its copies draw at
   (`WorldRigidAssets.PackTemplates`), so its group's scale steps, demanded tiers
   and geometry key read that scale. Fix the folds at that budget.
-- Spider as the table's game switch (`solitaire.puck`): 104 cards need 52 more
+- Spider as the table's game switch (`worlds/standard/games/cards/solitaire.puck`), a third game over the deck's
+  library (`deck.puck`, two decks' cards): 104 cards need 52 more
   bodies and a 60-cell-wide grid; the four-suit game.
 - Poker: seats, computer players and the hand judge, whose hidden hands read
   right only through per-seat sessions.

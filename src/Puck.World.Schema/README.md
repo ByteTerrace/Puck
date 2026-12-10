@@ -914,9 +914,7 @@ declarations, so a host binds an exported action by its alias-qualified name
 twice, refuses; a document loaded as a world with `exports` still on it refuses
 at validation, since nothing imported it. The record is stripped from the
 composed tree, so a live document never carries it; `world.imports` prints each
-layer's `exports[...]` as authored. Every shipped game module under
-`Assets/worlds/games/` authors its surface; `solitaire.puck` re-exports
-its three tables' control rows, which its own imports must export first.
+layer's `exports[...]` as authored.
 
 **The validator is the one thick gate.** `WorldDefinitionValidator.cs` runs
 over the entire composed candidate document—at boot, on every live mutation,

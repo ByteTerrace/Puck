@@ -69,11 +69,12 @@ as one set of rules plus each station's own change ([Cost](#cost)).
   the glass ([`../standard/games/chess/station.puck`](../standard/games/chess/station.puck)'s
   `chessStationState`) and its patience tables.
 - **The rules**, one set at the world's top level: the patience collection
-  ([`solitaire.puck`](../games/solitaire.puck)), Klondike
-  ([`klondike.puck`](../games/klondike.puck)), FreeCell
-  ([`freecell.puck`](../games/freecell.puck)) and the patience layout
+  ([`solitaire.puck`](../standard/games/cards/solitaire.puck)), Klondike
+  ([`klondike.puck`](../standard/games/cards/klondike.puck)), FreeCell
+  ([`freecell.puck`](../standard/games/cards/freecell.puck)) and the patience layout
   (`patienceSetRules`), which sweep the stations' tables
-  (`forEach: solitaireTable`) or a family whose member `i` is station `i`'s
+  (`forEach: solitaireTable`, and each game its own, `klondikeTable` and `freecellTable`, which the collection switches
+  on while the station shows that game) or a family whose member `i` is station `i`'s
   (`forEach: patienceCardNoOf`); then the chairs
   (`gameStationRules`), chess's judge, computer and doors and the station's
   play, holodeck and glass, which sweep the stations (`forEach: gameStationOf`,
