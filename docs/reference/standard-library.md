@@ -459,7 +459,7 @@ Values: `toggleSources`, `buildSeats`, `buildEditsPerTick`, `mono`.
 | `suitTorso()` |  |
 | `suitBracer(side, isRight, material)` | The gauntlet on one forearm in the suit's 'material': the bracer (a piece, off at the third step of damage), the rim at its wrist and the cut that opens its mouth, all riding the bracer. |
 | `suitBackPlates()` | The back carapace: an ivory yoke across the shoulder blades and a lower plate, one piece, in a group of its own. |
-| `suitArm(side, isRight)` | One arm's bones: the charcoal shoulder, elbow, forearm and cuff, the worn screen and the gloved hand. |
+| `suitArm(side, isRight, screens)` | One arm's bones: the charcoal shoulder, elbow, forearm and cuff, the worn screen while 'screens' holds, and the gloved hand. |
 | `suitPelvis()` |  |
 | `suitPelvisPlates(beltMaterial, claspMaterial)` | The pelvis's plates: the lavender V in front and the shell behind, and the belt with its clasp. |
 | `suitLeg(side, isRight, backArch, bootMaterial, soleMaterial)` | One leg's bones and the plates every suit wears on it: the charcoal thigh and knee, the knee guard, the greave (the shin's own shape, in the suit's lavender) with the arch its boot passes through, the ankle hubs, the ivory ankle collar, and the boot on its sole. |
@@ -483,21 +483,24 @@ Values: `gauntletLathe`, `suitBootPlan`, `suitGreaveLathe`.
 | `grpThighVent(isRight)` |  |
 | `suitStyles(state)` |  |
 | `suitPlateSlot(styles, color, roughness = 0.54, specular = 0.02, coat = 0, sheen = 0.06, paints = [])` | Smooth soft satin-matte ceramic finish, with no plastic gloss and no edge weathering noise. |
+| `suitThrusterCoreSlot(colourway)` | A back item's thruster core in a colourway's 'lightCore', lit by render lane 2. |
+| `suitThrusterLensSlot(colourway)` | A back item's thruster lens, round its core, in a colourway's 'light', lit by render lane 2. |
+| `suitLightSlot(colourway)` | A suit's running lights in a colourway's 'light': lit at all times, in the accent slot of a suit whose parts ask for it ('lights'). |
 | `mergeSuitPaints(items)` | The paints of a list of items, joined role by role in the list's order. |
 | `suitPrimarySlot(styles, colourway, paints)` | The primary and secondary plate slots: the satin ceramic finish of the colourway's two plate colours, carrying the paints of a role. |
 | `suitSecondarySlot(styles, colourway, paints)` |  |
 | `buildSuitPalette(colourway, wearer, p)` | The suit's 32 palette slots (the map above) in a colourway, with the wearer's slots ('wearer.palette', one surface for each of its roles) and the paints 'p' the equipment items add, by role ('mergeSuitPaints'). |
-| `suitUpperArmSwings(side, isRight)` |  |
-| `suitForearmSwings(side, isRight)` |  |
+| `suitUpperArmSwings(side, isRight, screens)` |  |
+| `suitForearmSwings(side, isRight, screens)` |  |
 | `suitThighSwings(isRight)` | The thigh sweeps along the wearer's travel: forward, back, or out and in for a sidestep. |
 | `suitShinSwings(isRight)` |  |
 | `suitBootSwings(isRight)` |  |
 | `suitPodSwings(isRight)` |  |
-| `suitDrivers(moves)` | ---- Shared drivers & IK effectors ---- The suit's drivers; 'moves' is the wearer's ('mantleSeconds' and 'turnSeconds', the spans the mantle and turn move layers play over). |
+| `suitDrivers(moves, screens)` | ---- Shared drivers & IK effectors ---- The suit's drivers; 'moves' is the wearer's ('mantleSeconds' and 'turnSeconds', the spans the mantle and turn move layers play over), and 'screens' whether the suit wears worn screens, whose raise its arms ride. |
 | `suitEffectors(footLift)` | The IK effectors. |
 | `suitHeelExhaust(side, seed)` | A heel thruster's exhaust, fired by the boot's heel lens ('heelLight-<side>', lit by lane 3) straight back along the lens's axis. |
 
-Values: `suitSoftness`, `suitDiagonal`, `suitHalfTurn`, `suitVentSlot`, `suitHeadDomeAt`, `suitDamageLane`, `grpPelvis`, `grpTorso`, `grpHood`, `grpChestArmor`, `grpHelmetCheeks`, `grpWaist`, `grpHoodShell`, `grpBackArmor`, `grpPelvisArmor`, `suitHip`, `suitLegLine`, `suitKnee`, `suitAnkle`, `suitThighLean`, `powerSuitCurves`, `matSecondary`, `matPrimary`, `matCharcoal`, `matSkin`, `matHair`, `matEyeWhite`, `matSpine`, `matLip`, `matBrass`, `matIris`, `matPupil`, `matCatchlight`, `matPauldronLeft`, `matPauldronRight`, `matPodLeft`, `matPodRight`, `matChest`, `matPlainSecondary`, `matGreave`, `matGunmetal`, `matSteel`, `matThrusterGlow`, `matThrusterCyan`, `matGauntletLeft`, `matGauntletRight`, `matBootCyan`, `matBootGlow`, `matAccent`, `matTorsoSuit`, `matWornScreenLeft`, `matWornScreenRight`, `matHoodLining`, `suitWearerSlots`, `suitWristMount`, `suitScreenShape`, `suitScreenSlots`, `suitCelStyle`, `suitCelLook`, `suitLightSlot`, `suitNoPaints`, `suitPelvisSwings`, `suitPelvisSlides`, `suitTorsoSwings`, `suitTorsoSlides`, `suitHelmetSwings`, `suitExhaustRamp`.
+Values: `suitSoftness`, `suitDiagonal`, `suitHalfTurn`, `suitVentSlot`, `suitHeadDomeAt`, `suitDamageLane`, `grpPelvis`, `grpTorso`, `grpHood`, `grpChestArmor`, `grpHelmetCheeks`, `grpWaist`, `grpHoodShell`, `grpBackArmor`, `grpPelvisArmor`, `suitHip`, `suitLegLine`, `suitKnee`, `suitAnkle`, `suitThighLean`, `powerSuitCurves`, `matSecondary`, `matPrimary`, `matCharcoal`, `matSkin`, `matHair`, `matEyeWhite`, `matSpine`, `matLip`, `matBrass`, `matIris`, `matPupil`, `matCatchlight`, `matPauldronLeft`, `matPauldronRight`, `matPodLeft`, `matPodRight`, `matChest`, `matPlainSecondary`, `matGreave`, `matGunmetal`, `matSteel`, `matThrusterCore`, `matThrusterLens`, `matGauntletLeft`, `matGauntletRight`, `matBootCyan`, `matBootGlow`, `matAccent`, `matTorsoSuit`, `matWornScreenLeft`, `matWornScreenRight`, `matHoodLining`, `suitWearerSlots`, `suitWristMount`, `suitScreenShape`, `suitScreenSlots`, `suitUnwornSlot`, `suitCelStyle`, `suitCelLook`, `suitCharcoalSurface`, `suitGunmetalSurface`, `suitSteelSurface`, `suitNoPaints`, `suitPelvisSwings`, `suitPelvisSlides`, `suitTorsoSwings`, `suitTorsoSlides`, `suitHelmetSwings`.
 
 ## equipment/power-suit/colourways.puck
 
@@ -505,14 +508,14 @@ Values: `suitSoftness`, `suitDiagonal`, `suitHalfTurn`, `suitVentSlot`, `suitHea
 |---|---|
 | `suitColours(colourway)` | A colourway as a creation's named colours, one a role. |
 
-Values: `suitColourRoles`, `suitColourRefs`, `lavenderIvoryColourway`, `boneTealColourway`.
+Values: `suitColourRoles`, `suitColourRefs`, `suitCyanLight`, `suitCyanCore`, `suitCyanExhaust`, `lavenderIvoryColourway`, `boneTealColourway`.
 
 ## equipment/power-suit/items/back/bell.puck
 
 | Declaration | What it does |
 |---|---|
 | `bellPaints(colourway)` | The paints the bell adds, by palette role: the shell's seams, on its slot, and the collar's plate seams on its back half and a dark rivet in each outer plate, in the collar's frame, on the ivory. |
-| `bellShapes()` |  |
+| `bellShapes(mount = "torso")` | Emits the bell, its shell riding the shape 'mount': the suit's torso, or what a creation showing the pack off its wearer hangs it from (its frame is the suit's, so the pack stands where a suit's back would carry it). |
 
 Values: `bell`, `grpBell`, `bellAt`, `bellPivot`, `bellNozzleAt`, `bellExhaust`.
 
@@ -527,7 +530,7 @@ Values: `bell`, `grpBell`, `bellAt`, `bellPivot`, `bellNozzleAt`, `bellExhaust`.
 | `sweptWingsWingPaints(side, isRight, colourway)` | The paints one wing adds (a pod role): the mid-wing chevron, the bevelled hatch and stud trace and the cyan wingtip slit in the purple. |
 | `sweptWingsPaints(colourway)` |  |
 | `sweptWingsPodExhaust(side, isRight, seed)` |  |
-| `sweptWingsShapes()` |  |
+| `sweptWingsShapes(mount = "torso")` | Emits the swept wings, the pods and their hinges riding the shape 'mount': the suit's torso, or what a creation showing the pack off its wearer hangs it from (its frame is the suit's, so the pack stands where a suit's back would carry it). |
 
 Values: `sweptWings`, `sweptWingsPodOutline`, `nozzleBellLathe`, `chevronAngle`, `chevronHalfWidth`, `chevronNx`, `chevronNy`, `sweptWingsExhaust`.
 
@@ -536,7 +539,7 @@ Values: `sweptWings`, `sweptWingsPodOutline`, `nozzleBellLathe`, `chevronAngle`,
 | Declaration | What it does |
 |---|---|
 | `steppedPlatesPaints(colourway)` | The paints the stepped plates add, by palette role: the chest plate's lavender band, and each gauntlet's ivory panel with its two vent slots on the face turned outward (the bracer's local +X on the left, mirrored on the right). |
-| `steppedPlatesShapes()` |  |
+| `steppedPlatesShapes(wornScreens)` | Emits the stepped plates over the chassis's torso and arms, whose forearms carry worn screens while 'wornScreens' holds. |
 
 Values: `steppedPlates`, `grpAbPlates`.
 
@@ -546,7 +549,7 @@ Values: `steppedPlates`, `grpAbPlates`.
 |---|---|
 | `tieredPauldronsPaints(colourway)` | The paints the tiered pauldrons add, by palette role: chest bevels and rivets, clavicle seams, the sternum bevel and the golden pauldron panel traces. |
 | `tieredPauldronsCapPaints(colourway, side, second)` | A pauldron's seams: a subtle top cap seam and the etched golden circuit seams on its middle and low tiers. |
-| `tieredPauldronsShapes()` |  |
+| `tieredPauldronsShapes(wornScreens)` | Emits the tiered pauldrons over the chassis's torso and arms, whose forearms carry worn screens while 'wornScreens' holds. |
 
 Values: `tieredPauldrons`, `grpChestShield`.
 
@@ -1676,12 +1679,16 @@ Values: `weylRatios`.
 | `timerRegister(name)` | A timer and a 0/1 counter register, as every action declares them. |
 | `flagRegister(name, initial = 0)` |  |
 | `sprintAction(multiplier = 2, channel = "run")` | Sprint: the 'channel' held multiplies the kit's pace by 'multiplier'. |
-| `jumpAction(speed, airJumps = 0, cut = 0.45, capacity = 2, when = [])` | Jump: a press on the ground launches at 'speed' metres a second, and while 'airJumps' more remain, a press in the air launches again. |
+| `jumpAction(speed, airJumps = 0, cut = 0.45, capacity = 2, when = [], buffer = 0, coyote = 0, wall = null, drop = null)` | Jump: a press on the ground launches at 'speed' metres a second, and while 'airJumps' more remain, a press in the air launches again. |
+| `dropThrough(channel = "down", seconds = 0.2)` | A drop through a platform, for 'jumpAction''s 'drop': a jump press on the ground while 'channel' is held raises the body's 'dropping' register for 'seconds', and a platform whose solid row names it ('solid { passes ["dropping"] }') lets the body through while it is raised. |
+| `wallJump(speed, push = 9, seconds = 0.15)` | A jump off a wall, for 'jumpAction''s 'wall': a press while the body holds a face it cannot stand on (a wall slide's or a climb's) launches it at 'speed' metres a second and pushes it away from the face at 'push' for 'seconds', which its 'wallJumping' timer runs for. |
+| `wallSlideAction(speed = 3, fall = 30, rise = standardGravity.rise, cone = [80, 100], reach = 0.5, alignment = 0.6, when = [])` | Wall slide: in the air, a body driven into a holdable wall (the world's 'collision.defaultHold', a placement's 'grip { holdable }') holds it, facing it, and slides down it no faster than 'speed' metres a second, falling at 'fall' metres a second squared until it does. |
+| `glideAction(speed = 2.5, fall = 12, rise = standardGravity.rise, when = [])` | Glide: a press of the 'glide' channel in the air opens the glide, and while it stays held and the body is falling the body sinks no faster than 'speed' metres a second, falling at 'fall' metres a second squared until it does. |
 | `dashAction(speed = 14, duration = 0.2, cooldown = 0.8)` | Dash: a timed burst of 'speed' metres a second for 'duration' along the direction the body is moving (or faces), allowed again after 'cooldown'. |
 | `turnAroundAction(beyond = 1.75, above = 2.5, skid = 0.1, spin = 0.1)` | Turn-around: pushed on the ground more than 'beyond' radians from its heading (100 degrees by default, where Super Mario 64 turns Mario round) while it moves at 'above' metres a second or faster, a body plants and skids for 'skid' seconds holding its heading while it brakes, then spins onto the push over 'spin' seconds, so a reversal reads as a plant and a spin rather than a long swing round. |
 | `contactTravel(query, seconds, curve)` | Move to a destination proven by the body's contact field. |
 | `supportTravel(direction, height, depth, reach, carry, seconds, curve)` |  |
-| `mantleAction(height = 1.9, depth = 0.45, seconds = 0.3s, reach = 0.5, carry = 1, when = [])` | Mantle: on any surface, with no grip needed, a body driven into a ledge pulls itself up over it. |
+| `mantleAction(height = 1.9, depth = 0.45, seconds = 0.3s, reach = 0.5, carry = 1, when = [], ground = [held(channel: "run")])` | Mantle: on any surface, with no grip needed, a body driven into a ledge pulls itself up over it. |
 | `staminaRestore(rate = 3)` | What a row a climber rests under restores: 'rate' of stamina a second, while the body stands on ground. |
 | `climbAction(speed = 2.2, cone = [60, 120], reach = 0.8, pull = 6, driveAlignment = 0.5, driveSeconds = 0.2, airGrabSeconds = 0.2, staminaMax = 10, moveSpend = 1, restSpend = 0, jumpCost = 2, jumpSpeed = 9, jumpSeconds = 0.2, regrabSeconds = 0.4, mantleHeight = 2.3, mantleDepth = 0.8, mantleSeconds = 0.5, cornerDepth = 0.45, cornerSeconds = 0.4, edgeReach = 0.35)` | Climb: the body takes a holdable wall by walking or falling into it, climbs it the way the stick points, hangs for free, leaps on it for a chunk of stamina, lets go on a press of the context button ('interact', which engages and leaves a terminal), and pulls itself up over the top. |
 | `jetpackAction(speed = 10, spendRate = 0.001, capacity = 1000)` | Jetpack: thrust, hover and boost. |
@@ -1699,7 +1706,7 @@ Values: `noAction`, `notFlying`.
 |---|---|
 | `bodyCamera(height)` | The chase camera's offsets on a body 'height' metres tall, in its own frame: the look's pivot, the targets it migrates to as geometry shortens the boom (fading the body, or cutting away above it), and the first-person eye. |
 | `wornScreenMount(mount, screens, side = "wornScreenSide")` | A suit's worn screen slot (../worn-screen.puck): 'mount' is where the screen sits, in the suit look's left-side frame ('part' the forearm it rides, 'at' the middle of its face, 'shoulder' and 'elbow' the pivots its raise turns about), mirrored for the right; 'screens' the palette slots of the left and right glass; 'side' the body register that says which side wears it (the menu's 'wornScreenSide'). |
-| `playerForm(name, kit, look, height, radius, value = 0, speed = 4, stepHeight = 0.3, snap = 0.3, actions = [], camera = null, wornScreen = null)` | One form, as the contract above describes it. |
+| `playerForm(name, kit, look, height, radius, value = 0, speed = 4, stepHeight = 0.3, snap = 0.3, actions = [], camera = null, wornScreen = null, gravity = standardGravity, sink = standardSink, motion = {})` | One form, as the contract above describes it. |
 | `playerAvatar(name, body, suits = [], worn = null, companion = null)` | One avatar, as the contract above describes it. |
 | `wornForm(avatar)` | The form an avatar's body is born in. |
 | `formsGranting(avatar, action)` | The worn-suit register's values of the forms granting an action (actions.puck's names: "jetpack", "dash", …), so a rule asks whether a body's form grants it rather than listing the suits that do:  when any(formsGranting(avatar, "jetpack"), v => bodyState(each, suit) == v) |
@@ -1708,9 +1715,10 @@ Values: `noAction`, `notFlying`.
 | `formRestore(form)` | What a form's kit holds, rests under and moves at, read from its actions. |
 | `formSpeed(form)` |  |
 | `restoring(hold, restore)` |  |
-| `formFacing(form)` | The walk's facing, with the turn-around a form's actions grant. |
-| `playerKit(form, bodyContact = "Solid")` | The kit a form wears: its capsule standing 'height' tall from the ground on spheres of 'radius', the standard walk with its pace and step, every action's holds ahead of the ground and fall rows (in the order the actions list them), every action's shaping ahead of the walk's own, and every action's programs. |
-| `player(avatar, rig = "player-camera", wall = wallFraming(), focus = null, bodyContact = "Solid")` | The player: everything the module authors from one avatar's contract (see the head of this file). |
+| `formFacing(form)` | The form's facing, with the turn-around its actions grant. |
+| `formFall(form, hold)` | A row of the form's kit that falls, under the form's own arc and sink speed. |
+| `playerKit(form, bodyContact = "Solid")` | The kit a form wears: its capsule standing 'height' tall from the ground on spheres of 'radius', the form's walk with its pace and step, every action's holds ahead of the ground and fall rows (in the order the actions list them), every action's shaping ahead of the walk's own, and every action's programs. |
+| `player(avatar, rig = "player-camera", wall = wallFraming(), focus = null, bodyContact = "Solid", chase = true)` | The player: everything the module authors from one avatar's contract (see the head of this file). |
 | `playerCompanion(avatar, owner, attention = 4, lead = 3, roster = false)` | The player's companion: the standard companion (../companion.puck) for the seat 'owner', arriving at the avatar's companion offset; its body is its placement's inhabitant, wherever the world's census seats it. |
 
 Values: `playerSplits`.
@@ -1842,7 +1850,7 @@ Values: `rhythmWindows`, `rhythmPhrase`.
 | `sampledCurve(name, from, to, count, f, slope, bend)` | A world 'curves' row sampling the function 'f' at 'count' evenly spaced X from 'from' to 'to': each knot carries the function's value as its height (Z), its slope as the tangent's angle and its curvature, so the spline between knots follows the function closely. |
 | `sampledKnot(x, f, slope, bend)` |  |
 | `travelSwings(prefix, axis, amplitude, pivot, wave = "sine", phase = 0, sideways = 1)` | The four directions a walker's stride blends between, as curves of a 'travelDirection' driver read at cadence 1: its phase is the travel's angle from the body's facing, positive to the body's left. |
-| `strideCurve(name, base, growth)` |  |
+| `strideCurve(name, base, growth, paces = stridePaces)` |  |
 | `rampCurve(name, from, to, low, high)` | A world 'curves' row easing from 'low' at X 'from' to 'high' at X 'to' along the smoothstep cubic, flat at both ends and held beyond them: a weight that fades a motion in over a range of pace. |
 | `turnByTangent(axis, t)` | Turns as unit quaternions [x, y, z, w], the spelling of every 'rotation' a shape row carries; the builtins 'rotate', 'compose' and 'rotatePoint' make and apply them. |
 | `inverseTurn(q)` | The turn that undoes the unit turn 'q': its conjugate. |
@@ -1957,6 +1965,15 @@ Values: `rainbowFilm`.
 | `shipSpace(kit = "ship-space", cruise = 120, boost = 4, drift = 2, turn = 1.4, maxPitch = 1.5, seat = [ 0, 0.7, 0.2 ], exit = [3, 0.4, 0], camera = "ship-space-camera")` | A ship in space: the space kit a world selects by the 'space' register ('shipCraft'). |
 | `shipCamera(rig = "ship-camera", distance = 12, pitch = 0.2, pivot = [0, 1.6, 0], target = [0, 3.4, 0], fieldOfView = 1.05, minimumBoom = 5.5, maxRise = 0.5, eyePoint = [ 0, 2.0, -0.9 ], frequency = 2.6, spaceRig = "ship-space-camera", spaceDistance = 20, spacePitch = 0.15, spaceFieldOfView = 1.2)` | The pilot's cameras: chase rigs sized to the hull, which a seat takes while it rides the ship (the kit's 'mount.camera'): 'rig' in the air and 'spaceRig' in space (the space kit's). |
 | `shipLook(name = "ship", hull = "#E8DCC4", trim = "#C5533A", metal = "#4A4650", glass = "#9FD8E8", glow = "#FFB45A")` | The skiff: a rounded hull on two skids under a glass canopy, a tail fin, two short wings and a lit engine bell. |
+
+## side-on.puck
+
+| Declaration | What it does |
+|---|---|
+| `sideOnPlane(plane = 0)` | The lane's plane as a form's motion plane: every point whose depth is 'plane', the world Z the lane stands at (the camera's 'plane'). |
+| `sideOnInputs()` | The channels a side-on seat adds to the standard's (../inputs.puck): 'up' and 'down', held, which a world's rules and actions read beside 'jump' and 'interact' (a look up, a drop through a platform, a door). |
+| `sideOnCamera(rig = "side-on-camera", distance = 14, height = 1.6, fieldOfView = 0.8, lead = 2.4, leadSpeed = 6, bounds = null, plane = 0, frequency = 5, damping = 1, rise = 2.6, riseDamping = 1, rateHz = 60)` | The side-on camera: the seat's rig, a fixed view (it reaches no orbit op, so no look input turns it) that frames a focus the rules keep for each player. |
+| `sideOnControls(actions = [])` | The side-on seat's controls, a binding overlay row: the resting page of the default group. |
 
 ## size-field.puck
 

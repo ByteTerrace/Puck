@@ -630,7 +630,9 @@ push, and the speed below which it turns at once), the up-axis steering ceilings
 rates; `WorldTurn.MaxPitch` is the drive frame's own pitch clamp; `groundSnap` is
 the downward reach within which a grounded walker follows a surface (0.3 m
 by default, scaled with the body, zero disables it); `stepHeight` is the tallest riser a grounded walker
-walks up onto, scaled with the body, zero by default and never negative), the
+walks up onto, scaled with the body, zero by default and never negative; `plane` (`WorldMotionPlane`: a `normal`
+and an `offset` along it) is a plane of the world the kit's bodies move in, held at the one door every move of a
+body goes through, so no push, impulse or carrier takes a body out of it, and absent by default), the
 frame its MoveAdvance/MoveStrafe channel rows are authored in
 (`channels[].frame`, `ChannelFrame`: `World` raw, `Camera` camera-relative,
 `Heading` body-relative with `Turn` steering—the stick's
@@ -784,12 +786,21 @@ compile here into `Puck.Physics`' fixed collider vocabulary; contact geometry
 does not live in the document assembly. A solid's `passes` (`WorldSolid.Passes`)
 name body counter registers: a body holding any of them nonzero meets none of
 the row's colliders and every other body meets them all, decided on the
-authority from the moving body's own registers. Such a row is kept live by row
-(`WorldPlacementStamp.CollidesLive`), the set one body's sweep can leave a row
-out of (`WorldColliderSet.HoldPasses`, opened only by
-`WorldPopulation.HoldPasses`). The validator refuses a pass that names no
+authority from the moving body's own registers. A solid's `from`
+(`WorldSolid.From`) is the side it is met from, a direction in the row's own
+frame: a body meets the row only while it stands clear of it on that side, its
+lowest point along the direction no lower than the row's highest, and passes
+through it otherwise, so `from [0, 1, 0]` is a platform a body jumps up through
+and lands on. The authority decides it from the body's pose at the start of
+each of its steps (`WorldColliderSet.PassedSides`), within the contact skin, so
+a body standing on the row keeps meeting it. A convex collider is measured to
+its support point and a field collider to its frame's box. A row with passes
+or a side is kept live by row (`WorldPlacementStamp.CollidesLive`), the set one
+body's sweep can leave a row out of (`WorldColliderSet.HoldPasses`, opened only
+by `WorldPopulation.HoldPasses`). The validator refuses a pass that names no
 declared counter, a repeated one, more than `WorldSolid.MaxPassRegisters`
-distinct registers across the document, and passes on a screen's slab.
+distinct registers across the document, a `from` that is zero or not finite,
+and passes or a side on a screen's slab.
 `WorldAddonRow` similarly gained `MemoryWatches` (`WorldAddonMemoryWatch`
 rows: `Screen`/`Address`/`Length`)—the machine-memory-watch event family's
 addon-scoped declaration.

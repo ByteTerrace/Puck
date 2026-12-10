@@ -1280,8 +1280,9 @@ public abstract record WorldRenderSkyLayer {
         /// <inheritdoc/>
         public override string? LayerName => Name;
     }
-    /// <summary>The visible disc about one directional light's direction: an additive glow, or with
-    /// <paramref name="Texture"/> the image a screen shows across the disc.</summary>
+    /// <summary>The visible disc about one directional light's direction: an additive glow, with
+    /// <paramref name="Edge"/> a flat disc, or with <paramref name="Texture"/> the image a screen shows across the
+    /// disc.</summary>
     /// <param name="Light">The <see cref="WorldRenderLighting.Lights"/> slot of a directional light. Absent is the
     /// shadow light, or the first directional when none shadows.</param>
     /// <param name="Radius">The disc's angular half-radius, in <c>(0, π/2]</c> radians. Absent is the angular radius
@@ -1295,6 +1296,11 @@ public abstract record WorldRenderSkyLayer {
     /// <param name="Follows">The name of the directional light the disc is drawn about, which outranks
     /// <paramref name="Light"/>: a name stays true when another document's lights merge in ahead of it. A name no
     /// directional light carries draws nothing.</param>
+    /// <param name="Edge">The share of the disc's radius its rim fades over, in <c>(0, 1]</c>: coverage is one inside
+    /// the inner radius and falls smoothly to zero at the radius. Without a texture, a present edge draws a flat disc
+    /// of the colour times the intensity whose alpha is that coverage, so an add blend draws a bright disc and an over
+    /// blend an opaque one; with a texture it is the image's rim. Absent is the glow, and a textured disc's rim of a
+    /// fiftieth of the radius. A structural value: a key never states it.</param>
     public sealed record Disc(
         int? Light = null,
         BindableAngle? Radius = null,
@@ -1304,7 +1310,8 @@ public abstract record WorldRenderSkyLayer {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BindableColor? Color = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderSkyTexture? Texture = null,
         [property: DocumentText("a light name a section key addresses")]
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Follows = null
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Follows = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Edge = null
     ) : WorldRenderSkyLayer {
         /// <inheritdoc/>
         public override string? LayerName => Name;

@@ -24,7 +24,7 @@ A rule marked **(owner)** is the owner's ruling: agents may reword, condense or 
 - **The standard** (`worlds/standard/`) holds every concrete design (bindings, cameras, abilities, looks) as `.puck` data that authors import, override by id or replace, organised by context and named for what each piece does. What a lab writes by hand moves there.
 - **`experimental/`** is prior art: read and cite it, never build, run or import it. Its features are rebuilt in the worlds above.
 
-**The worlds are fun (owner).** Feel (input, camera, motion) counts as much as looks. Games use Puck's own art and ideas, and the Moth is the main character. Polish is engine systems doing real work: a feature that fakes its system proves nothing, and when a creation built to push the engine meets an engine limit, fix the limit or hand it back, never sculpt around it. The labs and the standard set the bar, since authors copy them: whoever opens one fixes what they see there.
+**The worlds are fun (owner).** Feel (input, camera, motion) counts as much as looks. Games use Puck's own art and ideas, and the Moth is the main character: "Moth" names a power-suit design and its pilot, never an insect and never a world's art direction. Polish is engine systems doing real work: a feature that fakes its system proves nothing, and when a creation built to push the engine meets an engine limit, fix the limit or hand it back, never sculpt around it. The labs and the standard set the bar, since authors copy them: whoever opens one fixes what they see there.
 
 ## How the engine is built
 

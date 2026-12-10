@@ -1,0 +1,6 @@
+{
+  "schema": "puck.asset-package.v1",
+  "id": "undermoon",
+  "name": "Undermoon",
+  "entry": "undermoon"
+}

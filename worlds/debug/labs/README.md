@@ -687,6 +687,37 @@ replays every tick with the schedule off and compares the states): the crates st
 roll the ramp down and give up their height, a walker run into a stack moves its first crate, a walker run at the walls
 stops at the first, and a walker steps up the low flight of stairs.
 
+### Platforming
+
+[platforming.puck](platforming.puck): the motion a side-on game is made of, at 60 ticks a second. A capsule runner is
+seated through the standard's side-on seat ([side-on.puck](../../standard/side-on.puck)): the player module with its
+chase camera left out, the side-on camera, a fixed view that frames a focus the rules keep ahead of the body, and
+controls that bind only the run along the lane. The runner's moves are the standard's player actions
+([actions.puck](../../standard/player/actions.puck)): a jump with a buffer and a grace off a ledge
+(`jumpAction`'s `buffer` and `coyote`), a wall slide (`wallSlideAction`), a wall jump (`wallJump`), a drop through a
+platform (`dropThrough`) and a glide (`glideAction`). Its motion is held to the lane's plane
+(`motion: { plane: sideOnPlane() }`), so a body posed off the lane stands on it again from its next move.
+
+The course runs along world X, left to right: two steps (1 m and 2.5 m), a ledge 3.5 m up, two walls 4 m apart whose
+faces a body can hold, and three shelves a jump apart, each a solid met from above only
+(`solid { from [0, 1, 0] passes ["dropping"] }`).
+
+Places: `start`, `walls` and `shelves`; `debug.go <place>` poses a body there.
+What decides each, read with `body.where 0` after scripted presses (`body.press strafe 1 1`, `body.press jump 1 0.3`):
+
+- **The run.** A held `strafe` reaches 8 m/s inside a tenth of a second and stops as fast, the body facing along X and
+  its Z staying 0.
+- **The jump.** A held jump tops out about 3.2 m up after a third of a second; a tap is a hop. A press up to a tenth
+  of a second before landing jumps on landing, and one up to a tenth of a second after running off an edge still
+  jumps.
+- **The walls.** Driven into a wall in the air the body holds it (`facts=…holdingunwalkable`) and slides at 3 m/s. A
+  jump key still held from the ground does not jump off it; a fresh press does, and its `wallJumping` timer runs.
+- **The shelves.** A jump from under a shelf passes through it and lands on its top. `body.press down 1 0.3` then a
+  jump press drops through to the shelf below, which catches the body.
+- **The glide.** A `glide` press in the air, held, holds the fall at 2.5 m/s; letting go falls again.
+- **The view.** `world.view.camera` reads an eye 14 m in front of the lane looking down -Z whatever way the body
+  spawns or turns, and the picture stops at the course's ends.
+
 ### Shapes
 
 [shapes.puck](shapes.puck): one display station holding the whole catalog, as

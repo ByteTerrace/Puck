@@ -18,6 +18,8 @@ channels [
   // on the body's state, so nothing binds them.
   { composition: true, name: "climb", shape: Binary }
   { composition: true, name: "mantle", shape: Binary }
+  // Pressed in the air and held, it glides (player/actions.puck's `glideAction`); a seat binds it beside its jump.
+  { composition: true, name: "glide", shape: Binary }
   // Pressed, it steps a player to the next suit their avatar owns (player/player.puck).
   { composition: true, name: "suit", shape: Binary }
   // The move pair is camera-framed: a push is the way the camera looks, and a walker that faces its travel turns to it

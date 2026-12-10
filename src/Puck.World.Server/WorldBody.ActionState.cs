@@ -808,43 +808,51 @@ public sealed partial class WorldBody {
             }
 
             scratch.Strikes = binding.Strikes;
-            if (binding.OnPress is { } press) {
+            if (binding.OnPress.Length != 0) {
+                // The lane keeps one press clock, which runs for the longest latch among the alternatives.
+                var longest = binding.PressLatchTicks;
                 var latch = (pressed
-                    ? press.LatchTicks
+                    ? longest
                     : Action.LaneLatch[ordinal].SubtractSaturating(right: scratch.StepTicks)
                 );
 
                 if (Action.LaneLatch[ordinal] != latch) { ActionEdit.LaneLatch[ordinal] = latch; }
 
-                // LatchSeconds 0 means THIS TICK ONLY, which is what the field always documented. Demanding a
-                // strictly positive latch made zero structurally dead — a zero-latch press could never fire, however
-                // open its gate was. The press is pending when its latch is still running OR when this very tick is
-                // its edge; consuming it still clears the latch.
-                if (
-                    (pressed || (Action.LaneLatch[ordinal] > 0)) &&
-                    GateOpen(
-                    gate: press.Gate,
-                    intent: in scratch.Intent,
-                    recencyLane: ordinal
-                )
-                ) {
-                    // The action fires at its press's admitted instant: what it starts (a strike) counts from there, and
-                    // the lane keeps the instant for the rules that grade against it.
-                    var (firedTick, fraction, lead) = FiringInstant(ordinal: ordinal, pressed: pressed, stepTicks: scratch.StepTicks);
+                // An alternative is armed on the tick of the press, and afterwards while the clock as this tick began
+                // still reads above what its own shorter latch leaves of the longest, so a latch of zero is that tick
+                // alone and a lone press stays armed for as many ticks as its latch spans. The first armed alternative
+                // whose gate holds fires, and its firing consumes the press for every other.
+                for (var alternative = 0; (alternative < binding.OnPress.Length); alternative++) {
+                    var press = binding.OnPress[alternative];
 
-                    scratch.FiringLead = lead;
-                    var fired = ApplyEffects(
-                        effects: press.Effects,
-                        scratch: ref scratch,
-                        logicalChannel: logicalChannel
-                    );
+                    if (
+                        (pressed || (Action.LaneLatch[ordinal] > (longest - press.LatchTicks))) &&
+                        GateOpen(
+                        gate: press.Gate,
+                        intent: in scratch.Intent,
+                        recencyLane: ordinal
+                    )
+                    ) {
+                        // The action fires at its press's admitted instant: what it starts (a strike) counts from
+                        // there, and the lane keeps the instant for the rules that grade against it.
+                        var (firedTick, fraction, lead) = FiringInstant(ordinal: ordinal, pressed: pressed, stepTicks: scratch.StepTicks);
 
-                    scratch.FiringLead = 0L;
-                    if (fired) {
-                        if (InputEpoch != inputEpoch) { return; }
-                        ActionEdit.LaneLatch[ordinal] = 0;
-                        ActionEdit.LaneFiredTick[ordinal] = (firedTick + 1UL);
-                        ActionEdit.LaneFiredTime[ordinal] = fraction;
+                        scratch.FiringLead = lead;
+                        var fired = ApplyEffects(
+                            effects: press.Effects,
+                            scratch: ref scratch,
+                            logicalChannel: logicalChannel
+                        );
+
+                        scratch.FiringLead = 0L;
+                        if (fired) {
+                            if (InputEpoch != inputEpoch) { return; }
+                            ActionEdit.LaneLatch[ordinal] = 0;
+                            ActionEdit.LaneFiredTick[ordinal] = (firedTick + 1UL);
+                            ActionEdit.LaneFiredTime[ordinal] = fraction;
+                        }
+
+                        break;
                     }
                 }
             }

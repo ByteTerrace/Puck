@@ -3492,6 +3492,30 @@
                 "additionalProperties": false,
                 "default": null,
                 "title": "WorldSlope"
+              },
+              "plane": {
+                "description": "The plane a body of this kit moves in \u2014 see WorldMotionPlane. Omitted (null), nothing holds it to one.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "normal": {
+                    "$ref": "#/$defs/DocumentVector3",
+                    "description": "The plane\u0027s normal in the world\u0027s frame, finite and nonzero; its length is not read."
+                  },
+                  "offset": {
+                    "description": "Where the plane stands along its unit normal from the world\u0027s origin, in metres. Zero, the default, passes through the origin.",
+                    "type": "number",
+                    "default": 0
+                  }
+                },
+                "required": [
+                  "normal"
+                ],
+                "additionalProperties": false,
+                "default": null,
+                "title": "WorldMotionPlane"
               }
             },
             "required": [
@@ -12432,7 +12456,7 @@
       "title": "WorldRenderSkyTexture"
     },
     "WorldRenderSkyLayerDisc": {
-      "description": "The visible disc about one directional light\u0027s direction: an additive glow, or with Texture the image a screen shows across the disc.",
+      "description": "The visible disc about one directional light\u0027s direction: an additive glow, with Edge a flat disc, or with Texture the image a screen shows across the disc.",
       "properties": {
         "$type": {
           "const": "skyDisc"
@@ -12477,6 +12501,14 @@
           "description": "The name of the directional light the disc is drawn about, which outranks Light: a name stays true when another document\u0027s lights merge in ahead of it. A name no directional light carries draws nothing.",
           "type": [
             "string",
+            "null"
+          ],
+          "default": null
+        },
+        "edge": {
+          "description": "The share of the disc\u0027s radius its rim fades over, in (0, 1]: coverage is one inside the inner radius and falls smoothly to zero at the radius. Without a texture, a present edge draws a flat disc of the colour times the intensity whose alpha is that coverage, so an add blend draws a bright disc and an over blend an opaque one; with a texture it is the image\u0027s rim. Absent is the glow, and a textured disc\u0027s rim of a fiftieth of the radius. A structural value: a key never states it.",
+          "type": [
+            "number",
             "null"
           ],
           "default": null
@@ -14976,6 +15008,11 @@
         "passes": {
           "$ref": "#/$defs/StringListNullable",
           "description": "Body registers (state.body counters) that let a body through: a body holding any of them nonzero meets none of the row\u0027s colliders, and every other body meets them all. The authority decides it from the moving body\u0027s own registers at each of its sweeps, so a rule that writes the register (a carried key, a spell, a puzzle\u0027s reward) is the predicate. null or empty: every body meets the row.",
+          "default": null
+        },
+        "from": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "The side the row is met from, a direction in the row\u0027s own frame, of any length: a body meets the row\u0027s colliders only while it stands clear of them on that side, its lowest point along the direction no lower than their highest, and passes through them otherwise. A platform a body jumps up through and lands on names [0, 1, 0]; a gate a body walks through one way names the way it may not go back. The authority decides it from the moving body\u0027s pose at the start of each of its steps. null: the row is met from every side.",
           "default": null
         }
       },

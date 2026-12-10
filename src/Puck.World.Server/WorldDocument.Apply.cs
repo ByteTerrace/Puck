@@ -870,7 +870,8 @@ public sealed partial class WorldDocument {
         }
         // The kernel's own delta shape carries no Puck.World.Protocol reference; the wire shape is minted here,
         // the one caller that needs both.
-        var stateCells = (cells ? Host.PublishedCellCount(full: !consumeContinuity) : 0);
+        var wholeCells = (cells && Host.TakeWholeCells(primer: !consumeContinuity));
+        var stateCells = (cells ? Host.PublishedCellCount(full: wholeCells) : 0);
         var cellCount = (latticeDeltas.Count + stateCells);
 
         var fieldCells = carrier.ReserveCells(count: cellCount);
@@ -879,7 +880,7 @@ public sealed partial class WorldDocument {
             fieldCells.Span[index] = latticeDeltas[index];
         }
 
-        if (cells) { Host.CopyPublishedCells(fieldCells.Span[latticeDeltas.Count..], full: !consumeContinuity); }
+        if (cells) { Host.CopyPublishedCells(fieldCells.Span[latticeDeltas.Count..], full: wholeCells); }
 
         return new WorldSnapshot(
             Tick: tick,

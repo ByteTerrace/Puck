@@ -1,12 +1,26 @@
-// The power suit's colourways: the plates' colours, by the roles the items paint in. Every colourway names `primary` and
+// The power suit's colourways: the suit's colours, by the roles the items paint in. Every colourway names `primary` and
 // `secondary` (the two plate colours, whatever their hue, and their seams), `accent` (the accent slot's colour and its
-// seam) and `brass` (the rivets and trim). A suit's palette and its items' paints never read a colourway's literals: they
-// name its roles (`suitColourRefs`, `@<role>`), and a suit declares the colourway it is built in as its named colours
-// (`suitColours`), so a colourway worn at runtime is an attachment of colours alone (power-suit.puck's
-// `powerSuitColourway`). A library: it hands its importers values and emits no document.
+// seam), `brass` (the rivets and trim), `light` and `lightCore` (the colour its lights burn: the running lights and each
+// thruster's lens, and the hot core at a thruster's middle) and `exhaust` (the ramp its thrusters' exhaust burns in). A
+// suit's palette and its items' paints never read a colourway's literals: they name its roles (`suitColourRefs`,
+// `@<role>`), and a suit declares the colourway it is built in as its named colours (`suitColours`), so a colourway worn
+// at runtime is an attachment of colours alone (power-suit.puck's `powerSuitColourway`). The exhaust is the one value
+// that is not a named colour, since a volume's ramp takes none: the assembler sets every volume's ramp from the colourway
+// the suit is built in, and a colourway worn at runtime keeps it. A library: it hands its importers values and emits no
+// document.
 
-// The roles every colourway names.
-let suitColourRoles = ["primary", "primarySeam", "secondary", "secondarySeam", "accent", "accentSeam", "brass"]
+// The roles every colourway names as colours.
+let suitColourRoles = [
+  "primary"
+  "primarySeam"
+  "secondary"
+  "secondarySeam"
+  "accent"
+  "accentSeam"
+  "brass"
+  "light"
+  "lightCore"
+]
 
 // The roles as the named colours a suit's palette and its items' paints read, in a colourway's place.
 let suitColourRefs = {
@@ -17,13 +31,25 @@ let suitColourRefs = {
   accent: "@accent"
   accentSeam: "@accentSeam"
   brass: "@brass"
+  light: "@light"
+  lightCore: "@lightCore"
 }
 
 // A colourway as a creation's named colours, one a role.
 function suitColours(colourway) = map(suitColourRoles, role => { name: role, color: colourway[role] })
 
-// Satin plum-lavender primary plates over warm rosy sand-bisque secondary plates, muted dusty sage accents and rich
-// amber-gold trim.
+// Cyan lights round a pale core, and an exhaust that burns from deep blue at its edge to near white at its core.
+let suitCyanLight = "#1F9BAE"
+let suitCyanCore = "#D8FDFF"
+let suitCyanExhaust = [
+  { density: 0, color: "#134D8B" }
+  { density: 0.3, color: "#238EDB" }
+  { density: 0.65, color: "#57DCEE" }
+  { density: 1, color: "#DCFCFF" }
+]
+
+// Satin plum-lavender primary plates over warm rosy sand-bisque secondary plates, muted dusty sage accents, rich
+// amber-gold trim and cyan lights.
 let lavenderIvoryColourway = {
   primary: "#864D9C"
   primarySeam: "#452157"
@@ -32,9 +58,12 @@ let lavenderIvoryColourway = {
   accent: "#6FA196"
   accentSeam: "#37554D"
   brass: "#C4861C"
+  light: suitCyanLight
+  lightCore: suitCyanCore
+  exhaust: suitCyanExhaust
 }
 
-// Teal primary plates over bone secondary plates, and gold accents and trim.
+// Teal primary plates over bone secondary plates, gold accents and trim, and cyan lights.
 let boneTealColourway = {
   primary: "#2E7A80"
   primarySeam: "#1E555A"
@@ -43,4 +72,7 @@ let boneTealColourway = {
   accent: "#D9A438"
   accentSeam: "#946D20"
   brass: "#D9A438"
+  light: suitCyanLight
+  lightCore: suitCyanCore
+  exhaust: suitCyanExhaust
 }

@@ -65,10 +65,12 @@ channels [
 
 // A press that starts one strike at once.
 function strikeOnPress(strike) = {
-  onPress {
-    latchSeconds: 0
-    effects [strike]
-  }
+  onPress [
+    {
+      latchSeconds: 0
+      effects [strike]
+    }
+  ]
 }
 
 let strikesActions = noAction with {

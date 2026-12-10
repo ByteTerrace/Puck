@@ -706,6 +706,30 @@
                 "additionalProperties": false,
                 "default": null,
                 "title": "WorldSlope"
+              },
+              "plane": {
+                "description": "The plane a body of this kit moves in \u2014 see WorldMotionPlane. Omitted (null), nothing holds it to one.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "normal": {
+                    "$ref": "./common.schema.json#/$defs/DocumentVector3",
+                    "description": "The plane\u0027s normal in the world\u0027s frame, finite and nonzero; its length is not read."
+                  },
+                  "offset": {
+                    "description": "Where the plane stands along its unit normal from the world\u0027s origin, in metres. Zero, the default, passes through the origin.",
+                    "type": "number",
+                    "default": 0
+                  }
+                },
+                "required": [
+                  "normal"
+                ],
+                "additionalProperties": false,
+                "default": null,
+                "title": "WorldMotionPlane"
               }
             },
             "required": [
@@ -877,8 +901,14 @@
               ],
               "properties": {
                 "onPress": {
-                  "$ref": "./common.schema.json#/$defs/ActionTrigger",
-                  "description": "The press trigger.",
+                  "description": "What a press may be, in the order the alternatives outrank one another: while a press is armed, the first trigger still inside its own latch whose gate holds fires and consumes the press, so a press fires at most one of them (a jump that is a wall jump on a face and a ground jump otherwise lists the wall jump first). Each trigger\u0027s latch runs from the press, so alternatives may wait different lengths.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "$ref": "./common.schema.json#/$defs/ActionTrigger"
+                  },
                   "default": null
                 },
                 "onRelease": {

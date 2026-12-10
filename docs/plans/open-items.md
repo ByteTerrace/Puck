@@ -1091,21 +1091,42 @@ Small defects found on the walk:
   weathering's `edge`) draws triangle patches: take a smooth curvature from
   the field or per vertex.
 
-**Next after the owner's pair session: the side-on lab and the mouse hole**
-(the lead owns it). A side-scroller of a shipped stylised game's quality, from
-Puck's own art with the Moth, in `worlds/debug/labs/`, stressing cross-world
-rate differences, 2D expression, cameras and contact. The engine gains,
-generically, with every concrete choice authored in the standard: an authored
-orthographic or fixed long-lens camera projection (today only shadows project
-orthographically); motion constrained to a plane; precise platform contact
-(exact ledges and walls, one-way platforms, cling and wall-jump surfaces,
-coyote time and jump buffering as authored motion); a world ticking faster
-than 30 Hz where its feel needs it. Then the gallery exhibit: a flat-looking
-mouse hole whose surface shows the side-on world; entering it flattens the
-Moth (a form and look switched by register) across a portal into the lab, and
-leaving restores her. Done when a player plays the lab at its own rate inside
-the gallery's frame bar, the crossing reads with no explanation, and each
-engine piece is proven in the lab first.
+**The side-on world and the mouse hole.** The side-on world is
+[Undermoon](../../worlds/undermoon/README.md), a dedicated world the Steam
+Machine builds ([the wave](wave.md#this-session-the-performance-campaign)): a
+side-scroller of a shipped stylised game's quality, from Puck's own art with
+the Moth, stressing 2D expression, cameras and contact. Its own open work is
+in its README. What it leaves open in the engine:
+
+- A creation's `lights` light nothing when the creation is only a body's
+  look, and nothing refuses them (`WorldCreationLights.Carried` composes
+  placements alone). The lights are to ride the body that wears the creation,
+  as they ride a placement that shows it; an attachment's lights with them.
+  Until then a worn lamp's light is a row that rides the body
+  (`worlds/standard/flashlight.puck`).
+- A point light whose anchor resolves to nothing (a row that shows its unlit creation) still costs the views pass:
+  six such lights cost Undermoon's hall about 0.9 ms a frame on the Steam Machine, so a world keeps one lit row for
+  each player it seats and no spares.
+- The air takes no shadow: fog and haze scatter a light with no regard for what stands between, so light through a
+  window or a gap is never seen crossing a room. Undermoon's hall is lit by one window and its look critic named the
+  missing shaft as the one failure no authored value reaches. It belongs at the front of the rendering work.
+- A rule cannot tell a body that plays under a character from one that does
+  not, so a world that keeps an earning on the character attempts one write
+  for an anonymous seat and has it refused.
+- `point(power: …)` and `spot(power: …)` refuse the lumen unit their field is
+  documented in.
+- The standard has no prompt that says what the context button does where a
+  body stands in a reach.
+
+Its camera is a perspective one, since a side-on view's depth
+layers move against each other only under perspective; an authored
+orthographic projection stays unbuilt (today only shadows project
+orthographically). The mouse hole follows, and the lead owns it: a gallery
+exhibit, flat to look at, whose surface shows the side-on world; entering it
+flattens the Moth (a form and look switched by register) across a portal into
+that world, and leaving restores her. It is done when a player plays the
+side-on world at its own rate inside the gallery's frame bar and the crossing
+reads with no explanation.
 
 **The foundation: measurement first, then what the measurements show.**
 

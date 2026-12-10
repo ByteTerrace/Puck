@@ -55,15 +55,17 @@ function lightStrike(startup = 0.08, active = 0.08, recovery = 0.15, radius = 0.
   name: "lightStrike"
   actions {
     strikeLight {
-      onPress {
-        gate: all(predicates: fightingFree)
-        latchSeconds: 0.1
-        effects [
-          strike(name: "light", radius: radius, from: reachFrom, to: reachTo, startupSeconds: startup, activeSeconds: active)
-          startTimer(state: tell, seconds: startup)
-          startTimer(state: fightBusy, seconds: (startup + active + recovery))
-        ]
-      }
+      onPress [
+        {
+          gate: all(predicates: fightingFree)
+          latchSeconds: 0.1
+          effects [
+            strike(name: "light", radius: radius, from: reachFrom, to: reachTo, startupSeconds: startup, activeSeconds: active)
+            startTimer(state: tell, seconds: startup)
+            startTimer(state: fightBusy, seconds: (startup + active + recovery))
+          ]
+        }
+      ]
     }
   }
 }
@@ -74,15 +76,17 @@ function heavyStrike(startup = 0.3, active = 0.18, recovery = 0.4, radius = 0.35
   name: "heavyStrike"
   actions {
     strikeHeavy {
-      onPress {
-        gate: all(predicates: fightingFree)
-        latchSeconds: 0.1
-        effects [
-          strike(name: "heavy", radius: radius, from: reach, to: reach, yawDegrees: turnDegrees, startupSeconds: startup, activeSeconds: active, curve: Smoothstep)
-          startTimer(state: tell, seconds: startup)
-          startTimer(state: fightBusy, seconds: (startup + active + recovery))
-        ]
-      }
+      onPress [
+        {
+          gate: all(predicates: fightingFree)
+          latchSeconds: 0.1
+          effects [
+            strike(name: "heavy", radius: radius, from: reach, to: reach, yawDegrees: turnDegrees, startupSeconds: startup, activeSeconds: active, curve: Smoothstep)
+            startTimer(state: tell, seconds: startup)
+            startTimer(state: fightBusy, seconds: (startup + active + recovery))
+          ]
+        }
+      ]
     }
   }
 }
@@ -93,15 +97,17 @@ function evadeMove(distance = 1.4, seconds = 0.22, invulnerable = 0.2, recovery 
   name: "evade"
   actions {
     evade {
-      onPress {
-        gate: all(predicates: fightingFree)
-        latchSeconds: 0.1
-        effects [
-          timedMove(right: 0, forward: (0 - distance), yawDegrees: 0, durationSeconds: seconds, curve: Smoothstep, exclusive: true)
-          startTimer(state: fightEvading, seconds: invulnerable)
-          startTimer(state: fightBusy, seconds: (seconds + recovery))
-        ]
-      }
+      onPress [
+        {
+          gate: all(predicates: fightingFree)
+          latchSeconds: 0.1
+          effects [
+            timedMove(right: 0, forward: (0 - distance), yawDegrees: 0, durationSeconds: seconds, curve: Smoothstep, exclusive: true)
+            startTimer(state: fightEvading, seconds: invulnerable)
+            startTimer(state: fightBusy, seconds: (seconds + recovery))
+          ]
+        }
+      ]
     }
   }
 }
@@ -114,25 +120,29 @@ function grabMove(startup = 0.1, active = 0.1, recovery = 0.35, radius = 0.3, re
   name: "grab"
   actions {
     grab {
-      onPress {
-        gate: all(predicates: concat(fightingFree, [compareState(state: fightHolding, comparison: Equal, value: 0)]))
-        latchSeconds: 0.1
-        effects [
-          strike(name: "grab", radius: radius, from: reach, to: reach, startupSeconds: startup, activeSeconds: active)
-          startTimer(state: tell, seconds: startup)
-          startTimer(state: fightBusy, seconds: (startup + active + recovery))
-        ]
-      }
+      onPress [
+        {
+          gate: all(predicates: concat(fightingFree, [compareState(state: fightHolding, comparison: Equal, value: 0)]))
+          latchSeconds: 0.1
+          effects [
+            strike(name: "grab", radius: radius, from: reach, to: reach, startupSeconds: startup, activeSeconds: active)
+            startTimer(state: tell, seconds: startup)
+            startTimer(state: fightBusy, seconds: (startup + active + recovery))
+          ]
+        }
+      ]
     }
     throw {
-      onPress {
-        gate: all(predicates: [timerElapsed(state: "fightBusy"), compareState(state: fightHolding, comparison: Equal, value: 1)])
-        latchSeconds: 0.1
-        effects [
-          setState(state: fightThrowing, value: 1)
-          startTimer(state: fightBusy, seconds: throwRecovery)
-        ]
-      }
+      onPress [
+        {
+          gate: all(predicates: [timerElapsed(state: "fightBusy"), compareState(state: fightHolding, comparison: Equal, value: 1)])
+          latchSeconds: 0.1
+          effects [
+            setState(state: fightThrowing, value: 1)
+            startTimer(state: fightBusy, seconds: throwRecovery)
+          ]
+        }
+      ]
     }
   }
 }
@@ -143,11 +153,13 @@ function guardMove() = noAction with {
   name: "guard"
   actions {
     guard {
-      onPress {
-        gate: timerElapsed(state: "fightBusy")
-        latchSeconds: 0
-        effects [setState(state: fightGuarding, value: 1)]
-      }
+      onPress [
+        {
+          gate: timerElapsed(state: "fightBusy")
+          latchSeconds: 0
+          effects [setState(state: fightGuarding, value: 1)]
+        }
+      ]
       onRelease {
         latchSeconds: 0
         effects [setState(state: fightGuarding, value: 0)]
