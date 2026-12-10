@@ -3056,12 +3056,14 @@ function tideSeenPower(court) = reduce(
   0,
   (n, e) => n + (((tideAlive[e] == 1) and ($"tideSeen{court}"[maximum(tideAt[e], 0)] == 1)) ? tideHealth[e] : 0)
 )
-// Where court `court` last saw the foe's gleaners: the first it knows of on ground its rally ground reaches now, or -1.
+// Where court `court` sees a foe gleaner now: the first on ground its rally ground reaches, or -1. A remembered cell no
+// longer in sight is not chased, since a push spent on where a gleaner once was finds nothing.
 function tideKnownGleaner(court) = reduce(
   tideMembers(3 - court, 11),
   0 - 1,
   (found, e) => ((found < 0) and
     ($"tideKnows{court}"[e] >= 0) and
+    ($"tideSeen{court}"[maximum($"tideKnows{court}"[e], 0)] == 1) and
     tideReachedNear($"tideReach{court}", $"tideKnows{court}"[e])) ? $"tideKnows{court}"[e] : found
 )
 // The same for a flier, which needs no ground: the first foe gleaner it knows of anywhere.
@@ -3416,7 +3418,9 @@ template tideCourtPlans() {
           firstGone ? ((second >= 0) ? second + tideSize + 1 : (ark >= 0) ? ark : tideKeepMiddles[g]) :
           tideKeepMiddles[g]
         )
-        local wanted = (gleaner >= 0) ? gleaner : depot
+        // The depot, unless the court sees the cell before its bay and no depot behind it.
+        local depotGone = ($"tideSeen{f}"[depot] == 1) and (tideBuilt[maximum(depot - tideSize, 0)] == 0)
+        local wanted = (gleaner >= 0) ? gleaner : depotGone ? keep : depot
         // A push standing idle where it was sent goes on to the keep.
         local target = ((wanted == $"tideMind{f}".target) and ($"tideMind{f}".push == 1)) ? keep : wanted
         local open = tideReachedNear($"tideReach{f}", target)
