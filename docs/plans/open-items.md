@@ -341,14 +341,20 @@ is open in it. Ambertide's engine hand-backs, each met while building it:
   bare numbers.
 - **`WorldEditEcho.Actor` is optional**, so an echo that answers a principal's
   act can leave it unnamed, as the designation echoes did.
+- **`BoardQueries` relaxes a board three ways.** `PathCost` (one source to one
+  target) and `HeapDistances` (a field from goals) are both binary-heap
+  searches over one topology, and `BucketDistances` a third with a bucket
+  queue private to it; a path's cost is the field from its target read at its
+  source, stopped early, so one kernel with the frontier chosen by the cost
+  ceiling answers all three, and the bucket queue belongs beside `BinaryHeap`
+  in `Puck.Maths`.
 - **From a review of the session's engine changes, not yet checked against the
-  code:** the volume table sorts every candidate each frame where a selection
-  (`Puck.Maths.OrderStatistics.Select`) and stable slots would do
-  (`SdfWorldTables.VolumeSelection`); `BoardQueries` holds two shortest-path
-  kernels (`PathCost` and `Distances`) and a bucket queue private to one;
-  `boardDistance` searches on every firing whether or not its rows changed;
-  `BoardNeighbourQuery` carries two prices; and the compiler's let memo
-  (`DocumentWritten`) spells `MemberPath` a second time.
+  code:** `boardDistance` searches on every firing whether or not its rows
+  changed; `BoardNeighbourQuery` carries two prices; the compiler's let memo
+  (`DocumentWritten`) spells `MemberPath` a second time; and a held volume's
+  table entry moves as its neighbours come and go
+  (`SdfWorldTables.SelectVolumes` packs in candidate order), which matters
+  only if anything keeps history by entry.
 - **Seams in a sculpted ground.** `shore-ground` shows straight steps where
   slabs of different detail meet (a pool's rim and a shoal's edge on the
   south-east flats), which persist once the bakes settle.
