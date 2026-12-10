@@ -160,7 +160,7 @@ The cost table above is retaken from those readings.
 
 ## The presentation guarantee
 
-[The disclosure guarantee](../disclosure.md#what-is-guaranteed-and-to-whom)
+[The disclosure guarantee](../../decisions/state-and-language.md#what-is-guaranteed-and-to-whom)
 states what a recipient learns from the state it is delivered. This is its
 statement for what a recipient is shown:
 
