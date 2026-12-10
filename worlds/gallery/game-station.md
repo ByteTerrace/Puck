@@ -15,7 +15,7 @@ pieces and cards its games stand on it.
 ## The owner's rulings
 
 - **Every station is a game table with its own games.** A station swaps games
-  through its menu (chess, Klondike, FreeCell, Sudoku) and keeps its own state for each
+  through its menu (chess, Klondike, FreeCell, Sudoku, Crazy Eights) and keeps its own state for each
   game it can show, so swapping games or playing at one station never touches
   another. The gallery is planned to hold twelve, as it holds twelve display
   stations.
@@ -30,6 +30,10 @@ pieces and cards its games stand on it.
 - **Two seats for chess.** A player in the far chair plays the other side; with
   no one there the computer plays it. Anyone else watches. Patience stays one
   player's.
+- **Crazy Eights is played on the standard holo table, as chess is.** Its hidden
+  hands lie flat on the glass, each read by whoever holds the seat's chair: a
+  chair's holder is written into the seat's audience row, so a player at another
+  machine is dealt backs for every hand but their own.
 - **NEW GAME works for every game**, chess included.
 - **Sudoku is 9x9, on every station, its lab and the standard.** A digit that
   clashes with its row, column or box is written and marked in the clash colour
@@ -73,19 +77,22 @@ as one set of rules plus each station's own change ([Cost](#cost)).
   [`../standard/games/chess/rules.puck`](../standard/games/chess/rules.puck)), its play at
   the glass ([`../standard/games/chess/station.puck`](../standard/games/chess/station.puck)'s
   `chessStationState`) and its patience tables.
-- **The rules**, one set at the world's top level: the patience collection
+- **The rules**, one set at the world's top level: the station's deck standing while
+  a card game is shown (`cardStationRules`,
+  [`station-deck.puck`](../standard/games/cards/station-deck.puck)), the patience collection
   ([`solitaire.puck`](../standard/games/cards/solitaire.puck)), Klondike
   ([`klondike.puck`](../standard/games/cards/klondike.puck)), FreeCell
-  ([`freecell.puck`](../standard/games/cards/freecell.puck)) and the patience layout
-  (`patienceSetRules`), which sweep the stations' tables
-  (`forEach: solitaireTable`, and each game its own, `klondikeTable` and `freecellTable`, which the collection switches
-  on while the station shows that game) or a family whose member `i` is station `i`'s
-  (`forEach: patienceCardNoOf`); then the chairs
+  ([`freecell.puck`](../standard/games/cards/freecell.puck)), the patience layout
+  (`patienceSetRules`) and Crazy Eights
+  ([`crazy-eights.puck`](../standard/games/cards/crazy-eights.puck)), which sweep the stations' tables
+  (`forEach: solitaireTable`, and each game its own, `klondikeTable`, `freecellTable` and `crazyEightsTable`, each
+  playing while the station shows that game) or a family whose member `i` is station `i`'s
+  (`forEach: cardStationCardOf`); then the chairs
   (`gameStationRules`), chess's judge, computer and doors and the station's
   play, holodeck and glass, which sweep the stations (`forEach: gameStationOf`,
   one cell a station) or every station's pieces (`forEach: chessPieceCodeOf`,
-  the piece bound to `$each` and the station to `$member`); and the patience
-  rules that read the chairs (`patienceStationRules`).
+  the piece bound to `$each` and the station to `$member`); and the rules
+  that read the chairs (`patienceStationRules`, Sudoku's and `crazyEightsStationRules`).
 - **Each station's computer** is a search job of its own, `chessAI-<id>`, over
   its own game's rows: its judge evaluates every rule for its own station's
   bindings alone (the job's `member`), and a row only another station's bindings
@@ -163,6 +170,15 @@ paints; each line of capitals is centred on its box by the text's `anchor`
   cursor is plum. Pencil marks stand in a three-by-three grid in their cell. The
   pad lights PENCIL while it is on, the level dealt next, and the digits the
   cursor's cell holds (its marks while PENCIL is on).
+- **Crazy Eights** seats SOUTH at the near chair, WEST on its left, NORTH at the
+  far chair and EAST on its right. Each hand lies flat in a fan along its seat's
+  edge (12 by 17 cm cards, each a layer over the one before), tops away from the
+  seat so the seat reads them upright, in suit and rank order from its left; a
+  reader not holding the seat is dealt a back at each place. The card under a
+  chair's cursor rises and slides toward its seat. The stock lies face down
+  and the discard pile face up in the middle, the station's own card bodies, and
+  a score line runs along each chair's edge
+  ([`../standard/games/cards/crazy-eights-station.puck`](../standard/games/cards/crazy-eights-station.puck)).
 
 ## Playing at a station
 
@@ -205,11 +221,20 @@ and NEW GAME another of the same. With the keys or a pad, step the cursor and
 pick to step its digit on; the cancel button clears the cell. Both chairs play
 one board, sharing the pad and its PENCIL.
 
+In Crazy Eights, the near chair plays SOUTH and the far chair NORTH; the computer
+plays WEST and EAST and any seat whose chair stands empty. The station deals the
+first hand the first time it shows the game. Point at a card of your hand, or
+step along it with the keys, and pick on your turn to play it: a card of the
+suit or rank to follow, or an eight. After an eight, step through the suits on
+the status line and pick to name one. Point at the stock, or step ahead to it,
+and pick to draw, or to pass once nothing is left to draw. Between hands a pick
+deals the next, and NEW GAME starts a new match.
+
 ## From the console
 
 | To | Console line |
 |---|---|
-| Show a game | `station.game <i> chess`, `klondike`, `freecell` or `sudoku` (the station's number, 0 for the first, as every station command takes) |
+| Show a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku` or `crazy-eights` (the station's number, 0 for the first, as every station command takes) |
 | Read every station's game and status | `world.state gameStationGame`, `gameStationStatus` (one cell a station), `gameStationRowInkOf<i>` (its menu) |
 | Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>` |
 | Read chess at the glass | `world.state chessStationCursorOf<i>`, `chessStationPickedOf<i>`, `chessStationRingCodeOf<i>` |
@@ -223,6 +248,8 @@ one board, sharing the pad and its PENCIL.
 | Read where each card lies | `world.state patienceSlotOf<i>` (a card's slot), `patienceCardAtOf<i>` (a slot's card), `patienceSeatZone` and the other `patienceSeat…` rows (one cell a station) |
 | Deal or move in Sudoku | `sudoku.deal <i> <level>` (0 easy, 1 medium, 2 hard), `sudoku.move <i> <cell> <digit>` (cell row * 9 + column from the near chair's top left; digit 0 clears), `sudoku.mark <i> <cell> <digit>` |
 | Read a station's Sudoku | `world.state sudokuStatus`, `sudokuLevel`, `sudokuFilled`, `sudokuClashes`, `sudokuResult` (one cell a station), `world.state sudokuCellOf<i>`, `sudokuGivenOf<i>`, `sudokuMarksOf<i>`, `sudokuClashOf<i>`, `sudokuCursorOf<i>` |
+| Play a station's Crazy Eights | `eights.play <i> <seat> <card>` (seat 1 SOUTH to 4 EAST, card suit * 13 + rank - 1), `eights.suit <i> <seat> <suit>`, `eights.draw <i> <seat>`, `eights.pass <i> <seat>`, `eights.deal <i>`, `eights.match <i>` |
+| Read a station's Crazy Eights | `world.state crazyEightsStage`, `crazyEightsTurn`, `crazyEightsSuit`, `crazyEightsNaming`, `crazyEightsScore1` to `4` (one cell a station), `world.state crazyEightsDiscardOf<i>`, `crazyEightsHand1Of<i>` (backs to whoever does not hold the seat), `eightsRack1Of<i>` (the places a hand lies at) |
 
 ## Cost
 
@@ -275,5 +302,11 @@ illegal one is put back, and a game switch releases the pieces. The stress
 lab claims every station plays its turns. The Sudoku lab
 ([`../debug/labs/sudoku.puck`](../debug/labs/sudoku.puck)) holds Sudoku's: a
 level's deal, clashes marked and cleared, a given cell refusing a move, pencil
-marks, and a scrambled deal played through to solved. Run them with
+marks, and a scrambled deal played through to solved.
+[`crazy-eights-station-tests.puck`](../debug/crazy-eights-station-tests.puck) holds
+Crazy Eights at the glass: the deal and every rack, a seated player holding
+SOUTH's hand, a pick playing the card under the pointer, an eight naming the
+suit on offer, a draw from the stock, the far chair playing NORTH, NEW GAME and
+another game putting the cards away; the game's own rules are
+[`crazy-eights-tests.puck`](../debug/crazy-eights-tests.puck)'s. Run them with
 `puck test <file> --reproduce --jobs 1`.

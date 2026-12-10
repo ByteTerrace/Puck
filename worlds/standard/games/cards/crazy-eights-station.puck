@@ -45,28 +45,33 @@ let eightsSuitNames = ["SPADES", "HEARTS", "CLUBS", "DIAMONDS"]
 // left) and -1 where it runs from -X.
 let eightsChairs = [{ name: "near", side: 0, seat: 1, flip: 1 }, { name: "far", side: 2, seat: 3, flip: -1 }]
 
-// Each seat's rack in the station's frame: its middle on the glass and its yaw, which turns the card faces (the deck's
-// face looks down -Z of its author frame) toward the seat and runs its places from the seat's left.
+// Each seat's rack in the station's frame: its middle on the glass, its yaw and the way toward its seat. The rack lies
+// flat, pitched -90 so the deck's face (its author frame's +Z) looks up, and its yaw points each card's top away from
+// the seat, so the seat reads its cards upright, and runs its places from the seat's left.
 let eightsRacks = [
-  { seat: 1, x: 0, z: -0.52, yaw: 0 }
-  { seat: 2, x: 0.76, z: gameStationBoardMid[1], yaw: 270 }
-  { seat: 3, x: 0, z: 0.6, yaw: 180 }
-  { seat: 4, x: -0.76, z: gameStationBoardMid[1], yaw: 90 }
+  { seat: 1, x: 0, z: -0.45, yaw: 180, seatward [0, 0, -1] }
+  { seat: 2, x: 0.76, z: gameStationBoardMid[1], yaw: 90, seatward [1, 0, 0] }
+  { seat: 3, x: 0, z: 0.54, yaw: 0, seatward [0, 0, 1] }
+  { seat: 4, x: -0.76, z: gameStationBoardMid[1], yaw: 270, seatward [-1, 0, 0] }
 ]
 
-// A rack's cards: the deck's creation at `eightsRackScale`, standing on the glass, at places `eightsPlaceStep` apart; the
-// raised rack lifts its card `eightsLiftRise` and brings it `eightsLiftToward` toward the seat.
-let eightsRackScale = 0.065
-let eightsRackRise = ((1.24 * eightsRackScale) + 0.003)
+// A rack's cards: the deck's creation at `eightsRackScale`, lying on the glass, at places `eightsPlaceStep` apart, each
+// card of a hand a layer (`eightsLayer`, a little more than a card's thickness) above the one before, so the next card
+// overlaps it; the raised rack lifts its card `eightsLiftRise` and slides it `eightsLiftToward` toward the seat.
+let eightsRackScale = 0.07
+let eightsRackHalfTall = (1.24 * eightsRackScale)
+let eightsRackRise = ((0.02 * eightsRackScale) + 0.001)
+let eightsLayer = ((0.04 * eightsRackScale) + 0.0004)
 let eightsPlaces = 52
 let eightsPlaceStep = 0.0175
 let eightsRackHalf = (((eightsPlaces - 1) * eightsPlaceStep) / 2)
-let eightsLiftRise = 0.035
-let eightsLiftToward = 0.012
-// How far behind a rack's foot (away from its seat) the pointer still picks from it: a card's face rises above the
-// glass, so a pointer aimed at it meets the glass behind it.
-let eightsReachBehind = 0.15
-let eightsReachFront = 0.04
+let eightsLiftRise = 0.02
+let eightsLiftToward = 0.015
+// A rack's slots: a layer for each card of a hand and a place along it for each, the slot of card `p` at place `q`
+// keyed `p * eightsPlaces + q` (eightsKey).
+let eightsKeys = (eightsPlaces * eightsPlaces)
+// How far past a card's edges toward and away from its seat the pointer still picks it.
+let eightsReach = 0.02
 
 // The middle of the glass: the discard pile and the stock, and the slots of the `eightsSlots` graph a body lies at: the
 // discard pile's 52 layers, the stock, the cursor's outline over it, and inside the cap.
@@ -81,14 +86,16 @@ let eightsAwaySlot = 54
 // `eightsPlace(p, n)`.
 function eightsSpread(n) = (n <= 13) ? 4 : ((n <= 17) ? 3 : ((n <= 26) ? 2 : 1))
 function eightsStart(n) = ((51 - (n - 1) * eightsSpread(n)) - (51 - (n - 1) * eightsSpread(n)) % 2) / 2
-function eightsPlace(p, n) = eightsStart(n) + p * eightsSpread(n)
+// Rules read the layout from two tables indexed by the hand's count (`eightsStartFor`, `eightsSpreadFor`, in
+// crazyEightsStationState), one lookup each.
+function eightsPlace(p, n) = eightsStartFor[n] + p * eightsSpreadFor[n]
+// The slot card `p` of a hand of `n` lies at: its own layer, at its place.
+function eightsKey(p, n) = p * eightsPlaces + eightsPlace(p, n)
 
-// A rack's first place in the station's frame: its middle less half its length along the rack's own -X, the seat's left.
-function eightsRackOrigin(rack) = [rack.x, 0, rack.z] + rotatePoint(rotate([0, 1, 0], rack.yaw), [eightsRackHalf, 0, 0])
-function eightsLiftOrigin(rack) = eightsRackOrigin(rack) + rotatePoint(
-  rotate([0, 1, 0], rack.yaw),
-  [0, eightsLiftRise, 0 - eightsLiftToward]
-)
+// A rack's first place in the station's frame: its middle less half its length along the rack's own +X, which runs from
+// the seat's left; the raised rack's lies over it and toward the seat.
+function eightsRackOrigin(rack) = [rack.x, 0, rack.z] + rotatePoint(rotate([0, 1, 0], rack.yaw), [0 - eightsRackHalf, 0, 0])
+function eightsLiftOrigin(rack) = eightsRackOrigin(rack) + [0, eightsLiftRise, 0] + rack.seatward * eightsLiftToward
 
 // The status lines, one a code: dealing; a seat to play and the suit to follow (1 + 4 (seat - 1) + suit); SOUTH or NORTH
 // naming a suit, the one on offer shown (17 + 4 (NORTH) + suit); the stock being made again; the hands shown; a seat
@@ -122,8 +129,9 @@ function eightsMarkers(station) = [
   }
 ]
 
-// One rack of a station: a deal of the places in `row` over the rack's 52, each card the face `faces` names at its place
-// (cardFaceVariants), or a back for a reader `faces` withholds from; `origin` its first place in the station's frame.
+// One rack of a station: a deal of the slots in `row`, each card the face `faces` names at its slot (cardFaceVariants),
+// or a back for a reader `faces` withholds from; `origin` its first place in the station's frame. Pitched to lie flat,
+// the rack's own +X runs along the glass and its own +Z up from it, so a layer rises off the glass.
 template eightsRackDeal(station, id, rack, origin, row, faces) {
   placement id {
     prototype: "card-back"
@@ -132,6 +140,7 @@ template eightsRackDeal(station, id, rack, origin, row, faces) {
     }
     position: gameStationPoint(station, origin + [0, gameStationSurface + eightsRackRise, 0])
     yawDegrees: gameStationYaw(station) + rack.yaw
+    pitchDegrees: -90
     scale: eightsRackScale
     distribution {
       fill {
@@ -139,7 +148,12 @@ template eightsRackDeal(station, id, rack, origin, row, faces) {
         offset: 0
         step: 0
       }
-      region: lattice(stepA: [0, 0, 0], countA: 1, stepB: [0 - eightsPlaceStep, 0, 0], countB: eightsPlaces)
+      region: lattice(
+        stepA: [0, 0, eightsLayer],
+        countA: eightsPlaces,
+        stepB: [eightsPlaceStep, 0, 0],
+        countB: eightsPlaces
+      )
     }
     deal {
       row: row
@@ -226,28 +240,38 @@ template crazyEightsSlotsGraph() {
 }
 
 // The stations' state, inside the world's `state.world` block beside the station's deck's and the card deck's: the game
-// at one table a station, none playing until its station shows it, the computer at WEST and EAST; each station's places
-// (the racks' domain, and the family the racks are laid by); each seat's racks and faces; each chair's cursor (a place in
-// its seat's hand), whether it stands on the stock, the pointer cell it last followed and the suit it offers while its
-// seat names one; the status line's code and the code it last showed; the score lines' ink; and the markers' pool.
+// at one table a station, none playing until its station shows it, the computer at WEST and EAST; the racks' slots (their
+// piles' domain) and each station's card places in a hand (the family the racks are laid by, card `p` keyed `p`); each
+// seat's racks, faces and the slot each card was last laid at, in the hidden rack, the shown one, and (read by the hand's
+// holder alone) the faces; each chair's cursor (a place in its seat's hand), whether it stands on the stock, the pointer
+// cell it last followed and the suit it offers while its seat names one, and the slot its raised card was last laid at;
+// the status line's code and the code it last showed; the score lines' ink; and the markers' pool.
 template crazyEightsStationState(stations, look = gameStationLook) {
   let count = length(stations)
 
   crazyEightsState(count: count, players: 4, computers: [2, 4], pace: 40, playing: 0)
 
+  table eightsSlots capacity(eightsKeys) = range(0, eightsKeys)
+  table eightsStartFor capacity(eightsPlaces + 1) = map(range(0, eightsPlaces + 1), n => eightsStart(n))
+  table eightsSpreadFor capacity(eightsPlaces + 1) = map(range(0, eightsPlaces + 1), n => eightsSpread(n))
   table eightsPlaceOf[count] capacity(52) = range(0, 52)
   for s in range(1, 5) {
-    pile $"eightsRack{s}Of"[count] as t of $"eightsPlaceOf{t}" capacity(52)
-    pile $"eightsShown{s}Of"[count] as t of $"eightsPlaceOf{t}" capacity(52)
-    table $"eightsFace{s}Of"[count] as t capacity(52) visibility(readersFrom: $"crazyEightsSeat{s}Of{t}") = map(
+    pile $"eightsRack{s}Of"[count] of eightsSlots capacity(52)
+    pile $"eightsShown{s}Of"[count] of eightsSlots capacity(52)
+    table $"eightsFace{s}Of"[count] as t: Int capacity(52) visibility(readersFrom: $"crazyEightsSeat{s}Of{t}") {}
+    table $"eightsShownFace{s}Of"[count]: Int capacity(52) {}
+    table $"eightsLaid{s}Of"[count] capacity(52) = map(range(0, 52), p => -1)
+    table $"eightsLaidShown{s}Of"[count] capacity(52) = map(range(0, 52), p => -1)
+    table $"eightsFaced{s}Of"[count] as t capacity(52) visibility(readersFrom: $"crazyEightsSeat{s}Of{t}") = map(
       range(0, 52),
-      k => -1
+      p => -1
     )
-    table $"eightsShownFace{s}Of"[count] capacity(52) = map(range(0, 52), k => -1)
   }
   for chair in eightsChairs {
-    pile $"eightsLift{chair.seat}Of"[count] as t of $"eightsPlaceOf{t}" capacity(52)
+    pile $"eightsLift{chair.seat}Of"[count] of eightsSlots capacity(1)
   }
+  table eightsLiftKeyOf[count] capacity(4) = map(range(0, 4), s => -1)
+  table eightsCountOf[count] capacity(4) = map(range(0, 4), s => 0)
 
   table eightsCursorOf[count] capacity(2) {
     near = 0
@@ -301,22 +325,23 @@ template crazyEightsStationState(stations, look = gameStationLook) {
   )
 }
 
-// The score lines on station `index`'s glass, one along each chair's edge read from that chair, lit while the station
-// shows Crazy Eights. Each lies inside one band of the board area's panels (gameStationBoardPanels).
+// The score lines on station `index`'s glass, one along each chair's edge between its rack and the glass's edge, read
+// from that chair, lit while the station shows Crazy Eights. Each lies inside one band of the board area's panels
+// (gameStationBoardPanels).
 function crazyEightsStationPaints(station, index) = [
   gameStationText(
     station,
-    { x0: -0.62, x1: 0.62, z0: -0.597, z1: -0.553 },
+    { x0: -0.62, x1: 0.62, z0: -0.599, z1: -0.571 },
     eightsScoreLine(index),
     $"state.eightsInkOf{index}.score",
-    0.032
+    0.024
   )
   gameStationText(
     station,
-    { x0: -0.62, x1: 0.62, z0: 0.635, z1: 0.677 },
+    { x0: -0.62, x1: 0.62, z0: 0.651, z1: 0.679 },
     eightsScoreLine(index),
     $"state.eightsInkOf{index}.score",
-    0.032,
+    0.024,
     "center",
     displayReadingFar
   )
@@ -459,81 +484,111 @@ template crazyEightsStationRules(game) {
       eightsLiftAtOf[$member][chair.seat - 1] = lift
     }
   }
+  // Each seat's hand count, which every reader sees, once a station for the racks' bindings to read.
+  rule "eights-count" {
+    when sum(range(1, 5), s -> (eightsCountOf[$member][s - 1] != count($"crazyEightsHand{s}Of"[$member]))) > 0
+    mode: Level
+    forEach: gameStationOf
+    for s in range(1, 5) {
+      eightsCountOf[$member][s - 1] = count($"crazyEightsHand{s}Of"[$member])
+    }
+  }
   for s in range(1, 5) {
+    // Card `p` of each seat's hand lies at its slot (eightsKey) in the hidden rack, or in the shown one once the hand is
+    // counted, or in neither (raised, or past the hand's end): one binding a card's place, which reads only what every
+    // reader sees (the hand's count, the stage, the chairs' cursors), and moves the card from the slot it last laid it at.
     rule $"eights-lay-{s}" {
-      local k = eightsPlaceOf[$member][$each]
-      local n = count($"crazyEightsHand{s}Of"[$member])
-      local off = k - eightsStart(n)
-      local p = (off - off % eightsSpread(n)) / eightsSpread(n)
-      local laid = crazyEightsTable[$member] == 1 and off >= 0 and off % eightsSpread(n) == 0 and p < n
+      local p = eightsPlaceOf[$member][$each]
+      local n = eightsCountOf[$member][s - 1]
+      local laid = crazyEightsTable[$member] == 1 and p < n
       local open = crazyEightsCounted[$member] == 1 and $"crazyEightsSortedShown{s}"[$member] == n
-      local inRack = laid and not open and p != eightsLiftAtOf[$member][s - 1]
-      local inShown = laid and open
-      when ($"eightsRack{s}Of"[$member][k] ?? 0) != inRack or ($"eightsShown{s}Of"[$member][k] ?? 0) != inShown
+      local key = eightsKey(p, n)
+      local rack = (laid and not open and p != eightsLiftAtOf[$member][s - 1]) ? key : -1
+      local shown = (laid and open) ? key : -1
+      local wasRack = $"eightsLaid{s}Of"[$member][$each]
+      local wasShown = $"eightsLaidShown{s}Of"[$member][$each]
+      when wasRack != rack or wasShown != shown
       mode: Level
       forEach: eightsPlaceOf
-      if inRack {
-        $"eightsRack{s}Of"[$member][k] = true
-      } else if ($"eightsRack{s}Of"[$member][k] ?? 0) == 1 {
-        remove $"eightsRack{s}Of"[$member][k]
+      if wasRack != rack {
+        if wasRack >= 0 {
+          remove $"eightsRack{s}Of"[$member][wasRack]
+        }
+        if rack >= 0 {
+          $"eightsRack{s}Of"[$member][rack] = true
+        }
+        $"eightsLaid{s}Of"[$member][$each] = rack
       }
-      if inShown {
-        $"eightsShown{s}Of"[$member][k] = true
-      } else if ($"eightsShown{s}Of"[$member][k] ?? 0) == 1 {
-        remove $"eightsShown{s}Of"[$member][k]
+      if wasShown != shown {
+        if wasShown >= 0 {
+          remove $"eightsShown{s}Of"[$member][wasShown]
+          if ($"eightsShownFace{s}Of"[$member][wasShown] ?? -1) >= 0 {
+            remove $"eightsShownFace{s}Of"[$member][wasShown]
+          }
+        }
+        if shown >= 0 {
+          $"eightsShown{s}Of"[$member][shown] = true
+        }
+        $"eightsLaidShown{s}Of"[$member][$each] = shown
       }
     }
 
     if s == 1 or s == 3 {
+      // The card a chair's cursor raises lies at its slot in the raised rack.
       rule $"eights-lift-{s}" {
-        local k = eightsPlaceOf[$member][$each]
-        local n = count($"crazyEightsHand{s}Of"[$member])
         local lift = eightsLiftAtOf[$member][s - 1]
-        local raised = crazyEightsTable[$member] == 1 and lift >= 0 and k == eightsPlace(lift, n)
-        when ($"eightsLift{s}Of"[$member][k] ?? 0) != raised
+        local key = (crazyEightsTable[$member] == 1 and lift >= 0) ? eightsKey(lift, count($"crazyEightsHand{s}Of"[$member])) : -1
+        local was = eightsLiftKeyOf[$member][s - 1]
+        when was != key
         mode: Level
-        forEach: eightsPlaceOf
-        if raised {
-          $"eightsLift{s}Of"[$member][k] = true
-        } else {
-          remove $"eightsLift{s}Of"[$member][k]
+        forEach: gameStationOf
+        if was >= 0 {
+          remove $"eightsLift{s}Of"[$member][was]
         }
+        if key >= 0 {
+          $"eightsLift{s}Of"[$member][key] = true
+        }
+        eightsLiftKeyOf[$member][s - 1] = key
       }
     }
 
-    // Each card of a hand in play is the face at its place, in the row only the hand's holder reads: one binding a
-    // card of the holder's own pile, which is kept in suit and rank order.
+    // Each card of a hand in play is the face at its slot, in the row only the hand's holder reads: one binding a card of
+    // the holder's own pile, which is kept in suit and rank order, moving its face from the slot it last named.
     rule $"eights-face-{s}" {
-      local n = count($"crazyEightsHeld{s}Of"[$member])
-      local at = eightsPlace(reduce(position, $"crazyEightsHeld{s}Of"[$member])[$each], n)
-      when crazyEightsTable[$member] == 1 and $"eightsFace{s}Of"[$member][at] != cardDeck[$each]
+      local p = reduce(position, $"crazyEightsHeld{s}Of"[$member])[$each]
+      local key = eightsKey(p, eightsCountOf[$member][s - 1])
+      local was = $"eightsFaced{s}Of"[$member][p]
+      when crazyEightsTable[$member] == 1 and (was != key or ($"eightsFace{s}Of"[$member][key] ?? -1) != cardDeck[$each])
       mode: Level
       forEach: $"crazyEightsHeld{s}Of"
-      $"eightsFace{s}Of"[$member][at] = cardDeck[$each]
+      if was >= 0 and was != key {
+        remove $"eightsFace{s}Of"[$member][was]
+      }
+      $"eightsFace{s}Of"[$member][key] = cardDeck[$each]
+      $"eightsFaced{s}Of"[$member][p] = key
     }
-    // A place no card of the hand stands at names no card, so a card that left the hand unseen (gathered back into the
-    // stock) is never read there by whoever holds the hand next.
+    // A place past the hand's end names no card, so a card that left the hand unseen (gathered back into the stock) is
+    // never read at its slot by whoever holds the hand next.
     rule $"eights-face-clear-{s}" {
-      local k = eightsPlaceOf[$member][$each]
-      local n = count($"crazyEightsHeld{s}Of"[$member])
-      local off = k - eightsStart(n)
-      local held = off >= 0 and off % eightsSpread(n) == 0 and off < n * eightsSpread(n)
-      when not held and $"eightsFace{s}Of"[$member][k] != -1
+      local p = eightsPlaceOf[$member][$each]
+      local was = $"eightsFaced{s}Of"[$member][$each]
+      when was >= 0 and p >= eightsCountOf[$member][s - 1]
       mode: Level
       forEach: eightsPlaceOf
-      $"eightsFace{s}Of"[$member][k] = -1
+      remove $"eightsFace{s}Of"[$member][was]
+      $"eightsFaced{s}Of"[$member][$each] = -1
     }
-    // Once the hand is counted, every reader reads it: each card is the face at its place in the shown rack.
+    // Once the hand is counted, every reader reads it: each card is the face at its slot in the shown rack.
     rule $"eights-shown-face-{s}" {
-      local n = count($"crazyEightsHand{s}Of"[$member])
-      local at = eightsPlace(reduce(position, $"crazyEightsHand{s}Of"[$member])[$each], n)
+      local n = eightsCountOf[$member][s - 1]
+      local key = eightsKey(reduce(position, $"crazyEightsHand{s}Of"[$member])[$each], n)
       when (crazyEightsTable[$member] == 1 and
         crazyEightsCounted[$member] == 1 and
         $"crazyEightsSortedShown{s}"[$member] == n and
-        $"eightsShownFace{s}Of"[$member][at] != cardDeck[$each])
+        ($"eightsShownFace{s}Of"[$member][key] ?? -1) != cardDeck[$each])
       mode: Level
       forEach: $"crazyEightsHand{s}Of"
-      $"eightsShownFace{s}Of"[$member][at] = cardDeck[$each]
+      $"eightsShownFace{s}Of"[$member][key] = cardDeck[$each]
     }
   }
 
@@ -613,12 +668,10 @@ template crazyEightsStationRules(game) {
       local z = gameStationCellZ(pointed)
       local n = count($"crazyEightsHand{s}Of"[$member])
       local along = (eightsRackHalf - chair.flip * x) / eightsPlaceStep
-      local p = clamp(toInt((along - eightsStart(n)) / eightsSpread(n) + 0.5), 0, maximum(n - 1, 0))
-      local depth = chair.flip * (z - rack.z)
+      local p = clamp(toInt((along - eightsStartFor[n]) / eightsSpreadFor[n] + 0.5), 0, maximum(n - 1, 0))
       local onRack = (pointed >= 0 and
-        depth >= 0 - eightsReachFront and
-        depth <= eightsReachBehind and
-        absolute(x - rack.x) <= eightsRackHalf + 0.06)
+        absolute(z - rack.z) <= eightsRackHalfTall + eightsReach and
+        absolute(x - rack.x) <= eightsRackHalf + (0.88 * eightsRackScale))
       local onStock = (pointed >= 0 and
         absolute(x - eightsStockAt[0]) <= cardStationHalfWide + 0.02 and
         absolute(z - eightsStockAt[1]) <= cardStationHalfTall + 0.02)
@@ -703,7 +756,7 @@ template crazyEightsStationRules(game) {
     // A pick on a card of the hand plays it, on the seat's turn: one binding a card of the holder's own pile, the one at
     // the cursor's place.
     rule $"eights-play-{chair.name}" {
-      local n = count($"crazyEightsHeld{s}Of"[$member])
+      local n = eightsCountOf[$member][s - 1]
       local aim = clamp(eightsCursorOf[$member][chair.name], 0, n - 1)
       when (crazyEightsTable[$member] == 1 and
         (gameStationEdgesOf[$member][chair.name] & pick) != 0 and

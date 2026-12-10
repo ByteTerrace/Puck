@@ -181,6 +181,16 @@
             "$ref": "./common.schema.json#/$defs/WorldPlacementMount",
             "description": "The placement\u0027s mount facet (see WorldPlacementMount): the row is a module attached to a socket of its Parent\u0027s creation by a socket of its own, and its pose is the one the mount derives (WorldSocketMount), or null for a row posed by its own transform. Omitted from the wire when null.",
             "default": null
+          },
+          "pitchDegrees": {
+            "description": "The row\u0027s tilt about its own \u002BX after its yaw, degrees; positive raises its -Z edge, as a body\u0027s pitch does. With RollDegrees it turns the row by Ry(yaw)\u00B7Rx(pitch)\u00B7Rz(roll) in its parent\u0027s frame (FromYawPitchRoll), so a card authored upright lies on a table at a pitch of -90. A tilted row, and every row under one, carries only the members whose readers compose the whole rotation (TiltedMembers). Zero, omitted from the wire, keeps the row level.",
+            "type": "number",
+            "default": 0
+          },
+          "rollDegrees": {
+            "description": "The row\u0027s tilt about its own \u002BZ after its yaw and pitch, degrees. Zero, omitted from the wire, keeps the row level.",
+            "type": "number",
+            "default": 0
           }
         },
         "required": [

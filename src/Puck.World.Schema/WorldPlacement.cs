@@ -857,6 +857,13 @@ public interface IWorldCarriers {
 /// to a socket of its <paramref name="Parent"/>'s creation by a socket of its own, and its pose is the one the mount
 /// derives (<see cref="WorldSocketMount"/>), or <see langword="null"/> for a row posed by its own transform. Omitted from the
 /// wire when null.</param>
+/// <param name="PitchDegrees">The row's tilt about its own +X after its yaw, degrees; positive raises its -Z edge, as a
+/// body's pitch does. With <paramref name="RollDegrees"/> it turns the row by <c>Ry(yaw)·Rx(pitch)·Rz(roll)</c> in its
+/// parent's frame (<see cref="FixedQuaternion.FromYawPitchRoll"/>), so a card authored upright lies on a table at a pitch
+/// of -90. A tilted row, and every row under one, carries only the members whose readers compose the whole rotation
+/// (<see cref="TiltedMembers"/>). Zero, omitted from the wire, keeps the row level.</param>
+/// <param name="RollDegrees">The row's tilt about its own +Z after its yaw and pitch, degrees. Zero, omitted from the
+/// wire, keeps the row level.</param>
 public sealed record WorldPlacement(
     [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Declares)] string Id,
     [property: DocumentName(WorldNameKind.Prototype, WorldNameRole.Names)] string PrototypeId,
@@ -890,8 +897,21 @@ public sealed record WorldPlacement(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PresentationFrame = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFormEffect? DetailEffect = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementScatter? Scatter = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementMount? Mount = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldPlacementMount? Mount = null,
+    [property: DocumentUnit("deg")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float PitchDegrees = 0f,
+    [property: DocumentUnit("deg")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float RollDegrees = 0f
 ) {
+    /// <summary>The members a tilted row (<see cref="IsTilted"/>), or a row under one, may carry, by JSON name: its
+    /// identity, prototype, transform, parent, presentation frame, a distribution and a deal with its slot. Their readers
+    /// compose the frame's whole rotation (<see cref="CompiledPlacementFrame.FixedRotation"/>); every other facet reads a
+    /// level frame's yaw alone (a region, a board, a collider, a face, a spawn) and is refused under a tilt until its
+    /// reader composes the rotation too.</summary>
+    public static IReadOnlySet<string> TiltedMembers { get; } = new HashSet<string>(collection: ["id", "prototypeId", "position", "yawDegrees", "pitchDegrees", "rollDegrees", "scale", "parent", "presentationFrame", "distribution", "deal", "dealSlot"], comparer: StringComparer.Ordinal);
+    /// <summary>Gets whether the row tilts out of level: a nonzero <see cref="PitchDegrees"/> or <see cref="RollDegrees"/>.</summary>
+    [JsonIgnore]
+    public bool IsTilted => ((PitchDegrees != 0f) || (RollDegrees != 0f));
     /// <summary>The body-reference token a rule's <c>placement:$each</c> binds to its <c>forEach</c> key; no placement
     /// may be named it.</summary>
     public const string EachToken = "$each";

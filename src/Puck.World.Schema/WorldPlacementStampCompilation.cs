@@ -36,8 +36,7 @@ public sealed class CompiledPlacementStamp {
             var instance = m_instances[index];
             instances[index] = new(parent.ToLocal(instance.Origin), instance.ReflectionNormal is { } normal ? inverse.Rotate(normal) : null);
         }
-        return new(new CompiledPlacementFrame(parent.ToLocal(Frame.FixedPosition), Frame.FixedYawRadians - parent.FixedYawRadians,
-            Frame.FixedScale / parent.FixedScale), inverse * FixedRotation, instances, m_ordinals);
+        return new(Frame.RelativeTo(parent: parent), inverse * FixedRotation, instances, m_ordinals);
     }
     /// <summary>The original candidate identity of an accepted occurrence.</summary>
     public int OccurrenceAt(int index) => m_ordinals is null ? index : m_ordinals[index];

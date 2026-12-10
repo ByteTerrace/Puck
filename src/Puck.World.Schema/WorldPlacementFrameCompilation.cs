@@ -7,9 +7,12 @@ namespace Puck.World;
 /// <summary>A placement's canonical world transform, retained in fixed point. Presentation reads the widening
 /// getters; surface projection, parent composition and spatial queries retain the same exact fixed values.</summary>
 /// <param name="FixedPosition">The world origin.</param>
-/// <param name="FixedYawRadians">The world yaw about +Y in radians.</param>
+/// <param name="FixedYawRadians">The world heading about +Y in radians: the whole rotation of a level frame.</param>
 /// <param name="FixedScale">The world scale.</param>
-public readonly record struct CompiledPlacementFrame(FixedVector3 FixedPosition, FixedQ4816 FixedYawRadians, FixedQ4816 FixedScale) {
+/// <param name="FixedTilt">The rotation after the heading, so the frame turns by <c>Ry(heading)·tilt</c>
+/// (<see cref="FixedRotation"/>), or <see langword="null"/> for a level frame. A row's own tilt is its
+/// <c>Rx(pitch)·Rz(roll)</c>; a frame composed under a tilted parent holds whatever rotation its heading leaves.</param>
+public readonly record struct CompiledPlacementFrame(FixedVector3 FixedPosition, FixedQ4816 FixedYawRadians, FixedQ4816 FixedScale, FixedQuaternion? FixedTilt = null) {
     /// <summary>Quantizes authored or presentation inputs once at the frame boundary.</summary>
     /// <param name="Position">The authored origin.</param><param name="YawDegrees">The authored yaw.</param>
     /// <param name="Scale">The authored scale.</param>
@@ -22,8 +25,58 @@ public readonly record struct CompiledPlacementFrame(FixedVector3 FixedPosition,
     public float YawDegrees => ((float)double.RadiansToDegrees(radians: ((double)FixedYawRadians)));
     /// <summary>Gets the presentation widening of the world scale.</summary>
     public float Scale => ((float)((double)FixedScale));
-    /// <summary>Gets the deterministic world rotation.</summary>
-    public FixedQuaternion FixedRotation => FixedQuaternion.FromAxisAngle(FixedVector3.UnitY, FixedYawRadians);
+    /// <summary>Gets whether the frame turns about +Y alone, so its heading is its whole rotation.</summary>
+    public bool IsLevel => (FixedTilt is null);
+    /// <summary>Gets the deterministic world rotation: the heading, then the tilt.</summary>
+    public FixedQuaternion FixedRotation => ((FixedTilt is { } tilt)
+        ? (FixedQuaternion.FromAxisAngle(FixedVector3.UnitY, FixedYawRadians) * tilt).Normalize()
+        : FixedQuaternion.FromAxisAngle(FixedVector3.UnitY, FixedYawRadians));
+    /// <summary>Returns the tilt of a row pitched by <paramref name="pitchDegrees"/> and rolled by
+    /// <paramref name="rollDegrees"/> after its yaw, <c>Rx(pitch)·Rz(roll)</c>, or <see langword="null"/> for a level
+    /// row.</summary>
+    /// <param name="pitchDegrees">The pitch about the row's own +X, degrees.</param>
+    /// <param name="rollDegrees">The roll about the row's own +Z, degrees.</param>
+    /// <returns>The tilt, or <see langword="null"/> when both are zero.</returns>
+    public static FixedQuaternion? TiltOf(float pitchDegrees, float rollDegrees) => (((pitchDegrees == 0f) && (rollDegrees == 0f))
+        ? null
+        : FixedQuaternion.FromYawPitchRoll(yaw: FixedQ4816.Zero, pitch: FixedQ4816.FromDegrees(degrees: (pitchDegrees % 360f)), roll: FixedQ4816.FromDegrees(degrees: (rollDegrees % 360f))));
+    /// <summary>Returns the frame that turns by <paramref name="rotation"/> with heading <paramref name="heading"/>: its
+    /// tilt is what the rotation leaves after that heading, and it is level when nothing is left.</summary>
+    /// <param name="position">The world origin.</param>
+    /// <param name="heading">The heading about +Y, in radians.</param>
+    /// <param name="scale">The world scale.</param>
+    /// <param name="rotation">The whole rotation.</param>
+    /// <returns>The frame.</returns>
+    public static CompiledPlacementFrame Turned(FixedVector3 position, FixedQ4816 heading, FixedQ4816 scale, FixedQuaternion rotation) {
+        var tilt = (FixedQuaternion.FromAxisAngle(FixedVector3.UnitY, -heading) * rotation).Normalize();
+
+        return new CompiledPlacementFrame(position, heading, scale, ((tilt == FixedQuaternion.Identity) ? null : tilt));
+    }
+    /// <summary>Returns this frame expressed in <paramref name="parent"/>'s coordinates: its origin, rotation and scale as
+    /// a child of that frame would hold them.</summary>
+    /// <param name="parent">The containing frame.</param>
+    /// <returns>The relative frame.</returns>
+    public CompiledPlacementFrame RelativeTo(CompiledPlacementFrame parent) {
+        var heading = (FixedYawRadians - parent.FixedYawRadians);
+        var position = parent.ToLocal(FixedPosition);
+        var scale = (FixedScale / parent.FixedScale);
+
+        return ((IsLevel && parent.IsLevel)
+            ? new CompiledPlacementFrame(position, heading, scale)
+            : Turned(position: position, heading: heading, scale: scale, rotation: (parent.FixedRotation.Conjugate() * FixedRotation)));
+    }
+    /// <summary>Returns the presentation yaw, pitch and roll, in degrees, that turn a row by this frame's rotation
+    /// (<c>Ry(yaw)·Rx(pitch)·Rz(roll)</c>): the heading and zeros for a level frame.</summary>
+    /// <returns>The three angles.</returns>
+    public (float Yaw, float Pitch, float Roll) Angles() {
+        if (IsLevel) { return (YawDegrees, 0f, 0f); }
+        var q = FixedRotation.ToQuaternion();
+        var pitch = MathF.Asin(x: Math.Clamp(value: (2f * ((q.W * q.X) - (q.Y * q.Z))), min: -1f, max: 1f));
+        var yaw = MathF.Atan2(y: (2f * ((q.X * q.Z) + (q.W * q.Y))), x: (1f - (2f * ((q.X * q.X) + (q.Y * q.Y)))));
+        var roll = MathF.Atan2(y: (2f * ((q.X * q.Y) + (q.W * q.Z))), x: (1f - (2f * ((q.X * q.X) + (q.Z * q.Z)))));
+
+        return (float.RadiansToDegrees(radians: yaw), float.RadiansToDegrees(radians: pitch), float.RadiansToDegrees(radians: roll));
+    }
     /// <summary>Gets the presentation widening of that same rotation.</summary>
     public Quaternion Rotation => FixedRotation.ToQuaternion();
     /// <summary>Replaces the world origin without narrowing through presentation.</summary>
@@ -134,7 +187,8 @@ public static class WorldPlacementFrameCompilation {
         ArgumentNullException.ThrowIfNull(argument: row);
 
         var local = new CompiledPlacementFrame(row.Position.FixedValue,
-            FixedQ4816.FromDegrees(degrees: (row.YawDegrees % 360f)), FixedQ4816.FromDouble(value: row.Scale));
+            FixedQ4816.FromDegrees(degrees: (row.YawDegrees % 360f)), FixedQ4816.FromDouble(value: row.Scale),
+            CompiledPlacementFrame.TiltOf(pitchDegrees: row.PitchDegrees, rollDegrees: row.RollDegrees));
 
         inheritScale = !WorldPlacementDeal.IsChild(parent: parent, placement: row);
         return (inheritScale ? local : local.WithFixedPosition(position: checked((WorldPlacementDeal.SlotOffset(template: parent!, slot: row.DealSlot, worldSeed: worldSeed) + local.FixedPosition))));
@@ -188,9 +242,15 @@ public static class WorldPlacementFrameCompilation {
         FixedQ4816 inherited, Func<FixedQ4816, bool>? within) {
         var offset = checked(local.FixedPosition * inherited);
         if (within is not null && !Within(within, offset)) { throw new OverflowException("Placement rotation input exceeds the query range."); }
-        return new CompiledPlacementFrame(
-            checked(parent.FixedPosition + parent.FixedRotation.Rotate(offset)),
-            checked(parent.FixedYawRadians + local.FixedYawRadians), checked(local.FixedScale * inherited));
+        var position = checked(parent.FixedPosition + parent.FixedRotation.Rotate(offset));
+        var heading = checked(parent.FixedYawRadians + local.FixedYawRadians);
+        var scale = checked(local.FixedScale * inherited);
+
+        // Under a level parent the headings add and the child keeps its own tilt; under a tilted one the rotations
+        // compose whole and the heading's remainder is the tilt.
+        return (parent.IsLevel
+            ? new CompiledPlacementFrame(position, heading, scale, local.FixedTilt)
+            : CompiledPlacementFrame.Turned(position: position, heading: heading, scale: scale, rotation: (parent.FixedRotation * local.FixedRotation)));
     }
     private static bool Within(Func<FixedQ4816, bool> within, FixedVector3 value) => within(value.X) && within(value.Y) && within(value.Z);
 

@@ -182,7 +182,7 @@ public sealed record WorldPlacementDeal(
     // may carry, by JSON name: what the re-deal already discloses (the identity and parent, the prototype the disclosed
     // face selects, the child's own displacement, yaw and scale, which the re-deal carries to the re-dealt slot) and
     // presentation that composes over that transform. Every other member, a member added to WorldPlacement later included, is refused.
-    private static readonly HashSet<string> Disclosing = new(collection: ["id", "prototypeId", "position", "yawDegrees", "scale", "parent", "dealSlot", "distribution", "mirror", "surface", "presentationFrame"], comparer: StringComparer.Ordinal);
+    private static readonly HashSet<string> Disclosing = new(collection: ["id", "prototypeId", "position", "yawDegrees", "pitchDegrees", "rollDegrees", "scale", "parent", "dealSlot", "distribution", "mirror", "surface", "presentationFrame"], comparer: StringComparer.Ordinal);
 
     /// <summary>Returns, by JSON name, every member <paramref name="placement"/> carries beyond what a re-deal discloses,
     /// the members a placement under a template whose dealt or variant row can withhold may not carry. Only the
@@ -202,9 +202,20 @@ public sealed record WorldPlacementDeal(
     public static IEnumerable<string> UndisclosingMembers(WorldPlacement placement, bool template) {
         ArgumentNullException.ThrowIfNull(argument: placement);
 
+        return CarriedMembers(placement: placement, allowed: Disclosing).Where(predicate: member => (!template || !string.Equals(a: member, b: "deal", comparisonType: StringComparison.Ordinal)));
+    }
+    /// <summary>Returns, by JSON name, every writable member <paramref name="placement"/> carries outside
+    /// <paramref name="allowed"/>, read from the generated model shape (<see cref="WorldModelShape"/>), so a member the
+    /// placement model gains later is reported until a set admits it.</summary>
+    /// <param name="placement">The placement.</param>
+    /// <param name="allowed">The members it may carry, by JSON name.</param>
+    /// <returns>The members it carries beyond them.</returns>
+    public static IEnumerable<string> CarriedMembers(WorldPlacement placement, IReadOnlySet<string> allowed) {
+        ArgumentNullException.ThrowIfNull(argument: placement);
+        ArgumentNullException.ThrowIfNull(argument: allowed);
+
         foreach (var member in WorldModelShape.Of(type: typeof(WorldPlacement))!.Members) {
-            if ((member.Get is not { } read) || ((member.Access & WorldModelAccess.Write) == 0) || Disclosing.Contains(item: member.Name) ||
-                (template && string.Equals(a: member.Name, b: "deal", comparisonType: StringComparison.Ordinal))) {
+            if ((member.Get is not { } read) || ((member.Access & WorldModelAccess.Write) == 0) || allowed.Contains(item: member.Name)) {
                 continue;
             }
             if (Carries(value: read(arg: placement))) { yield return member.Name; }

@@ -5271,7 +5271,7 @@ changes or ends ([decision](../decisions/play.md)); rules, physical reading,
 geometry, the holodeck pool and the station shell are each usable alone.
 
 - [high] Physical cards on the holodeck: the 52 cards are a pool
-  (`patienceStationPool`) but kinematic `cardSlab` bodies posed into the slot
+  (`cardStationPool`, the station's deck patience and Crazy Eights share) but kinematic `cardSlab` bodies posed into the slot
   graph. Make them rigid card bodies that stack, are picked up, flipped, set
   down and knocked, read through the same tabletop primitive: each settled
   card's slot from the `patienceSlots` graph and its face from its attitude (a
@@ -5281,12 +5281,6 @@ geometry, the holodeck pool and the station shell are each usable alone.
   illegal move put back as chess does. Checks: a dealt pile stacks and rests,
   a legal physical move is accepted, an illegal one refused and put back, under
   `--reproduce`.
-- [high] The debug world's cards stand always
-  (`patienceStationCards(holodeck: false)` in the prior-art
-  `game-station-deck.puck`) because later bodies are numbered from it
-  (literal body indices in other tables' tests and lets): move those readers
-  onto placement keys so the deck is a pool, since each 54-body deck costs every
-  `$bodies` sweep.
 - [medium] No scoped replay exhibit stands since the physical chess table
   retired; a replay scope over holodeck bodies needs a continuation boundary
   carrying a count-driven inhabitant's admission and release.

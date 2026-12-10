@@ -292,11 +292,14 @@ The card games ([`games/cards/`](games/cards/)) share one deck:
 | Library | What it hands a world |
 |---|---|
 | [`deck.puck`](games/cards/deck.puck) | The deck every card game shares: `Suit`, each card's rank, suit and suit filters (`cardDeckState`, once a world), `cardKey`, the patterns games match runs with (`cardPatterns`, once a world), and a deck a table for a game that hides cards (`cardTableDecks`). |
-| [`faces.puck`](games/cards/faces.puck) | The deck's art: 52 faces and a back as creations (`cardDeckPrototypes`), in a light or dark variant. No game needs it. |
+| [`faces.puck`](games/cards/faces.puck) | The deck's art: 52 faces and a back as creations (`cardDeckPrototypes`), in a light or dark variant, the faces by card number (`cardFaces`) and a deal's variants showing them (`cardFaceVariants`). No game needs it. |
+| [`station-deck.puck`](games/cards/station-deck.puck) | A game station's deck: 52 card bodies standing while the station shows a card game, which that game poses, with the faces, the back, two outlines and the `cardSlab` kit. Patience and Crazy Eights share it. |
 | [`klondike.puck`](games/cards/klondike.puck) | Klondike over the deck: its tables (`klondikeTable`, each playing while 1), each table's mailbox and piles, and its rules. |
 | [`freecell.puck`](games/cards/freecell.puck) | FreeCell over the deck, shaped as Klondike is (`freecellTable`). |
 | [`solitaire.puck`](games/cards/solitaire.puck) | Both games on one set of tables, each table showing one (`solitaireTable`), with the console's commands. |
-| [`station.puck`](games/cards/station.puck) | Patience on the game station: the layout on the glass, the cards a holodeck pool, and the near chair's play. It brings the collection. |
+| [`station.puck`](games/cards/station.puck) | Patience on the game station: the layout on the glass, the station's deck posed into it, and the near chair's play. It brings the collection. |
+| [`crazy-eights.puck`](games/cards/crazy-eights.puck) | Crazy Eights over the deck: its tables (`crazyEightsTable`), each seat's hidden hand read by whoever sits there (`crazyEightsSeat<s>Of`) and kept in suit and rank order, each seat's sealed inbox, eights naming a suit, the rules (`crazyEightsGame`), and the computer's play (`crazyEightsComputer`, optional). |
+| [`crazy-eights-station.puck`](games/cards/crazy-eights-station.puck) | Crazy Eights on the game station: SOUTH and NORTH at the chairs, the computer at WEST and EAST, each hand lying flat in a rack dealt face up to its holder and as backs to everyone else, the discard pile the station's deck, the chairs' play, the status and score lines. |
 | [`hearts.puck`](games/cards/hearts.puck) | Hearts for four seats over the deck: its tables (`heartsTable`), each seat's hidden hand read by whoever sits there (`heartsSeat<s>Of`), each seat's sealed inbox, the rules (`heartsGame`), and the computer's play at the seats it plays (`heartsComputer`, optional). |
 
 A world playing one game imports that game alone and expands the deck's state and patterns beside the game's
@@ -452,8 +455,10 @@ the pick grid, each chair's presses packed into one cell, glass paints (`display
 over `architecture.puck`'s `faceFill` and `faceText`, which the gallery's consoles paint with too) and
 `gameStationTokenBlank`, a creation that shows nothing for a placement a game needs but draws none. Every station
 of a world plays one set of rules (`gameStationRules`, each rule sweeping the stations), and its state is a cell
-under its place in the world's list or its member of a family of rows. A game draws itself on a station from its own
-state: `games/chess/station.puck` and `games/cards/station.puck`. `holodeck.puck` is a pool of bodies a board materializes for the game it
+under its place in the world's list or its member of a family of rows; the board area's panels are cut into bands every
+game's paints share (`gameStationBoardPanels`). A game draws itself on a station from its own state:
+`games/chess/station.puck`, `games/cards/station.puck`, `games/cards/crazy-eights-station.puck` and
+`games/sudoku/station.puck`. `holodeck.puck` is a pool of bodies a board materializes for the game it
 shows and releases when the game changes or ends: each body an inhabited placement admitted by its pool's one cell
 (`holodeckShown`, written through `holodeckShow`, so a game switch is one write) and counted by its own (`holodeckLive`,
 written through `holodeckSet`), and posed once it exists (`holodeckStands`, `holodeckMark`),

@@ -185,6 +185,28 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: $"{path} carries {string.Join(separator: ", ", value: members)}, but it stands under deal template '{template.Id}', which deals from '{withholding}', a row that can withhold cells: a reader the row withholds from is shown each card re-dealt, so whatever acts or shows at the authority's own slot would tell what the reader is not shown; remove {string.Join(separator: " and ", value: members)}.");
         }
     }
+    // A tilted row, and every row under one, turns by a rotation only some readers compose: each member outside
+    // WorldPlacement.TiltedMembers reads a level frame's yaw, so a tilted frame would place it wrong.
+    private static void RefuseUntiltedMembers(WorldPlacement placement, IReadOnlyDictionary<string, WorldPlacement> placementsById, string path, List<string> errors) {
+        if (TiltedAncestorOrSelf(placement: placement, placementsById: placementsById) is not { } tilted) { return; }
+        var members = WorldPlacementDeal.CarriedMembers(placement: placement, allowed: WorldPlacement.TiltedMembers).ToArray();
+
+        if (members.Length > 0) {
+            errors.Add(item: $"{path} carries {string.Join(separator: ", ", value: members)}, but {(ReferenceEquals(objA: tilted, objB: placement) ? "it tilts" : $"it stands under '{tilted.Id}', which tilts")} (pitchDegrees or rollDegrees): only {string.Join(separator: ", ", values: WorldPlacement.TiltedMembers)} compose a tilted frame; remove {string.Join(separator: " and ", value: members)} or the tilt.");
+        }
+    }
+    // The row itself when it tilts, else the nearest tilted row on its parent chain, bounded by the row count against a
+    // cycle the frame validation refuses.
+    private static WorldPlacement? TiltedAncestorOrSelf(WorldPlacement placement, IReadOnlyDictionary<string, WorldPlacement> placementsById) {
+        var current = placement;
+
+        for (var steps = 0; (steps <= placementsById.Count); steps++) {
+            if (current.IsTilted) { return current; }
+            if ((current.Parent is not { } parentId) || !placementsById.TryGetValue(key: parentId, value: out var parent)) { return null; }
+            current = parent;
+        }
+        return null;
+    }
     private static void ValidateVisibility(StateVisibility? visibility, string name, List<string> errors) {
         if (visibility?.Readers is not { } readers) {
             return;

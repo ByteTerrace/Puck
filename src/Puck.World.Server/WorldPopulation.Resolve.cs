@@ -707,12 +707,18 @@ public sealed partial class WorldPopulation {
         );
 
         for (var index = 0; (index < Capacity); index++) {
-            m_entries[index].KitIndex = SelectRow(
-                index: index,
-                assignment: definition.Assignment,
-                rows: assignmentRows,
-                rowCount: m_kits.Length
-            );
+            // An inhabitant rides its placement's kit, never the population's assignment: recompiling it under the
+            // assignment's kit for the moment before the inhabit reconcile binds it again would swap its motion program
+            // twice, and each swap re-levels the attitude a pose gave it (a card lying on a table stands up).
+            m_entries[index].KitIndex = (((m_entries[index].Admission.PlacementId is { } placementId) &&
+                TryFindBindable(definition: definition, kitIndex: out var inhabitKit, placement: out _, placementId: placementId))
+                ? inhabitKit
+                : SelectRow(
+                    index: index,
+                    assignment: definition.Assignment,
+                    rows: assignmentRows,
+                    rowCount: m_kits.Length
+                ));
         }
 
         // Re-resolve the look table too — a live look row or assignment edit rebuilds the population, whose bumped

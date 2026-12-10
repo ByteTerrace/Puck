@@ -367,7 +367,10 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     // so the strip a body sees is placed by the IDENTICAL math the strip it stands on already uses.
     private static WorldPlacement MapIntoSource(WorldPlacement placement, IReadOnlyList<WorldAdjacencyFramePair> path, WorldDefinition definition) {
         var frame = WorldDefinitionRows.ResolvedFrame(definition: definition, placement: placement);
-        var mapped = placement with { Position = frame.FixedPosition, YawDegrees = frame.YawDegrees, Scale = frame.Scale, Parent = null };
+        // A tilted frame keeps its pitch and roll about its heading, which each stage below turns as it turns a level
+        // row's yaw.
+        var angles = frame.Angles();
+        var mapped = placement with { Position = frame.FixedPosition, YawDegrees = angles.Yaw, PitchDegrees = angles.Pitch, RollDegrees = angles.Roll, Scale = frame.Scale, Parent = null };
         var position = frame.FixedPosition;
 
         foreach (var stage in path) {

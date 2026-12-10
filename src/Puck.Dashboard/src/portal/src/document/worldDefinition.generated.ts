@@ -12543,6 +12543,14 @@ export type WorldPlacement = {
    * The placement's mount facet (see WorldPlacementMount): the row is a module attached to a socket of its Parent's creation by a socket of its own, and its pose is the one the mount derives (WorldSocketMount), or null for a row posed by its own transform. Omitted from the wire when null.
    */
   mount?: WorldPlacementMount | null;
+  /**
+   * The row's tilt about its own +X after its yaw, degrees; positive raises its -Z edge, as a body's pitch does. With RollDegrees it turns the row by Ry(yaw)·Rx(pitch)·Rz(roll) in its parent's frame (FromYawPitchRoll), so a card authored upright lies on a table at a pitch of -90. A tilted row, and every row under one, carries only the members whose readers compose the whole rotation (TiltedMembers). Zero, omitted from the wire, keeps the row level.
+   */
+  pitchDegrees?: number;
+  /**
+   * The row's tilt about its own +Z after its yaw and pitch, degrees. Zero, omitted from the wire, keeps the row level.
+   */
+  rollDegrees?: number;
 };
 
 /**

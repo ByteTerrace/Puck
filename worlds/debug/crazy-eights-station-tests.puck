@@ -2,10 +2,11 @@
 // over its game, ../standard/games/cards/crazy-eights-station.puck): `puck test worlds/debug/crazy-eights-station-tests.puck
 // --reproduce`. The station shows Crazy Eights (catalog row 4) from boot and deals by itself; seat 1 boots at the near
 // chair (SOUTH's) and seat 2 at the far chair (NORTH's), each sitting down with the context button, and plays with the
-// pointer straight down onto the glass at y = 0.95. SOUTH's rack runs along z = -0.52 from x = 0.446 (its first place)
-// toward -x, 0.0175 a place; a hand of five stands four places apart from place 17, so its cards stand at x = 0.149,
-// 0.079, 0.009, -0.061 and -0.131, and the pointer picks one anywhere from z = -0.56 to -0.37 above it. The stock lies
-// at x = 0.13, z = 0.04.
+// pointer straight down onto the glass at y = 0.95. SOUTH's rack lies along z = -0.47 from x = 0.446 (its first place)
+// toward -x, 0.0175 a place; a hand of five lies four places apart from place 17, so its cards lie at x = 0.149, 0.079,
+// 0.009, -0.061 and -0.131, and the pointer picks one anywhere over it from z = -0.577 to -0.363. Card `p` of a hand
+// lies at slot `52 p` plus its place (eightsKey): a hand of five at 17, 73, 129, 185 and 241, one of four at 19, 75,
+// 131 and 187. The stock lies at x = 0.13, z = 0.04.
 
 schema: "puck.world.definition.v1"
 documentId: "crazy-eights-station-tests"
@@ -32,10 +33,10 @@ test "the station deals and every rack stands its hand" {
     count(eightsRack3Of0) == count(crazyEightsHand3Of0)
     count(eightsRack4Of0) == count(crazyEightsHand4Of0)
     eightsRack1Of0[17] == 1
-    eightsRack1Of0[33] == 1
-    eightsFace1Of0[17] == cardDeck[zone(crazyEightsHeld1Of0, first)]
-    eightsFace1Of0[33] == cardDeck[zone(crazyEightsHeld1Of0, last)]
-    eightsFace1Of0[37] == -1
+    eightsRack1Of0[241] == 1
+    (eightsFace1Of0[17] ?? -1) == cardDeck[zone(crazyEightsHeld1Of0, first)]
+    (eightsFace1Of0[241] ?? -1) == cardDeck[zone(crazyEightsHeld1Of0, last)]
+    count(eightsFace1Of0) == 5
     count(eightsShown1Of0) == 0
     count(eightsLift1Of0) == 0
     holodeckShown["0"] == 1
@@ -73,8 +74,8 @@ test "a seated player holds SOUTH's hand" {
 }
 
 // The pointer over the queen of clubs (the fourth card, x = -0.061) puts the cursor there, raising it, and the pick plays
-// it: the turn passes to WEST and the four cards left stand centred from place 19, the cursor raising the four of
-// diamonds, now the fourth.
+// it: the turn passes to WEST and the four cards left lie centred from place 19, the cursor raising the four of
+// diamonds, now the fourth (slot 187).
 test "a pick plays the card under the pointer" {
   given {
     gameStationGame[0] = 4
@@ -97,10 +98,10 @@ test "a pick plays the card under the pointer" {
     crazyEightsTurn[0] == 2
     count(eightsRack1Of0) == 3
     eightsRack1Of0[19] == 1
-    eightsLift1Of0[31] == 1
-    eightsFace1Of0[19] == 7
-    eightsFace1Of0[31] == 42
-    eightsFace1Of0[33] == -1
+    eightsLift1Of0[187] == 1
+    (eightsFace1Of0[19] ?? -1) == 7
+    (eightsFace1Of0[187] ?? -1) == 42
+    count(eightsFace1Of0) == 4
   }
 }
 

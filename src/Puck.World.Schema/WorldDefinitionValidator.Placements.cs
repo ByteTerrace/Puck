@@ -1811,6 +1811,7 @@ public static partial class WorldDefinitionValidator {
             if (WorldPlacementAudiences.DealtAncestor(placement: placement, placementsById: placementsById) is { } dealtAncestor) {
                 RefuseUndisclosingMembers(definition: definition, errors: errors, path: path, placement: placement, template: dealtAncestor);
             }
+            RefuseUntiltedMembers(errors: errors, path: path, placement: placement, placementsById: placementsById);
 
             if (
                 !isDealtChild &&
