@@ -1,0 +1,31 @@
+// The sessions a noninterference fixture (`puck disclosure`) observes from, a library. The authority's name decides each
+// session's tier: a replica and a presentation session observe everything, and an editor session (`editDomain`) may
+// also mutate the state section through `kindMask` and edit the restricted rows a fixture names (`editRows`), so its
+// drawn writes reach the mutation path rather than stopping at a missing grant. A fixture writes
+// `admission: disclosureSessions([...])`.
+function disclosureSessions(editRows, editDomain = "editor", kindMask = "UpsertStateCell,RemoveStateCell") = [
+  {
+    disclosure: Replica
+    domain: "replica"
+    grants [{ budget: 64, capability: Observe, subject: "all" }]
+    mode: FederatedAuthority
+  }
+  {
+    disclosure: Presentation
+    domain: "presentation"
+    grants [{ budget: 64, capability: Observe, subject: "all" }]
+    mode: FederatedAuthority
+  }
+  {
+    disclosure: Replica
+    domain: editDomain
+    grants: concat(
+      [
+        { budget: 64, capability: Observe, subject: "all" }
+        { budget: 64, capability: Mutate, subject: "section:State", kindMask: kindMask }
+      ],
+      map(editRows, row => { budget: 64, capability: Edit, subject: $"state:{row}" })
+    )
+    mode: FederatedAuthority
+  }
+]

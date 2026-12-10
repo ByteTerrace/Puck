@@ -15,46 +15,20 @@ schema: "puck.world.definition.v1"
 documentId: "disclosure-probe"
 
 import "stage" defaults
+import "disclosure-sessions"
 
 bodies {
   localSeats: 2
   seatActivation [Eager, Eager]
-  seatSpawns [stage, stage]
 }
 
-// The sessions the harness observes from: the authority's name decides the tier. The writer may mutate the state
-// section and edit `hand` and `pile` as well as observe, so its drawn writes, transforms and guarded batches reach the
-// mutation path rather than stopping at a capability denial.
-admission [
-  {
-    disclosure: Replica
-    domain: "replica"
-    grants [{ budget: 64, capability: Observe, subject: "all" }]
-    mode: FederatedAuthority
-  }
-  {
-    disclosure: Presentation
-    domain: "presentation"
-    grants [{ budget: 64, capability: Observe, subject: "all" }]
-    mode: FederatedAuthority
-  }
-  {
-    disclosure: Replica
-    domain: "writer"
-    grants [
-      { budget: 64, capability: Observe, subject: "all" }
-      {
-        budget: 64
-        capability: Mutate
-        subject: "section:State"
-        kindMask: "UpsertStateCell,RemoveStateCell,Generate,TransformState,Batch"
-      }
-      { budget: 64, capability: Edit, subject: "state:hand" }
-      { budget: 64, capability: Edit, subject: "state:pile" }
-    ]
-    mode: FederatedAuthority
-  }
-]
+// The writer may also generate, transform and batch, and edit `hand` and `pile`, so its drawn writes, transforms and
+// guarded batches reach the mutation path rather than stopping at a capability denial.
+admission: disclosureSessions(
+  ["hand", "pile"],
+  editDomain: "writer",
+  kindMask: "UpsertStateCell,RemoveStateCell,Generate,TransformState,Batch"
+)
 
 // `pile` is public: a transform moving a card from `hand` to it, or a write guarded on a `hand` cell, is a door from
 // the hidden row into a public one.

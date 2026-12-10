@@ -14,7 +14,6 @@ import "stage" defaults
 bodies {
   localSeats: 2
   seatActivation [Eager, Eager]
-  seatSpawns [stage, stage]
 }
 
 state {

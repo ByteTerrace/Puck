@@ -8,7 +8,6 @@ import "lead-world"
 bodies {
   localSeats: 2
   seatActivation [Eager, Eager]
-  seatSpawns [stage, stage]
 }
 
 leadWorld(led: true)

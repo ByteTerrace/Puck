@@ -10,6 +10,7 @@ schema: "puck.world.definition.v1"
 documentId: "skirmish-disclosure"
 import "stage" defaults
 import "skirmish"
+import "disclosure-sessions"
 
 bodies {
   localSeats: 2
@@ -17,37 +18,10 @@ bodies {
   seatSpawns [stage, stage]
 }
 
-// The sessions the harness observes from: the authority's name decides the tier. The editor session may also write
-// the restricted rows it names, so its drawn writes reach the mutation path rather than stopping at a missing grant.
-admission [
-  {
-    disclosure: Replica
-    domain: "replica"
-    grants [{ budget: 64, capability: Observe, subject: "all" }]
-    mode: FederatedAuthority
-  }
-  {
-    disclosure: Presentation
-    domain: "presentation"
-    grants [{ budget: 64, capability: Observe, subject: "all" }]
-    mode: FederatedAuthority
-  }
-  {
-    disclosure: Replica
-    domain: "editor"
-    grants: concat(
-      [
-        { budget: 64, capability: Observe, subject: "all" }
-        { budget: 64, capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell,RemoveStateCell" }
-      ],
-      map(
-        ["skirmishPos", "skirmishLast", "skirmishKnows1", "skirmishSeen1", "skirmishOrder1", "skirmishSharpBest"],
-        row => { budget: 64, capability: Edit, subject: $"state:{row}" }
-      )
-    )
-    mode: FederatedAuthority
-  }
-]
+// The editor session may also write the skirmish's restricted rows.
+admission: disclosureSessions(
+  ["skirmishPos", "skirmishLast", "skirmishKnows1", "skirmishSeen1", "skirmishOrder1", "skirmishSharpBest"]
+)
 
 schedule {
   settleTicks: 4

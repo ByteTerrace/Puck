@@ -15,7 +15,6 @@ simulation {
 bodies {
   localSeats: 2
   seatActivation [Eager, Eager]
-  seatSpawns [stage, stage]
 }
 inputModes {
   global []
