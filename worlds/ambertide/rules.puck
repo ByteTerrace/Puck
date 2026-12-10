@@ -57,7 +57,7 @@ let tideKinds = [
     name: "keep"
     wide: 3
     deep: 3
-    health: 2400
+    health: 1800
     speed: 0
     reach: 0
     air: 0
@@ -119,8 +119,8 @@ let tideKinds = [
     deep: 1
     health: 560
     speed: 0
-    reach: 12
-    air: 11
+    reach: 9
+    air: 9
     damage: 18
     reload: 20
     flies: 0
@@ -201,9 +201,9 @@ let tideRoleNames = ["light", "heavy", "air", "structure"]
 // (which cannot strike the air), a bulwark crushes lancers and structures, and a sentinel holds a ramp against light
 // units and kites.
 let tideVersus = [
-  { code: 5, against [150, 70, 150, 50] }
-  { code: 12, against [100, 50, 160, 40] }
-  { code: 13, against [180, 100, 0, 220] }
+  { code: 5, against [110, 60, 130, 50] }
+  { code: 12, against [100, 50, 160, 90] }
+  { code: 13, against [180, 100, 0, 260] }
   { code: 14, against [90, 190, 100, 60] }
 ]
 let tideBlowOf = map(
@@ -2939,7 +2939,7 @@ template tideCourtPlans() {
         local kites = tideStanding(f, 14) + $"tideQueue{f}"[14]
         local turn = lancers + bulwarks + kites
         local counter = (
-          (counters and $"tideMind{f}".foeKites >= 2 and lancers < 8) ? 12 :
+          (counters and $"tideMind{f}".foeKites >= 2 and lancers < 2 * $"tideMind{f}".foeKites + 2) ? 12 :
           (counters and $"tideMind{f}".foeBulwarks >= 2 and kites < 3) ? 14 :
           (counters and $"tideMind{f}".foeLancers >= 3 and bulwarks < 5) ? 13 :
           (floorModulo(turn, 4) == 3 and kites < 3) ? 14 :
