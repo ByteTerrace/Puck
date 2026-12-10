@@ -183,6 +183,7 @@ public sealed partial class WorldCreationInstances {
 
         // Every entry's slots, source or reads may have moved under it; any other pack visits only what woke.
         var everything = (moved.Everything || m_wakeAll || (slotBase != m_packedSlotBase) || !ReferenceEquals(objA: client, objB: m_packedSource));
+        var slotBaseMoved = (slotBase != m_packedSlotBase);
 
         m_packedSlotBase = slotBase;
         m_packedSource = client;
@@ -199,6 +200,8 @@ public sealed partial class WorldCreationInstances {
         m_packVolumesChanged = false;
         m_packPoseMoved = false;
         m_packCount++;
+        // Rows no seat holds park before any registration writes its own seat.
+        m_packPoseMoved |= m_seats.ParkUnheld(moved: moved, parkPosition: parkPosition, start: slotBase, startMoved: slotBaseMoved, table: transforms);
         BeginRateCodes(slotBase: slotBase);
 
         var doors = WorldPortalStraddle.Doors(definition: client.Definition);
@@ -276,7 +279,7 @@ public sealed partial class WorldCreationInstances {
                             continue;
                         }
 
-                        var rootSlot = (slotBase + RootSlotOffset(index: index));
+                        var rootSlot = (slotBase + live.SeatStart);
 
                         AppendVolumes(
                             document: live.Creation.EngineDocument,
@@ -295,7 +298,7 @@ public sealed partial class WorldCreationInstances {
 
         var rigidPoseBefore = Rigid.PoseRevision;
 
-        Rigid.Pack(deltaSeconds: deltaSeconds, everything: moved.Everything, slotBase: (slotBase + ArticulatedSlotCount), source: client, transforms: transforms);
+        Rigid.Pack(deltaSeconds: deltaSeconds, moved: moved, parkPosition: parkPosition, slotBase: (slotBase + m_seats.Capacity), source: client, transforms: transforms);
         if (m_packPoseMoved || (Rigid.PoseRevision != rigidPoseBefore)) {
             PoseRevision++;
         }
@@ -471,9 +474,10 @@ public sealed partial class WorldCreationInstances {
     // root) or poses in full.
     private void BeginStep(IWorldStampSource client, float deltaSeconds, int index, SdfMovedTransforms moved, Vector3 parkPosition, int slotBase, Span<DynamicTransform> transforms) {
         ref var step = ref m_steps[index];
-        var rootSlot = (slotBase + RootSlotOffset(index: index));
-        var slots = SlotsAt(index: index);
+        var rootSlot = (slotBase + SeatOf(index: index));
         var live = m_pool[index];
+        // A free entry holds no seat: the slots its last registration left were parked as it left (WorldSeatRegion.ParkUnheld).
+        var slots = (live?.SeatLength ?? 0);
 
         step = new PackStep { RootSlot = rootSlot, Slots = slots };
 
@@ -549,7 +553,7 @@ public sealed partial class WorldCreationInstances {
         // A form its body neither wears nor is drawn in rests on the root (WorldCreationInstances.Forms); one that stops
         // resting poses in full at once, as a registration new to its entry does, cut from the pose it rested in.
         if (Rests(live: live)) {
-            RestStep(index: index, live: live, moved: moved, parkPosition: parkPosition, step: ref step, transforms: transforms);
+            RestStep(index: index, live: live, moved: moved, step: ref step, transforms: transforms);
 
             return;
         }
@@ -557,22 +561,6 @@ public sealed partial class WorldCreationInstances {
             live.Rested = false;
             live.RootEpoch = -1;
             m_packedRegistrations[index] = null;
-        }
-
-        if (
-            !moved.Everything &&
-            !ReferenceEquals(
-            objA: m_packedRegistrations[index],
-            objB: live
-        )
-        ) {
-            WorldTransformOwners.Park(
-                count: (slots - packedSlots),
-                moved: moved,
-                parkPosition: parkPosition,
-                start: (rootSlot + packedSlots),
-                table: transforms
-            );
         }
 
         var packedBefore = ReferenceEquals(objA: m_packedRegistrations[index], objB: live);

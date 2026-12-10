@@ -133,10 +133,11 @@ public sealed class WorldCreationInstancesAwakeLawTests {
         Assert.Equal(expected: (2L * Bodies), actual: counts.Read(kind: SdfUpdateRateCounts.BodiesHeld));
 
         // One body moves: the pack visits it alone, carries its held pose with its root, and counts no pose twice.
-        var before = transforms[pool.RootSlotOffset(index: 5)].Position;
+        Assert.True(condition: pool.TryRegistrationSlots(index: 5, registration: out var mover));
+        var before = transforms[mover.RootSlot].Position;
 
         Assert.Equal(expected: 1, actual: Present(client: client, mover: 5, pool: pool, steps: 1, tick: 4UL, transforms: transforms));
-        Assert.Equal(expected: (before + new Vector3(x: 0f, y: 0f, z: 0.05f)), actual: transforms[pool.RootSlotOffset(index: 5)].Position);
+        Assert.Equal(expected: (before + new Vector3(x: 0f, y: 0f, z: 0.05f)), actual: transforms[mover.RootSlot].Position);
         Assert.Equal(expected: (3L * Bodies), actual: counts.Read(kind: SdfUpdateRateCounts.BodiesHeld));
         Assert.Equal(expected: ((long)Bodies), actual: counts.Read(kind: SdfUpdateRateCounts.BodiesPosed));
 

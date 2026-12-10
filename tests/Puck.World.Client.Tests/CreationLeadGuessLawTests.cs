@@ -166,7 +166,7 @@ public sealed class CreationLeadGuessLawTests {
         var overlay = during.Overlay;
 
         Assert.Equal(expected: 0, actual: overlay.FirstSlot);
-        Assert.Equal(expected: (pool.ArticulatedSlotCount + pool.Rigid.SlotCount), actual: overlay.OverlaySlot);
+        Assert.Equal(expected: (pool.ArticulatedSlotCapacity + pool.Rigid.SlotCapacity), actual: overlay.OverlaySlot);
         Assert.True(condition: (overlay.SlotCount > 1));
         // The shared rows are what they were before the guess, bit for bit; only the layer's rows move.
         Assert.Equal(expected: before.Table.AsSpan(start: 0, length: overlay.OverlaySlot).ToArray(), actual: during.Table.AsSpan(start: 0, length: overlay.OverlaySlot).ToArray());

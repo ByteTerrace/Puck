@@ -53,7 +53,7 @@ public sealed partial class WorldCreationInstances {
 
             if ((index >= m_poolCount) || !ReferenceEquals(objA: m_pool[index], objB: live)) { continue; }
 
-            var rootSlot = (slotBase + RootSlotOffset(index: index));
+            var rootSlot = (slotBase + live.SeatStart);
             var pieces = live.Motion.Pieces;
             bool[] now;
 

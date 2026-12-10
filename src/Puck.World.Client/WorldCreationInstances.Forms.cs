@@ -1,4 +1,3 @@
-using System.Numerics;
 using Puck.Abstractions.Memory;
 using Puck.SdfVm;
 using Puck.SignedDistance;
@@ -59,8 +58,8 @@ public sealed partial class WorldCreationInstances {
 
     /// <summary>Gets the slots each form of every body with several forms rides, as the latest
     /// <see cref="PackTransforms"/> placed them (<see cref="ISdfSceneEmitter.MeshForms"/>): the named form first, then
-    /// the rest, body by body. The same list for as long as the pool lives, rewritten by a pack after a reconcile or a
-    /// moved slot base.</summary>
+    /// the rest, body by body in body order; each form's range is its seat, so the ranges are not in slot order. The same
+    /// list for as long as the pool lives, rewritten by a pack after a reconcile or a moved slot base.</summary>
     public IReadOnlyList<SdfMeshFormRange> MeshForms => m_formRanges;
 
     /// <summary>Wakes each form whose drawn flag the bake moved, so the next pack poses it as what it now is, and answers
@@ -238,9 +237,10 @@ public sealed partial class WorldCreationInstances {
         ApplyMotion(dynamics: dynamics, live: live, motion: stamp.Look.Motion);
         live.LatchedDynamics = dynamics;
     }
-    // Releases a pool entry's registration and its reads.
+    // Releases a pool entry's registration, its reads and its seat.
     private void Release(int index) {
         m_pool[index]!.Reads.Release();
+        Unseat(live: m_pool[index]!);
         m_pool[index] = null;
         m_freeSlots.Push(item: index);
         EmissionRevision++;
@@ -335,22 +335,19 @@ public sealed partial class WorldCreationInstances {
         m_formRangesSlotBase = slotBase;
         m_formRanges.Clear();
         foreach (var body in m_formBodies) {
-            if (!TryFindBody(bodyIndex: body, live: out var named, poolIndex: out var namedIndex) || (named.Form is not { } namedForm)) { continue; }
-            m_formRanges.Add(item: new SdfMeshFormRange(Form: namedForm, FirstSlot: (slotBase + RootSlotOffset(index: namedIndex)), Named: true, SlotCount: SlotsAt(index: namedIndex)));
+            if (!TryFindBody(bodyIndex: body, live: out var named, poolIndex: out _) || (named.Form is not { } namedForm)) { continue; }
+            m_formRanges.Add(item: new SdfMeshFormRange(Form: namedForm, FirstSlot: (slotBase + named.SeatStart), Named: true, SlotCount: named.SeatLength));
             foreach (var index in m_bodyForms[body]) {
-                if (m_pool[index] is { Form: { } form } other) { m_formRanges.Add(item: new SdfMeshFormRange(Form: form, FirstSlot: (slotBase + RootSlotOffset(index: index)), Named: false, SlotCount: SlotsAt(index: index), Lingers: other.FormLingers)); }
+                if (m_pool[index] is { Form: { } form } other) { m_formRanges.Add(item: new SdfMeshFormRange(Form: form, FirstSlot: (slotBase + other.SeatStart), Named: false, SlotCount: other.SeatLength, Lingers: other.FormLingers)); }
             }
         }
     }
     // The first pass for a resting form: it holds the rest pose on its body's root (every slot the root's pose at the
     // registration's scale), rewritten only when the root moves or the slots changed owner.
-    private void RestStep(int index, Registration live, ref PackStep step, SdfMovedTransforms moved, Vector3 parkPosition, Span<DynamicTransform> transforms) {
+    private void RestStep(int index, Registration live, ref PackStep step, SdfMovedTransforms moved, Span<DynamicTransform> transforms) {
         var rootSlot = step.RootSlot;
         var packedBefore = (live.Rested && ReferenceEquals(objA: m_packedRegistrations[index], objB: live));
 
-        if (!packedBefore && !moved.Everything) {
-            WorldTransformOwners.Park(count: (step.Slots - step.PackedSlots), moved: moved, parkPosition: parkPosition, start: (rootSlot + step.PackedSlots), table: transforms);
-        }
         live.Rested = true;
         live.RateOwed = false;
         m_packedRegistrations[index] = live;

@@ -64,8 +64,8 @@ public sealed class WorldRigidAssetLawTests {
         Assert.Equal(1, source.ProgramBuilds);
         Assert.Equal(materials, crowd.Program.MaterialCount);
         // One local template slot and one root a copy, in a table the frame source sizes with room past its rows.
-        Assert.Equal(1, emitter.DynamicSlotCount);
-        Assert.InRange(actual: crowd.DynamicTransforms.Count, low: 601, high: (4 * 601));
+        Assert.Equal(1, emitter.SlotsUsed);
+        Assert.InRange(actual: crowd.DynamicTransforms.Count, low: 601, high: (4 * (emitter.DynamicSlotCount + 600)));
         Assert.Equal(600, crowd.MeshInstances.Count);
 
         // Supply the one completed local bake. The frame path must expand it into every host identity.
@@ -88,7 +88,8 @@ public sealed class WorldRigidAssetLawTests {
                 var picked = drawn.PickMap!.Resolve(identity: SdfVisibility.IdentityOf(kind: SdfVisibilityKind.Mesh, source: ((uint)index)));
 
                 Assert.Equal(index, Assert.IsType<WorldPickTarget>(@object: picked).BodyIndex);
-                Assert.Equal((index + 1), draws[index].FrameSlot);
+                // Each copy's root row follows every program slot the catalogue reserves.
+                Assert.Equal((emitter.DynamicSlotCount + index), draws[index].FrameSlot);
                 Assert.Equal(index, draws[index].PlacementIn(transforms: drawn.DynamicTransforms).M41);
             }
 
@@ -131,7 +132,8 @@ public sealed class WorldRigidAssetLawTests {
             Enumerable.Range(0, Count).Select(selector: index => new WorldCreationInstances.BodyStamp(index, m_creation, 1, WorldLook.Implicit)).ToArray(),
             [WorldLook.Implicit with { Source = new WorldLookSource.Creation(PrototypeId: m_creation.Id) }], []);
 
-        public int DynamicSlotCount => m_assets.SlotCount;
+        public int DynamicSlotCount => m_assets.SlotCapacity;
+        public int SlotsUsed => m_assets.SlotsUsed;
         public IReadOnlyList<int> MeshAssetSlots => m_assets.Slots;
         public IReadOnlyList<SdfMeshTemplateRange> MeshTemplateRanges => m_assets.TemplateRanges;
         public IReadOnlyList<SdfMeshInstance> MeshInstances => m_assets.Copies;
@@ -140,7 +142,7 @@ public sealed class WorldRigidAssetLawTests {
         public void Emit(SdfProgramBuilder builder, in SdfEmitContext context) => m_assets.Emit(builder,
             WorldBakedColors.Of(definition: m_source.Definition), context.SlotBase, null, m_picks);
         public void PackDynamicTransforms(DynamicTransform[] slots, in SdfEmitContext context, SdfMovedTransforms moved) =>
-            m_assets.Pack(slots, m_source, context.SlotBase);
+            m_assets.Pack(slots, m_source, context.SlotBase, moved, context.ParkPosition);
     }
     private sealed class Dresser : ISdfFrameDresser {
         public SdfFrame Dress(SdfProgram program, DynamicTransform[] transforms, SdfMovedTransforms moved,

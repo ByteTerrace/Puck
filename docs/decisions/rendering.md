@@ -51,7 +51,11 @@ price what the mesh pipeline costs instead:
   draw, never a stamp registration, program instances or a palette copy.
   Spawning, despawning or restyling such a body never rebuilds the program.
   An articulated creation takes a root transform plus one slot per part that
-  moves on its own, not one per shape.
+  moves on its own, not one per shape. Those slots are a seat the creation's
+  registration keeps for its life, and each region of the stamp pool (the
+  articulated seats, the rigid templates, the guess rows) grows geometrically
+  and otherwise stands, so a body coming, going or changing form moves no
+  other body's slots and lays nothing out again.
 - **No scene ceiling is sized for a worst case.** There is no per-creation
   shape cap, no fixed registration pool and no transform reservation for
   shapes a world does not have; buffers are allocated for what the world holds
