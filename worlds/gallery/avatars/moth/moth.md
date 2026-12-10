@@ -270,7 +270,9 @@ and pelvis displacement as the body settles after impact.
 The mantle is keyed over the move's progress. The move rises straight up beside
 the face before it carries her in over the top. Her rig's `mantle` driver (the
 standard rig's `moveLayer`) reads the share of her `mantling` timer gone and
-plays it as one turn of the mantle curves in [moth.puck](moth.puck), taking her
+plays it as one turn of the mantle curves in [pilot-rig.puck](pilot-rig.puck), the rows
+her unsuited body and her suits share (the gait, mantle and turn-around curves, the followers of her pace, turn, lean
+and vertical speed, and the blink; a world expands `pilotRig()` once), taking her
 hips, chest, head, arms and legs from every other layer while it runs. The
 client runs the timer down between simulation ticks, so the move plays smoothly
 at any tick and frame rate. Her turn-around plays the same way, an additive

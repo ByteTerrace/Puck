@@ -26,9 +26,25 @@ Her menu rides a slim worn screen on each bare forearm
 raised to read as the suits' screens are, and her mantle plays the suits' keyed
 pull-up at her own joints.
 
+## Dress her
+
+Her clothes and trim are named colours of the creation, so an attachment can
+recolour them: `cloth` (the undersuit, sleeves and trousers), `clothDeep` (the
+knee pads' straps), `webbing` (the harness), `lavender` (the shoulder patches and
+the worn screens' covers), `brass` (the buckles, plate and braid tie), `padding`
+(the pads), `boots`, `soles`, `belt` and `collar` (the collar and cuffs). Her skin,
+hair and eyes stay literal, and so does the handheld. The palette's last two
+slots (30 and 31) are open: no shape of hers wears them, and an attachment
+defines its own materials there (and in the two worn-screen glass slots, 27 and
+28, when a world builds her without screens). The
+[attachment guide](../../../../docs/rendering/sdf/handbook/authoring-scenes.md#attachments-compose-a-creation-at-runtime)
+says how an attachment is written; Undermoon's pieces
+([pieces.puck](../../../undermoon/moth/pieces.puck)) are a worked example.
+
 ## Wear her
 
-Her avatar document ([moth.puck](moth.puck)) imports this file, and the player module
+Her avatar document ([moth.puck](moth.puck)) expands her creation with `pilotBody`,
+and the player module
 wears it through her contract ([contract.puck](contract.puck)). A body whose `suit` register is 0 runs the
 `pilot` kit (a walker at the suit's 5 m/s, running at 10 with the run channel
 held, with one grounded jump of 3.7 m/s, which lifts her feet 0.56 m where the
@@ -111,15 +127,33 @@ She rides the suited Moth's drivers, followers and foot effectors
 knees at 0.475 m, ankles at 0.085 m, shoulders at 1.355 m and elbows at
 1.068 m. Her stride reads her own `pilot-stride` curve (the standard rig's
 `strideCurve`), π(1.5 + 0.6v)/v radians per metre: 1.8 steps a second at
-0.5 m/s rising to 4.5 at 5 m/s, the power suit's rate scaled by its 1.03 m hip
-over her 0.85 m one. The gait weights (`gait-swing`, `gait-run`) are the
-standard rig's `gaitCurves`, and the dynamics rows are the suited Moth's. The
+0.5 m/s rising to 4.5 at 5 m/s and 6 at 7.5, the power suit's rate scaled by its
+1.03 m hip over her 0.85 m one. The curve and the rest of the rows her rig reads
+(the gait weights `gait-swing` and `gait-run`, the mantle and turn-around curves,
+the dynamics rows, the blink) live in [pilot-rig.puck](pilot-rig.puck), which the
+suits ride too, so each has one home; a world expands `pilotRig()` beside
+`pilotBody(...)`. The `pilotBody` arguments carry what differs by world: the
+seconds her mantle and turn layers play over, the tallest riser her feet probe
+above, and optionally a wall jump's timer seconds, `glide: true` and
+`wornScreens: false`. A creation cannot read a body register its world does not
+declare, so her wall-jump kick and her glide pose exist only where the world's
+form declares `wallJumping` and `gliding`. The
 pelvis carries the body; the torso, collar and head undo part of its turn, the
 thighs stride in the plane of travel, and each boot is a foot effector's tip
 with its origin on the sole's top, so the effector's standoff is 0.025 m. In
 the air her legs tuck and her arms open; landing, she crouches and springs
 back. Swings compose in list order, then the parent's delta, which is how the
 hold pose was solved.
+
+Holding a face she cannot stand on (the `HoldingUnwalkable` fact: a wall slide
+or the climb) plays the `cling` pose, a replacing layer that takes her arms,
+legs, chest and head from every driver before it. She faces the wall, as a
+body does in both: her left hand reaches high on it and her right lower, each
+forearm up the face with its palm to it, her chest leans a little back from it
+on her arms, her left knee is higher than her right and each boot stands flat
+against the face, and her head looks up and turns a little toward her right.
+The climb has no hand-over-hand cycle of its own: she keeps this pose as the
+body moves up.
 
 ## Geometry
 
@@ -137,5 +171,7 @@ shapes:
 dotnet <cli>/Puck.Cli.dll creation stats --world worlds/debug/debug.puck --prototype moth-pilot
 ```
 
-`body.puck` is a fragment: it relies on the Moth basis's dynamics and
-curves, so validate it through a world that imports it, never alone.
+`body.puck` is a library: it emits nothing until a world expands `pilotBody`, and
+her rig reads the rows of `pilotRig()`, so validate her through a world that
+expands both ([moth.puck](moth.puck), or Undermoon's
+[sheet](../../../undermoon/moth/sheet.puck)), never alone.
