@@ -1463,7 +1463,7 @@ template tideUnitGleanerShapes() {
         kind: "Polygon"
         sides: 6
       }
-      taper: 0.2
+      rounding: 0.01
       position [shard[0], 0.6, shard[1]]
       rotation: compose(rotate([0, 0, 1], shard[4]), tideUnitUpright)
       scale [shard[2], shard[2], shard[3]]
@@ -1674,7 +1674,7 @@ template tideUnitFoeGleanerShapes() {
         kind: "Polygon"
         sides: 6
       }
-      taper: 0.2
+      rounding: 0.01
       position [shard[0], 0.74, shard[1]]
       rotation: compose(rotate([0, 0, 1], shard[4]), tideUnitUpright)
       scale [shard[2], shard[2], shard[3]]
