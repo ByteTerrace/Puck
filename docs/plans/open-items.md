@@ -529,10 +529,10 @@ full-resolution visibility buffer (surface writes it, views-filter loads a 16 by
 16 tile per 8 by 8 group, views re-reads it per pixel, resolve loads a 12 by 12
 tile); views walks the lights per pixel after a flat per-tile cull; resolve's
 8-phase window and tile load are rebuilt
-([reconstruction](frame-budget.md#reconstruction)) and unread since. The
-[frame budget](frame-budget.md) holds the design and its steps. A fused views
-and filter pass measured slower (one heavy kernel lost occupancy across the
-program-specialized jobs), so it is not a design to resume.
+([temporal reconstruction](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction))
+and unread since. The [frame budget](frame-budget.md) holds the design and its
+steps. A fused views and filter pass is
+[rejected](../decisions/rendering.md#a-still-tile-shades-at-a-quarter-rate).
 
 **The suit swap.** A body keeps only its own avatar's forms resident
 (`WorldCreationInstances.Forms.cs` filters switching choices by the worn look's
@@ -573,11 +573,11 @@ and `world.residency` readings before and after: the cascade glass extinction
 word (`sdfShadowOpticalAccumulate`), unread anchors giving their layers back
 (`SdfWorldShadows.AnchorKeptUploads`), the 12-byte mesh vertex
 (`SdfMeshVertexGrid`), no pooled array on the large-object heap
-(`RentedArrays.MaxPooledBytes`), and idle workers returning their heap pages
-(`MemoryAccount.WaitIdle`). Still open:
-- Glass sums sized for every tile where only glass tiles are written (about
-  250 MB) and the 8-phase history window at 100 bytes a pixel, both the resolve
-  lane's storage.
+(`RentedArrays.MaxPooledBytes`), idle workers returning their heap pages
+(`MemoryAccount.WaitIdle`), and glass sums held only for the tiles a view's
+glass can cover (`SdfGlassPool`). Still open:
+- The 8-phase history window at 100 bytes a pixel, the resolve lane's
+  storage.
 - A triangle's material word is 32 bits in the region at every level, where a
   palette index fits 16 (8 for most meshes, as the store already keeps them): a
   third or more of what the vertices still hold, read through `sdfMeshWord` at
@@ -587,11 +587,8 @@ word (`sdfShadowOpticalAccumulate`), unread anchors giving their layers back
   draws, and the irradiance volume its scene snapshot (`m_snapshotDraws`) and
   the previous scene's draws (`m_diagnosticDraws`). Size it from a reading of
   the draw counts before changing it.
-- The probe histories as one world-space cache a residency
-  ([the frame budget's options](frame-budget.md#options-weighed)): at the
-  current four-pixel cell an allocation is 17 words a cell, about 15 MB at 2560
-  by 1440, so a view's two lookups hold about 60 MB in their two allocations
-  each, and a nested view a share of that.
+- The probe histories as one world-space cache a residency:
+  [the frame budget's step 5](frame-budget.md#open-steps).
 
 ### The release
 

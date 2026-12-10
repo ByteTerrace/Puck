@@ -1201,6 +1201,24 @@ depth edge is one surface's whichever side the jitter samples; only a pixel it
 copies whole from its one sample hands the composite that sample's distance to
 evaluate its own.
 
+Whether a draw stands where the preceding frame placed it is answered once an
+upload, not once a pixel. After the region copies and the previous tables'
+copies and seeds, the still pass (`passes/sdf-mesh-still.comp.hlsl`, recorded
+by `SdfWorldTables.RecordStill`) writes four bits a draw, eight draws a word
+(`SdfMeshStill`). The placed bit means no skin or displacement moves the draw,
+its pose words equal the previous table's and, for a draw riding its frame
+slot, the slot's row equals the previous table's; the thinned and bent bits
+follow the draw's flags. Every reader of a draw's motion (the surface pass's
+motion writer, the resolve's previous point and still-footprint walk, the
+receiver-still test and the rate survey's anchor) reads that word through
+`sdfMeshDrawUnmoved` and tests only what depends on the view: a thinned draw's
+size while the viewer moved, a pose overlay's slot, and a bent draw's lean.
+The words stand while an upload changes nothing they compare
+(`SdfWorldTables.StillOwed`). A set placed bit is true because the upload is
+the one door every pose write and every previous-table copy passes, and the
+still pass runs after both; where the bits are coarser than a reader's test, the
+reader loses a still frame, never shows a stale image.
+
 The temporal resolve takes, for each output pixel, the 3x3 render samples
 nearest its center, each weighted by a Gaussian of its distance in output
 pixels. It reprojects the pixel through the nearest-depth sample's motion
