@@ -162,7 +162,7 @@ string CompileSource(string path);                                         // {o
 string ComposeSource(string path);                                         // {ok, composed, diagnostics:[{code, severity, message, path, line, column, length}]}
 string Lsp(string message);                                                // [every JSON-RPC message the server wrote in reply]
 string LspIdle();                                                          // {ran, pending, messages:[publishDiagnostics...]}
-string TableOpen(string json);                                             // {ok, handle} | {ok:false, errors[]} | {ok:false, error}
+string TableOpen(string json);                                             // {ok, handle, rateHz} | {ok:false, errors[]} | {ok:false, error}
 string TableStep(string handle, string ticks);                             // {ok, tick, lastWrite:{applied, code, detail}?}
 string TableView(string handle, string principal, string rowsJson);        // {ok, rows:[{name, kind, cells:[{key, value, text, hidden}], hiddenCount}]}
 string TableWrite(string handle, string principal, string row, string key, string value); // {ok, error?}; decided at the next TableStep

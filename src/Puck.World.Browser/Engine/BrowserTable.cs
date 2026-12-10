@@ -43,10 +43,14 @@ public sealed class BrowserTable : IDisposable {
             catalog: new WorldMachineCatalog(engines: []),
             screens: settled.Screens
         );
+        // A table's draws (a shuffle, a deal) seed from its document and its instance identity, so each table opened
+        // takes an identity of its own and deals its own games; the same identity and input replay the same table.
+        InstanceIdentity = $"table-{Guid.NewGuid():N}";
         m_server = new WorldServer(
             definition: settled,
             drawKeys: WorldPrivateDrawKeys.Create(),
             envelope: new WorldRenderEnvelope(),
+            instanceIdentity: InstanceIdentity,
             machines: m_machines,
             population: new WorldPopulation(definition: settled),
             profiles: new WorldOwnedWorlds(
@@ -59,7 +63,14 @@ public sealed class BrowserTable : IDisposable {
             ? FixedTickConversion.PerRate(ratePerSecond: ((uint)settled.SimulationRateHz))
             : 0UL
         );
+        RateHz = settled.SimulationRateHz;
     }
+
+    /// <summary>Gets the ticks a second the document runs at, the rate a page steps the table at; zero for a resident
+    /// world, which never advances.</summary>
+    public int RateHz { get; }
+    /// <summary>Gets the instance identity this table's authority runs under, which its draws fold into their seeds.</summary>
+    public string InstanceIdentity { get; }
 
     /// <summary>Gets the decision on the most recent write that has drained, or <see langword="null"/> before the
     /// first.</summary>

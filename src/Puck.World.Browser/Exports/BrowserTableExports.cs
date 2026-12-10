@@ -11,8 +11,9 @@ namespace Puck.World.Browser.Exports;
 public readonly record struct BrowserTableCell(string Key, string Value, string? Text, bool Hidden);
 /// <summary>One table row as a player reads it, with the count of cells its policy withheld from that player.</summary>
 public readonly record struct BrowserTableRow(string Name, string Kind, IReadOnlyList<BrowserTableCell> Cells, int HiddenCount);
-/// <summary>The <c>TableOpen</c> export's result envelope: the running table's handle, or the document's errors.</summary>
-public readonly record struct BrowserTableOpenResult(bool Ok, string? Handle, IReadOnlyList<BrowserErrorPath>? Errors, string? Error);
+/// <summary>The <c>TableOpen</c> export's result envelope: the running table's handle and the ticks a second its
+/// document runs at, or the document's errors.</summary>
+public readonly record struct BrowserTableOpenResult(bool Ok, string? Handle, int RateHz, IReadOnlyList<BrowserErrorPath>? Errors, string? Error);
 /// <summary>The <c>TableStep</c> export's result envelope: the last completed tick and the decision on the latest
 /// drained write.</summary>
 public readonly record struct BrowserTableStepResult(bool Ok, [property: JsonConverter(typeof(UInt64AsStringJsonConverter))] ulong Tick, BrowserTableWrite? LastWrite, string? Error);
@@ -42,7 +43,8 @@ public static partial class BrowserExports {
                     Error: null,
                     Errors: [.. errors.Select(selector: BrowserErrorPaths.Split)],
                     Handle: null,
-                    Ok: false
+                    Ok: false,
+                    RateHz: 0
                 )
             );
         }
@@ -61,7 +63,8 @@ public static partial class BrowserExports {
                     Error: exception.Message,
                     Errors: null,
                     Handle: null,
-                    Ok: false
+                    Ok: false,
+                    RateHz: 0
                 )
             );
         }
@@ -72,7 +75,8 @@ public static partial class BrowserExports {
                 Error: null,
                 Errors: null,
                 Handle: BrowserRegistry<BrowserTable>.Add(entry: table).ToString(provider: CultureInfo.InvariantCulture),
-                Ok: true
+                Ok: true,
+                RateHz: table.RateHz
             )
         );
     }
