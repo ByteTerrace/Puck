@@ -51,14 +51,14 @@ let tideUnitPalette = {
   gunmetal: "#33302D"
   steel: "#8E9294"
   visor: "#FFC765"
-  lamp: "#FFB347"
-  amber: "#F2A33A"
-  muzzle: "#FFD27A"
+  lamp: "#FFA22E"
+  amber: "#F09410"
+  muzzle: "#6E5524"
   accentLamp: "#FF8A3A"
   recess: "#121110"
   mark: "#FFB21F"
-  soot: "#3E3530"
-  scorch: "#8E8780"
+  soot: "#2F2926"
+  scorch: "#5B534D"
 }
 // The second court's: cobalt glaze shells, the same ivory on its secondary plates, slate dark plates and joints, pale
 // steel fittings, and cold cyan lenses. The amber and the muzzle's flash are the cargo and the weapon, not the livery.
@@ -73,7 +73,7 @@ let tideUnitFoePalette = tideUnitPalette with {
   gunmetal: "#262B31"
   visor: "#9BF6FF"
   lamp: "#7CF2FF"
-  muzzle: "#D2FCFF"
+  muzzle: "#1F5560"
   accentLamp: "#5BE8FF"
   recess: "#0E1114"
   mark: "#5BE8FF"
@@ -118,11 +118,11 @@ function tideUnitWear(seed) = {
   noise: 1
   edge: 0.6
   reach: 0.12
-  scale: 3.2
+  scale: 6
   seed: seed
   lane: tideUnitHurtLane
   octaves: 2
-  softness: 0.05
+  softness: 0.35
   under [
     { threshold: 0.32, surface { color: tideUnitPalette.soot, roughness: 0.95, metal: 0 } }
     { threshold: 0.62, surface { color: tideUnitPalette.scorch, roughness: 1, metal: 0 } }
@@ -150,12 +150,14 @@ function tideUnitRows(scheme) = [
   tideUnitPlain(scheme.gunmetal, roughness: 0.7, specular: 0.06)
   tideUnitPlain(scheme.steel, roughness: 0.3, specular: 0.4, metal: 1)
   tideUnitLit(scheme.visor, 900)
-  tideUnitLit(scheme.lamp, 4200)
-  { color: scheme.amber, roughness: 0.35, specular: 0.2, emissive: 2400, emissiveLane: tideUnitLoadLane }
-  { color: scheme.muzzle, roughness: 0.4, emissive: 9000, emissiveLane: tideUnitWorkLane, bleed: "#000000" }
+  tideUnitLit(scheme.lamp, 2400)
+  { color: scheme.amber, roughness: 0.35, specular: 0.2, emissive: 1100, emissiveLane: tideUnitLoadLane }
+  // A muzzle is dark metal until its unit fires: a light's colour is its surface's, so the surface is a dark shade of
+  // the flash and the work lane lights it brightly.
+  { color: scheme.muzzle, roughness: 0.4, emissive: 60000, emissiveLane: tideUnitWorkLane, bleed: "#000000" }
   tideUnitLit(scheme.accentLamp, 2600)
   tideUnitPlain(scheme.recess, roughness: 0.9, specular: 0.02)
-  tideUnitLit(scheme.mark, 2500)
+  tideUnitLit(scheme.mark, 650)
 ]
 
 // The smoke a damaged unit trails from `at` (in the creation frame): a grey column rising and widening, lit by the
@@ -287,13 +289,13 @@ let tideUnitSides = [
 // under it and rises while the game's `tidePicked[body]` row reads 1. `rest` is how far under the body it rests and
 // `rise` how far it climbs: a walker's from under the ground to over it, a flier's from under the pan to just beneath
 // it in the air. A filled ring, not a torus: a round tube asks the bake for samples a few millimetres apart.
-template tideUnitPickRing(radius, rest = 0.9, rise = 1.26) {
+template tideUnitPickRing(radius, rest = 0.9, rise = 1.04) {
   shape Prism "pick-ring" {
     material: tideUnitMark
     group: 9
     position [0, 0 - rest, 0]
     rotation: tideUnitUpright
-    scale [(1.4 * radius) / 0.98, (1.4 * radius) / 0.98, 0.04]
+    scale [(1.15 * radius) / 0.98, (1.15 * radius) / 0.98, 0.03]
     profile {
       kind: "Path"
       cornerRadius: 0
@@ -301,7 +303,7 @@ template tideUnitPickRing(radius, rest = 0.9, rise = 1.26) {
         tolerance: 0.004
         contours [
           { start [0.98, 0], segments [{ end [0.98, 0], arcCenter [0, 0] }] }
-          { start [0.42, 0], segments [{ end [0.42, 0], arcCenter [0, 0] }] }
+          { start [0.84, 0], segments [{ end [0.84, 0], arcCenter [0, 0] }] }
         ]
       }
     }
@@ -1052,12 +1054,12 @@ let tideUnitFoeBulwarkVolumes = [
 //
 // A hauler on four fat wheels: a rounded cab with a low ivory brow and a wide lit visor, a rake that turns across its
 // nose while it works, and an open bed behind in which the amber rises as it loads.
-let tideUnitGleanerWheel = 0.27
+let tideUnitGleanerWheel = 0.3
 let tideUnitGleanerBedAt = [0, 0.5, 0.32]
 template tideUnitGleanerShapes() {
   tideUnitPickRing(1.2)
-  tideUnitAxle("front", 2, -0.46, 0.62, tideUnitGleanerWheel, 0.13)
-  tideUnitAxle("back", 3, 0.56, 0.62, tideUnitGleanerWheel, 0.13)
+  tideUnitAxle("front", 2, -0.46, 0.62, tideUnitGleanerWheel, 0.15)
+  tideUnitAxle("back", 3, 0.56, 0.62, tideUnitGleanerWheel, 0.15)
   shape Box "hull" {
     material: tideUnitFrame
     group: 1
@@ -1070,17 +1072,48 @@ template tideUnitGleanerShapes() {
       material: tideUnitHull
       group: 1
       parent: "hull"
-      position [side.sx * 0.64, 0.6, -0.46]
-      scale [0.2, 0.06, 0.33]
-      rounding: 0.05
+      position [side.sx * 0.64, 0.71, -0.46]
+      scale [0.21, 0.075, 0.37]
+      rounding: 0.07
+    }
+    shape Cylinder $"stack-{side.key}" {
+      material: tideUnitSteel
+      group: 1
+      parent: "hull"
+      position [side.sx * 0.3, 1.1, -0.2]
+      scale [0.04, 0.16, 0.04]
+    }
+    shape Cylinder $"stack-cap-{side.key}" {
+      material: tideUnitFrame
+      group: 1
+      parent: "hull"
+      position [side.sx * 0.3, 1.25, -0.2]
+      scale [0.056, 0.035, 0.056]
+    }
+    shape Box $"rake-arm-{side.key}" {
+      material: tideUnitHull
+      group: 1
+      parent: "hull"
+      position [side.sx * 0.55, 0.31, -0.85]
+      rotation: rotate([1, 0, 0], 20)
+      scale [0.04, 0.055, 0.2]
+      rounding: 0.02
+    }
+    shape Box $"bed-rail-{side.key}" {
+      material: tideUnitHull
+      group: 1
+      parent: "hull"
+      position [side.sx * 0.42, 0.915, 0.32]
+      scale [0.065, 0.03, 0.48]
+      rounding: 0.02
     }
     shape Box $"fender-back-{side.key}" {
       material: tideUnitHull
       group: 1
       parent: "hull"
-      position [side.sx * 0.64, 0.6, 0.56]
-      scale [0.2, 0.06, 0.33]
-      rounding: 0.05
+      position [side.sx * 0.64, 0.71, 0.56]
+      scale [0.21, 0.075, 0.37]
+      rounding: 0.07
     }
     shape Box $"bed-wall-{side.key}" {
       material: tideUnitArmour
@@ -1780,7 +1813,7 @@ template tideUnitPrototypes() {
 }
 
 // A look row wearing one unit: its lanes read the body's rows (see the top of this file), and a destroyed unit's parts
-// fly off as it leaves.
+// fly off as it leaves. Soot covers three fifths of a shell at most, so a unit about to fall still reads as its court's.
 function tideUnitLook(id) = {
   name: id
   scale: 1
@@ -1789,7 +1822,7 @@ function tideUnitLook(id) = {
     replayFrames: false
     secondsPerFrame: 0
     lanes [
-      tideHurt[$body]
+      tideHurt[$body] * 0.6
       tideLoad[$body]
       tideWork[$body]
       maximum(0, tideHurt[$body] * 1.5 - 0.5)
