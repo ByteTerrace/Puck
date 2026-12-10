@@ -286,7 +286,17 @@ let tideHaul = 4
 let tideGleanTicks = 36
 let tideAmberWorth = 25
 let tideDriftTries = 40
-function tideDriftCell(i) = floorModulo(hash(tideSeed, tideCount, i), tideCells)
+// The amber fields: the cells each ebb leaves its drifts round, as [x, z] on the grid, and how many cells a drift may
+// lie from its field's middle. One field lies off each court's ramp, one on each court's own far flats, and two out on
+// the flats between, where both courts' gleaners meet.
+let tideAmberSites = [[14, 24], [30, 42], [34, 22], [16, 6], [44, 28], [4, 18]]
+let tideAmberReach = 3
+let tideAmberSpan = (2 * tideAmberReach) + 1
+// The cell at a try's field's near corner, and how far the try strays from it along each axis this tide.
+function tideDriftCorner(i) = let site = tideAmberSites[floorModulo(i, length(tideAmberSites))] in
+(((site[1] - tideAmberReach) * tideSize) + site[0] - tideAmberReach)
+function tideDriftStray(i, salt) = floorModulo(hash(tideSeed + salt, tideCount, i), tideAmberSpan)
+function tideDriftCell(i) = tideDriftCorner(i) + tideDriftStray(i, 0) * tideSize + tideDriftStray(i, 7919)
 // How far a field reaches, in steps: past the longest way across the shore.
 let tideFieldLimit = 4000
 // How far an order's cells spread about the cell it names, in steps, for the most units it can gather.
@@ -1642,6 +1652,8 @@ let tideShards = [
   { from: 3, x: -0.5, z: 0.3, r: 0.13, h: 0.46, yaw: 35, tip: 20, material: 1 }
   { from: 3, x: 0.3, z: 0.46, r: 0.1, h: 0.3, yaw: 65, tip: -22, material: 0 }
 ]
+// How large a cluster stands: the shards above are a cluster half a metre across, and a drift fills most of its cell.
+let tideShardScale = 1.7
 template tideAmberPrototypes() {
   for n in [1, 2, 3] {
     prototype $"tide-amber-{n}" {
@@ -1649,8 +1661,8 @@ template tideAmberPrototypes() {
         name: $"tide-amber-{n}"
         schema: "puck.creation.v2"
         palette [
-          { color: "#FFBE4A", roughness: 0.2, specular: 0.55, emissive: 340, bleed: "#FFB13B" }
-          { color: "#E0892A", roughness: 0.3, specular: 0.4, emissive: 130, bleed: "#E0892A" }
+          { color: "#FFBE4A", roughness: 0.2, specular: 0.55, emissive: 620, bleed: "#FFB13B" }
+          { color: "#E0892A", roughness: 0.3, specular: 0.4, emissive: 240, bleed: "#E0892A" }
         ]
         for (shard, i) in filter(tideShards, shard => shard.from <= n) {
           shape Prism $"shard-{i}" {
@@ -1661,9 +1673,9 @@ template tideAmberPrototypes() {
             }
             rounding: 0.012
             // Sunk a third of its height in the sand, so it stands out of whatever relief the flats have.
-            position [shard.x, shard.h / 6, shard.z]
+            position [shard.x * tideShardScale, shard.h * tideShardScale / 6, shard.z * tideShardScale]
             rotation: compose(rotate([0, 1, 0], shard.yaw), rotate([0, 0, 1], shard.tip), rotate([1, 0, 0], -90))
-            scale [shard.r, shard.r, shard.h / 2]
+            scale [shard.r * tideShardScale, shard.r * tideShardScale, shard.h * tideShardScale / 2]
           }
         }
       }
