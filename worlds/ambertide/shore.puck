@@ -338,11 +338,11 @@ let shoreBands = [
   terrainBand(
     "#B19D72",
     amount: 0.8,
-    roughness: 0.34,
-    specular: 0.4,
+    roughness: 0.6,
+    specular: 0.16,
     slope: [0 - terrainOpen, 22],
     slopeWidth: 5,
-    altitude: [-0.62, 0.02],
+    altitude: [0 - terrainOpen, 0.02],
     altitudeWidth: 0.06
   )
   terrainBand(
@@ -371,25 +371,22 @@ let shoreScarpBands = [
     altitude: [0.85, terrainOpen],
     altitudeWidth: 0.2
   )
-  terrainBand("#A58E66", amount: 0.9, slope: [26, 42], slopeWidth: 3)
+  terrainBand("#9A8460", amount: 0.95, slope: [27, terrainOpen], slopeWidth: 4)
   terrainBand("#7B6A54", amount: 1, slope: [42, terrainOpen], slopeWidth: 3)
 ]
 let shoreBreakup = { scale: 0.09, jitter [3, 0.07, 0.01], variation: 0.16, seed: 6203 }
-// The height bands lie under the slope bands, as two programs one over the other: a program holds four bands.
-let shoreGroundLevels = terrainMaterial(
+// One program of four bands paints the whole ground: the wet low sand, the saltmarsh, the turf and the scarps. The
+// ground fills the view, so every program it wears is paid for at every pixel of the frame.
+let shoreGroundBase = terrainMaterial(
   { color: shoreSand, roughness: 0.92, specular: 0.05 },
-  shoreBands,
+  [shoreBands[1], shoreBands[3], shoreScarpBands[0], shoreScarpBands[1]],
   breakup: shoreBreakup,
   world: 1
 )
-let shoreGroundBase = terrainMaterial(shoreGroundLevels, shoreScarpBands, breakup: shoreBreakup, world: 1)
+// Over the bands the level ground dries pale in patches some ten metres across, so the flats are never one tone.
 let shoreGroundRow = celPaint(
   shoreGroundBase with {
-    shade [
-      shoreGroundBase.shade
-      terrainPatch("#BBA676", 0.16, 91, 0.1, 0.4, amount: 0.4)
-      terrainPatch("#DCCB9E", 0.07, 37, 0.25, 0.55, amount: 0.35)
-    ]
+    shade [shoreGroundBase.shade, terrainPatch("#E2D2A8", 0.09, 37, 0.2, 0.6, amount: 0.5)]
   },
   shoreStyle
 )
@@ -609,18 +606,23 @@ template shorePrototypes(gauge = "tideWater") {
   }
 }
 
-// The sea: the standard's water, tuned for a sheet a hand deep over sand. It tints within a few centimetres, so
-// flooded flats read as water and not as wet sand, and it gathers foam only close against the land.
+// The sea: an opaque sheet of teal water under the standard's flow layer, which drifts pale riffles across it the way
+// the flood runs. It is not glass: a sea that fills the view through a glass's passes costs the frame more than
+// everything else on the shore together.
 let shoreSeaRow = flowed(
+  { color: "#3A8F9A", roughness: 0.4, specular: 0.15 },
   {
-    color: "#3FA9BC"
-    roughness: 0.16
-    specular: 0.5
-    coat: 0.3
-    glass: waterGlass with { depth: 0.9, scattering: 2.4, contact { reach: 0.12, coverage: 0.55 } }
-  },
-  stillFlowLayer,
-  glass: 1
+    frame: World
+    velocity [0.5, 0, 0.35]
+    scale: 0.55
+    stretch: 2.4
+    cycle: 2
+    tilt: 0.1
+    coverage: 0.16
+    softness: 0.12
+    surface { color: "#D4ECE6", roughness: 0.4, metal: 0 }
+    seed: 29
+  }
 )
 
 // ---- The cover ----
@@ -689,6 +691,13 @@ let shoreWrackBand = terrainBand(
   altitudeWidth: 0.04
 )
 let shoreFootBand = terrainBand(shoreTurf, slope: [26, 50], slopeWidth: 4)
+let shoreFlatsBand = terrainBand(
+  shoreTurf,
+  slope: [0 - terrainOpen, 14],
+  slopeWidth: 4,
+  altitude: [-0.3, 0.3],
+  altitudeWidth: 0.08
+)
 function shoreClumps(frequency, seed) = smoothstep(-0.2, 0.45, lattice(surface.position * frequency, seed))
 function shoreSwardProgram() = {
   density: terrainBandScatterDensity(shoreTurfBand, breakup: shoreBreakup) * (0.35 + (0.65 * shoreClumps(0.11, 31)))
@@ -709,8 +718,12 @@ function shoreFlowerProgram() = {
 }
 function shoreStoneProgram() = {
   density: max(
-    terrainBandScatterDensity(shoreFootBand, breakup: shoreBreakup) * 0.6,
-    terrainBandScatterDensity(shoreWrackBand, breakup: shoreBreakup) * shoreClumps(0.25, 61)
+    max(
+      terrainBandScatterDensity(shoreFootBand, breakup: shoreBreakup) * 0.6,
+      terrainBandScatterDensity(shoreWrackBand, breakup: shoreBreakup) * shoreClumps(0.25, 61)
+    ),
+    // A few lie out on the flats in loose drifts.
+    terrainBandScatterDensity(shoreFlatsBand, breakup: shoreBreakup) * 0.12 * shoreClumps(0.12, 73)
   )
   scale: 0.25 + 0.5 * scatterRandom(1) * scatterRandom(2)
 }

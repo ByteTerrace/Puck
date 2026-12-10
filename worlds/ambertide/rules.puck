@@ -1800,21 +1800,21 @@ template tidePlay() {
             id: "court"
             kind: Text
             style: Primary
-            rect { x: 0.04, y: 0.08, width: 0.92, height: 0.17 }
+            rect { x: 0.04, y: 0.06, width: 0.92, height: 0.14 }
             template: $"{tideCourtNames[1]}    amber {{state.tideStock.1}}"
           }
           {
             id: "tide"
             kind: Text
             style: Accent
-            rect { x: 0.04, y: 0.31, width: 0.92, height: 0.17 }
+            rect { x: 0.04, y: 0.25, width: 0.92, height: 0.14 }
             template: "{state.tideCall}    {state.tideCountdown} s"
           }
           {
             id: "picked"
             kind: Text
             style: Primary
-            rect { x: 0.04, y: 0.54, width: 0.92, height: 0.17 }
+            rect { x: 0.04, y: 0.44, width: 0.92, height: 0.14 }
             template: "Picked {state.tidePicks}"
           }
           {
