@@ -31,7 +31,7 @@ template suitHood(wearerHead) {
     position: suitHeadDomeAt
     rotation: suitHalfTurn
     scale [0.194, 0.208, 0.206]
-    material: matLavender
+    material: matPrimary
     group: grpHoodShell
     parent: "helmet"
     exponent: 2.15
@@ -116,7 +116,7 @@ template suitEarMounts() {
       rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
       scale [0.074, 0.036, 0.074]
       rounding: 0.01
-      material: matPlainIvory
+      material: matPlainSecondary
       group: grpHoodShell
       parent: "helmetShell"
     }
@@ -275,7 +275,7 @@ template suitBackPlates() {
     position [0, 1.445, 0.086]
     rotation: suitHalfTurn
     scale [0.194, 0.09, 0.084]
-    material: matPlainIvory
+    material: matPlainSecondary
     group: grpBackArmor
     parent: "torso"
     piece {
@@ -295,7 +295,7 @@ template suitBackPlates() {
     id: 721
     position [0, 1.425, 0.014]
     scale [0.208, 0.142, 0.15]
-    material: matPlainIvory
+    material: matPlainSecondary
     blend: "CubicSmoothIntersection"
     smooth: 0.018
     group: grpBackArmor
@@ -308,7 +308,7 @@ template suitBackPlates() {
     position [0, 1.288, 0.09]
     rotation: compose(suitHalfTurn, rotate([1, 0, 0], -6))
     scale [0.118, 0.08, 0.044]
-    material: matPlainIvory
+    material: matPlainSecondary
     blend: "SmoothUnion"
     smooth: 0.012
     group: grpBackArmor
@@ -394,7 +394,7 @@ template suitArm(side, isRight) {
     ids: [2000 + isRight * 68, 2001 + isRight * 68, 2002 + isRight * 68],
     materials: {
       bezel: matCharcoal
-      cover: matLavender
+      cover: matPrimary
       screen: bySide(isRight, matWornScreenLeft, matWornScreenRight)
     },
     shape: suitScreenShape
@@ -491,7 +491,7 @@ template suitPelvisPlates(beltMaterial, claspMaterial) {
     position [0, 1.055, -0.06]
     rotation: compose(suitHalfTurn, rotate([1, 0, 0], 6))
     scale [0.108, 0.084, 0.044]
-    material: matLavender
+    material: matPrimary
     group: grpPelvisArmor
     parent: "pelvis"
     piece {
@@ -512,7 +512,7 @@ template suitPelvisPlates(beltMaterial, claspMaterial) {
     position [0, 1.058, 0.076]
     rotation: compose(suitHalfTurn, rotate([1, 0, 0], -6))
     scale [0.128, 0.096, 0.05]
-    material: matLavender
+    material: matPrimary
     group: grpPelvisArmor
     parent: "pelvis"
     piece {
@@ -638,7 +638,7 @@ template suitLeg(side, isRight, backArch, bootMaterial, soleMaterial) {
     position: mirrorX(isRight, [suitLegLine, 0.66, -0.068])
     rotation: suitHalfTurn
     scale [0.064, 0.066, 0.034]
-    material: matPlainIvory
+    material: matPlainSecondary
     group: grpThigh(isRight)
     parent: $"thigh-{side}"
     piece {
@@ -740,7 +740,7 @@ template suitLeg(side, isRight, backArch, bootMaterial, soleMaterial) {
       position: mirrorX(isRight, [hub.x, 0.134, 0.004])
       rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
       scale [hub.bossR, hub.bossH, hub.bossR]
-      material: matPlainIvory
+      material: matPlainSecondary
       group: grpGreave(isRight)
       parent: $"shin-{side}"
       rounding: 0.008
@@ -762,7 +762,7 @@ template suitLeg(side, isRight, backArch, bootMaterial, soleMaterial) {
       position: mirrorX(isRight, [hub.capX, 0.134, 0.004])
       rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
       scale [hub.capR, 0.012, hub.capR]
-      material: matLavender
+      material: matPrimary
       group: grpGreave(isRight)
       parent: $"shin-{side}"
       rounding: 0.004
@@ -776,7 +776,7 @@ template suitLeg(side, isRight, backArch, bootMaterial, soleMaterial) {
     position: mirrorX(isRight, [suitLegLine, 0.36, -0.004])
     rotation: suitHalfTurn
     scale [0.174, 0.285, 0]
-    material: matPlainIvory
+    material: matPlainSecondary
     group: grpGreaveCollar(isRight)
     parent: $"shin-{side}"
     piece {
@@ -796,7 +796,7 @@ template suitLeg(side, isRight, backArch, bootMaterial, soleMaterial) {
     position: mirrorX(isRight, [suitLegLine, 0.168, -0.014])
     rotation: rotate([0, 1, 0], 90)
     scale [0.195, 0.098, 0.245]
-    material: matPlainIvory
+    material: matPlainSecondary
     blend: "CubicSmoothIntersection"
     smooth: 0.016
     group: grpGreaveCollar(isRight)
@@ -813,7 +813,7 @@ template suitLeg(side, isRight, backArch, bootMaterial, soleMaterial) {
     position: mirrorX(isRight, [suitLegLine, 0.094, -0.14])
     rotation: compose(suitHalfTurn, rotate([1, 0, 0], 90))
     scale [0.104, 0.16, 0.052]
-    material: matPlainIvory
+    material: matPlainSecondary
     blend: "CubicSmoothSubtraction"
     smooth: 0.014
     group: grpGreaveCollar(isRight)
@@ -826,7 +826,7 @@ template suitLeg(side, isRight, backArch, bootMaterial, soleMaterial) {
       position: mirrorX(isRight, [suitLegLine, 0.094, 0.135])
       rotation: compose(suitHalfTurn, rotate([1, 0, 0], 90))
       scale [0.104, 0.145, 0.058]
-      material: matPlainIvory
+      material: matPlainSecondary
       blend: "CubicSmoothSubtraction"
       smooth: 0.008
       group: grpGreaveCollar(isRight)

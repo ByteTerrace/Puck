@@ -18,9 +18,9 @@ let grpAbPlates = 19 // the stepped waist plates, each a piece, so no cut shares
 // with its two vent slots on the face turned outward (the bracer's local +X on the left, mirrored on the right).
 function steppedPlatesPaints(colourway) = suitNoPaints with {
   chest [
-    { parent: "chestPlate", type: "Box", position [0, -0.088, 0], scale [0.08, 0.014, 0.2], color: colourway.lavender }
+    { parent: "chestPlate", type: "Box", position [0, -0.088, 0], scale [0.08, 0.014, 0.2], color: colourway.primary }
   ]
-  lavender: flatMap(
+  primary: flatMap(
     [["left", 0], ["right", 1]],
     s => [
       {
@@ -28,7 +28,7 @@ function steppedPlatesPaints(colourway) = suitNoPaints with {
         type: "Box"
         position: mirrorX(s[1], [0.05, 0, 0])
         scale [0.03, 0.07, 0.1]
-        color: colourway.ivory
+        color: colourway.secondary
       }
       {
         parent: $"bracer-{s[0]}"
@@ -113,7 +113,7 @@ template steppedPlatesShapes() {
       position [0, ab.y, ab.z]
       rotation: suitHalfTurn
       scale: ab.half
-      material: matPlainIvory
+      material: matPlainSecondary
       group: grpAbPlates
       parent: "chestPlate"
       piece {
@@ -158,7 +158,7 @@ template steppedPlatesShapes() {
       position: mirrorX(isRight, [-0.266, 1.446, 0])
       rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], -18)))
       scale [0.116, 0.05, 0.12]
-      material: matPlainIvory
+      material: matPlainSecondary
       group: grpPauldron(isRight)
       parent: $"pauldronDome-{side}"
       exponent: 3
@@ -175,6 +175,6 @@ template steppedPlatesShapes() {
       parent: $"pauldronDome-{side}"
     }
 
-    suitBracer(side: side, isRight: isRight, material: matLavender)
+    suitBracer(side: side, isRight: isRight, material: matPrimary)
   }
 }

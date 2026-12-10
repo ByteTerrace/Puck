@@ -15,7 +15,7 @@ let roundHelmet = { slot: "head", shapes: roundHelmetShapes, paints: roundHelmet
 // The paints the round helmet adds, by palette role: the crown's vent slit and the helmet's two seams, in the hood's
 // frame (local +Z is the front). Its cheek lights ask for the suit's running lights.
 function roundHelmetPaints(colourway) = suitNoPaints with {
-  lavender [
+  primary [
     {
       parent: "helmetShell"
       type: "Prism"
@@ -26,13 +26,13 @@ function roundHelmetPaints(colourway) = suitNoPaints with {
       color: suitVentSlot
     }
     // The meridian seam and the ring round the crown, which a plane through the dome leaves as a line.
-    { parent: "helmetShell", type: "Box", position [0, 0, 0], scale [0.0035, 0.3, 0.3], color: colourway.lavenderSeam }
+    { parent: "helmetShell", type: "Box", position [0, 0, 0], scale [0.0035, 0.3, 0.3], color: colourway.primarySeam }
     {
       parent: "helmetShell"
       type: "Box"
       position [0, 0.12, 0]
       scale [0.3, 0.0035, 0.3]
-      color: colourway.lavenderSeam
+      color: colourway.primarySeam
     }
   ]
   lights: true
@@ -59,7 +59,7 @@ template roundHelmetShapes(wearerHead) {
       rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
       scale [0.062, 0.03, 0.062]
       rounding: 0.012
-      material: matLavender
+      material: matPrimary
       group: grpHoodShell
       parent: "helmetShell"
     }
@@ -68,7 +68,7 @@ template roundHelmetShapes(wearerHead) {
       id: 1412 + isRight
       position: mirrorX(isRight, [-0.232, 1.702, -0.022])
       scale [0.024, 0.04, 0.04]
-      material: matLavender
+      material: matPrimary
       group: grpHoodShell
       parent: "helmetShell"
       exponent: 2.1
@@ -80,7 +80,7 @@ template roundHelmetShapes(wearerHead) {
       position: roundHelmetCheekAt(isRight)
       rotation: roundHelmetCheekTurn(isRight)
       scale [0.06, 0.062, 0.03]
-      material: matPlainIvory
+      material: matPlainSecondary
       group: grpHelmetCheeks
       parent: "helmetShell"
       piece {

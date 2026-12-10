@@ -65,7 +65,7 @@ let cy = 0.03 in
     position: mirrorX(isRight, [cx, cy, 0])
     rotation: mirrorRotation(isRight, rotate([0, 0, 1], chevronAngle))
     scale [0.76, chevronHalfWidth, 0.28]
-    color: colourway.ivory
+    color: colourway.secondary
   }
   {
     parent: $"pod-{side}"
@@ -73,7 +73,7 @@ let cy = 0.03 in
     position: mirrorX(isRight, [cx + chevronNx * chevronHalfWidth, cy + chevronNy * chevronHalfWidth, 0])
     rotation: mirrorRotation(isRight, rotate([0, 0, 1], chevronAngle))
     scale [0.76, 0.0044, 0.28]
-    color: colourway.lavenderSeam
+    color: colourway.primarySeam
   }
   {
     parent: $"pod-{side}"
@@ -81,7 +81,7 @@ let cy = 0.03 in
     position: mirrorX(isRight, [cx - chevronNx * chevronHalfWidth, cy - chevronNy * chevronHalfWidth, 0])
     rotation: mirrorRotation(isRight, rotate([0, 0, 1], chevronAngle))
     scale [0.76, 0.0044, 0.28]
-    color: colourway.lavenderSeam
+    color: colourway.primarySeam
   }
   // Etched panel trace connecting upper hatch up/outward to gold shoulder stud
   {

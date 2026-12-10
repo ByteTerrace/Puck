@@ -18,7 +18,7 @@ let grpHelmetBrow = 17 // 3D concentric stepped forehead brow visor riding helme
 // The paints the swept visor adds, by palette role: the brow's vents, the cheek vents, the ear grooves and the bold
 // meridian seams across the back of the dome.
 function sweptVisorPaints(colourway) = suitNoPaints with {
-  lavender: concat(
+  primary: concat(
     // Bold symmetric inner & outer rear dome meridian seams + horizontal crown seam
     mirroredRows(
       [
@@ -55,7 +55,7 @@ function sweptVisorPaints(colourway) = suitNoPaints with {
         type: "Box"
         position [0, -0.098, -0.116]
         scale [0.22, 0.022, 0.105]
-        color: colourway.ivory
+        color: colourway.secondary
       }
       {
         parent: "helmetShell"
@@ -66,7 +66,7 @@ function sweptVisorPaints(colourway) = suitNoPaints with {
       }
     ]
   )
-  plainIvory: concat(
+  plainSecondary: concat(
     // Crisp center horizontal brow vent slot + flanking dashes
     [
       {
@@ -97,7 +97,7 @@ function sweptVisorPaints(colourway) = suitNoPaints with {
           position [-0.084, 0.082, 0.165]
           rotation: rotate([0, 0, 1], -12)
           scale [0.0024, 0.052, 0.052]
-          color: colourway.ivorySeam
+          color: colourway.secondarySeam
         }
       ]
     ),
@@ -110,7 +110,7 @@ function sweptVisorPaints(colourway) = suitNoPaints with {
           type: "Cylinder"
           scale [0.06, 0.055, 0.06]
           stroke: 0.0036
-          color: colourway.ivorySeam
+          color: colourway.secondarySeam
         }
         // Crisp centered cheek-guard vent slot safely framed above bottom rim
         {
@@ -127,7 +127,7 @@ function sweptVisorPaints(colourway) = suitNoPaints with {
           position [0.024, 0, 0.028]
           rotation: rotate([0, 0, 1], 10)
           scale [0.0022, 0.04, 0.03]
-          color: colourway.ivorySeam
+          color: colourway.secondarySeam
         }
       ]
     )
@@ -156,7 +156,7 @@ template sweptVisorShapes(wearerHead) {
       id: 412 + isRight
       position: mirrorX(isRight, [-0.214, 1.702, -0.022])
       scale [0.022, 0.048, 0.048]
-      material: matLavender
+      material: matPrimary
       group: grpHoodShell
       parent: "helmetShell"
       exponent: 2.1
@@ -169,7 +169,7 @@ template sweptVisorShapes(wearerHead) {
     position: suitHeadDomeAt
     rotation: suitHalfTurn
     scale [0.203, 0.216, 0.22]
-    material: matPlainIvory
+    material: matPlainSecondary
     group: grpHelmetBrow
     parent: "helmetShell"
     exponent: 2.15
@@ -185,7 +185,7 @@ template sweptVisorShapes(wearerHead) {
     position [0, 1.842, -0.118]
     rotation: rotate([0, 1, 0], 90)
     scale [0.118, 0.038, 0.222]
-    material: matPlainIvory
+    material: matPlainSecondary
     blend: "CubicSmoothIntersection"
     smooth: 0.01
     group: grpHelmetBrow
@@ -209,7 +209,7 @@ template sweptVisorShapes(wearerHead) {
         rotate([1, 0, 0], 8)
       )
       scale [0.088, 0.044, 0.032]
-      material: matPlainIvory
+      material: matPlainSecondary
       group: grpHelmetCheeks
       parent: "helmetShell"
       piece {

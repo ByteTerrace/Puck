@@ -23,10 +23,10 @@ let bellNozzleAt = [0, 0.835, 0.46]
 // and a dark rivet in each outer plate, in the collar's frame, on the ivory.
 function bellPaints(colourway) = suitNoPaints with {
   podLeft [
-    { parent: "bellShell", type: "Box", position [0, 0, 0], scale [0.0035, 0.6, 0.6], color: colourway.lavenderSeam }
-    { parent: "bellShell", type: "Box", position [0, 0.14, 0], scale [0.6, 0.0035, 0.6], color: colourway.lavenderSeam }
+    { parent: "bellShell", type: "Box", position [0, 0, 0], scale [0.0035, 0.6, 0.6], color: colourway.primarySeam }
+    { parent: "bellShell", type: "Box", position [0, 0.14, 0], scale [0.6, 0.0035, 0.6], color: colourway.primarySeam }
   ]
-  plainIvory: concat(
+  plainSecondary: concat(
     map(
       [-0.2, -0.1, 0, 0.1, 0.2],
       x => {
@@ -34,7 +34,7 @@ function bellPaints(colourway) = suitNoPaints with {
         type: "Box"
         position [x, 0, 0.2]
         scale [0.0035, 0.2, 0.2]
-        color: colourway.lavenderSeam
+        color: colourway.primarySeam
       }
     ),
     map(
@@ -45,7 +45,7 @@ function bellPaints(colourway) = suitNoPaints with {
         position [x, 0, 0.2]
         rotation [suitDiagonal, 0, 0, suitDiagonal]
         scale [0.013, 0.2, 0.013]
-        color: colourway.lavenderSeam
+        color: colourway.primarySeam
       }
     )
   )
@@ -119,7 +119,7 @@ template bellShapes() {
     id: 1902
     position [0, 0.95, 0.46]
     scale [0.26, 0.15, 0.2]
-    material: matPlainIvory
+    material: matPlainSecondary
     group: grpBell
     parent: "bellShell"
     exponent: 2.3

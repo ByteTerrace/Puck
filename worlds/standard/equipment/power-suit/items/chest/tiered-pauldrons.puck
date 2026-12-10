@@ -27,21 +27,21 @@ function tieredPauldronsPaints(colourway) = suitNoPaints with {
           position [-0.128, 0.01, 0.14]
           rotation: rotate([0, 0, 1], 24)
           scale [0.0034, 0.1, 0.12]
-          color: colourway.ivorySeam
+          color: colourway.secondarySeam
         }
         {
           parent: "chestYoke"
           type: "Sphere"
           position [-0.104, 0.042, 0.155]
           scale [0.0055, 0.0055, 0.04]
-          color: colourway.ivorySeam
+          color: colourway.secondarySeam
         }
         {
           parent: "chestYoke"
           type: "Sphere"
           position [-0.114, -0.042, 0.155]
           scale [0.0055, 0.0055, 0.04]
-          color: colourway.ivorySeam
+          color: colourway.secondarySeam
         }
       ]
     ),
@@ -54,7 +54,7 @@ function tieredPauldronsPaints(colourway) = suitNoPaints with {
           position [0, -0.064, -0.024]
           rotation: rotate([1, 0, 0], 90)
           scale [0.0058, 0.028, 0.0058]
-          color: colourway.ivorySeam
+          color: colourway.secondarySeam
         }
         {
           parent: $"clavicleBridge-{side}"
@@ -62,19 +62,19 @@ function tieredPauldronsPaints(colourway) = suitNoPaints with {
           position [0, 0.064, -0.024]
           rotation: rotate([1, 0, 0], 90)
           scale [0.0058, 0.028, 0.0058]
-          color: colourway.ivorySeam
+          color: colourway.secondarySeam
         }
         {
           parent: $"clavicleBridge-{side}"
           type: "Box"
           position [0, 0, -0.024]
           scale [0.052, 0.0024, 0.028]
-          color: colourway.ivorySeam
+          color: colourway.secondarySeam
         }
       ]
     )
   )
-  lavender [
+  primary [
     {
       parent: "chestShield"
       type: "Prism"
@@ -86,7 +86,7 @@ function tieredPauldronsPaints(colourway) = suitNoPaints with {
         cornerRadius: 0.14
       }
       stroke: 0.0032
-      color: colourway.lavenderSeam
+      color: colourway.primarySeam
     }
   ]
   pauldronLeft: tieredPauldronsCapPaints(colourway, "left", 0)
@@ -100,7 +100,7 @@ function tieredPauldronsCapPaints(colourway, side, second) = [
     type: "Box"
     position: mirrorX(second, [0.02, 0, 0])
     scale [0.115, 0.0028, 0.115]
-    color: colourway.lavenderSeam
+    color: colourway.primarySeam
   }
   {
     parent: $"pauldronMid-{side}"
@@ -130,7 +130,7 @@ template tieredPauldronsShapes() {
     position [0, 1.495, -0.136]
     rotation: compose(suitHalfTurn, rotate([1, 0, 0], 12))
     scale [0.056, 0.018, 0.026]
-    material: matLavender
+    material: matPrimary
     group: grpTorso
     parent: "torso"
     profile {
@@ -214,7 +214,7 @@ template tieredPauldronsShapes() {
     position [0, 1.294, -0.082]
     rotation: compose(suitHalfTurn, rotate([1, 0, 0], 10))
     scale [0.126, 0.1, 0.072]
-    material: matLavender
+    material: matPrimary
     group: grpChestShield
     parent: "chestYoke"
     piece {
@@ -241,7 +241,7 @@ template tieredPauldronsShapes() {
     id: 713
     position [0, 1.298, -0.008]
     scale [0.176, 0.19, 0.168]
-    material: matLavender
+    material: matPrimary
     blend: "CubicSmoothIntersection"
     smooth: 0.014
     group: grpChestShield
@@ -349,7 +349,7 @@ template tieredPauldronsShapes() {
         mirrorRotation(isRight, rotate([0, 1, 0], 78))
       )
       scale [0.06, 0.07, 0.032]
-      material: matLavender
+      material: matPrimary
       group: grpGauntlet(isRight)
       parent: $"bracer-{side}"
       profile {

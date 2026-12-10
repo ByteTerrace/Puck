@@ -455,8 +455,8 @@ Values: `gauntletLathe`, `suitBootPlan`, `suitGreaveLathe`.
 | `suitStyles(state)` |  |
 | `suitPlateSlot(styles, color, roughness = 0.54, specular = 0.02, coat = 0, sheen = 0.06, paints = [])` | Smooth soft satin-matte ceramic finish, with no plastic gloss and no edge weathering noise. |
 | `mergeSuitPaints(items)` | The paints of a list of items, joined role by role in the list's order. |
-| `suitLavenderSlot(styles, colourway, paints)` | The lavender and ivory plate slots: the satin ceramic finish of the colourway's lavender and ivory, carrying the paints of a role. |
-| `suitIvorySlot(styles, colourway, paints)` |  |
+| `suitPrimarySlot(styles, colourway, paints)` | The primary and secondary plate slots: the satin ceramic finish of the colourway's two plate colours, carrying the paints of a role. |
+| `suitSecondarySlot(styles, colourway, paints)` |  |
 | `buildSuitPalette(colourway, wearer, p)` | The suit's 32 palette slots (the map above) in a colourway, with the wearer's slots ('wearer.palette', one surface for each of its roles) and the paints 'p' the equipment items add, by role ('mergeSuitPaints'). |
 | `suitUpperArmSwings(side, isRight)` |  |
 | `suitForearmSwings(side, isRight)` |  |
@@ -468,7 +468,7 @@ Values: `gauntletLathe`, `suitBootPlan`, `suitGreaveLathe`.
 | `suitEffectors(footLift)` | The IK effectors. |
 | `suitHeelExhaust(side, seed)` | A heel thruster's exhaust, fired by the boot's heel lens ('heelLight-<side>', lit by lane 3) straight back along the lens's axis. |
 
-Values: `suitSoftness`, `suitDiagonal`, `suitHalfTurn`, `suitVentSlot`, `suitHeadDomeAt`, `suitDamageLane`, `grpPelvis`, `grpTorso`, `grpHood`, `grpChestArmor`, `grpHelmetCheeks`, `grpWaist`, `grpHoodShell`, `grpBackArmor`, `grpPelvisArmor`, `suitHip`, `suitLegLine`, `suitKnee`, `suitAnkle`, `suitThighLean`, `matIvory`, `matLavender`, `matCharcoal`, `matSkin`, `matHair`, `matEyeWhite`, `matSpine`, `matLip`, `matBrass`, `matIris`, `matPupil`, `matCatchlight`, `matPauldronLeft`, `matPauldronRight`, `matPodLeft`, `matPodRight`, `matChest`, `matPlainIvory`, `matGreave`, `matGunmetal`, `matSteel`, `matThrusterGlow`, `matThrusterCyan`, `matGauntletLeft`, `matGauntletRight`, `matBootCyan`, `matBootGlow`, `matAccent`, `matTorsoSuit`, `matWornScreenLeft`, `matWornScreenRight`, `matHoodLining`, `suitWearerSlots`, `suitWristMount`, `suitScreenShape`, `suitScreenSlots`, `suitCelStyle`, `suitCelLook`, `suitLightSlot`, `suitNoPaints`, `suitPelvisSwings`, `suitPelvisSlides`, `suitTorsoSwings`, `suitTorsoSlides`, `suitHelmetSwings`, `suitExhaustRamp`.
+Values: `suitSoftness`, `suitDiagonal`, `suitHalfTurn`, `suitVentSlot`, `suitHeadDomeAt`, `suitDamageLane`, `grpPelvis`, `grpTorso`, `grpHood`, `grpChestArmor`, `grpHelmetCheeks`, `grpWaist`, `grpHoodShell`, `grpBackArmor`, `grpPelvisArmor`, `suitHip`, `suitLegLine`, `suitKnee`, `suitAnkle`, `suitThighLean`, `powerSuitCurves`, `matSecondary`, `matPrimary`, `matCharcoal`, `matSkin`, `matHair`, `matEyeWhite`, `matSpine`, `matLip`, `matBrass`, `matIris`, `matPupil`, `matCatchlight`, `matPauldronLeft`, `matPauldronRight`, `matPodLeft`, `matPodRight`, `matChest`, `matPlainSecondary`, `matGreave`, `matGunmetal`, `matSteel`, `matThrusterGlow`, `matThrusterCyan`, `matGauntletLeft`, `matGauntletRight`, `matBootCyan`, `matBootGlow`, `matAccent`, `matTorsoSuit`, `matWornScreenLeft`, `matWornScreenRight`, `matHoodLining`, `suitWearerSlots`, `suitWristMount`, `suitScreenShape`, `suitScreenSlots`, `suitCelStyle`, `suitCelLook`, `suitLightSlot`, `suitNoPaints`, `suitPelvisSwings`, `suitPelvisSlides`, `suitTorsoSwings`, `suitTorsoSlides`, `suitHelmetSwings`, `suitExhaustRamp`.
 
 ## equipment/power-suit/colourways.puck
 
@@ -1503,12 +1503,14 @@ Values: `rhythmWindows`, `rhythmPhrase`.
 | `sampledCurve(name, from, to, count, f, slope, bend)` | A world 'curves' row sampling the function 'f' at 'count' evenly spaced X from 'from' to 'to': each knot carries the function's value as its height (Z), its slope as the tangent's angle and its curvature, so the spline between knots follows the function closely. |
 | `sampledKnot(x, f, slope, bend)` |  |
 | `travelSwings(prefix, axis, amplitude, pivot, wave = "sine", phase = 0, sideways = 1)` | The four directions a walker's stride blends between, as curves of a 'travelDirection' driver read at cadence 1: its phase is the travel's angle from the body's facing, positive to the body's left. |
+| `strideCurve(name, base, growth)` |  |
+| `rampCurve(name, from, to, low, high)` | A world 'curves' row easing from 'low' at X 'from' to 'high' at X 'to' along the smoothstep cubic, flat at both ends and held beyond them: a weight that fades a motion in over a range of pace. |
 | `turnByTangent(axis, t)` | Turns as unit quaternions [x, y, z, w], the spelling of every 'rotation' a shape row carries; the builtins 'rotate', 'compose' and 'rotatePoint' make and apply them. |
 | `inverseTurn(q)` | The turn that undoes the unit turn 'q': its conjugate. |
 | `poseIn(at, turn, position, rotation = [0, 0, 0, 1])` | A pose written in the creation's frame, re-expressed in the local frame of a shape standing at 'at' turned by 'turn': the frame a paint, a volume or a riding text run parented to that shape is authored in. |
 | `turnByCosine(axis, c, sense)` | A turn about the unit 'axis' by the angle whose cosine is 'c', the angle's sine taking the sign 'sense'. |
 
-Values: `travelCurves`.
+Values: `travelCurves`, `stridePaces`, `gaitCurves`, `mantleCurves`, `turnAroundCurves`.
 
 ## route-steps.puck
 

@@ -40,9 +40,9 @@ gives a suit with no back item and no heel plumes).
 
 ## Add a colourway
 
-Write an object in `power-suit/colourways.puck` with the keys `ivory`, `ivorySeam`, `lavender`, `lavenderSeam`, `accent`,
-`accentSeam` and `brass`, the colours the items read by role. The `lavender` role is the second plate colour whatever
-its hue.
+Write an object in `power-suit/colourways.puck` with the keys `primary`, `primarySeam`, `secondary`, `secondarySeam`,
+`accent`, `accentSeam` and `brass`, the colours the items read by role. `primary` and `secondary` are the two plate
+colours whatever their hues.
 
 ## Wear it
 

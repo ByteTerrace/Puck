@@ -16,8 +16,9 @@
 //   moves          how the avatar's moves play: `mantleSeconds`, `turnSeconds` and `footLift`, how far above a boot
 //                  its ground probe starts
 //
-// The drivers weight their strides by the curves "moth-stride", "moth-sidestep", "moth-gait", "moth-run" and "travel-*",
-// which the avatar's motion document defines under those names.
+// The drivers read the power suit's stride (`powerSuitCurves`) and the standard rig's travel, gait, mantle and turn-around
+// curves (../../rig.puck's `travelCurves`, `gaitCurves`, `mantleCurves` and `turnAroundCurves`), which the wearer's avatar
+// document lists in its `curves` once, however many power suits it builds.
 //
 // Pure library: emits no document.
 import "../../styles"
@@ -66,6 +67,11 @@ let suitAnkle = [suitLegLine, 0.155, -0.004]
 function suitThighAt(y) = suitHip[0] + (suitKnee[0] - suitHip[0]) * (suitHip[1] - y) / (suitHip[1] - suitKnee[1])
 let suitThighLean = atan2(suitHip[0] - suitKnee[0], suitHip[1] - suitKnee[1]) * (180 / pi)
 
+// The power suit's stride, a property of its legs whoever wears it: π(1.25 + 0.5v)/v radians a metre (../../rig.puck's
+// `strideCurve`), so its step rate rises from 1.5 steps a second at 0.5 m/s to 3.75 at 5 m/s while each step opens from
+// 0.7 m to 2.7 m. The wearer's avatar document lists it in its `curves` once.
+let powerSuitCurves = [strideCurve("power-suit-stride", 1.25, 0.5)]
+
 function grpUpperArm(isRight) = 40 + isRight * 10
 function grpForearm(isRight) = 41 + isRight * 10
 function grpThigh(isRight) = 42 + isRight * 10
@@ -79,8 +85,10 @@ function grpThighVent(isRight) = 22 + isRight // raised muted-sage outer thigh v
 
 // ---- Canonical 32-slot palette map ----
 // The slots the wearer supplies are skin, hair, eyeWhite, lip, iris, pupil and catchlight (`suitWearerSlots`).
-let matIvory = 0 // ivory plates (ear housing, trims, collars)
-let matLavender = 1 // dusty lavender ceramic armor (helmet, pelvis, sternum, boots, toes)
+// The plates take the colourway's two plate colours by role, whatever their hue: `secondary` (ivory in the default
+// colourway) and `primary` (its dusty lavender).
+let matSecondary = 0 // secondary plates (ear housing, trims, collars)
+let matPrimary = 1 // primary ceramic armor (helmet, pelvis, sternum, boots, toes)
 let matCharcoal = 2 // #252630 undersuit, joints, pivots, gloves, soles
 let matSkin = 3 // the wearer's skin
 let matHair = 4 // the wearer's hair, lids, brows
@@ -95,15 +103,15 @@ let matPauldronLeft = 12 // left shoulder armor
 let matPauldronRight = 13 // right shoulder armor
 let matPodLeft = 14 // left jetpack swept wing
 let matPodRight = 15 // right jetpack swept wing
-let matChest = 16 // ivory sculpted upper chest yoke
-let matPlainIvory = 17 // ivory sculpted shells (thighs, kneecaps, brow, cheeks, back yoke, collars)
-let matGreave = 18 // lavender lathed bell greaves
+let matChest = 16 // secondary sculpted upper chest yoke
+let matPlainSecondary = 17 // secondary sculpted shells (thighs, kneecaps, brow, cheeks, back yoke, collars)
+let matGreave = 18 // primary lathed bell greaves
 let matGunmetal = 19 // #3E424C dark brushed gunmetal housings & inner sleeves
 let matSteel = 20 // #9AA0AE bright brushed metallic rocket bells & oblong heel rims
 let matThrusterGlow = 21 // #D8FDFF back-pod thruster core (lane 2)
 let matThrusterCyan = 22 // #1F9BAE back-pod thruster lens (lane 2)
-let matGauntletLeft = 23 // left ivory gauntlet
-let matGauntletRight = 24 // right ivory gauntlet
+let matGauntletLeft = 23 // left secondary gauntlet
+let matGauntletRight = 24 // right secondary gauntlet
 let matBootCyan = 25 // #28D0EC cyan wingtip slits & heel thruster idle glow
 let matBootGlow = 26 // #E4FEFF bright cyan core
 let matAccent = 27 // secondary accent (the swept-wing set's mint-teal outer thigh vent pods)
@@ -179,14 +187,14 @@ let suitLightSlot = { color: "#1F9BAE", roughness: 0.25, specular: 0.04, emissiv
 // item wants the accent slot as running lights. An item writes `suitNoPaints with { ... }` for the roles it paints; every
 // list is a role's paints, which `mergeSuitPaints` joins across the items of a set.
 let suitNoPaints = {
-  ivory []
-  lavender []
+  secondary []
+  primary []
   pauldronLeft []
   pauldronRight []
   podLeft []
   podRight []
   chest []
-  plainIvory []
+  plainSecondary []
   greave []
   gunmetal []
   gauntletLeft []
@@ -197,14 +205,14 @@ let suitNoPaints = {
 
 // The paints of a list of items, joined role by role in the list's order.
 function mergeSuitPaints(items) = {
-  ivory: flatMap(items, p => p.ivory)
-  lavender: flatMap(items, p => p.lavender)
+  secondary: flatMap(items, p => p.secondary)
+  primary: flatMap(items, p => p.primary)
   pauldronLeft: flatMap(items, p => p.pauldronLeft)
   pauldronRight: flatMap(items, p => p.pauldronRight)
   podLeft: flatMap(items, p => p.podLeft)
   podRight: flatMap(items, p => p.podRight)
   chest: flatMap(items, p => p.chest)
-  plainIvory: flatMap(items, p => p.plainIvory)
+  plainSecondary: flatMap(items, p => p.plainSecondary)
   greave: flatMap(items, p => p.greave)
   gunmetal: flatMap(items, p => p.gunmetal)
   gauntletLeft: flatMap(items, p => p.gauntletLeft)
@@ -213,27 +221,27 @@ function mergeSuitPaints(items) = {
   lights: any(items, p => p.lights)
 }
 
-// The lavender and ivory plate slots: the satin ceramic finish of the colourway's lavender and ivory, carrying the paints
-// of a role.
-function suitLavenderSlot(styles, colourway, paints) = suitPlateSlot(
+// The primary and secondary plate slots: the satin ceramic finish of the colourway's two plate colours, carrying the
+// paints of a role.
+function suitPrimarySlot(styles, colourway, paints) = suitPlateSlot(
   styles,
-  colourway.lavender,
+  colourway.primary,
   roughness: 0.5,
   specular: 0.025,
   coat: 0,
   sheen: 0.08,
   paints: paints
 )
-function suitIvorySlot(styles, colourway, paints) = suitPlateSlot(styles, colourway.ivory, paints: paints)
+function suitSecondarySlot(styles, colourway, paints) = suitPlateSlot(styles, colourway.secondary, paints: paints)
 
 // The suit's 32 palette slots (the map above) in a colourway, with the wearer's slots (`wearer.palette`, one surface
 // for each of its roles) and the paints `p` the equipment items add, by role (`mergeSuitPaints`).
 function buildSuitPalette(colourway, wearer, p) = let styles = suitStyles(wearer.styleState) in
 [
-  // 0: matIvory
-  suitIvorySlot(styles, colourway, p.ivory)
-  // 1: matLavender
-  suitLavenderSlot(styles, colourway, p.lavender)
+  // 0: matSecondary
+  suitSecondarySlot(styles, colourway, p.secondary)
+  // 1: matPrimary
+  suitPrimarySlot(styles, colourway, p.primary)
   // 2: matCharcoal
   { color: "#24252F", styleSelect: styles, roughness: 0.72, specular: 0.015, sheen: 0.04, emissive: 0, coat: 0 }
   // 3: matSkin
@@ -272,19 +280,19 @@ function buildSuitPalette(colourway, wearer, p) = let styles = suitStyles(wearer
   // 11: matCatchlight
   wearer.palette.catchlight
   // 12: matPauldronLeft
-  suitLavenderSlot(styles, colourway, p.pauldronLeft)
+  suitPrimarySlot(styles, colourway, p.pauldronLeft)
   // 13: matPauldronRight
-  suitLavenderSlot(styles, colourway, p.pauldronRight)
+  suitPrimarySlot(styles, colourway, p.pauldronRight)
   // 14: matPodLeft
-  suitLavenderSlot(styles, colourway, p.podLeft)
+  suitPrimarySlot(styles, colourway, p.podLeft)
   // 15: matPodRight
-  suitLavenderSlot(styles, colourway, p.podRight)
+  suitPrimarySlot(styles, colourway, p.podRight)
   // 16: matChest
-  suitIvorySlot(styles, colourway, p.chest)
-  // 17: matPlainIvory
-  suitIvorySlot(styles, colourway, p.plainIvory)
+  suitSecondarySlot(styles, colourway, p.chest)
+  // 17: matPlainSecondary
+  suitSecondarySlot(styles, colourway, p.plainSecondary)
   // 18: matGreave
-  suitLavenderSlot(styles, colourway, p.greave)
+  suitPrimarySlot(styles, colourway, p.greave)
   // 19: matGunmetal
   { color: "#3E424C", roughness: 0.32, specular: 0.35, metal: 0.72, emissive: 0, coat: 0.18, paints: p.gunmetal }
   // 20: matSteel (crisp metallic pewter-titanium rocket bells & heel rims)
@@ -294,9 +302,9 @@ function buildSuitPalette(colourway, wearer, p) = let styles = suitStyles(wearer
   // 22: matThrusterCyan
   { color: "#1F9BAE", roughness: 0.25, specular: 0.04, emissive: 3600, emissiveLane: 2, coat: 0 }
   // 23: matGauntletLeft
-  suitIvorySlot(styles, colourway, p.gauntletLeft)
+  suitSecondarySlot(styles, colourway, p.gauntletLeft)
   // 24: matGauntletRight
-  suitIvorySlot(styles, colourway, p.gauntletRight)
+  suitSecondarySlot(styles, colourway, p.gauntletRight)
   // 25: matBootCyan (dark recessed shadow at rest so idle heel ports show zero cyan blotching; emissive fires on lane 3 boost)
   { color: "#090C12", roughness: 0.35, specular: 0, emissive: 22000, emissiveLane: 3, coat: 0 }
   // 26: matBootGlow
@@ -576,8 +584,8 @@ function suitDrivers(moves) = concat(
       cadence: 1
       signal: "planarTravel"
       cadenceBy [
-        { driver: "pace", curve: "moth-stride" }
-        { driver: "heading", curve: "moth-sidestep" }
+        { driver: "pace", curve: "power-suit-stride" }
+        { driver: "heading", curve: "gait-sidestep" }
       ]
       when ["Grounded", "moving"]
     }
@@ -586,7 +594,7 @@ function suitDrivers(moves) = concat(
       name: "gait"
       cadence: 1
       signal: "driver.stride"
-      weightBy { driver: "pace", curve: "moth-gait" }
+      weightBy { driver: "pace", curve: "gait-swing" }
       when ["Grounded", "moving"]
     }
     // One cycle per direction, each weighted by the pace and by the travel's component along it, so a diagonal plays
@@ -597,7 +605,7 @@ function suitDrivers(moves) = concat(
         cadence: 1
         signal: "driver.stride"
         weightBy [
-          { driver: "pace", curve: "moth-gait" }
+          { driver: "pace", curve: "gait-swing" }
           { driver: "heading", curve: $"travel-{direction}" }
         ]
         when ["Grounded", "moving"]
@@ -607,14 +615,14 @@ function suitDrivers(moves) = concat(
       name: "run"
       cadence: 1
       signal: "driver.stride"
-      weightBy { driver: "pace", curve: "moth-run" }
+      weightBy { driver: "pace", curve: "gait-run" }
       when ["Grounded", "moving"]
     }
     {
       name: "bob"
       cadence: 2
       signal: "driver.stride"
-      weightBy { driver: "pace", curve: "moth-run" }
+      weightBy { driver: "pace", curve: "gait-run" }
       when ["Grounded", "moving"]
     }
     { name: "breath", cadence: 1.7, signal: "time", when ["still"] }

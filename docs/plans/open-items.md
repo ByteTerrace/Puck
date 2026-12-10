@@ -1070,7 +1070,7 @@ engine piece is proven in the lab first.
     host. The Moth cannot travel as a module yet: her suits' and body's
     drivers read world rows her own rules write per body
     (`state.dashPose.$body`, `airPose`, `bootBoost`, `blink`, the worn
-    screen's raise) and dynamics and curve rows (`gait-pace`, `moth-stride`)
+    screen's raise) and dynamics and curve rows (`gait-pace`, `power-suit-stride`)
     that no module carries. Fix it in the module: per-body presentation state
     moves to body registers the module carries, the rows her rig reads travel
     with it under its hash, and her pose easing becomes presentation programs

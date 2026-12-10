@@ -40,24 +40,9 @@ let diagonal = 0.7071068
 // (0.105, 0.085, -0.005), shoulder (0.172, 1.355, -0.015), elbow (0.212, 1.068, -0.032); her spine turns about
 // (0, 0.96, 0) and her neck about (0, 1.36, -0.005).
 
-// The stride's radians per metre, π(1.5 + 0.6v)/v: 1.8 steps a second and 0.28 m steps at 0.5 m/s, 4.5 and 1.1 m at
-// 5 m/s, the suited Moth's rate scaled by her 1.03 m hip over this 0.85 m one.
-curves [
-  {
-    name: "pilot-stride"
-    knots [
-      { position [0.5, 0, 11.30973], tangentYaw: -1.517794, curvature: 0.011211 }
-      { position [0.75, 0, 8.16814], tangentYaw: -1.451992, curvature: 0.037198 }
-      { position [1, 0, 6.59734], tangentYaw: -1.361692, curvature: 0.084305 }
-      { position [1.5, 0, 5.02655], tangentYaw: -1.125339, curvature: 0.223377 }
-      { position [2, 0, 4.24115], tangentYaw: -0.866984, curvature: 0.319267 }
-      { position [2.5, 0, 3.76991], tangentYaw: -0.646045, curvature: 0.307064 }
-      { position [3, 0, 3.45575], tangentYaw: -0.482348, curvature: 0.242702 }
-      { position [4, 0, 3.06305], tangentYaw: -0.286426, curvature: 0.129987 }
-      { position [5, 0, 2.82743], tangentYaw: -0.18631, curvature: 0.071551 }
-    ]
-  }
-]
+// The stride's radians per metre, π(1.5 + 0.6v)/v (the standard rig's `strideCurve`): 1.8 steps a second and 0.28 m
+// steps at 0.5 m/s, 4.5 and 1.1 m at 5 m/s, the power suit's rate scaled by its 1.03 m hip over this 0.85 m one.
+curves [strideCurve("pilot-stride", 1.5, 0.6)]
 
 state {
   world {
@@ -1218,7 +1203,7 @@ prototypes {
           name: "gait"
           cadence: 1
           signal: "driver.stride"
-          weightBy { driver: "pace", curve: "moth-gait" }
+          weightBy { driver: "pace", curve: "gait-swing" }
           when ["Grounded", "moving"]
         }
         // What only a run has: the forward lean and the bent elbows, and at twice the stride's rate, the bob.
@@ -1226,14 +1211,14 @@ prototypes {
           name: "run"
           cadence: 1
           signal: "driver.stride"
-          weightBy { driver: "pace", curve: "moth-run" }
+          weightBy { driver: "pace", curve: "gait-run" }
           when ["Grounded", "moving"]
         }
         {
           name: "bob"
           cadence: 2
           signal: "driver.stride"
-          weightBy { driver: "pace", curve: "moth-run" }
+          weightBy { driver: "pace", curve: "gait-run" }
           when ["Grounded", "moving"]
         }
         { name: "breath", cadence: 1.7, signal: "time", when ["still"] }

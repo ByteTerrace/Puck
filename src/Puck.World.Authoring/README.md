@@ -178,7 +178,7 @@ before it. A `driver.<name>` driver rides another's cycle at a multiple of its
 rate: a walk set and a run set of swings on one stride, or a bob at twice it,
 never leave step with it.
 
-`cadenceBy` and `weightBy` (`{ "driver": "pace", "curve": "moth-stride" }`) read
+`cadenceBy` and `weightBy` (`{ "driver": "pace", "curve": "power-suit-stride" }`) read
 an earlier driver's phase through the world's `curves` row as a function: the
 row's height (Z) where its X equals the phase, held at the end knots outside the
 row. `cadenceBy` multiplies the cadence every frame. `weightBy`, clamped to
