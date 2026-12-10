@@ -94,7 +94,7 @@ public sealed class SdfMeshDresser : IDisposable {
     }
 
     /// <summary>Gets logical retained scratch and index bytes.</summary>
-    public long ScratchBytes => ((((((((m_rows.ClipIndexBytes + m_bindingsByOwner.StorageBytes) + m_candidates.StorageBytes) + (((long)m_slotUnits.Length) * sizeof(float))) + m_slots.StorageBytes) + m_hostChanges.StorageBytes) + m_copyRuns.StorageBytes) + (((long)m_bindings.Length) * IntPtr.Size)) + (((long)m_copies.Length) * ((IntPtr.Size + sizeof(int)) + sizeof(long))));
+    public long ScratchBytes => ((((((((m_rows.ClipIndexBytes + m_bindingsByOwner.StorageBytes) + (m_candidates.StorageBytes + m_forced.StorageBytes)) + (((long)m_slotUnits.Length) * sizeof(float))) + m_slots.StorageBytes) + m_hostChanges.StorageBytes) + m_copyRuns.StorageBytes) + (((long)m_bindings.Length) * IntPtr.Size)) + (((long)m_copies.Length) * ((IntPtr.Size + sizeof(int)) + sizeof(long))));
 
     /// <summary>Reconciles products, copy membership and poses without moving unrelated owners.</summary>
     public SdfFrame Dress(SdfFrame frame) {
@@ -143,8 +143,16 @@ public sealed class SdfMeshDresser : IDisposable {
             SdfMeshHistory.ProcessWork.Count(kind: SdfMeshHistory.TopologyBuildsOf(reason: (retry ? SdfMeshTopologyReason.Retry : (forced ? SdfMeshTopologyReason.Forced : (frame.TickLocked ? SdfMeshTopologyReason.Locked : SdfMeshTopologyReason.FreeShare)))));
             SdfRowChecks.ProcessWork.Count(kind: (retry ? SdfRowChecks.Retry : (frame.TickLocked ? SdfRowChecks.Locked : SdfRowChecks.Packs)));
         }
-        // A program sharing the dressed one's field has its groups, slots and copies: only its appearance moved.
-        var programChanged = !frame.Program.SharesField(other: m_program);
+        // A program sharing the dressed one's field has its groups, slots and copies: only its appearance moved. One whose
+        // delta names what it changed from the dressed one (SdfProgramDelta.TryChangesFrom) moved only what the bake
+        // touched for those changes: every other group's rows read nothing that differs between the two, the object key
+        // of a group's first instance included (SdfProgramChanges, SdfMeshObjectKeys.HeadOf), so the touched groups' rows
+        // alone are posed again (m_forced). Any other program poses every row again.
+        var sharesField = frame.Program.SharesField(other: m_program);
+        var localized = (!sharesField && !startOver && (m_program is not null) && (frame.ProgramDelta is { } delta) && delta.TryChangesFrom(changes: out _, program: m_program));
+        var programChanged = (!sharesField && !localized);
+
+        m_forced.Clear();
         var hostNew = (m_host.Count != frame.MeshDraws.Count);
         var hostWhole = m_hostCursor.Collect(frame.MeshDrawChanges, frame.MeshDrawChangesSerial, frame.MeshDraws,
             frame.MeshDraws.Count, frame.MeshDrawsRevision, m_hostChanges, force: (startOver || hostNew));
@@ -186,6 +194,7 @@ public sealed class SdfMeshDresser : IDisposable {
             groupsVisited = access.TouchedCount;
             DressTouched(access: in access, frame: frame, matrices: ref matrices, updated: ref updated, visited: ref visited);
         }
+        if (localized) { ForceTouched(access: in access); }
         // Every group read is done and the rows claim every mesh they draw: the rest of the dress (copies' own meshes,
         // poses, clips, publishing) reads no group, so the bake's workers publish meanwhile. The row checks read the
         // groups again at the end, and keep the gate.
@@ -220,6 +229,7 @@ public sealed class SdfMeshDresser : IDisposable {
         if (programChanged) {
             for (var row = 0; (row < m_bindings.Length); row++) { if (m_bindings[row] is not null) { _ = m_candidates.Add(index: row); } }
         }
+        foreach (var row in m_forced.Members) { _ = m_candidates.Add(index: row); }
         var slotsSpared = 0;
 
         for (var run = 0; (run < m_slots.Count); run++) {
@@ -249,7 +259,7 @@ public sealed class SdfMeshDresser : IDisposable {
             visited++;
             // A draw placed by its slot whose slot only moved poses as it did: its row stands, and the kernels and
             // every CPU reader place it from the slot's row (SdfMeshDraw.PlacementIn).
-            if (!binding.Repose(frame: frame, matrices: ref matrices) && !programChanged) { continue; }
+            if (!binding.Repose(frame: frame, matrices: ref matrices) && !programChanged && !m_forced.Contains(index: row)) { continue; }
 
             var (run, offset) = BindingRun(row: row);
             Write(run, offset, in binding.Draw, OwnerOf(binding: binding));
@@ -308,6 +318,25 @@ public sealed class SdfMeshDresser : IDisposable {
         foreach (var (group, state) in m_groups) { if (!state.Seen) { RemoveBindings(run: state.Run); m_writer.Free(run: state.Run); m_removedGroups.Add(item: group); } }
         foreach (var group in m_removedGroups) { _ = m_groups.Remove(key: group); }
     }
+    // Marks the rows of every group the bake names changed since the last dress (every group, for a whole list) to be posed
+    // and written again (m_forced), as a program that names no changes has every row: the rows of a program's changes.
+    private void ForceTouched(in SdfMeshPathBake.FrameAccess access) {
+        if (access.Whole) {
+            foreach (var state in m_groups.Values) { ForceRows(run: state.Run); }
+            return;
+        }
+        for (var t = 0; (t < access.TouchedCount); t++) {
+            if (m_groups.TryGetValue(key: access.TouchedAt(index: t), value: out var state)) { ForceRows(run: state.Run); }
+        }
+    }
+    private void ForceRows(SdfMeshRows.Run run) {
+        for (var row = run.Start; (row < (run.Start + run.Count)); row++) {
+            if ((row < m_bindings.Length) && (m_bindings[row] is not null)) { _ = m_forced.Add(index: row); }
+        }
+    }
+    // The rows a localized program change poses and writes again whether or not their draws moved (ForceTouched).
+    private readonly MarkedIndexSet m_forced = new();
+
     // Reconciles only the groups the bake names changed since the last dress (SdfMeshPathBake.FrameAccess.TouchedAt): a
     // group still listed with a mesh to draw as DressGroups does, and any other gives up the rows it held.
     private void DressTouched(in SdfMeshPathBake.FrameAccess access, SdfFrame frame, ref int matrices, ref int visited, ref int updated) {

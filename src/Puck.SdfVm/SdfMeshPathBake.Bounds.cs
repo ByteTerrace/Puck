@@ -196,7 +196,7 @@ public sealed partial class SdfMeshPathBake {
         }
         if (!group.QueueWork()) { return true; }
 
-        var field = Volatile.Read(location: ref m_field);
+        var field = group.FieldCount;
         var request = next;
 
         group.Contouring = true;
@@ -243,14 +243,15 @@ public sealed partial class SdfMeshPathBake {
 
     // On the pool, holding the group: classifies the lattice's blocks and gives the group the lattice it samples next (the
     // coarse lattice's blocks, or the final lattice's first slab), or finishes the group as empty when no block can hold the
-    // surface. The program is read under a claim of the job's own, and only while the bake still meshes the field the job
-    // was queued for; a field adopted since leaves the lattice unbounded, as a moved field does below.
+    // surface. The program is read under a claim of the job's own, and only while the group's instructions still stand
+    // where they stood when the job was queued (Group.FieldCount); a program that moved them since leaves the lattice
+    // unbounded, as a moved field does below.
     private void Bound(Group group, FinalLattice? final, in SdfMeshBakeRequest request, long field) {
         var started = SdfMeshBakeReport.StageStart.Now();
         SdfFieldEvaluator? evaluator = null;
 
         if (!group.TryGetProjectedEvaluator(field: field, evaluator: out evaluator)) {
-            if (ClaimProgram(field: field) is { } program) {
+            if (ClaimProgram(field: field, group: group) is { } program) {
                 try { evaluator = ProjectFieldEvaluator(field: field, group: group, program: program); } finally { program.Release(); }
             } else {
                 group.ReleaseProjectedField();
@@ -307,14 +308,14 @@ public sealed partial class SdfMeshPathBake {
         // Only the group's one running job reads or writes its trial.
         group.AffineTrial = ((group.AffineTrial.Walks + affineWalks), (group.AffineTrial.Settled + affineSettled));
 
-        if (empty && (Volatile.Read(location: ref m_field) == field)) { StoreEmpty(group); }
+        if (empty && (group.FieldCount == field)) { StoreEmpty(group); }
 
         FinalLattice? emptied = null;
 
         using (EnterGate(site: BakeGate.Slab)) {
             group.Contouring = false;
             if (!GroupList.Holds(group: group) || !ReferenceEquals(objA: group.Final, objB: final)) { return; }
-            var current = (Volatile.Read(location: ref m_field) == field);
+            var current = (group.FieldCount == field);
             if (firstBox && current) {
                 group.BoxSign = sign;
                 m_accounts.SurfaceBox(sign, heightFunction);

@@ -37,12 +37,13 @@ public interface ISdfFrameSource {
     /// <see cref="CaptureFrame"/>: whatever the source does for each produced frame beyond composing it, such as placing
     /// its views in the render graph, still happens. The default implementation does nothing.</summary>
     void PresentHeldFrame() { }
-    /// <summary>Hands the source what to call with each program a background build of its finishes and the dynamic
-    /// transforms it was emitted under, on the build's thread, before any frame carries it: a residency plans its mesh
+    /// <summary>Hands the source what to call with each program a background build of its finishes, the dynamic
+    /// transforms it was emitted under and the delta from the program built before it (<see cref="SdfFrame.ProgramDelta"/>,
+    /// <see langword="null"/> for none), on the build's thread, before any frame carries it: a residency plans its mesh
     /// bake there (<see cref="SdfMeshPathBake.PlanAhead"/>). A later call replaces the earlier. The default
     /// implementation, for a source that builds nothing in the background, ignores it.</summary>
     /// <param name="built">The callback; the transforms it is handed are the source's to write again once it returns.</param>
-    void ObserveBuilds(Action<SdfProgram, IReadOnlyList<DynamicTransform>> built) { }
+    void ObserveBuilds(Action<SdfProgram, IReadOnlyList<DynamicTransform>, SdfProgramDelta?> built) { }
     /// <summary>Hands the source what to ask, on the frame's thread, before a frame first carries a program a background
     /// build of its finished: while the answer is <see langword="false"/> the source goes on composing frames of the
     /// program it holds and asks again at its next capture, so a reader that must first make room for the program (a

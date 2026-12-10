@@ -5,16 +5,27 @@ namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshPathBake {
     // Lists the groups whose geometry reads a frame input (SdfMeshInputs), after Restart planned the groups: a sampled
-    // field's snapshot or an operand's snapped pose.
-    private void ListReaders() {
-        m_inputReaders.Clear();
-        m_operandReaders = 0;
-        for (var index = 0; (index < m_groups.Count); index++) {
-            var geometry = m_groups[index].Geometry;
+    // field's snapshot or an operand's snapped pose. With `indices`, the places a restart that keeps the rest set or moved
+    // a group into are listed again and every other place keeps its entry, so the work is those places' and the readers'.
+    private void ListReaders(IReadOnlyCollection<int>? indices = null) {
+        if (indices is null) {
+            m_inputReaders.Clear();
+            for (var index = 0; (index < m_groups.Count); index++) {
+                if (Reads(geometry: m_groups[index].Geometry)) { m_inputReaders.Add(item: index); }
+            }
+        } else {
+            var changed = new HashSet<int>(collection: indices);
+            var count = m_groups.Count;
 
-            if (geometry.ReadsOperands) { m_operandReaders++; }
-            if (geometry.ReadsSampled || geometry.ReadsOperands) { m_inputReaders.Add(item: index); }
+            _ = m_inputReaders.RemoveAll(match: index => ((index >= count) || changed.Contains(item: index)));
+            foreach (var index in changed) {
+                if ((index < count) && Reads(geometry: m_groups[index].Geometry)) { m_inputReaders.Add(item: index); }
+            }
         }
+        m_operandReaders = 0;
+        foreach (var index in m_inputReaders) { m_operandReaders += (m_groups[index].Geometry.ReadsOperands ? 1 : 0); }
+
+        static bool Reads(SdfMeshGeometryBuilder geometry) => (geometry.ReadsSampled || geometry.ReadsOperands);
     }
     // Plans again, at a frame's inputs, the groups of the same program whose geometry hashed an input the frame no longer
     // holds: a snapshot its baked sampled set replaced, or an operand standing a step from where the geometry snapped it

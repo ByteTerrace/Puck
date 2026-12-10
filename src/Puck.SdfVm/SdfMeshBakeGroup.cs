@@ -383,9 +383,40 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         return replanned;
     }
 
+    /// <summary>Plans the groups of some of a program's instances, as <see cref="Plan{T}"/> plans them, and the group of
+    /// the segments no instance owns when asked: a plan of what a change of the program reaches, whose cost is those
+    /// instances' and never the program's (the world group's excepted, which reads every instruction).</summary>
+    /// <typeparam name="T">The group type the caller keeps.</typeparam>
+    /// <param name="program">The program.</param>
+    /// <param name="instances">The instances, ascending, each group's whole: every instance of a static run that bakes
+    /// together, and every instance riding a dynamic slot that bakes with its slot.</param>
+    /// <param name="world">Whether to plan the group of the segments no instance owns.</param>
+    /// <param name="transforms">The frame's dynamic transforms.</param>
+    /// <param name="farDistance">The frame's far distance, which clamps a bound past it.</param>
+    /// <param name="create">Makes a group of a selector and whether it is dynamic.</param>
+    /// <param name="sampled">The frame's sampled set.</param>
+    /// <param name="tier">The tier each group bakes at, as <see cref="Plan{T}"/> takes it.</param>
+    /// <returns>The groups, in the order of their first instances, the world group last.</returns>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    public static List<T> PlanInstances<T>(SdfProgram program, IReadOnlyList<int> instances, bool world, IReadOnlyList<DynamicTransform> transforms, float farDistance, Func<int, bool, T> create, SdfSampledSet sampled, Func<SdfMeshBakeGroup, int>? tier = null) where T : SdfMeshBakeGroup {
+        ArgumentNullException.ThrowIfNull(argument: program);
+        ArgumentNullException.ThrowIfNull(argument: instances);
+        ArgumentNullException.ThrowIfNull(argument: transforms);
+        ArgumentNullException.ThrowIfNull(argument: create);
+        ArgumentNullException.ThrowIfNull(argument: sampled);
+
+        var groups = PlanGroups(create: create, farDistance: farDistance, instances: instances, program: program, sampled: sampled, tier: tier, transforms: transforms);
+
+        if (world && (WorldGroup(create: create, program: program, reach: Reach(farDistance: farDistance), sampled: sampled, tier: tier, transforms: transforms) is { } planned)) {
+            groups.Add(item: planned);
+        }
+        return groups;
+    }
+
     private static float Reach(float farDistance) => MathF.Max(x: 1f, y: farDistance);
-    // Plans every group, or with `instances` the dynamic groups of those instances alone (ascending, each a whole group's: a
-    // slot's instances baked together, or one baked separately), each sealed and listed at its first instance.
+    // Plans every group, or with `instances` the groups of those instances alone (ascending, each a whole group's: a static
+    // run's instances, a slot's instances baked together, or one baked separately), each sealed and listed at its first
+    // instance.
     private static List<T> PlanGroups<T>(SdfProgram program, IReadOnlyList<DynamicTransform> transforms, SdfSampledSet sampled, float farDistance, IReadOnlyList<int>? instances, Func<int, bool, T> create, Func<SdfMeshBakeGroup, int>? tier) where T : SdfMeshBakeGroup {
         var groups = new List<T>();
         var bySlot = new Dictionary<int, T>();
@@ -401,7 +432,6 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
             var instance = all[index];
 
             if (!instance.Active) { continue; }
-            if ((instances is not null) && !instance.IsDynamic) { continue; }
 
             var radius = (float.IsFinite(f: instance.Radius) ? MathF.Min(x: instance.Radius, y: reach) : reach);
             // A dynamic bound is a sphere about the slot's position offset along world axes; about the slot's origin in its

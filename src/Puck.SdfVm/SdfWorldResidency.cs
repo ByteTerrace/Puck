@@ -203,9 +203,10 @@ public sealed partial class SdfWorldResidency : IDisposable {
         // A program built in the background plans its bake before the frame that adopts it, at the plan distance of the
         // frames before it (or the source's own far distance before the first frame), which a restart at another plans
         // again.
-        frameSource.ObserveBuilds(built: (program, transforms) => {
+        frameSource.ObserveBuilds(built: (program, transforms, delta) => {
             FollowRunningCode();
             MeshPathBake.PlanAhead(
+                delta: delta,
                 farDistance: (Volatile.Read(location: ref m_frame)?.PlanDistance ?? m_frameSource.FarDistance),
                 program: program,
                 transforms: transforms

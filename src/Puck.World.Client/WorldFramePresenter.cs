@@ -2811,7 +2811,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     public float FarDistance => WorldRenderFarDistance.Resolve(defaults: m_client.Definition.Render);
 
     /// <inheritdoc/>
-    public void ObserveBuilds(Action<SdfProgram, IReadOnlyList<DynamicTransform>> built) => m_composed.ObserveBuilds(built: built);
+    public void ObserveBuilds(Action<SdfProgram, IReadOnlyList<DynamicTransform>, SdfProgramDelta?> built) => m_composed.ObserveBuilds(built: built);
     /// <inheritdoc/>
     public void AdmitBuilds(Func<SdfProgram, bool> admits) => m_composed.AdmitBuilds(admits: admits);
 
