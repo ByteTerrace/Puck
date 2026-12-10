@@ -898,7 +898,9 @@ let shoreFlatsBand = terrainBand(
 )
 function shoreClumps(frequency, seed) = smoothstep(-0.2, 0.45, lattice(surface.position * frequency, seed))
 function shoreMatProgram() = {
-  density: terrainBandScatterDensity(shoreCapBand, breakup: shoreBreakup) * (0.35 + (0.65 * shoreClumps(0.11, 31)))
+  // In drifts, never as a lawn: a third of a top carries it, and a base stands on bare cap between.
+  density: terrainBandScatterDensity(shoreCapBand, breakup: shoreBreakup) *
+    smoothstep(0.18, 0.62, lattice(surface.position * 0.055, 31))
   scale: 0.6 + (0.5 * shoreClumps(0.11, 31)) + (0.2 * scatterRandom(1))
 }
 function shoreBushProgram() = {
@@ -906,7 +908,8 @@ function shoreBushProgram() = {
   scale: 0.7 + 0.5 * scatterRandom(1)
 }
 function shoreSprigProgram() = {
-  density: terrainBandScatterDensity(shoreMarshBand, breakup: shoreBreakup) * (0.3 + (0.7 * shoreClumps(0.16, 47)))
+  density: terrainBandScatterDensity(shoreMarshBand, breakup: shoreBreakup) *
+    smoothstep(0.1, 0.6, lattice(surface.position * 0.09, 47))
   scale: 0.7 + 0.5 * scatterRandom(1)
 }
 function shoreCrystalProgram() = {
