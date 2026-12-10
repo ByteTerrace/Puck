@@ -138,7 +138,7 @@ test "an over-budget replacement names the numeric bank and preserves the live m
     ticks 4
     seat1: player.signal keyboard.u press
     ticks 2
-    seat1 refused "numeric bank requires 33; maximum 32": world.row.set inputModes {"global":["axis0","axis1","axis2","axis3","axis4","axis5","axis6","axis7","axis8","axis9","axis10","axis11","axis12","axis13","axis14","axis15","axis16","axis17","axis18","axis19","axis20","axis21","axis22","axis23","axis24","axis25","axis26","axis27","axis28","axis29","axis30","axis31","axis32"],"families":[]}
+    seat1 refused "numeric bank requires 33; maximum 32": world.row.set inputModes {{"global":["axis0","axis1","axis2","axis3","axis4","axis5","axis6","axis7","axis8","axis9","axis10","axis11","axis12","axis13","axis14","axis15","axis16","axis17","axis18","axis19","axis20","axis21","axis22","axis23","axis24","axis25","axis26","axis27","axis28","axis29","axis30","axis31","axis32"],"families":[]}}
     ticks 3
   }
   expect {
