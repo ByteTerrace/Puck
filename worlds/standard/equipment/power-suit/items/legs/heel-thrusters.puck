@@ -1,15 +1,15 @@
-// Suit C Pelvis & Legs component (leg-set-09b + boot study 03/08): wider x=±0.210 stance,
-// broad waistBand + smooth upper-thigh transition (ZERO belt-thigh pinch shelves!), blind
-// sage thigh louver pockets (ZERO cream bleed-through), wrapping medial + outer cream calf
-// inlays & top-rim knee corner tabs, sharp #03/#08 two-tone boots, and protruding brushed-steel
-// heel thrusters. The pelvis, thighs, knees, greaves, ankle collars and boots are the frame's
-// (frame.puck); the plates here are pieces. ID range: 500..699. Pure library.
-import "../../../../standard/mirror"
-import "../../../../standard/rig"
-import "chassis"
-import "frame"
+// The heel thrusters: a legs item of the swept-wing set. A wider stance (x = ±0.210), a broad waistBand and a smooth
+// upper-thigh transition with no belt-thigh pinch shelf, blind sage thigh louver pockets, wrapping medial and outer
+// cream calf inlays and top-rim knee corner tabs, sharp two-tone boots, and protruding brushed-steel heel thrusters
+// whose plumes are `heelThrustersPlumes`. The pelvis, thighs, knees, greaves, ankle collars and boots are the chassis's
+// (chassis-shapes.puck); the plates here are pieces. Its shape ids are in 500..699, its bake groups grpBoot,
+// grpThighArmor and grpThighVent. Pure library.
+import "../../../../mirror"
+import "../../../../rig"
+import "../../chassis"
+import "../../chassis-shapes"
 
-// Sleek 09B hip-tapered thigh profile (narrow crown inside broad belt -> zero horizontal pinch shelf!).
+// Hip-tapered thigh profile (narrow crown inside broad belt -> zero horizontal pinch shelf!).
 let thighLathe = symmetricOutline(
   [
     [0.46, 1] // rounded hip crown merging smoothly under belt
@@ -21,11 +21,11 @@ let thighLathe = symmetricOutline(
   ]
 )
 
-let legsCHeelNozzleTurn = compose(suitHalfTurn, rotate([1, 0, 0], 14))
+let heelThrustersNozzleTurn = compose(suitHalfTurn, rotate([1, 0, 0], 14))
 
-// Paints contributed by Legs C (#03/#08 purple center toe ridge, medial & outer calf inlays,
-// top-rim knee corner tabs, stepped ankle collar crease, clean 09B thigh seams).
-function legsCPaints(colors) = suitNoPaints with {
+// The paints the heel thrusters add, by palette role: the purple toe ridge, the medial and outer calf inlays, the
+// top-rim knee corner tabs, the stepped ankle collar crease and the thigh seams.
+function heelThrustersPaints(colourway) = suitNoPaints with {
   ivory: flatMap(
     [["left", 0], ["right", 1]],
     s => [
@@ -36,7 +36,7 @@ function legsCPaints(colors) = suitNoPaints with {
         rotation [suitDiagonal, 0, 0, suitDiagonal]
         scale [0.139, 0.08, 0.09]
         profile { kind: "Convex", cornerRadius: 0.25, vertices [[-1, -0.82], [-1, 0.82], [1, 0.58], [1, -0.58]] }
-        color: colors.ivorySeam
+        color: colourway.ivorySeam
       }
       {
         parent: $"boot-{s[0]}"
@@ -45,14 +45,14 @@ function legsCPaints(colors) = suitNoPaints with {
         rotation [suitDiagonal, 0, 0, suitDiagonal]
         scale [0.135, 0.075, 0.09]
         profile { kind: "Convex", cornerRadius: 0.25, vertices [[-1, -0.82], [-1, 0.82], [1, 0.58], [1, -0.58]] }
-        color: colors.lavender
+        color: colourway.lavender
       }
       {
         parent: $"boot-{s[0]}"
         type: "Box"
         position [0.16, 0.02, 0]
         scale [0.14, 0.09, 0.0024]
-        color: colors.lavenderSeam
+        color: colourway.lavenderSeam
       }
     ]
   )
@@ -65,7 +65,7 @@ function legsCPaints(colors) = suitNoPaints with {
         position: mirrorX(s[1], [-0.024, -0.058, 0.025])
         rotation: rotate([1, 0, 0], 90)
         scale [0.0055, 0.032, 0.0055]
-        color: colors.accentSeam
+        color: colourway.accentSeam
       }
     ]
   )
@@ -79,7 +79,7 @@ function legsCPaints(colors) = suitNoPaints with {
         position: mirrorX(s[1], [-0.036, 0.01, 0.08])
         rotation: mirrorRotation(s[1], rotate([0, 0, 1], -6))
         scale [0.0022, 0.19, 0.08]
-        color: colors.ivorySeam
+        color: colourway.ivorySeam
       }
       {
         parent: $"thighArmor-{s[0]}"
@@ -87,22 +87,22 @@ function legsCPaints(colors) = suitNoPaints with {
         position [0, -0.15, 0]
         rotation: mirrorRotation(s[1], rotate([0, 0, 1], 4))
         scale [0.16, 0.0022, 0.16]
-        color: colors.ivorySeam
+        color: colourway.ivorySeam
       }
-      // Crisp #08 double-stepped bevel crease & vertical front instep seam on ankle collar
+      // Crisp double-stepped bevel crease & vertical front instep seam on ankle collar
       {
         parent: $"shinCollarShell-{s[0]}"
         type: "Box"
         position [0, -0.175, 0]
         scale [0.2, 0.0024, 0.2]
-        color: colors.ivorySeam
+        color: colourway.ivorySeam
       }
       {
         parent: $"shinCollarShell-{s[0]}"
         type: "Box"
         position [0, -0.21, 0.15]
         scale [0.0024, 0.055, 0.06]
-        color: colors.ivorySeam
+        color: colourway.ivorySeam
       }
     ]
   )
@@ -115,7 +115,7 @@ function legsCPaints(colors) = suitNoPaints with {
         type: "Box"
         position [0, -0.02, -0.14]
         scale [0.0024, 0.23, 0.12]
-        color: colors.lavenderSeam
+        color: colourway.lavenderSeam
       }
       // 09B Outer lateral wrapping cream calf inlay + dark border (Superellipsoid wraps smoothly around bell curve!)
       {
@@ -124,7 +124,7 @@ function legsCPaints(colors) = suitNoPaints with {
         position: mirrorX(s[1], [0.135, -0.068, 0.022])
         scale [0.1, 0.152, 0.122]
         exponent: 2.2
-        color: colors.lavenderSeam
+        color: colourway.lavenderSeam
       }
       {
         parent: $"shin-{s[0]}"
@@ -132,7 +132,7 @@ function legsCPaints(colors) = suitNoPaints with {
         position: mirrorX(s[1], [0.135, -0.068, 0.022])
         scale [0.095, 0.148, 0.118]
         exponent: 2.2
-        color: colors.ivory
+        color: colourway.ivory
       }
       // 09B Inner MEDIAL wrapping cream calf inlay + border (clearly visible on BOTH inner calves in Front/3/4/Back!)
       {
@@ -141,7 +141,7 @@ function legsCPaints(colors) = suitNoPaints with {
         position: mirrorX(s[1], [-0.132, -0.07, 0.018])
         scale [0.1, 0.149, 0.132]
         exponent: 2.2
-        color: colors.lavenderSeam
+        color: colourway.lavenderSeam
       }
       {
         parent: $"shin-{s[0]}"
@@ -149,7 +149,7 @@ function legsCPaints(colors) = suitNoPaints with {
         position: mirrorX(s[1], [-0.132, -0.07, 0.018])
         scale [0.095, 0.145, 0.128]
         exponent: 2.2
-        color: colors.ivory
+        color: colourway.ivory
       }
       // 09B Top-rim outer & medial knee corner cream tabs flanking kneecap!
       {
@@ -158,7 +158,7 @@ function legsCPaints(colors) = suitNoPaints with {
         position: mirrorX(s[1], [0.056, 0.264, 0.052])
         scale [0.027, 0.029, 0.051]
         exponent: 2.4
-        color: colors.lavenderSeam
+        color: colourway.lavenderSeam
       }
       {
         parent: $"shin-{s[0]}"
@@ -166,7 +166,7 @@ function legsCPaints(colors) = suitNoPaints with {
         position: mirrorX(s[1], [0.056, 0.264, 0.052])
         scale [0.024, 0.026, 0.048]
         exponent: 2.4
-        color: colors.ivory
+        color: colourway.ivory
       }
       {
         parent: $"shin-{s[0]}"
@@ -174,7 +174,7 @@ function legsCPaints(colors) = suitNoPaints with {
         position: mirrorX(s[1], [-0.056, 0.264, 0.052])
         scale [0.027, 0.029, 0.051]
         exponent: 2.4
-        color: colors.lavenderSeam
+        color: colourway.lavenderSeam
       }
       {
         parent: $"shin-{s[0]}"
@@ -182,23 +182,23 @@ function legsCPaints(colors) = suitNoPaints with {
         position: mirrorX(s[1], [-0.056, 0.264, 0.052])
         scale [0.024, 0.026, 0.048]
         exponent: 2.4
-        color: colors.ivory
+        color: colourway.ivory
       }
     ]
   )
 }
 
-let legsCHeelPlumes = [suitHeelExhaust("left", 53), suitHeelExhaust("right", 59)]
+let heelThrustersPlumes = [suitHeelExhaust("left", 53), suitHeelExhaust("right", 59)]
 
-template legsCShapes(hasHeelJets = true) {
-  suitPelvisFrame()
+template heelThrustersShapes(hasHeelJets = true) {
+  suitPelvis()
   suitPelvisPlates(beltMaterial: matLavender, claspMaterial: matBrass)
 
   // ---- Left & Right Legs (wider x=±0.210 stance, blind sage louvers, proud medial hubs, smooth collar!) ----
   for (side, isRight) in ["left", "right"] {
     let base = 550 + isRight * 75
 
-    suitLegFrame(side: side, isRight: isRight, backArch: hasHeelJets, bootMaterial: matIvory, soleMaterial: matLavender)
+    suitLeg(side: side, isRight: isRight, backArch: hasHeelJets, bootMaterial: matIvory, soleMaterial: matLavender)
 
     // ---- Group: grpThighArmor (smoothly tapered upper hip tucked cleanly under belt + quad/hamstring fullness) ----
     // The thigh shell carries its curves and its knee cut, and the vent pod; they come off with it.
@@ -302,12 +302,12 @@ template legsCShapes(hasHeelJets = true) {
       }
     }
 
-    // ---- Group: grpBoot (sharp #03/#08 painted two-tone boot + protruding steel heel thruster) ----
+    // ---- Group: grpBoot (sharp painted two-tone boot + protruding steel heel thruster) ----
     if hasHeelJets {
       shape Prism $"bootJetClearance-{side}" {
         id: base + 60
         position: mirrorX(isRight, [suitLegLine, 0.1, 0.122])
-        rotation: legsCHeelNozzleTurn
+        rotation: heelThrustersNozzleTurn
         scale [0.096, 0.048, 0.09]
         material: matCharcoal
         blend: "CubicSmoothSubtraction"
@@ -323,7 +323,7 @@ template legsCShapes(hasHeelJets = true) {
       shape Prism $"heelHousing-{side}" {
         id: base + 61
         position: mirrorX(isRight, [suitLegLine, 0.1, 0.11])
-        rotation: legsCHeelNozzleTurn
+        rotation: heelThrustersNozzleTurn
         scale [0.092, 0.046, 0.048]
         material: matSteel
         group: grpBoot(isRight)
@@ -338,7 +338,7 @@ template legsCShapes(hasHeelJets = true) {
       shape Prism $"heelBore-{side}" {
         id: base + 62
         position: mirrorX(isRight, [suitLegLine, 0.096, 0.13])
-        rotation: legsCHeelNozzleTurn
+        rotation: heelThrustersNozzleTurn
         scale [0.072, 0.028, 0.04]
         material: matPupil
         blend: "CubicSmoothSubtraction"
@@ -355,7 +355,7 @@ template legsCShapes(hasHeelJets = true) {
       shape Prism $"heelLight-{side}" {
         id: base + 63
         position: mirrorX(isRight, [suitLegLine, 0.0863, 0.0912])
-        rotation: legsCHeelNozzleTurn
+        rotation: heelThrustersNozzleTurn
         scale [0.052, 0.016, 0.011]
         material: matBootCyan
         group: grpBoot(isRight)
@@ -369,7 +369,7 @@ template legsCShapes(hasHeelJets = true) {
       shape Prism $"heelCore-{side}" {
         id: base + 64
         position: mirrorX(isRight, [suitLegLine, 0.0888, 0.101])
-        rotation: legsCHeelNozzleTurn
+        rotation: heelThrustersNozzleTurn
         scale [0.036, 0.0085, 0.008]
         material: matBootGlow
         group: grpBoot(isRight)

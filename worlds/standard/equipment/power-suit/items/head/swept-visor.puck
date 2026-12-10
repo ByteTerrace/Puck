@@ -1,18 +1,21 @@
-// Suit C Head component (V4 helmet #02): exposed dark swept forehead/temple bangs inside the
-// face aperture, a sleek faired brow visor with centered vent & dashes, jaw-hugging angled cheek
-// guards with centered cheek vents, concentric ear-pods, bold #02 back dome meridian seams. The
-// hood, its cuts and the ear mounts are the frame's (frame.puck); the brow and cheek guards are
-// pieces riding the hood. ID range: 400..499. Pure library.
-import "../../../../standard/mirror"
-import "../../../../standard/rig"
-import "../head"
-import "chassis"
-import "frame"
+// The swept visor: a head item of the swept-wing set. It leaves the wearer's swept forehead and temples exposed
+// inside the face aperture and adds a sleek faired brow visor with a centred vent and dashes, jaw-hugging angled
+// cheek guards with centred vents, concentric ear pods and bold back-dome meridian seams. The hood, its cuts and the
+// ear mounts are the chassis's (chassis-shapes.puck); the brow and cheek guards are pieces riding the hood.
+// Its shape ids are 410..413, 440, 441, 450 and 451 (400..409 are the hood and ear mounts), its bake groups
+// grpHoodShell, grpHelmetBrow and grpHelmetCheeks. Pure library.
+import "../../../../mirror"
+import "../../../../rig"
+import "../../chassis"
+import "../../chassis-shapes"
 
-// Paints contributed by Head C (#02 brow vents, cheek vents, ear groove & bold back dome meridians).
-function headCPaints(colors) = suitNoPaints with {
+let grpHelmetBrow = 17 // 3D concentric stepped forehead brow visor riding helmet
+
+// The paints the swept visor adds, by palette role: the brow's vents, the cheek vents, the ear grooves and the bold
+// meridian seams across the back of the dome.
+function sweptVisorPaints(colourway) = suitNoPaints with {
   lavender: concat(
-    // Bold symmetric #02 inner & outer rear dome meridian seams + horizontal crown seam
+    // Bold symmetric inner & outer rear dome meridian seams + horizontal crown seam
     mirroredRows(
       [
         {
@@ -42,13 +45,13 @@ function headCPaints(colors) = suitNoPaints with {
         scale [0.22, 0.0046, 0.15]
         color: "#2B1438"
       }
-      // Smooth occipital cream lower rim band & bold upper seam across rear dome (#02)
+      // Smooth occipital cream lower rim band & bold upper seam across rear dome
       {
         parent: "helmetShell"
         type: "Box"
         position [0, -0.098, -0.116]
         scale [0.22, 0.022, 0.105]
-        color: colors.ivory
+        color: colourway.ivory
       }
       {
         parent: "helmetShell"
@@ -60,7 +63,7 @@ function headCPaints(colors) = suitNoPaints with {
     ]
   )
   plainIvory: concat(
-    // Crisp #02 center horizontal brow vent slot + flanking dashes
+    // Crisp center horizontal brow vent slot + flanking dashes
     [
       {
         parent: "helmetBrowShell"
@@ -83,14 +86,14 @@ function headCPaints(colors) = suitNoPaints with {
           profile { kind: "RoundedRectangle", cornerRadius: 0.4 }
           color: suitVentSlot
         }
-        // Stepped brow bevel seams separating center bridge from temples (#02)
+        // Stepped brow bevel seams separating center bridge from temples
         {
           parent: "helmetBrowShell"
           type: "Box"
           position [-0.084, 0.082, 0.165]
           rotation: rotate([0, 0, 1], -12)
           scale [0.0024, 0.052, 0.052]
-          color: colors.ivorySeam
+          color: colourway.ivorySeam
         }
       ]
     ),
@@ -103,9 +106,9 @@ function headCPaints(colors) = suitNoPaints with {
           type: "Cylinder"
           scale [0.06, 0.055, 0.06]
           stroke: 0.0036
-          color: colors.ivorySeam
+          color: colourway.ivorySeam
         }
-        // Crisp centered #02 cheek-guard vent slot safely framed above bottom rim
+        // Crisp centered cheek-guard vent slot safely framed above bottom rim
         {
           parent: $"cheekGuard-{side}"
           type: "Prism"
@@ -120,16 +123,17 @@ function headCPaints(colors) = suitNoPaints with {
           position [0.024, 0, 0.028]
           rotation: rotate([0, 0, 1], 10)
           scale [0.0022, 0.04, 0.03]
-          color: colors.ivorySeam
+          color: colourway.ivorySeam
         }
       ]
     )
   )
 }
 
-// Emits the Suit C head: the frame's hood and ear mounts, the ear bezels and caps, and the brow and cheek guards.
-template headCShapes() {
-  suitHoodFrame()
+// Emits the swept visor: the chassis's hood and ear mounts (the hood carries the wearer's head, `wearerHead`, the name of
+// its template; see `suitHood`), the ear bezels and caps, and the brow and cheek guards.
+template sweptVisorShapes(wearerHead) {
+  suitHood(wearerHead)
   suitEarMounts()
 
   for (side, isRight) in ["left", "right"] {
@@ -155,7 +159,7 @@ template headCShapes() {
     }
   }
 
-  // ---- Group: grpHelmetBrow (SLEEK faired #02 brow visor exposing bangs below & sweeping back cleanly in Side!) ----
+  // ---- Group: grpHelmetBrow (SLEEK faired brow visor exposing bangs below & sweeping back cleanly in Side!) ----
   shape Superellipsoid "helmetBrowShell" {
     id: 440
     position: suitHeadDomeAt
@@ -189,7 +193,7 @@ template headCShapes() {
     }
   }
 
-  // ---- Group: grpHelmetCheeks (jaw-hugging downward-angled #02 cheek guards with centered vent slot!) ----
+  // ---- Group: grpHelmetCheeks (jaw-hugging downward-angled cheek guards with centered vent slot!) ----
   for (side, isRight) in ["left", "right"] {
     shape Prism $"cheekGuard-{side}" {
       id: 450 + isRight

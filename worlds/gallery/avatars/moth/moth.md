@@ -131,7 +131,8 @@ everything parented beneath them, still posed and animated by the hidden body;
 
 ## Geometry and motion
 
-The suits ([suits.puck](suits.puck) and its `suits/` parts) use superellipsoids for smooth volumes,
+The power suits (the standard's [equipment kit](../../../standard/equipment/README.md), worn by
+[suits.puck](suits.puck)) use superellipsoids for smooth volumes,
 convex extrusions for armor plates and quadratic sweeps for digits, the braid's
 three twisted strands and facial lines. Plates that flare or arch are prisms
 whose outlines carry the shape (a greave is its front outline clipped by its side
@@ -163,13 +164,16 @@ brighten and cool both, so judge a palette change from a capture, sampled
 against the sheet, never from the hex alone. The plates carry no wear: every
 plate's weathering floor is `plateWear`, 0, and lane 0 is constant.
 
-Her head is the [`head.puck`](head.puck) library's `mothHead` template,
-placed by `headAt` and scaled by `headScale` (0.7, about 0.27 m crown to chin)
-about the face's front at eye level. The template scales every position, extent,
-curve, sweep radius and blend radius, and takes the creation's palette slots, so
-the off-suit pilot ([body.md](body.md)) wears it at the same scale. The mouth and lid paints and the
-blink frame (`blinkPose`) live in the creation and scale by the same
-`headScale`. Her face sits forward at the hood's rim, in the key light, with the
+Her head is the [`head.puck`](head.puck) library's `mothHead` template. In a
+power suit [suits.puck](suits.puck) places it at `mothSuitHeadAt` and scales it by
+`mothSuitHeadScale`; the off-suit pilot ([body.md](body.md)) places it at
+`pilotHeadAt` and scales it by `pilotHeadScale` (body.puck), a little smaller.
+Either scales the head about the face's front at eye level. The template scales
+every position, extent, curve, sweep radius and blend radius, and takes the
+creation's palette slots. The mouth and lid paints and the blink frame
+(`mothBlinkFrame`) live in the creation and scale by the same head scale. Her
+power suits wear the head through the standard's wearer contract (the head is
+a template the suit calls by name, `mothSuitHead`). Her face sits forward at the hood's rim, in the key light, with the
 skin's wrap and warm fill raised so it reads lit inside the hood. The face is
 the character's charm, after sheet 03: a small soft nose (a gentle bridge, a
 rounded tip with two wings and the nostrils, all in the face's group, each
@@ -282,16 +286,20 @@ run's pose as she lands.
 
 ## The bell suit
 
-The suits are built from parts, not drawn whole: `suitPrototype(id, colors, head, chest, legs, jetpack)` in
-[suits.puck](suits.puck) joins a head, chest, legs and jetpack part, each named by its suit's letter, over the chassis
-(`suits/chassis.puck`: the bone pivots, swings, drivers, effectors and the 32-slot palette) and the body every suit wears
-(`suits/frame.puck`: the bones, the hood, the knee guards, the greaves with their ankle collars and boots, the back
-plates, the belt and the gauntlet). A part adds only what makes its suit that suit, and gives the palette its paints
-through `suitNoPaints with { ... }`. `moth` is Suit C (`head-c`, `chest-c`, `legs-c`, `jetpack-c`: the swept moth-wing
-pods) and `moth-scout` is C in its bone colourway with no jetpack.
+The suits are built from equipment items, not drawn whole. The power suit is the standard's
+([equipment kit](../../../standard/equipment/README.md)): `powerSuit(id, set, colourway, wearer)` in
+[power-suit.puck](../../../standard/equipment/power-suit/power-suit.puck) joins an equipment set, one item for each
+equipment slot, over the chassis ([chassis.puck](../../../standard/equipment/power-suit/chassis.puck): the bone
+pivots, swings, drivers, effectors and the 32-slot palette; [chassis-shapes.puck](../../../standard/equipment/power-suit/chassis-shapes.puck):
+the bones, the hood, the knee guards, the greaves with their ankle collars and boots, the back plates, the belt and
+the gauntlet). An item adds only what makes it that item, and gives the palette its paints through
+`suitNoPaints with { ... }`. [suits.puck](suits.puck) is what is hers: her `mothWearer` (her head, blink frame, skin, hair
+and eye surfaces, the kinds her worn screen lists and the moves her rig plays) and her three suits. `moth` is the
+swept-wing set (`sweptVisor`, `tieredPauldrons`, `heelThrusters`, `sweptWings`: the swept moth-wing pods) in the
+lavender and ivory colourway, and `moth-scout` is that set in the bone and teal colourway with no back item.
 
-The bell suit (`moth-bell`, suit register 3) is [Suit B](../../../../docs/game/art/moth-concept-pack/suit-b.png) in
-`head-b`, `chest-b`, `legs-b` and `jetpack-b`: a round lavender helmet with a lavender cup on each ivory ear mount and
+The bell suit (`moth-bell`, suit register 3) is the bell set, [the bell suit](../../../../docs/game/art/moth-concept-pack/suit-b.png),
+in `roundHelmet`, `steppedPlates`, `roundNozzles` and `bell`: a round lavender helmet with a lavender cup on each ivory ear mount and
 ivory cheek guards carrying cyan diamonds; a broad ivory chest plate over a lavender band and three ivory waist plates
 stepping down it; a lavender dome over a rounded ivory rim on each shoulder with a cyan light under it; lavender
 gauntlets under an ivory outer panel; lavender plates over the thighs with an ivory plate and a cyan light above each
@@ -308,7 +316,7 @@ Every plate of both suits is a piece (`piece { layer, lane, at }` on a shape): i
 exactly, and the shapes parented to it, its cuts and trims included, ride the same slot, so a cutter is never on a slot
 of its own and a plate meshes once. A form change sheds pieces by layer, layer 0 first and each later one
 `pieceLayerSeconds` after it, and assembles them in the reverse order; a piece rides its parent off while its own layer is
-later than the parent's and parts from it in flight otherwise. The layers (`suitDamageLane` in `suits/chassis.puck`):
+later than the parent's and parts from it in flight otherwise. The layers (`suitDamageLane` in the standard's [chassis.puck](../../../standard/equipment/power-suit/chassis.puck)):
 
 | Layer | Pieces |
 |---|---|

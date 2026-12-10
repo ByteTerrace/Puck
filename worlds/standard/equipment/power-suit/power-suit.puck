@@ -1,0 +1,83 @@
+// The power suit's assembler: `powerSuit` composes an equipment set (sets.puck) in a colourway (colourways.puck) on the
+// chassis (chassis.puck, chassis-shapes.puck) over a wearer into one creation prototype. Every set shares the chassis's
+// rig, bake groups, 32-slot palette map, IK effectors and worn screens, and every item declares the armour pieces a form
+// change sheds layer by layer and a body's armour damage takes off one by one.
+//
+// An item is a self-contained unit (items/<slot>/): it rides the chassis's bones by name, owns its shape ids and bake
+// groups, and adds paints by palette role. Importing it here and writing its name into `equipmentItem` is all a set
+// needs to wear it. The prototype is emitted in the chassis's topological order: the pelvis root and the legs, the torso
+// with the chest and arms, the head and its hood, then the back item, which a set may leave out.
+//
+// A document of nothing but a template: it emits no prototype itself.
+import "../../occlusion"
+import "../slots"
+import "chassis"
+import "colourways"
+import "sets"
+import "items/head/swept-visor"
+import "items/chest/tiered-pauldrons"
+import "items/legs/heel-thrusters"
+import "items/back/swept-wings"
+import "items/head/round-helmet"
+import "items/chest/stepped-plates"
+import "items/legs/round-nozzles"
+import "items/back/bell"
+
+// What an equipment item adds to a suit in a colourway: its paints, by palette role, and the volumes it fires (a back
+// item's exhaust, a legs item's heel plumes). An empty slot (`null`) adds nothing. A name is an item's name, which its
+// file's `<name>Shapes` template is looked up by.
+function equipmentItem(item, colourway) = (item == null ? { paints: suitNoPaints, volumes [] } :
+  (item == "sweptVisor" ? { paints: sweptVisorPaints(colourway), volumes [] } : (item == "roundHelmet" ? {
+    paints: roundHelmetPaints(colourway)
+    volumes []
+  } : (item == "tieredPauldrons" ? { paints: tieredPauldronsPaints(colourway), volumes [] } :
+    (item == "steppedPlates" ? { paints: steppedPlatesPaints(colourway), volumes [] } : (item == "heelThrusters" ? {
+      paints: heelThrustersPaints(colourway)
+      volumes: heelThrustersPlumes
+    } : (item == "roundNozzles" ? { paints: roundNozzlesPaints(colourway), volumes: roundNozzlesPlumes } : (item ==
+      "sweptWings" ? { paints: sweptWingsPaints(colourway), volumes: sweptWingsExhaust } : {
+      paints: bellPaints(colourway)
+      volumes: bellExhaust
+    }))))))))
+
+// One creation prototype named `id`, wearing `set` in `colourway` over `wearer` (chassis.puck's header holds the
+// wearer's members). A set's back slot may be `null`: the suit then has no back item and no heel jets' plumes.
+template powerSuit(id, set, colourway, wearer) {
+  let items = map(equipmentSlots, slot => equipmentItem(set[slot.name], colourway))
+  let hasBack = set.back != null
+  let wearerHead = wearer.head
+  let headShapes = $"{set.head}Shapes"
+  let chestShapes = $"{set.chest}Shapes"
+  let legsShapes = $"{set.legs}Shapes"
+  let backShapes = $"{set.back}Shapes"
+  let legsVolumes = equipmentItem(set.legs, colourway).volumes
+  let backVolumes = equipmentItem(set.back, colourway).volumes
+
+  prototypes {
+    prototype $"{id}" {
+      occlusion: bodyOcclusion
+      document {
+        schema: "puck.creation.v2"
+        name: $"{id}"
+        behavior {
+          restRate: 10
+        }
+        frames: wearer.frames
+        palette: buildSuitPalette(colourway, wearer, mergeSuitPaints(map(items, item => item.paints)))
+
+        // Topological emission order: the pelvis root and the legs, the torso with the chest and arms (parented to the
+        // pelvis), the head and its hood (parented to the torso), then the back item (parented to the torso).
+        legsShapes(hasHeelJets: hasBack)
+        chestShapes()
+        headShapes(wearerHead: wearerHead)
+        if hasBack {
+          backShapes()
+        }
+
+        drivers: suitDrivers(wearer.moves)
+        volumes: concat(backVolumes, hasBack ? legsVolumes : [])
+        suitEffectors(wearer.moves.footLift)
+      }
+    }
+  }
+}

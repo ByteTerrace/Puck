@@ -268,8 +268,14 @@ World settings (light, air, floor, gravity, bodies, spawn points) are never a pl
 - `lockAction` and `strafeAction` name what the lock-on context (`lockon.puck`'s `lockOn`) runs: its rules keep the
   `lockOn` row, and the walk program faces a locked body at its target through the `faceAt` counters (`motion.puck`).
 
-The Moth is the debug world's avatar ([`../debug/avatars/moth/`](../gallery/avatars/moth/contract.puck)), with two suits;
-the plain walker (`walker.puck`) is a one-form avatar on the same module.
+The Moth is the debug world's avatar ([`../debug/avatars/moth/`](../gallery/avatars/moth/contract.puck)), with three
+power suits worn from the equipment kit below; the plain walker (`walker.puck`) is a one-form avatar on the same module.
+
+## Equipment
+
+[`equipment/`](equipment/README.md) is the kit a creation is dressed from: the equipment slots (`slots.puck`) and the
+power suit, whose chassis, equipment items, sets, colourways and assembler (`powerSuit`) a wearer's own file builds its
+suits from. It imports nothing from a world.
 
 ## Games
 

@@ -1,0 +1,26 @@
+// The power suit's colourways: the plates' colours, by the roles the items paint in. An equipment item reads a role's
+// colour and its seam, so one set wears any colourway. Every colourway names `ivory` and `lavender` (the two plate
+// colours and their seams), `accent` (the accent slot's colour and its seam) and `brass` (the rivets and trim). A
+// library: it hands its importers values and emits no document.
+
+// Warm rosy sand-bisque and satin plum-lavender plates, muted dusty sage accents and rich amber-gold trim.
+let lavenderIvoryColourway = {
+  ivory: "#CCA289"
+  ivorySeam: "#7A5743"
+  lavender: "#864D9C"
+  lavenderSeam: "#452157"
+  accent: "#6FA196"
+  accentSeam: "#37554D"
+  brass: "#C4861C"
+}
+
+// Bone plates, teal in the lavender's place, and gold accents and trim.
+let boneTealColourway = {
+  ivory: "#E6DFCF"
+  ivorySeam: "#ABA392"
+  lavender: "#2E7A80"
+  lavenderSeam: "#1E555A"
+  accent: "#D9A438"
+  accentSeam: "#946D20"
+  brass: "#D9A438"
+}

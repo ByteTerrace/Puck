@@ -1,20 +1,19 @@
-// The body every suit wears: the shapes that stand the same whichever head, chest, legs and jetpack a suit is built from.
-// Each template is one region's bones and the plates that do not differ between suits, so a suit's own part adds only
-// what makes it that suit. The hood is a piece (`helmetShell`) riding the head's bone, so it leaves and her head stays; so
-// are the knee guards and the greave collars. Pure library: emits no document.
-import "../../../../standard/mirror"
-import "../../../../standard/rig"
-import "../../../../standard/worn-screen"
-import "../head"
-import "../contract"
+// The bones and plates every power suit wears: the shapes that stand the same whichever head, chest, legs and back
+// items a suit is built from. Each template is one region's bones and the plates that do not differ between suits, so an
+// equipment item adds only what makes it that item. The hood is a piece (`helmetShell`) riding the head's bone, so it
+// leaves and the wearer's head stays; so are the knee guards and the greave collars. Pure library: emits no document.
+import "../../mirror"
+import "../../rig"
+import "../../worn-screen"
 import "chassis"
 
 // ---- The hood ----
 
-// The head's bone is a small knot hidden in her head; the hood is a piece riding it, its cuts in its own group, so the hood
-// can leave without the face. The neck's nape and sleeve stay on the bone. The suit's own head part adds what it wears on
-// the hood (a brow, cheek guards, ear caps), each parented to `helmetShell`.
-template suitHoodFrame() {
+// The head's bone is a small knot hidden in the wearer's head; the hood is a piece riding it, its cuts in its own group,
+// so the hood can leave without the face. The neck's nape and sleeve stay on the bone. The wearer's head is emitted by
+// its own template, `wearerHead` (the template's name), called as `wearerHead("helmet", suitWearerSlots)`. A head item
+// adds what it wears on the hood (a brow, cheek guards, ear caps), each parented to `helmetShell`.
+template suitHood(wearerHead) {
   shape Superellipsoid "helmet" {
     id: 400
     position: suitHeadDomeAt
@@ -55,7 +54,7 @@ template suitHoodFrame() {
     exponent: 2.15
   }
 
-  // Raised aperture exposing the Moth's dark swept forehead and temple bangs beneath the brow.
+  // Raised aperture exposing the wearer's forehead and temples beneath the brow.
   shape Prism "helmetFaceOpening" {
     id: 402
     position [0, 1.72, -0.21]
@@ -105,7 +104,7 @@ template suitHoodFrame() {
     parent: "helmet"
   }
 
-  mothHead(suitHeadScale, suitHeadAt, "helmet", matSkin, matLip, matEyeWhite, matIris, matPupil, matCatchlight, matHair)
+  wearerHead("helmet", suitWearerSlots)
 }
 
 // The hood's ear mount: the ivory plate on each side of the helmet, a piece of the hood.
@@ -126,7 +125,7 @@ template suitEarMounts() {
 
 // ---- The torso and its arms ----
 
-template suitTorsoFrame() {
+template suitTorso() {
   shape Prism "torso" {
     id: 700
     lift: "Revolve"
@@ -324,8 +323,8 @@ template suitBackPlates() {
 }
 
 // One arm's bones: the charcoal shoulder, elbow, forearm and cuff, the worn screen and the gloved hand. The suit's own
-// chest part hangs its pauldron and gauntlet on `upperArm` and `forearm`.
-template suitArmFrame(side, isRight) {
+// chest item hangs its pauldron and gauntlet on `upperArm` and `forearm`.
+template suitArm(side, isRight) {
   let base = 750 + isRight * 75
 
   shape Sweep $"upperArm-{side}" {
@@ -389,7 +388,7 @@ template suitArmFrame(side, isRight) {
   }
 
   wornScreen(
-    mount: mothWristMount,
+    mount: suitWristMount,
     side: side,
     isRight: isRight,
     ids: [2000 + isRight * 68, 2001 + isRight * 68, 2002 + isRight * 68],
@@ -398,7 +397,7 @@ template suitArmFrame(side, isRight) {
       cover: matLavender
       screen: bySide(isRight, matWornScreenLeft, matWornScreenRight)
     },
-    shape: mothSuitScreenShape
+    shape: suitScreenShape
   )
 
   // The gloved hand reaches the bottom of the thigh plates.
@@ -471,7 +470,7 @@ template suitArmFrame(side, isRight) {
 
 // ---- The pelvis and its legs ----
 
-template suitPelvisFrame() {
+template suitPelvis() {
   shape Superellipsoid "pelvis" {
     id: 500
     position [0, 1.055, 0]
@@ -603,7 +602,7 @@ let suitGreaveLathe = symmetricOutline(
 // own shape, in the suit's lavender) with the arch its boot passes through, the ankle hubs, the ivory ankle collar, and the
 // boot on its sole. `backArch` cuts the greave and its collar at the heel for a suit whose heel nozzle sits in it, and the
 // boot and sole take the suit's `bootMaterial` and `soleMaterial`.
-template suitLegFrame(side, isRight, backArch, bootMaterial, soleMaterial) {
+template suitLeg(side, isRight, backArch, bootMaterial, soleMaterial) {
   let base = 550 + isRight * 75
 
   shape Sweep $"thigh-{side}" {
