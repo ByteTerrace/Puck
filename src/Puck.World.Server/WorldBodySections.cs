@@ -84,7 +84,7 @@ public readonly partial record struct BodyPoseSection(
 /// <param name="GroundNormal">The unit normal of the walkable ground the body stood on when its last contact phase
 /// ended, or zero when it stood on none.</param>
 /// <param name="GroundLine">The line the body is drawn along over a run of steps.</param>
-/// <param name="Strike">The strike the body holds, with its clock and the bodies it has met.</param>
+/// <param name="Strike">The strike the body holds, with its serial, its clock and the bodies it has met.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyMotionSection(
     [WireSent] FixedVector3 PlanarVelocity,
@@ -143,6 +143,11 @@ public readonly partial record struct BodyMotionSection(
 ) : IContinuationSection<BodyMotionSection> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Motion;
+    /// <summary>Returns the section as a client's prediction compares it: its strike without the met set, which only
+    /// the strike stage (<see cref="WorldPopulation.ResolveStrikes"/>) reads and writes.</summary>
+    /// <param name="value">The section.</param>
+    /// <returns>The section as compared.</returns>
+    public static BodyMotionSection Predicted(in BodyMotionSection value) => (value.Strike.MetWords.IsEmpty ? value : (value with { Strike = value.Strike.WithoutMet() }));
 }
 /// <summary>The counts and frames that tick or settle while a body idles: the up-turn carry, the sleep floor, island
 /// membership, the advance latch and the timed windows still running.</summary>

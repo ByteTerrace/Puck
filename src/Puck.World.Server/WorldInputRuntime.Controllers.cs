@@ -31,7 +31,7 @@ public sealed partial class WorldInputRuntime {
     internal PlayerIntent AdmitBodyScript(Principal actor, int body, PlayerIntent image, ulong tick) {
         m_host.Population.ThrowIfPartitioned();
         if (TryPublishSnapshotCore(actor, body, BodyScriptSource, image, tick, default, out var owner, out var principal, out var batch, out var reason) &&
-            TryAdmitSynchronized(alreadyPermitted: (actor.Kind == PrincipalKind.World), batch: in batch, owner: owner!, reason: out reason)) { return ProjectSnapshot(batch: batch, body: body); }
+            TryAdmitSynchronized(alreadyPermitted: (actor.Kind == PrincipalKind.World), batch: in batch, owner: owner!, presses: out _, reason: out reason)) { return ProjectSnapshot(batch: batch, body: body); }
         RejectControllerBatch(principal: principal);
         m_host.Output.Narrate("input.refused", reason);
         return default;
@@ -94,7 +94,7 @@ public sealed partial class WorldInputRuntime {
         }
         WorldTickWork.Process.Add(((standing is null) ? WorldTickWork.InputAdmissions : WorldTickWork.InputAdmissionsStanding), 1);
         if (!TryPublishSnapshotCore(Principal.World, body, source, image, tick, default, out var owner, out var principal, out var batch, out var reason, standing) ||
-            !TryAdmitSynchronized(alreadyPermitted: true, batch: in batch, owner: owner!, reason: out reason)) {
+            !TryAdmitSynchronized(alreadyPermitted: true, batch: in batch, owner: owner!, presses: out _, reason: out reason)) {
             if (standing?.Program is { } refused) { refused.Valid = false; }
             RejectControllerBatch(principal: principal);
             m_host.Output.Narrate("input.refused", reason);

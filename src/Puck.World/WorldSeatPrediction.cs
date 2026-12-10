@@ -19,7 +19,8 @@ namespace Puck.World;
 /// <para>The invariant: a prediction restores the body at the index, and with the entry, its authority holds it under
 /// (<see cref="WorldPopulation.RestorePredicted"/>), and steps it with the authority's own tick of bodies
 /// (<see cref="WorldPopulation.StepBodies"/>) on the one input fold (<see cref="WorldAcceptedInput.Fold"/>, taken
-/// through the body's one owner-input write) every authority runs, so equal continuations and equal inputs give equal
+/// through the body's one owner-input write, its presses at the times the authority's door admits them,
+/// <see cref="WorldInputOwner.PredictRemote"/>) every authority runs, so equal continuations and equal inputs give equal
 /// bodies, and a correction is a real divergence, never rounding. What enforces it: the client project cannot name the
 /// step, this type, in the composition root, holds no motion code of its own, and the authority's tick reaches its
 /// bodies only through that one sequence.</para>
@@ -727,13 +728,15 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
 
         for (var tick = (seat.TipTick + 1UL); ((tick <= target) && (seat.CrossedAt is null)); tick++) {
             var taken = Schedule(applied: applied, lead: lead, sent: sent, tick: tick);
+            // The interval the authority admits this tick's batches in (WorldTick's BeginInterval).
+            var interval = new WorldInputInterval(tick, engineTick, stepTicks);
 
             if (taken != applied) {
                 for (var serial = ((applied == NoBatch) ? sent.ForgottenSerial : (applied + 1L)); (serial <= taken); serial++) {
-                    TakeInput(body: predicted, held: false, index: seat.PathBodyIndex, owner: seat.PathOwner, population: population, submission: sent.At(position: (int)(serial - sent.FirstSerial)).Submission, tick: tick);
+                    TakeInput(body: predicted, held: false, index: seat.PathBodyIndex, interval: interval, owner: seat.PathOwner, population: population, submission: sent.At(position: (int)(serial - sent.FirstSerial)).Submission);
                 }
             } else if (applied != NoBatch) {
-                TakeInput(body: predicted, held: true, index: seat.PathBodyIndex, owner: seat.PathOwner, population: population, submission: sent.At(position: (int)(applied - sent.FirstSerial)).Submission, tick: tick);
+                TakeInput(body: predicted, held: true, index: seat.PathBodyIndex, interval: interval, owner: seat.PathOwner, population: population, submission: sent.At(position: (int)(applied - sent.FirstSerial)).Submission);
             }
             applied = taken;
 
@@ -794,22 +797,24 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         return replayed;
     }
     // Takes one sent batch as the authority takes a federated packet of the body's owner (WorldTick's federated intents):
-    // admitted on the tick for the body and its owner, taken again with its movement and presses spent on a tick no newer
-    // one arrives, folded onto the body's channels and written through the body's one owner-input door.
-    private static void TakeInput(WorldBody body, WorldPopulation population, IntentSubmission submission, ulong tick, int index, Principal owner, bool held) {
-        var mappings = population.InputCatalog.Mappings;
+    // admitted on the tick for the body and its owner, its presses at the times the authority's door admits them
+    // (WorldInputOwner.PredictRemote), taken again with its movement and presses spent on a tick no newer one arrives,
+    // folded onto the body's channels and written through the body's one owner-input door.
+    private static void TakeInput(WorldBody body, WorldPopulation population, IntentSubmission submission, WorldInputInterval interval, int index, Principal owner, bool held) {
+        var catalog = population.InputCatalog;
 
-        if (submission.Input.Mapping >= mappings.Length) {
+        if (submission.Input.Mapping >= catalog.Mappings.Length) {
             return;
         }
 
-        var admitted = WorldAcceptedInput.Admitted(entityIndex: index, packet: in submission, principal: owner, tick: tick);
+        var admitted = WorldAcceptedInput.Admitted(entityIndex: index, packet: in submission, principal: owner, tick: interval.Tick);
 
         if (held) {
-            admitted = WorldAcceptedInput.HeldRepeat(admitted: in admitted, catalog: population.InputCatalog);
+            admitted = WorldAcceptedInput.HeldRepeat(admitted: in admitted, catalog: catalog);
         }
 
-        var applied = WorldAcceptedInput.Fold(judgement: population.InputCatalog.Judgement, mapping: mappings[admitted.Input.Mapping], submission: in admitted, target: body.Channels);
+        var presses = WorldInputOwner.PredictRemote(admission: interval, batch: admitted.Input, catalog: catalog);
+        var applied = WorldAcceptedInput.Fold(mapping: catalog.Mappings[admitted.Input.Mapping], presses: in presses, submission: in admitted, target: body.Channels);
 
         _ = body.TakeOwnerInput(applied: in applied);
     }
