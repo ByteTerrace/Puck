@@ -15465,7 +15465,7 @@ export type WorldRenderSkyLayerClouds = {
 };
 
 /**
- * The visible disc about one directional light's direction: an additive glow, or with Texture the image a screen shows across the disc.
+ * The visible disc about one directional light's direction: an additive glow, with Edge a flat disc, or with Texture the image a screen shows across the disc.
  */
 export type WorldRenderSkyLayerDisc = {
   $type?: "skyDisc";
@@ -15497,6 +15497,10 @@ export type WorldRenderSkyLayerDisc = {
    * The name of the directional light the disc is drawn about, which outranks Light: a name stays true when another document's lights merge in ahead of it. A name no directional light carries draws nothing.
    */
   follows?: string | null;
+  /**
+   * The share of the disc's radius its rim fades over, in (0, 1]: coverage is one inside the inner radius and falls smoothly to zero at the radius. Without a texture, a present edge draws a flat disc of the colour times the intensity whose alpha is that coverage, so an add blend draws a bright disc and an over blend an opaque one; with a texture it is the image's rim. Absent is the glow, and a textured disc's rim of a fiftieth of the radius. A structural value: a key never states it.
+   */
+  edge?: number | null;
   layerName?: string | null;
   /**
    * Gets how the layer composes over the colour beneath it. Absent is its kind's: over for a gradient, clouds, noise, a pattern and a panorama, add for stars, a sun disc, an aurora and a panel.

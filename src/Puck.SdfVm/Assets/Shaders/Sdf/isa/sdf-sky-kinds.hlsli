@@ -270,6 +270,7 @@ struct SdfSkyDisc {
     float Radius;
     int Light;
     int Screen;
+    float Edge;
 };
 SdfSkyDisc sdfSkyDiscOf(SdfSkyLayer layer) {
     SdfSkyDisc parameters;
@@ -280,6 +281,7 @@ SdfSkyDisc sdfSkyDiscOf(SdfSkyLayer layer) {
     parameters.Radius = layer.P2.x;
     parameters.Light = asint(layer.P2.y);
     parameters.Screen = asint(layer.P2.z);
+    parameters.Edge = layer.P2.w;
     return parameters;
 }
 
