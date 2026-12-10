@@ -438,16 +438,19 @@ public static partial class RuleCompiler {
             );
         }
 
+        var rowOrdinal = ResolveRowOrdinal(
+            context: context,
+            name: rowName
+        );
+
         return new GenerateEffect(
             describe: $"generate {generate.Row}",
             key: InternKey(
                 context: context,
                 name: StateRow.SlotKey.Value
             ),
-            rowOrdinal: ResolveRowOrdinal(
-                context: context,
-                name: rowName
-            )
+            rowOrdinal: rowOrdinal,
+            work: (RuleWorkBudget.DoorUnits + TransformWork.Emission(context: context, rowOrdinal: rowOrdinal, source: generator.Source))
         );
     }
     // The condition compiles as an ordinary gate. Each branch compiles as an ordinary effect list, with a savepoint

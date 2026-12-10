@@ -7,7 +7,8 @@
 // Every station is a game table that swaps games through its menu, the way a display station swaps shapes, and holds its
 // own game of each. Its board is a holodeck (../standard/holodeck.puck): the game shown stands its tokens on the glass as
 // real bodies (chess's pieces, ../standard/games/chess/station.puck; patience's cards,
-// ../standard/games/cards/station.puck) and the station releases them when it shows another. Every station plays one
+// ../standard/games/cards/station.puck) and the station releases them when it shows another; Sudoku draws its board and
+// pad on a board creation the station wears while it shows Sudoku (../standard/games/sudoku/station.puck). Every station plays one
 // set of rules: each rule sweeps the stations, `$member` (or a patience rule's `$each`) a station's place in the world's
 // list, and each station's state is a cell under its place or its member of a family of rows, so a move at one station
 // wakes and costs that station alone, its computer's search (`chessAI-<id>`) judges its own game alone, and twelve
@@ -20,19 +21,22 @@
 //   - and sizing its population for every body its stations may stand at once: `gameStationBodies` a station.
 //
 // The console names a station by its place in the list, 0 for the first: `station.game 0 klondike`,
-// `station.chess 0 11 27`, `klondike.deal 0`.
+// `station.chess 0 11 27`, `klondike.deal 0`, `sudoku.move 0 1 7`.
 import "../standard/game-station"
 import "../standard/inter"
 import "../standard/games/chess/station"
 import "../standard/games/cards/station"
+import "../standard/games/sudoku/station"
 
-// The catalog, in the order the menu lists it: chess, then the two patience games, each a game of its own as the shape
-// catalog lists each exhibit as its own row.
+// The catalog, in the order the menu lists it: chess, the two patience games, then Sudoku, each a game of its own as the
+// shape catalog lists each exhibit as its own row.
 let gameStationCatalog = [
   { id: "chess", title: "CHESS" }
   { id: "klondike", title: "KLONDIKE" }
   { id: "freecell", title: "FREECELL" }
+  { id: "sudoku", title: "SUDOKU" }
 ]
+let gameStationSudoku = 3
 
 // The ticks the pieces must stay at rest after a move before the board is judged.
 let chessGameSettleTicks = 9
@@ -52,7 +56,7 @@ let rootStation = { id: "station", at [0, -0.5, 0] }
 // every row the stations' paints and rules read, each station's computer search, and the rules one set plays for every
 // station: the patience games' and the patience layout's, then the chairs' presses first, then chess (the judge reads the
 // settled pieces, the doors and the play write the cells, and the holodeck stands the bodies where the cells say), then
-// patience's chair and status line. Size the world's population for `gameStationBodies` per station.
+// patience's chair and status line, then Sudoku's. Size the world's population for `gameStationBodies` per station.
 template gameStationSet(stations, holodeck = true, autoplay = null) {
   commands: gameStationSetCommands(stations)
 
@@ -67,6 +71,7 @@ template gameStationSet(stations, holodeck = true, autoplay = null) {
       gameStationPlacement(station: station, index: index)
       chessStationBoard(station: station, index: index)
       patienceStationSpots(station: station, index: index)
+      sudokuStationBoard(station: station, index: index, game: gameStationSudoku)
     }
   }
 
@@ -79,9 +84,11 @@ template gameStationSet(stations, holodeck = true, autoplay = null) {
         catalog: gameStationCatalog,
         boardPanels: chessStationPanels(surface, index)
       )
+      sudokuStationPrototype(station: surface, index: index)
     }
     chessStationPrototypes()
     patienceStationPrototypes()
+    sudokuStationPrototypes()
   }
 
   state {
@@ -98,6 +105,7 @@ template gameStationSet(stations, holodeck = true, autoplay = null) {
       chessStationDisplayState(stations: stations)
       patienceDisplayState(stations: stations, holodeck: holodeck)
       solitaireState(count: length(stations))
+      sudokuStationState(stations: stations)
     }
   }
 
@@ -123,6 +131,7 @@ template gameStationSet(stations, holodeck = true, autoplay = null) {
   chessStationGlass(game: 0)
 
   patienceStationRules(klondike: 1, freecell: 2)
+  sudokuStationRules(game: gameStationSudoku)
 }
 
 // A small room holding `stations` on their own: a floor, `seats` local seats and visitors with room above them for every
@@ -151,7 +160,7 @@ template gameStationRoom(stations, seats = gameStationSeats, extraBodies = 0, au
     }
   ]
 
-  interText(ranges: interAscii)
+  interText()
 
   placements {
     placement "floor" {
@@ -179,7 +188,8 @@ template gameStationRoom(stations, seats = gameStationSeats, extraBodies = 0, au
   gameStationSet(stations: stations, autoplay: autoplay)
 }
 
-// The console's commands over every station: `station.game`, a chess move, and the patience games' deals and moves.
+// The console's commands over every station: `station.game`, a chess move, the patience games' deals and moves, and
+// Sudoku's.
 function gameStationSetCommands(stations) = concat(
   gameStationCommands(stations, gameStationCatalog),
   [
@@ -198,5 +208,6 @@ function gameStationSetCommands(stations) = concat(
       ]
     }
   ],
-  patienceCommands(stations)
+  patienceCommands(stations),
+  sudokuCommands(stations)
 )

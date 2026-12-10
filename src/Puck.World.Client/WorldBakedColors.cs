@@ -202,36 +202,36 @@ public sealed class WorldBakedColors {
                 token: segment.Text
             );
 
-            var value = mirror.Sample(slot: slot).Value;
-
-            if (!value.HasValue) {
-                continue;
-            }
-
-            switch (value.Kind) {
-                case CellKind.Int:
-                    builder.Append(value: value.AsInt.ToString(provider: System.Globalization.CultureInfo.InvariantCulture));
-
-                    break;
-                case CellKind.Fixed:
-                    builder.Append(value: Puck.Maths.FixedQ4816.FromRawBits(value: value.AsFixed).ToString());
-
-                    break;
-                case CellKind.Bool:
-                    builder.Append(value: (value.AsBool
-                        ? "true"
-                        : "false"
-                    ));
-
-                    break;
-                case CellKind.Text:
-                    builder.Append(value: (value.AsText ?? string.Empty));
-
-                    break;
-            }
+            AppendCell(builder: builder, value: mirror.Sample(slot: slot).Value);
         }
 
         return builder.ToString();
+    }
+    // Appends a cell as a text placeholder spells it: a whole number in invariant digits, a Fixed in its exact decimal,
+    // a Bool as true or false, a Text as itself, and nothing for a cell that holds no value.
+    internal static void AppendCell(System.Text.StringBuilder builder, CellValue value) {
+        if (!value.HasValue) {
+            return;
+        }
+
+        switch (value.Kind) {
+            case CellKind.Int:
+                builder.Append(value: value.AsInt.ToString(provider: System.Globalization.CultureInfo.InvariantCulture));
+
+                break;
+            case CellKind.Fixed:
+                builder.Append(value: Puck.Maths.FixedQ4816.FromRawBits(value: value.AsFixed).ToString());
+
+                break;
+            case CellKind.Bool:
+                builder.Append(value: (value.AsBool ? "true" : "false"));
+
+                break;
+            case CellKind.Text:
+                builder.Append(value: (value.AsText ?? string.Empty));
+
+                break;
+        }
     }
     /// <summary>Returns whether a bound color or text placeholder the last build baked has moved since it was resolved,
     /// or has lost or gained its slot, answering each move once.</summary>

@@ -9,6 +9,12 @@ namespace Puck.SdfVm;
 
 public sealed partial class SdfWorldTables {
     private SdfGlyphAtlas? m_boundGlyphAtlas;
+    // The surface text source these tables last synced from, its version then, how many slots it held, and each slot's
+    // version as these tables last wrote it (0 for a slot they hold no glyphs for).
+    private ISdfSurfaceTexts? m_textSource;
+    private long m_textSourceVersion;
+    private int m_textSourceSlots;
+    private readonly long[] m_textVersions = new long[SdfSurfaceTextLayout.MaxTexts];
 
     // Binds the frame source's atlas to these tables once per atlas: the tables own their binding, so tables built anew
     // (a park's wake, a release) bind it again although the source supplies the same atlas, and a world load that
@@ -95,6 +101,43 @@ public sealed partial class SdfWorldTables {
             first: first,
             run: run
         );
+    }
+    /// <summary>Brings the surface text slots to <paramref name="source"/>'s glyphs: a slot is written only when its
+    /// version moved since these tables last wrote it, a slot past the source's last is cleared, and a call while the
+    /// source's version stands writes nothing. Tables that sync from another source than the last write every slot the
+    /// new source holds and clear the rest.</summary>
+    /// <param name="source">The source, after its <see cref="ISdfSurfaceTexts.Refresh"/> for this frame.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="source"/> is <see langword="null"/>.</exception>
+    public void SyncSurfaceTexts(ISdfSurfaceTexts source) {
+        ArgumentNullException.ThrowIfNull(argument: source);
+
+        if (!ReferenceEquals(objA: source, objB: m_textSource)) {
+            // No version of another source names these tables' glyphs: -1 matches none, so every held slot is written.
+            Array.Fill(array: m_textVersions, value: -1L, startIndex: 0, count: m_textSourceSlots);
+            m_textSource = source;
+        } else if (source.Version == m_textSourceVersion) {
+            return;
+        }
+
+        var versions = source.SlotVersions;
+        var slots = Math.Min(val1: versions.Length, val2: SdfSurfaceTextLayout.MaxTexts);
+
+        for (var slot = 0; (slot < slots); slot++) {
+            if (versions[slot] == m_textVersions[slot]) { continue; }
+            m_textVersions[slot] = versions[slot];
+            if (source.Frame(slot: slot) is { } text) {
+                SetSurfaceText(distanceRange: text.DistanceRange, glyphWords: text.Glyphs.Span, slot: slot);
+            } else {
+                ClearSurfaceText(slot: slot);
+            }
+        }
+        for (var slot = slots; (slot < m_textSourceSlots); slot++) {
+            if (m_textVersions[slot] == 0L) { continue; }
+            m_textVersions[slot] = 0L;
+            ClearSurfaceText(slot: slot);
+        }
+        m_textSourceSlots = slots;
+        m_textSourceVersion = source.Version;
     }
     /// <summary>Clears surface text slot <paramref name="slot"/>: a paint naming it draws nothing, and the slot's run
     /// returns to the surface texts' pool. A no-op if the slot held no glyphs.</summary>

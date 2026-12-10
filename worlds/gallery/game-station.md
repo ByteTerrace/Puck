@@ -15,7 +15,7 @@ pieces and cards its games stand on it.
 ## The owner's rulings
 
 - **Every station is a game table with its own games.** A station swaps games
-  through its menu (chess, Klondike, FreeCell) and keeps its own state for each
+  through its menu (chess, Klondike, FreeCell, Sudoku) and keeps its own state for each
   game it can show, so swapping games or playing at one station never touches
   another. The gallery is planned to hold twelve, as it holds twelve display
   stations.
@@ -31,6 +31,11 @@ pieces and cards its games stand on it.
   no one there the computer plays it. Anyone else watches. Patience stays one
   player's.
 - **NEW GAME works for every game**, chess included.
+- **Sudoku is 9x9, on every station, its lab and the standard.** A digit that
+  clashes with its row, column or box is written and marked in the clash colour
+  on every cell it clashes with (a world may refuse it instead,
+  `sudokuGame(refusesClashes: true)`), and the puzzle is solved when the grid is
+  full with no clash. Pencil marks are part of the game.
 - **Every operation is bounded in memory and CPU**, and twelve stations at once
   stay cheap: an idle station does no rule work, a station's rules wake only on
   its own input or its game's state, the computer's search runs bounded and
@@ -147,6 +152,17 @@ paints; each line of capitals is centred on its box by the text's `anchor`
 - **Klondike and FreeCell** lay their cards (16 by 23 cm) centred on the board
   area: the top row along the far side and the columns fanning toward the near
   chair.
+- **Sudoku** draws its 9x9 board (11.5 cm cells, brass lines between the
+  boxes, the boxes in a light and dark chequer) at the near player's left and a
+  pad at their right: digits 1 to 9, ERASE and PENCIL, and EASY, MEDIUM and
+  HARD. The board is a creation of its own a millimetre over the glass
+  ([`../standard/games/sudoku/station.puck`](../standard/games/sudoku/station.puck)),
+  which the station wears while it shows Sudoku. A given digit is cream, an
+  entered one amber and a clashing one red. The near chair's cursor lights its
+  cell teal and every cell holding the same digit a paler teal; the far chair's
+  cursor is plum. Pencil marks stand in a three-by-three grid in their cell. The
+  pad lights PENCIL while it is on, the level dealt next, and the digits the
+  cursor's cell holds (its marks while PENCIL is on).
 
 ## Playing at a station
 
@@ -180,11 +196,20 @@ pointer reaches any card of a fan and the keys stand on a column's last card;
 a pick on a face-up card lifts it and every card after it, and a pick on
 another pile plays the run there.
 
+In Sudoku, the station deals an easy puzzle the first time it shows the game,
+laying it a row a tick. A pick on a cell moves your cursor there, and a pick on
+your cursor's cell steps its digit on (1 to 9, then empty). A pick on a pad
+digit writes it in your cursor's cell, or toggles it as a pencil mark while
+PENCIL is lit; ERASE clears the cell; a level deals a new puzzle of that level,
+and NEW GAME another of the same. With the keys or a pad, step the cursor and
+pick to step its digit on; the cancel button clears the cell. Both chairs play
+one board, sharing the pad and its PENCIL.
+
 ## From the console
 
 | To | Console line |
 |---|---|
-| Show a game | `station.game <i> chess`, `klondike` or `freecell` (the station's number, 0 for the first, as every station command takes) |
+| Show a game | `station.game <i> chess`, `klondike`, `freecell` or `sudoku` (the station's number, 0 for the first, as every station command takes) |
 | Read every station's game and status | `world.state gameStationGame`, `gameStationStatus` (one cell a station), `gameStationRowInkOf<i>` (its menu) |
 | Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>` |
 | Read chess at the glass | `world.state chessStationCursorOf<i>`, `chessStationPickedOf<i>`, `chessStationRingCodeOf<i>` |
@@ -196,6 +221,8 @@ another pile plays the run there.
 | Read a station's Klondike | `world.state klondikeRequest`, `klondikeStatus`, `klondikeDeals` (one cell a station), `world.state klondikePile2Of<i>`, `klondikeDown2Of<i>` (a column's face-down part), `klondikeFaceDownOf<i>` (a card's face: 1 down) |
 | Read a station's FreeCell | `world.state freecellRequest`, `freecellStatus`, `freecellDeals` (one cell a station), `world.state freecellPile8Of<i>` |
 | Read where each card lies | `world.state patienceSlotOf<i>` (a card's slot), `patienceCardAtOf<i>` (a slot's card), `patienceSeatZone` and the other `patienceSeat…` rows (one cell a station) |
+| Deal or move in Sudoku | `sudoku.deal <i> <level>` (0 easy, 1 medium, 2 hard), `sudoku.move <i> <cell> <digit>` (cell row * 9 + column from the near chair's top left; digit 0 clears), `sudoku.mark <i> <cell> <digit>` |
+| Read a station's Sudoku | `world.state sudokuStatus`, `sudokuLevel`, `sudokuFilled`, `sudokuClashes`, `sudokuResult` (one cell a station), `world.state sudokuCellOf<i>`, `sudokuGivenOf<i>`, `sudokuMarksOf<i>`, `sudokuClashOf<i>`, `sudokuCursorOf<i>` |
 
 ## Cost
 
@@ -205,10 +232,10 @@ the same sheet live, and `--spent` what it spent):
 
 | | Sheet (work units a tick, at rest plus one change) |
 |---|---|
-| One station (game-station-root, the board games lab) | 420,003 |
-| Twelve stations playing themselves (the stress lab) | 1,408,576 |
-| The debug world with its one station | 4,275,583 |
-| The gallery booted alone with twelve stations | 3,185,449 |
+| One station (game-station-root, the board games lab) | 826,831 |
+| Twelve stations playing themselves (the stress lab) | 1,580,154 |
+| The debug world with its twelve stations | 3,938,633 |
+| The gallery booted alone with twelve stations | 3,644,093 |
 
 The tick admits the rules a quarter of its period on the slowest device the world authors (`WorldRuleTimePricing`;
 `world.budget.rules` prints each device's time). Every station plays one set of rules, so a station past the first adds what every
@@ -245,5 +272,8 @@ Klondike is shown and are released when chess is. [`chess-tests.puck`](../debug/
 holds holodeck chess: the pieces materialize and are read as the start, a
 seated player's physical move is accepted and the computer's reply lands, an
 illegal one is put back, and a game switch releases the pieces. The stress
-lab claims every station plays its turns. Run them with
+lab claims every station plays its turns. The Sudoku lab
+([`../debug/labs/sudoku.puck`](../debug/labs/sudoku.puck)) holds Sudoku's: a
+level's deal, clashes marked and cleared, a given cell refusing a move, pencil
+marks, and a scrambled deal played through to solved. Run them with
 `puck test <file> --reproduce --jobs 1`.

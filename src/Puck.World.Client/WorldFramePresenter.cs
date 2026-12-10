@@ -2824,7 +2824,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
     public IReadOnlyDictionary<int, Func<SdfScreenDecalFrame?>>? ScreenDecals => m_decals.Providers;
     /// <inheritdoc/>
     /// <remarks>The boot world's text paints', laid out through its own font catalog (<see cref="WorldSurfaceTexts"/>).</remarks>
-    public Func<int, SdfSurfaceTextFrame?>? SurfaceTexts => m_surfaceTexts.Provider;
+    public ISdfSurfaceTexts? SurfaceTexts => m_surfaceTexts;
 
     /// <summary>Describes the boot world's math texts as the latest frame laid them out
     /// (<see cref="WorldSurfaceTexts.DescribeMath"/>).</summary>

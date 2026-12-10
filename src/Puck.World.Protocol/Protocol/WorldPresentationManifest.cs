@@ -69,9 +69,18 @@ public sealed class WorldPresentationManifest {
     private readonly Lazy<HashSet<(string Path, StateBinding Binding)>> m_authored;
     private readonly Dictionary<object, WorldPresentationBinding[]> m_templates;
     private readonly PalettePaintDocument[] m_surfaceTexts;
+    // Each text paint's slot, its position in m_surfaceTexts, built on the first lookup.
+    private readonly Lazy<Dictionary<PalettePaintDocument, int>> m_surfaceTextSlots;
 
     private WorldPresentationManifest(WorldPresentationBinding[] bindings, WorldPresentationBinding[] bodyBindings, WorldClock[] clocks, Dictionary<object, WorldPresentationBinding[]> templates, PalettePaintDocument[]? surfaceTexts = null, WorldDefinition? definition = null) {
         m_surfaceTexts = (surfaceTexts ?? []);
+        m_surfaceTextSlots = new Lazy<Dictionary<PalettePaintDocument, int>>(valueFactory: () => {
+            var slots = new Dictionary<PalettePaintDocument, int>(capacity: m_surfaceTexts.Length);
+
+            for (var slot = 0; (slot < m_surfaceTexts.Length); slot++) { slots[m_surfaceTexts[slot]] = slot; }
+
+            return slots;
+        });
         m_authored = new Lazy<HashSet<(string Path, StateBinding Binding)>>(valueFactory: () => ((definition is null)
             ? []
             : [.. WorldKeyedValues.BoundOf(definition: definition).Where(predicate: static bound => (bound.Field is not null)).Select(selector: static bound => (bound.Path, bound.Binding))]));
@@ -112,9 +121,9 @@ public sealed class WorldPresentationManifest {
     public int SurfaceTextSlot(PalettePaintDocument paint) {
         ArgumentNullException.ThrowIfNull(argument: paint);
 
-        var slot = ((paint.Text is null) ? -1 : Array.IndexOf(array: m_surfaceTexts, value: paint));
-
-        return (((slot >= 0) && (slot < Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts)) ? slot : Puck.SignedDistance.SdfPaint.NoText);
+        return (((paint.Text is not null) && m_surfaceTextSlots.Value.TryGetValue(key: paint, value: out var slot) && (slot < Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts))
+            ? slot
+            : Puck.SignedDistance.SdfPaint.NoText);
     }
     /// <summary>Gets the reads that last as long as the document, each once, in document order.</summary>
     public ReadOnlySpan<WorldPresentationBinding> Bindings => m_bindings;
@@ -404,6 +413,7 @@ public sealed class WorldPresentationManifest {
 
         // The document's distinct text paints, in walk order: a paint's index is its surface text slot.
         public List<PalettePaintDocument> SurfaceTexts { get; } = [];
+        private readonly HashSet<PalettePaintDocument> m_surfaceTextsSeen = [];
 
         // The look or creation whose members the walk is inside, which each template is recorded under.
         public object? Owner { get; set; }
@@ -433,7 +443,7 @@ public sealed class WorldPresentationManifest {
             if (m_recording.Count > 0) {
                 m_recording.Peek().Add(item: new PartEntry(Kind: PartEntryKind.Text, Binding: default, Conversion: default, Owner: null, Paint: paint));
             }
-            if (!SurfaceTexts.Contains(item: paint)) {
+            if (m_surfaceTextsSeen.Add(item: paint)) {
                 SurfaceTexts.Add(item: paint);
             }
         }

@@ -612,8 +612,8 @@ Values: `cardHalfWidth`, `cardHalfHeight`, `cardHalfThickness`, `heartAspect`, `
 | Declaration | What it does |
 |---|---|
 | `fcZonesOf(keep)` |  |
-| `freecellIdle()` |  |
-| `freecellAsked(kind)` |  |
+| `freecellIdle()` | Whether table '$each' is playing, holds a request its door has not answered, and stands between deals and moves: the gate every request's first rule opens on. |
+| `freecellAsked(kind)` | Whether table '$each' is idle, its game is on, and its request asks for the action 'kind' (1 deal, 2 move). |
 | `freecellState(count, playing = 1)` | FreeCell's state for 'count' tables, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; each table's mailbox as one row a field; and each table's deck and sixteen piles as pile families. |
 | `freecellGame()` | The game's rules, once in the world whatever the number of tables. |
 
@@ -643,8 +643,8 @@ Values: `hrFields`, `hrSeatFields`, `hrSeats`, `hrHearts`, `hrQueen`, `hrTwoOfCl
 | Declaration | What it does |
 |---|---|
 | `kdZonesOf(keep)` | The zone table of the piles in 'keep' alone: a transfer or a match between piles a table picks live is priced by the dearest pile the table holds, so each rule names only the piles it can choose. |
-| `klondikeIdle()` |  |
-| `klondikeAsked(kind)` |  |
+| `klondikeIdle()` | Whether table '$each' is playing, holds a request its door has not answered, and stands between deals and moves: the gate every request's first rule opens on. |
+| `klondikeAsked(kind)` | Whether table '$each' is idle, its game is on, and its request asks for the action 'kind' (1 deal, 2 move, 3 draw). |
 | `klondikeState(count, playing = 1)` | Klondike's state for 'count' tables, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; each table's mailbox as one row a field; and each table's piles as pile families. |
 | `klondikeReveal(z)` | A column turns its next card face up once its face-up part is empty: the last card of its face-down pile moves over. |
 | `klondikeGame()` | The game's rules, once in the world whatever the number of tables. |
@@ -734,6 +734,48 @@ Values: `backRankCodes`, `backRankByColumn`, `initialBoard`, `initialPieceCells`
 
 Values: `chessStationSquare`, `chessStationPieceScale`, `chessStationX0`, `chessStationZ0`, `chessStationParity`, `chessStationDrop`, `chessStationHover`, `chessStationSpawn`, `chessStationRings`, `chessStationLineTexts`, `chessStationChairs`, `chessStationPieces`, `chessStationKinds`, `chessStationPawnSlots`, `chessHoloRows`.
 
+## games/sudoku/puzzles.puck
+
+Values: `sudokuPuzzles`, `sudokuLevels`, `sudokuLevelSize`.
+
+## games/sudoku/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `sudokuDrawRange(draw)` |  |
+| `sudokuDigitsOf(text)` |  |
+| `sudokuState(count)` | Sudoku's state for 'count' tables, inside the world's 'state.world' block: the stored puzzles (each cell's answer and whether it is given, and each puzzle's given count), each table's mailbox and game as one row a field, each table's grid as members of families of rows, the scramble's draw and each table's ranks read from it. |
+| `sudokuAnswerState(count)` | Each deal's answer ('sudokuGame(answers: true)') and the answer played through the mailbox ('sudokuAutoplay'), inside the world's 'state.world' block beside 'sudokuState': each table's answer, a member of a family keyed by cell, and whether the table plays itself. |
+| `sudokuScrambled()` | The stored cell table '$member''s scramble lays at the cell the rule's local 'at' names, as the deal's rules read it: 'source', the stored cell's place in the bank, and 'digit', its answer relabelled; the grid transposed or not, then the band and row, the stack and column, each through its permutation. |
+| `sudokuAutoplay()` | The answer played through the mailbox while a table's 'sudokuAuto' is 1, the first cell that is empty or wrong a tick: expanded ahead of 'sudokuGame(answers: true)', whose deal lays the answer it reads. |
+| `sudokuGame(refusesClashes = false, answers = false)` | The rules every table plays, in order: the deal's steps, the mailbox, each cell's clash mark and the verdict. |
+
+Values: `sudokuActions`, `sudokuStatuses`, `sudokuFields`, `sudokuGrids`, `sudokuDrawNames`, `sudokuRankBases`, `sudokuRanks`, `sudokuPick`, `sudokuLayFirst`, `sudokuLayLast`, `sudokuLaid`.
+
+## games/sudoku/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `sudokuStationCellAt(k)` | A cell's centre in the station's frame, [x, z]: column 0 at the near player's left, row 0 farthest from them. |
+| `sudokuStationButtonRect(button)` |  |
+| `sudokuStationAltBox(k)` | Whether a cell's box is a dark one: the boxes alternate as a chequer, the corners and the centre light. |
+| `sudokuStationRestFill(k)` |  |
+| `sudokuStationButtonRest(code)` |  |
+| `sudokuStationMark(mask, d)` |  |
+| `sudokuStationMarkRow(mask, first)` |  |
+| `sudokuStationMarkText(mask)` |  |
+| `sudokuStationCellPaints(index, k, look)` | A cell's three paints on station 'index''s board: its fill, its digit and its pencil marks. |
+| `sudokuStationPadPaints(index, look)` | The pad's paints on station 'index''s board: each button's fill in its ink and its lettering. |
+| `sudokuStationPrototype(station, index, look = sudokuStationLook)` | Station 'index''s board, '<id>-sudoku', in the station's own frame: a panel a row of cells, each carrying its 27 paints, and the pad's panel, all a millimetre over the glass, and the box lines standing over them. |
+| `sudokuStationPrototypes()` |  |
+| `sudokuStationBoard(station, index, game)` | Station 'index''s board placement: blank, wearing its board while the station shows 'game' (Sudoku's place in the station's catalog). |
+| `sudokuStationState(stations, look = sudokuStationLook)` | What the world holds for the stations' Sudoku, inside its 'state.world' block: the game's tables, one a station (rules.puck), and for the glass each station's cursors (keyed 'near' and 'far', at the board's centre), pencil mode and status line's last code, and its members of the families the board's paints read (each cell's fill and digit inks, digit and pencil marks; each button's ink) with the codes they were last written for; and the lookups every station's rules copy from. |
+| `sudokuStationAsk(action, cell = 0, digit = 0)` | A request through a station's mailbox (rules.puck's door): 'action', on 'cell' with 'digit' where it names them. |
+| `sudokuStationRules(game, refusesClashes = false, answers = false)` | The stations' Sudoku, one set for every station after 'gameStationRules': the chairs' presses, then the game's own rules (rules.puck's 'sudokuGame', 'refusesClashes' and 'answers' its), then the glass, which follows what the game wrote. |
+| `sudokuCommands(stations)` | The console's commands over every station: 'sudoku.deal' deals a level's puzzle, 'sudoku.move' writes a digit (0 clears), 'sudoku.mark' toggles a pencil mark, each through the station's mailbox as a chair's pick does. |
+
+Values: `sudokuStationCell`, `sudokuStationBoard`, `sudokuStationPad`, `sudokuStationPadWide`, `sudokuStationPadRow`, `sudokuStationSkin`, `sudokuStationLift`, `sudokuStationTop`, `sudokuStationButtons`, `sudokuStationGap`, `sudokuStationLook`, `sudokuStationFills`, `sudokuStationDigitInks`, `sudokuStationButtonInks`, `sudokuStationBits`, `sudokuStationLineTexts`.
+
 ## gravity.puck
 
 | Declaration | What it does |
@@ -813,9 +855,9 @@ Values: `ventChannels`.
 
 | Declaration | What it does |
 |---|---|
-| `interText(ranges = interFormulas)` |  |
+| `interText(ranges = interSigns)` |  |
 
-Values: `interAscii`, `interFormulas`.
+Values: `interAscii`, `interSigns`.
 
 ## kits.puck
 
