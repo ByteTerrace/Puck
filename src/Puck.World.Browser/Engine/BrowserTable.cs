@@ -1,5 +1,6 @@
 using Puck.Commands;
 using Puck.Maths;
+using Puck.World.Interface;
 using Puck.World.Machines;
 using Puck.World.Protocol;
 using Puck.World.Server;
@@ -25,6 +26,7 @@ public sealed class BrowserTable : IDisposable {
     private readonly WorldMachineHost m_machines;
     private readonly WorldServer m_server;
     private readonly ulong m_stepTicks;
+    private readonly Dictionary<string, InterfaceSurface> m_surfaces = new(comparer: StringComparer.Ordinal);
 
     private long m_sequence;
 
@@ -115,6 +117,56 @@ public sealed class BrowserTable : IDisposable {
             presented: rows,
             recipient: Seat
         ) ?? []);
+    }
+    /// <summary>Lays one of the document's interface surfaces out for a viewport, as the seat is shown it: the surface
+    /// reads only the seat's disclosed rows (<see cref="InterfaceView"/>).</summary>
+    /// <param name="surfaceId">The surface's id.</param>
+    /// <param name="font">The font the surface's text is measured and placed in.</param>
+    /// <param name="width">The viewport's width, in the host's units.</param>
+    /// <param name="height">The viewport's height, in the host's units.</param>
+    /// <returns>The frame, or <see langword="null"/> when the document authors no surface of that id.</returns>
+    public InterfaceFrame? Frame(string surfaceId, InterfaceFont font, float width, float height) => (Surface(
+        font: font,
+        surfaceId: surfaceId
+    ) is { } surface)
+        ? surface.Lay(
+            view: InterfaceView.Read(arena: m_server.Arena, definition: m_server.Definition, reader: Seat, rows: surface.Rows),
+            viewportHeight: height,
+            viewportWidth: width
+        )
+        : null;
+    /// <summary>Activates a node of a surface as the seat, the one path every activation takes (a tap, a key, a native
+    /// control, a headless verb): the node is resolved against the seat's current view, and a button that still stands
+    /// submits its filled write through the authority's door as the seat, to apply at the next <see cref="Step"/>.</summary>
+    /// <param name="surfaceId">The surface's id.</param>
+    /// <param name="font">The surface's font.</param>
+    /// <param name="nodeId">The node's instance id, as a frame named it.</param>
+    /// <returns><see langword="true"/> when the activation submitted a write; <see langword="false"/> when the surface
+    /// or the node no longer stands, or the node dispatches nothing.</returns>
+    public bool Activate(string surfaceId, InterfaceFont font, string nodeId) {
+        if (Surface(font: font, surfaceId: surfaceId) is not { } surface || surface.Activate(
+            nodeId: nodeId,
+            view: InterfaceView.Read(arena: m_server.Arena, definition: m_server.Definition, reader: Seat, rows: surface.Rows)
+        ) is not { } write) {
+            return false;
+        }
+
+        Write(key: write.Key, row: write.Row, value: write.Value);
+
+        return true;
+    }
+    private InterfaceSurface? Surface(string surfaceId, InterfaceFont font) {
+        if (m_surfaces.TryGetValue(key: surfaceId, value: out var surface)) {
+            return surface;
+        }
+        if (m_server.Definition.Interface.Surfaces.FirstOrDefault(predicate: authored => string.Equals(a: authored.Id, b: surfaceId, comparisonType: StringComparison.Ordinal)) is not { } authoredSurface) {
+            return null;
+        }
+
+        surface = new InterfaceSurface(font: font, surface: authoredSurface);
+        m_surfaces[surfaceId] = surface;
+
+        return surface;
     }
     /// <summary>Submits one cell write as the seat, through the authority's own door: the seat's Mutate and Edit holds
     /// decide it, as they decide a remote player's write, and it applies at the next <see cref="Step"/>.</summary>

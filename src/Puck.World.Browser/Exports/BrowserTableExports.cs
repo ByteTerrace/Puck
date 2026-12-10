@@ -19,6 +19,10 @@ public readonly record struct BrowserTableOpenResult(bool Ok, string? Handle, in
 public readonly record struct BrowserTableStepResult(bool Ok, [property: JsonConverter(typeof(UInt64AsStringJsonConverter))] ulong Tick, BrowserTableWrite? LastWrite, string? Error);
 /// <summary>The <c>TableView</c> export's result envelope.</summary>
 public readonly record struct BrowserTableViewResult(bool Ok, IReadOnlyList<BrowserTableRow>? Rows, string? Error);
+/// <summary>The <c>TableFrame</c> export's result envelope: a surface laid out for the table's seat.</summary>
+public readonly record struct BrowserTableFrameResult(bool Ok, Puck.World.Interface.InterfaceFrame? Frame, string? Error);
+/// <summary>The <c>TableActivate</c> export's result envelope: whether the activation submitted a write.</summary>
+public readonly record struct BrowserTableActivateResult(bool Ok, bool Submitted, string? Error);
 
 public static partial class BrowserExports {
     private static int NextTableDirectory;
@@ -210,5 +214,82 @@ public static partial class BrowserExports {
         value: new BrowserOutcome(Error: null, Ok: BrowserRegistry<BrowserTable>.Release(handle: ParseHandle(handle: handle)))
     );
 
+    /// <summary>Sets the font every table's interface surfaces measure and place their text in, the font the host draws
+    /// the glyphs with.</summary>
+    /// <param name="base64">The TrueType or OpenType file, base64-encoded.</param>
+    /// <returns><c>{ok, error?}</c>.</returns>
+    [JSExport]
+    public static string InterfaceFont(string base64) {
+        try {
+            SurfaceFont = Puck.World.Interface.InterfaceFont.Parse(bytes: Convert.FromBase64String(s: base64));
+        } catch (Exception exception) when (exception is FormatException or InvalidDataException) {
+            return Write(info: BrowserExportsJsonContext.Default.BrowserOutcome, value: new BrowserOutcome(Error: exception.Message, Ok: false));
+        }
+
+        return Write(info: BrowserExportsJsonContext.Default.BrowserOutcome, value: new BrowserOutcome(Error: null, Ok: true));
+    }
+    /// <summary>Lays one of a running table's interface surfaces out for a viewport, as its seat is shown it.</summary>
+    /// <param name="handle">The table's handle.</param>
+    /// <param name="surface">The surface's id.</param>
+    /// <param name="width">The viewport's width in the host's units, a decimal string.</param>
+    /// <param name="height">The viewport's height in the host's units, a decimal string.</param>
+    /// <returns><c>{ok, frame}</c>.</returns>
+    [JSExport]
+    public static string TableFrame(string handle, string surface, string width, string height) {
+        if (!TryTableAndFont(error: out var error, font: out var font, handle: handle, table: out var table)) {
+            return Write(info: BrowserExportsJsonContext.Default.BrowserTableFrameResult, value: new BrowserTableFrameResult(Error: error, Frame: null, Ok: false));
+        }
+        if (!float.TryParse(s: width, style: NumberStyles.Float, provider: CultureInfo.InvariantCulture, result: out var viewportWidth) || !float.IsFinite(f: viewportWidth) || (viewportWidth <= 0f) ||
+            !float.TryParse(s: height, style: NumberStyles.Float, provider: CultureInfo.InvariantCulture, result: out var viewportHeight) || !float.IsFinite(f: viewportHeight) || (viewportHeight <= 0f)) {
+            return Write(info: BrowserExportsJsonContext.Default.BrowserTableFrameResult, value: new BrowserTableFrameResult(Error: $"viewport '{width}' by '{height}' is not two positive lengths.", Frame: null, Ok: false));
+        }
+
+        var frame = table!.Frame(font: font!, height: viewportHeight, surfaceId: surface, width: viewportWidth);
+
+        return Write(
+            info: BrowserExportsJsonContext.Default.BrowserTableFrameResult,
+            value: ((frame is null)
+                ? new BrowserTableFrameResult(Error: $"the table's document authors no interface surface '{surface}'.", Frame: null, Ok: false)
+                : new BrowserTableFrameResult(Error: null, Frame: frame, Ok: true))
+        );
+    }
+    /// <summary>Activates a node of a running table's interface surface as its seat: the one path a tap, a key, a native
+    /// control and a headless verb all take. A button that still stands submits its write, decided at the next
+    /// <c>TableStep</c>.</summary>
+    /// <param name="handle">The table's handle.</param>
+    /// <param name="surface">The surface's id.</param>
+    /// <param name="node">The node's instance id, as a frame named it.</param>
+    /// <returns><c>{ok, submitted}</c>.</returns>
+    [JSExport]
+    public static string TableActivate(string handle, string surface, string node) {
+        if (!TryTableAndFont(error: out var error, font: out var font, handle: handle, table: out var table)) {
+            return Write(info: BrowserExportsJsonContext.Default.BrowserTableActivateResult, value: new BrowserTableActivateResult(Error: error, Ok: false, Submitted: false));
+        }
+
+        return Write(
+            info: BrowserExportsJsonContext.Default.BrowserTableActivateResult,
+            value: new BrowserTableActivateResult(Error: null, Ok: true, Submitted: table!.Activate(font: font!, nodeId: node, surfaceId: surface))
+        );
+    }
+
+    private static Puck.World.Interface.InterfaceFont? SurfaceFont;
+
+    private static bool TryTableAndFont(string handle, out BrowserTable? table, out Puck.World.Interface.InterfaceFont? font, out string? error) {
+        font = SurfaceFont;
+        error = null;
+
+        if (!BrowserRegistry<BrowserTable>.TryGet(entry: out table, handle: ParseHandle(handle: handle))) {
+            error = NoSuchTable(handle: handle);
+
+            return false;
+        }
+        if (font is null) {
+            error = "no interface font is set (InterfaceFont).";
+
+            return false;
+        }
+
+        return true;
+    }
     private static string NoSuchTable(string handle) => $"handle '{handle}' names no running table (never opened, or already closed).";
 }

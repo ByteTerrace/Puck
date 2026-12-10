@@ -168,6 +168,9 @@ string TableView(string handle, string rowsJson);                          // {o
 string TableWrite(string handle, string row, string key, string value);    // {ok, error?}; as the seat, decided at the next TableStep
 string TableHash(string handle);                                           // {ok, hash, error?}
 string TableClose(string handle);                                          // {ok}
+string InterfaceFont(string base64);                                       // {ok, error?}; the font every surface measures and places text in
+string TableFrame(string handle, string surface, string width, string height); // {ok, frame:{scale, width, height, nodes:[{id, role, x, y, width, height, paint[], label, enabled, focusOrder}]}}
+string TableActivate(string handle, string surface, string node);          // {ok, submitted}; as the seat, decided at the next TableStep
 ```
 
 ## Running a table
@@ -193,6 +196,14 @@ plan](../../docs/plans/web-and-phone.md) builds the rest.
   as they decide a remote player's; the next `TableStep` drains it and reports
   the decision as `lastWrite`. A write to a row the seat may not read is refused
   (`world.mutation.undisclosed`).
+- `TableFrame` lays one of the document's interface surfaces out for a
+  viewport as the seat is shown it (`Puck.World.Interface`), and
+  `TableActivate` activates a node by the id a frame named it: the one path a
+  tap, a key, a native control and a headless verb all take. The node is
+  resolved against the seat's current view, and a button that still stands
+  submits its write as the seat; one the view no longer stands submits
+  nothing. `InterfaceFont` sets the font the surfaces measure their text in,
+  the font the host draws each glyph with.
 
 ## Authoring `.puck` sources
 

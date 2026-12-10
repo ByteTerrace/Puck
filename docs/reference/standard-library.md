@@ -797,6 +797,17 @@ Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStatio
 
 Values: `cardStationScale`, `cardStationHalfWide`, `cardStationHalfTall`, `cardStationLayer`, `cardStationSurface`, `cardStationFaceUp`, `cardStationFaceDown`, `cardStationSeatNames`, `cardStationSuitNames`, `cardRackOut`, `cardRacks`, `cardRackScale`, `cardRackHalfTall`, `cardRackHalfWide`, `cardRackRise`, `cardRackLayer`, `cardRackPlaces`, `cardRackStep`, `cardRackHalf`, `cardRackLiftRise`, `cardRackLiftToward`, `cardRackKeys`, `cardRackReach`, `cardHandRack`.
 
+## games/cards/crazy-eights-phone.puck
+
+| Declaration | What it does |
+|---|---|
+| `crazyEightsPhoneCard(id, width)` | A card 'width' across at the deck's proportion, face up where the reader may read its card and a back otherwise: a back under the face, so a card the reader is shown only as a back draws the back. |
+| `crazyEightsPhoneText(id, template, em, ink)` | A line of text at 'em' in 'ink'. |
+| `crazyEightsPhoneButton(id, seat, key, value, label, ink, look)` | A button 'width' across that writes 'key' with 'value' into the seat's inbox, lettered 'label'. |
+| `crazyEightsPhone(seat = 1, look = gameStationLook)` | The phone surface for the seat 'seat' (1 SOUTH to 4 EAST) at table 0, in 'look' (the station's). |
+
+Values: `crazyEightsPhoneWidth`, `crazyEightsPhoneImages`, `crazyEightsPhoneBack`, `crazyEightsPhoneSeatNames`, `crazyEightsPhoneSuitNames`.
+
 ## games/cards/crazy-eights-station.puck
 
 | Declaration | What it does |
@@ -843,7 +854,7 @@ Values: `crazyEightsNames`, `crazyEightsFields`, `crazyEightsSeatFields`, `crazy
 |---|---|
 | `cardKey(suit, rank)` | A card's key from its suit (a 'Suit' ordinal) and its rank. |
 | `cardDeckState()` | The deck's rows, expanded inside the world's 'state.world' block once: the 52 cards ('cardDeck', which a game's piles hold), each card's rank and suit keyed by the card, and one filter a suit ('cardOfSuit0' to 'cardOfSuit3', 1 at that suit's cards), so a game counts a pile's cards of one suit as 'count(hand, where: cardOfSuit1)'. |
-| `cardTableDecks(name, count)` | One physical deck a table, for a game that hides cards: a family whose member t holds table t's 52 cards, keyed as 'cardDeck''s. |
+| `cardTableDecks(name, count)` | One physical deck a table: a family whose member t holds table t's 52 cards under 'cardDeck''s own keys. |
 | `cardPatterns()` | The deck's patterns, expanded at the world's top level once: a pile's length from a card to its end (matched with 'prefix'), and whether its cards from one on run down a rank at a time in alternating colours. |
 
 ## games/cards/faces.puck
@@ -1184,7 +1195,7 @@ Values: `sudokuStationCell`, `sudokuStationBoard`, `sudokuStationPad`, `sudokuSt
 
 | Declaration | What it does |
 |---|---|
-| `crazyEightsTableWorld(players = ["seat1", "", "", ""], computers = [2, 3, 4])` | One Crazy Eights table of four seats as a world: 'players' names the principal at each seat ("" for none), each granted its own inbox and the table's requests (cards/table.puck's 'cardTableGrants'), and 'computers' the seats the computer plays. |
+| `crazyEightsTableWorld(players = ["seat1", "", "", ""], computers = [2, 3, 4], phoneSeat = 1)` | One Crazy Eights table of four seats as a world: 'players' names the principal at each seat ("" for none), each granted its own inbox and the table's requests (cards/table.puck's 'cardTableGrants'), and 'computers' the seats the computer plays. |
 
 ## games/tic-tac-toe/rules.puck
 

@@ -1,8 +1,9 @@
 namespace Puck.World;
 
 public static partial class WorldDefinitionValidator {
-    // The interface section: each surface's ids unique, its tree within the node and depth ceilings, each node carrying
-    // the members its kind reads and none it does not, and every row it names declared.
+    // The interface section: each surface's id unique, each node's id unique among its siblings (an instance id is its
+    // path), the tree within the node and depth ceilings, each node carrying the members its kind reads and none it does
+    // not, and every row it names declared.
     private static void ValidateInterface(WorldInterfaceSection section, IReadOnlyDictionary<string, WorldStateRow> stateRows, List<string> errors) {
         var surfaces = section.Surfaces;
 
@@ -59,7 +60,7 @@ public static partial class WorldDefinitionValidator {
         if (string.IsNullOrWhiteSpace(value: node.Id)) {
             errors.Add(item: $"{path}.id is required.");
         } else if (!nodeIds.Add(item: node.Id)) {
-            errors.Add(item: $"{path}.id '{node.Id}' names another node of its surface too.");
+            errors.Add(item: $"{path}.id '{node.Id}' names one of its siblings too.");
         }
 
         var kind = node.Kind;
@@ -123,13 +124,15 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: $"{path}.when reads a state cell (state(...)); no other condition reaches an interface.");
         }
 
+        var siblingIds = new HashSet<string>(comparer: StringComparer.Ordinal);
+
         for (var index = 0; (index < node.Children.Count); index++) {
             ValidateInterfaceNode(
                 count: ref count,
                 depth: (depth + 1),
                 errors: errors,
                 node: node.Children[index],
-                nodeIds: nodeIds,
+                nodeIds: siblingIds,
                 path: $"{path}.children[{index}]",
                 stateRows: stateRows
             );
@@ -154,8 +157,12 @@ public static partial class WorldDefinitionValidator {
         }
         if (!Enum.IsDefined(value: given.Sizing)) {
             errors.Add(item: $"{path}.sizing is not an interface sizing.");
-        } else if ((given.Sizing != WorldInterfaceSizing.Fit) && (!float.IsFinite(f: given.Value) || (given.Value <= 0f))) {
-            errors.Add(item: $"{path}.value must be finite and positive for {given.Sizing} (got {given.Value}).");
+        } else if ((given.Sizing == WorldInterfaceSizing.Fit) && (given.Value is not null)) {
+            errors.Add(item: $"{path}.value is not read by a fit size, which takes its content's.");
+        } else if ((given.Sizing == WorldInterfaceSizing.Fixed) && (given.Value is null)) {
+            errors.Add(item: $"{path}.value is required for a fixed size.");
+        } else if ((given.Value is { } value) && (!float.IsFinite(f: value) || (value <= 0f))) {
+            errors.Add(item: $"{path}.value must be finite and positive (got {value}).");
         }
     }
 }

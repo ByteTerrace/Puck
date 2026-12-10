@@ -46,6 +46,8 @@ public readonly record struct BrowserJudgeExportResult(bool Ok, BrowserJudgeResu
 [JsonSerializable(typeof(BrowserTableOpenResult))]
 [JsonSerializable(typeof(BrowserTableStepResult))]
 [JsonSerializable(typeof(BrowserTableViewResult))]
+[JsonSerializable(typeof(BrowserTableFrameResult))]
+[JsonSerializable(typeof(BrowserTableActivateResult))]
 [JsonSerializable(typeof(string[]))]
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 internal sealed partial class BrowserExportsJsonContext : JsonSerializerContext {

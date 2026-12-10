@@ -11277,7 +11277,7 @@ export type WorldInterfaceAlignment = "Start" | "Center" | "End";
  */
 export type WorldInterfaceNode = {
   /**
-   * The node's id, unique within its surface; a collection's instances add their cell's key.
+   * The node's id, unique among its siblings: a node's instance id is the path of ids from its surface's root, a collection's instance adding its cell's key, or a back's place.
    */
   id: string;
   /**
@@ -11317,7 +11317,7 @@ export type WorldInterfaceNode = {
    */
   row?: string | null;
   /**
-   * A text node's template: literal text with {state.row.key} and {$name} placeholders.
+   * A text node's template: literal text with {state.row.key} (a cell its reader may read), {count.row} (the cells its reader is shown in a row, backs included) and {$name} (a collection's $key, $value, $index, $count and $hidden) placeholders.
    */
   template?: string | null;
   /**
@@ -11383,9 +11383,9 @@ export type WorldInterfaceSize = {
    */
   sizing?: WorldInterfaceSizing;
   /**
-   * The length in logical units for Fixed, the weight for Fill, ignored for Fit.
+   * The length in logical units for Fixed, which requires it; the weight for Fill, 1 when absent; refused for Fit.
    */
-  value?: number;
+  value?: number | null;
 };
 
 /**

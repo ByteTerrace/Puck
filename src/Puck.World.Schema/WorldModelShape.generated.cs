@@ -5166,7 +5166,8 @@ public static partial class WorldModelShape {
             [],
             [
                 M("sizing", typeof(global::Puck.World.WorldInterfaceSizing), typeof(global::Puck.World.WorldInterfaceSize), "Sizing", Read | Write, static value => ((global::Puck.World.WorldInterfaceSize)value).Sizing),
-                M("value", typeof(global::System.Single), typeof(global::Puck.World.WorldInterfaceSize), "Value", Read | Write, static value => ((global::Puck.World.WorldInterfaceSize)value).Value),
+                M("value", typeof(global::System.Nullable<global::System.Single>), typeof(global::Puck.World.WorldInterfaceSize), "Value", Read | Write, static value => ((global::Puck.World.WorldInterfaceSize)value).Value),
+                M("weight", typeof(global::System.Single), typeof(global::Puck.World.WorldInterfaceSize), "Weight", None),
             ],
             []),
         T(typeof(global::Puck.World.WorldInterfaceSurface), true, JsonTypeInfoKind.Object, null,

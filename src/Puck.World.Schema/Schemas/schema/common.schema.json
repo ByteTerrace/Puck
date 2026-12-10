@@ -16265,8 +16265,11 @@
           "description": "How the node takes up the axis."
         },
         "value": {
-          "description": "The length in logical units for Fixed, the weight for Fill, ignored for Fit.",
-          "type": "number"
+          "description": "The length in logical units for Fixed, which requires it; the weight for Fill, 1 when absent; refused for Fit.",
+          "type": [
+            "number",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
@@ -16322,7 +16325,7 @@
       ],
       "properties": {
         "id": {
-          "description": "The node\u0027s id, unique within its surface; a collection\u0027s instances add their cell\u0027s key.",
+          "description": "The node\u0027s id, unique among its siblings: a node\u0027s instance id is the path of ids from its surface\u0027s root, a collection\u0027s instance adding its cell\u0027s key, or a back\u0027s place.",
           "type": "string"
         },
         "kind": {
@@ -16373,7 +16376,7 @@
           "default": null
         },
         "template": {
-          "description": "A text node\u0027s template: literal text with {state.row.key} and {$name} placeholders.",
+          "description": "A text node\u0027s template: literal text with {state.row.key} (a cell its reader may read), {count.row} (the cells its reader is shown in a row, backs included) and {$name} (a collection\u0027s $key, $value, $index, $count and $hidden) placeholders.",
           "type": [
             "string",
             "null"

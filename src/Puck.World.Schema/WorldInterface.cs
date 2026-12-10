@@ -45,12 +45,17 @@ public enum WorldInterfaceAlignment {
 }
 /// <summary>One axis's size of a node: how it is sized, and its length or weight.</summary>
 /// <param name="Sizing">How the node takes up the axis.</param>
-/// <param name="Value">The length in logical units for <see cref="WorldInterfaceSizing.Fixed"/>, the weight for
-/// <see cref="WorldInterfaceSizing.Fill"/>, ignored for <see cref="WorldInterfaceSizing.Fit"/>.</param>
+/// <param name="Value">The length in logical units for <see cref="WorldInterfaceSizing.Fixed"/>, which requires it; the
+/// weight for <see cref="WorldInterfaceSizing.Fill"/>, 1 when absent; refused for
+/// <see cref="WorldInterfaceSizing.Fit"/>.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public readonly record struct WorldInterfaceSize(WorldInterfaceSizing Sizing, float Value = 1f) {
-    /// <summary>Gets the size that takes as much as the content needs.</summary>
-    public static WorldInterfaceSize FitContent => new(Sizing: WorldInterfaceSizing.Fit);
+public readonly record struct WorldInterfaceSize(
+    WorldInterfaceSizing Sizing,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? Value = null
+) {
+    /// <summary>Gets a fill node's weight: its authored value, or 1.</summary>
+    [JsonIgnore]
+    public float Weight => (Value ?? 1f);
 }
 /// <summary>The cell write a <see cref="WorldInterfaceNodeKind.Button"/> dispatches when its reader taps it, the write a
 /// seat makes from the console: each member a template its bindings fill (<c>{$key}</c>, <c>{state.row.key}</c>).</summary>
@@ -65,7 +70,8 @@ public sealed record WorldInterfaceWrite(
 );
 /// <summary>One node of an interface surface's tree. Which members a node reads follows its <see cref="Kind"/>, and a
 /// member its kind does not read is refused, so one record carries every kind.</summary>
-/// <param name="Id">The node's id, unique within its surface; a collection's instances add their cell's key.</param>
+/// <param name="Id">The node's id, unique among its siblings: a node's instance id is the path of ids from its surface's
+/// root, a collection's instance adding its cell's key, or a back's place.</param>
 /// <param name="Kind">What the node is.</param>
 /// <param name="Children">A layout node's or a button's children in order, or a collection's one repeated child.</param>
 /// <param name="Width">The node's width, or <see langword="null"/> to fit its content.</param>
@@ -78,8 +84,9 @@ public sealed record WorldInterfaceWrite(
 /// <param name="Across">Whether a collection lays its instances out left to right (<see langword="true"/>) or top to
 /// bottom.</param>
 /// <param name="Row">The row a collection repeats its child over, as its reader reads it.</param>
-/// <param name="Template">A text node's template: literal text with <c>{state.row.key}</c> and <c>{$name}</c>
-/// placeholders.</param>
+/// <param name="Template">A text node's template: literal text with <c>{state.row.key}</c> (a cell its reader may read),
+/// <c>{count.row}</c> (the cells its reader is shown in a row, backs included) and <c>{$name}</c> (a collection's
+/// <c>$key</c>, <c>$value</c>, <c>$index</c>, <c>$count</c> and <c>$hidden</c>) placeholders.</param>
 /// <param name="FontSize">A text node's em, in logical units.</param>
 /// <param name="Ink">A text node's colour, or a box's fill: a literal colour or a <c>state.row.key</c> reference to a
 /// text cell holding one.</param>

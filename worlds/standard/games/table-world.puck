@@ -10,11 +10,14 @@
 // A player acts through the game's inbox, as a seated player's chair does, and reads the table as disclosure lets it
 // (cards/table.puck's rows): its own hand, a back for each card of another's, the public piles and the counts.
 import "cards/crazy-eights"
+import "cards/crazy-eights-phone"
 
 // One Crazy Eights table of four seats as a world: `players` names the principal at each seat ("" for none), each
 // granted its own inbox and the table's requests (cards/table.puck's `cardTableGrants`), and `computers` the seats the
-// computer plays. The table deals itself once its pace has passed between hands.
-template crazyEightsTableWorld(players = ["seat1", "", "", ""], computers = [2, 3, 4]) {
+// computer plays. The table deals itself once its pace has passed between hands, and carries the phone surface for
+// seat `phoneSeat` (cards/crazy-eights-phone.puck).
+template crazyEightsTableWorld(players = ["seat1", "", "", ""], computers = [2, 3, 4], phoneSeat = 1) {
+  crazyEightsPhone(seat: phoneSeat)
   state {
     world {
       cardDeckState()
