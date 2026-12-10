@@ -13,6 +13,7 @@ import "shore"
 import "../standard/overhead"
 import "../standard/kits"
 import "minimap"
+import "amber"
 
 // ---- the grid --------------------------------------------------------------------------------------------------------
 
@@ -932,6 +933,8 @@ template tideState(player = 1) {
   tideEntityFixed("tideWork", tideEach(0))
   tideEntityFixed("tideHurt", tideEach(0))
   tideEntityFixed("tideAim", tideEach(0))
+  // How far a bulwark is braced, 0 to 1: its look eases into its braced pose with it (court-units.puck).
+  tideEntityFixed("tideBrace", tideEach(0))
 
   // The amber: how much lies on each cell, the most each field cell holds, what lay there when the ebb's regrowth
   // began, the match's seed, whether the ebb owes a regrowth, and whether the cells that hold amber have changed since
@@ -3588,7 +3591,9 @@ template tidePlacements(player = 1) {
   }
   // The amber: a drift a cell wherever a field holds some, the larger the more lies there.
   placement "tide-amber" {
-    prototype: "tide-amber-1"
+    // A cell the row keys with no amber on it (a stripped cell, or any cell once a match has cleared the row) wears
+    // nothing: only the richnesses the variants name show a cluster.
+    prototype: "tide-none"
     position [shoreCell / 2 - shoreHalf, 0, shoreCell / 2 - shoreHalf]
     distribution {
       fill {
@@ -3626,50 +3631,6 @@ template tidePlacements(player = 1) {
         look: look,
         source: producer(name: "tideMarch")
       ) : pointInhabit(kit: "tide-structure", look: look, source: "Idle")
-    }
-  }
-}
-
-// A drift of amber: a cluster of six-sided crystals standing out of the sand, lit from within. Each shard is where it
-// stands in its cell, how thick and how tall, how it is turned and tipped, which of the two ambers it is, and the least
-// amount of amber it shows at, so a richer cell shows a bigger cluster.
-let tideShards = [
-  { from: 1, x: 0, z: 0.02, r: 0.17, h: 0.62, yaw: 10, tip: 7, material: 0 }
-  { from: 1, x: 0.24, z: 0.12, r: 0.12, h: 0.4, yaw: 40, tip: -16, material: 1 }
-  { from: 1, x: -0.2, z: 0.18, r: 0.1, h: 0.3, yaw: 75, tip: 18, material: 0 }
-  { from: 2, x: -0.36, z: -0.2, r: 0.15, h: 0.54, yaw: 25, tip: 12, material: 1 }
-  { from: 2, x: 0.1, z: -0.34, r: 0.11, h: 0.36, yaw: 55, tip: -10, material: 0 }
-  { from: 3, x: 0.44, z: -0.24, r: 0.19, h: 0.78, yaw: 5, tip: -8, material: 0 }
-  { from: 3, x: -0.5, z: 0.3, r: 0.13, h: 0.46, yaw: 35, tip: 20, material: 1 }
-  { from: 3, x: 0.3, z: 0.46, r: 0.1, h: 0.3, yaw: 65, tip: -22, material: 0 }
-]
-// How large a cluster stands: the shards above are a cluster half a metre across, and a drift fills most of its cell.
-let tideShardScale = 1.7
-template tideAmberPrototypes() {
-  for n in [1, 2, 3] {
-    prototype $"tide-amber-{n}" {
-      document {
-        name: $"tide-amber-{n}"
-        schema: "puck.creation.v2"
-        palette [
-          { color: "#FFBE4A", roughness: 0.2, specular: 0.55, emissive: 620, bleed: "#FFB13B" }
-          { color: "#E0892A", roughness: 0.3, specular: 0.4, emissive: 240, bleed: "#E0892A" }
-        ]
-        for (shard, i) in filter(tideShards, shard => shard.from <= n) {
-          shape Prism $"shard-{i}" {
-            material: shard.material
-            profile {
-              kind: "Polygon"
-              sides: 6
-            }
-            rounding: 0.012
-            // Sunk a third of its height in the sand, so it stands out of whatever relief the flats have.
-            position [shard.x * tideShardScale, shard.h * tideShardScale / 6, shard.z * tideShardScale]
-            rotation: compose(rotate([0, 1, 0], shard.yaw), rotate([0, 0, 1], shard.tip), rotate([1, 0, 0], -90))
-            scale [shard.r * tideShardScale, shard.r * tideShardScale, shard.h * tideShardScale / 2]
-          }
-        }
-      }
     }
   }
 }
