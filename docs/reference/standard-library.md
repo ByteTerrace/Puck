@@ -940,7 +940,7 @@ Values: `brickVideo`, `advancedBrickVideo`, `deckVideo`, `deckDeviceName`, `devi
 | Declaration | What it does |
 |---|---|
 | `mapSource(width = 256, height = 256, span = 90, body = 0, marks = [], top = 300, paint = mapPaint, dots = mapDots, level = null, center = null)` | A source, for a screen or a HUD frame, of the world from above: 'width' by 'height' pixels showing 'span' metres across, north up, round body 'body' (an entity index, 0 the first) or round 'center' when one is given. |
-| `minimapPanel(id, span = 90, size = 0.3, body = 0, marks = [], top = 300, paint = mapPaint, dots = mapDots, level = null, center = null)` | A HUD panel, for a 'hud' section's 'panels', showing the map in the window's top-right corner. |
+| `minimapPanel(id, source = mapSource(), size = 0.3)` | A HUD panel, for a 'hud' section's 'panels', showing a map in the window's top-right corner: 'source' is the map ('mapSource', a square one by default), 'size' the panel's height as a share of the window's, its width keeping it square on a 16:9 window, and 'id' the panel's. |
 
 Values: `mapPaint`, `mapDots`.
 

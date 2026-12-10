@@ -9,19 +9,20 @@ namespace Puck.World.Client;
 
 /// <summary>
 /// The <c>worldMap</c> producer: a player's minimap over the one map product (<see cref="WorldMap"/>). It derives only
-/// the ground round the body (<see cref="WorldGroundHeights"/>): a window of the world's ground lattice that holds what
-/// the map shows and a tile's margin on every side, at the column edge its settings ask (<see cref="WorldMapSettings.CellOf"/>),
-/// on a few workers beside the frame, nearest the body first, drawn again as tiles land. When the body walks near the
-/// window's edge, a window round it takes its place, reading every tile it shares with the last from the process's own
-/// tiles; when the solid field changes, only the tiles whose part of it changed are derived again. A tile a player's
-/// package carries prewarmed, or an earlier run derived, is read back. The feed's image is the part of the drawn window
-/// round its centre (its body, or a fixed centre its settings name), north up, flooded below a level a state value
-/// gives, with the live bodies its dots admit marked over it. It is painted again only when what it shows changed, so
-/// a still minimap costs a few comparisons a frame, a moving one a crop and a few dots, and neither a second view of
-/// the world. How the ground, the flood and the dots look is the settings' (<see cref="WorldMapPaint"/>,
-/// <see cref="WorldMapLevel"/>, <see cref="WorldMapDots"/>), each with a neutral default. Ground not yet derived shows
-/// the paint's void colour, and a ramp in shares runs across the heights of the first window the field filled, so
-/// moving does not shift its colours.
+/// the ground round the map's centre (<see cref="WorldGroundHeights"/>): a window of the world's ground lattice that
+/// holds what the map shows and a tile's margin on every side, at the column edge its settings ask
+/// (<see cref="WorldMapSettings.CellOf"/>), on a few workers beside the frame, nearest the centre first, drawn again as
+/// tiles land. When the centre moves near the window's edge, a window round it takes its place, reading every tile it
+/// shares with the last from the process's own tiles; when the solid field changes, only the tiles whose part of it
+/// changed are derived again. A tile a player's package carries prewarmed, or an earlier run derived, is read back.
+/// Feeds that ask for the same ground drawn alike share one window, which goes with the last of them. The feed's image
+/// is the part of the drawn window round its centre (its body, or a fixed centre its settings name), north up, flooded
+/// below a level a state value gives, with the live bodies its dots admit marked over it. It is painted again only when
+/// what it shows changed, so a still minimap costs a comparison of what it would show, a moving one a crop and a few
+/// dots, and neither a second view of the world. How the ground, the flood and the dots look is the settings'
+/// (<see cref="WorldMapPaint"/>, <see cref="WorldMapLevel"/>, <see cref="WorldMapDots"/>), each with a neutral default.
+/// Ground not yet derived shows the paint's void colour, and a ramp in shares runs across the heights of the first
+/// window the field filled, so moving does not shift its colours.
 /// </summary>
 /// <param name="client">The presentation client whose definition, query field and bodies the map reads.</param>
 public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
@@ -34,7 +35,7 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
     private static readonly TimeSpan RedrawInterval = TimeSpan.FromMilliseconds(milliseconds: 250);
 
     private readonly Lock m_gate = new();
-    // One window for each column edge, top and marks the feeds ask: feeds that ask alike share it and its drawing.
+    // The windows the open feeds read, by what each asks.
     private readonly Dictionary<WindowKey, Window> m_windows = [];
 
     /// <inheritdoc/>
@@ -99,27 +100,53 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
         return true;
     }
 
-    // The drawn window round a focus for one map's settings; null while the client holds no field yet or before the
-    // window's first tiles land. A new field, or a focus near the window's edge, starts a window round the focus and stops
-    // the derivation of the one before (WorldGroundWindow); the map already drawn stands until the new window's first
-    // drawing. A derivation that failed is kept as the feeds' fault until the next window.
-    private WorldMap? MapNow(WorldMapSettings settings, Vector3 focus, out string? fault) {
-        var key = new WindowKey(Cell: settings.CellOf(), Marks: MarksOf(settings: settings), Paint: settings.Paint, Top: settings.Top);
+    // The window a map's settings read, held for a feed until the feed hands it back.
+    private Window Acquire(WorldMapSettings settings) {
+        var cell = settings.CellOf();
+        var centre = ((settings.Center is { Count: 2 } set) ? new Vector2(x: set[0], y: set[1]) : ((Vector2?)null));
+        var key = new WindowKey(
+            Body: ((centre is null) ? settings.Body : -1),
+            Cell: cell,
+            Center: (centre ?? default),
+            Marks: MarksOf(settings: settings),
+            Paint: settings.Paint,
+            // What the map shows round its centre, each way, and a tile's room past it.
+            Reach: ((MathF.Max(x: settings.Span, y: ((settings.Span * settings.Height) / Math.Max(val1: 1, val2: settings.Width))) / 2f) + (WorldGroundHeights.TileColumns * cell)),
+            Top: settings.Top
+        );
 
         lock (m_gate) {
             if (!m_windows.TryGetValue(key: key, value: out var window)) {
-                var made = new Window();
+                var made = new Window(key: key);
 
-                made.Landed = (heights, cancel) => Landed(cancel: cancel, heights: heights, key: key, window: made);
+                made.Landed = (heights, cancel) => Landed(cancel: cancel, heights: heights, window: made);
                 window = made;
                 m_windows.Add(key: key, value: window);
             }
+            window.Feeds++;
+
+            return window;
+        }
+    }
+    // Hands a feed's window back. The last feed to leave stops its derivation and drops its drawing.
+    private void Release(Window window) {
+        lock (m_gate) {
+            if (--window.Feeds > 0) { return; }
+            _ = m_windows.Remove(key: window.Key);
+            window.Map = null;
+            window.Ground.Dispose();
+        }
+    }
+    // A window's drawing round a focus; null while the client holds no field yet or before the window's first tiles
+    // land. A new field, or a focus near the window's edge, starts a window round the focus and stops the derivation of
+    // the one before (WorldGroundWindow); the map already drawn stands until the new window's first drawing. A
+    // derivation that failed is kept as the feeds' fault until the next window.
+    private WorldMap? MapNow(Window window, Vector3 focus, out string? fault) {
+        lock (m_gate) {
             if (client.StaticField is { } field) {
-                // What the map shows round the body, each way, and a tile's room past it; a window round the body takes
-                // its place once the body has walked half a tile.
-                var tile = (WorldGroundHeights.TileColumns * key.Cell);
-                var reach = new WorldGroundReach(Bottom: Bottom, Cell: key.Cell, Top: key.Top,
-                    Reach: ((MathF.Max(x: settings.Span, y: ((settings.Span * settings.Height) / Math.Max(val1: 1, val2: settings.Width))) / 2f) + tile), Slack: (tile / 2f));
+                var key = window.Key;
+                // A window round the focus takes this one's place once the focus has walked half a tile.
+                var reach = new WorldGroundReach(Bottom: Bottom, Cell: key.Cell, Top: key.Top, Reach: key.Reach, Slack: ((WorldGroundHeights.TileColumns * key.Cell) / 2f));
                 var fresh = !ReferenceEquals(objA: field, objB: window.Ground.Field);
 
                 window.Definition = client.Definition;
@@ -136,8 +163,9 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
     }
     // Draws a window's ground as its tiles land, at most every RedrawInterval, and once when the last has. The first
     // window a field fills fixes the colours' heights.
-    private void Landed(Window window, WindowKey key, WorldGroundHeights heights, CancellationToken cancel) {
+    private void Landed(Window window, WorldGroundHeights heights, CancellationToken cancel) {
         var grid = heights.Grid;
+        var key = window.Key;
         var request = new WorldMapRequest(Marks: key.Marks, MaxX: (grid.MinX + (grid.Width * grid.Cell)), MaxZ: (grid.MinZ + (grid.Height * grid.Cell)), MinX: grid.MinX, MinZ: grid.MinZ, Paint: key.Paint, Scatter: false, Top: key.Top);
         (float Low, float High)? ramp;
         WorldDefinition? definition;
@@ -176,15 +204,19 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
         return marks;
     }
 
-    // What a window is shared by: the column edge, top and marks of the feeds that read it.
-    private readonly record struct WindowKey(float Cell, float Top, WorldMapMarks Marks, WorldMapPaint? Paint);
+    // What a window is shared by. The ground the feeds that read it ask: its column edge and top, how far it reaches,
+    // and what it follows, a body (by index) or, when Body is -1, a fixed centre. And how it is drawn: its marks and
+    // its paint, which compares by value, so a document installed again finds the window it had.
+    private readonly record struct WindowKey(float Cell, float Top, float Reach, int Body, Vector2 Center, WorldMapMarks Marks, WorldMapPaint? Paint);
     // One window's state: the ground window it follows and what its landings call, when its drawing was last started
-    // (a Stopwatch timestamp, exchanged between the derivation's threads), and, guarded by the producer's gate, the
-    // definition its marks are drawn from, its latest drawing and the heights its colours run across.
-    private sealed class Window {
+    // (a Stopwatch timestamp, exchanged between the derivation's threads), and, guarded by the producer's gate, how many
+    // feeds hold it, the definition its marks are drawn from, its latest drawing and the heights its colours run across.
+    private sealed class Window(WindowKey key) {
         public readonly WorldGroundWindow Ground = new();
+        public readonly WindowKey Key = key;
         public Action<WorldGroundHeights, CancellationToken>? Landed;
         public long Drawn;
+        public int Feeds;
         public WorldDefinition? Definition;
         public WorldMap? Map;
         public (float Low, float High)? Ramp;
@@ -197,16 +229,21 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
         producer: WorldImageProducerSettings.WorldMapId,
         width: settings.Width
     ) {
-        // The slot of a body whose cell in the dots' row has not been looked up yet.
-        private const int Unread = -2;
         // The ring round the map's own body and the line of its heading.
         private const uint Ring = 0xFFFFFFFFu;
+        // How long the line of the viewer's heading is, in image pixels.
+        private const float HeadingLength = 10f;
+        // The steps to the radian a heading is drawn at.
+        private const float HeadingSteps = 64f;
+
+        // A mark the image shows: the pixel it falls in, its colour as an index of the dots' colours, and, for the map's
+        // own body, its heading in HeadingSteps to the radian.
+        private readonly record struct Mark(int X, int Y, int Colour, bool Viewer, int Heading);
 
         private readonly WorldMapProducer m_owner = owner;
         private readonly WorldMapSettings m_settings = settings;
         // The state the image reads: the dots' row and the level's source.
         private readonly WorldStateLease m_reads = new();
-        private readonly int[] m_columns = new int[settings.Width];
         private readonly uint[] m_dotColors = [.. ((settings.Dots?.Colors is { Count: > 0 } colors) ? colors : [WorldMapDots.NeutralColor]).Select(selector: static color => Colour(color: color, fallback: WorldMapDots.NeutralColor))];
         private readonly float m_dotRadius = (settings.Dots ?? WorldMapDots.Neutral).Radius;
         private readonly uint m_flood = Colour(color: settings.Level?.Color, fallback: WorldMapPaint.NeutralVoid);
@@ -214,31 +251,46 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
         private readonly int m_floodShare = ((int)MathF.Round(x: (Math.Clamp(max: 1f, min: 0f, value: (settings.Level?.Share ?? 1f)) * 256f)));
         private readonly uint m_void = Colour(color: settings.Paint?.Void, fallback: WorldMapPaint.NeutralVoid);
 
-        private int[] m_dotSlots = [];
-        private WorldMap.Canvas? m_marks;
-        // What the pixels hold: nothing but the void colour, or a drawing and the signature of what was marked over it.
-        private bool m_blank;
+        // What the image shows, as last painted and as this frame asks: the map column each image column reads and the
+        // map row each image row reads (-1 outside the map), the level and the marks. The image is painted from exactly
+        // these and painted again only when one of them differs, so records that compare equal are equal images.
+        private int[] m_columns = new int[settings.Width];
+        private int[] m_columnsAsked = new int[settings.Width];
+        private int[] m_rows = new int[settings.Height];
+        private int[] m_rowsAsked = new int[settings.Height];
+        private Mark[] m_marks = [];
+        private Mark[] m_marksAsked = [];
+        private int m_markCount;
+        private float m_level;
+        // The drawing the pixels were cropped from; null while they hold nothing but the void colour.
         private WorldMap? m_shown;
-        private int m_painted;
+        private bool m_blank;
+
+        // Each body's key in the dots' row and the reference that names its cell, spelled once. The slot itself is the
+        // lease's to keep: it hands its slots back when the mirror installs a document.
+        private (string Key, string Reference)[] m_dotCells = [];
+        private Window? m_window = owner.Acquire(settings: settings);
+        private WorldMap.Canvas? m_canvas;
         private string? m_fault;
 
         public override string? Fault => m_fault;
 
         protected override bool Paint(ulong tick) {
-            var centre = ((m_settings.Center is { Count: 2 } set) ? new Vector3(x: set[0], y: 0f, z: set[1]) : m_owner.Client.Position(index: m_settings.Body));
-            var map = m_owner.MapNow(fault: out m_fault, focus: centre, settings: m_settings);
+            if (m_window is not { } window) { return false; }
+            var centre = ((window.Key.Body < 0) ? new Vector3(x: window.Key.Center.X, y: 0f, z: window.Key.Center.Y) : m_owner.Client.Position(index: window.Key.Body));
+            var map = m_owner.MapNow(fault: out m_fault, focus: centre, window: window);
 
             return Draw(centre: centre, map: map);
         }
         /// <inheritdoc/>
         protected override void Dispose(bool disposing) {
-            if (disposing) { m_reads.Release(); }
+            if (!disposing) { return; }
+            m_reads.Release();
+            if (Interlocked.Exchange(location1: ref m_window, value: null) is { } window) { m_owner.Release(window: window); }
         }
 
         // The image: the part of the drawn window round the centre, the nearest map column to each image pixel and its
-        // ground flooded where it lies under the level, then each live body the dots admit and the map's own body as a
-        // ringed dot with its heading. It is painted again only when something it shows changed: the drawing, the
-        // columns under its corner (by a quarter column), the level (by a centimetre) or a mark (by a pixel).
+        // ground flooded where it lies under the level (read to the centimetre), then each mark.
         private bool Draw(WorldMap? map, Vector3 centre) {
             var (width, height) = (m_settings.Width, m_settings.Height);
             var client = m_owner.Client;
@@ -251,44 +303,13 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
 
                 return true;
             }
-            if (!ReferenceEquals(objA: m_reads.Mirror, objB: client.StateMirror)) {
-                m_reads.Bind(bodyIndex: -1, mirror: client.StateMirror);
-                Array.Fill(array: m_dotSlots, value: Unread);
-            }
+            // A reference keyed by $body reads the map's own body's cell.
+            if (!ReferenceEquals(objA: m_reads.Mirror, objB: client.StateMirror)) { m_reads.Bind(bodyIndex: m_settings.Body, mirror: client.StateMirror); }
 
             var metres = (m_settings.Span / width);
             var step = (metres / map.Cell);
             var corner = map.PixelOf(point: new Vector3(x: (centre.X - ((width / 2f) * metres)), y: 0f, z: (centre.Z - ((height / 2f) * metres))));
-            var level = (((m_settings.Level is { } flood) && m_reads.TryNumber(reference: flood.Source, truth: false, value: out var read)) ? read : float.NegativeInfinity);
-            var viewer = ((m_settings.Dots ?? WorldMapDots.Neutral).Viewer == WorldMapDots.Arrow);
-            var signature = new HashCode();
-
-            signature.Add(value: MathF.Floor(x: (corner.X * 4f)));
-            signature.Add(value: MathF.Floor(x: (corner.Y * 4f)));
-            signature.Add(value: MathF.Round(x: (level * 100f)));
-            for (var index = 0; (index < client.EntityCapacity); index++) {
-                if (!client.IsActive(index: index)) { continue; }
-                var own = (index == m_settings.Body);
-                var group = GroupOf(index: index);
-
-                if (own ? !viewer : (group < 0)) { continue; }
-                var at = Place(centre: centre, metres: metres, point: client.Position(index: index));
-
-                signature.Add(value: index);
-                signature.Add(value: group);
-                signature.Add(value: ((int)MathF.Floor(x: at.X)));
-                signature.Add(value: ((int)MathF.Floor(x: at.Y)));
-                if (own) { signature.Add(value: ((int)MathF.Round(x: (Heading(index: index) * 64f)))); }
-            }
-
-            var painted = signature.ToHashCode();
-
-            if (ReferenceEquals(objA: map, objB: m_shown) && (painted == m_painted)) { return false; }
-            (m_blank, m_shown, m_painted) = (false, map, painted);
-
-            var source = MemoryMarshal.Cast<byte, uint>(span: map.Rgba.AsSpan());
-            var heights = map.Ground.Heights;
-            var columns = m_columns;
+            var (columns, rows) = (m_columnsAsked, m_rowsAsked);
 
             for (var x = 0; (x < width); x++) {
                 var column = ((int)MathF.Floor(x: (corner.X + (x * step))));
@@ -297,13 +318,34 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
             }
             for (var y = 0; (y < height); y++) {
                 var row = ((int)MathF.Floor(x: (corner.Y + (y * step))));
+
+                rows[y] = ((((uint)row) < ((uint)map.Height)) ? row : -1);
+            }
+
+            var level = (((m_settings.Level is { } flood) && m_reads.TryNumber(reference: flood.Source, truth: false, value: out var read) && float.IsFinite(f: read))
+                ? (MathF.Round(x: (read * 100f)) / 100f)
+                : float.NegativeInfinity
+            );
+            var count = Gather(centre: centre, metres: metres);
+
+            if (ReferenceEquals(objA: map, objB: m_shown) && (level == m_level) && columns.AsSpan().SequenceEqual(other: m_columns) && rows.AsSpan().SequenceEqual(other: m_rows) &&
+                m_marksAsked.AsSpan(start: 0, length: count).SequenceEqual(other: m_marks.AsSpan(start: 0, length: m_markCount))) { return false; }
+            (m_columns, m_columnsAsked) = (m_columnsAsked, m_columns);
+            (m_rows, m_rowsAsked) = (m_rowsAsked, m_rows);
+            (m_marks, m_marksAsked) = (m_marksAsked, m_marks);
+            (m_blank, m_shown, m_level, m_markCount) = (false, map, level, count);
+
+            var source = MemoryMarshal.Cast<byte, uint>(span: map.Rgba.AsSpan());
+            var heights = map.Ground.Heights;
+
+            for (var y = 0; (y < height); y++) {
                 var line = target.Slice(start: (y * width), length: width);
 
-                if (((uint)row) >= ((uint)map.Height)) {
+                if (rows[y] < 0) {
                     line.Fill(value: m_void);
                     continue;
                 }
-                var from = (row * map.Width);
+                var from = (rows[y] * map.Width);
 
                 for (var x = 0; (x < width); x++) {
                     var column = columns[x];
@@ -320,31 +362,53 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
                 }
             }
             // The marks, on the one canvas every map mark is drawn on, over this image's own pixels.
-            var marks = (m_marks ??= new WorldMap.Canvas(blueFirst: true, height: height, pixels: Pixels, width: width));
+            var canvas = (m_canvas ??= new WorldMap.Canvas(blueFirst: true, height: height, pixels: Pixels, width: width));
+
+            foreach (var mark in m_marks.AsSpan(start: 0, length: count)) {
+                var at = new Vector2(x: (mark.X + 0.5f), y: (mark.Y + 0.5f));
+
+                if (!mark.Viewer) {
+                    canvas.Disc(center: at, color: m_dotColors[mark.Colour], radius: m_dotRadius);
+                    continue;
+                }
+                var turn = (mark.Heading / HeadingSteps);
+
+                canvas.Line(color: Ring, from: at, thick: true, to: (at + (new Vector2(x: MathF.Sin(x: turn), y: -MathF.Cos(x: turn)) * HeadingLength)));
+                canvas.Disc(center: at, color: Ring, radius: (m_dotRadius + 2f));
+                canvas.Disc(center: at, color: m_dotColors[mark.Colour], radius: (m_dotRadius + 0.5f));
+            }
+
+            return true;
+        }
+        // Gathers the marks this frame asks into the asked record and returns how many: each live body the dots admit
+        // whose dot touches the image, then the map's own body as a ringed dot with its heading, last so it lies over
+        // the rest.
+        private int Gather(Vector3 centre, float metres) {
+            var client = m_owner.Client;
+            var count = 0;
 
             for (var index = 0; (index < client.EntityCapacity); index++) {
                 if ((index == m_settings.Body) || !client.IsActive(index: index)) { continue; }
                 var group = GroupOf(index: index);
 
-                if (group < 0) { continue; }
-                var other = client.Position(index: index);
-
-                marks.Disc(center: Place(centre: centre, metres: metres, point: other), color: m_dotColors[group], radius: m_dotRadius);
+                if (group >= 0) { Add(colour: group, heading: 0, index: index, reach: (m_dotRadius + 1f), viewer: false); }
             }
-            if (viewer && client.IsActive(index: m_settings.Body)) {
-                var at = Place(centre: centre, metres: metres, point: client.Position(index: m_settings.Body));
-                var turn = Heading(index: m_settings.Body);
-
-                marks.Line(color: Ring, from: at, thick: true, to: (at + (new Vector2(x: MathF.Sin(x: turn), y: -MathF.Cos(x: turn)) * 10f)));
-                marks.Disc(center: at, color: Ring, radius: (m_dotRadius + 2f));
-                marks.Disc(center: at, color: m_dotColors[Math.Max(val1: 0, val2: GroupOf(index: m_settings.Body))], radius: (m_dotRadius + 0.5f));
+            if (((m_settings.Dots ?? WorldMapDots.Neutral).Viewer == WorldMapDots.Arrow) && client.IsActive(index: m_settings.Body)) {
+                Add(colour: Math.Max(val1: 0, val2: GroupOf(index: m_settings.Body)), heading: ((int)MathF.Round(x: (Heading(index: m_settings.Body) * HeadingSteps))), index: m_settings.Body,
+                    reach: (m_dotRadius + HeadingLength), viewer: true);
             }
 
-            return true;
+            return count;
+
+            void Add(int index, int colour, bool viewer, int heading, float reach) {
+                var point = client.Position(index: index);
+                var at = new Vector2(x: (((point.X - centre.X) / metres) + (m_settings.Width / 2f)), y: (((point.Z - centre.Z) / metres) + (m_settings.Height / 2f)));
+
+                if ((at.X < -reach) || (at.Y < -reach) || (at.X > (m_settings.Width + reach)) || (at.Y > (m_settings.Height + reach))) { return; }
+                if (count == m_marksAsked.Length) { Array.Resize(array: ref m_marksAsked, newSize: Math.Max(val1: 16, val2: (count * 2))); }
+                m_marksAsked[count++] = new Mark(Colour: colour, Heading: heading, Viewer: viewer, X: ((int)MathF.Floor(x: at.X)), Y: ((int)MathF.Floor(x: at.Y)));
+            }
         }
-        // Where a world point lies in the image, in pixels from its top-left corner.
-        private Vector2 Place(Vector3 point, Vector3 centre, float metres) =>
-            new(x: (((point.X - centre.X) / metres) + (m_settings.Width / 2f)), y: (((point.Z - centre.Z) / metres) + (m_settings.Height / 2f)));
         // A body's heading in radians clockwise from north (-Z), as the image turns.
         private float Heading(int index) {
             var forward = Vector3.Transform(rotation: m_owner.Client.Orientation(index: index), value: -Vector3.UnitZ);
@@ -352,37 +416,28 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
             return MathF.Atan2(y: forward.X, x: -forward.Z);
         }
         // The colour a body's dot takes, as an index of the dots' colours, or -1 when the dots leave it off the map: its
-        // number in the dots' row, read at the cell its index keys. Each body's slot is found once and kept.
+        // number in the dots' row, read at the cell its index keys.
         private int GroupOf(int index) {
             if (m_settings.Dots?.Row is not { } row) { return 0; }
-            if (index >= m_dotSlots.Length) {
-                var held = m_dotSlots.Length;
+            if (index >= m_dotCells.Length) { Array.Resize(array: ref m_dotCells, newSize: Math.Max(val1: (index + 1), val2: (m_dotCells.Length * 2))); }
+            ref var cell = ref m_dotCells[index];
 
-                Array.Resize(array: ref m_dotSlots, newSize: Math.Max(val1: (index + 1), val2: (held * 2)));
-                Array.Fill(array: m_dotSlots, count: (m_dotSlots.Length - held), startIndex: held, value: Unread);
-            }
-            if (m_dotSlots[index] == Unread) {
+            if (cell.Key is null) {
                 var key = index.ToString(provider: CultureInfo.InvariantCulture);
 
-                m_dotSlots[index] = m_reads.Slot(key: key, row: row, source: $"{row}.{key}", target: true);
+                cell = (key, $"{row}.{key}");
             }
 
-            return ((m_reads.TryNumber(slot: m_dotSlots[index], value: out var number) && (number >= 0.5f))
+            return ((m_reads.TryNumber(slot: m_reads.Slot(key: cell.Key, row: row, source: cell.Reference, target: true), value: out var number) && (number >= 0.5f))
                 ? (Math.Min(val1: ((int)MathF.Round(x: number)), val2: m_dotColors.Length) - 1)
                 : -1
             );
         }
         // A pixel of ground under the level, leant to the level's colour by its share.
-        private uint Flooded(uint pixel) {
-            var share = m_floodShare;
-            var blue = Lean(from: (pixel & 0xFFu), to: (m_flood & 0xFFu));
-            var green = Lean(from: ((pixel >> 8) & 0xFFu), to: ((m_flood >> 8) & 0xFFu));
-            var red = Lean(from: ((pixel >> 16) & 0xFFu), to: ((m_flood >> 16) & 0xFFu));
-
-            return (0xFF000000u | (red << 16) | (green << 8) | blue);
-
-            uint Lean(uint from, uint to) => ((uint)(((int)from) + (((((int)to) - ((int)from)) * share) >> 8)));
-        }
+        private uint Flooded(uint pixel) => (0xFF000000u |
+            (WorldMap.Lean(from: ((pixel >> 16) & 0xFFu), share: m_floodShare, to: ((m_flood >> 16) & 0xFFu)) << 16) |
+            (WorldMap.Lean(from: ((pixel >> 8) & 0xFFu), share: m_floodShare, to: ((m_flood >> 8) & 0xFFu)) << 8) |
+            WorldMap.Lean(from: (pixel & 0xFFu), share: m_floodShare, to: (m_flood & 0xFFu)));
         // An authored colour as 0xFFRRGGBB, which is also the image's packed pixel (WorldMap.Pack).
         private static uint Colour(string? color, string fallback) => WorldMap.Pack(color: WorldMap.ColorOf(fallback: fallback, value: color));
     }

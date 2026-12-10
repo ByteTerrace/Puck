@@ -3,6 +3,8 @@ using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+using Puck.Maths;
+
 namespace Puck.World;
 
 /// <summary>The settings of the <c>testPattern</c> producer: the deterministic animated test pattern, rendered from the
@@ -40,6 +42,16 @@ public sealed record WorldMapPaint(IReadOnlyList<WorldMapStop>? Ramp = null, boo
     public const string NeutralSteep = "#6C6C6C";
     /// <summary>The void colour a paint with none takes.</summary>
     public const string NeutralVoid = "#18181A";
+
+    /// <summary>Tests equality over the authored members, the ramp compared stop by stop, so two paints a document
+    /// spells alike are one paint to whatever keys a drawing by it.</summary>
+    /// <param name="other">The other paint.</param>
+    /// <returns><see langword="true"/> when both paints draw the same ground alike.</returns>
+    public bool Equals(WorldMapPaint? other) =>
+        ((other is not null) && (Metres == other.Metres) && (Steep == other.Steep) && (SteepShare == other.SteepShare) && (Void == other.Void) && (Contour == other.Contour) &&
+            (ContourShare == other.ContourShare) && (Relief == other.Relief) && SequenceEqualityComparer<WorldMapStop>.Instance.Equals(x: Ramp, y: other.Ramp));
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(value1: Metres, value2: Steep, value3: SteepShare, value4: Void, value5: Contour, value6: ContourShare, value7: Relief, value8: (Ramp?.Count ?? -1));
 }
 /// <summary>How a world map marks the live bodies over its ground.</summary>
 /// <param name="Row">A state row keyed by body index whose number sorts each body: zero or less (or no cell) leaves the

@@ -328,7 +328,11 @@ public static class WorldImageProducerVocabulary {
             }
             if (settings.Paint is { } paint) { CheckPaint(errors: errors, paint: paint, path: $"{path}.paint"); }
             if (settings.Dots is { } dots) {
-                if (dots.Row is { Length: 0 }) { errors.Add(item: $"{path}.dots.row must name a state row keyed by body index, or be left out."); }
+                if (dots.Row is { Length: 0 }) {
+                    errors.Add(item: $"{path}.dots.row must name a state row keyed by body index, or be left out.");
+                } else if (dots.Row is { } row) {
+                    CheckNumberRow(definition: definition, errors: errors, path: $"{path}.dots.row", reference: row, row: row);
+                }
                 if ((dots.Colors is { } colors) && ((colors.Count == 0) || (colors.Count > WorldMapDots.MaxColors))) {
                     errors.Add(item: $"{path}.dots.colors must hold 1 to {WorldMapDots.MaxColors} colours.");
                 }
@@ -341,8 +345,10 @@ public static class WorldImageProducerVocabulary {
                 }
             }
             if (settings.Level is { } level) {
-                if (!StateBinding.TryParse(binding: out _, token: level.Source)) {
+                if (!StateBinding.TryParse(binding: out var source, token: level.Source)) {
                     errors.Add(item: $"{path}.level.source '{level.Source}' is not a state reference of the form state.<row>[.<key>].");
+                } else {
+                    CheckNumberRow(definition: definition, errors: errors, path: $"{path}.level.source", reference: level.Source, row: source.Row);
                 }
                 CheckColor(color: level.Color, errors: errors, path: $"{path}.level.color");
                 CheckShare(errors: errors, path: $"{path}.level.share", share: level.Share);
@@ -369,6 +375,17 @@ public static class WorldImageProducerVocabulary {
             CheckShare(errors: errors, path: $"{path}.contourShare", share: paint.ContourShare);
             CheckShare(errors: errors, path: $"{path}.relief", share: paint.Relief);
             if (!float.IsFinite(f: paint.Contour)) { errors.Add(item: $"{path}.contour must be a finite height in metres."); }
+        }
+        // A map reads a row as a number: one that names no row, or a row that holds none, would draw nothing and say
+        // nothing.
+        private static void CheckNumberRow(WorldDefinition definition, string row, string reference, string path, List<string> errors) {
+            var named = definition.State.FirstOrDefault(predicate: candidate => (candidate.Name.Value == row));
+
+            if (named is null) {
+                errors.Add(item: $"{path} '{reference}' names no state row '{row}'.");
+            } else if (named.Kind is not (CellKind.Int or CellKind.Fixed or CellKind.Bool)) {
+                errors.Add(item: $"{path} '{reference}' requires an Int, Fixed or Bool row, not {named.Kind}.");
+            }
         }
         private static void CheckColor(string? color, string path, List<string> errors) {
             if (!HexColor.TryParse(color: out _, value: color)) { errors.Add(item: $"{path} '{color}' is not an opaque colour of the form #RRGGBB."); }

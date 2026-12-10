@@ -65,9 +65,6 @@ public enum WorldMapMarks {
 /// function of the definition, the request and the bodies, so the same world maps to the same image on every machine.
 /// </summary>
 public sealed class WorldMap {
-    // The ground no body can stand on: past this slope the walker kit refuses a step.
-    private const float WalkableDegrees = 46f;
-
     private static readonly Vector3 Light = Vector3.Normalize(value: new Vector3(x: -1f, y: 1.6f, z: -1f));
     private static readonly uint[] Palette = [
         0xFF4FB3E8u, 0xFF3CC08Au, 0xFFE8735Au, 0xFFF4EAC8u, 0xFFB86BE0u, 0xFF6E8CF0u,
@@ -224,7 +221,7 @@ public sealed class WorldMap {
         var canvas = new Canvas(height: height, width: width);
         var legend = new List<string>();
 
-        Relief(canvas: canvas, cell: cell, heights: heights, palette: new GroundPaint(paint: (request.Paint ?? WorldMapPaint.Neutral)), ramp: ramp);
+        Relief(canvas: canvas, cell: cell, heights: heights, palette: new GroundPaint(paint: (request.Paint ?? WorldMapPaint.Neutral)), ramp: ramp, walkableDegrees: definition.Collision.MaxSlopeDegrees);
         if (request.Field is { } field) { TintByField(canvas: canvas, definition: definition, field: field, grid: ground.Grid, heights: heights, legend: legend); }
 
         var map = new WorldMap(cell: cell, ground: ground, height: height, legend: legend, request: request, rgba: canvas.Pixels, width: width);
@@ -291,15 +288,16 @@ public sealed class WorldMap {
     }
 
     // The ground's paint (WorldMapPaint): its ramp's colour at each column's height, leant to the steep colour where too
-    // steep to walk, shaded by its slope to a light from the north-west, darkened along each contour, and the void
-    // colour where no ground answers.
-    private static void Relief(Canvas canvas, float[] heights, float cell, (float Low, float High)? ramp, GroundPaint palette) {
+    // steep to stand on (past the world's own walkable slope, WorldCollision.MaxSlopeDegrees), shaded by its slope to a
+    // light from the north-west, darkened along each contour, and the void colour where no ground answers. A world that
+    // authors no walkable slope grounds nothing, so its map marks no ground steep.
+    private static void Relief(Canvas canvas, float[] heights, float cell, (float Low, float High)? ramp, GroundPaint palette, float walkableDegrees) {
         var (low, high) = (ramp ?? (RampOf(heights: heights) ?? (0f, 1f)));
         var range = MathF.Max(x: (high - low), y: 0.001f);
         var step = ((palette.Contour > 0f) ? palette.Contour : ((range > 40f) ? 5f : 2f));
         var contours = (palette.Contour >= 0f);
         // A slope past the walkable angle is a normal whose rise is under that angle's cosine: no arc cosine a column.
-        var walkable = MathF.Cos(x: float.DegreesToRadians(degrees: WalkableDegrees));
+        var walkable = ((walkableDegrees > 0f) ? MathF.Cos(x: float.DegreesToRadians(degrees: walkableDegrees)) : -1f);
         var (ambient, lit) = ((1f - (0.75f * palette.Relief)), palette.Relief);
         var contour = (1f - palette.ContourShare);
 
@@ -479,11 +477,10 @@ public sealed class WorldMap {
     private static ParallelOptions Workers(WorldMapRequest request) => new() { MaxDegreeOfParallelism = Math.Clamp(value: request.Workers, min: 1, max: Environment.ProcessorCount) };
     // A colour as the canvas takes it, 0xFFRRGGBB: also the packed pixel of an image whose bytes run blue, green, red,
     // alpha.
-    internal static uint Pack(Vector3 color) {
-        var c = (Vector3.Clamp(value1: color, min: Vector3.Zero, max: Vector3.One) * 255f);
-
-        return 0xFF000000u | (((uint)c.X) << 16) | (((uint)c.Y) << 8) | ((uint)c.Z);
-    }
+    internal static uint Pack(Vector3 color) =>
+        0xFF000000u | (((uint)VectorFunctions.ToUnorm8(value: color.X)) << 16) | (((uint)VectorFunctions.ToUnorm8(value: color.Y)) << 8) | VectorFunctions.ToUnorm8(value: color.Z);
+    // One colour channel leant from one value to another by a share in 256ths: the one blend every map pixel takes.
+    internal static uint Lean(uint from, uint to, int share) => ((uint)(((int)from) + (((((int)to) - ((int)from)) * share) >> 8)));
     // An authored map colour's red, green and blue. The document's validator has refused a colour that does not parse,
     // so one met here takes the fallback rather than stopping a frame.
     internal static Vector3 ColorOf(string? value, string fallback) {
@@ -513,13 +510,12 @@ public sealed class WorldMap {
         public void Blend(int column, int row, uint color, float share) {
             if ((((uint)column) >= ((uint)Width)) || (((uint)row) >= ((uint)Height)) || (share <= 0f)) { return; }
             var at = (((row * Width) + column) * 4);
+            var part = ((int)MathF.Round(x: (MathF.Min(x: share, y: 1f) * 256f)));
 
-            Mix(to: (at + m_red), over: ((color >> 16) & 0xFFu));
-            Mix(to: (at + 1), over: ((color >> 8) & 0xFFu));
-            Mix(to: (at + m_blue), over: (color & 0xFFu));
+            Pixels[(at + m_red)] = ((byte)Lean(from: Pixels[(at + m_red)], share: part, to: ((color >> 16) & 0xFFu)));
+            Pixels[(at + 1)] = ((byte)Lean(from: Pixels[(at + 1)], share: part, to: ((color >> 8) & 0xFFu)));
+            Pixels[(at + m_blue)] = ((byte)Lean(from: Pixels[(at + m_blue)], share: part, to: (color & 0xFFu)));
             Pixels[(at + 3)] = 0xFF;
-
-            void Mix(int to, uint over) => Pixels[to] = ((byte)MathF.Round(x: ((Pixels[to] * (1f - share)) + (over * share))));
         }
         public void Disc(Vector2 center, uint color, float radius, float share = 1f) {
             var reach = ((int)MathF.Ceiling(x: radius));

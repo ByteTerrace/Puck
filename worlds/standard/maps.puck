@@ -2,7 +2,8 @@
 // panel over it, and the standard's choices for how a map looks. It emits no document.
 //
 // The engine's producer paints a neutral grey relief and marks every live body with a white dot; everything a map
-// looks like is authored (reference/world-vocabulary: the worldMap producer's settings):
+// looks like is authored in the producer's settings (the engine's `WorldMapSettings`; reference/cli's `puck map`
+// draws a world in the same paint):
 //
 //   paint   the ground: a colour ramp by height (`ramp`, in shares of the heights drawn, or in metres with `metres`),
 //           the colour steep ground leans to (`steep`, `steepShare`), the colour where no ground answers (`void`),
@@ -58,42 +59,15 @@ function mapSource(
 let flooded = (level == null) ? settings : settings with { level: level } in
 producer(id: "worldMap", settings: (center == null) ? flooded : flooded with { center: center })
 
-// A HUD panel, for a `hud` section's `panels`, showing the map in the window's top-right corner. `size` is the panel's
-// height as a share of the window's; its width keeps it square on a 16:9 window. The other arguments are `mapSource`'s.
-// `id` is the panel's.
-function minimapPanel(
-  id,
-  span = 90,
-  size = 0.3,
-  body = 0,
-  marks = [],
-  top = 300,
-  paint = mapPaint,
-  dots = mapDots,
-  level = null,
-  center = null
-) = {
+// A HUD panel, for a `hud` section's `panels`, showing a map in the window's top-right corner: `source` is the map
+// (`mapSource`, a square one by default), `size` the panel's height as a share of the window's, its width keeping it
+// square on a 16:9 window, and `id` the panel's.
+function minimapPanel(id, source = mapSource(), size = 0.3) = {
   id: id
   rect { x: (0.98 - ((size * 9) / 16)), y: 0.04, width: ((size * 9) / 16), height: size }
   layer: Over
   style: Panel
   elements [
-    {
-      id: "map"
-      kind: Frame
-      rect { x: 0, y: 0, width: 1, height: 1 }
-      style: Primary
-      source: mapSource(
-        span: span,
-        body: body,
-        marks: marks,
-        top: top,
-        paint: paint,
-        dots: dots,
-        level: level,
-        center: center
-      )
-      radius: 8
-    }
+    { id: "map", kind: Frame, rect { x: 0, y: 0, width: 1, height: 1 }, style: Primary, source: source, radius: 8 }
   ]
 }

@@ -2447,7 +2447,8 @@ puck map worlds/debug/labs/highland.puck --output .claude/scratch/highland.png -
 
 - **The ground** is the world's presentation query field (the solid scene a camera, a probe and a pick ask), as its
   ground query answers it, coloured by height, shaded by a light from the north-west, lined with contours and leant
-  to a steep colour where it is too steep to walk. The colours are a paint (`WorldMapPaint`): the tools draw a world
+  to a steep colour where it is steeper than the world's own walkable slope (`collision.maxSlopeDegrees`; a world that
+  authors none marks no ground steep). The colours are a paint (`WorldMapPaint`): the tools draw a world
   in the paint of the first map it shows itself (a `worldMap` source's `paint` setting), and a world that shows none
   in the engine's neutral grey relief.
 - **The producer's settings** carry the rest of a map's look, each with a neutral default: `paint` (the ramp by

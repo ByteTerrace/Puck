@@ -36,10 +36,11 @@ function tideMapDots(row, colors) = { row: row, colors: colors, radius: 2.5 }
 // The panel: the whole shore, `shoreHalf` each way from its middle and a little of the sea round it.
 function tideMinimap(row, colors) = minimapPanel(
   id: "tide-minimap",
-  span: ((2 * shoreHalf) + 8),
-  size: 0.3,
-  center: [0, 0],
-  paint: tideMapPaint,
-  level: tideMapLevel,
-  dots: tideMapDots(row, colors)
+  source: mapSource(
+    span: ((2 * shoreHalf) + 8),
+    center: [0, 0],
+    paint: tideMapPaint,
+    level: tideMapLevel,
+    dots: tideMapDots(row, colors)
+  )
 )
