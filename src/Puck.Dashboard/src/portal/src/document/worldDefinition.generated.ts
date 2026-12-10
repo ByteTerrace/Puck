@@ -1688,7 +1688,7 @@ export type CreationDocument = {
    */
   effectors?: (CreationEffectorDocument | null)[] | null;
   /**
-   * The bounded participating volumes (null = none), at most MaxVolumes — see VolumeDocument. Each rides the creation root's or a named shape's dynamic slot; a static placement bakes its frame in. Presentation-only: no distance field, no collider.
+   * The bounded participating volumes (null = none), any number — see VolumeDocument. Every placement's and body's are candidates for one frame's volume table, which holds the MaxVolumes live ones the views see nearest. Each rides the creation root's or a named shape's dynamic slot; a static placement bakes its frame in. Presentation-only: no distance field, no collider.
    */
   volumes?: (VolumeDocument | null)[] | null;
   /**

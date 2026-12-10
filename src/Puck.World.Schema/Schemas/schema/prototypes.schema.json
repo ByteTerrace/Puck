@@ -1543,7 +1543,7 @@
             "default": null
           },
           "volumes": {
-            "description": "The bounded participating volumes (null = none), at most MaxVolumes \u2014 see VolumeDocument. Each rides the creation root\u0027s or a named shape\u0027s dynamic slot; a static placement bakes its frame in. Presentation-only: no distance field, no collider.",
+            "description": "The bounded participating volumes (null = none), any number \u2014 see VolumeDocument. Every placement\u0027s and body\u0027s are candidates for one frame\u0027s volume table, which holds the MaxVolumes live ones the views see nearest. Each rides the creation root\u0027s or a named shape\u0027s dynamic slot; a static placement bakes its frame in. Presentation-only: no distance field, no collider.",
             "type": [
               "array",
               "null"

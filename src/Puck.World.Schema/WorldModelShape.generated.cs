@@ -6282,6 +6282,7 @@ public static partial class WorldModelShape {
                 M("rig", typeof(global::System.Object), typeof(global::Puck.World.WorldPrototype), "Rig", None),
                 M("engineDocument", typeof(global::Puck.World.Authoring.CreationDocument), typeof(global::Puck.World.WorldPrototype), "EngineDocument", None),
                 M("canonicalHash", typeof(global::System.String), typeof(global::Puck.World.WorldPrototype), "CanonicalHash", None),
+                M("fieldKey", typeof(global::System.String), typeof(global::Puck.World.WorldPrototype), "FieldKey", None),
                 M("composedFrom", typeof(global::System.Collections.Generic.IReadOnlyList<global::Puck.World.WorldPrototype>), typeof(global::Puck.World.WorldPrototype), "ComposedFrom", None),
                 M("sharesDerivations", typeof(global::System.Boolean), typeof(global::Puck.World.WorldPrototype), "SharesDerivations", None),
             ],
