@@ -162,6 +162,8 @@ shaft rides the rising air to the rim.
   that its pieces are placed under.
 - **A seat under no character cannot be told from one under a character** by a rule, so the one write its earning
   attempts is refused and counted (`world.rule.failures`).
-- **The frame bar is not read.** The route `zone` runs the body through every room (`world.benchmark run zone`,
-  `puck benchmark --world worlds/undermoon --route zone`); a reading of the 60 FPS bar on the Steam Machine at
-  1920×1080 under the quiet lease is owed.
+- **The frame bar is read on one device and one topology.** The route `zone` runs the body through every room
+  (`world.benchmark run zone`). On the Steam Machine at 1920×1080 on Vulkan, in process, it holds 60 with the
+  device's own quality table ([../standard/quality.puck](../standard/quality.puck)); the lighting was still owed
+  work through the run, so the reading is a partial one, and the pose cuts between chapters each cost a long frame.
+  The other devices, Direct3D 12 and a remote authority are not read.

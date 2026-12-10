@@ -1104,6 +1104,9 @@ in its README. What it leaves open in the engine:
   as they ride a placement that shows it; an attachment's lights with them.
   Until then a worn lamp's light is a row that rides the body
   (`worlds/standard/flashlight.puck`).
+- A point light whose anchor resolves to nothing (a row that shows its unlit creation) still costs the views pass:
+  six such lights cost Undermoon's hall about 0.9 ms a frame on the Steam Machine, so a world keeps one lit row for
+  each player it seats and no spares.
 - A rule cannot tell a body that plays under a character from one that does
   not, so a world that keeps an earning on the character attempts one write
   for an anonymous seat and has it refused.

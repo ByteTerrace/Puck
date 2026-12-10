@@ -20,8 +20,9 @@ pilotRig()
 // suit's stride.
 curves: concat(travelCurves, powerSuitCurves)
 
-// How many bodies the rows below keep: one for each body the world seats.
-let pilotRows = 4
+// How many bodies the rows below keep: one for each player the world seats (its `bodies.localSeats` and
+// `networkPlayers`), since every row carries its lamp's two lights whether or not a body rides it.
+let pilotRows = 1
 
 // The lamp light: a warm pool a few strides across that goes where she goes. A creation a body wears carries no light
 // of its own, and a placement does, so the light is a row that rides her (the standard torch's way,
