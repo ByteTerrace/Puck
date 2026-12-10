@@ -3,16 +3,17 @@
 // grab, throw and guard, and a carry point to hold a grabbed fighter at. Everything a hit does is the standard's rules
 // (fighting.puck), read from the strike stage's meetings and the guard's press time; the lab authors none of its own.
 //
-// Seat 1 fights on the keyboard (../../standard/contexts/fighting.puck: J light, K heavy, L evade, U grab and throw, I
-// guard, beside WASD and Space); every move is also `body.press <channel>`. The tell: every strike's windup runs on her
-// own dash hook (`fightingActions(tell: "dashActive")`), the timer her rules ease into her torso lean and back-pod burn
-// (../../gallery/avatars/moth/moth.puck's `dashPose`), over the strike's own startup, so a strike reads on her body
-// before it lands.
+// Both seats fight on the standard's fight page (../../standard/contexts/fighting.puck's `fightingPlay`): J or the pad's
+// West the light strike, K or North the heavy, L or the right trigger the evade, U or East the grab and throw, I or the
+// left shoulder the guard, beside the on-foot page's movement; every move is also `body.press <channel>`. The tell: every
+// strike's windup runs on her own dash hook (`fightingActions(tell: "dashActive")`), the timer her rules ease into her
+// torso lean and back-pod burn (../../gallery/avatars/moth/moth.puck's `dashPose`, one eased cell per seat's body), over
+// the strike's own startup, so a strike reads on her body before it lands.
 //
 // What to read: `body.where 0` (`strike=`, its clock and predicted `sweep=` box), `body.state 1` for the struck Moth's
 // `fightHealth`, `fightGrade` (0 hit, 1 block, 2 parry, 3 evaded), `fightGradeLead` (ticks from the guard's press to the
-// contact) and `fightTime` (her clock, held low in hitstop), and `carrying=`/`carriedBy=` in `body.where` through a grab
-// and a throw. Its `test` blocks are its proof:
+// contact) and `fightTime` (her clock, held low in hitstop), and `carrying=`/`carriedBy=` in `body.where` (a rule's
+// `carry(each, carrying|carriedBy)`) through a grab and a throw. Its `test` blocks are its proof:
 //
 //   puck test worlds/debug/labs/fighting-kit.puck --reproduce
 schema: "puck.world.definition.v1"
@@ -48,11 +49,12 @@ spawnPoints [
   { id: "ahead", position [0, 0, -1.5], yawDegrees: 180 }
 ]
 
-bindingOverlays [fightingControls()]
+fightingPlay()
 
 // Her mech suit as a fighter: the suit's own kit row (`walker`), its actions and the fighting moves, their windups on
 // her dash hook.
 playerKit(fighterForm(mothMechSuit, actions: fightingActions(tell: "dashActive")))
+fighting()
 
 state {
   world {
@@ -122,6 +124,24 @@ test "a rotating heavy strike meets the Moth it sweeps through" {
     heavyTime > 0.96 and heavyTime < 0.97
     bodyState(body, 1, fightHealth) == 86
     bodyState(body, 1, fightGrade) == 0
+  }
+}
+
+// Moth 1 stands 1.5 m ahead facing away: the jab meets her back and pushes her along Moth 0's facing (the push's heading
+// is the striker's), away from Moth 0, never along her own back towards the striker.
+test "a hit from behind pushes the Moth away from the striker" {
+  when {
+    ticks 10
+    seat1: body.pose 0 0 0 0 0 0 0
+    seat2: body.pose 0 0 -1.5 0 0 0 1
+    ticks 10
+    seat1: body.press strikeLight 1 0.05 0
+    ticks 30
+  }
+  expect {
+    meetings == 1
+    bodyState(body, 1, fightHealth) == 94
+    bodyPosition(body, 1, z) < -1.7
   }
 }
 
@@ -238,7 +258,8 @@ test "a grab picks up the Moth it meets" {
   }
   expect {
     meetings == 1
-    bodyState(body, 0, fightHolding) == 1
+    carry(body, 0, carrying) == 1
+    carry(body, 1, carriedBy) == 0
     bodyState(body, 1, fightHealth) == 96
     bodyPosition(body, 1, y) > 0.6
     bodyPosition(body, 1, z) < -0.9
@@ -259,7 +280,7 @@ test "a grab then a throw releases and launches the Moth in one operation" {
     ticks 40
   }
   expect {
-    bodyState(body, 0, fightHolding) == 0
+    carry(body, 0, carrying) == -1
     bodyState(body, 0, fightThrowing) == 0
     bodyState(body, 1, fightHealth) == 96
     bodyPosition(body, 1, z) < -3

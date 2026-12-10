@@ -119,7 +119,7 @@ internal static class HudRowValidation {
     // — for a state.* token — resolve its existence against the document's OWN declared state rows (world scope only
     // carries a real map; seat scope passes null, refusing every state.* token, same as ValidateElement's remarks).
     // 'refusal' lets the two callers report under their own HudRefusal reason while sharing every other line.
-    private static void ValidateBindingToken(string token, string path, IReadOnlyDictionary<string, WorldStateRow>? stateRows, HudRefusal refusal, List<string> errors) {
+    private static void ValidateBindingToken(string token, string path, IReadOnlyDictionary<string, WorldStateRow>? stateRows, HudRefusal refusal, List<string> errors, WorldDefinition? definition = null) {
         if (!HudBindingVocabulary.TryParse(
             binding: out var parsed,
             token: token
@@ -129,6 +129,20 @@ internal static class HudRowValidation {
                 message: $"{path} '{token}' is not in the closed HudBindingVocabulary.",
                 reason: refusal
             );
+
+            return;
+        }
+
+        // state.bodyState.<slot>.<body>: one body's action-state slot, which the world's register file must declare.
+        if ((parsed.Kind == HudBindingKind.StateNamed) && parsed.StateName!.StartsWith(value: WorldBodyStateReads.RowPrefix, comparisonType: StringComparison.Ordinal)) {
+            if ((stateRows is null) || (definition is null) ||
+                !WorldBodyStateReads.TryResolveSlot(definition: definition, kind: out _, name: parsed.StateName[WorldBodyStateReads.RowPrefix.Length..], slot: out _)) {
+                Refuse(
+                    errors: errors,
+                    message: $"{path} '{token}' names no declared body-state slot.",
+                    reason: refusal
+                );
+            }
 
             return;
         }
@@ -393,6 +407,7 @@ internal static class HudRowValidation {
                 token: element.Binding!,
                 path: $"{path}.binding",
                 stateRows: stateRows,
+                definition: definition,
                 refusal: HudRefusal.UnknownBinding
             );
         }
@@ -418,6 +433,7 @@ internal static class HudRowValidation {
                     path: $"{path}.template placeholder",
                     refusal: HudRefusal.UnknownTemplatePlaceholder,
                     stateRows: stateRows,
+                    definition: definition,
                     token: placeholder
                 );
             }

@@ -583,7 +583,8 @@ public sealed partial class WorldBody {
     /// <param name="channels">The compiled typed input table.</param>
     /// <param name="tether">The kit's compiled tether facet (<see cref="FixedWorldKit.Tether"/>), or
     /// <see langword="null"/> for a kit that carries no rope.</param>
-    public void RecompileKit(FixedMotionTuning tuning, CompiledActionSpec?[]? actions, FixedQ4816[]? actionThresholds, ChannelShape[]? actionShapes, bool[]? roleMask, RoleChannelOrdinals roleOrdinals, CompiledActionStateSlot[]? actionState, CompiledBodyMotionProgram program, IReadOnlyDictionary<string, CompiledBodyMotionProgram> programs, FixedWorldCollider? collider, FixedQ4816 maxSmoothError, FixedBodyHoldList? holds = null, FixedWorldRigid? rigid = null, FixedWorldCarry? carry = null, FixedWorldTether? tether = null, WorldChannelTable? channels = null) {
+    /// <param name="inertialMass">The kit's compiled inertial mass at scale one (<see cref="FixedWorldKit.InertialMass"/>).</param>
+    public void RecompileKit(FixedMotionTuning tuning, CompiledActionSpec?[]? actions, FixedQ4816[]? actionThresholds, ChannelShape[]? actionShapes, bool[]? roleMask, RoleChannelOrdinals roleOrdinals, CompiledActionStateSlot[]? actionState, CompiledBodyMotionProgram program, IReadOnlyDictionary<string, CompiledBodyMotionProgram> programs, FixedWorldCollider? collider, FixedQ4816 maxSmoothError, FixedBodyHoldList? holds = null, FixedWorldRigid? rigid = null, FixedWorldCarry? carry = null, FixedWorldTether? tether = null, WorldChannelTable? channels = null, FixedQ4816 inertialMass = default) {
         // An idle sleeper whose program, holds or feel change would answer differently than the one it fell asleep
         // under (a hold list that no longer supports it falls), so it wakes; a rebind to the same kit leaves it asleep.
         if ((m_asleepSinceTick != 0UL) && ((m_tuning != tuning) || !ReferenceEquals(objA: m_holds, objB: (holds ?? FixedBodyHoldList.Empty)) ||
@@ -643,6 +644,7 @@ public sealed partial class WorldBody {
         // WorldPopulation holds both sides, and its active-relationship pass clears the pair together on its next
         // visit.
         m_carry = carry;
+        m_inertialMass = inertialMass;
 
         var previousTetherFacet = m_tetherFacet;
 

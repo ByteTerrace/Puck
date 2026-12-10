@@ -75,6 +75,7 @@ public static partial class WorldFactsVocabulary {
             $"{WorldRuleFacts.BodyIndexPrefix}<bodyRef>",
             $"{WorldRuleFacts.NavigationPrefix}<bodyRef>:<facet>",
             $"{WorldRuleFacts.ProducerPrefix}<bodyRef>:held|possessed|down",
+            $"{WorldRuleFacts.CarryPrefix}<bodyRef>:carrying|carriedBy",
             $"{WorldRuleFacts.ParkedPrefix}<bodyRef>",
             $"{WorldRuleFacts.LinkPrefix}<adjacencyName>",
             $"{WorldRuleFacts.CurvePointPrefix}<curve>:x|y|z:<distance>",
@@ -643,6 +644,7 @@ public static partial class WorldFactsVocabulary {
                     2 => call.Text(index: 1) switch {
                         "striker" => StrikeFacet.Striker,
                         "struck" => StrikeFacet.Struck,
+                        "body" => StrikeFacet.Body,
                         "tick" => StrikeFacet.Tick,
                         "time" => StrikeFacet.Time,
                         "angle" => StrikeFacet.Angle,
@@ -654,12 +656,12 @@ public static partial class WorldFactsVocabulary {
                 });
 
                 if ((facet is null) || (call.Text(index: 0) is not ("each" or "$each")) || (world.Iteration is not WorldStrikeIteration)) {
-                    throw new RuleException(WorldRuleRefusal.StrikeMalformed, ruleName, $"'{name}' does not spell 'strike(each, striker|struck|tick|time|angle|speed)' or 'strike(each, name, <strike>)' inside 'forEach: strikes()'");
+                    throw new RuleException(WorldRuleRefusal.StrikeMalformed, ruleName, $"'{name}' does not spell 'strike(each, striker|struck|body|tick|time|angle|speed)' or 'strike(each, name, <strike>)' inside 'forEach: strikes()'");
                 }
                 var strikeName = ((facet == StrikeFacet.Name) ? call.Text(index: 2) : null);
 
                 if ((strikeName is not null) && !WorldStrikes.Declares(definition: world.Definition, name: strikeName)) {
-                    throw new RuleException(WorldRuleRefusal.StrikeMalformed, ruleName, $"'{name}' names strike '{strikeName}', which no kit's action starts");
+                    throw new RuleException(WorldRuleRefusal.StrikeMalformed, ruleName, $"'{name}' names strike '{strikeName}', which no kit's action starts and no rigid kit flies with");
                 }
 
                 var strike = new StrikeOperand(facet: facet.Value, name: strikeName);
@@ -1757,6 +1759,61 @@ public static partial class WorldFactsVocabulary {
                 var operand = new ProducerOperand(
                     bodyA: body,
                     reasons: reasons
+                );
+
+                fact = BodyFact(
+                    bodyA: body,
+                    bodyB: default,
+                    cost: 1L,
+                    describe: name,
+                    reach: WorldDisclosureReach.Bodies,
+                    payload: operand,
+                    read: facet => facet.Read(operand: operand),
+                    rowOrdinal: -1,
+                    valueKind: CellKind.Int,
+                    world: world
+                );
+            } else if (name.StartsWith(
+                comparisonType: StringComparison.Ordinal,
+                value: WorldRuleFacts.CarryPrefix
+            )) {
+                RuleCompiler.RefuseKeyOnReservedChannel(
+                    key: cell,
+                    keyFieldLabel: site.KeyFieldLabel,
+                    name: name,
+                    ruleName: ruleName
+                );
+
+                var tokens = call!.Texts();
+                var width = WorldFactsCompileContext.BodyRefTokenWidth(
+                    start: 0,
+                    tokens: tokens
+                );
+                CarryParty? party = ((tokens.Length != (width + 1))
+                    ? null
+                    : tokens[width] switch {
+                        "carrying" => CarryParty.Carrying,
+                        "carriedBy" => CarryParty.CarriedBy,
+                        _ => null,
+                    });
+
+                if (party is null) {
+                    throw new RuleException(
+                        detail: $"'{name}' does not spell '{WorldRuleFacts.CarryPrefix}<bodyRef>:<carrying|carriedBy>' ({WorldFactsCompileContext.BodyRefVocabulary})",
+                        refusal: WorldRuleRefusal.SpatialChannelMalformed,
+                        ruleName: ruleName
+                    );
+                }
+
+                var body = world.ResolveBodyRef(
+                    channel: name,
+                    ruleName: ruleName,
+                    start: 0,
+                    tokens: tokens
+                );
+                var operand = new CarryOperand(
+                    body: body,
+                    party: party.Value
                 );
 
                 fact = BodyFact(

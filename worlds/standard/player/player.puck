@@ -46,7 +46,8 @@ function bodyCamera(height) = {
 function wornScreenMount(mount, screens, side = "wornScreenSide") = { mount: mount, screens: screens, side: side }
 
 // One form, as the contract above describes it. `value` is the worn-suit register's value for a suit, 0 for the
-// body; `snap` the ground the kit follows down, metres; `camera` the camera's offsets (bodyCamera's shape).
+// body; `snap` the ground the kit follows down, metres; `camera` the camera's offsets (bodyCamera's shape); `mass` the
+// body's own mass, what it weighs when another body carries it (0, the default, weighs nothing).
 function playerForm(
   name,
   kit,
@@ -59,7 +60,8 @@ function playerForm(
   snap = 0.3,
   actions = [],
   camera = null,
-  wornScreen = null
+  wornScreen = null,
+  mass = 0
 ) = {
   name: name
   kit: kit
@@ -67,6 +69,7 @@ function playerForm(
   value: value
   height: height
   radius: radius
+  mass: mass
   speed: speed
   stepHeight: stepHeight
   snap: snap
@@ -134,7 +137,8 @@ function formFacing(form) = first(
 // with its pace and step, every action's holds ahead of the ground and fall rows (in the order the actions list them),
 // every action's shaping ahead of the walk's own, and every action's programs. `bodyContact` is how its bodies meet
 // other bodies (`Solid` pushes two solid bodies apart, `Overlap` lets them stand inside one another). A form that
-// carries a `carry` facet (../fighting/moves.puck's `fighterForm`) gives it to its kit, so its body can hold another.
+// carries a `carry` facet (../fighting/moves.puck's `fighterForm`) gives it to its kit, so its body can hold another, and
+// a form's `mass` is its body's own (`inertialMass`): what it weighs held, and what its carry ceiling is a fraction of.
 template playerKit(form, bodyContact = "Solid") {
   kits [
     {
@@ -143,6 +147,7 @@ template playerKit(form, bodyContact = "Solid") {
       bodyMotionProgram: "walk"
       collider: capsule(endpoint: [0, (form.height - (2 * form.radius)), 0], radius: form.radius)
       carry: (isAbsent(form.carry) ? null : form.carry)
+      inertialMass: (isAbsent(form.mass) ? 0 : form.mass)
       mass: 0
       motion: walkerMotion with {
         holds: concat(

@@ -89,13 +89,15 @@ Strikes, their predicted sweep and their first contact are the engine's ([physic
 action fires at its press's judged time inside the tick, a strike counts from there, and rules read the firing to grade
 it against a meeting ([input](../reference/input.md#when-a-press-acts)). The standard's fighting kit plays on them
 (`worlds/standard/fighting/`, proven in `worlds/debug/labs/fighting-kit.puck`): strikes, an evade, a grab and a throw
-released and launched in one operation (`releaseCarried`), and a guard graded by press time. What they leave open: a
+released and launched in one operation (`releaseCarried`), and a guard graded by press time; a rigid body flying past
+its authored speed is a striker of the same stage, its thrower the meeting's striker, so a thrown prop wounds as a blow
+(`worlds/lanternfray/`, the arena on the kit). What they leave open: a
 presentation read of the strike itself for the telegraph (the kit's tell is a timer started from the strike's own
 startup, which the avatar's rig animates; reading the strike's phase and sweep straight from the body's snapshot would
 need no second timer), V2c reading the sweep's conservative box as
-its culling bound, the sweep's frontier (the leading surface a telegraph shows beside the volume), and a predicted
-sweep for a whole motion program's moving part, of which a strike's sphere is the first instance, and a moving rigid
-body as a striker, so a thrown prop meeting a fighter makes a witness the way a strike does.
+its culling bound, the sweep's frontier (the leading surface a telegraph shows beside the volume), a predicted
+sweep for a whole motion program's moving part, of which a strike's sphere is the first instance, and a flying body
+met as its own collider rather than the sphere that bounds it (exact for a ball, generous for a pole or a crate).
 
 | Step | Lands | Check |
 |---|---|---|

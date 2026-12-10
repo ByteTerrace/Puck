@@ -276,6 +276,7 @@ public static partial class WorldFactsCompiler {
                 Curve: form.Curve,
                 Designation: form.Designation,
                 Direction: form.Direction,
+                Headed: ((form.Operation == BodyMotionOp.PlanarImpulse) && (form.TargetKey is not null)),
                 UseMoveDirection: form.UseMoveDirection,
                 DurationTicks: form.DurationTicks,
                 Operation: form.Operation,

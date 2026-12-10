@@ -1,142 +1,90 @@
-// Props: a weapon that spawns at a set place for a fighter to take, and a rigid prop a strike throws. A module library:
-// it hands its importers templates and emits no document; the importing document composes ../place.puck for the weapon's
-// reach. Both read the match's rows (match.puck: `combatPhase`,
-// `combatEpoch`, `combatBonus`, `downOn`).
+// Props: a weapon a fighter picks up and swings or throws, and a rigid prop a blow knocks flying. A module library: it
+// hands its importers templates and emits no document. Both read the match's rows (match.puck: `combatPhase`,
+// `combatEpoch`, `downOn`) and stand on the fighting kit (../fighting/): a fighter takes either with its grab and
+// throws it with its throw (the kit's carry), and either thrown or knocked flying is a striker of the strike stage, its
+// thrower the striker (../kits.puck's `pieceKit` with a `flyingStrike`), which wounds as the kit's blow of the same name.
 //
-// The weapon is a body of a holodeck pool (../holodeck.puck): it stands at its pad, and the first fighter of the pad's reach
-// (../reach.puck) takes it, which releases the body and arms that fighter for `seconds` (every hit it lands is heavier by
-// `bonus`). The pool stands the weapon again `respawn` seconds after it was taken, and a round's reset stands it at once.
+// The weapon is a rigid piece standing at its pad: the fighter that holds it is armed (every hit it lands is heavier by
+// `bonus`, the kit's `fightBonus`) until it lets go, throwing it or dropped by the round's end. A round's reset stands the
+// weapon at its pad again.
 //
-// The prop is any rigid body a world places (`rigidPiece`, ../kits.puck): a strike that meets it throws it along the
-// striker's facing (`applyRigidImpulse`), while a round is on and the striker is standing.
+// The prop is any rigid body a world places (`rigidPiece`, ../kits.puck): a strike that meets it, other than a grab,
+// throws it along the striker's facing (`applyRigidImpulse`), while a round is on and the striker is standing.
 //
 //   import "../standard/combat/props"
-//   combatWeapon(fighters: 4, id: "pole", at: [0, 0, 0], prototype: "lantern-pole")
-//   combatProp(fighters: 4, id: "crate")
+//   combatWeapon(fighters: 4, id: "pole", at: [0, 0, 0], prototype: "lantern-pole", collider: capsule(...))
+//   combatProp(fighters: 4, ids: ["crate", "pole"])
+//   fighting(blows: concat(fightingBlows(), [fightingBlow(name: "thrown", damage: 12, push: 6, stopsStriker: false)]))
 //
 // The rows:
 //
-//   weaponLive[id]    the pool's own: 1 while the weapon stands at its pad
-//   armedOn[b]        1 while fighter b is armed, `armedUntil[b]` the tick it lapses and `armedBonus[b]` the damage it adds
+//   armedOn[b]        1 while fighter b holds the weapon, `armedBonus[b]` the damage it adds
 //   propThrows        the throws made, `propThrower` the fighter that made the last, -1 for none
 
-import "../timers"
-import "../holodeck"
 import "../kits"
-import "../reach"
 import "match"
 
-// The holodeck rows the weapon's pool lives in.
-let weaponRows = { live: "weaponLive", at: "weaponAt", shown: "weaponShown", since: "weaponSince" }
-
-// How far from its pad's middle the weapon can be reached, metres, and how far above it.
-let weaponReachRadius = 1
-let weaponReachHeight = 2
-
-// A weapon of the creation `prototype` (under `look`) standing at `at` among `fighters` fighters.
+// A weapon of the creation `prototype` (under `look`) standing at `at` among `fighters` fighters: a rigid piece of `mass`
+// on `collider`, flying as the strike `strike` past `strikeSpeed` metres a second, under the kit `kit`.
 template combatWeapon(
   fighters,
   id,
   at,
   prototype,
+  collider,
   look = prototype,
   kit = "combatWeapon",
-  seconds = 10,
-  bonus = 4,
-  respawn = 8
+  mass = 2,
+  strike = "thrown",
+  strikeSpeed = 4,
+  bonus = 4
 ) {
-  let bodies = [{ id: id, prototype: prototype, look: look, at: at, yaw: 0 }]
-
-  heldKit(kit)
-  lapsingFlag(name: "armed", keys: range(0, fighters))
+  pieceKit(name: kit, collider: collider, mass: mass, strike: flyingStrike(name: strike, speed: strikeSpeed))
 
   placements {
-    holodeckPool(bodies: bodies, kit: kit, pool: "weapon", rows: weaponRows)
-    reach(
-      id: $"{id}-reach",
-      box: {
-        x0: at[0] - weaponReachRadius
-        x1: at[0] + weaponReachRadius
-        y0: at[1] - 0.6
-        y1: at[1] + weaponReachHeight
-        z0: at[2] - weaponReachRadius
-        z1: at[2] + weaponReachRadius
-      }
-    )
+    rigidPiece(id: id, prototype: prototype, kit: kit, at: at, look: look)
   }
 
   state {
     world {
-      holodeckState(bodies: bodies, pools: ["weapon"], shown: 1, rows: weaponRows)
-      table weaponTaken capacity(auto) {
-        [id] = -1
-      }
-      table weaponNext capacity(auto) {
-        [id] = 0
-      }
+      table armedOn capacity(fighters) = map(range(0, fighters), k => 0)
       table armedBonus capacity(fighters) = map(range(0, fighters), k => 0)
       slot weaponEpoch = 0
     }
   }
 
-  // The first fighter in the reach takes the weapon while a round is on and arms itself with it.
-  rule $"weapon-take-{id}" {
-    forEach: region($"{id}-reach")
-    local b = bodyIndex(each)
-    when (b < fighters and
-      combatPhase == 0 and
-      weaponLive[id] == 1 and
-      weaponTaken[id] < 0 and
-      downOn[b] == 0 and
-      armedOn[b] == 0)
-    mode: Level
-    weaponTaken[id] = b
-    armedOn[b] = 1
-    schedule armedUntil[b] in seconds * 1s
-    armedBonus[b] = bonus
-    combatBonus[b] += bonus
-  }
-
-  // The pool's doors: a taken weapon is released and its respawn timed; it stands again when that time is up.
-  rule "weapon-release" {
-    when weaponTaken[$each] >= 0 and weaponLive[$each] == 1
-    mode: Level
-    forEach: weaponLive
-    holodeckSet(live: 0, liveRow: weaponLive, at: weaponAt)
-    weaponTaken[$each] = -1
-    schedule weaponNext[$each] in respawn * 1s
-  }
-  rule "weapon-respawn" {
-    when weaponLive[$each] == 0 and weaponNext[$each] > 0 and $tick >= weaponNext[$each] and combatPhase == 0
-    mode: Level
-    forEach: weaponLive
-    holodeckSet(live: 1, liveRow: weaponLive, at: weaponAt)
-    weaponNext[$each] = 0
-  }
-
-  // Armed until the clock runs out or the round resets, then its damage is taken back.
-  rule "weapon-unarm" {
+  // A fighter holding the weapon is armed with it; letting go of it, by a throw or a reset, disarms it.
+  rule $"weapon-arm-{id}" {
     forEach: $players
     local b = bodyIndex(each)
-    when b < fighters and armedOn[b] == 0 and armedBonus[b] > 0
+    when b < fighters and armedOn[b] == 0 and carry(each, carrying) == bodyIndex(placement, $"{id}")
     mode: Level
-    combatBonus[b] -= armedBonus[b]
+    armedOn[b] = 1
+    armedBonus[b] = bonus
+    setBodyState(key: b, state: "fightBonus", expression: bodyState(each, fightBonus) + bonus)
+  }
+  rule $"weapon-unarm-{id}" {
+    forEach: $players
+    local b = bodyIndex(each)
+    when b < fighters and armedOn[b] == 1 and carry(each, carrying) != bodyIndex(placement, $"{id}")
+    mode: Level
+    armedOn[b] = 0
+    setBodyState(key: b, state: "fightBonus", expression: bodyState(each, fightBonus) - armedBonus[b])
     armedBonus[b] = 0
   }
 
-  rule "weapon-reset" {
-    when weaponEpoch != combatEpoch
+  // A round's reset stands the weapon at its pad; the match's reset has already set it down from any fighter's hands.
+  rule $"weapon-reset-{id}" {
+    when weaponEpoch != combatEpoch and carry(placement, $"{id}", carriedBy) < 0
     mode: Level
     weaponEpoch = combatEpoch
-    weaponNext[id] = $tick
-    for k in range(0, fighters) {
-      armedOn[k] = 0
-    }
+    pose(key: bodyIndex(placement, $"{id}"), position: at)
   }
 }
 
-// The rigid body of the placement `id` thrown by a strike that meets it: `kick` newton seconds along the striker's facing.
-template combatProp(fighters, id, kick = 8.0) {
+// The rigid bodies of the placements `ids`, each thrown by a strike that meets it, a grab's aside: `kick` newton seconds
+// along the striker's facing.
+template combatProp(fighters, ids, kick = 8.0) {
   state {
     world {
       slot propKick: Fixed = kick
@@ -145,16 +93,19 @@ template combatProp(fighters, id, kick = 8.0) {
     }
   }
 
-  rule $"prop-throw-{id}" {
-    forEach: strikes()
-    local striker = strike(each, striker)
-    when (combatPhase == 0 and
-      strike(each, struck) == bodyIndex(placement, $"{id}") and
-      striker < fighters and
-      downOn[striker] == 0)
-    mode: Level
-    applyRigidImpulse(key: `strike:struck`, headingKey: `strike:striker`, magnitudeState: propKick)
-    propThrows += 1
-    propThrower = striker
+  for id in ids {
+    rule $"prop-throw-{id}" {
+      forEach: strikes()
+      local striker = strike(each, striker)
+      when (combatPhase == 0 and
+        strike(each, struck) == bodyIndex(placement, $"{id}") and
+        strike(each, name, grab) == 0 and
+        striker < fighters and
+        downOn[striker] == 0)
+      mode: Level
+      applyRigidImpulse(key: `strike:struck`, headingKey: `strike:striker`, magnitudeState: propKick)
+      propThrows += 1
+      propThrower = striker
+    }
   }
 }

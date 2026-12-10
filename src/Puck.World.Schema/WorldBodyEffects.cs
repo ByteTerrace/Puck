@@ -25,7 +25,8 @@ public enum WorldBodyEffectScope : byte {
 /// <param name="Register">The target register a designation writes, or <see langword="null"/>.</param>
 /// <param name="Designation">Whether a designation fills or clears its register.</param>
 /// <param name="Key">The body a rule names, or <see langword="null"/> in a kit.</param>
-/// <param name="TargetKey">The body a rule designates, or <see langword="null"/>.</param>
+/// <param name="TargetKey">The body a rule designates, or whose attitude turns a rule's planar impulse, or
+/// <see langword="null"/>.</param>
 /// <param name="UseMoveDirection">Whether a planar impulse prefers the normalized current movement command.</param>
 /// <param name="Curve">The timed move's progress curve.</param>
 /// <param name="Placement">The placement a point designation is based at or a timed move ends at, or
@@ -164,6 +165,18 @@ public static class WorldBodyEffects {
                 }
                 if (!TryDuration(impulse.DurationSeconds, verb, allowZero: true, out durationTicks, ref refusal, out reason)) {
                     return false;
+                }
+                if (impulse.HeadingKey is { } heading) {
+                    if (scope == WorldBodyEffectScope.Kit) {
+                        reason = $"'{verb}' names headingKey '{heading}' — a kit's action pushes in its own body's frame; only a world rule turns a push by another body";
+                        return false;
+                    }
+                    if (impulse.UseMoveDirection) {
+                        reason = $"'{verb}' names headingKey '{heading}' and useMoveDirection — the push is turned by the heading body or follows the move command, never both";
+                        return false;
+                    }
+
+                    targetKey = heading;
                 }
 
                 break;

@@ -199,7 +199,8 @@ public sealed partial class WorldPopulation {
             carry: kit.Carry,
             tether: kit.Tether,
             maxSmoothError: m_fixedMotion.MaxSmoothError,
-            holds: kit.Holds
+            holds: kit.Holds,
+            inertialMass: kit.InertialMass
         );
     }
     // Resolves every entry's selected kit and look from the assignments' selectors against each active body's own

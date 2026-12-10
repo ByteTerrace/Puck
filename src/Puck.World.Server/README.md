@@ -1567,15 +1567,19 @@ the point the exact magnitude stops fitting.
 ### Carry, as attachment (`WorldBody.Carry.cs`, `WorldPopulation.Carry.cs`)
 
 A kit's `carry` facet (`FixedWorldCarry`: a body-local frame offset, a
-carrier mass-equivalent, an authored carry-mass fraction, and a reach) is a
+carry-mass ceiling, and a reach) is a
 distinct facet from `rigid`—the seam `body.carry <carrier> <target>` and
 `body.release [carrier]` use. `WorldBody.TryBeginCarry` refuses by name: a
-carrier kit with no `carry` facet, a target with no `rigid` facet, either
+carrier kit with no `carry` facet, a target with no collider, either
 body already a party to another carry relationship, a target outside the
 carrier's own live-scaled reach (`MaxReach × Scale`), or a target whose own
-live-scaled `RigidMass` exceeds the carrier's live-scaled ceiling
-(`MassEquivalent × MaxCarryFraction × Scale³`—the same mass ∝ `Scale`³ law
-`ScaleRigid` derives against). The body-local carry offset scales linearly
+live-scaled `CarriedMass` (a rigid body's `RigidMass`, a walker's kit's
+`inertialMass` × `Scale³`) exceeds the carrier's live-scaled ceiling
+(its kit's own mass × `MaxCarryFraction` × `Scale³`—the same mass ∝ `Scale`³ law
+`ScaleRigid` derives against). The relationship is a rule fact
+(`carry(each, carrying|carriedBy)`) and an action fact (`Carrying`, `Carried`),
+and a rigid body thrown from a carry past its flight speed flies with its
+carrier as its thrower (`WorldBody.LaunchFlight`). The body-local carry offset scales linearly
 with the carrier too, matching its collider and reach. A carried body's own `Advance` is a no-op—
 its rigid integration is suspended, never solved—and
 `WorldPopulation.PrepareCarriedBodies` first releases invalidated relationships

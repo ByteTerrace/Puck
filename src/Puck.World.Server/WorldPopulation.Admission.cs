@@ -1104,7 +1104,8 @@ public sealed partial class WorldPopulation {
                 carry: m_kits[kitIndex].Carry,
                 maxSmoothError: m_fixedMotion.MaxSmoothError,
                 holds: m_kits[kitIndex].Holds,
-                tether: m_kits[kitIndex].Tether
+                tether: m_kits[kitIndex].Tether,
+                inertialMass: m_kits[kitIndex].InertialMass
             );
     }
     // The placement:<id> body-reference token's ordinal table — see m_placementOrdinalToBody's own remarks. Rebuilt

@@ -25,10 +25,10 @@ internal static class CarryFixtures {
                 y: 1f,
                 z: -0.6f
             ),
-            MassEquivalent: 60f,
             MaxCarryFraction: 1f,
             MaxReach: 1.5f
         ),
+            InertialMass = (rigidCarrier ? 0f : 60f),
             Collider = (rigidCarrier
             ? new WorldCollider.Sphere(Radius: 0.3f)
             : source.Kits[0].Collider),

@@ -78,8 +78,11 @@ public sealed partial class WorldPopulation {
         }
 
         var holder = m_entries[carrierIndex].Body!;
+        var released = m_entries[holder.Carrying!.Value].Body!;
 
-        holder.EndCarry(launch: launch, launchTicks: launchTicks, target: m_entries[holder.Carrying!.Value].Body!);
+        holder.EndCarry(launch: launch, launchTicks: launchTicks, target: released);
+        // A rigid body thrown past its flight speed flies with its carrier as its thrower.
+        released.LaunchFlight(thrower: carrierIndex);
         RemoveCarry(carrierIndex: carrierIndex);
         return true;
     }

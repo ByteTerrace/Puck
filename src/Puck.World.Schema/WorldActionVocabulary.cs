@@ -72,6 +72,10 @@ public static class WorldEffect {
     /// <param name="UseMoveDirection">Uses the normalized current movement command when nonzero, falling back to the authored body direction.</param>
     /// <param name="Key">The body a world rule names — see <see cref="SetVerticalVelocity.Key"/>.</param>
     /// <param name="Target">The participant a kit's action addresses — see <see cref="SetVerticalVelocity.Target"/>.</param>
+    /// <param name="HeadingKey">The body whose attitude turns <paramref name="BodyDirection"/> in place of the pushed
+    /// body's own, read when the effect fires: a hit's push along its striker's facing whichever way the struck body
+    /// faces. A world rule's only, addressed as <paramref name="Key"/> is; <see langword="null"/> (the default) turns the
+    /// direction by the pushed body's attitude.</param>
     public sealed record PlanarImpulse(
         DocumentVector3 BodyDirection,
         decimal Speed,
@@ -79,7 +83,9 @@ public static class WorldEffect {
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StateChannelRef? Key = null,
         ActionTarget Target = ActionTarget.Self,
-        bool UseMoveDirection = false
+        bool UseMoveDirection = false,
+        [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StateChannelRef? HeadingKey = null
     ) : ActionEffect;
     /// <summary>Moves a body over time, turning it through a signed relative yaw: across its launch plane and along
     /// its up in its own frame, or to a point of the world.</summary>
@@ -231,8 +237,8 @@ public static class WorldEffect {
     /// <summary>Begins a carry: the body <paramref name="Key"/> names picks up the body <paramref name="TargetKey"/>
     /// names, by the relationship <c>body.carry</c> begins (<c>WorldPopulation.TryBeginCarry</c>). The carrier's kit
     /// authors a carry facet, the target has a collider and stands within the carrier's reach, and neither is already a
-    /// party to a carry. A rigid target weighs its mass against the carrier's ceiling; a kinematic one (a walker) weighs
-    /// nothing against it. While carried, the target follows the carrier's carry point and takes no step of its own.
+    /// party to a carry. A rigid target weighs its mass against the carrier's ceiling, and a kinematic one (a walker) its
+    /// kit's <see cref="WorldKit.InertialMass"/>. While carried, the target follows the carrier's carry point and takes no step of its own.
     /// Refused by name when any of that does not hold, so the firing applies none of its effects.</summary>
     /// <param name="Key">The carrier — an index, a <c>$cell:</c> indirection, or a bound key.</param>
     /// <param name="TargetKey">The body picked up, addressed the same way.</param>

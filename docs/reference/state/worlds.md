@@ -147,7 +147,7 @@ Puck.World extends the rule compiler the way any host does (see
   `$population`, `$physics:quiescent` (optionally scoped to a keyed placement
   roster or a replay scope's stable bodies), `$region:`, `$influence:`, `$machine:`,
   `$argmax:`, `$argmin:`, `$distance:`, `$los:`, `$upright:`, `$fact:`,
-  `$bodyPosition:`, `$kinematics:`, `$engaged:`, `$bodyState:`, `$identity:`, `$record:`, `$recordFind:`, `$recordCount:`, `$recordFree:`, `$inGroup:`, `$bodyIndex:`, `$nav:`, `$producer:`, `$parked:`, `$link:`, `$channel:`, `$pointer:`, `$nearest:`,
+  `$bodyPosition:`, `$kinematics:`, `$engaged:`, `$bodyState:`, `$identity:`, `$record:`, `$recordFind:`, `$recordCount:`, `$recordFree:`, `$inGroup:`, `$bodyIndex:`, `$nav:`, `$producer:`, `$carry:`, `$parked:`, `$link:`, `$channel:`, `$pointer:`, `$nearest:`,
   `$clock:`, `$curvePoint:`, `$curveDirection:`, `$curveLength:`, `$curveStation:`, `$board:cellOf:`, and the seated-seat reads `$board:engaged:`,
   `$board:pointer:` and `$board:side:` (a seat at an engageable tabletop, the
   [Schema README](../../../src/Puck.World.Schema/README.md#discrete-boards-cards-and-turns)).
@@ -209,21 +209,29 @@ Puck.World extends the rule compiler the way any host does (see
   new one replacing it), and the authority's strike stage, after the bodies'
   step and before the rules, reports where each strike's sphere first meets
   another body, rigid props included, each body once and every body in its reach
-  ([strikes](../physics.md#strikes)). Every meeting of a tick is taken against
+  ([strikes](../physics.md#strikes)). A rigid body whose kit authors a `strike`
+  is a striker too while it flies faster than that strike's speed: a prop thrown
+  or knocked flying meets bodies as its strike's name, its thrower the striker.
+  Every meeting of a tick is taken against
   the poses before any rule writes, so two bodies striking each other in one
-  tick both report, and the sweep binds them in the order striker, strike name,
-  struck body. `strike(each, striker)` and `strike(each, struck)` read the two
-  bodies' indices, `strike(each, tick)` the tick, `strike(each, time)` the
+  tick both report, and the sweep binds them in the order striking body, strike
+  name, struck body. `strike(each, striker)` and `strike(each, struck)` read the
+  two bodies' indices (the striker of a thrown prop's meeting is its thrower, or
+  the prop itself when nothing threw it), `strike(each, body)` the body that met
+  (the striker for a kit's strike, the prop for a thrown one), `strike(each, tick)` the tick, `strike(each, time)` the
   fraction of it at the first touch, `strike(each, angle)` the signed degrees
   from the struck body's facing to where it was met (0 from the front, positive
   from its left, 180 from behind), `strike(each, speed)` the strike's speed
   relative to the struck body in metres a second, and `strike(each, name, jab)`
-  `1` when the meeting's strike is named `jab` (a name no kit's action starts is
-  refused). Inside the sweep, `strike:striker` and `strike:struck` are body
-  references (`applyRigidImpulse(key: strike:struck, headingKey:
-  strike:striker, …)` throws a struck prop along the striker's facing), and an
+  `1` when the meeting's strike is named `jab` (a name no kit's action starts and
+  no rigid kit flies with is refused). Inside the sweep, `strike:striker`,
+  `strike:struck` and `strike:body` are body references (`applyRigidImpulse(key:
+  strike:struck, headingKey: strike:striker, …)` throws a struck prop along the
+  striker's facing, and the striker is the prop's thrower while it flies), and an
   effect's `key: strike(each, struck)` names the body as `bodyIndex` does (a
-  `planarImpulse` pushing the struck body). A misspelt read, reference or sweep
+  `planarImpulse` pushing the struck body; its `headingKey: strike(each, striker)`
+  turns the push by the striker's facing in place of the struck body's own, so a
+  hit pushes away from the striker whichever way the struck body faces). A misspelt read, reference or sweep
   is refused with `WorldRuleRefusal.StrikeMalformed`; `worlds/debug/labs/strikes.puck`
   proves each.
   `fired(each, guard, tick)` and `fired(each, guard, time)` read when the press
@@ -262,7 +270,13 @@ Puck.World extends the rule compiler the way any host does (see
   values with it. `holdProducer(key: $each)` stands the named
   body's producer down until `releaseProducer(key: $each)`, and
   `producer(each, held|possessed|down)` reads why it stands down
-  ([the schema reference](../../../src/Puck.World.Schema/README.md#a-producer-stands-down-holds-and-possession)). `setBodyState(key:
+  ([the schema reference](../../../src/Puck.World.Schema/README.md#a-producer-stands-down-holds-and-possession)).
+  `carry(each, carrying)` and `carry(each, carriedBy)` read the carry itself
+  (`carryBody`, `releaseCarried`, `body.carry`): the index of the body the named
+  body carries, or of the body carrying it, and `-1` for none or no live body,
+  from the firing that changes it onward, so a rule reads who holds what rather
+  than keeping it in a register; a kit's gate reads the same relationship as the
+  `Carrying` and `Carried` facts. `setBodyState(key:
   0, state: "suit", expression: 1 - bodyState(body, 0, suit))` writes a
   `state.body` Counter of the body it names, the register a kit's own
   `setState` writes; the register crosses to another world with the body, and

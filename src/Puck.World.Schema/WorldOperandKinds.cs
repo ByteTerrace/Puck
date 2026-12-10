@@ -439,6 +439,29 @@ public sealed class ProducerOperand : WorldOperandFact {
     /// <summary>Gets the reasons the read tests.</summary>
     public BodyProducerStandDown Reasons { get; }
 }
+/// <summary>Which side of a carry a <see cref="CarryOperand"/> reads.</summary>
+public enum CarryParty : byte {
+    /// <summary>The body the named body carries.</summary>
+    Carrying,
+    /// <summary>The body carrying the named body.</summary>
+    CarriedBy,
+}
+/// <summary>One side of a body's carry (<see cref="WorldRuleFacts.CarryPrefix"/>): the other party's population index,
+/// or -1 for none.</summary>
+public sealed class CarryOperand : WorldOperandFact {
+    /// <summary>Initializes a new instance of the <see cref="CarryOperand"/> class.</summary>
+    /// <param name="body">The body read.</param>
+    /// <param name="party">The side read.</param>
+    public CarryOperand(CompiledBodyRef body, CarryParty party) : base(CellKind.Int) {
+        Body = body;
+        Party = party;
+    }
+
+    /// <summary>Gets the body read.</summary>
+    public CompiledBodyRef Body { get; }
+    /// <summary>Gets the side read.</summary>
+    public CarryParty Party { get; }
+}
 /// <summary>One facet of a body's navigation state (<see cref="WorldRuleFacts.NavigationPrefix"/>).</summary>
 public sealed class NavigationOperand : WorldOperandFact {
     public NavigationOperand(CompiledBodyRef bodyA, string facet) : base(CellKind.Int) {

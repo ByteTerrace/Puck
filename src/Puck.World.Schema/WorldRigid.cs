@@ -1,5 +1,8 @@
+using System.Text.Json.Serialization;
+using Puck.Abstractions.Documents;
 using Puck.Maths;
 using Puck.Physics;
+using Puck.Physics.Motion;
 
 namespace Puck.World;
 
@@ -35,12 +38,30 @@ namespace Puck.World;
 /// zero (the default) applies none.</param>
 /// <param name="AngularDamping">The angular-velocity decay rate, per second, on the same terms as
 /// <see cref="LinearDamping"/>. Non-negative; zero (the default) applies none.</param>
-public sealed record WorldRigid(float Mass, float Restitution = 0f, float Friction = 0f, float RollingResistance = 0f, float LinearDamping = 0f, float AngularDamping = 0f);
+/// <param name="Strike">Whether the body strikes while it flies (<see cref="WorldRigidStrike"/>), or
+/// <see langword="null"/> (the default) for a body that meets nothing however fast it moves.</param>
+public sealed record WorldRigid(float Mass, float Restitution = 0f, float Friction = 0f, float RollingResistance = 0f, float LinearDamping = 0f, float AngularDamping = 0f,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRigidStrike? Strike = null);
+/// <summary>A rigid body's strike while it flies: from the tick its centre moves faster than <see cref="Speed"/> to the
+/// tick it moves no faster, it is a striker of the population's strike stage, the same stage and the same
+/// <c>forEach: strikes()</c> meetings a kit's strike makes. It meets a body as a sphere of its collider's bounding
+/// radius about its centre of mass, moving the path its velocity held as the tick began, and meets each body once a
+/// flight. The body that threw it (the carrier a <c>releaseCarried</c> launched it from, or the body whose facing an
+/// <c>applyRigidImpulse</c> sent it along) is the meeting's striker and is never met by it; a flight nothing threw
+/// strikes as the body itself. What a meeting does is the world's rules'.</summary>
+/// <param name="Name">The strike's name, which a rule's <c>strike(each, name, &lt;name&gt;)</c> reads.</param>
+/// <param name="Speed">The speed, in metres a second, the body's centre must exceed to strike. Non-negative.</param>
+public sealed record WorldRigidStrike(
+    [property: DocumentText("a strike name")] string Name,
+    [property: DocumentUnit("m/s")] float Speed
+);
 /// <summary>The one-time fixed-point compilation of a kit's <see cref="WorldRigid"/> facet: derived mass/inertia
 /// (via <see cref="FixedMassProperties"/>, from the kit's own compiled collider) already inverted at
 /// <see cref="Scales"/>, the collider's own centre-of-mass offset from the body's root (the same offset every
 /// collider volume already carries — a sphere/capsule/box rests on the body root, so its solved centre sits above
-/// it), and a conservative bounding radius the substep-count derivation reads.</summary>
+/// it), and a conservative bounding radius the substep-count derivation reads. <see cref="Flight"/> is the compiled
+/// <see cref="WorldRigid.Strike"/>: the strike the body holds while it flies, a sphere at the body's own centre for the
+/// whole of a window that never closes, and <see cref="FlightSpeed"/> the speed it flies past.</summary>
 public readonly record struct FixedWorldRigid(
     FixedQ4816 Mass,
     long InverseMassRaw,
@@ -53,11 +74,17 @@ public readonly record struct FixedWorldRigid(
     FixedQ4816 LinearDamping,
     FixedQ4816 AngularDamping,
     FixedVector3 CenterOffset,
-    FixedQ4816 BoundingRadius
+    FixedQ4816 BoundingRadius,
+    FixedStrike? Flight = null,
+    FixedQ4816 FlightSpeed = default
 ) {
     /// <summary>Where mass/inertia reciprocals are placed — the library's own room-scale placement, which comfortably
     /// covers the census this engine's worlds author (roughly 0.05..50 units of mass at metre scale).</summary>
     public static FixedRigidScales Scales => FixedRigidScales.RoomScale;
+
+    /// <summary>The engine ticks a flight's strike window stays open: as long as a signed clock reaches, so it closes
+    /// only when the flight ends.</summary>
+    public const ulong FlightWindowTicks = long.MaxValue;
 
     private const int InertiaFractionBitCount = 32;
     private const int MassFractionBitCount = 32;
@@ -318,7 +345,32 @@ public readonly record struct FixedWorldRigid(
             return false;
         }
 
+        FixedStrike? flight = null;
+        var flightSpeed = FixedQ4816.Zero;
+
+        if (rigid.Strike is { } strike) {
+            if (string.IsNullOrWhiteSpace(value: strike.Name) || !float.IsFinite(f: strike.Speed) || (strike.Speed < 0f) || (strike.Speed > fixedMaximum)) {
+                reason = "A rigid kit's strike names no strike or flies past a speed that is not a non-negative fixed-point number.";
+                return false;
+            }
+
+            flightSpeed = FixedQ4816.FromDouble(value: strike.Speed);
+            flight = new FixedStrike(
+                ActiveTicks: FlightWindowTicks,
+                Arc: FixedVector3.Zero,
+                Curve: BodyMotionCurve.Linear,
+                From: FixedVector3.Zero,
+                Name: strike.Name,
+                Radius: boundingRadius,
+                StartupTicks: 0UL,
+                To: FixedVector3.Zero,
+                Yaw: FixedQ4816.Zero
+            );
+        }
+
         compiled = new FixedWorldRigid(
+            Flight: flight,
+            FlightSpeed: flightSpeed,
             Mass: targetMass,
             InverseMassRaw: inverseMass,
             InverseInertiaXX: invXX,

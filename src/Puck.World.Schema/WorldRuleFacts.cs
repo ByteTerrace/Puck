@@ -273,6 +273,12 @@ public static class WorldRuleFacts {
     /// at the end of each tick, after the rules, so rules read it from the tick after a route reaches the body. A
     /// reference resolving to no live body reads <c>0</c>.</summary>
     public const string ProducerPrefix = "$producer:";
+    /// <summary>The prefix; <c>$carry:&lt;bodyRef&gt;:carrying|carriedBy</c> (<c>carry(each, carrying)</c> in
+    /// <c>.puck</c>) reads the population index of the body the named body carries, or of the body carrying it, and -1
+    /// for none or for a reference resolving to no live body: the carry relationship itself
+    /// (<see cref="WorldEffect.CarryBody"/>, <see cref="WorldEffect.ReleaseCarried"/>), read from the firing that changes
+    /// it onward, so a rule never keeps a copy of it in a register.</summary>
+    public const string CarryPrefix = "$carry:";
     /// <summary>Compares the world's own live active-population count.</summary>
     public const string Population = "$population";
     /// <summary>The prefix; <c>$region:&lt;placementId&gt;</c> compares that placement's live region occupant count —

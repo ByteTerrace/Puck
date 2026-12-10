@@ -29,7 +29,7 @@ public sealed class WorldCarryCommandLawTests : IDisposable {
     // seats wears a separate rigid "ball" kit — a carrier and its target can never share ONE kit row the way
     // WorldRigidDynamicsLawTests' two-rigid-ball fixture does, since a carry-capable body and a rigid one are
     // mutually exclusive facets on the SAME kit.
-    private static WorldDefinition CarryTestDocument(float ballMass = 0.3f, float maxCarryFraction = 1f, float carrierMassEquivalent = 60f, float maxReach = 1.5f, float ballDistance = 1f) {
+    private static WorldDefinition CarryTestDocument(float ballMass = 0.3f, float maxCarryFraction = 1f, float carrierMass = 60f, float maxReach = 1.5f, float ballDistance = 1f) {
         var source = Fixtures.BuildDocument();
         var carrierKit = source.Kits[0] with {
             Carry = new WorldCarry(
@@ -38,10 +38,10 @@ public sealed class WorldCarryCommandLawTests : IDisposable {
                 y: 1f,
                 z: -0.6f
             ),
-            MassEquivalent: carrierMassEquivalent,
             MaxCarryFraction: maxCarryFraction,
             MaxReach: maxReach
         ),
+            InertialMass = carrierMass,
         };
         var ballKit = source.Kits[0] with {
             Name = "ball",
@@ -141,7 +141,6 @@ public sealed class WorldCarryCommandLawTests : IDisposable {
                 y: 1f,
                 z: -0.6f
             ),
-            MassEquivalent: 60f,
             MaxCarryFraction: 1f,
             MaxReach: 1.5f
         ),
@@ -164,8 +163,8 @@ public sealed class WorldCarryCommandLawTests : IDisposable {
                 y: 1f,
                 z: -0.6f
             ),
-            MassEquivalent: 60f,
-            MaxCarryFraction: 1f,
+            // The ceiling is a fraction of the body's own rigid mass, 0.3: 200 of it holds 60, the carrier's mass.
+            MaxCarryFraction: 200f,
             MaxReach: 1.5f
         ),
         };

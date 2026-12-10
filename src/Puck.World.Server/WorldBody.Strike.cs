@@ -20,9 +20,13 @@ namespace Puck.World.Server;
 /// and the stage searches what is left of it from this step on.</para>
 /// <para>The met set is a bitset over population slots, one bit a body, as long as the highest slot met needs and no
 /// longer, so a strike meets every body in its reach however many there are. It is immutable: a meeting copies it.</para>
+/// <para>A rigid body's strike is its flight (<see cref="FixedWorldRigid.Flight"/>): it holds one from the throw or the
+/// tick it first moves past its flight speed to the tick it moves no faster, and its <see cref="Owner"/> is the body
+/// that threw it.</para>
 /// </remarks>
 public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
     private readonly ImmutableArray<ulong> m_met;
+    private readonly int m_ownerPlusOne;
 
     /// <summary>Initializes a new instance of the <see cref="WorldBodyStrike"/> struct.</summary>
     /// <param name="strike">The strike, or <see langword="null"/> for none.</param>
@@ -30,19 +34,26 @@ public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
     /// <param name="elapsedTicks">The body's engine ticks since the strike started, where its latest step ended, at
     /// least <paramref name="previousTicks"/>.</param>
     /// <param name="met">The met set's words, its last word nonzero; default or empty for none met.</param>
+    /// <param name="owner">The population index of the body a meeting names as its striker in place of this one (a
+    /// flight's thrower), or -1 for this body itself.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="elapsedTicks"/> is below
-    /// <paramref name="previousTicks"/>.</exception>
-    public WorldBodyStrike(FixedStrike? strike, long previousTicks, long elapsedTicks, ImmutableArray<ulong> met) {
+    /// <paramref name="previousTicks"/>, or <paramref name="owner"/> is below -1.</exception>
+    public WorldBodyStrike(FixedStrike? strike, long previousTicks, long elapsedTicks, ImmutableArray<ulong> met, int owner = -1) {
         ArgumentOutOfRangeException.ThrowIfLessThan(value: elapsedTicks, other: previousTicks);
+        ArgumentOutOfRangeException.ThrowIfLessThan(value: owner, other: -1);
 
         Strike = strike;
         PreviousTicks = previousTicks;
         ElapsedTicks = elapsedTicks;
         m_met = met;
+        m_ownerPlusOne = (owner + 1);
     }
 
     /// <summary>Gets the strike, or <see langword="null"/> when the body holds none.</summary>
     public FixedStrike? Strike { get; }
+    /// <summary>Gets the population index of the body a meeting names as its striker in place of the body holding the
+    /// strike (the body that threw a flying one), or -1 for the holder itself.</summary>
+    public int Owner => (m_ownerPlusOne - 1);
     /// <summary>Gets the body's engine ticks since the strike started, where its latest step began: negative for a
     /// strike that started inside that step.</summary>
     public long PreviousTicks { get; }
@@ -72,7 +83,7 @@ public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
     /// <returns>The advanced strike.</returns>
     public WorldBodyStrike Advance(ulong stepTicks) => ((Strike is not { } strike) || (ElapsedTicks < 0L) || (((ulong)ElapsedTicks) >= strike.EndTicks))
         ? default
-        : new(elapsedTicks: ElapsedTicks.AddSaturating(right: ((stepTicks > long.MaxValue) ? long.MaxValue : (long)stepTicks)), met: m_met, previousTicks: ElapsedTicks, strike: strike);
+        : new(elapsedTicks: ElapsedTicks.AddSaturating(right: ((stepTicks > long.MaxValue) ? long.MaxValue : (long)stepTicks)), met: m_met, owner: Owner, previousTicks: ElapsedTicks, strike: strike);
     /// <summary>Returns the strike with one more body met.</summary>
     /// <param name="body">The body's population index, nonnegative.</param>
     /// <returns>The strike; this one when its met set already holds the body.</returns>
@@ -84,12 +95,13 @@ public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
 
         MetWords.CopyTo(destination: met);
         met[(body >> 6)] |= (1UL << (body & 63));
-        return new(elapsedTicks: ElapsedTicks, met: ImmutableArray.Create(items: met), previousTicks: PreviousTicks, strike: Strike);
+        return new(elapsedTicks: ElapsedTicks, met: ImmutableArray.Create(items: met), owner: Owner, previousTicks: PreviousTicks, strike: Strike);
     }
 
     /// <inheritdoc/>
     public bool Equals(WorldBodyStrike other) =>
-        (Nullable.Equals(n1: Strike, n2: other.Strike) && (PreviousTicks == other.PreviousTicks) && (ElapsedTicks == other.ElapsedTicks) && MetWords.SequenceEqual(other: other.MetWords));
+        (Nullable.Equals(n1: Strike, n2: other.Strike) && (PreviousTicks == other.PreviousTicks) && (ElapsedTicks == other.ElapsedTicks) && (m_ownerPlusOne == other.m_ownerPlusOne) &&
+            MetWords.SequenceEqual(other: other.MetWords));
     /// <inheritdoc/>
     public override bool Equals(object? obj) => ((obj is WorldBodyStrike other) && Equals(other: other));
     /// <inheritdoc/>
@@ -99,6 +111,7 @@ public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
         hash.Add(value: Strike);
         hash.Add(value: PreviousTicks);
         hash.Add(value: ElapsedTicks);
+        hash.Add(value: m_ownerPlusOne);
         foreach (var word in MetWords) { hash.Add(value: word); }
         return hash.ToHashCode();
     }
@@ -131,12 +144,13 @@ public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
         writer.WriteUInt64(value: strike.ActiveTicks);
         writer.WriteInt64(value: value.PreviousTicks);
         writer.WriteInt64(value: value.ElapsedTicks);
+        writer.WriteInt32(value: value.Owner);
         writer.WriteInt32(value: value.MetWords.Length);
         foreach (var word in value.MetWords) { writer.WriteUInt64(value: word); }
     }
-    // The bytes Write writes: the active flag, then an active strike's name, lanes, curve, clocks and met set.
+    // The bytes Write writes: the active flag, then an active strike's name, lanes, curve, clocks, owner and met set.
     internal static int Size(in WorldBodyStrike value) => ((value.Strike is { } strike)
-        ? (1 + WireRecordSupport.StringSize(value: strike.Name) + (2 * sizeof(long)) + (3 * Vector) + 1 + (4 * sizeof(ulong)) + sizeof(int) + (value.MetWords.Length * sizeof(ulong)))
+        ? (1 + WireRecordSupport.StringSize(value: strike.Name) + (2 * sizeof(long)) + (3 * Vector) + 1 + (4 * sizeof(ulong)) + (2 * sizeof(int)) + (value.MetWords.Length * sizeof(ulong)))
         : 1);
     private const int Vector = (3 * sizeof(long));
 
@@ -154,10 +168,11 @@ public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
         var active = reader.ReadUInt64();
         var previous = reader.ReadInt64();
         var elapsed = reader.ReadInt64();
+        var owner = reader.ReadInt32();
         var count = reader.ReadInt32();
 
         if ((count < 0) || (count > MaxMetWords) || !Enum.IsDefined(value: curve) || (active == 0UL) || (radius <= FixedQ4816.Zero) ||
-            (startup > (ulong.MaxValue - active)) || (elapsed < previous)) {
+            (startup > (ulong.MaxValue - active)) || (elapsed < previous) || (owner < -1) || (owner >= WorldBodiesLimits.IndexLimit)) {
             reader.Fail(detail: "invalid strike continuation", refusal: WireRefusal.PayloadMalformed);
             return default;
         }
@@ -174,6 +189,7 @@ public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
         return new(
             elapsedTicks: elapsed,
             met: ImmutableArray.Create(items: met),
+            owner: owner,
             previousTicks: previous,
             strike: new FixedStrike(ActiveTicks: active, Arc: arc, Curve: curve, From: from, Name: name, Radius: radius, StartupTicks: startup, To: to, Yaw: yaw)
         );
@@ -198,13 +214,50 @@ public sealed partial class WorldBody {
         m_strike = new(elapsedTicks: (step - started), met: default, previousTicks: -started, strike: strike);
     }
     // Runs at the top of the body's program, before its triggers, so a strike started this step counts from its start.
+    // A flight holds its clock: its window never closes, and the stage searches it over the whole tick.
     private void AdvanceStrike(ulong stepTicks) {
-        if (m_strike.IsActive) { m_strike = m_strike.Advance(stepTicks: stepTicks); }
+        if (m_strike.IsActive && !IsRigid) { m_strike = m_strike.Advance(stepTicks: stepTicks); }
+    }
+    /// <summary>Gets whether the body is a rigid body flying past its flight speed, its strike its flight.</summary>
+    internal bool IsFlying => (IsRigid && m_strike.IsActive);
+    // Whether a rigid body authoring a flight moves past its flight speed, and what it flies with.
+    private bool FliesPast(out FixedStrike flight) {
+        if ((m_rigid is { Flight: { } authored } rigid) && (m_carriedByIndex < 0) && (m_rigidVelocity.Length > rigid.FlightSpeed)) {
+            flight = authored;
+            return true;
+        }
+
+        flight = default;
+        return false;
+    }
+    /// <summary>Settles a rigid body's flight as a tick begins, from the velocity it enters the tick with: a body moving
+    /// past its flight speed holds its flight, starting one nothing threw if it holds none, and a body moving no faster
+    /// ends the one it holds. The strike stage's opening is the one caller.</summary>
+    internal void SettleFlight() {
+        if (!IsRigid) { return; }
+        if (!FliesPast(flight: out var flight)) {
+            m_strike = default;
+        } else if (!m_strike.IsActive) {
+            m_strike = new(elapsedTicks: 0L, met: default, previousTicks: 0L, strike: flight);
+        }
+    }
+    /// <summary>Starts a rigid body's flight afresh, nothing met, as a throw leaves it moving past its flight speed: the
+    /// thrower is the flight's striker and is never met by it. The doors that throw (a carry's launch and a rule's
+    /// rigid impulse) are the callers, after the velocity is set.</summary>
+    /// <param name="thrower">The population index of the body that threw it, or -1 for none.</param>
+    internal void LaunchFlight(int thrower) {
+        if (FliesPast(flight: out var flight)) {
+            m_strike = new(elapsedTicks: 0L, met: default, owner: thrower, previousTicks: 0L, strike: flight);
+        }
     }
     // The body.where fragment: the strike, its clock, what it met and its predicted sweep's box from this pose over what is
     // left of its window, sampled in eighths of the window.
     private string DescribeStrike() {
         if (m_strike.Strike is not { } strike) { return string.Empty; }
+        if (IsRigid) {
+            return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
+                handler: $" flight={strike.Name} thrower={m_strike.Owner} met=[{string.Join(separator: ',', values: MetBodies())}]");
+        }
 
         var elapsed = Math.Max(val1: 0L, val2: m_strike.ElapsedTicks);
         var horizon = (strike.EndTicks - Math.Min(val1: ((ulong)elapsed), val2: strike.EndTicks));
@@ -216,13 +269,16 @@ public sealed partial class WorldBody {
             ? "none"
             : string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
                 handler: $"{new VectorText(decimals: 2, padded: false, value: bounds.Minimum.ToVector3())}..{new VectorText(decimals: 2, padded: false, value: bounds.Maximum.ToVector3())}"));
+        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
+            handler: $" strike={strike.Name} at={((double)FixedTickConversion.SecondsOf(ratePerSecond: FixedTickConversion.TicksPerSecond, ticks: ((ulong)elapsed))):0.###}s met=[{string.Join(separator: ',', values: MetBodies())}] sweep={sweep}");
+    }
+    private List<int> MetBodies() {
         var met = new List<int>();
 
         for (var word = 0; (word < m_strike.MetWords.Length); word++) {
             for (var bits = m_strike.MetWords[word]; (bits != 0UL); bits &= (bits - 1UL)) { met.Add(item: ((word << 6) + BitOperations.TrailingZeroCount(value: bits))); }
         }
-        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-            handler: $" strike={strike.Name} at={((double)FixedTickConversion.SecondsOf(ratePerSecond: FixedTickConversion.TicksPerSecond, ticks: ((ulong)elapsed))):0.###}s met=[{string.Join(separator: ',', values: met)}] sweep={sweep}");
+        return met;
     }
     /// <summary>Records that the body's strike met another body. The population's strike stage is the one caller.</summary>
     /// <param name="body">The met body's population index.</param>

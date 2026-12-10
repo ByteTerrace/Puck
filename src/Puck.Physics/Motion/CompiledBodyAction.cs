@@ -10,7 +10,8 @@ namespace Puck.Physics.Motion;
 /// per-body slot table. A timed move reads <c>Arc</c> as the height its path stands off the straight line at its
 /// middle, along the body's up, <c>Exclusive</c> as whether it owns the body's translation while it runs, and
 /// <c>WorldFrame</c> as whether <c>Direction</c> is a displacement in world axes, resolved when the effect fired,
-/// rather than travel in the body's own frame. A <see cref="BodyMotionOp.Strike"/> carries in <c>Strike</c> the index
+/// rather than travel in the body's own frame; a planar impulse reads <c>WorldFrame</c> as whether <c>Direction</c> is
+/// its unit direction in world axes, turned when the effect fired. A <see cref="BodyMotionOp.Strike"/> carries in <c>Strike</c> the index
 /// of its strike in the strike table of the action that compiled it, so an instruction that strikes is no larger than
 /// one that does not.</remarks>
 public readonly record struct CompiledBodyInstruction(BodyMotionOp Operation, FixedQ4816 Value, FixedVector3 Direction, ulong DurationTicks, int StateSlot, ActionTarget Target = ActionTarget.Self, string? StateName = null, bool UseMoveDirection = false, BodyMotionCurve Curve = BodyMotionCurve.Linear, FixedQ4816 Arc = default, bool Exclusive = false, bool WorldFrame = false, FixedContactTarget? Contact = null, int Strike = -1);

@@ -88,6 +88,8 @@ public sealed partial class WorldBody {
     private FixedWorldRigid? m_rigid;
     // The kit's carry facet, or null for a kit that can never pick up a rigid body — see WorldBody.Carry.cs.
     private FixedWorldCarry? m_carry;
+    // The kit's inertial mass at scale one: what a locomotion body weighs held by a carrier.
+    private FixedQ4816 m_inertialMass;
     // The kit's tether facet, or null for a kit that carries no rope — see WorldBody.Tether.cs. Null makes
     // body.attach/body.detach/body.reel refuse by name; the runtime attach state is m_tether itself.
     private FixedWorldTether? m_tetherFacet;
@@ -382,8 +384,10 @@ public sealed partial class WorldBody {
     /// <param name="channels">The compiled typed input table.</param>
     /// <param name="tether">The kit's compiled tether facet (<see cref="FixedWorldKit.Tether"/>), or
     /// <see langword="null"/> for a kit that carries no rope.</param>
+    /// <param name="inertialMass">The kit's compiled inertial mass at scale one (<see cref="FixedWorldKit.InertialMass"/>):
+    /// what a locomotion body weighs held by a carrier.</param>
     /// <exception cref="ArgumentNullException"><paramref name="program"/> or <paramref name="programs"/> is <see langword="null"/>.</exception>
-    public WorldBody(FixedMotionTuning tuning, CompiledBodyMotionProgram program, IReadOnlyDictionary<string, CompiledBodyMotionProgram> programs, FixedQ4816 maxSmoothError, CompiledActionSpec?[]? actions = null, FixedQ4816[]? actionThresholds = null, ChannelShape[]? actionShapes = null, bool[]? roleMask = null, RoleChannelOrdinals roleOrdinals = default, CompiledActionStateSlot[]? actionState = null, FixedWorldCollider? collider = null, FixedBodyHoldList? holds = null, FixedWorldRigid? rigid = null, FixedWorldCarry? carry = null, FixedWorldTether? tether = null, WorldChannelTable? channels = null) {
+    public WorldBody(FixedMotionTuning tuning, CompiledBodyMotionProgram program, IReadOnlyDictionary<string, CompiledBodyMotionProgram> programs, FixedQ4816 maxSmoothError, CompiledActionSpec?[]? actions = null, FixedQ4816[]? actionThresholds = null, ChannelShape[]? actionShapes = null, bool[]? roleMask = null, RoleChannelOrdinals roleOrdinals = default, CompiledActionStateSlot[]? actionState = null, FixedWorldCollider? collider = null, FixedBodyHoldList? holds = null, FixedWorldRigid? rigid = null, FixedWorldCarry? carry = null, FixedWorldTether? tether = null, WorldChannelTable? channels = null, FixedQ4816 inertialMass = default) {
         // One binding for every holder of this body: a write to any of them notes the body's slot once.
         var slot = new SlotBinding();
 
@@ -415,6 +419,7 @@ public sealed partial class WorldBody {
         RescaleColliderVolumes();
         m_rigid = rigid;
         m_carry = carry;
+        m_inertialMass = inertialMass;
         m_tetherFacet = tether;
         MarkKitLocalStale();
         m_maxSmoothError = maxSmoothError;

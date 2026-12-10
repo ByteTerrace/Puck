@@ -31,6 +31,7 @@ public sealed partial class WorldRuleHost : IWorldStrikes {
         return Fact.Finite(kind: operand.ValueKind, value: operand.Facet switch {
             StrikeFacet.Striker => witness.Striker,
             StrikeFacet.Struck => witness.Struck,
+            StrikeFacet.Body => witness.Body,
             StrikeFacet.Name => (string.Equals(a: witness.Strike, b: operand.Name, comparisonType: StringComparison.Ordinal) ? 1L : 0L),
             StrikeFacet.Tick => checked((long)witness.Tick),
             StrikeFacet.Time => witness.Fraction.Value,
@@ -41,7 +42,11 @@ public sealed partial class WorldRuleHost : IWorldStrikes {
 
     // The body a strike: reference names for the meeting bound to $each, or -1 outside one.
     private int StrikeParty(StrikeParty party) => (TryBoundStrike(witness: out var witness)
-        ? ((party == World.StrikeParty.Striker) ? witness.Striker : witness.Struck)
+        ? party switch {
+            World.StrikeParty.Striker => witness.Striker,
+            World.StrikeParty.Body => witness.Body,
+            _ => witness.Struck,
+        }
         : -1);
     private bool TryBoundStrike(out WorldStrikeWitness witness) {
         var witnesses = Host.Population.StrikeWitnesses;

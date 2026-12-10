@@ -357,7 +357,9 @@ public readonly record struct HudBinding(HudBindingKind Kind, int SeatIndex, str
 /// <c>history.cursor</c>, <c>history.window</c>,
 /// <c>state.&lt;row&gt;</c>, and <c>state.&lt;row&gt;.&lt;key&gt;</c> (see <see cref="HudBindingKind.StateNamed"/>) —
 /// either <c>state.*</c> form may carry a trailing <c>.$target</c> facet (see <see cref="HudBinding.Target"/>).
-/// <c>reading.&lt;name&gt;</c> and <c>recent.&lt;name&gt;</c> address registered presentation sources. Runtime
+/// <c>state.bodyState.&lt;slot&gt;.&lt;body&gt;</c> reads one body's action-state slot (declared in <c>state.body</c> or
+/// <c>state.identity</c>) by its population index, through the slot's body-state row
+/// (<see cref="WorldBodyStateReads.BindingRow"/>). <c>reading.&lt;name&gt;</c> and <c>recent.&lt;name&gt;</c> address registered presentation sources. Runtime
 /// source names are open: a host without the named source resolves it as absent rather than refusing the document.
 /// A token outside this set refuses by name — the same parse both <see cref="WorldDefinitionValidator"/> (load-time)
 /// and the render-side resolver (frame-time) call, so a document can never carry a binding the renderer would
@@ -502,6 +504,29 @@ public static class HudBindingVocabulary {
 
             var row = rest[..dot];
             var key = rest[(dot + 1)..];
+
+            // state.bodyState.<slot>.<body>: one body's action-state slot, read through the slot's body-state row keyed
+            // by the body's index (WorldBodyStateReads.BindingRow), the row a look's render lane reads; the shorter
+            // state.bodyState.<slot> reads the reading body's own and stays a plain row/key pair here.
+            if (row.SequenceEqual(other: WorldBodyStateReads.ChannelName) && (key.IndexOf(value: '.') is var slotEnd and > 0)) {
+                var slot = key[..slotEnd];
+                var body = key[(slotEnd + 1)..];
+
+                if (body.IsEmpty || (body.IndexOf(value: '.') >= 0) || !int.TryParse(s: body, provider: CultureInfo.InvariantCulture, result: out var index) || (index < 0) ||
+                    !string.Equals(a: body.ToString(), b: index.ToString(provider: CultureInfo.InvariantCulture), comparisonType: StringComparison.Ordinal)) {
+                    return false;
+                }
+
+                binding = new HudBinding(
+                    Kind: HudBindingKind.StateNamed,
+                    SeatIndex: 0,
+                    StateName: WorldBodyStateReads.BindingRow(slot: slot.ToString()),
+                    StateCellKey: body.ToString(),
+                    Target: isTarget
+                );
+
+                return true;
+            }
 
             if (
                 row.IsEmpty ||
