@@ -84,13 +84,11 @@ derivation, a swept bound read from a motion program's amplitudes and pivots,
 written first in fixed point; V2's culling bound is that derivation's
 conservative box. A presentation bound never feeds a contact or a grade.
 
-The predicted sweep and first contact, the order's first two steps, are built: a kit action's `strike` effect, its
-fixed-point predicted sweep, the strike stage that takes each first meeting before the rules, and the rules'
-`forEach: strikes()` ([physics](../reference/physics.md#strikes), [state in worlds](../reference/state/worlds.md),
-`worlds/debug/labs/strikes.puck`). Still open from them: the telegraph's presentation read of the sweep (step 4's
-diegetic telegraphs), V2c reading the sweep's conservative box as its culling bound, the sweep's frontier (the leading
-surface a telegraph shows beside the volume), and a predicted sweep for a whole motion program's moving part, which a
-strike's sphere is the first instance of.
+Strikes, their predicted sweep and their first contact are the engine's ([physics](../reference/physics.md#strikes),
+[state in worlds](../reference/state/worlds.md), `worlds/debug/labs/strikes.puck`). What they leave open: the
+telegraph's presentation read of the sweep (step 4's diegetic telegraphs), V2c reading the sweep's conservative box as
+its culling bound, the sweep's frontier (the leading surface a telegraph shows beside the volume), and a predicted
+sweep for a whole motion program's moving part, of which a strike's sphere is the first instance.
 
 | Step | Lands | Check |
 |---|---|---|
