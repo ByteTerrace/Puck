@@ -52,7 +52,7 @@ public static partial class DocumentLowering {
         public ExpressionNode Apply(ExpressionNode expression) => RewriteExpression(expression: expression);
 
         protected override PuckSyntaxRewriter Within(SyntaxNode parent, SyntaxNode child) {
-            var binders = SyntaxScopes.Binds(child: child, node: parent);
+            var binders = SyntaxScopes.Binds(child: child, node: parent, vocabulary: scope.Vocabulary);
 
             if (binders.Count == 0) { return this; }
             var inner = new HashSet<string>(collection: (((IEnumerable<string>?)shadowed) ?? []), comparer: StringComparer.Ordinal);
@@ -182,7 +182,7 @@ public static partial class DocumentLowering {
             var bodyScope = BindCall(call, callee, scope, (formal, argument, lexical, isDefault) => {
                 var bound = new OperandArgument(argument, lexical, ExpandingFunctions(scope: lexical), (isDefault || inBody), (isDefault || captureConstants), (isDefault ? null : shadowed));
 
-                if (!bindsOnce || Reads(name: formal.Name, node: callee.Body) < 2 ||
+                if (!bindsOnce || Reads(name: formal.Name, node: callee.Body, vocabulary: scope.Vocabulary) < 2 ||
                     Known(expression: argument, scope: lexical, binders: (isDefault ? null : shadowed))) {
                     return bound;
                 }
@@ -204,12 +204,12 @@ public static partial class DocumentLowering {
         }
         // How many times an expression reads a name, as itself or as the head of a dotted name, where nothing it binds
         // hides the name.
-        private static int Reads(string name, SyntaxNode node) {
+        private static int Reads(string name, SyntaxNode node, IDocumentVocabulary vocabulary) {
             var count = ((node is IdentifierExpressionNode id) && ((id.Name == name) || (QualifiedName.Parse(text: id.Name) is { IsQualified: true } path && (path.Head == name)))) ? 1 : 0;
 
             foreach (var child in node.Children()) {
-                if (SyntaxScopes.Binds(child: child, node: node).Any(predicate: binder => (binder.Name == name))) { continue; }
-                count += Reads(name: name, node: child);
+                if (SyntaxScopes.Binds(child: child, node: node, vocabulary: vocabulary).Any(predicate: binder => (binder.Name == name))) { continue; }
+                count += Reads(name: name, node: child, vocabulary: vocabulary);
             }
             return count;
         }

@@ -123,7 +123,7 @@ public sealed class DocumentSymbols {
         }
 
         bool Read(string name, string source, SourceSpan span, SourceSpan? nameSpan = null) {
-            if (SyntaxScopes.Resolve(name: QualifiedName.Parse(text: name).Head, path: path) is not null) { return true; }
+            if (SyntaxScopes.Resolve(name: name, path: path, vocabulary: m_scope.Vocabulary) is not null) { return true; }
             if (Constant(name: name) is not { } definition) { return false; }
             visit(definition, new DocumentSymbolSite(Path: source, Span: span, Kind: definition.Kind) { NameSpan = nameSpan });
             return true;
@@ -133,7 +133,7 @@ public sealed class DocumentSymbols {
             // Statement calls can invoke templates. A call in a value position resolves a function first.
             if (statement && (Template(name: name) is { } template)) {
                 visit(template, new DocumentSymbolSite(Path: source, Span: span, Kind: template.Kind) { NameSpan = nameSpan });
-            } else if ((SyntaxScopes.Resolve(name: name, path: path) is null) && (DocumentLowering.FunctionNamed(name: name, scope: m_scope) is not null)) {
+            } else if ((SyntaxScopes.Resolve(name: name, path: path, vocabulary: m_scope.Vocabulary) is null) && (DocumentLowering.FunctionNamed(name: name, scope: m_scope) is not null)) {
                 Read(name: name, source: source, span: span, nameSpan: nameSpan);
             }
         }

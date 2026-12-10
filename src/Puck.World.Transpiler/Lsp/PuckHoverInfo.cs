@@ -75,7 +75,7 @@ internal static class PuckHoverInfo {
             return fieldCard;
         }
         if (word is not null) {
-            if (PuckSymbolResolver.ResolveLexical(document: document, imported: imported, offset: offset, path: path, word: word) is { } lexical) {
+            if (PuckSymbolResolver.ResolveLexical(document: document, imported: imported, offset: offset, path: path, vocabulary: vocabulary, word: word) is { } lexical) {
                 var declaration = lexical.Binder.Declaration;
                 var origin = lexical.Origin;
                 var declaring = ((origin is null) ? source : readSource?.Invoke(arg: origin.SourcePath));

@@ -99,12 +99,12 @@ public static class ModuleResolver {
         _ => null,
     });
     // Renames the chosen top-level `let` and template declarations, and every read of them, through the one rewriter.
-    private static IReadOnlyList<StatementNode> RenameModuleSymbols(IReadOnlyList<StatementNode> statements, Dictionary<string, string> symbols) {
+    private static IReadOnlyList<StatementNode> RenameModuleSymbols(IReadOnlyList<StatementNode> statements, Dictionary<string, string> symbols, IDocumentVocabulary? vocabulary) {
         if (symbols.Count == 0) {
             return statements;
         }
 
-        return [.. new ImportedSymbolRewriter(symbols: symbols).Rewrite(document: new DocumentNode(null, statements)).Statements.Select(selector: statement => (statement switch {
+        return [.. new ImportedSymbolRewriter(symbols: symbols, vocabulary: vocabulary).Rewrite(document: new DocumentNode(null, statements)).Statements.Select(selector: statement => (statement switch {
             LetNode let when symbols.TryGetValue(key: let.Name, value: out var renamed) => let with { Name = renamed },
             TemplateNode template when symbols.TryGetValue(key: template.Name, value: out var renamed) => template with { Name = renamed },
             _ => statement,
@@ -112,7 +112,7 @@ public static class ModuleResolver {
     }
     // Renames a module's public declarations (skipping already-private generated symbols) to the aliased names its
     // importer sees.
-    private static IReadOnlyList<StatementNode> PrefixModuleSymbols(IReadOnlyList<StatementNode> statements, string alias) {
+    private static IReadOnlyList<StatementNode> PrefixModuleSymbols(IReadOnlyList<StatementNode> statements, string alias, IDocumentVocabulary? vocabulary) {
         var symbols = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
 
         foreach (var statement in statements) {
@@ -123,7 +123,7 @@ public static class ModuleResolver {
             }
         }
 
-        return RenameModuleSymbols(statements: statements, symbols: symbols);
+        return RenameModuleSymbols(statements: statements, symbols: symbols, vocabulary: vocabulary);
     }
     private static bool HasExplicitExports(DocumentNode document, out HashSet<string> exported) {
         exported = new HashSet<string>(comparer: StringComparer.Ordinal);
@@ -198,33 +198,40 @@ public static class ModuleResolver {
     }
 
     // Rewrites each read of a module declaration to its imported name. A name a node binds for a child
-    // (SyntaxScopes.Binds) is that binding there, as it is when lowered, so the child is rewritten without it.
-    private sealed class ImportedSymbolRewriter(IReadOnlyDictionary<string, string> symbols) : PuckSyntaxRewriter {
+    // (SyntaxScopes.Binds) is that binding there, as it is when lowered, so the child is rewritten without it. A
+    // qualified binder (a shade input such as `ink.under`) shields the reads it covers, so a hidden `ink` declaration is
+    // renamed while the body's `ink.under` stays the input it reads.
+    private sealed class ImportedSymbolRewriter(IReadOnlyDictionary<string, string> symbols, IDocumentVocabulary? vocabulary, IReadOnlySet<string>? shielded = null) : PuckSyntaxRewriter {
         private ImportedSymbolRewriter Without(IEnumerable<string> names) {
             Dictionary<string, string>? visible = null;
+            HashSet<string>? covered = null;
 
             foreach (var name in names) {
+                if (name.Contains(value: QualifiedName.Separator)) {
+                    covered ??= ((shielded is null) ? new HashSet<string>(comparer: StringComparer.Ordinal) : new HashSet<string>(collection: shielded, comparer: StringComparer.Ordinal));
+                    covered.Add(item: name);
+                    continue;
+                }
                 foreach (var symbol in symbols.Keys) {
-                    if ((symbol == name) || ((symbol.Length > name.Length) && (symbol[name.Length] == QualifiedName.Separator) &&
-                        symbol.StartsWith(comparisonType: StringComparison.Ordinal, value: name))) {
+                    if (SyntaxScopes.Covers(binder: name, name: symbol)) {
                         visible ??= new Dictionary<string, string>(collection: symbols, comparer: StringComparer.Ordinal);
                         visible.Remove(key: symbol);
                     }
                 }
             }
 
-            return ((visible is null) ? this : new ImportedSymbolRewriter(symbols: visible));
+            return (((visible is null) && (covered is null)) ? this : new ImportedSymbolRewriter(shielded: (covered ?? shielded), symbols: (visible ?? symbols), vocabulary: vocabulary));
         }
 
         protected override PuckSyntaxRewriter Within(SyntaxNode parent, SyntaxNode child) =>
-            Without(names: SyntaxScopes.Binds(child: child, node: parent).Select(selector: static binder => binder.Name));
+            Without(names: SyntaxScopes.Binds(child: child, node: parent, vocabulary: vocabulary).Select(selector: static binder => binder.Name));
 
         private bool TryRewriteName(QualifiedName name, out string replacement, out IReadOnlyList<string> members, bool skipIdentity = false) {
             var prefix = name.ToString();
             var count = name.Segments.Count;
 
             while (!symbols.TryGetValue(key: prefix, value: out replacement!)) {
-                if (count == 1) {
+                if ((count == 1) || ((shielded is not null) && shielded.Contains(item: prefix))) {
                     members = [];
                     return false;
                 }
@@ -600,7 +607,7 @@ public static class ModuleResolver {
             }
         }
         // A library's import is spent once its declarations are in, so the imports left each name a document.
-        var root = ((qualified.Count == 0) ? rootDoc : new ImportedSymbolRewriter(symbols: qualified).Rewrite(document: rootDoc));
+        var root = ((qualified.Count == 0) ? rootDoc : new ImportedSymbolRewriter(symbols: qualified, vocabulary: context.Vocabulary).Rewrite(document: rootDoc));
 
         return root with {
             Statements = [
@@ -796,9 +803,9 @@ public static class ModuleResolver {
                 }
             }
             if (privateRenames is not null) {
-                prepared = RenameModuleSymbols(statements: prepared, symbols: privateRenames);
+                prepared = RenameModuleSymbols(statements: prepared, symbols: privateRenames, vocabulary: context.Vocabulary);
             }
-            output.AddRange(collection: ((import.Alias is null) ? prepared : PrefixModuleSymbols(alias: import.Alias, statements: prepared)));
+            output.AddRange(collection: ((import.Alias is null) ? prepared : PrefixModuleSymbols(alias: import.Alias, statements: prepared, vocabulary: context.Vocabulary)));
         }
     }
 

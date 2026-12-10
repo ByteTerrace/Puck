@@ -5,7 +5,8 @@
 // back item) and `moth-bell` (the bell set).
 //
 // A document of prototypes and nothing else: no kit, rule, light, air or floor.
-import "../../../standard/equipment/power-suit/chassis"
+import "../../../standard/styles"
+import "../../../standard/equipment/power-suit/chassis" { suitStyles }
 import "../../../standard/equipment/power-suit/colourways"
 import "../../../standard/equipment/power-suit/power-suit"
 import "../../../standard/equipment/power-suit/sets"

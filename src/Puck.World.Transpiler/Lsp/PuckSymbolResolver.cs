@@ -205,7 +205,7 @@ internal static class PuckSymbolResolver {
         );
 
         // 2. A name some enclosing node binds, or the parameter a call's named argument fills.
-        if ((word is not null) && (ResolveLexical(document: document, imported: imported, offset: offset, path: path, word: word) is { } lexical)) {
+        if ((word is not null) && (ResolveLexical(document: document, imported: imported, offset: offset, path: path, vocabulary: vocabulary, word: word) is { } lexical)) {
             return ((lexical.Origin is { } origin)
                 ? new DefinitionTarget(SourceText: readSource(arg: origin.SourcePath), Span: lexical.Binder.Declaration.Span, Uri: pathToUri(arg: origin.SourcePath))
                 : new DefinitionTarget(SourceText: source, Span: lexical.Binder.Declaration.Span, Uri: uri)
@@ -268,6 +268,8 @@ internal static class PuckSymbolResolver {
     /// <param name="word">The word under the cursor.</param>
     /// <param name="offset">The 0-based source offset of the cursor.</param>
     /// <param name="imported">The declarations the document's library imports hand it.</param>
+    /// <param name="vocabulary">The vocabulary the document is read under, whose shade inputs a shade template's body
+    /// binds.</param>
     /// <returns>The binder, with the imported template that declares it when it is another file's; otherwise
     /// <see langword="null"/>.</returns>
     internal static (SyntaxBinder Binder, ImportedSymbol? Origin)? ResolveLexical(
@@ -275,7 +277,8 @@ internal static class PuckSymbolResolver {
         IReadOnlyList<SyntaxNode> path,
         string word,
         int offset,
-        IReadOnlyList<ImportedSymbol>? imported
+        IReadOnlyList<ImportedSymbol>? imported,
+        IDocumentVocabulary vocabulary
     ) {
         if ((path.Count >= 2) && (path[^1] is ArgumentNode argument) && (argument.Name == word) && (offset < argument.Value.Offset) && (path[^2] is CallExpressionNode call)) {
             var origin = ((document.Statements.OfType<TemplateNode>().Any(predicate: item => (item.Name == call.Name)))
@@ -287,7 +290,7 @@ internal static class PuckSymbolResolver {
                 return (new SyntaxBinder(Declaration: formal, Kind: SyntaxBinderKind.Parameter, Name: word), origin);
             }
         }
-        return ((SyntaxScopes.Resolve(name: word, path: path) is { } binder) ? (binder, null) : null);
+        return ((SyntaxScopes.Resolve(name: word, path: path, vocabulary: vocabulary) is { } binder) ? (binder, null) : null);
     }
 
     /// <summary>Finds a declared state row or enum directly in the parsed AST without running a compile.</summary>

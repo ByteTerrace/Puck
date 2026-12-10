@@ -28,6 +28,12 @@ public interface IDocumentVocabulary {
     /// <param name="fieldKey">The field.</param>
     /// <returns><see langword="true"/> when the field's name can change a value lowered for it.</returns>
     bool LowersByField(string fieldKey) => false;
+    /// <summary>Gets the runtime inputs a shade template's body reads by their qualified names (such as
+    /// <c>light.cosine</c> or <c>ink.under</c>). Inside a shade template's body a read of one of these names is that
+    /// input, whatever a document binds under its head, as the vocabulary's shade lowering reads it, so
+    /// <see cref="Ast.SyntaxScopes.Binds"/> reports each as a name the body binds. Empty for a vocabulary with no shade
+    /// programs.</summary>
+    IReadOnlySet<string> ShadeInputs => System.Collections.Frozen.FrozenSet<string>.Empty;
     /// <summary>Gets whether specialized lowering records its inputs and effects for kept evaluations.</summary>
     bool RecordsValues => false;
     /// <summary>Returns the physical unit contract of <paramref name="memberName"/> on <paramref name="context"/>:

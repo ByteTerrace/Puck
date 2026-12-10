@@ -1896,7 +1896,7 @@ public static partial class DocumentLowering {
 
             for (var index = 0; (index < statements.Count); index++) {
                 var child = statements[index];
-                var hidden = shadowed.Union(other: SyntaxScopes.Binds(child: child, node: parent).Select(selector: static binder => binder.Name));
+                var hidden = shadowed.Union(other: SyntaxScopes.Binds(child: child, node: parent, vocabulary: scope.Vocabulary).Select(selector: static binder => binder.Name));
                 var renamed = RenameNested(names: names, scope: scope, shadowed: hidden, statement: RenameDeclared(names: names, scope: scope, shadowed: hidden, statement: child));
 
                 if ((changed is null) && !ReferenceEquals(objA: renamed, objB: child)) {
