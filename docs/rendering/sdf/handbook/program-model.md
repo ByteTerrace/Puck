@@ -217,10 +217,10 @@ of the program with a transform and a cull bound. Three lifecycles matter:
 
 The guiding principle: **cost tracks live, on-screen content.** Each frame the
 composition host asks every emitter to reconcile its live state
-(`ISdfSceneEmitter.PrepareFrame`), reads each emitter's actual
-`DynamicSlotCount`, and lays the slots out contiguously. It resizes the
-transform table to the new total and rebuilds the program when the layout or
-any revision counter changed. `UploadProgram` grows the program and instance
+(`ISdfSceneEmitter.PrepareFrame`), in which each takes and gives back seats of
+the one seat space its slots come from (`SdfSlotSeats`). It grows the transform
+table past the seats and rebuilds the program when any revision counter
+changed; a slot keeps its row while its owner holds the seat. `UploadProgram` grows the program and instance
 buffers when a live edit exceeds their size, after waiting for in-flight frames,
 so an author never reserves a worst-case instance count.
 

@@ -2167,14 +2167,18 @@ public sealed partial class SdfMeshPathBake {
             ? Library.TryTakeForm(form: group.Form, identity: identity, materials: group.MaterialOrder, mesh: out mesh)
             : Library.TryTake(geometry: group.Sealed, identity: identity, materials: group.MaterialOrder, mesh: out mesh));
     }
+    // Whether every row a group's plan read stands as the plan read it. A slot keeps its row while its owner stands
+    // (SdfSlotSeats), so rows past those the group reads, and the table's length, name nothing the plan depends on: a
+    // table laid again for other owners keeps the plan.
     private static bool PosesHeld(SdfMeshBakeGroup group, ReadOnlySpan<DynamicTransform> planned, IReadOnlyList<DynamicTransform> current) {
-        if (planned.Length != current.Count) { return false; }
-        if (group.Dynamic && (group.Slot >= 0) && ((group.Slot >= planned.Length) || (planned[group.Slot] != current[group.Slot]))) {
+        var rows = Math.Min(val1: planned.Length, val2: current.Count);
+
+        if (group.Dynamic && (group.Slot >= 0) && ((group.Slot >= rows) || (planned[group.Slot] != current[group.Slot]))) {
             return false;
         }
         var (first, last) = group.Geometry.PoseSlots;
         if (first < 0) { return true; }
-        if (last >= planned.Length) { return false; }
+        if (last >= rows) { return false; }
         for (var slot = first; (slot <= last); slot++) {
             if (planned[slot] != current[slot]) { return false; }
         }

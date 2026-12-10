@@ -13,7 +13,9 @@ namespace Puck.World.Client;
 /// instances. It owns what geometry
 /// exists; <see cref="WorldFramePresenter"/> owns how a frame presents it (views, cameras, gizmos, audio).
 /// </summary>
-/// <remarks>Articulated creation slots precede shared asset templates. Composition appends rigid-copy roots. Every anchor resolves through the published slot mapping.</remarks>
+/// <remarks>Every slot the scene uses (an articulated registration's, a rigid template's, the guess layer's, a screen's)
+/// is a seat of the stamp pool's seat space (<see cref="Seats"/>), which the composition seats its rigid copies' roots in
+/// too. Every anchor resolves through the published slot mapping.</remarks>
 public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     // The static placements' palettes, reused across rebuilds (WorldPlacementStamper.EmitStatic).
     private readonly WorldStaticPalettes m_palettes = new();
@@ -88,11 +90,11 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
 
     private long m_staticVolumesRevision;
 
-    private readonly WorldScreenSlots m_screenSlots = new();
+    private readonly WorldScreenSlots m_screenSlots;
 
     // The scene's own part of the program: its screens and its static placements, with everything kept beside them (the
     // static volumes, mesh draws and their picks), which it writes anew each time.
-    private void EmitScene(SdfProgramBuilder builder, IReadOnlyList<WorldScreen> screens, IReadOnlyList<WorldScreen> derivedFaces, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations, int slotBase) {
+    private void EmitScene(SdfProgramBuilder builder, IReadOnlyList<WorldScreen> screens, IReadOnlyList<WorldScreen> derivedFaces, IReadOnlyList<WorldPlacement> placements, IReadOnlyList<WorldPrototype> creations) {
         var client = m_client;
 
         m_picks.ClearMeshes();
@@ -111,7 +113,6 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         // reserved band), so emitting them back-to-back cannot double-declare a screen index.
         WorldStaticSceneEmit.Emit(
             builder: builder,
-            slotBase: (slotBase + m_animator.DynamicSlotCount),
             slots: m_screenSlots,
             carried: CarriedRow,
             derivedFaces: derivedFaces,
@@ -134,10 +135,10 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     private const long SceneSegment = -2L;
     // The revision components by what reads them (WriteRevision writes them in this order). The pool's forms alone move
     // the pool's and the forms': a form admitted, released or restyled, and a reconcile the forms asked for. The seat
-    // routes, the placements' responses and the continuum's presentation are read by the static placements alone. The
-    // holdings and the static templates are read by the rigid templates, and by the static placements, which leave out
-    // what a template draws. Every other component (the definition, the baked colours, the isolation, the carried
-    // screens) is read by every segment.
+    // routes, the placements' responses, the continuum's presentation and the rows the screens ride are read by the scene
+    // segment alone. The holdings and the static templates are read by the rigid templates, and by the static placements,
+    // which leave out what a template draws. Every other component (the definition, the baked colours, the isolation, the
+    // carried screens) is read by every segment.
     private const int PoolComponent = 0;
     private const int RouteComponent = 1;
     private const int ResponseComponent = 3;
@@ -145,16 +146,16 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     private const int HoldingComponent = (WorldClient.RevisionComponentCount + 4);
     private const int TemplateComponent = (WorldClient.RevisionComponentCount + 5);
     private const int FormsComponent = (WorldClient.RevisionComponentCount + 6);
+    private const int ScreenSlotsComponent = (WorldClient.RevisionComponentCount + 7);
 
     // The components WriteRevision last wrote and the ones the segments were last emitted from; the count of emissions
     // that read other inputs every segment reads than the one before, and of those that read other holdings or
-    // templates; and the stamp of the scene segment, which also moves with the slot its screens begin at.
-    private readonly int[] m_writtenRevision = new int[(WorldClient.RevisionComponentCount + 7)];
-    private readonly int[] m_emittedRevision = new int[(WorldClient.RevisionComponentCount + 7)];
+    // templates; and the stamp of the scene segment.
+    private readonly int[] m_writtenRevision = new int[(WorldClient.RevisionComponentCount + 8)];
+    private readonly int[] m_emittedRevision = new int[(WorldClient.RevisionComponentCount + 8)];
     private int m_sceneRevision;
     private int m_templateRevision;
     private long m_sceneStamp;
-    private int m_sceneScreenSlot = -1;
 
     /// <inheritdoc/>
     /// <remarks>The scene's screens and static placements are one segment, each stamp-pool registration one, and the
@@ -179,6 +180,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
                 case RouteComponent:
                 case ResponseComponent:
                 case ContinuumComponent:
+                case ScreenSlotsComponent:
                     statics = true;
                     break;
                 case HoldingComponent:
@@ -199,18 +201,15 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         }
         if (templates) { m_templateRevision++; }
         var definition = m_client.PresentationDefinition;
-        var screenSlot = (context.SlotBase + m_animator.DynamicSlotCount);
-
-        if (everything || statics || (screenSlot != m_sceneScreenSlot)) {
-            m_sceneScreenSlot = screenSlot;
+        if (everything || statics) {
             m_sceneStamp++;
         }
         _ = segments.Emit(
             emit: static (builder, state) => state.Emitter.EmitScene(builder: builder, creations: state.Definition.Creations, derivedFaces: state.Emitter.m_derivedFaceRows,
-                placements: state.Definition.Placements, screens: state.Definition.ScreenFrames, slotBase: state.SlotBase),
+                placements: state.Definition.Placements, screens: state.Definition.ScreenFrames),
             key: SceneSegment,
             revision: m_sceneStamp,
-            state: (Emitter: this, Definition: definition, context.SlotBase)
+            state: (Emitter: this, Definition: definition)
         );
         m_animator.EmitSegments(
             colors: m_bakedColors,
@@ -218,7 +217,6 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             scene: m_sceneRevision,
             screens: definition.ScreenFrames,
             segments: segments,
-            slotBase: context.SlotBase,
             templates: m_templateRevision,
             textCatalog: m_text.Catalog
         );
@@ -258,13 +256,11 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             screens: definition.ScreenFrames,
             derivedFaces: m_derivedFaceRows,
             placements: definition.Placements,
-            creations: definition.Creations,
-            slotBase: context.SlotBase
+            creations: definition.Creations
         );
         m_animator.Emit(
             builder: builder,
             colors: m_bakedColors,
-            slotBase: context.SlotBase,
             picks: m_picks,
             textCatalog: m_text.Catalog,
             screens: definition.ScreenFrames
@@ -446,13 +442,12 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     }
     /// <inheritdoc/>
     public void PackDynamicTransforms(DynamicTransform[] slots, in SdfEmitContext context, SdfMovedTransforms moved) {
-        m_screenSlots.Pack(m_client.PresentationDefinition.PlacementFrames, slots, moved, (context.SlotBase + m_animator.DynamicSlotCount));
+        m_screenSlots.Pack(m_client.PresentationDefinition.PlacementFrames, slots, moved);
         m_animator.PresentCues(feed: m_client.CueFrames, source: m_client);
         m_animator.PackTransforms(
             transforms: slots,
             client: m_client,
             moved: moved,
-            slotBase: context.SlotBase,
             parkPosition: context.ParkPosition
         );
     }
@@ -504,6 +499,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         destination[(WorldClient.RevisionComponentCount + 4)] = m_animator.Rigid.HoldingComposeRevision;
         destination[(WorldClient.RevisionComponentCount + 5)] = m_animator.Rigid.StaticTemplateRevision;
         destination[(WorldClient.RevisionComponentCount + 6)] = m_formsRevision;
+        destination[ScreenSlotsComponent] = m_screenSlots.Revision;
         destination[..m_writtenRevision.Length].CopyTo(destination: m_writtenRevision);
     }
 
@@ -589,6 +585,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         m_bakedColors = new WorldBakedColors(mirror: client.StateMirror);
         m_continuum = continuum;
         m_animator = animator;
+        m_screenSlots = new WorldScreenSlots(seats: animator.Seats);
         m_meshDraws = new WorldSceneMeshDraws(pool: animator);
         m_text = text;
 
@@ -623,8 +620,10 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         m_animator.Rigid.PresentHoldings(placements: definition.Placements);
     }
 
-    /// <summary>The transform slots occupied by the creation pool.</summary>
-    public int DynamicSlotCount => (m_animator.DynamicSlotCount + m_screenSlots.Count);
+    /// <inheritdoc/>
+    /// <remarks>The stamp pool's (<see cref="WorldCreationInstances.Seats"/>), which the scene's screens take their rows
+    /// from too.</remarks>
+    public SdfSlotSeats Seats => m_animator.Seats;
     /// <summary>Always <see langword="true"/>: this emitter's material palette is its own. Sole tenancy makes this
     /// true; the scope makes it structural, so a positional stride this
     /// scene grows later (a wallpaper fold or polar repeat over a sculpted creation) can only ever recolor materials
@@ -632,7 +631,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     /// composed words are byte-identical to the unscoped build.</summary>
     public bool OwnsMaterialScope => true;
     /// <inheritdoc/>
-    public int RevisionComponentCount => (WorldClient.RevisionComponentCount + 7);
+    public int RevisionComponentCount => (WorldClient.RevisionComponentCount + 8);
     /// <summary>Gets the bounded volumes the latest live build's static placements baked into world space.</summary>
     public IReadOnlyList<SdfVolume> StaticVolumes => m_staticVolumes;
     /// <summary>Gets the placement each of <see cref="StaticVolumes"/> stands for, index for index.</summary>

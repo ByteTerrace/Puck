@@ -129,10 +129,10 @@ public sealed class WorldScreenCarryLawTests {
         pool.Tick(deltaSeconds: (1f / 60f));
 
         var moved = new SdfMovedTransforms();
-        var transforms = new DynamicTransform[pool.DynamicSlotCount];
+        var transforms = new DynamicTransform[pool.Seats.End];
 
         moved.Begin(everything: false, tableRows: transforms.Length);
-        pool.PackTransforms(client: client, moved: moved, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), slotBase: 0, transforms: transforms);
+        pool.PackTransforms(client: client, moved: moved, parkPosition: new Vector3(x: 0f, y: -1000f, z: 0f), transforms: transforms);
 
         return (pool, client);
     }
@@ -174,8 +174,7 @@ public sealed class WorldScreenCarryLawTests {
         pool.Emit(
             builder: builder,
             colors: new WorldBakedColors(mirror: client.StateMirror),
-            screens: heldWorld.Screens,
-            slotBase: 0
+            screens: heldWorld.Screens
         );
         Assert.Single(collection: builder.Build().Appearance.ScreenSurfaces);
 
