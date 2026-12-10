@@ -14,6 +14,7 @@ schema: "puck.world.definition.v1"
 documentId: "ambertide-sheet-units"
 
 import "set" defaults
+import "sky"
 import "../standard/overhead"
 import "../standard/kits"
 import "../standard/bounds"
@@ -33,7 +34,7 @@ spawnPoints [
   { id: "view", position [0, 0.2, 5], yawDegrees: 0 }
 ]
 
-overheadSeat(distance: 16, nearest: 3, farthest: 60, pitch: 0.75, fieldOfView: 0.6)
+overheadSeat(distance: 10, nearest: 3, farthest: 60, pitch: 0.62, fieldOfView: 0.6)
 bindingOverlays [overheadControls()]
 
 tideUnitRig()

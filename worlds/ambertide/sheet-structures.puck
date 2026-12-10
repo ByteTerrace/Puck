@@ -9,6 +9,7 @@ schema: "puck.world.definition.v1"
 documentId: "ambertide-sheet-structures"
 
 import "set" defaults
+import "sky"
 import "../standard/kits"
 import "../standard/overhead"
 import "../standard/bounds"
