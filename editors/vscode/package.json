@@ -245,7 +245,7 @@
         ]
     },
     "dependencies": {
-        "vscode-languageclient": "11.0.1",
+        "vscode-languageclient": "12.0.0",
         "vscode-oniguruma": "^2.0.1",
         "vscode-textmate": "^9.4.1"
     },
@@ -273,7 +273,7 @@
     "main": "./dist/extension.js",
     "name": "vscode-puck",
     "overrides": {
-        "minimatch": "^11.0.10"
+        "minimatch": "^11.0.12"
     },
     "publisher": "ByteTerrace",
     "repository": {

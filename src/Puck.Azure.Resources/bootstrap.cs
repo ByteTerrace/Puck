@@ -11,10 +11,10 @@
 #:package Microsoft.TeamFoundationServer.Client@20.256.2
 #:package Microsoft.VisualStudio.Services.Client@20.256.2
 #:package Microsoft.VisualStudio.Services.ServiceEndpoints.WebApi@20.256.2
-#:package System.CommandLine@3.0.0
-#:package System.Configuration.ConfigurationManager@11.0.0
-#:package System.Drawing.Common@11.0.0
-#:package System.Security.Cryptography.Xml@11.0.0
+#:package System.CommandLine@3.0.1
+#:package System.Configuration.ConfigurationManager@11.0.1
+#:package System.Drawing.Common@11.0.1
+#:package System.Security.Cryptography.Xml@11.0.1
 /* PowerShell
     dotnet ./bootstrap.cs `
         --application-name '<application-name>' `
