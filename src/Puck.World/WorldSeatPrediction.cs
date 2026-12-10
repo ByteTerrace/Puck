@@ -809,7 +809,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
             admitted = WorldAcceptedInput.HeldRepeat(admitted: in admitted, catalog: population.InputCatalog);
         }
 
-        var applied = WorldAcceptedInput.Fold(mapping: mappings[admitted.Input.Mapping].Channels, submission: in admitted, target: body.Channels);
+        var applied = WorldAcceptedInput.Fold(judgement: population.InputCatalog.Judgement, mapping: mappings[admitted.Input.Mapping], submission: in admitted, target: body.Channels);
 
         _ = body.TakeOwnerInput(applied: in applied);
     }

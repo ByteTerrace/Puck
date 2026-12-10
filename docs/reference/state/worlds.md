@@ -208,7 +208,7 @@ Puck.World extends the rule compiler the way any host does (see
   yawDegrees:, curve:)` effect starts a strike the body holds (one at a time, a
   new one replacing it), and the authority's strike stage, after the bodies'
   step and before the rules, reports where each strike's sphere first meets
-  another body, rigid props included, each body once
+  another body, rigid props included, each body once and every body in its reach
   ([strikes](../physics.md#strikes)). Every meeting of a tick is taken against
   the poses before any rule writes, so two bodies striking each other in one
   tick both report, and the sweep binds them in the order striker, strike name,
@@ -225,7 +225,22 @@ Puck.World extends the rule compiler the way any host does (see
   effect's `key: strike(each, struck)` names the body as `bodyIndex` does (a
   `planarImpulse` pushing the struck body). A misspelt read, reference or sweep
   is refused with `WorldRuleRefusal.StrikeMalformed`; `worlds/debug/labs/strikes.puck`
-  proves each. Its key family answers `$pair:`. Its effect arms cover body motion and
+  proves each.
+  `fired(each, guard, tick)` and `fired(each, guard, time)` read when the press
+  action the body's kit binds to the channel `guard` last fired: the authority
+  tick, and the fraction of that tick at the press's judged time inside it
+  ([input](../input.md#when-a-press-acts)), in the coordinates `strike(each, tick)`
+  and `strike(each, time)` read a meeting in. A rule grades a timed press against a
+  meeting by subtracting one from the other, in ticks:
+  `(strike(each, tick) - fired(strike, struck, guard, tick)) + (strike(each, time) -
+  fired(strike, struck, guard, time))` is how long before the contact the struck
+  body's guard fired. The firing rides the body's action section, so checkpoints,
+  replays, rewinds and a client's prediction of its own body carry it. A body whose
+  action has not fired, or no live body, reads tick `-1` and time `0`; a channel
+  the document does not declare is refused with `WorldRuleRefusal.FiredMalformed`.
+  The standard's fighting kit grades its guard this way
+  (`worlds/standard/fighting/`, proven in `worlds/debug/labs/fighting-kit.puck`).
+  Its key family answers `$pair:`. Its effect arms cover body motion and
   impulses (`setVerticalVelocity`, `scaleVerticalVelocity`, `planarImpulse`,
   `applyRigidImpulse`), `startTimer`, `designate`, `emitCue`,
   `pose` and `poseCell`, `paintField`, placement and HUD panel upserts and

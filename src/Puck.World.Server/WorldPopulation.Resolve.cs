@@ -96,7 +96,7 @@ public sealed partial class WorldPopulation {
             m_inputKits[mapping.Id] = kits;
         }
         m_kits = m_inputKits[InputCatalog.DefaultMapping.Id];
-
+        m_kitsStrike = m_inputKits.Any(predicate: static kits => (kits is not null) && kits.Any(predicate: static kit => kit.Actions.Any(predicate: static action => (action?.Strikes.Length ?? 0) != 0)));
 
         CompileFlocks();
 

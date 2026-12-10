@@ -321,6 +321,25 @@ of view stays 0.9 rad on `group-frame` and widens only past 18 m on
 `group-frame-lens`), and `world.view.pick` at the view's four edges, which names
 the far body's volume wherever it is nearest the edge. Places: `start`.
 
+### Strikes
+
+[strikes.puck](strikes.puck): a strike, what a body's action reaches with,
+meeting the bodies it sweeps through ([strikes](../../../docs/reference/physics.md#strikes)),
+on the stage. Two Moths in their mech suits carry five strikes in place of
+their dash and mantle: a jab on `dash`, a low swing on `mantle`, and three on
+channels the lab declares, `strikeArc` (an overhand whose two ends fall short and
+whose bow reaches, inside one tick), `strikeSweep` (a half turn through her front
+inside one tick) and `strikeCrowd` (a wide sphere over a crowd of seventeen
+stones). A rigid ball rests to the east. Rules read every meeting with
+`forEach: strikes()`: a jab pushes the struck Moth back, a swing throws what it
+meets. What to read: `body.where` (`strike=`, its clock, `met=` and its predicted
+`sweep=` box) after `body.press dash`, and the lab's `jab*` cells in
+`world.state`, graded against the striker's own firing time
+(`fired(strike, striker, dash, tick|time)`). Its `test` blocks are its proof,
+including a pad press 1/64 s into its tick meeting that much later (`puck test
+worlds/debug/labs/strikes.puck --reproduce`). Places: `start`, and `ahead`, 2 m
+north facing it.
+
 ### Companion
 
 [companion.puck](companion.puck): the standard companion

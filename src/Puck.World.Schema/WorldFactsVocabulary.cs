@@ -128,7 +128,7 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
                 throw new RuleException(WorldRuleRefusal.StrikeMalformed, ruleName, $"'forEach' sweeps '{reference.Spelling}', which does not spell 'strikes()'");
             }
             Needs.Add(facet: FacetRef.Of<IWorldStrikes>());
-            return new WorldStrikeIteration();
+            return new WorldStrikeIteration(Bodies: Definition.Population.Capacity);
         }
         if (reference.Call is not { Channel: "inputEvents" } call) { return null; }
         if (call.Count < 1) { throw new RuleException(WorldRuleRefusal.ChannelMalformed, ruleName, "inputEvents expects one input owner"); }

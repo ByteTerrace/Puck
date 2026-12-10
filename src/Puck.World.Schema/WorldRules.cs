@@ -186,6 +186,8 @@ public enum WorldRuleRefusal : byte {
     SpawnPointUnknown,
     [Refusal(door: "world.rule.compile", condition: "a '$kinematics:' channel does not spell '$kinematics:<bodyRef>:<witness>' with a witness name WorldKinematicsVocabulary declares", kind: RefusalKind.Verdict)]
     KinematicsMalformed,
+    [Refusal(door: "world.rule.compile", condition: "a '$fired:' channel does not spell '$fired:<bodyRef>:<channel>:tick|time' with a channel the document declares", kind: RefusalKind.Verdict)]
+    FiredMalformed,
     [Refusal(door: "world.rule.compile", condition: "a '$record:', '$recordFind:', '$recordCount:' or '$recordFree:' channel does not spell its body reference, then a pool and the slot, key field, value and field its read names as cell names and literals", kind: RefusalKind.Verdict)]
     IdentityRecordReadMalformed,
     [Refusal(door: "world.rule.compile", condition: "an '$inGroup:' channel does not spell '$inGroup:<bodyRef>:<group>' with a group id", kind: RefusalKind.Verdict)]

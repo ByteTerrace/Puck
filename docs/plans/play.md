@@ -85,14 +85,15 @@ written first in fixed point; V2's culling bound is that derivation's
 conservative box. A presentation bound never feeds a contact or a grade.
 
 Strikes, their predicted sweep and their first contact are the engine's ([physics](../reference/physics.md#strikes),
-[state in worlds](../reference/state/worlds.md), `worlds/debug/labs/strikes.puck`). What they leave open: the
+[state in worlds](../reference/state/worlds.md), `worlds/debug/labs/strikes.puck`), and so is when a press acts: an
+action fires at its press's judged time inside the tick, a strike counts from there, and rules read the firing to grade
+it against a meeting ([input](../reference/input.md#when-a-press-acts)). What they leave open: the
 telegraph's presentation read of the sweep (step 4's diegetic telegraphs), V2c reading the sweep's conservative box as
 its culling bound, the sweep's frontier (the leading surface a telegraph shows beside the volume), and a predicted
 sweep for a whole motion program's moving part, of which a strike's sphere is the first instance.
 
 | Step | Lands | Check |
 |---|---|---|
-| 3. Sub-tick presses | Press timing inside the command snapshot, replayed exactly and graded against the contact time | A recorded bout replays with identical grades |
 | 4. The fighting kit | The standard's fighting kit in a lab importing only the standard: light and heavy strikes with startup, active and recovery times, an evade, a grab, a timed defense; a carried fighter released and launched in one operation; diegetic telegraphs | Two local seats fight: a rotating strike, a near miss, a simultaneous trade and a press either side of the defense window read back their contact times, grades and health, and replay to the same hashes |
 | 5. Remote | Prediction and rollback over own-body prediction, with a bounded read set for contested hits, grabs and pickups, the authority settling them | A remote seat fights as fairly as a local one at an authored latency, jitter and loss, with no duplicated cue or reversed confirmed outcome |
 
