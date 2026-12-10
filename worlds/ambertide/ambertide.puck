@@ -6,7 +6,7 @@
 schema: "puck.world.definition.v1"
 documentId: "ambertide"
 
-import "../gallery/set" defaults
+import "set" defaults
 import "../standard/skin"
 import "../standard/gravity"
 import "../standard/bounds"
@@ -36,11 +36,6 @@ bodies {
   seatSpawns [view]
 }
 gravity: uniformGravity()
-
-// The game counts its tides, reloads and build times in ticks of a thirtieth of a second.
-simulation {
-  rateHz: 30
-}
 
 // The seat's view opens over its own court's headland.
 spawnPoints [
@@ -82,11 +77,3 @@ placements {
   tidePlacements(player: player)
 }
 
-render {
-  farDistance: 600
-  atmosphere {
-    fog {
-      density: 0.0012
-    }
-  }
-}

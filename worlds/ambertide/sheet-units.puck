@@ -13,7 +13,7 @@
 schema: "puck.world.definition.v1"
 documentId: "ambertide-sheet-units"
 
-import "../gallery/set" defaults
+import "set" defaults
 import "../standard/overhead"
 import "../standard/kits"
 import "../standard/bounds"
