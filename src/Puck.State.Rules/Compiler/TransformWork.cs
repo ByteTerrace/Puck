@@ -17,10 +17,12 @@ public static class TransformWork {
     public const long Door = 4L;
     /// <summary>The flat price a generate effect's one emission carries, whatever its source walks.</summary>
     public const long GeneratorFiring = 4_096L;
-    /// <summary>The register operations a constraint solver performs (a mask test, a compare, an add, a queue step) that
-    /// one element operation's price covers. A solver's inner loop touches no arena cell or journal, so it is counted
-    /// in these operations and converted, rounding up; <c>ConstraintSolvers</c> in <c>puck bench kernels</c> measures
-    /// what they cost against the element figure <c>puck bench rules</c> calibrates.</summary>
+    /// <summary>The register operations a kernel's inner loop performs (a mask test, a compare, an add, a queue step)
+    /// that one element operation's price covers. A constraint solver's loop, or a distance search's
+    /// (<see cref="BoardQueries.DistancesWork"/>), touches no arena cell or journal, only its own scratch, so it is
+    /// counted in these operations and converted, rounding up, while the scratch it leases is priced in elements;
+    /// <c>ConstraintSolvers</c> in <c>puck bench kernels</c> measures what they cost against the element figure
+    /// <c>puck bench rules</c> calibrates.</summary>
     public const long SolverOperationsPerUnit = 32L;
 
     /// <summary>Returns the element operations a constraint solver's register operations are priced at.</summary>

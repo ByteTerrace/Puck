@@ -83,7 +83,10 @@ public sealed class BoardDistanceLawTests {
     [InlineData(3)]
     public void EveryCellReadsTheLeastPathCostToAnyGoal(int seed) {
         var random = new Random(Seed: seed);
+        var bucketed = 0;
+        var heaped = 0;
 
+        // Shapes cycle by three and cost bounds by five, so every pairing recurs.
         for (var trial = 0; (trial < 60); trial++) {
             var shape = (trial % 3) switch {
                 0 => Grid(random: random),
@@ -92,7 +95,23 @@ public sealed class BoardDistanceLawTests {
             };
             var topology = TopologyCompilation.Compile(topology: shape);
             var count = topology.CellCount;
-            var costs = Enumerable.Range(count: count, start: 0).Select(selector: _ => ((random.Next(maxValue: 5) == 0) ? -1L : random.Next(maxValue: 10))).ToArray();
+            // The cost row's declared upper bound chooses the search's frontier: none and 64 take the heap, 0, 9 and 63
+            // the bucket queue (63 fills its whole occupancy word, 0 is one bucket).
+            long? costMax = (trial % 5) switch {
+                0 => null,
+                1 => 9L,
+                2 => 0L,
+                3 => BoardQueries.MaxBucketCost,
+                _ => (BoardQueries.MaxBucketCost + 1L),
+            };
+            var costTop = (int)(costMax ?? 9L);
+            var costs = Enumerable.Range(count: count, start: 0).Select(selector: _ => ((random.Next(maxValue: 5) == 0) ? -1L : random.Next(maxValue: (costTop + 1)))).ToArray();
+
+            if (BoardQueries.CountsInBuckets(costCeiling: (costMax ?? long.MaxValue))) {
+                bucketed++;
+            } else {
+                heaped++;
+            }
             var goalShare = random.Next(maxValue: 4);
             var goals = Enumerable.Range(count: count, start: 0).Select(selector: _ => ((random.Next(maxValue: 10) < goalShare) ? 1L : Empty)).ToArray();
             long? limit = ((random.Next(maxValue: 2) == 0) ? null : random.Next(maxValue: 30));
@@ -104,7 +123,7 @@ public sealed class BoardDistanceLawTests {
                 Lattices: [shape],
                 Rows: [
                     Board(name: "field", topology: topology, value: cell => seededField[cell], min: -1L, max: max),
-                    Board(name: "cost", topology: topology, value: cell => costs[cell]),
+                    Board(name: "cost", topology: topology, value: cell => costs[cell], min: -1L, max: costMax),
                     Board(name: "goals", topology: topology, value: cell => goals[cell]),
                 ]
             );
@@ -159,6 +178,7 @@ public sealed class BoardDistanceLawTests {
             Assert.True(condition: host.Arena.TryReadBoard(rowOrdinal: field, values: after));
             Assert.Equal(actual: after, expected: before);
         }
+        Assert.True(condition: ((bucketed > 0) && (heaped > 0)), userMessage: $"{bucketed} bucketed and {heaped} heap trials");
     }
     [Fact]
     public void AnUnreachedValueADistanceCouldEqualIsRefused() {
