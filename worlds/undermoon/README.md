@@ -19,6 +19,7 @@ everything here is Puck's own.
 | [play.puck](play.puck) | The rules: the mantle, the dial, the fall back to it, and the rising air |
 | [rock.puck](rock.puck) | The canyon's stone as a material, and the pieces the scenery is laid out of |
 | [scenery.puck](scenery.puck) | What stands behind and in front of the lane, in four layers by depth, room by room |
+| [moth/](moth/moth.puck) | The Moth as she is here: her form and its moves (`contract.puck`), what she wears (`pieces.puck`), her look, her seat, and a studio sheet to judge her poses on (`sheet.puck`) |
 
 ## What is its own
 
@@ -124,8 +125,10 @@ shaft rides the rising air to the rim.
 
 ## What is open
 
-- **The Moth.** A stand-in capsule plays the place. Her own body, restyled for it and wearing the mantle once it is
-  earned, replaces it.
+- **The Moth's wings and glide.** She plays the place in her own body ([moth/](moth/moth.puck)), pale against the
+  stone with a lamp at her hip. The wing-mantle opens as flat panels on stalks and she hangs upright under it: the
+  wings are to be a moth's (a broad forewing over a hindwing, one swept shape) and the glide a body laid forward
+  into the air.
 - **The scenery.** The stone of every room is laid, in four layers. The works (the instrument's rings and arcs, its
   lamps), the sand and the plants are not, so nothing in the picture is lit by anything but the moons, and the far
   rim is plain blocks.

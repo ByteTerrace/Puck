@@ -20,7 +20,10 @@ pilotBody(
   stepHeight: undermoonMothBody.stepHeight,
   wallJumpSeconds: undermoonWallJumpSeconds,
   glide: true,
-  wornScreens: false
+  wornScreens: false,
+  // The lamp's light: a warm pool a few strides across that goes where she goes, the one warm thing in the canyon.
+  // It stands at the lamp on her right hip (pieces.puck's `undermoon-lamp`), a hand in front of it.
+  lights: [point(name: "lamp", position: [0.2, 0.9, -0.12], color: "#FFB86A", power: 520)]
 )
 
 dynamics [

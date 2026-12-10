@@ -21,25 +21,25 @@ exports {
   reads [$"undermoon-night", $"undermoon-lamp", $"undermoon-wings"]
 }
 
-// The bone and the cream the trim and the wings' edges are painted in.
-let boneTrim = "#D6CBAE"
+// The indigo the trim is painted in, and the cream of the wings' edges.
+let boneTrim = "#3A3868"
 let wingCream = "#E9DFC3"
 
-// The night outfit's colours: charcoal-indigo cloth, bone padding and collar, deep teal harness webbing, dusty lavender
-// patches and one small ochre accent in the brass. They stand a little paler than her day clothes because the canyon's
-// light is cooler and dimmer than a studio's, and the bone and the teal keep her limbs and harness apart from the indigo
-// shadows behind her.
+// The night outfit's colours. The canyon is seen against its light, so the side of her the picture sees is in shade
+// nearly everywhere, and a dark cloth there is a black shape. She is therefore pale, as a moth is: bone cloth with a
+// paler collar and padding, so that in shade she is still the lightest thing on the stone, with indigo trim down her
+// limbs to keep them apart, the works' teal in her harness and one warm accent in the brass of her lamp.
 let nightColours = [
-  { name: "cloth", color: "#2C3050" }
-  { name: "clothDeep", color: "#1F2243" }
-  { name: "webbing", color: "#22737C" }
-  { name: "lavender", color: "#9A7BA4" }
-  { name: "brass", color: "#D79A3B" }
-  { name: "padding", color: "#C9BFA3" }
-  { name: "boots", color: "#1D1E37" }
-  { name: "soles", color: "#0D0D18" }
-  { name: "belt", color: "#3A2F3B" }
-  { name: "collar", color: "#C9BFA3" }
+  { name: "cloth", color: "#D9CEB8" }
+  { name: "clothDeep", color: "#B9AAA6" }
+  { name: "webbing", color: "#2E8C8A" }
+  { name: "lavender", color: "#B49AD2" }
+  { name: "brass", color: "#E2A446" }
+  { name: "padding", color: "#EFE6D2" }
+  { name: "boots", color: "#55496C" }
+  { name: "soles", color: "#2C2540" }
+  { name: "belt", color: "#5E4C62" }
+  { name: "collar", color: "#F3ECDB" }
 ]
 
 // A bone stripe down the outer side of a limb shape, the side the picture sees: a box in the shape's local frame, `at`
