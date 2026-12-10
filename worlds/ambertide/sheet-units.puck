@@ -42,8 +42,9 @@ floorSlab("floor", 30, 30, material: { color: "#B9B3A8", roughness: 0.85, specul
 
 // Where each unit stands, and the loop the walking copies patrol: a 12 by 6 m rectangle behind the row, each copy one
 // corner ahead of the next.
-let sheetKinds = ["gleaner"]
-let sheetStand = map(range(0, length(sheetKinds)), i => [6 * ((i - 1.5) / 1.5) * 1, 0, 0])
+let sheetKinds = tideUnitKinds
+let sheetBuilt = ["gleaner", "bulwark"]
+let sheetStand = map(range(0, length(sheetKinds)), i => [4 * i - 6, 0, 0])
 let sheetLoop = [[-6, 0, 7], [6, 0, 7], [6, 0, 13], [-6, 0, 13]]
 let sheetStepSeconds = 4
 
@@ -93,15 +94,17 @@ prototypes {
 // The standing units are bodies 1 to 4 and the walking copies bodies 5 to 8, each in the order of `tideUnitKinds`.
 placements {
   for (kind, i) in sheetKinds {
-    placement $"unit-{i + 1}-{kind}" {
-      prototype: $"tide-{kind}"
-      position: sheetStand[i]
-      inhabit: pointInhabit(kit: "tide-unit", look: $"tide-{kind}", source: producer(name: "patrol"))
-    }
-    placement $"unit-{i + 5}-{kind}" {
-      prototype: $"tide-{kind}"
-      position: sheetLoop[i]
-      inhabit: pointInhabit(kit: "tide-unit", look: $"tide-{kind}", source: producer(name: "patrol"))
+    if any(sheetBuilt, k => k == kind) {
+      placement $"unit-{i + 1}-{kind}" {
+        prototype: $"tide-{kind}"
+        position: sheetStand[i]
+        inhabit: pointInhabit(kit: "tide-unit", look: $"tide-{kind}", source: producer(name: "patrol"))
+      }
+      placement $"unit-{i + 5}-{kind}" {
+        prototype: $"tide-{kind}"
+        position: sheetLoop[i]
+        inhabit: pointInhabit(kit: "tide-unit", look: $"tide-{kind}", source: producer(name: "patrol"))
+      }
     }
   }
 }
@@ -148,8 +151,13 @@ for step in range(0, 4) {
   rule $"sheet-step-{step}" {
     when sheetStep == step and $tick >= sheetDue
     mode: Level
-    for (kind, i) in sheetKinds {
-      designate(key: i + 5, kind: Point, register: "patrol", position: sheetLoop[(step + i + 1) % 4])
+    for i in range(0, length(sheetBuilt)) {
+      designate(
+        key: i + 1 + length(sheetBuilt),
+        kind: Point,
+        register: "patrol",
+        position: sheetLoop[(step + i + 1) % 4]
+      )
     }
     tideLoad[5] = (step + 1) % 4 / 3
     tideAim[3] = (step - 1.5) * 0.9
