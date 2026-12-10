@@ -133,8 +133,8 @@ shaft rides the rising air to the rim.
   into the air.
 - **The scenery.** The stone of every room and the works are laid. Sand, plants and anything that drifts in the air
   are not, the tops a body stands on are plain, and the roost is a bare wall behind its lamp.
-- **The mantle on its stand** hangs as two flat panels and stays there once taken: it is to be the folded wings the
-  Moth then wears, glowing a little in the roost's dark, and gone from the stand when she has it.
+- **The mantle on its stand** hangs as two flat panels: it is to be the folded wings the Moth then wears, glowing a
+  little in the roost's dark. It leaves the stand when anyone takes it, for every player at once.
 - **Nothing on screen says what the context button does** at the dial or the stand.
 - **Depth layers as other worlds.** Each layer of scenery is to be a module in its own frame, so that one can later be
   another world seen from here (the moon the dark moon's disc stands for). Today each layer is a frame of this world

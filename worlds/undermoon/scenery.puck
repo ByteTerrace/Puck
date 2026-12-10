@@ -111,7 +111,18 @@ template zoneScenery() {
   sceneryPiece("lane", "lamp-rim", "works-lamp", 107, 8, -1.5)
   sceneryPiece("lane", "lamp-roost", "works-lamp", 133.5, -16, -1.5)
   sceneryPiece("lane", "mantle-stand", "works-stand", zoneMantle[0], zoneMantle[1], -1.2)
-  sceneryPiece("lane", "mantle", "works-mantle", zoneMantle[0], zoneMantle[1], -1.2)
+  // The mantle hangs on its stand until someone takes it (play.puck's `mantleTaken`), and then the stand is bare.
+  placement "lane-mantle" {
+    prototype: "works-mantle"
+    parent: "lane"
+    position [zoneMantle[0], zoneMantle[1], -1.2]
+    respond [
+      {
+        when: state(state: mantleTaken, comparison: Equal, value: 1)
+        prototypeId: "place"
+      }
+    ]
+  }
   sceneryPiece("back", "ring", "works-ring", 68, -15, -5)
   sceneryPiece("back", "arc", "works-arc", 57, -14, -0.6)
   sceneryPiece("back", "gnomon", "works-gnomon", 78, -14, -2.4)

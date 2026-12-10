@@ -31,6 +31,8 @@ template undermoonPlay(draftSpeed = 7.5, reach = 1.7) {
       table dialRested
       // 1 once anyone has rested at the dial in this run of the world, which lights it.
       slot dialLit = 0
+      // 1 once anyone has taken the mantle in this run of the world, which empties its stand.
+      slot mantleTaken = 0
     }
   }
 
@@ -78,6 +80,7 @@ template undermoonPlay(draftSpeed = 7.5, reach = 1.7) {
     when channel(each, interact) >= 1 and (mantleHeld[$each] ?? 0) == 0
     mode: Edge
     mantleHeld[$each] = 1
+    mantleTaken = 1
   }
 
   rule "dial-rest" {
