@@ -4,7 +4,6 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 
 using Puck.Abstractions.Sources;
-using Puck.Maths;
 
 namespace Puck.World.Client;
 
@@ -26,7 +25,6 @@ namespace Puck.World.Client;
 /// </summary>
 /// <param name="client">The presentation client whose definition, query field and bodies the map reads.</param>
 public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
-    private const int BytesPerPixel = 4;
     // The places a player package prewarms each map's ground over: the spawn points with room to walk out.
     private const float PreparedMargin = 120f;
     // The height below which no column's search looks for ground.
@@ -209,14 +207,15 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
         // The state the image reads: the dots' row and the level's source.
         private readonly WorldStateLease m_reads = new();
         private readonly int[] m_columns = new int[settings.Width];
-        private readonly uint[] m_dotColors = [.. ((settings.Dots?.Colors is { Count: > 0 } colors) ? colors : [WorldMapDots.NeutralColor]).Select(selector: static color => Bgra(color: color, fallback: WorldMapDots.NeutralColor))];
+        private readonly uint[] m_dotColors = [.. ((settings.Dots?.Colors is { Count: > 0 } colors) ? colors : [WorldMapDots.NeutralColor]).Select(selector: static color => Colour(color: color, fallback: WorldMapDots.NeutralColor))];
         private readonly float m_dotRadius = (settings.Dots ?? WorldMapDots.Neutral).Radius;
-        private readonly uint m_flood = Bgra(color: settings.Level?.Color, fallback: WorldMapPaint.NeutralVoid);
+        private readonly uint m_flood = Colour(color: settings.Level?.Color, fallback: WorldMapPaint.NeutralVoid);
         // The level's share in 256ths.
         private readonly int m_floodShare = ((int)MathF.Round(x: (Math.Clamp(max: 1f, min: 0f, value: (settings.Level?.Share ?? 1f)) * 256f)));
-        private readonly uint m_void = Bgra(color: settings.Paint?.Void, fallback: WorldMapPaint.NeutralVoid);
+        private readonly uint m_void = Colour(color: settings.Paint?.Void, fallback: WorldMapPaint.NeutralVoid);
 
         private int[] m_dotSlots = [];
+        private WorldMap.Canvas? m_marks;
         // What the pixels hold: nothing but the void colour, or a drawing and the signature of what was marked over it.
         private bool m_blank;
         private WorldMap? m_shown;
@@ -320,6 +319,9 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
                     line[x] = ((heights[(from + column)] < level) ? Flooded(pixel: pixel) : pixel);
                 }
             }
+            // The marks, on the one canvas every map mark is drawn on, over this image's own pixels.
+            var marks = (m_marks ??= new WorldMap.Canvas(blueFirst: true, height: height, pixels: Pixels, width: width));
+
             for (var index = 0; (index < client.EntityCapacity); index++) {
                 if ((index == m_settings.Body) || !client.IsActive(index: index)) { continue; }
                 var group = GroupOf(index: index);
@@ -327,18 +329,15 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
                 if (group < 0) { continue; }
                 var other = client.Position(index: index);
 
-                var at = Place(centre: centre, metres: metres, point: other);
-
-                Dot(color: m_dotColors[group], radius: m_dotRadius, target: target, x: at.X, y: at.Y);
+                marks.Disc(center: Place(centre: centre, metres: metres, point: other), color: m_dotColors[group], radius: m_dotRadius);
             }
             if (viewer && client.IsActive(index: m_settings.Body)) {
                 var at = Place(centre: centre, metres: metres, point: client.Position(index: m_settings.Body));
                 var turn = Heading(index: m_settings.Body);
-                var heading = new Vector2(x: MathF.Sin(x: turn), y: -MathF.Cos(x: turn));
 
-                for (var along = 0f; (along <= 10f); along += 0.5f) { Dot(color: Ring, radius: 1.5f, target: target, x: (at.X + (heading.X * along)), y: (at.Y + (heading.Y * along))); }
-                Dot(color: Ring, radius: (m_dotRadius + 2f), target: target, x: at.X, y: at.Y);
-                Dot(color: m_dotColors[Math.Max(val1: 0, val2: GroupOf(index: m_settings.Body))], radius: (m_dotRadius + 0.5f), target: target, x: at.X, y: at.Y);
+                marks.Line(color: Ring, from: at, thick: true, to: (at + (new Vector2(x: MathF.Sin(x: turn), y: -MathF.Cos(x: turn)) * 10f)));
+                marks.Disc(center: at, color: Ring, radius: (m_dotRadius + 2f));
+                marks.Disc(center: at, color: m_dotColors[Math.Max(val1: 0, val2: GroupOf(index: m_settings.Body))], radius: (m_dotRadius + 0.5f));
             }
 
             return true;
@@ -384,30 +383,8 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
 
             uint Lean(uint from, uint to) => ((uint)(((int)from) + (((((int)to) - ((int)from)) * share) >> 8)));
         }
-        private void Dot(Span<uint> target, float x, float y, float radius, uint color) {
-            var reach = ((int)MathF.Ceiling(x: radius));
-            var (centreX, centreY) = (((int)MathF.Floor(x: x)), ((int)MathF.Floor(x: y)));
-
-            for (var dy = -reach; (dy <= reach); dy++) {
-                var row = (centreY + dy);
-
-                if (((uint)row) >= ((uint)m_settings.Height)) { continue; }
-                for (var dx = -reach; (dx <= reach); dx++) {
-                    var column = (centreX + dx);
-
-                    if ((((uint)column) >= ((uint)m_settings.Width)) || (((dx * dx) + (dy * dy)) > (radius * radius))) { continue; }
-                    target[((row * m_settings.Width) + column)] = color;
-                }
-            }
-        }
-        // A colour as the image's pixels hold it: blue, green, red, alpha in memory.
-        private static uint Bgra(string? color, string fallback) {
-            var parsed = HexColor.Parse(fallback: HexColor.Parse(fallback: default, value: fallback), value: color).Rgba;
-
-            return (0xFF000000u | (Byte(share: parsed.X) << 16) | (Byte(share: parsed.Y) << 8) | Byte(share: parsed.Z));
-
-            static uint Byte(float share) => ((uint)Math.Clamp(value: MathF.Round(x: (share * 255f)), min: 0f, max: 255f));
-        }
+        // An authored colour as 0xFFRRGGBB, which is also the image's packed pixel (WorldMap.Pack).
+        private static uint Colour(string? color, string fallback) => WorldMap.Pack(color: WorldMap.ColorOf(fallback: fallback, value: color));
     }
 
     // The client, for the feeds this producer opens.

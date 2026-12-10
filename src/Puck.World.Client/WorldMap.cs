@@ -330,8 +330,7 @@ public sealed class WorldMap {
             return (float.IsNaN(f: value) ? low : value);
         }
     }
-    // A paint with its colours parsed once for a drawing. The document's validator has refused a colour that does not
-    // parse, so one met here takes its neutral value rather than stopping a frame.
+    // A paint with its colours parsed once for a drawing.
     private readonly struct GroundPaint {
         private readonly float[] m_at;
         private readonly Vector3[] m_colors;
@@ -367,11 +366,6 @@ public sealed class WorldMap {
             }
 
             return m_colors[^1];
-        }
-        private static Vector3 ColorOf(string? value, string fallback) {
-            var color = HexColor.Parse(fallback: HexColor.Parse(fallback: default, value: fallback), value: value).Rgba;
-
-            return new(x: color.X, y: color.Y, z: color.Z);
         }
     }
     // A field lattice row as a blue wash over the relief: none where it reads zero, deep where it reads one.
@@ -483,36 +477,49 @@ public sealed class WorldMap {
         }
     }
     private static ParallelOptions Workers(WorldMapRequest request) => new() { MaxDegreeOfParallelism = Math.Clamp(value: request.Workers, min: 1, max: Environment.ProcessorCount) };
-    // A colour as the canvas takes it, 0xFFRRGGBB.
-    private static uint Pack(Vector3 color) {
+    // A colour as the canvas takes it, 0xFFRRGGBB: also the packed pixel of an image whose bytes run blue, green, red,
+    // alpha.
+    internal static uint Pack(Vector3 color) {
         var c = (Vector3.Clamp(value1: color, min: Vector3.Zero, max: Vector3.One) * 255f);
 
         return 0xFF000000u | (((uint)c.X) << 16) | (((uint)c.Y) << 8) | ((uint)c.Z);
     }
+    // An authored map colour's red, green and blue. The document's validator has refused a colour that does not parse,
+    // so one met here takes the fallback rather than stopping a frame.
+    internal static Vector3 ColorOf(string? value, string fallback) {
+        var color = HexColor.Parse(fallback: HexColor.Parse(fallback: default, value: fallback), value: value).Rgba;
 
-    // The pixels in red-green-blue-alpha byte order, which every mark writes from a 0xFFRRGGBB colour, and the few marks
-    // a map draws.
-    private sealed class Canvas(int width, int height) {
+        return new(x: color.X, y: color.Y, z: color.Z);
+    }
+
+    // The pixels a map's marks are drawn on, four bytes each, written from 0xFFRRGGBB colours: a map's own, in red,
+    // green, blue, alpha order, or an image's a caller hands it, whose bytes run blue first when it says so. Every mark
+    // a map or a map's image draws is drawn here.
+    internal sealed class Canvas(int width, int height, byte[]? pixels = null, bool blueFirst = false) {
+        // Where a pixel's red and blue bytes lie; green is second and alpha fourth either way.
+        private readonly int m_red = (blueFirst ? 2 : 0);
+        private readonly int m_blue = (blueFirst ? 0 : 2);
+
         public int Width { get; } = width;
         public int Height { get; } = height;
-        public byte[] Pixels { get; } = new byte[((width * height) * 4)];
+        public byte[] Pixels { get; } = (pixels ?? new byte[((width * height) * 4)]);
 
         public void Set(int column, int row, uint color) {
             if ((((uint)column) >= ((uint)Width)) || (((uint)row) >= ((uint)Height))) { return; }
             var at = (((row * Width) + column) * 4);
 
-            (Pixels[at], Pixels[(at + 1)], Pixels[(at + 2)], Pixels[(at + 3)]) = (((byte)(color >> 16)), ((byte)(color >> 8)), ((byte)color), 0xFF);
+            (Pixels[(at + m_red)], Pixels[(at + 1)], Pixels[(at + m_blue)], Pixels[(at + 3)]) = (((byte)(color >> 16)), ((byte)(color >> 8)), ((byte)color), 0xFF);
         }
         public void Blend(int column, int row, uint color, float share) {
             if ((((uint)column) >= ((uint)Width)) || (((uint)row) >= ((uint)Height)) || (share <= 0f)) { return; }
             var at = (((row * Width) + column) * 4);
 
-            for (var channel = 0; (channel < 3); channel++) {
-                var over = (color >> (16 - (8 * channel))) & 0xFFu;
-
-                Pixels[(at + channel)] = ((byte)MathF.Round(x: ((Pixels[(at + channel)] * (1f - share)) + (over * share))));
-            }
+            Mix(to: (at + m_red), over: ((color >> 16) & 0xFFu));
+            Mix(to: (at + 1), over: ((color >> 8) & 0xFFu));
+            Mix(to: (at + m_blue), over: (color & 0xFFu));
             Pixels[(at + 3)] = 0xFF;
+
+            void Mix(int to, uint over) => Pixels[to] = ((byte)MathF.Round(x: ((Pixels[to] * (1f - share)) + (over * share))));
         }
         public void Disc(Vector2 center, uint color, float radius, float share = 1f) {
             var reach = ((int)MathF.Ceiling(x: radius));
