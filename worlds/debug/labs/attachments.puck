@@ -100,6 +100,19 @@ placements {
 // helm choice's 40 to 59, the cases of one choice sharing theirs since a body wears one of them at a time.
 let figureGrey = "#8E8A84"
 let figureDark = "#4C4A48"
+// The eyes' own colour, which the visor's definition replaces with its glow.
+let figureEyes = "#3A3D42"
+let visorGlow = "#48E0FF"
+let crestStripe = "#C8452E"
+// The blaster's stream, from its thin deep-blue edge to its dense pale core.
+let blasterDeep = "#1A4CFF"
+let blasterBright = "#5FB4FF"
+let blasterCore = "#E8F6FF"
+let blasterRamp = [
+  { density: 0, color: blasterDeep }
+  { density: 0.5, color: blasterBright }
+  { density: 1, color: blasterCore }
+]
 
 prototypes {
   // The base: primitive bones, the arms swinging on one driver, the eyes in slot 1, which it leaves open.
@@ -109,7 +122,7 @@ prototypes {
       schema: "puck.creation.v2"
       palette [
         { color: figureGrey, roughness: 0.6, specular: 0.04 }
-        { color: "#3A3D42", roughness: 0.4, specular: 0.1, open: true }
+        { color: figureEyes, roughness: 0.4, specular: 0.1, open: true }
         { color: figureDark, roughness: 0.7, specular: 0.03 }
       ]
       shape Box "torso" {
@@ -208,7 +221,7 @@ prototypes {
           spread: 2
           speed: 2.5
           intensity: 40
-          ramp [{ density: 0, color: "#1A4CFF" }, { density: 0.5, color: "#5FB4FF" }, { density: 1, color: "#E8F6FF" }]
+          ramp: blasterRamp
         }
       ]
     }
@@ -247,7 +260,7 @@ prototypes {
       name: "attach-helm-visor"
       schema: "puck.creation.v2"
       paletteAttach [
-        { slot: 1, define { color: "#48E0FF", emissive: 60, roughness: 0.2, specular: 0.3 } }
+        { slot: 1, define { color: visorGlow, emissive: 60, roughness: 0.2, specular: 0.3 } }
       ]
       shape Box "visor" {
         id: 40
@@ -269,7 +282,7 @@ prototypes {
       paletteAttach [
         {
           slot: 0
-          paints [{ type: Box, color: "#C8452E", position [0, 1.12, -0.13], scale [0.035, 0.3, 0.05] }]
+          paints [{ type: Box, color: crestStripe, position [0, 1.12, -0.13], scale [0.035, 0.3, 0.05] }]
         }
       ]
       shape Box "crest" {

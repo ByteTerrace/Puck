@@ -14,7 +14,7 @@ public sealed class WorldLookAttachmentPlan {
     private readonly WorldPrototype?[][] m_rows;
     // The compositions this plan answered, by case indices, held weakly: a body's form holds the one it wears, and one no
     // form holds goes, so the table never grows with the combinations once seen.
-    private readonly ConcurrentDictionary<int[], WeakReference<WorldPrototype>> m_composed = new(comparer: CaseComparer.Instance);
+    private readonly ConcurrentDictionary<int[], WeakReference<WorldPrototype>> m_composed = new(comparer: Puck.Maths.SequenceEqualityComparer<int>.Instance);
     private int m_pruneAt = FirstPrune;
 
     internal WorldLookAttachmentPlan(WorldPrototype basis, IReadOnlyList<WorldLookAttachment> choices, WorldPrototype?[][] rows) {
@@ -68,22 +68,6 @@ public sealed class WorldLookAttachmentPlan {
         return composed;
     }
 
-    // Case indices compared by value, and looked up by a span without allocating.
-    private sealed class CaseComparer : IEqualityComparer<int[]>, IAlternateEqualityComparer<ReadOnlySpan<int>, int[]> {
-        public static CaseComparer Instance { get; } = new();
-
-        public bool Equals(int[]? x, int[]? y) => ((x is null) ? (y is null) : ((y is not null) && x.AsSpan().SequenceEqual(other: y)));
-        public int GetHashCode(int[] obj) => GetHashCode(alternate: obj);
-        public bool Equals(ReadOnlySpan<int> alternate, int[] other) => alternate.SequenceEqual(other: other);
-        public int GetHashCode(ReadOnlySpan<int> alternate) {
-            var hash = new HashCode();
-
-            hash.AddBytes(value: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: alternate));
-
-            return hash.ToHashCode();
-        }
-        public int[] Create(ReadOnlySpan<int> alternate) => alternate.ToArray();
-    }
 
     /// <summary>Returns the attachment row one case names.</summary>
     /// <param name="choice">The choice's place among <see cref="Choices"/>.</param>

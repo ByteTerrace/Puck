@@ -297,6 +297,11 @@ public static partial class PuckLinter {
                 siblingNames.Add(item: name);
             }
         }
+        // An attachment's shapes hang from its base's too (WorldPrototype.AttachesTo): its document is validated composed
+        // onto the base, so a parent naming a base shape resolves.
+        foreach (var name in BaseShapeNames(shapes: shapes)) {
+            siblingNames.Add(item: name);
+        }
         for (var index = 0; (index < shapes.Count); index++) {
             if (
                 (shapes[index] is JsonObject shapeObj) &&
@@ -315,6 +320,22 @@ public static partial class PuckLinter {
                     severity: DiagnosticSeverity.Warning,
                     sourceMap: sourceMap
                 );
+            }
+        }
+    }
+    // The shape names of the base a prototype row's document attaches to (`attachesTo`, naming another row of the same
+    // `prototypes` array), or none for a document that is no attachment's.
+    private static IEnumerable<string> BaseShapeNames(JsonArray shapes) {
+        if ((shapes.Parent is not JsonObject { Parent: JsonObject row }) || !TryGetString(field: "attachesTo", obj: row, value: out var basis) || (row.Parent is not JsonArray rows)) {
+            yield break;
+        }
+        foreach (var candidate in rows) {
+            if ((candidate is not JsonObject other) || !TryGetString(field: "id", obj: other, value: out var id) || !string.Equals(a: id, b: basis, comparisonType: StringComparison.Ordinal) ||
+                (other["document"]?["shapes"] is not JsonArray baseShapes)) {
+                continue;
+            }
+            foreach (var element in baseShapes) {
+                if ((element is JsonObject shape) && TryGetString(field: "name", obj: shape, value: out var name)) { yield return name; }
             }
         }
     }

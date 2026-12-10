@@ -106,13 +106,13 @@ public static class WorldRegisterCases {
     private const long Fraction = ((1L << Puck.Maths.FixedQ4816.FractionBitCount) - 1L);
 
     /// <summary>Returns the first case whose value a register holds: a counter holding a whole number matches the case
-    /// naming that number, and one holding a fraction matches none. Allocates nothing.</summary>
-    /// <typeparam name="TCase">The case type.</typeparam>
+    /// naming that number, and one holding a fraction matches none. Allocates nothing; a list of any case type passes
+    /// here through the list's covariance, so the scan is one non-generic method with no runtime type lookup.</summary>
     /// <param name="cases">The cases, in the order they are read.</param>
     /// <param name="raw">The register's value as raw Q48.16 bits.</param>
     /// <returns>The matching case's index, or -1 when none matches.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="cases"/> is <see langword="null"/>.</exception>
-    public static int Find<TCase>(IReadOnlyList<TCase> cases, long raw) where TCase : IWorldRegisterCase {
+    public static int Find(IReadOnlyList<IWorldRegisterCase> cases, long raw) {
         ArgumentNullException.ThrowIfNull(argument: cases);
 
         if ((raw & Fraction) != 0L) { return -1; }

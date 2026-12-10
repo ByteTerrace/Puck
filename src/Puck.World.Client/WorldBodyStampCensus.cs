@@ -34,6 +34,8 @@ public sealed class WorldBodyStampCensus {
     private readonly Lock m_gate = new();
     private readonly HashSet<CompositionRequest> m_pending = [];
     private readonly HashSet<CompositionRequest> m_failed = [];
+    // The compositions landed since the last refresh, held so none is collected before a stamp holds it.
+    private readonly List<WorldPrototype> m_landedHeld = [];
     private int m_landed;
     private int m_landedSeen;
 
@@ -46,16 +48,9 @@ public sealed class WorldBodyStampCensus {
         public WorldLookAttachmentPlan Plan { get; } = plan;
         public int[] Cases { get; } = cases;
 
-        public bool Equals(CompositionRequest? other) => ((other is not null) && ReferenceEquals(objA: Plan, objB: other.Plan) && Cases.AsSpan().SequenceEqual(other: other.Cases));
+        public bool Equals(CompositionRequest? other) => ((other is not null) && ReferenceEquals(objA: Plan, objB: other.Plan) && Puck.Maths.SequenceEqualityComparer<int>.Instance.Equals(x: Cases, y: other.Cases));
         public override bool Equals(object? obj) => Equals(other: (obj as CompositionRequest));
-        public override int GetHashCode() {
-            var hash = new HashCode();
-
-            hash.Add(value: System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o: Plan));
-            hash.AddBytes(value: System.Runtime.InteropServices.MemoryMarshal.AsBytes(span: Cases.AsSpan()));
-
-            return hash.ToHashCode();
-        }
+        public override int GetHashCode() => HashCode.Combine(value1: System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o: Plan), value2: Puck.Maths.SequenceEqualityComparer<int>.Instance.GetHashCode(obj: Cases));
     }
     // A body's attachment registers, read through its lease: each choice's register row keyed by the body, at its stored
     // truth, as raw Q48.16 bits.
@@ -231,6 +226,10 @@ public sealed class WorldBodyStampCensus {
             try {
                 var composed = request.Plan.Compose(cases: request.Cases);
 
+                // The plan holds it weakly; this census holds it until the refresh that registers it.
+                lock (m_gate) { m_landedHeld.Add(item: composed); }
+                // A composition holding state derives its rig on the frame thread, which owns that state.
+                if (!composed.SharesDerivations) { return; }
                 _ = composed.Hash;
                 _ = composed.EngineDocument;
                 _ = CreationMotionPlan.Of(rig: composed.Rig.Follow(partDynamics: look.Motion.PartDynamics));
@@ -286,6 +285,11 @@ public sealed class WorldBodyStampCensus {
             }
 
             m_stamps.Add(item: stamp);
+        }
+
+        // The stamps hold what they wear now; a composition landing after the read above is held until the next refresh.
+        lock (m_gate) {
+            m_landedHeld.RemoveAll(match: composed => m_stamps.Exists(match: stamp => ReferenceEquals(objA: stamp.Creation, objB: composed)) || (Volatile.Read(location: ref m_landed) == m_landedSeen));
         }
 
         // Every stamp baked the scale its body presents now, which may still be on its way between two ticks.

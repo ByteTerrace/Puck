@@ -24,6 +24,12 @@ public sealed partial record WorldPrototype {
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<WorldPrototype>? ComposedFrom => m_composedFrom;
 
+    /// <summary>Gets whether the row's rig, and a composition over it, is shared by every row of its content: its shade
+    /// programs are held and its document holds no state reference, so nothing derived from it reads one owner's live
+    /// state. A row that holds state derives on the thread that owns that state.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool SharesDerivations => Shares(row: this);
+
     private static bool Shares(WorldPrototype row) => Sharing.GetValue(key: row, derive: static row => [(row.m_composedFrom is { } inputs)
         ? inputs.All(predicate: Shares)
         : (ShadeReference.HoldsEvery(palette: row.Document.Palette) &&
