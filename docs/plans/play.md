@@ -86,12 +86,42 @@ conservative box. A presentation bound never feeds a contact or a grade.
 
 | Step | Lands | Check |
 |---|---|---|
-| 0. Research round | Readable combat and telegraphs in shipped games (Sekiro's deflect, Zelda's flurry rush, For Honor's guard, fighting-game frame data), prediction and rollback netcode (GGPO and successors), sub-tick input, and what determinism and fields make possible | A consensus, and this section revised from it |
 | 1. Predicted sweep and frontier | The motion program's swept volume over a horizon and its frontier, in fixed point on the tick; the one derivation whose conservative box V2 reads | A swing's predicted volume contains every pose it reaches, across a run with feints, and two runs reproduce it |
-| 2. First contact | The field-against-field first-contact query with time, angle and velocity, on the certified contact solver | Two blades meeting at known times and angles report them exactly, reproducibly |
-| 3. Sub-tick presses | Press timing inside the command snapshot, replayed exactly | A recorded duel replays with identical grades |
-| 4. The salle and the duel kit | The place, and the standard's duel kit with diegetic telegraphs | Two local seats duel; parry, evade and feint read from the blades alone |
-| 5. Remote | Prediction and rollback, from step 0's design, on a remote seat's own-body prediction | A remote duel feels as fair as a local one at an authored latency |
+| 2. First contact | The field-against-field first-contact query with time, angle and velocity, on the certified contact solver, read by rules as a witness | Two strikes meeting at known times and angles report them exactly, reproducibly |
+| 3. Sub-tick presses | Press timing inside the command snapshot, replayed exactly and graded against the contact time | A recorded bout replays with identical grades |
+| 4. The fighting kit | The standard's fighting kit in a lab importing only the standard: light and heavy strikes with startup, active and recovery times, an evade, a grab, a timed defense; a carried fighter released and launched in one operation; diegetic telegraphs | Two local seats fight: a rotating strike, a near miss, a simultaneous trade and a press either side of the defense window read back their contact times, grades and health, and replay to the same hashes |
+| 5. Remote | Prediction and rollback over own-body prediction, with a bounded read set for contested hits, grabs and pickups, the authority settling them | A remote seat fights as fairly as a local one at an authored latency, jitter and loss, with no duplicated cue or reversed confirmed outcome |
+
+Step 0, the research round, ran across two families: the Claude half read the engine's movement, physics, rule effects
+and seats, and the Codex half is [a research record](play/research-arena.md). They agree on the order above and on
+these findings. The movement (jump, air jumps, dash, mantle, climb, jetpack, lock-on), the rigid solver, carrying and
+releasing a body, the tether's kept swing, the rule effects that move bodies (`planarImpulse`, `setVerticalVelocity`,
+`applyRigidImpulse`), body registers, timers, holodeck pools and the attachment and form-transition looks all exist.
+Hits do not: nothing reports a strike meeting a body, and a hit computed from distances in rules would be a second,
+faked combat system beside steps 1 and 2. The group camera framer (`WorldNamedCameraFramer`) keeps a group's centroid
+and mean spread, so an outlying fighter can leave the frame; it should frame the fighters' projected extents. Own-body
+prediction does not cover another body or a rule's write, so a contested grab or pickup needs step 5.
+
+### The arena
+
+The owner's ruling: "a new world in the same direction as our RTS work where you prove four player 3D arena combat
+that is modeled after PS, but very puck." The arena is the forcing artifact for this section's steps. It is a world of
+its own, shaped as [Ambertide](../../worlds/ambertide/README.md) is: Power Stone sets how it plays (four fighters in
+compact, fully 3D, interactive arenas; props and fighters grabbed and thrown; scenery climbed; weapons that spawn;
+gems, three of which transform a fighter into a powered form until a timer runs out, a gem knocked loose by a hit;
+health and knock-outs over rounds), never its look, names or assets. The Moth leads a cast of the world's own. What
+makes it Puck's: the arena's moving scenery shows where it is going from its own motion, through the same derivation
+that makes a fighter's windup readable (step 1).
+
+The first playable slice is one compact two-level arena with the Moth and three fighters on the fighting kit, one
+throwable prop, one spawned weapon, one climbable route and the three-gem form with its own move and a visible expiry,
+playing whole rounds of health and knock-outs. Its checks:
+
+- four local seats play a round to its knock-out and reset, read from `world.state` and `body.where`: a contested
+  pickup, a gem knocked loose, three gems taken once, the form's expiry restoring the base kit, a legal throw;
+- a settled capture holds all four fighters at their widest spread, at opposite corners and on both levels;
+- the same match on a hosted authority, after step 5, under bounded latency, jitter and loss, reaches the same verdicts
+  for the same admitted inputs.
 
 ## Population & content wave (behind job system & fundamentals)
 
