@@ -1,0 +1,1179 @@
+// The player's court of Ambertide: its five hero structures, the keep (command hall), the tide mill (power), the amber
+// depot (refinery), the works (factory) and the sentinel (turret). A module library: it hands its importers the
+// prototypes, the looks that wear them, the kinds, footprints and the court palette, and emits no document.
+//
+//   import "../ambertide/court-structures"
+//   prototypes { tideStructurePrototypes() }
+//   looks: tideStructureLooks()
+//
+// The court wears the gallery's building language (../standard/architecture.puck): cream and ochre modules on deep
+// teal frames and trim, rounded openings, coral-orange fan shades and accents and warm lit windows, under the
+// standard's cel style. Each is read from a strategy camera 25 to 60 m off and holds at 12 m: one big readable mass that
+// says what the building does (a mast and fan, a water wheel, a molten vat, a hangar door, a gun head), then clustered
+// mechanical detail.
+//
+// Frame: up +Y, front -Z, the foot at y 0 and the footprint centred on the origin; a cell is 2 m.
+//
+// What the game drives. Each structure is a body wearing its look, and the looks read four per-body Fixed rows keyed by
+// body index, which the importing world declares (sheet-structures.puck declares all four):
+//
+//   tideLoad   0..1   stock held: the depot's vat glow and its ingot stack, the mill's charge glow and gauge
+//   tideWork   0..1   working: the works' door opening, the depot's rollers, flywheel and chimney smoke
+//   tideHurt   0..1   damage: smoke from 0, fire from a half, and loose parts knocked off at their steps
+//   tideAim    rad    the sentinel head's yaw about +Y from the body's front, -pi..pi
+//
+// A look's four render lanes carry them to the materials, volumes and pieces: lane 0 the damage, lane 1 the stock, lane
+// 2 the work, and lane 3 the fire, which is the damage past a half stretched over 0..1. The keep's fan and banner, the
+// mill's wheel and the sentinel's sensor sweep run on the presentation clock (the `time` signal) and need no state.
+//
+// Building and destruction: every structure is built of separable pieces (a shape's `piece`) in layers, the plinth
+// staying put, and each look carries the standard's pieces transition (../standard/form-transition.puck's
+// `formPieces`), so a body that starts wearing its look assembles foundation first and one that stops wearing it (or
+// leaves) sheds its pieces roof first, each tumbling off and dissolving where it lands. A few pieces (the keep's mast and
+// banner, the mill's cable mast, the depot's chimney, the works' crane, the sentinel's drum and eye) carry lane 0, so
+// they come off by themselves as the damage passes their step.
+
+import "../standard/styles"
+import "../standard/rig"
+import "../standard/form-transition"
+
+// ---- The court palette ----
+
+// The court's colours, shared with the units (court-units.puck keeps its own copy of the same values) and the game: the
+// cream and ochre modules, the deep teal and teal frames and trim, the coral fan shades and accents, and the warm light
+// of a lit window.
+let tideCourtPalette = {
+  cream: "#F1E6CF"
+  ochre: "#D9A441"
+  tealDeep: "#1F5E63"
+  teal: "#2B7A78"
+  coral: "#E8735A"
+  window: "#FFD58A"
+}
+
+// The structures' palette slots. Every row but brass, glass and the lit ones is a plain cel dielectric (a specular above
+// a few hundredths greys the paint). The lit rows glow in nits: a window or a lamp bright enough to read as lit beside a
+// sunlit wall, the molten amber and the charge scaled by the stock lane, the sensor eye by nothing.
+let tideCream = 0
+let tideOchre = 1
+let tideTealDeep = 2
+let tideTeal = 3
+let tideCoral = 4
+let tideBrass = 5
+let tideWindow = 6
+let tideGlass = 7
+let tideSteel = 8
+let tideStone = 9
+let tideStoneDark = 10
+let tideWater = 11
+let tideMolten = 12
+let tideIngot = 13
+let tideCharge = 14
+let tideRubber = 15
+let tideLamp = 16
+let tideEye = 17
+let tideRecess = 18
+let tideHazard = 19
+let tideCoralDeep = 20
+let tideHub = 21
+let tideFoam = 22
+let tideInterior = 23
+
+// The stock lane and the glow figures the lit rows use.
+let tideLoadLane = 1
+let tideWorkLane = 2
+let tideHurtLane = 0
+let tideFireLane = 3
+let tideWindowGlow = 5000
+let tideLampGlow = 9000
+let tideMoltenGlow = 16000
+let tideChargeGlow = 9000
+let tideEyeGlow = 12000
+
+function tideRow(color, roughness = 0.6) = celMaterial({ color: color, roughness: roughness, specular: 0.04 }, celStyle)
+function tideGlowRow(color, glow, lane = null) = (lane == null) ? {
+  color: color
+  roughness: 0.4
+  specular: 0.04
+  emissive: glow
+} : {
+  color: color
+  roughness: 0.4
+  specular: 0.04
+  emissive: glow
+  emissiveLane: lane
+}
+
+let tidePalette = [
+  tideRow(tideCourtPalette.cream)
+  tideRow(tideCourtPalette.ochre, 0.55)
+  tideRow(tideCourtPalette.tealDeep)
+  tideRow(tideCourtPalette.teal)
+  tideRow(tideCourtPalette.coral, 0.65)
+  celPaint({ color: "#C8902E", roughness: 0.3, metal: 1 }, celStyle)
+  tideGlowRow(tideCourtPalette.window, tideWindowGlow)
+  { color: "#EEF8F6", roughness: 0.03, glass { depth: 0.012, ior: 1.5 } }
+  tideRow("#33434A", 0.5)
+  tideRow("#A89E8A", 0.9)
+  tideRow("#7C7468", 0.92)
+  celPaint({ color: "#3E9FB2", roughness: 0.12, specular: 0.2 }, celStyle)
+  tideGlowRow("#FFB43C", tideMoltenGlow, tideLoadLane)
+  celPaint({ color: "#E8962C", roughness: 0.3, specular: 0.12 }, celStyle)
+  tideGlowRow("#86F2DC", tideChargeGlow, tideLoadLane)
+  tideRow("#2A2D31", 0.8)
+  tideGlowRow("#FFE6B0", tideLampGlow)
+  tideGlowRow("#FF6A4A", tideEyeGlow)
+  tideRow("#D8C9AA")
+  tideRow("#34393C", 0.7)
+  tideRow("#C9583F", 0.65)
+  tideRow("#1F3A42", 0.45)
+  celPaint({ color: "#EAF6F4", roughness: 0.5, specular: 0.04 }, celStyle)
+  tideRow("#20292D", 0.85)
+]
+
+// ---- Shared helpers ----
+
+// Quarter turns that lay a shape's local +Y along Z (a disc or a wheel facing front) and along X (a bar across).
+let tideAcrossZ = rotate([1, 0, 0], 90)
+let tideAcrossX = rotate([0, 0, 1], 90)
+// Mirror folds: across x = 0, keeping the +X half, and across z = `at`, keeping the half beyond it.
+let tideMirrorX = symmetry(normal: [1, 0, 0])
+function tideMirrorZ(at) = symmetry(normal: [0, 0, 1], offset: 0 - at)
+
+// A rod `r` thick from `from` to `to` (a guy wire, a leg, a cable run): a cylinder along +Y, centred on its middle and
+// turned onto the run.
+function tideRod(label, from, to, r, material) = let run = (to - from) in
+let span = squareRoot(dot(run, run)) in
+let d = (run / span) in
+{
+  label: label
+  position: ((from + to) / 2)
+  scale [r, (span / 2), r]
+  rotation: ((abs(d[1]) > 0.9999) ? [0, 0, 0, 1] : rotate([d[2], 0, (0 - d[0])], (arcCosine(d[1]) * 1rad)))
+  material: material
+}
+template tideRods(rods, group, parent) {
+  for rod in rods {
+    shape Cylinder $"{rod.label}" {
+      material: rod.material
+      position: rod.position
+      scale: rod.scale
+      rotation: rod.rotation
+      group: group
+      parent: parent
+    }
+  }
+}
+
+// A rounded arch outline stroked as a band `stroke` wide (a door or window surround): its legs stand `foot` below the
+// arch's spring point and its crown rises `radius` above it, the band centred on that line. The prism stands at
+// `at`, the spring point's centre, turned by `turn` from facing -Z, `depth` deep. The profile is drawn in a square the
+// whole outline fits, at one scale both ways, so the arch stays round.
+template tideArchBand(label, at, turn, radius, foot, stroke, depth, material, group, parent) {
+  let mid = (radius + stroke - foot) / 2
+  let s = maximum(radius + stroke, (radius + stroke + foot) / 2) * 1.03
+  shape Prism label {
+    material: material
+    position: at + rotatePoint(turn, [0, mid, 0])
+    rotation: turn
+    scale [s, s, depth]
+    group: group
+    parent: parent
+    profile {
+      kind: "Path"
+      cornerRadius: 0
+      path {
+        tolerance: 0.002
+        stroke {
+          radiusStart: stroke / s
+          radiusEnd: stroke / s
+          smooth: false
+          from: 0
+          to: 1
+        }
+        contours [
+          {
+            start [(0 - radius) / s, (stroke - foot - mid) / s]
+            segments [
+              { end [(0 - radius) / s, (0 - mid) / s] }
+              { end [radius / s, (0 - mid) / s], arcCenter [0, (0 - mid) / s], clockwise: true }
+              { end [radius / s, (stroke - foot - mid) / s] }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
+
+// An arched window let into a wall: a recess `depth` deep cut through the wall's face at `at` (the opening's foot,
+// centred, on the face) with a lit pane at its floor, a teal mullion and transom, a deep teal sill standing proud under
+// it and a teal arch band round its head. It faces -Z turned by `turn`; `domain` folds repeat it. The cutters come
+// first, so they cut only the wall before them in the group.
+template tideArchWindow(label, at, turn, half, rise, depth, domain, group, parent) {
+  let spring = rise - half
+  shape Box $"{label}-cut" {
+    blend: Subtraction
+    material: tideRecess
+    position: at + rotatePoint(turn, [0, spring / 2, 0])
+    rotation: turn
+    scale [half, spring / 2, depth]
+    domain: domain
+    group: group
+    parent: parent
+  }
+  shape Cylinder $"{label}-cut-head" {
+    blend: Subtraction
+    material: tideRecess
+    position: at + rotatePoint(turn, [0, spring, 0])
+    rotation: compose(turn, tideAcrossZ)
+    scale [half, depth, half]
+    domain: domain
+    group: group
+    parent: parent
+  }
+  shape Box $"{label}-pane" {
+    material: tideWindow
+    position: at + rotatePoint(turn, [0, spring / 2, depth - 0.03])
+    rotation: turn
+    scale [half, spring / 2, 0.03]
+    domain: domain
+    group: group
+    parent: parent
+  }
+  shape Cylinder $"{label}-pane-head" {
+    material: tideWindow
+    position: at + rotatePoint(turn, [0, spring, depth - 0.03])
+    rotation: compose(turn, tideAcrossZ)
+    scale [half, 0.03, half]
+    domain: domain
+    group: group
+    parent: parent
+  }
+  shape Box $"{label}-mullion" {
+    material: tideTeal
+    position: at + rotatePoint(turn, [0, rise / 2, depth - 0.07])
+    rotation: turn
+    scale [0.03, rise / 2, 0.035]
+    domain: domain
+    group: group
+    parent: parent
+  }
+  shape Box $"{label}-transom" {
+    material: tideTeal
+    position: at + rotatePoint(turn, [0, spring, depth - 0.07])
+    rotation: turn
+    scale [half, 0.03, 0.035]
+    domain: domain
+    group: group
+    parent: parent
+  }
+  shape Box $"{label}-sill" {
+    material: tideTealDeep
+    position: at + rotatePoint(turn, [0, -0.05, -0.05])
+    rotation: turn
+    scale [half + 0.09, 0.06, 0.11]
+    chamfer: 0.02
+    domain: domain
+    group: group
+    parent: parent
+  }
+}
+
+// The damage cues every structure carries, at `at` on its roof, riding the shape `parent`: a dark smoke column that
+// thickens with the damage lane, and a fire at its foot that lights once the damage passes a half (the fire lane).
+function tideSmoke(at, parent, seed, height = 3, width = 0.35) = {
+  kind: "flow"
+  parent: parent
+  position: at + [0, height / 2, 0]
+  rotation [0, 0, 1, 0]
+  halfExtent [width * 3, height / 2, width * 3]
+  axis: height
+  width: width
+  spread: 4.5
+  fade: 1.2
+  noiseScale: width * 0.8
+  noiseDepth: 0.7
+  speed: 1.1
+  seed: seed
+  steps: 28
+  intensity: 40
+  extinction: 2.6
+  scatter: 0.55
+  intensityLane: tideHurtLane
+  ramp [
+    { density: 0, color: "#2B2624" }
+    { density: 0.6, color: "#4A4440" }
+    { density: 1, color: "#6E6660" }
+  ]
+}
+function tideFire(at, parent, seed, height = 1.1, width = 0.22) = {
+  kind: "flow"
+  parent: parent
+  position: at + [0, height / 2, 0]
+  rotation [0, 0, 1, 0]
+  halfExtent [width * 2.5, height / 2, width * 2.5]
+  axis: height
+  width: width
+  spread: 0.6
+  fade: 1.4
+  noiseScale: width * 0.5
+  noiseDepth: 0.5
+  speed: 2.2
+  seed: seed
+  steps: 24
+  intensity: 60000
+  extinction: 1.1
+  pulseAmplitude: 0.25
+  pulseFrequency: 7
+  intensityLane: tideFireLane
+  ramp [
+    { density: 0, color: "#6A1A08" }
+    { density: 0.45, color: "#E8571E" }
+    { density: 1, color: "#FFE2A0" }
+  ]
+}
+
+// ---- The keep ----
+
+// The command hall, 6 x 6 m and 8.4 m to its fan's tip: a stone plinth with steps to a rounded ochre portal, a cream
+// ground hall girt by an ochre band and a deep teal cornice on teal corner pillars, a set-back ochre upper hall hung with
+// two court banners, a cream command cab wrapped in a ribbon of lit windows, a railed roof deck, and on it the relay
+// mast: its equipment case, guyed pole, coral fan shade turning slowly and continuously, cross-arm and beacon, and the
+// court's flag on its own pole at the deck's corner. Its parts are pieces in layers: the hall and portal (3) land
+// first, then the upper hall (2), the cab and deck (1), and the mast and flag (0) last; the banner flag comes off at
+// a third of the damage and the mast at four fifths.
+let keepZ = 0.35
+let keepHall = 1
+let keepPortal = 2
+let keepUpper = 3
+let keepCab = 4
+let keepMast = 5
+let keepFan = 6
+let keepFlag = 7
+let keepMastAt = [0, 5.86, 0.95]
+let keepHubAt = [0, 7.25, 0.25]
+let keepFanRadius = 1.05
+let keepGuys = map(
+  [[1.75, 5.86, 2.1], [-1.75, 5.86, 2.1], [1.9, 5.86, 0.95], [-1.9, 5.86, 0.95]],
+  (foot, i) => tideRod($"keep-guy-{i}", [0, 6.95, 0.95], foot, 0.028, tideTeal)
+)
+
+template tideKeep() {
+  drivers [
+    { name: "fan", signal: "time", cadence: 0.45 }
+    { name: "flutter", signal: "time", cadence: 2.6 }
+  ]
+
+  // The plinth and the steps, which stay where they are.
+  shape Box "plinth" {
+    material: tideStone
+    position [0, 0.18, 0.2]
+    scale [2.9, 0.18, 2.7]
+    chamfer: 0.05
+  }
+  for k in range(0, 3) {
+    shape Box $"keep-step-{k}" {
+      material: tideStone
+      position [0, 0.06 * (k + 1), (-5.5 + (0.16 * k)) / 2]
+      scale [1.05, 0.06 * (k + 1), (0.5 - (0.16 * k)) / 2]
+      chamfer: 0.02
+    }
+  }
+  shape Box "keep-cheek" {
+    material: tideTealDeep
+    position [1.3, 0.3, -2.72]
+    scale [0.22, 0.3, 0.28]
+    chamfer: 0.04
+    domain [tideMirrorX]
+  }
+  shape Cylinder "keep-lamp-post" {
+    material: tideTeal
+    position [1.3, 0.95, -2.72]
+    scale [0.05, 0.35, 0.05]
+    domain [tideMirrorX]
+  }
+  shape Sphere "keep-lamp" {
+    material: tideLamp
+    position [1.3, 1.42, -2.72]
+    scale [0.13, 0.13, 0.13]
+    domain [tideMirrorX]
+  }
+  shape Cylinder "keep-lamp-cap" {
+    material: tideBrass
+    position [1.3, 1.57, -2.72]
+    scale [0.15, 0.035, 0.15]
+    rounding: 0.02
+    domain [tideMirrorX]
+  }
+
+  // The ground hall: cream walls on a deep teal skirting, an ochre band and a deep teal cornice, teal corner pillars
+  // capped in brass, arched windows on every face and panel seams between them.
+  shape Box "keep-hall" {
+    material: tideCream
+    position [0, 1.63, keepZ]
+    scale [2.5, 1.27, 2.25]
+    rounding: 0.16
+    group: keepHall
+    piece {
+      layer: 3
+    }
+  }
+  shape Box "keep-seams" {
+    blend: Subtraction
+    material: tideRecess
+    position [2.52, 1.6, keepZ]
+    scale [0.04, 0.95, 0.018]
+    domain [tideMirrorX]
+    group: keepHall
+    parent: "keep-hall"
+  }
+  tideArchWindow(
+    label: "keep-front-window",
+    at: [1.85, 1.02, keepZ - 2.25],
+    turn: [0, 0, 0, 1],
+    half: 0.28,
+    rise: 1.15,
+    depth: 0.16,
+    domain: [tideMirrorX],
+    group: keepHall,
+    parent: "keep-hall"
+  )
+  tideArchWindow(
+    label: "keep-side-window",
+    at: [2.5, 1.02, keepZ - 1.1],
+    turn: rotate([0, 1, 0], -90),
+    half: 0.3,
+    rise: 1.2,
+    depth: 0.16,
+    domain: [tideMirrorX, repeat(spacing: [1, 1, 2.2], start: [0, 0, 0], stop: [0, 0, 1], origin: [0, 0, keepZ - 1.1])],
+    group: keepHall,
+    parent: "keep-hall"
+  )
+  tideArchWindow(
+    label: "keep-back-window",
+    at: [1.2, 1.02, keepZ + 2.25],
+    turn: rotate([0, 1, 0], 180),
+    half: 0.3,
+    rise: 1.2,
+    depth: 0.16,
+    domain: [tideMirrorX],
+    group: keepHall,
+    parent: "keep-hall"
+  )
+  shape Box "keep-skirting" {
+    material: tideTealDeep
+    position [0, 0.5, keepZ]
+    scale [2.53, 0.14, 2.28]
+    chamfer: 0.03
+    group: keepHall
+    parent: "keep-hall"
+  }
+  shape Box "keep-band" {
+    material: tideOchre
+    position [0, 2.5, keepZ]
+    scale [2.52, 0.12, 2.27]
+    group: keepHall
+    parent: "keep-hall"
+  }
+  shape Box "keep-cornice" {
+    material: tideTealDeep
+    position [0, 2.9, keepZ]
+    scale [2.62, 0.09, 2.37]
+    chamfer: 0.04
+    group: keepHall
+    parent: "keep-hall"
+  }
+  shape Box "keep-pillar" {
+    material: tideTeal
+    position [2.45, 1.68, keepZ + 2.2]
+    scale [0.2, 1.32, 0.2]
+    chamfer: 0.04
+    domain [tideMirrorX, tideMirrorZ(keepZ)]
+    group: keepHall
+    parent: "keep-hall"
+  }
+  shape Box "keep-pillar-cap" {
+    material: tideBrass
+    position [2.45, 3.04, keepZ + 2.2]
+    scale [0.23, 0.04, 0.23]
+    rounding: 0.02
+    domain [tideMirrorX, tideMirrorZ(keepZ)]
+    group: keepHall
+    parent: "keep-hall"
+  }
+  // A downpipe out of the upper hall's back wall, over the cornice and down the hall's back on brackets.
+  shape Sweep "keep-downpipe-head" {
+    material: tideTeal
+    position [1.95, 4.3, keepZ + 1.9]
+    group: keepHall
+    parent: "keep-hall"
+    curve {
+      a [0, 0, 0]
+      b [0, 0, 0.55]
+      c [0, -0.6, 0.55]
+      radiusStart: 0.07
+      radiusEnd: 0.07
+    }
+  }
+  shape Cylinder "keep-downpipe" {
+    material: tideTeal
+    position [1.95, 2.1, keepZ + 2.45]
+    scale [0.07, 1.6, 0.07]
+    group: keepHall
+    parent: "keep-hall"
+  }
+  shape Box "keep-pipe-bracket" {
+    material: tideTealDeep
+    position [1.95, 1.2, keepZ + 2.36]
+    scale [0.05, 0.035, 0.12]
+    domain [repeat(spacing: [1, 0.8, 1], start: [0, 0, 0], stop: [0, 1, 0], origin: [0, 1.2, 0])]
+    group: keepHall
+    parent: "keep-hall"
+  }
+
+  // The portal: a teal block with a round crown standing proud of the hall, the arched door recessed in it under a
+  // lit fanlight, a cream arch band and a coral keystone, and the court's crest on the crown: a cream disc with a coral
+  // sun rising over two teal waves.
+  shape Box "keep-portal" {
+    material: tideTeal
+    position [0, 1.33, -2.0]
+    scale [1.25, 0.97, 0.45]
+    group: keepPortal
+    piece {
+      layer: 3
+    }
+  }
+  shape Cylinder "keep-portal-crown" {
+    material: tideTeal
+    position [0, 2.3, -2.0]
+    rotation: tideAcrossZ
+    scale [1.25, 0.45, 1.25]
+    group: keepPortal
+    parent: "keep-portal"
+  }
+  shape Cylinder "keep-portal-rim" {
+    material: tideTealDeep
+    position [0, 2.3, -2.0]
+    rotation: tideAcrossZ
+    scale [1.29, 0.36, 1.29]
+    group: keepPortal
+    parent: "keep-portal"
+  }
+  shape Cylinder "keep-crest" {
+    material: tideCream
+    position [0, 3.05, -2.46]
+    rotation: tideAcrossZ
+    scale [0.36, 0.03, 0.36]
+    rounding: 0.015
+    group: keepPortal
+    parent: "keep-portal"
+  }
+  shape Cylinder "keep-crest-sun" {
+    material: tideCoral
+    position [0, 3.05, -2.49]
+    rotation: tideAcrossZ
+    scale [0.14, 0.02, 0.14]
+    group: keepPortal
+    parent: "keep-portal"
+  }
+  shape Prism "keep-crest-ray" {
+    material: tideCoral
+    position [0, 3.29, -2.49]
+    scale [0.035, 0.07, 0.02]
+    taper: 0
+    domain [polar(count: 12, axis: Z, origin: [0, 3.05, -2.49])]
+    group: keepPortal
+    parent: "keep-portal"
+  }
+  shape Box "keep-door-cut" {
+    blend: Subtraction
+    material: tideRecess
+    position [0, 0.99, -2.45]
+    scale [0.75, 0.61, 0.22]
+    group: keepPortal
+    parent: "keep-portal"
+  }
+  shape Cylinder "keep-door-cut-head" {
+    blend: Subtraction
+    material: tideRecess
+    position [0, 1.6, -2.45]
+    rotation: tideAcrossZ
+    scale [0.75, 0.22, 0.75]
+    group: keepPortal
+    parent: "keep-portal"
+  }
+  shape Cylinder "keep-fanlight" {
+    material: tideWindow
+    position [0, 1.6, -2.25]
+    rotation: tideAcrossZ
+    scale [0.74, 0.02, 0.74]
+    group: keepPortal
+    parent: "keep-portal"
+  }
+  shape Box "keep-fanlight-bar" {
+    material: tideTeal
+    position [0, 1.98, -2.275]
+    scale [0.024, 0.36, 0.02]
+    domain [polar(count: 8, axis: Z, origin: [0, 1.6, -2.275])]
+    group: keepPortal
+    parent: "keep-portal"
+  }
+  shape Cylinder "keep-fanlight-hub" {
+    material: tideTeal
+    position [0, 1.6, -2.29]
+    rotation: tideAcrossZ
+    scale [0.14, 0.03, 0.14]
+    group: keepPortal
+    parent: "keep-portal"
+  }
+  shape Box "keep-door-leaf" {
+    material: tideTealDeep
+    position [0.375, 0.99, -2.27]
+    scale [0.36, 0.61, 0.04]
+    domain [tideMirrorX]
+    group: keepPortal
+    parent: "keep-portal"
+  }
+  shape Box "keep-door-panel" {
+    material: tideOchre
+    position [0.375, 0.72, -2.315]
+    scale [0.25, 0.2, 0.012]
+    chamfer: 0.008
+    domain [tideMirrorX, repeat(spacing: [1, 0.54, 1], start: [0, 0, 0], stop: [0, 1, 0], origin: [0, 0.72, 0])]
+    group: keepPortal
+    parent: "keep-portal"
+  }
+  shape Cylinder "keep-door-handle" {
+    material: tideBrass
+    position [0.08, 1.02, -2.335]
+    scale [0.022, 0.16, 0.022]
+    domain [tideMirrorX]
+    group: keepPortal
+    parent: "keep-portal"
+  }
+  tideArchBand(
+    label: "keep-door-arch",
+    at: [0, 1.6, -2.48],
+    turn: [0, 0, 0, 1],
+    radius: 0.86,
+    foot: 1.24,
+    stroke: 0.11,
+    depth: 0.05,
+    material: tideCream,
+    group: keepPortal,
+    parent: "keep-portal"
+  )
+  shape Prism "keep-keystone" {
+    material: tideCoral
+    position [0, 2.52, -2.5]
+    rotation: rotate([0, 0, 1], 180)
+    scale [0.17, 0.15, 0.06]
+    taper: 0.62
+    group: keepPortal
+    parent: "keep-portal"
+  }
+
+  // The upper hall: ochre, set back over the cornice, with round lit portholes along its sides and back, a teal coping,
+  // and two coral court banners hung from brass rods either side of the portal's crown.
+  shape Box "keep-upper" {
+    material: tideOchre
+    position [0, 3.7, keepZ]
+    scale [2.2, 0.8, 1.95]
+    rounding: 0.14
+    group: keepUpper
+    piece {
+      layer: 2
+    }
+  }
+  shape Cylinder "keep-porthole-rim" {
+    material: tideTealDeep
+    position [2.21, 3.72, keepZ - 1.0]
+    rotation: tideAcrossX
+    scale [0.3, 0.05, 0.3]
+    domain [tideMirrorX, repeat(spacing: [1, 1, 1], start: [0, 0, 0], stop: [0, 0, 2], origin: [0, 0, keepZ - 1.0])]
+    group: keepUpper
+    parent: "keep-upper"
+  }
+  shape Cylinder "keep-porthole" {
+    material: tideWindow
+    position [2.25, 3.72, keepZ - 1.0]
+    rotation: tideAcrossX
+    scale [0.21, 0.04, 0.21]
+    domain [tideMirrorX, repeat(spacing: [1, 1, 1], start: [0, 0, 0], stop: [0, 0, 2], origin: [0, 0, keepZ - 1.0])]
+    group: keepUpper
+    parent: "keep-upper"
+  }
+  shape Cylinder "keep-back-porthole-rim" {
+    material: tideTealDeep
+    position [0.75, 3.72, keepZ + 1.96]
+    rotation: tideAcrossZ
+    scale [0.3, 0.05, 0.3]
+    domain [repeat(spacing: [1.5, 1, 1], start: [-1, 0, 0], stop: [0, 0, 0], origin: [0.75, 0, 0])]
+    group: keepUpper
+    parent: "keep-upper"
+  }
+  shape Cylinder "keep-back-porthole" {
+    material: tideWindow
+    position [0.75, 3.72, keepZ + 2.0]
+    rotation: tideAcrossZ
+    scale [0.21, 0.04, 0.21]
+    domain [repeat(spacing: [1.5, 1, 1], start: [-1, 0, 0], stop: [0, 0, 0], origin: [0.75, 0, 0])]
+    group: keepUpper
+    parent: "keep-upper"
+  }
+  shape Box "keep-coping" {
+    material: tideTealDeep
+    position [0, 4.53, keepZ]
+    scale [2.28, 0.07, 2.03]
+    chamfer: 0.03
+    group: keepUpper
+    parent: "keep-upper"
+  }
+  shape Box "keep-banner-rod" {
+    material: tideBrass
+    position [1.75, 4.3, keepZ - 2.05]
+    scale [0.4, 0.025, 0.025]
+    rounding: 0.02
+    domain [tideMirrorX]
+    group: keepUpper
+    parent: "keep-upper"
+  }
+  shape Box "keep-banner-bracket" {
+    material: tideTeal
+    position [1.75, 4.3, keepZ - 2.0]
+    scale [0.04, 0.06, 0.06]
+    domain [tideMirrorX, repeat(spacing: [0.7, 1, 1], start: [-1, 0, 0], stop: [1, 0, 0], origin: [1.75, 0, 0])]
+    group: keepUpper
+    parent: "keep-upper"
+  }
+  shape Prism "keep-banner" {
+    material: tideCoral
+    position [1.75, 3.55, keepZ - 2.05]
+    rotation: rotate([0, 0, 1], 180)
+    scale [0.36, 0.72, 0.02]
+    profile {
+      kind: "Convex"
+      cornerRadius: 0.02
+      vertices [[-1, 1], [1, 1], [1, -0.7], [0, -1], [-1, -0.7]]
+    }
+    domain [tideMirrorX]
+    group: keepUpper
+    parent: "keep-upper"
+  }
+  shape Prism "keep-banner-mark" {
+    material: tideCream
+    position [1.75, 3.72, keepZ - 2.075]
+    rotation: rotate([0, 1, 0], 180)
+    scale [0.15, 0.22, 0.012]
+    profile {
+      kind: "Polygon"
+      sides: 4
+    }
+    domain [tideMirrorX]
+    group: keepUpper
+    parent: "keep-upper"
+  }
+  shape Box "keep-banner-hem" {
+    material: tideOchre
+    position [1.75, 4.2, keepZ - 2.075]
+    scale [0.36, 0.035, 0.012]
+    domain [tideMirrorX]
+    group: keepUpper
+    parent: "keep-upper"
+  }
+
+  // The command cab: cream, wrapped in a ribbon of lit windows between teal mullions, under a railed deep teal roof
+  // deck.
+  shape Box "keep-cab" {
+    material: tideCream
+    position [0, 5.12, keepZ]
+    scale [1.7, 0.6, 1.55]
+    rounding: 0.22
+    group: keepCab
+    piece {
+      layer: 1
+    }
+  }
+  shape Box "keep-ribbon" {
+    material: tideWindow
+    position [0, 5.17, keepZ]
+    scale [1.71, 0.24, 1.56]
+    rounding: 0.2
+    group: keepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-ribbon-sill" {
+    material: tideTeal
+    position [0, 4.9, keepZ]
+    scale [1.76, 0.04, 1.61]
+    rounding: 0.03
+    group: keepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-mullion-x" {
+    material: tideTeal
+    position [0, 5.17, keepZ]
+    scale [0.035, 0.25, 1.575]
+    domain [repeat(spacing: [0.56, 1, 1], start: [-2, 0, 0], stop: [2, 0, 0], origin: [0, 0, 0])]
+    group: keepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-mullion-z" {
+    material: tideTeal
+    position [0, 5.17, keepZ]
+    scale [1.725, 0.25, 0.035]
+    domain [repeat(spacing: [1, 1, 0.6], start: [0, 0, -2], stop: [0, 0, 2], origin: [0, 0, keepZ])]
+    group: keepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-deck" {
+    material: tideTealDeep
+    position [0, 5.79, keepZ]
+    scale [1.95, 0.08, 1.8]
+    chamfer: 0.03
+    group: keepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-deck-floor" {
+    material: tideTeal
+    position [0, 5.88, keepZ]
+    scale [1.84, 0.03, 1.69]
+    group: keepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-hatch" {
+    material: tideSteel
+    position [1.15, 5.95, keepZ + 1.05]
+    scale [0.34, 0.05, 0.3]
+    chamfer: 0.02
+    group: keepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-hatch-handle" {
+    material: tideBrass
+    position [1.15, 6.02, keepZ + 0.82]
+    scale [0.12, 0.02, 0.025]
+    rounding: 0.015
+    group: keepCab
+    parent: "keep-cab"
+  }
+  // A relay dish on a short pedestal at the deck's back left, tipped up toward the front.
+  shape Cylinder "keep-dish-post" {
+    material: tideTealDeep
+    position [-1.2, 6.12, keepZ + 1.1]
+    scale [0.06, 0.22, 0.06]
+    group: keepCab
+    parent: "keep-cab"
+  }
+  shape Ellipsoid "keep-dish" {
+    material: tideCream
+    position [-1.2, 6.45, keepZ + 1.1]
+    rotation: rotate([1, 0, 0], -35)
+    scale [0.42, 0.1, 0.42]
+    group: keepCab
+    parent: "keep-cab"
+  }
+  shape Ellipsoid "keep-dish-bowl" {
+    blend: Subtraction
+    material: tideStone
+    position: [-1.2, 6.45, keepZ + 1.1] + rotatePoint(rotate([1, 0, 0], -35), [0, 0.07, 0])
+    rotation: rotate([1, 0, 0], -35)
+    scale [0.38, 0.09, 0.38]
+    group: keepCab
+    parent: "keep-cab"
+  }
+  shape Cylinder "keep-dish-feed" {
+    material: tideSteel
+    position: [-1.2, 6.45, keepZ + 1.1] + rotatePoint(rotate([1, 0, 0], -35), [0, 0.22, 0])
+    rotation: rotate([1, 0, 0], -35)
+    scale [0.02, 0.2, 0.02]
+    group: keepCab
+    parent: "keep-cab"
+  }
+  shape Sphere "keep-dish-horn" {
+    material: tideCoral
+    position: [-1.2, 6.45, keepZ + 1.1] + rotatePoint(rotate([1, 0, 0], -35), [0, 0.42, 0])
+    scale [0.05, 0.05, 0.05]
+    group: keepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-rail-post-x" {
+    material: tideTeal
+    position [0, 6.12, keepZ + 1.74]
+    scale [0.025, 0.26, 0.025]
+    domain [
+      tideMirrorZ(keepZ)
+      repeat(spacing: [0.48, 1, 1], start: [-4, 0, 0], stop: [4, 0, 0], origin: [0, 0, 0])
+    ]
+    group: keepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-rail-post-z" {
+    material: tideTeal
+    position [1.89, 6.12, keepZ]
+    scale [0.025, 0.26, 0.025]
+    domain [tideMirrorX, repeat(spacing: [1, 1, 0.5], start: [0, 0, -3], stop: [0, 0, 3], origin: [0, 0, keepZ])]
+    group: keepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-rail-x" {
+    material: tideBrass
+    position [0, 6.39, keepZ + 1.74]
+    scale [1.92, 0.03, 0.035]
+    rounding: 0.025
+    domain [tideMirrorZ(keepZ)]
+    group: keepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-rail-z" {
+    material: tideBrass
+    position [1.89, 6.39, keepZ]
+    scale [0.035, 0.03, 1.77]
+    rounding: 0.025
+    domain [tideMirrorX]
+    group: keepCab
+    parent: "keep-cab"
+  }
+  shape Box "keep-cab-vent" {
+    material: tideSteel
+    position [0, 5.15, keepZ + 1.6]
+    scale [0.5, 0.18, 0.06]
+    chamfer: 0.02
+    group: keepCab
+    parent: "keep-cab"
+  }
+
+  // The relay mast: a cream equipment case with an ochre band and louvres, a guyed teal pole with cream collars, a
+  // cross-arm with brass insulators and two whips, a coral beacon in a teal cage, and the fan shade before the pole.
+  shape Box "keep-mast-case" {
+    material: tideCream
+    position: keepMastAt + [0, 0.36, 0]
+    scale [0.5, 0.36, 0.45]
+    rounding: 0.08
+    group: keepMast
+    piece {
+      layer: 0
+      lane: tideHurtLane
+      at: 0.8
+    }
+  }
+  shape Box "keep-mast-case-band" {
+    material: tideOchre
+    position: keepMastAt + [0, 0.5, 0]
+    scale [0.52, 0.07, 0.47]
+    group: keepMast
+    parent: "keep-mast-case"
+  }
+  shape Box "keep-mast-louvre" {
+    material: tideSteel
+    position: keepMastAt + [0.52, 0.25, 0]
+    scale [0.02, 0.025, 0.3]
+    domain [
+      tideMirrorX
+      repeat(spacing: [1, 0.07, 1], start: [0, -1, 0], stop: [0, 1, 0], origin: keepMastAt + [0, 0.25, 0])
+    ]
+    group: keepMast
+    parent: "keep-mast-case"
+  }
+  shape Cylinder "keep-mast-pole" {
+    material: tideTeal
+    position: keepMastAt + [0, 1.5, 0]
+    scale [0.1, 1.2, 0.1]
+    group: keepMast
+    parent: "keep-mast-case"
+  }
+  shape Cylinder "keep-mast-collar" {
+    material: tideCream
+    position: keepMastAt + [0, 1.09, 0]
+    scale [0.17, 0.06, 0.17]
+    rounding: 0.02
+    domain [repeat(spacing: [1, 0.85, 1], start: [0, 0, 0], stop: [0, 2, 0], origin: keepMastAt + [0, 1.09, 0])]
+    group: keepMast
+    parent: "keep-mast-case"
+  }
+  shape Box "keep-mast-arm" {
+    material: tideTealDeep
+    position: keepMastAt + [0, 2.3, 0]
+    scale [0.7, 0.035, 0.045]
+    group: keepMast
+    parent: "keep-mast-case"
+  }
+  shape Cylinder "keep-mast-insulator" {
+    material: tideBrass
+    position: keepMastAt + [0.62, 2.39, 0]
+    scale [0.05, 0.06, 0.05]
+    rounding: 0.015
+    domain [tideMirrorX]
+    group: keepMast
+    parent: "keep-mast-case"
+  }
+  shape Cylinder "keep-mast-whip" {
+    material: tideSteel
+    position: keepMastAt + [0.62, 2.72, 0]
+    scale [0.018, 0.28, 0.018]
+    domain [tideMirrorX]
+    group: keepMast
+    parent: "keep-mast-case"
+  }
+  shape Cylinder "keep-beacon-base" {
+    material: tideTealDeep
+    position: keepMastAt + [0, 2.74, 0]
+    scale [0.14, 0.04, 0.14]
+    group: keepMast
+    parent: "keep-mast-case"
+  }
+  shape Sphere "keep-beacon" {
+    material: tideEye
+    position: keepMastAt + [0, 2.9, 0]
+    scale [0.12, 0.12, 0.12]
+    group: keepMast
+    parent: "keep-mast-case"
+  }
+  shape Cylinder "keep-beacon-cage" {
+    material: tideTeal
+    position: keepMastAt + [0.12, 2.9, 0]
+    scale [0.014, 0.14, 0.014]
+    domain [polar(count: 4, axis: Y, origin: keepMastAt)]
+    group: keepMast
+    parent: "keep-mast-case"
+  }
+  shape Cylinder "keep-beacon-cap" {
+    material: tideTealDeep
+    position: keepMastAt + [0, 3.05, 0]
+    scale [0.15, 0.025, 0.15]
+    rounding: 0.01
+    group: keepMast
+    parent: "keep-mast-case"
+  }
+  shape Box "keep-fan-bracket" {
+    material: tideTealDeep
+    position: keepHubAt + [0, 0, 0.33]
+    scale [0.06, 0.06, 0.28]
+    group: keepMast
+    parent: "keep-mast-case"
+  }
+  tideRods(keepGuys, keepMast, "keep-mast-case")
+
+  // The fan shade: a dark hub and brass boss turning slowly about the hub, six coral leaves of two shades riding it.
+  shape Cylinder "keep-fan-hub" {
+    material: tideHub
+    position: keepHubAt
+    rotation: tideAcrossZ
+    scale [0.24, 0.06, 0.24]
+    rounding: 0.02
+    group: keepFan
+    parent: "keep-mast-case"
+    swings [swing("fan", [0, 0, -1], 1, keepHubAt) with { wave: "linear" }]
+  }
+  shape Cylinder "keep-fan-boss" {
+    material: tideBrass
+    position: keepHubAt + [0, 0, -0.08]
+    rotation: tideAcrossZ
+    scale [0.09, 0.04, 0.09]
+    rounding: 0.015
+    group: keepFan
+    parent: "keep-fan-hub"
+  }
+  shape Prism "keep-fan-leaf" {
+    material: tideCoral
+    position: keepHubAt + [0, (keepFanRadius / 2) + 0.14, -0.03]
+    rotation [1, 0, 0, 0]
+    scale [keepFanRadius * 0.24, keepFanRadius / 2, 0.025]
+    taper: 0.18
+    domain [polar(count: 3, axis: Z, origin: keepHubAt)]
+    group: keepFan
+    parent: "keep-fan-hub"
+  }
+  shape Prism "keep-fan-leaf-deep" {
+    material: tideCoralDeep
+    position: keepHubAt + rotatePoint(rotate([0, 0, 1], 60), [0, (keepFanRadius / 2) + 0.14, 0]) + [0, 0, -0.06]
+    rotation: compose(rotate([0, 0, 1], 60), [1, 0, 0, 0])
+    scale [keepFanRadius * 0.24, keepFanRadius / 2, 0.025]
+    taper: 0.18
+    domain [polar(count: 3, axis: Z, origin: keepHubAt)]
+    group: keepFan
+    parent: "keep-fan-hub"
+  }
+
+  // The court's flag on its pole at the deck's front left corner, fluttering on the clock.
+  shape Cylinder "keep-flag-pole" {
+    material: tideTeal
+    position [-1.6, 6.85, keepZ - 1.4]
+    scale [0.04, 1.0, 0.04]
+    group: keepFlag
+    parent: "keep-cab"
+    piece {
+      layer: 0
+      lane: tideHurtLane
+      at: 0.35
+    }
+  }
+  shape Sphere "keep-flag-finial" {
+    material: tideBrass
+    position [-1.6, 7.9, keepZ - 1.4]
+    scale [0.07, 0.07, 0.07]
+    group: keepFlag
+    parent: "keep-flag-pole"
+  }
+  shape Prism "keep-flag" {
+    material: tideCoral
+    position [-1.1, 7.45, keepZ - 1.4]
+    rotation: rotate([0, 0, 1], -90)
+    scale [0.32, 0.48, 0.015]
+    taper: 0.55
+    group: keepFlag
+    parent: "keep-flag-pole"
+    swings [swing("flutter", [0, 1, 0], 0.18, [-1.6, 7.45, keepZ - 1.4])]
+  }
+  shape Box "keep-flag-stripe" {
+    material: tideCream
+    position [-1.15, 7.45, keepZ - 1.4]
+    scale [0.36, 0.05, 0.022]
+    group: keepFlag
+    parent: "keep-flag"
+  }
+
+  volumes [
+    tideSmoke([1.4, 4.6, keepZ + 1.4], null, 11)
+    tideFire([1.4, 4.6, keepZ + 1.4], null, 12)
+  ]
+}
+
+// ---- The library's doors ----
+
+let tideStructureKinds = ["keep"]
+let tideStructureFootprints = [
+  { kind: "keep", cells [3, 3], height: 8.4 }
+]
+
+template tideStructurePrototypes() {
+  prototype "tide-keep" {
+    document {
+      name: "tide-keep"
+      schema: "puck.creation.v2"
+      palette: tidePalette
+      tideKeep()
+    }
+  }
+}
+
+// A structure's look: its prototype under its own name, its four lanes reading the body's rows (the damage, the stock,
+// the work, and the fire past half damage), and the pieces transition that assembles it and sheds it.
+function tideStructureLook(name) = {
+  motion {
+    replayFrames: false
+    secondsPerFrame: 0
+    lanes [
+      tideHurt[$body]
+      tideLoad[$body]
+      tideWork[$body]
+      maximum(0, tideHurt[$body] * 2 - 1)
+    ]
+  }
+  name: name
+  scale: 1
+  source: creation(prototypeId: name)
+  transition: formPieces()
+}
+function tideStructureLooks() = map(tideStructureKinds, kind => tideStructureLook($"tide-{kind}"))
