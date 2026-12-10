@@ -88,8 +88,7 @@ public static partial class ExpressionSpelling {
 
                 break;
             case ChannelArgument.Zone zone:
-                // The bracketed selector lexes as part of the reserved name. Its local reads keep the channel spelling.
-                into.Append(value: zone.Spelling);
+                AppendZone(context: new PrintContext(Source: true), into: into, zone: zone);
 
                 break;
             default:
@@ -106,6 +105,12 @@ public static partial class ExpressionSpelling {
                 break;
         }
     }
+    // A live zone prints its selector in the dialect around it: the source reads `$zones[…]`'s bracket as a source
+    // expression, where a literal key the document dialect writes bare (`row[from]`) would read as an expression.
+    private static void AppendZone(StringBuilder into, ChannelArgument.Zone zone, PrintContext context) =>
+        into.Append(value: RuleFacts.LiveZonePrefix)
+            .Append(value: (TryPrint(zone.Program, 0, out var selector, context) ? selector : Print(program: zone.Program)))
+            .Append(value: ']');
     private static string Reprint(string infix) => ((TryParse(
         error: out _,
         program: out var program,
@@ -1323,6 +1328,11 @@ public static partial class ExpressionSpelling {
                 TryPrint(index.Program, 0, out var selector, context)) {
                 into.Append(PrintName(family.Text)).Append('[').Append(selector).Append(']');
                 if (Key is { } selectedKey) { PrintIndex(into, selectedKey, context); }
+                return;
+            }
+            if (context.Source && (Key is null) && Name.StartsWith(value: RuleFacts.LiveZonePrefix, comparisonType: StringComparison.Ordinal) &&
+                Reference.Call is { Channel: "zones", Arguments: [ChannelArgument.Zone zone] }) {
+                AppendZone(context: context, into: into, zone: zone);
                 return;
             }
             if (TypedName is { } typed) {

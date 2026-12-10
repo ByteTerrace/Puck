@@ -1,0 +1,27 @@
+// A member read through a record the compiler knows, chosen at run time by a function, is the choice between the members' values.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+let levels = [
+  { name: "seat", think: 30, push: 99 }
+  { name: "easy", think: 60, push: 10 }
+  { name: "normal", think: 30, push: 8 }
+  { name: "hard", think: 15, push: -7 }
+]
+function byLevel(level, read) = (level <= 1) ? read(levels[1]) : (level == 2) ? read(levels[2]) : read(levels[3])
+
+state {
+  world {
+    table pilot capacity(2) = [1, 3]
+    slot think = 0
+    slot effort = 0
+    slot twice = 0
+  }
+}
+
+rule "plan" {
+  when think == 0
+  think = byLevel(pilot[0], l => l.think)
+  effort =1 - byLevel(pilot[1], l => l["push"])
+  twice = byLevel(pilot[0], l => l.think) + byLevel(pilot[1], l => l.push * 2)
+}

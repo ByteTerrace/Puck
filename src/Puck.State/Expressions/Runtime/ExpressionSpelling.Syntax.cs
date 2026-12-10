@@ -176,6 +176,19 @@ public static partial class ExpressionSpelling {
             _ => [],
         };
     }
+    /// <summary>Returns whether a source tree node or any node under it matches, visiting the node before its children
+    /// and the children in printed order (<see cref="SourceChildren"/>), and stopping at the first match.</summary>
+    /// <param name="node">The root of the tree.</param>
+    /// <param name="match">The test of one node, which sees no node under a match.</param>
+    /// <returns><see langword="true"/> when a node matches.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> or <paramref name="match"/> is
+    /// <see langword="null"/>.</exception>
+    public static bool SourceAny(SyntaxNode node, Func<SyntaxNode, bool> match) {
+        ArgumentNullException.ThrowIfNull(node);
+        ArgumentNullException.ThrowIfNull(match);
+
+        return (match(node) || SourceChildren(node: node).Any(predicate: child => SourceAny(match: match, node: child)));
+    }
     /// <summary>Returns a source tree node with each direct child replaced by <paramref name="map"/>'s answer, the
     /// children visited in printed order (<see cref="SourceChildren"/>), so a walk that numbers atoms as it goes
     /// numbers them as the printed text holds them.</summary>

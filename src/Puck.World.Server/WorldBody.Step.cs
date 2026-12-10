@@ -604,7 +604,7 @@ public sealed partial class WorldBody {
                 MarkDurableDirty(slot: instruction.StateSlot);
                 break;
             case BodyMotionOp.Strike:
-                StartStrike(strike: instruction.Strike!.Value);
+                StartStrike(lead: scratch.FiringLead, stepTicks: scratch.StepTicks, strike: scratch.Strikes![instruction.Strike]);
                 break;
             case BodyMotionOp.Designate:
                 var subject = scratch.EffectTargets.Resolve(target: instruction.Target);
@@ -868,18 +868,24 @@ public sealed partial class WorldBody {
             }
         }
 
+        // The press instants ride the submission they arrived with: a step the submission moves takes them.
+        m_stepPresses = default;
         if (!resolved) {
-            movement = ((!InputImages.Source.IsIdle && InputImages.HasSubmitted)
+            var submitted = (!InputImages.Source.IsIdle && InputImages.HasSubmitted);
+
+            movement = (submitted
                 ? InputImages.Submitted
                 : ((SourceNamesProducer(source: InputImages.Source) && InputImages.HasProducer)
                     ? InputImages.Producer
                     : default
             ));
+            if (submitted) { m_stepPresses = WorldPressImage.From(offsets: in InputImages.PressOffsets, ticks: in InputImages.PressTicks); }
         }
 
         // Both one-tick images are a one-step publish, even when a tape or the source masked them this time. Their
         // producers must republish on the next authoritative step, matching the snapshot discipline of every other
         // input source.
+        ClearPresses();
         InputImagesEdit.Submitted = default;
         InputImagesEdit.HasSubmitted = false;
         InputImagesEdit.Producer = default;
@@ -2191,5 +2197,11 @@ public sealed partial class WorldBody {
         public List<WorldGeneratorInvocation>? GeneratorInvocations;
         public int GoverningShapingRow;
         public BodySupportMemo SupportMemo;
+        // The strike table of the action whose effects are applying (CompiledActionSpec.Strikes), which a Strike
+        // instruction indexes, and how far into the body's step the firing's instant stands, in its engine ticks (its
+        // press's judged time; negative for a press judged in an earlier tick), which a strike it starts counts from;
+        // null and zero outside a firing.
+        public FixedStrike[]? Strikes;
+        public long FiringLead;
     }
 }

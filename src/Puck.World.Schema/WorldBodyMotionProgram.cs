@@ -133,7 +133,7 @@ public static class BodyMotionProgramRoles {
 /// <summary>The document intake for <see cref="CompiledActionSpec"/> — the one place an authored
 /// <see cref="ActionSpec"/> becomes the engine's compiled trigger form.</summary>
 public static partial class BodyActionSpecFactory {
-    private static CompiledBodyInstruction CompileEffect(ActionEffect effect, IReadOnlyDictionary<string, int> stateSlots, CompiledBodyMotionProgram program, string actionName) {
+    private static CompiledBodyInstruction CompileEffect(ActionEffect effect, IReadOnlyDictionary<string, int> stateSlots, CompiledBodyMotionProgram program, string actionName, List<FixedStrike> strikes) {
         var instruction = effect switch {
             _ when WorldBodyEffects.IsBodyMotion(effect) => CompileBodyMotion(
                 actionName: actionName,
@@ -192,7 +192,7 @@ public static partial class BodyActionSpecFactory {
                 DurationTicks: 0UL,
                 StateSlot: -1,
                 Strike: (WorldBodyEffects.TryLowerStrike(effect: strike, reason: out var strikeReason, strike: out var lowered)
-                    ? lowered
+                    ? Table(strikes: strikes, strike: lowered!.Value)
                     : throw new InvalidOperationException(message: $"Action '{actionName}': {strikeReason}."))
             ),
             WorldEffect.StartTimer timer => new CompiledBodyInstruction(
@@ -248,6 +248,17 @@ public static partial class BodyActionSpecFactory {
         }
 
         return instruction;
+
+        // The strike's index in the action's table, one entry for each distinct strike.
+        static int Table(List<FixedStrike> strikes, FixedStrike strike) {
+            var index = strikes.IndexOf(item: strike);
+
+            if (index < 0) {
+                index = strikes.Count;
+                strikes.Add(item: strike);
+            }
+            return index;
+        }
     }
     // A body-motion effect lowers through the check a world rule's lowers through; the document validator has already
     // refused the effect by the same check with the world's register table in hand.
@@ -278,7 +289,7 @@ public static partial class BodyActionSpecFactory {
             Value: form.Value
         );
     }
-    private static CompiledTrigger? CompileTrigger(ActionTrigger? trigger, List<ActionFact> recencyFacts, List<ulong> recencyWindows, IReadOnlyDictionary<string, int> stateSlots, CompiledBodyMotionProgram program, string actionName, WorldChannelTable? channels) {
+    private static CompiledTrigger? CompileTrigger(ActionTrigger? trigger, List<ActionFact> recencyFacts, List<ulong> recencyWindows, IReadOnlyDictionary<string, int> stateSlots, CompiledBodyMotionProgram program, string actionName, WorldChannelTable? channels, List<FixedStrike> strikes) {
         if (trigger is null) {
             return null;
         }
@@ -299,7 +310,8 @@ public static partial class BodyActionSpecFactory {
                 effect: trigger.Effects[index],
                 stateSlots: stateSlots,
                 program: program,
-                actionName: actionName
+                actionName: actionName,
+                strikes: strikes
             );
         }
 
@@ -365,6 +377,7 @@ public static partial class BodyActionSpecFactory {
 
         var recencyFacts = new List<ActionFact>();
         var recencyWindows = new List<ulong>();
+        var strikes = new List<FixedStrike>();
         var onPress = CompileTrigger(
             trigger: spec.OnPress,
             recencyFacts: recencyFacts,
@@ -372,7 +385,8 @@ public static partial class BodyActionSpecFactory {
             stateSlots: stateSlots,
             program: program,
             actionName: actionName,
-            channels: channels
+            channels: channels,
+            strikes: strikes
         );
         var onRelease = CompileTrigger(
             trigger: spec.OnRelease,
@@ -381,7 +395,8 @@ public static partial class BodyActionSpecFactory {
             stateSlots: stateSlots,
             program: program,
             actionName: actionName,
-            channels: channels
+            channels: channels,
+            strikes: strikes
         );
         // A fact trigger's own gate allocates recency slots from the SAME two lists both channel triggers use — one
         // recency clock table per lane binding, never a third parallel table for the fact channel.
@@ -403,7 +418,8 @@ public static partial class BodyActionSpecFactory {
                     actionName: actionName,
                     effect: effect,
                     program: program,
-                    stateSlots: stateSlots
+                    stateSlots: stateSlots,
+                    strikes: strikes
                 )).ToArray()
             );
         }).ToArray();
@@ -413,7 +429,8 @@ public static partial class BodyActionSpecFactory {
             OnRelease: onRelease,
             OnFact: onFact,
             RecencyFacts: recencyFacts.ToArray(),
-            RecencyWindows: recencyWindows.ToArray()
+            RecencyWindows: recencyWindows.ToArray(),
+            Strikes: strikes.ToArray()
         );
     }
 

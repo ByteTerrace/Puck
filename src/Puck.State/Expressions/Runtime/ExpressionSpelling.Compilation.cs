@@ -256,8 +256,7 @@ public static partial class ExpressionSpelling {
 
     private static string FamilySelection(SourceName name, SyntaxNode index) => $"{name.Name}[{PrintSyntax(index, static _ => throw new SyntaxException("an unresolved atom cannot select a family member"))}]";
 
-    private static bool ContainsLexicalSyntax(SyntaxNode node) => node is BoundLetRead or BoundLet ||
-        SourceChildren(node).Any(ContainsLexicalSyntax);
+    private static bool ContainsLexicalSyntax(SyntaxNode node) => SourceAny(match: static current => (current is BoundLetRead or BoundLet), node: node);
 
     private static SyntaxNode ResolveSyntaxCall(SourceCall call, string? binder) {
         var name = ExpressionVocabulary.Canonical(call.Name);

@@ -1,42 +1,50 @@
-// The strikes lab: a strike, what a body's action reaches with, meeting the bodies it sweeps through. Two of the
-// standard's walkers stand on a floor, each wearing the walker's kit with two strikes added: a straight jab at chest
-// height on `dash` and a low swing round the body on `mantle`. A rigid ball rests to one side. The engine reports where
-// each strike first meets a body (WorldPopulation.Strikes.cs); every consequence below is a rule reading those meetings
-// with `forEach: strikes()`:
+// The strikes lab: a strike, what a body's action reaches with, meeting the bodies it sweeps through. Two Moths stand on
+// the labs' stage (stage.puck), each in her mech suit, whose kit (the standard player's `walker`, her contract's
+// `mothMechSuit`) carries the strikes below in place of its dash and mantle. A rigid ball rests to the east, and a crowd
+// of seventeen small rigid stones waits to the west. The engine reports where each strike first meets a body
+// (WorldPopulation.Strikes.cs); every consequence below is a rule reading those meetings with `forEach: strikes()`:
 //
 //   strikes-record   counts the meetings, keeps the latest jab's striker, struck body, tick, fraction, angle and speed,
-//                    and counts the meetings each walker's strikes made
+//                    and counts the meetings each Moth's strikes made
 //   strikes-push     a jab pushes the struck body back along its own facing (`planarImpulse`)
 //   strikes-throw    a swing throws what it meets along the striker's facing (`applyRigidImpulse`), so a rigid prop flies
 //
-// The jab's sphere (0.25 m) runs from 0.3 m to 1.5 m ahead of the striker in 0.1 s, three of the world's 30 Hz ticks
-// after the tick it is pressed on. A walker 2 m ahead, facing the striker, has its 0.3 m capsule's face 1.7 m out, which
-// the sphere's front reaches when its centre is 1.45 m out, 23/24 of the way along: on the window's third tick, seven
-// eighths of the way through it, met from the front (angle 0), at the jab's 12 m/s. The first touch is found from below
-// (FixedSupportDistance.TryTravel), so the fraction reads one raw under 7/8. Boot it with
+// The strikes, each a channel the lab declares beside the standard's:
+//
+//   jab        dash         a straight thrust at chest height, 0.3 m to 1.5 m ahead in 0.1 s, at once
+//   lowSwing   mantle       a low sphere swept a quarter turn round the body after a twentieth of a second's windup
+//   overhand   strikeArc    a sphere that leaves 0.5 m ahead, bows 1.5 m further out and comes back, all inside one tick
+//   sweep      strikeSweep  a half turn round the body from her right to her left, all inside one tick
+//   crowd      strikeCrowd  a wide sphere that reaches every stone of the crowd at once
+//
+// A press at offset 0 starts its strike where its tick begins (the press's admitted instant), so the jab's sphere (0.25
+// m) reaches a Moth 2 m ahead, facing the striker, when its centre is 1.4 m out: her 0.35 m capsule's face stands 1.65 m
+// out, eleven twelfths of the way along the jab's 1.2 m. The window is three of the world's 30 Hz ticks, so that is 2.75
+// ticks after the press's tick began: on the second tick after it, three quarters through, met from the front (angle 0),
+// at the jab's 12 m/s. The overhand and the sweep open and close inside one tick, so only the path between their tick's
+// ends meets anything; the crowd meets all seventeen stones at once. Boot it with
 // `--world worlds/debug/labs/strikes.puck`; its `test` blocks are its determinism proof:
 //
 //   puck test worlds/debug/labs/strikes.puck --reproduce
 schema: "puck.world.definition.v1"
 documentId: "lab-strikes"
 
-import "../../standard/walker"
+import "stage" defaults
+import "lab-standard"
+import "../still-noon"
+import "../../standard/kits"
 import "../../standard/player/player"
 import "../../standard/player/actions"
-import "../../standard/kits"
-import "../../standard/gravity"
-import "../../standard/bounds"
+import "../../gallery/avatars/moth/contract"
 
 metadata {
   title: "Strikes lab"
-  description: "Two walkers with a jab and a low swing, and a rigid ball: where a strike meets a body, read by rules."
+  description: "Two Moths with five strikes, a rigid ball and a crowd of stones: where a strike meets a body, read by rules."
 }
 
 bodies {
-  capacity: 8
+  capacity: 24
   localSeats: 2
-  networkPlayers: 0
-  reconnectGraceSeconds: 0
   // Both seats stand from boot, the second 2 m ahead of the first, facing it.
   seatSpawns [start, ahead]
   seatActivation [Eager, Eager]
@@ -48,62 +56,65 @@ spawnPoints [
   { id: "ahead", position [0, 0, -2], yawDegrees: 180 }
 ]
 
-gravity: uniformGravity()
+// The strikes the standard's channels do not carry.
+channels [
+  { composition: true, name: "strikeArc", shape: Binary }
+  { composition: true, name: "strikeSweep", shape: Binary }
+  { composition: true, name: "strikeCrowd", shape: Binary }
+]
 
-floorSlab("floor", 12, 12, material: { color: "#ADA69F", emissive: 0, specular: 0.02, roughness: 0.85 })
-
-// The jab: a straight punch at chest height, at once and for a tenth of a second.
-let strikesJab = noAction with {
-  name: "jab"
-  actions {
-    dash {
-      onPress {
-        latchSeconds: 0
-        effects [
-          strike(name: "jab", radius: 0.25, from: [0, 1.2, -0.3], to: [0, 1.2, -1.5], activeSeconds: 0.1)
-        ]
-      }
-    }
-  }
-}
-// The swing: a low sphere swept a quarter turn round the body from its right front to its left front, after a
-// twentieth of a second's windup, over a fifth of a second, eased in and out.
-let strikesSwing = noAction with {
-  name: "swing"
-  actions {
-    mantle {
-      onPress {
-        latchSeconds: 0
-        effects [
-          strike(
-            name: "lowSwing",
-            radius: 0.25,
-            from: [0.6, 0.35, -0.6],
-            to: [0.6, 0.35, -0.6],
-            yawDegrees: 90,
-            startupSeconds: 0.05,
-            activeSeconds: 0.2,
-            curve: Smoothstep
-          )
-        ]
-      }
-    }
+// A press that starts one strike at once.
+function strikeOnPress(strike) = {
+  onPress {
+    latchSeconds: 0
+    effects [strike]
   }
 }
 
-// The walker's own kit, its form (../../standard/walker.puck's) with the two strikes added to its actions.
-playerKit(playerForm(
-  name: "body",
-  kit: "walker",
-  look: "walker",
-  height: 1.7,
-  radius: 0.3,
-  speed: 4,
-  camera: { pivot [0, 0.9, 0], fadeClose [0, 1.5, 0], cutawayClose [0, 1.35, 0], eye [0, 1.6, 0.2] },
-  actions: [sprintAction(), jumpAction(speed: 5), strikesJab, strikesSwing]
-))
+let strikesActions = noAction with {
+  name: "strikes"
+  actions {
+    dash: strikeOnPress(strike(name: "jab", radius: 0.25, from: [0, 1.2, -0.3], to: [0, 1.2, -1.5], activeSeconds: 0.1))
+    mantle: strikeOnPress(strike(
+      name: "lowSwing",
+      radius: 0.25,
+      from: [0.6, 0.35, -0.6],
+      to: [0.6, 0.35, -0.6],
+      yawDegrees: 90,
+      startupSeconds: 0.05,
+      activeSeconds: 0.2,
+      curve: Smoothstep
+    ))
+    // The overhand opens a two-hundredth of a second after its press and closes a fortieth later, inside its tick, its
+    // ends both 0.5 m ahead: only the bow between them reaches anything.
+    strikeArc: strikeOnPress(strike(
+      name: "overhand",
+      radius: 0.25,
+      from: [0, 1.2, -0.5],
+      to: [0, 1.2, -0.5],
+      arc: [0, 0, -1.5],
+      startupSeconds: 0.005,
+      activeSeconds: 0.025
+    ))
+    // The sweep starts at her right, 1.2 m out, and turns a half turn through her front to her left inside its tick.
+    strikeSweep: strikeOnPress(strike(
+      name: "sweep",
+      radius: 0.25,
+      from: [1.2, 1.2, 0],
+      to: [1.2, 1.2, 0],
+      yawDegrees: 180,
+      startupSeconds: 0.005,
+      activeSeconds: 0.025
+    ))
+    // The crowd: a 2.3 m sphere 2 m ahead at stone height, held still for a tenth of a second.
+    strikeCrowd: strikeOnPress(strike(name: "crowd", radius: 2.3, from: [0, 0.3, -2], to: [0, 0.3, -2], activeSeconds: 0.1))
+  }
+}
 
-// The ball a swing throws: a rigid 0.3 m sphere resting to the east.
+// The Moth's mech suit kit, her own form, with the strikes in place of its dash and mantle.
+playerKit(mothMechSuit with { actions: [sprintAction(), jumpAction(speed: 5.1), strikesActions] })
+
+// The ball a swing throws, a rigid 0.3 m sphere resting to the east, and the crowd's stones, rigid 0.15 m spheres.
 prototypes {
   prototype "strikes-ball" {
     document {
@@ -117,38 +128,60 @@ prototypes {
       }
     }
   }
+  prototype "strikes-stone" {
+    document {
+      name: "strikes-stone"
+      schema: "puck.creation.v2"
+      palette [{ color: "#6E7F8D", roughness: 0.7 }]
+      shape Sphere "stone" {
+        material: 0
+        position [0, 0, 0]
+        scale [0.15, 0.15, 0.15]
+      }
+    }
+  }
 }
-looks: stillLooks(["strikes-ball"])
+looks: stillLooks(["strikes-ball", "strikes-stone"])
 pieceKit(name: "strikesBall", collider: sphere(radius: 0.3), mass: 1)
+pieceKit(name: "strikesStone", collider: sphere(radius: 0.15), mass: 0.2)
+// Seventeen stones in three rows round a point 2 m ahead of a Moth standing at x = -5 facing north.
+let strikesCrowdStones = concat(
+  map(range(0, 6), i => { id: $"strikes-stone-a{i}", at [(-6.6 + (0.64 * i)), 0.01, -1.3] }),
+  map(range(0, 6), i => { id: $"strikes-stone-b{i}", at [(-6.6 + (0.64 * i)), 0.01, -2] }),
+  map(range(0, 5), i => { id: $"strikes-stone-c{i}", at [(-6.28 + (0.64 * i)), 0.01, -2.7] })
+)
 placements {
   rigidPiece(id: "strikes-ball", prototype: "strikes-ball", kit: "strikesBall", at: [6, 0.01, -1.1])
+  for stone in strikesCrowdStones {
+    rigidPiece(id: stone.id, prototype: "strikes-stone", kit: "strikesStone", at: stone.at)
+  }
 }
 
 state {
   world {
-    // The meetings counted, and those each walker's strikes made.
+    // The meetings counted, and those each Moth's strikes made.
     slot strikesMet = 0
     slot strikesByFirst = 0
     slot strikesBySecond = 0
-    // The latest jab's meeting: its tick counted from the test's press, its fraction of that tick, angle and speed.
+    // The latest jab's meeting: its tick counted from the tick its press fired the jab in (fired(…, tick)), its fraction
+    // of that tick, angle and speed, and the fraction of its own tick the press fired at (fired(…, time)).
     slot jabStriker = -1
     slot jabStruck = -1
     slot jabTick = 0
     slot jabTime = 0.0
     slot jabAngle = 0.0
     slot jabSpeed = 0.0
-    // The tick a test's press went in, marked by the test.
-    slot strikesPressMark = 0
-    slot strikesPressTick = 0
+    slot jabPressTime = -1.0
+    // The latest overhand's and sweep's meeting, counted from the tick its press fired in.
+    slot overhandTick = -1
+    slot overhandTime = 0.0
+    slot sweepTick = -1
+    slot sweepTime = 0.0
+    // The meetings the crowd made.
+    slot crowdMet = 0
     // The impulse a swing throws a rigid body with, in newton seconds.
     slot strikesKick = 6.0
   }
-}
-
-rule "strikes-press-mark" {
-  when strikesPressMark == 1
-  mode: Edge
-  strikesPressTick = $tick
 }
 
 rule "strikes-record" {
@@ -165,10 +198,22 @@ rule "strikes-record" {
   if strike(each, name, jab) == 1 {
     jabStriker = strike(each, striker)
     jabStruck = strike(each, struck)
-    jabTick = strike(each, tick) - strikesPressTick
+    jabTick = strike(each, tick) - fired(strike, striker, dash, tick)
     jabTime = strike(each, time)
     jabAngle = strike(each, angle)
     jabSpeed = strike(each, speed)
+    jabPressTime = fired(strike, striker, dash, time)
+  }
+  if strike(each, name, overhand) == 1 {
+    overhandTick = strike(each, tick) - fired(strike, striker, strikeArc, tick)
+    overhandTime = strike(each, time)
+  }
+  if strike(each, name, sweep) == 1 {
+    sweepTick = strike(each, tick) - fired(strike, striker, strikeSweep, tick)
+    sweepTime = strike(each, time)
+  }
+  if strike(each, name, crowd) == 1 {
+    crowdMet = crowdMet + 1
   }
 }
 
@@ -186,15 +231,15 @@ rule "strikes-throw" {
   applyRigidImpulse(key: `strike:struck`, headingKey: `strike:striker`, magnitudeState: strikesKick)
 }
 
-// Walker 0 jabs walker 1, who stands 2 m ahead facing it: one meeting, three ticks after the press and seven eighths
-// through that tick, from the front, at 12 m/s, and the push drives walker 1 back.
-test "a jab meets the walker ahead at the time and angle its path gives" {
+// Moth 0 jabs Moth 1, who stands 2 m ahead facing her: a script's press has no instant of its own and fires at its
+// tick's start, so one meeting, on the second tick after the press's, three quarters through it, from the front, at
+// 12 m/s, and the push drives Moth 1 back.
+test "a jab meets the Moth ahead at the time and angle its path gives" {
   when {
     ticks 10
     seat1: body.pose 0 0 0 0 0 0 0
     seat2: body.pose 0 0 -2 180 0 0 1
     ticks 10
-    seat1: world.state.cell.set strikesPressMark $value 1
     seat1: body.press dash 1 0.05 0
     ticks 30
   }
@@ -202,16 +247,40 @@ test "a jab meets the walker ahead at the time and angle its path gives" {
     strikesMet == 1
     jabStriker == 0
     jabStruck == 1
-    jabTick == 3
-    jabTime > 0.8749 and jabTime <= 0.875
+    jabPressTime == 0
+    jabTick == 2
+    jabTime > 0.7499 and jabTime <= 0.75
     jabAngle == 0
-    jabSpeed > 11.999 and jabSpeed <= 12
+    jabSpeed > 11.99 and jabSpeed <= 12
     bodyPosition(body, 1, z) < -2.5
   }
 }
 
-// Walker 1 stands a metre to the side of the jab's line: the sphere passes it and meets nothing.
-test "a jab that passes beside a walker meets nothing" {
+// The same jab pressed from the pad (the standard's on-foot page binds dash to the west button) 1/64 s into its tick,
+// 0.46875 of the 30 Hz tick: the action fires at that instant and its strike starts there, so it meets her that much
+// later, on the third tick after the press's, 0.21875 through it (half an engine tick sooner, the press's instant
+// rounded down to the body's whole engine ticks).
+test "a jab pressed inside its tick meets the Moth as much later" {
+  when {
+    ticks 10
+    seat1: body.pose 0 0 0 0 0 0 0
+    seat2: body.pose 0 0 -2 180 0 0 1
+    ticks 10
+    seat1: player.signal gamepad.buttonWest press at:0.015625
+    ticks 2
+    seat1: player.signal gamepad.buttonWest release
+    ticks 28
+  }
+  expect {
+    strikesMet == 1
+    jabPressTime == 0.46875
+    jabTick == 3
+    jabTime > 0.218 and jabTime <= 0.21875
+  }
+}
+
+// Moth 1 stands a metre to the side of the jab's line: the sphere passes her and meets nothing.
+test "a jab that passes beside a Moth meets nothing" {
   when {
     ticks 10
     seat1: body.pose 0 0 0 0 0 0 0
@@ -226,8 +295,8 @@ test "a jab that passes beside a walker meets nothing" {
   }
 }
 
-// Both walkers jab each other on the same tick: both meetings are taken before either push, so both report.
-test "two walkers jabbing each other on one tick both meet" {
+// Both Moths jab each other on the same tick: both meetings are taken before either push, so both report.
+test "two Moths jabbing each other on one tick both meet" {
   when {
     ticks 10
     seat1: body.pose 0 0 0 0 0 0 0
@@ -244,12 +313,12 @@ test "two walkers jabbing each other on one tick both meet" {
   }
 }
 
-// Walker 0 swings at the ball resting ahead and to its left: the swing meets it once and the rule throws it north.
+// Moth 0 swings at the ball resting ahead and to her left: the swing meets it once and the rule throws it north.
 test "a swing meets the rigid ball and the rule throws it" {
   when {
     ticks 10
     seat1: body.pose 6 0 0 0 0 0 0
-    seat2: body.pose -6 0 0 0 0 0 1
+    seat2: body.pose -6 0 6 0 0 0 1
     ticks 30
     seat1: body.press mantle 1 0.05 0
     ticks 40
@@ -258,5 +327,57 @@ test "a swing meets the rigid ball and the rule throws it" {
     strikesMet == 1
     strikesByFirst == 1
     bodyPosition(placement, `strikes-ball`, z) < -2
+  }
+}
+
+// The overhand's window opens and closes inside the press's own tick, both ends of its path 0.5 m ahead: only its bow
+// reaches Moth 1, 2 m ahead, and it meets her in that same tick.
+test "an overhand whose ends fall short meets the Moth its bow reaches" {
+  when {
+    ticks 10
+    seat1: body.pose 0 0 0 0 0 0 0
+    seat2: body.pose 0 0 -2 180 0 0 1
+    ticks 10
+    seat1: body.press strikeArc 1 0.05 0
+    ticks 20
+  }
+  expect {
+    strikesMet == 1
+    overhandTick == 0
+    overhandTime > 0.15 and overhandTime < 0.9
+  }
+}
+
+// The sweep turns from Moth 0's right to her left inside one tick: Moth 1 stands 1.5 m ahead, between its two ends,
+// and is met from the front.
+test "a sweep that turns through a whole half inside one tick meets the Moth it passes" {
+  when {
+    ticks 10
+    seat1: body.pose 0 0 0 0 0 0 0
+    seat2: body.pose 0 0 -1.5 180 0 0 1
+    ticks 10
+    seat1: body.press strikeSweep 1 0.05 0
+    ticks 20
+  }
+  expect {
+    strikesMet == 1
+    sweepTick == 0
+    sweepTime > 0.15 and sweepTime < 0.9
+  }
+}
+
+// The crowd's sphere reaches all seventeen stones at once: every one is met.
+test "a strike meets every one of seventeen bodies in its reach" {
+  when {
+    ticks 30
+    seat1: body.pose -5 0 0 0 0 0 0
+    seat2: body.pose 6 0 6 0 0 0 1
+    ticks 10
+    seat1: body.press strikeCrowd 1 0.05 0
+    ticks 20
+  }
+  expect {
+    crowdMet == 17
+    strikesMet == 17
   }
 }

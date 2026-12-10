@@ -700,7 +700,7 @@ public sealed partial class WorldTick {
             return new(InputRefusal: reason, Permission: verdict);
         }
         if (!remote) { _ = m_inputRefused.Clear(key: submission.EntityIndex); }
-        var applied = WorldAcceptedInput.Fold(mapping: Host.Population.InputCatalog.Mappings[input.Mapping].Channels, submission: in submission, target: body.Channels);
+        var applied = WorldAcceptedInput.Fold(judgement: Host.Population.InputCatalog.Judgement, mapping: Host.Population.InputCatalog.Mappings[input.Mapping], submission: in submission, target: body.Channels);
 
         foreach (var scope in Host.ScopedReplaySpan) { scope.Observe(intent: in submission); }
         ApplyAcceptedBodyInput(applied: in applied, body: body);

@@ -313,6 +313,8 @@ namespace Puck.World;
 [JsonSerializable(typeof(WorldEffect.EmitCue))]
 [JsonSerializable(typeof(WorldEffect.ConsumeInput))]
 [JsonSerializable(typeof(WorldEffect.ApplyRigidImpulse))]
+[JsonSerializable(typeof(WorldEffect.CarryBody))]
+[JsonSerializable(typeof(WorldEffect.ReleaseCarried))]
 [JsonSerializable(typeof(WorldEffect.PaintField))]
 [JsonSerializable(typeof(WorldEffect.UpsertHudPanel))]
 [JsonSerializable(typeof(WorldEffect.RemoveHudPanel))]

@@ -457,14 +457,15 @@ public static class CartridgeOperand {
 
         // A call of a value function, or a member/index read from a compile-time record or list (`adaptation.gain`,
         // `v.x`, `v[0]`), needs the document's evaluation; a bare name the substitution in FromText resolves.
-        bool CallsFunction(ExpressionSpelling.SyntaxNode node) => (node switch {
+        bool CallsFunction(ExpressionSpelling.SyntaxNode node) => ExpressionSpelling.SourceAny(node: node, match: Calls);
+        bool Calls(ExpressionSpelling.SyntaxNode node) => (node switch {
             ExpressionSpelling.SourceCall call when (scope.Constants.ContainsKey(key: call.Name) &&
                 DocumentLowering.IsCallable(new IdentifierExpressionNode(call.Name), scope)) => true,
             ExpressionSpelling.SourceLet let when DocumentLowering.IsCallable(PuckParser.OperandSource(operand, let.Value), scope) => true,
             ExpressionSpelling.SourceName { Quoted: false } name when name.Name.Contains(value: '.') => Bound(name: QualifiedName.Parse(text: name.Name).Head),
             ExpressionSpelling.SourceAccess or ExpressionSpelling.SourceIndex when (PuckParser.OperandRoot(node: node) is ExpressionSpelling.SourceName { Quoted: false } root) => BoundContainer(name: root.Name),
             _ => false,
-        } || ExpressionSpelling.SourceChildren(node: node).Any(predicate: CallsFunction));
+        });
         bool Bound(string name) => (scope.Constants.ContainsKey(key: name) || scope.Locals.ContainsKey(key: name));
         bool BoundContainer(string name) => (Bound(name: name) && scope.TryReadBinding(name: name, value: out var bound) && (bound is JsonObject or JsonArray));
     }
