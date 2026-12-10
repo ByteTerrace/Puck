@@ -45,17 +45,17 @@ fold is one bake member, the block two shapes with their own names and motion.
 
 **The block replaces a recorded owner choice, and only if the owner accepts
 it.** The language programme's G16
-([state and language](state-and-language.md#designs-chosen)) records that the
-owner chose to write each of the Moth's limbs once as a template over `side`,
-with nothing new in the language, after choosing which of her halves is right
-where they do not mirror ([owner decisions](open-items.md#owner-decisions)).
-That is the per-author template this decision rejects. The two cannot both be
-built: if the owner accepts the `mirror` block, it supersedes G16 and the
-Moth's right half is authored through the block; until then G16 stands, S1 is
-not dispatched, and no lane mirrors a creation by either route. Which half of
-the Moth is right is the owner's question under both. The same goes for
-decision 2's builtins and the language programme's S9, whose fourth wave's
-"creation axes and rotations" is this plan's S2.
+([decision](../decisions/state-and-language.md#ergonomic-is-optimal)) records
+that the owner chose to write each of a creation's limbs once as a template
+over `side`, with nothing new in the language, and the Moth's body and power
+suit are written that way (`pilotArm` in
+`worlds/gallery/avatars/moth/body.puck`, `suitArm` and `suitLeg` in
+`worlds/standard/equipment/power-suit/chassis-shapes.puck`). That is the
+per-author template this decision rejects. The two cannot both stand: if the
+owner accepts the `mirror` block, it supersedes G16 and those templates are
+rewritten through the block; until then G16 stands and S1 is not dispatched.
+The same goes for decision 2's builtins and the language programme's S9, whose
+fourth wave's "creation axes and rotations" is this plan's S2.
 
 **Decision 2: orientation by intent.** The Moth's suits hold about two hundred
 literal quaternions an author derived off the page, and two rotation libraries
@@ -136,7 +136,7 @@ pivots and the rig's animated composition (`WorldCreationInstances`); `puck
 migrate` and `PuckMigrations`; the live loop and `WorldSourceSave`; the editor
 plan's E1 to E3, E7, E8 and E11; `puck mesh preview`, `MeshRaster` and `puck
 mesh audit`; `puck creation shape`; the unlanded rotation libraries and the
-Moth's `prismMirror` and limb templates, which the builtins and the block
+Moth's limb templates, which the builtins and the block
 replace; and `experimental/`, where "mirror" finds only emulator and bench
 code.
 

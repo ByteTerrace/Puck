@@ -2,7 +2,7 @@
 
 Move body simulation continuation behind versioned value-type section holders (`Versioned<T>`, `VersionedArray<T>`, record holders in `Puck.State`) so authoritative continuation hashing (`WorldPopulation.AppendContinuationHash`) encodes only moved sections (~44–78 KB/tick vs 5.3 MB/tick) and rule fact derivation (`WorldRuleHost.DeriveFacts`) visits only written slots.
 
-Built (steps D1–D4): section capture images with static encoders/readers, `WorldContinuationMemo`, shared `IndexVersions`, holder types, `DOOR001`–`DOOR003` analyzers, and Action plus both Input sections behind holders. Everything not yet behind a holder folds through `WorldContinuationMemo` or encodes every fold.
+Today the body's Action section, both Input sections, lane recency, register writes, durable input and script actors sit behind holders (`WorldBody`'s `Versioned`, `VersionedArray` and `VersionedRecord` fields), with section capture images, `WorldContinuationMemo`, shared `IndexVersions` and the `DOOR001`–`DOOR003` analyzers. Everything not yet behind a holder folds through `WorldContinuationMemo` or encodes every fold.
 
 ## Steps
 
