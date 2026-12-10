@@ -585,11 +585,29 @@ let shoreGroundBase = terrainMaterial(
   breakup: shoreBreakup,
   world: 1
 )
-// Over the bands the ground cracks into polygons a few metres across, each its own shade of its colour with a darker
-// joint between: the salt crust's raised rims on the pan, and the ends of the columns on a headland's top.
+// The rills the ebb drains along: meandering damp lines on the flats, drawn where a slow noise over the plan crosses
+// its middle, so they run as a tide flat's do, in long loops that never cross. `frequency` is the noise's cells a
+// metre, `width` how far either side of the middle a line reaches (a larger share is a wider line), and the lines
+// keep off ground steeper than `flat` degrees or higher than `top` metres.
+shade template shoreRills(color, frequency, seed, width, amount = 1, flat = 14, top = 0.6) {
+  surface {
+    let level = 1 - smoothstep(flat, flat + 6, acos(clamp(surface.normal.y, -1, 1)) * 57.29578)
+    let low = 1 - smoothstep(top, top + 0.2, surface.position.y)
+    let drift = lattice([surface.position.x, 0.5, surface.position.z] * frequency, seed)
+    let line = 1 - smoothstep(width * 0.5, width, abs(drift - 0.5))
+    albedo: mix(material.albedo, color, amount * level * low * line)
+  }
+}
+// Over the bands run the rills, and over them the ground cracks into polygons a stride or two across, each its own
+// shade of its colour with a darker joint between: the salt crust's raised rims on the pan, and the ends of the columns
+// on a headland's top.
 let shoreGroundRow = celPaint(
   shoreGroundBase with {
-    shade [shoreGroundBase.shade, terrainJoints(2.6, 9311, joint: 0.3, variation: 0.07, line: 0.14, steep: 0)]
+    shade [
+      shoreGroundBase.shade
+      shoreRills("#A8747F", 0.085, 7717, 0.05, amount: 1)
+      terrainJoints(1.7, 9311, joint: 0.22, variation: 0.06, line: 0.09, steep: 0)
+    ]
   },
   shoreStyle
 )
