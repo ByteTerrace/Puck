@@ -9,6 +9,10 @@ import "../../../../rig"
 import "../../chassis"
 import "../../chassis-shapes"
 
+// The swept visor as an equipment item: the slot it fills, the template that emits its shapes, the paints it adds in a
+// colourway and the volumes it fires.
+let sweptVisor = { slot: "head", shapes: sweptVisorShapes, paints: sweptVisorPaints, volumes [] }
+
 let grpHelmetBrow = 17 // 3D concentric stepped forehead brow visor riding helmet
 
 // The paints the swept visor adds, by palette role: the brow's vents, the cheek vents, the ear grooves and the bold
@@ -130,8 +134,8 @@ function sweptVisorPaints(colourway) = suitNoPaints with {
   )
 }
 
-// Emits the swept visor: the chassis's hood and ear mounts (the hood carries the wearer's head, `wearerHead`, the name of
-// its template; see `suitHood`), the ear bezels and caps, and the brow and cheek guards.
+// Emits the swept visor: the chassis's hood and ear mounts (the hood carries the wearer's head, `wearerHead`, its
+// template; see `suitHood`), the ear bezels and caps, and the brow and cheek guards.
 template sweptVisorShapes(wearerHead) {
   suitHood(wearerHead)
   suitEarMounts()

@@ -318,6 +318,15 @@ public static partial class DocumentLowering {
                 if (scope.TryRefuseRead(name: ident.Name, span: ident.Span)) {
                     return RefusedRead();
                 }
+                // A name that declares a function or a template, read outside a schema position, is a reference to it,
+                // which a record, a list or a binding holds and a call of its holder calls (DocumentCallableReference).
+                if (!scope.Locals.ContainsKey(key: ident.Name) && (MemberContext(scope: scope) is null)) {
+                    if (scope.Constants.TryGetValue(key: ident.Name, value: out var callable)) {
+                        if (callable is FunctionExpressionNode) { return DocumentCallableReference.Function(name: ident.Name); }
+                    } else if (scope.TryTemplate(name: ident.Name, template: out _)) {
+                        return DocumentCallableReference.Template(name: ident.Name);
+                    }
+                }
                 // A let holding a record lands where it is read as the record written there: its members take a row's
                 // spelling and lower at their own positions.
                 if ((fieldKey is not null and not DocumentDimensions.ArgumentPosition) && !scope.Locals.ContainsKey(key: ident.Name) && scope.Constants.TryGetValue(key: ident.Name, value: out var declared) &&
@@ -697,7 +706,7 @@ public static partial class DocumentLowering {
                         fix: $"Call it ('f(x)'), pass it to a function or template that calls it, or to one of {string.Join(
                             separator: ", ",
                             values: DocumentBuiltins.LambdaTakers
-                        )}. A function is inlined where it is called and is never a value a document holds, so it cannot be stored, compared or printed",
+                        )}. A lambda is inlined where it is called and is never a value a document holds, so it cannot be stored, compared or printed; to hold a function in a record or a list, declare it with 'function' and write its name",
                         problem: "A lambda ('x => ...') is read as a value"
                     ),
                     span: lambda.Span
@@ -2621,8 +2630,8 @@ public static partial class DocumentLowering {
     ) {
         var templateName = call.Name;
 
-        if (scope.TryReadBinding(call.Name, out var indirectName) && (indirectName is JsonValue indirectValue) && indirectValue.TryGetValue<string>(value: out var boundName)) {
-            templateName = boundName;
+        if (TryHeldReference(member: DocumentCallableReference.TemplateMember, name: call.Name, referenced: out var referenced, scope: scope)) {
+            templateName = referenced;
         }
 
         if (!scope.TryTemplate(

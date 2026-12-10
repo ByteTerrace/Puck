@@ -9,6 +9,10 @@ import "../../../../mirror"
 import "../../../../rig"
 import "../../chassis"
 
+// The bell as an equipment item: the slot it fills, the template that emits its shapes, the paints it adds in a colourway
+// and the volumes it fires (its exhaust).
+let bell = { slot: "back", shapes: bellShapes, paints: bellPaints, volumes: bellExhaust }
+
 let grpBell = 74 // the central bell pack and every cut into it, riding the one pack shell
 
 let bellAt = [0, 1.14, 0.44]

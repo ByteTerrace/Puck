@@ -9,6 +9,10 @@ import "../../../../rig"
 import "../../chassis"
 import "../../chassis-shapes"
 
+// The tiered pauldrons as an equipment item: the slot they fill, the template that emits their shapes, the paints they
+// add in a colourway and the volumes they fire.
+let tieredPauldrons = { slot: "chest", shapes: tieredPauldronsShapes, paints: tieredPauldronsPaints, volumes [] }
+
 let grpChestShield = 15 // sculpted lavender sternum shield riding torso
 
 // The paints the tiered pauldrons add, by palette role: chest bevels and rivets, clavicle seams, the sternum bevel and

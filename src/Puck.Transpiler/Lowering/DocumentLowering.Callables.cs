@@ -38,6 +38,39 @@ public sealed record DocumentCallable(
     /// <returns>The direct builtin call.</returns>
     public CallExpressionNode BuiltinCall(CallExpressionNode call) => call with { Name = Builtin!, IsBuiltin = true };
 }
+/// <summary>A declared function or template held as a compile-time value: what a name that declares one evaluates to
+/// outside a schema position, so a record, a list or a binding can hold it and a call of the binding or member that holds
+/// it calls it (<c>let item = { shapes: hatShapes, paints: hatPaints }</c>, then <c>item.shapes()</c>). A reference names
+/// the callable by its declared name, which an import's rename rewrites with every other read of it, and resolves where it
+/// is called; it is never a field's value.</summary>
+public static class DocumentCallableReference {
+    /// <summary>The member a template reference holds its template's name under.</summary>
+    public const string TemplateMember = "$template";
+    /// <summary>The member a function reference holds its function's name under.</summary>
+    public const string FunctionMember = "$function";
+
+    /// <summary>Returns a reference to the template declared as <paramref name="name"/>.</summary>
+    /// <param name="name">The template's declared name.</param>
+    /// <returns>The reference.</returns>
+    public static JsonObject Template(string name) => new() { [TemplateMember] = name };
+    /// <summary>Returns a reference to the function declared as <paramref name="name"/>.</summary>
+    /// <param name="name">The function's declared name.</param>
+    /// <returns>The reference.</returns>
+    public static JsonObject Function(string name) => new() { [FunctionMember] = name };
+    /// <summary>Reads the callable a value refers to.</summary>
+    /// <param name="value">The value.</param>
+    /// <param name="member">The kind of reference read: <see cref="TemplateMember"/> or <see cref="FunctionMember"/>.</param>
+    /// <param name="name">The referenced callable's declared name, or empty when the value is no such reference.</param>
+    /// <returns><see langword="true"/> when the value is a reference of that kind.</returns>
+    public static bool TryRead(JsonNode? value, string member, out string name) {
+        if ((value is JsonObject { Count: 1 } reference) && (reference[member] is JsonValue held) && held.TryGetValue<string>(value: out var named)) {
+            name = named;
+            return true;
+        }
+        name = string.Empty;
+        return false;
+    }
+}
 /// <summary>An expression bound with the scope it is lowered in: a vocabulary's lazily lowered argument. It stands in a
 /// tree as a leaf, and whatever reads it reads <see cref="Source"/> under <see cref="Scope"/>, never where it stands.</summary>
 /// <param name="Source">The bound expression.</param>
@@ -134,6 +167,21 @@ public static partial class DocumentLowering {
         return (ResolveCallable(bind: false, expression: expression, name: null, scope: scope, builtinName: builtinName) is not null);
     }
 
+    // The declared name of the callable of `member`'s kind a binding, or a member under one, holds as a reference
+    // (`hat`, `item.shapes`). Nothing is read when the name's head binds nothing, so a call of a declared name pays no
+    // evaluation.
+    private static bool TryHeldReference(string name, DocumentScope scope, string member, out string referenced) {
+        referenced = string.Empty;
+        var head = QualifiedName.Parse(text: name).Head;
+
+        if (!scope.Locals.ContainsKey(key: head) && !scope.Constants.ContainsKey(key: head)) { return false; }
+        var held = (QualifiedName.HasMember(text: name)
+            ? EvaluateOptional(expression: new IdentifierExpressionNode(Name: name), scope: scope)
+            : (scope.TryReadBinding(name, out var value) ? value : null));
+
+        return DocumentCallableReference.TryRead(member: member, name: out referenced, value: held);
+    }
+
     // The one walk from a name or an expression to the function it stands for. A name hands on to what it binds in the
     // scope that wrote it, a bound argument to its source, and a call of a function whose body is a lambda to that
     // lambda, in the function's body scope with the call's arguments bound (only when `bind`; otherwise the lambda in
@@ -147,8 +195,18 @@ public static partial class DocumentLowering {
             if (name is not null) {
                 // Every call a document evaluates asks this of its name, so a name bound to a value answers before its
                 // lexical scope, which a scope holding locals derives anew, is looked up.
-                if (scope.Locals.ContainsKey(key: name)) { return null; }
+                // A local is a value; one holding a function reference, or a member under a binding holding one, calls the
+                // function it names.
+                if (scope.Locals.TryGetValue(key: name, value: out var local)) {
+                    if (!DocumentCallableReference.TryRead(member: DocumentCallableReference.FunctionMember, name: out var localReference, value: local)) { return null; }
+                    (name, allowBuiltin) = (localReference, false);
+                    continue;
+                }
                 if (!scope.Constants.TryGetValue(key: name, value: out var declared)) {
+                    if (TryHeldReference(member: DocumentCallableReference.FunctionMember, name: name, referenced: out var heldReference, scope: scope)) {
+                        (name, allowBuiltin) = (heldReference, false);
+                        continue;
+                    }
                     if (!allowBuiltin || ((builtinName?.Invoke(name) ?? ((DocumentBuiltins.Names.Contains(item: name) || (name == "first")) ? DocumentBuiltins.Canonical(name: name) : null)) is not { } builtin)) {
                         return null;
                     }
@@ -178,6 +236,10 @@ public static partial class DocumentLowering {
                 case IdentifierExpressionNode id:
                     name = id.Name;
                     allowBuiltin = true;
+                    break;
+                // A member read (`item.paints`) names what its binding holds there, a function reference or not.
+                case MemberAccessExpressionNode access when (QualifiedName.From(expression: access) is { } dotted):
+                    name = dotted.ToString();
                     break;
                 case CallExpressionNode { IsBuiltin: false } call:
                     using (scope.Budget.Enter(span: call.Span)) {

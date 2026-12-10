@@ -124,7 +124,8 @@ public sealed class DocumentSymbols {
 
         bool Read(string name, string source, SourceSpan span, SourceSpan? nameSpan = null) {
             if (SyntaxScopes.Resolve(name: name, path: path, vocabulary: m_scope.Vocabulary) is not null) { return true; }
-            if (Constant(name: name) is not { } definition) { return false; }
+            // A name read as a value reads its let, or the template it is a reference to (DocumentCallableReference).
+            if ((Constant(name: name) ?? Template(name: name)) is not { } definition) { return false; }
             visit(definition, new DocumentSymbolSite(Path: source, Span: span, Kind: definition.Kind) { NameSpan = nameSpan });
             return true;
         }

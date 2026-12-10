@@ -481,7 +481,7 @@ Values: `lavenderIvoryColourway`, `boneTealColourway`.
 | `bellPaints(colourway)` | The paints the bell adds, by palette role: the shell's seams, on its slot, and the collar's plate seams on its back half and a dark rivet in each outer plate, in the collar's frame, on the ivory. |
 | `bellShapes()` |  |
 
-Values: `grpBell`, `bellAt`, `bellPivot`, `bellNozzleAt`, `bellExhaust`.
+Values: `bell`, `grpBell`, `bellAt`, `bellPivot`, `bellNozzleAt`, `bellExhaust`.
 
 ## equipment/power-suit/items/back/swept-wings.puck
 
@@ -496,7 +496,7 @@ Values: `grpBell`, `bellAt`, `bellPivot`, `bellNozzleAt`, `bellExhaust`.
 | `sweptWingsPodExhaust(side, isRight, seed)` |  |
 | `sweptWingsShapes()` |  |
 
-Values: `sweptWingsPodOutline`, `nozzleBellLathe`, `chevronAngle`, `chevronHalfWidth`, `chevronNx`, `chevronNy`, `sweptWingsExhaust`.
+Values: `sweptWings`, `sweptWingsPodOutline`, `nozzleBellLathe`, `chevronAngle`, `chevronHalfWidth`, `chevronNx`, `chevronNy`, `sweptWingsExhaust`.
 
 ## equipment/power-suit/items/chest/stepped-plates.puck
 
@@ -505,7 +505,7 @@ Values: `sweptWingsPodOutline`, `nozzleBellLathe`, `chevronAngle`, `chevronHalfW
 | `steppedPlatesPaints(colourway)` | The paints the stepped plates add, by palette role: the chest plate's lavender band, and each gauntlet's ivory panel with its two vent slots on the face turned outward (the bracer's local +X on the left, mirrored on the right). |
 | `steppedPlatesShapes()` |  |
 
-Values: `grpAbPlates`.
+Values: `steppedPlates`, `grpAbPlates`.
 
 ## equipment/power-suit/items/chest/tiered-pauldrons.puck
 
@@ -515,7 +515,7 @@ Values: `grpAbPlates`.
 | `tieredPauldronsCapPaints(colourway, side, second)` | A pauldron's seams: a subtle top cap seam and the etched golden circuit seams on its middle and low tiers. |
 | `tieredPauldronsShapes()` |  |
 
-Values: `grpChestShield`.
+Values: `tieredPauldrons`, `grpChestShield`.
 
 ## equipment/power-suit/items/head/round-helmet.puck
 
@@ -524,16 +524,18 @@ Values: `grpChestShield`.
 | `roundHelmetPaints(colourway)` | The paints the round helmet adds, by palette role: the crown's vent slit and the helmet's two seams, in the hood's frame (local +Z is the front). |
 | `roundHelmetCheekAt(isRight)` |  |
 | `roundHelmetCheekTurn(isRight)` |  |
-| `roundHelmetShapes(wearerHead)` | Emits the round helmet: the chassis's hood, carrying the wearer's head ('wearerHead', the name of its template; see 'suitHood'), and ear mounts, a lavender cup and cap on each mount, and the cheek guards. |
+| `roundHelmetShapes(wearerHead)` | Emits the round helmet: the chassis's hood, carrying the wearer's head ('wearerHead', its template; see 'suitHood'), and ear mounts, a lavender cup and cap on each mount, and the cheek guards. |
+
+Values: `roundHelmet`.
 
 ## equipment/power-suit/items/head/swept-visor.puck
 
 | Declaration | What it does |
 |---|---|
 | `sweptVisorPaints(colourway)` | The paints the swept visor adds, by palette role: the brow's vents, the cheek vents, the ear grooves and the bold meridian seams across the back of the dome. |
-| `sweptVisorShapes(wearerHead)` | Emits the swept visor: the chassis's hood and ear mounts (the hood carries the wearer's head, 'wearerHead', the name of its template; see 'suitHood'), the ear bezels and caps, and the brow and cheek guards. |
+| `sweptVisorShapes(wearerHead)` | Emits the swept visor: the chassis's hood and ear mounts (the hood carries the wearer's head, 'wearerHead', its template; see 'suitHood'), the ear bezels and caps, and the brow and cheek guards. |
 
-Values: `grpHelmetBrow`.
+Values: `sweptVisor`, `grpHelmetBrow`.
 
 ## equipment/power-suit/items/legs/heel-thrusters.puck
 
@@ -542,7 +544,7 @@ Values: `grpHelmetBrow`.
 | `heelThrustersPaints(colourway)` | The paints the heel thrusters add, by palette role: the purple toe ridge, the medial and outer calf inlays, the top-rim knee corner tabs, the stepped ankle collar crease and the thigh seams. |
 | `heelThrustersShapes(hasHeelJets = true)` |  |
 
-Values: `thighLathe`, `heelThrustersNozzleTurn`, `heelThrustersPlumes`.
+Values: `heelThrusters`, `thighLathe`, `heelThrustersNozzleTurn`, `heelThrustersPlumes`.
 
 ## equipment/power-suit/items/legs/round-nozzles.puck
 
@@ -551,13 +553,12 @@ Values: `thighLathe`, `heelThrustersNozzleTurn`, `heelThrustersPlumes`.
 | `roundNozzlesPaints(colourway)` | The paints the round nozzles add, by palette role: each greave's oval ivory panel in its lavender border, on the outer face (the shin's local +X on the left, mirrored on the right). |
 | `roundNozzlesShapes(hasHeelJets = true)` |  |
 
-Values: `roundNozzlesPlumes`.
+Values: `roundNozzles`, `roundNozzlesPlumes`.
 
 ## equipment/power-suit/power-suit.puck
 
 | Declaration | What it does |
 |---|---|
-| `equipmentItem(item, colourway)` | What an equipment item adds to a suit in a colourway: its paints, by palette role, and the volumes it fires (a back item's exhaust, a legs item's heel plumes). |
 | `powerSuit(id, set, colourway, wearer)` | One creation prototype named 'id', wearing 'set' in 'colourway' over 'wearer' (chassis.puck's header holds the wearer's members). |
 
 ## equipment/power-suit/sets.puck

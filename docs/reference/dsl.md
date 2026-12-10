@@ -664,7 +664,8 @@ inlines the call in document values, shade programs, rule operands and
 cartridge operands. Each destination applies its own rules to the expanded
 expression. A function can also fill a collection callback, as in
 `map([-2, 3], abs)`. A call that reaches its own declaration during
-expansion draws PUCK048. Storing, comparing or printing a function draws PUCK042.
+expansion draws PUCK048. Storing, comparing or printing a lambda draws PUCK042; a
+declared function or template is held by its name ([below](#holding-a-function-or-a-template)).
 
 During document evaluation, a function or template argument is evaluated where the call wrote it, when the body
 first reads it. Later reads reuse that value and an unused argument is never evaluated. A default is written in the
@@ -672,6 +673,32 @@ declaration and reads the parameters before it. In `function f(a, b = a * 2) = a
 regardless of any document `let a`. A function argument that reads live state follows the rule operand's
 [`let … in` binding](#let--in-a-name-for-one-expression). A function argument held in its canonical unit
 (an angle in radians) reads in the unit of the field the body fills, so `yawDegrees: yawOf(30deg)` is 30.
+
+### Holding a function or a template
+
+Outside a schema position, the name of a declared `function` or `template` is a value that refers to it. A record, a
+list or a `let` can hold it, and a call of the binding or member that holds it calls it:
+
+```puck
+function hatPaints(colourway) = suitNoPaints with { ivory [...] }
+template hatShapes(size) { ... }
+
+let hat = { slot: "head", shapes: hatShapes, paints: hatPaints }
+
+template wear(item, colourway) {
+  let shapes = item.shapes
+  shapes(size: 2)                                  // expands hatShapes
+  let paints = item.paints(colourway)              // calls hatPaints
+}
+```
+
+The reference names the declaration, so an import's rename rewrites it with every other read of the name: a selective
+or aliased import keeps it working, and `puck lint` and `puck symbol --uses` count it as a use of the declaration. It
+resolves where it is called, as the name written there would. A lambda is not held this way; pass it as an argument. A reference is never a
+field's value: in a schema position a function's name draws PUCK048 and a template's name is the bare word it always
+was. A call needs a name, so bind an indexed element before calling its member:
+`let item = set[slot.name] in item.paints(colourway)`. `worlds/standard/equipment/power-suit/sets.puck` holds the
+power suit's items this way.
 
 ### Folds over a list
 

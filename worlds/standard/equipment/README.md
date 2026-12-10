@@ -15,8 +15,8 @@ power suit, and imports nothing from a world, so any avatar can wear it. The Mot
 | Colourway | The plates' colours by role ([colourways.puck](power-suit/colourways.puck)). |
 
 `powerSuit(id, set, colourway, wearer)` in [power-suit.puck](power-suit/power-suit.puck) emits one creation prototype.
-[chassis.puck](power-suit/chassis.puck)'s header lists the members of a wearer: `head` (the name of a template that
-emits the wearer's head), `frames`, `palette`, `styleState`, `screenKinds` and `moves`.
+[chassis.puck](power-suit/chassis.puck)'s header lists the members of a wearer: `head` (the template that emits the
+wearer's head, passed by its name: `head: mothSuitHead`), `frames`, `palette`, `styleState`, `screenKinds` and `moves`.
 
 ## Add an item
 
@@ -29,11 +29,13 @@ emits the wearer's head), `frames`, `palette`, `styleState`, `screenKinds` and `
 3. Choose shape ids and bake groups that no chassis shape and no item of another slot uses. Items of one slot are never
    worn together, so they may share a bake group; a group only this item uses is declared in its file, and a group
    several items of one slot share is the chassis's.
-4. Import the file in `power-suit.puck` and add its name to `equipmentItem`, with its paints and volumes.
+4. Declare the item itself as a record: `let <name> = { slot: "<slot>", shapes: <name>Shapes, paints: <name>Paints,
+   volumes [...] }`. Its shapes template and paints function are written by name, unquoted: the record holds them, and
+   the assembler calls them.
 
 ## Add a set
 
-Name one item for each slot in `power-suit/sets.puck`. A slot a suit leaves unequipped is `null` (a set's `back: null`
+Import the items in `power-suit/sets.puck` and name one item record for each slot. A slot a suit leaves unequipped is `null` (a set's `back: null`
 gives a suit with no back item and no heel plumes).
 
 ## Add a colourway

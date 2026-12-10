@@ -8,6 +8,10 @@ import "../../../../rig"
 import "../../chassis"
 import "../../chassis-shapes"
 
+// The round helmet as an equipment item: the slot it fills, the template that emits its shapes, the paints it adds in a
+// colourway and the volumes it fires.
+let roundHelmet = { slot: "head", shapes: roundHelmetShapes, paints: roundHelmetPaints, volumes [] }
+
 // The paints the round helmet adds, by palette role: the crown's vent slit and the helmet's two seams, in the hood's
 // frame (local +Z is the front). Its cheek lights ask for the suit's running lights.
 function roundHelmetPaints(colourway) = suitNoPaints with {
@@ -42,8 +46,8 @@ function roundHelmetCheekTurn(isRight) = compose(
   rotate([1, 0, 0], 8)
 )
 
-// Emits the round helmet: the chassis's hood, carrying the wearer's head (`wearerHead`, the name of its template; see
-// `suitHood`), and ear mounts, a lavender cup and cap on each mount, and the cheek guards.
+// Emits the round helmet: the chassis's hood, carrying the wearer's head (`wearerHead`, its template; see `suitHood`),
+// and ear mounts, a lavender cup and cap on each mount, and the cheek guards.
 template roundHelmetShapes(wearerHead) {
   suitHood(wearerHead)
   suitEarMounts()

@@ -8,6 +8,10 @@ import "../../../../rig"
 import "../../chassis"
 import "../../chassis-shapes"
 
+// The stepped plates as an equipment item: the slot they fill, the template that emits their shapes, the paints they add
+// in a colourway and the volumes they fire.
+let steppedPlates = { slot: "chest", shapes: steppedPlatesShapes, paints: steppedPlatesPaints, volumes [] }
+
 let grpAbPlates = 19 // the stepped waist plates, each a piece, so no cut shares their group
 
 // The paints the stepped plates add, by palette role: the chest plate's lavender band, and each gauntlet's ivory panel

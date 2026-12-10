@@ -11,7 +11,7 @@ import "chassis"
 
 // The head's bone is a small knot hidden in the wearer's head; the hood is a piece riding it, its cuts in its own group,
 // so the hood can leave without the face. The neck's nape and sleeve stay on the bone. The wearer's head is emitted by
-// its own template, `wearerHead` (the template's name), called as `wearerHead("helmet", suitWearerSlots)`. A head item
+// its own template, `wearerHead`, called as `wearerHead("helmet", suitWearerSlots)`. A head item
 // adds what it wears on the hood (a brow, cheek guards, ear caps), each parented to `helmetShell`.
 template suitHood(wearerHead) {
   shape Superellipsoid "helmet" {

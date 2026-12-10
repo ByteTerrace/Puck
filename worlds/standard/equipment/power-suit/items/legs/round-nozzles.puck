@@ -10,6 +10,10 @@ import "../../../../rig"
 import "../../chassis"
 import "../../chassis-shapes"
 
+// The round nozzles as an equipment item: the slot they fill, the template that emits their shapes, the paints they add
+// in a colourway and the volumes they fire (their plumes, lit only beside a back item).
+let roundNozzles = { slot: "legs", shapes: roundNozzlesShapes, paints: roundNozzlesPaints, volumes: roundNozzlesPlumes }
+
 // The paints the round nozzles add, by palette role: each greave's oval ivory panel in its lavender border, on the outer
 // face (the shin's local +X on the left, mirrored on the right).
 function roundNozzlesPaints(colourway) = suitNoPaints with {

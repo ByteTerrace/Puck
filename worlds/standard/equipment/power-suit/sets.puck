@@ -1,20 +1,27 @@
-// The power suit's equipment sets: one item for each equipment slot (../slots.puck), named for what it is. An item's
-// name is its file's name in camelCase, and its template, paints and volumes are `<name>Shapes`, `<name>Paints` and the
-// exhaust or plumes its file declares. A slot a set leaves out (`back: null`) leaves that slot unequipped. A library:
-// it hands its importers values and emits no document.
+// The power suit's equipment sets: one equipment item for each equipment slot (../slots.puck), each item the record its
+// own file declares (items/<slot>/<item>.puck: its slot, its shapes template, its paints and its volumes). A slot a set
+// leaves out (`back: null`) leaves that slot unequipped. A library: it hands its importers values and emits no document.
+import "items/head/swept-visor"
+import "items/head/round-helmet"
+import "items/chest/tiered-pauldrons"
+import "items/chest/stepped-plates"
+import "items/legs/heel-thrusters"
+import "items/legs/round-nozzles"
+import "items/back/swept-wings"
+import "items/back/bell"
 
 // Swept moth-wing pods on the back, heel thrusters on the legs.
 let sweptWingSet = {
-  head: "sweptVisor"
-  chest: "tieredPauldrons"
-  legs: "heelThrusters"
-  back: "sweptWings"
+  head: sweptVisor
+  chest: tieredPauldrons
+  legs: heelThrusters
+  back: sweptWings
 }
 
 // One central bell on the back, round heel nozzles on the legs.
 let bellSet = {
-  head: "roundHelmet"
-  chest: "steppedPlates"
-  legs: "roundNozzles"
-  back: "bell"
+  head: roundHelmet
+  chest: steppedPlates
+  legs: roundNozzles
+  back: bell
 }

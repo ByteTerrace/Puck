@@ -60,7 +60,7 @@ function mothSuitSkin(styles) = {
 // The wearer the power suit takes: her head, her blink, the surfaces of her skin, hair and eyes on the suit's palette, the
 // kinds her worn screen lists and the moves her rig plays.
 let mothWearer = {
-  head: "mothSuitHead"
+  head: mothSuitHead
   frames [mothBlinkFrame(mothSuitHeadAt, mothSuitHeadScale)]
   styleState: mothStyleState
   screenKinds: rosterKinds

@@ -9,6 +9,15 @@ import "../../../../rig"
 import "../../chassis"
 import "../../chassis-shapes"
 
+// The heel thrusters as an equipment item: the slot they fill, the template that emits their shapes, the paints they add
+// in a colourway and the volumes they fire (their plumes, lit only beside a back item).
+let heelThrusters = {
+  slot: "legs"
+  shapes: heelThrustersShapes
+  paints: heelThrustersPaints
+  volumes: heelThrustersPlumes
+}
+
 // Hip-tapered thigh profile (narrow crown inside broad belt -> zero horizontal pinch shelf!).
 let thighLathe = symmetricOutline(
   [

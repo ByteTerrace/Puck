@@ -7,7 +7,7 @@
 // The chassis reads nothing from a world's avatar. Its wearer is the body inside the suit, a value the assembler
 // takes (`powerSuit`'s `wearer`):
 //
-//   head           the name of a template that emits the wearer's head and is called as `head(parentName, slots)`,
+//   head           the template that emits the wearer's head (`head: mothSuitHead`), called as `head(parentName, slots)`,
 //                  `parentName` the hood's bone ("helmet") and `slots` the palette slots below (`suitWearerSlots`)
 //   frames         the wearer's creation timeline frames (a blink), listed in the document's `frames`
 //   palette        the surfaces of the wearer's palette roles: skin, hair, eyeWhite, lip, iris, pupil and catchlight
