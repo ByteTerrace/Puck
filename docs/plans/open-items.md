@@ -875,7 +875,13 @@ port from and are never booted.
     authoring verb if one fits;
   - name the companion's body by its placement, not a population slot
     (`galleryCompanionSlot`, the lab's `companionLabBodies`): grants, addon
-    requests, rule effects and the console address bodies by slot today;
+    requests, rule effects and the console address bodies by slot today. Any
+    change to the inhabited placements before it moves the slot silently, and
+    the old slot's body inherits its rules and its driver's `Drive` grant:
+    adding the game stations' checkers men moved it from 636 to 660, and
+    `companion0-kind` wrote its register onto a checkers man
+    (`world.rule.failures` named the inactive body) until the constant
+    followed;
   - the guided flight has no navigation or avoidance: a companion left on the
     slab above the entrance cannot fly down to the tour's first key, so the
     start poses it there; a key at a net's bay centre meets its middle strand

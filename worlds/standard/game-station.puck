@@ -575,23 +575,62 @@ function gameStationBoardPanels(edges, paints) = map(
   }
 )
 
-// The chooser's lettering and buttons on a chair's strip: ‹ and › filled at the player's left and right, PLAY and the
-// browsed game's title on the middle button. The chevrons are the chooser's own shapes, since they never change.
-function gameStationChooserStrip(station, index, chair, look, lift) = [
-  gameStationFill(station, gameStationButton(gameStationSlotRect(chair, 0)), look.back, 0.012, lift)
-  gameStationFill(station, gameStationButton(gameStationSlotRect(chair, 1)), look.play, 0.012, lift)
-  gameStationFill(station, gameStationButton(gameStationSlotRect(chair, 2)), look.back, 0.012, lift)
-  gameStationText(
+// The chooser's lettering and buttons on a chair's strip: ‹ and › at the player's left and right, PLAY and the browsed
+// game's title on the middle button.
+function gameStationChooserStrip(station, index, chair, look, lift) = concat(
+  [
+    gameStationFill(station, gameStationButton(gameStationSlotRect(chair, 0)), look.back, 0.012, lift)
+    gameStationFill(station, gameStationButton(gameStationSlotRect(chair, 1)), look.play, 0.012, lift)
+    gameStationFill(station, gameStationButton(gameStationSlotRect(chair, 2)), look.back, 0.012, lift)
+    gameStationText(
+      station,
+      gameStationSlotRect(chair, 1),
+      $"PLAY  {{state.gameStationTitle.{index}}}",
+      look.label,
+      chair.em,
+      "center",
+      chair.reading,
+      lift
+    )
+  ],
+  gameStationChevron(station, gameStationSlotRect(chair, 0), chair, 1, look.label, lift),
+  gameStationChevron(station, gameStationSlotRect(chair, 2), chair, -1, look.label, lift)
+)
+
+let gameStationChevronReach = [0.3, 0.62]
+let gameStationChevronStroke = 0.16
+// A chevron on a chair's button `rect`, read from the chair: ‹ where `pointing` is 1 and › where it is -1. Its two arms
+// run from its point, `gameStationChevronReach[0]` of its size toward the side it points, to its open ends that far the
+// other way and `gameStationChevronReach[1]` up and down; each arm is a bar `gameStationChevronStroke` of its size either
+// side of that line, with round ends. Painted on the strip's glass like the lettering beside it, it stays as crisp as
+// the lettering however far its reader sits.
+function gameStationChevron(station, rect, chair, pointing, ink, lift) = map(
+  [1, -1],
+  arm => gameStationChevronArm(station, rect, chair, pointing, arm, ink, lift)
+)
+// One arm of a chevron: the upper where `arm` is 1 and the lower where it is -1.
+function gameStationChevronArm(station, rect, chair, pointing, arm, ink, lift) = {
+  type: "Box"
+  position: gameStationPoint(
     station,
-    gameStationSlotRect(chair, 1),
-    $"PLAY  {{state.gameStationTitle.{index}}}",
-    look.label,
-    chair.em,
-    "center",
-    chair.reading,
-    lift
+    ([gameStationMid(rect)[0], (gameStationSurface + lift), gameStationMid(rect)[1]] +
+      rotatePoint(chair.reading, [0, ((arm * gameStationChevronReach[1] * gameStationChevronSize(rect)) / 2), 0]))
   )
-]
+  rotation: compose(
+    gameStationReading(station, chair.reading),
+    rotate([0, 0, 1], ((arm * pointing) * (arcTangent2(gameStationChevronReach[1], (2 * gameStationChevronReach[0])) * 1rad)))
+  )
+  scale [
+    (gameStationChevronSize(rect) *
+      ((hypotenuse((2 * gameStationChevronReach[0]), gameStationChevronReach[1]) / 2) + gameStationChevronStroke))
+    (gameStationChevronSize(rect) * gameStationChevronStroke)
+    0.03
+  ]
+  rounding: (gameStationChevronSize(rect) * gameStationChevronStroke)
+  color: ink
+}
+// A chevron's size on the button `rect`: 0.55 of the button's half depth.
+function gameStationChevronSize(rect) = (gameStationHalfOf(rect)[1] * 0.55)
 // The chooser's board area: the projector's ring and its glowing core, a pip for each game in its ink (the browsed game's
 // lit), and the browsed game's blurb by each chair, read from it.
 function gameStationChooserBoard(station, index, count, look, lift) = concat(
@@ -686,9 +725,8 @@ template gameStationPrototype(
 }
 
 // What the glass shows while the station is choosing, `<id>-chooser`, in the station's frame: a skin a millimetre over the
-// whole glass, its strips and board area each a panel of paints, the chevrons on ‹ and › standing proud of their
-// buttons, the beam rising from the projector's ring to the hologram, and the SELECT GAME sign hanging over it, a dark
-// pane read from either chair with a bright rim.
+// whole glass, its strips and board area each a panel of paints, the beam rising from the projector's ring to the
+// hologram, and the SELECT GAME sign hanging over it, a dark pane read from either chair with a bright rim.
 template gameStationChooser(station, index, count, look, holo) {
   let lift = 0.0013
   let skin = 0.0005
@@ -703,7 +741,6 @@ template gameStationChooser(station, index, count, look, holo) {
         (look.glass with { paints: gameStationChooserStrip(station, index, gameStationChairs[0], look, lift) })
         (look.glass with { paints: gameStationChooserStrip(station, index, gameStationChairs[1], look, lift) })
         (look.glass with { paints: gameStationChooserBoard(station, index, count, look, lift) })
-        { color: look.label, roughness: 0.5, specular: 0.1 }
         holo.beam
         (holo.sign with {
           paints [
@@ -750,43 +787,13 @@ template gameStationChooser(station, index, count, look, holo) {
           scale [(gameStationGlass.x1 - 0.002), skin, ((part.z1 - part.z0) / 2)]
         }
       }
-      // ‹ at each player's left and › at their right, each a stroked chevron lying on its button.
-      for chair in gameStationChairs {
-        for arrow in [{ slot: 0, pointing: 1 }, { slot: 2, pointing: -1 }] {
-          let rect = gameStationSlotRect(chair, arrow.slot)
-          let pointing = arrow.pointing
-          shape Prism $"chevron-{chair.name}-{arrow.slot}" {
-            material: 3
-            position [gameStationMid(rect)[0], (gameStationSurface + lift + 0.0015), gameStationMid(rect)[1]]
-            rotation: chair.reading
-            scale [(gameStationHalfOf(rect)[1] * 0.55), (gameStationHalfOf(rect)[1] * 0.55), 0.0015]
-            profile {
-              kind: "Path"
-              cornerRadius: 0
-              path {
-                tolerance: 0.002
-                stroke {
-                  radiusStart: 0.16
-                  radiusEnd: 0.16
-                }
-                contours [
-                  {
-                    start [(0.3 * pointing), 0.62]
-                    segments [{ end [(-0.3 * pointing), 0] }, { end [(0.3 * pointing), -0.62] }]
-                  }
-                ]
-              }
-            }
-          }
-        }
-      }
       // The beam: six rays of light from the ring's core up to the hologram's foot, spreading as they rise.
       for k in range(0, 6) {
         let turn = ((k * 60) + 30) * 3.14159265 / 180
         let rise = [((0.12 - 0.025) * cosine(turn)), beam, ((0.12 - 0.025) * sine(turn))]
         let reach = squareRoot(((rise[0] * rise[0]) + (rise[1] * rise[1])) + (rise[2] * rise[2]))
         shape Box $"ray-{k}" {
-          material: 4
+          material: 3
           position [
             (gameStationBoardMid[0] + (((0.12 + 0.025) / 2) * cosine(turn))),
             (gameStationSurface + lift + (beam / 2)),
@@ -797,13 +804,13 @@ template gameStationChooser(station, index, count, look, holo) {
         }
       }
       shape Box "sign" {
-        material: 5
+        material: 4
         position [gameStationBoardMid[0], (gameStationSurface + gameStationSignLift), gameStationBoardMid[1]]
         scale [sign[0], sign[1], 0.006]
         rounding: 0.004
       }
       shape Box "sign-rim" {
-        material: 6
+        material: 5
         position [gameStationBoardMid[0], (gameStationSurface + gameStationSignLift), gameStationBoardMid[1]]
         scale [(sign[0] + 0.006), (sign[1] + 0.006), 0.004]
         rounding: 0.0035

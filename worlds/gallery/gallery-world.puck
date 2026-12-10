@@ -18,7 +18,7 @@ let gallerySeats = 4
 let galleryVisitors = 8
 let galleryPlayers = (gallerySeats + galleryVisitors)
 let galleryCompanions = 1
-let galleryCompanionSlot = 636
+let galleryCompanionSlot = 660
 function galleryWorldCapacity(floors) = ((galleryPlayers + galleryCompanions) + galleryStandBodies(floors))
 // The hand torches the gallery stocks.
 let galleryTorches = 8
