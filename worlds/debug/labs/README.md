@@ -650,6 +650,30 @@ surface the sphere wins.
 Places: `hero` before the rows, and a spawn point named for each row's profile in
 the aisle on its right.
 
+### Attachments
+
+[attachments.puck](attachments.puck): a figure whose look builds its creation at
+runtime from a base and the attachments its registers pick
+([how attachments compose](../../../docs/rendering/sdf/handbook/authoring-scenes.md#attachments-compose-a-creation-at-runtime)).
+The base is primitive bones, its arms swinging on one driver, with its eyes in
+palette slot 1, which it leaves open. Two choices dress it:
+
+| Register | Value | Attachment |
+|---|---|---|
+| `attachArm` | 1 | A blaster on the right forearm, a blue flow volume streaming forward from its muzzle |
+| `attachArm` | 2 | A shield on the left forearm, wobbling on a driver of its own |
+| `attachHelm` | 1 | A visor over the eyes that defines slot 1, so the eyes glow cyan |
+| `attachHelm` | 2 | A crest over the head and a red stripe painted down the torso |
+
+`body.where placement:attach-figure` names the figure's body; `body.register
+attachArm 1 <body>` dresses it and `0` takes a choice off. `world.looks` prints
+the choices. Judge on a settled scene: each attachment rides its bone through
+the arm's swing, the figure keeps drawing what it wore until the new
+composition's meshes land (no blank frame), the visor's glow reaches the base's
+eyes, and switching back to a combination worn before bakes nothing new.
+
+Places: `hero` on the floor and `figure` just before the figure.
+
 ### Board games
 
 [board-games.puck](board-games.puck): the physical chess table beside a game

@@ -20,8 +20,10 @@ namespace Puck.World.Client;
 // composed again (EmissionRevision stands), the bake starts nothing, and the body draws its old form until the new one's
 // meshes have landed in the mesh region. A switch to a look outside the body's resident sets registers the new form then,
 // and the body draws its old form until the new one's meshes land. Forms that share parts share their meshes too, since a
-// dynamic group's geometry is its slot's frame and names materials by place, so a suit composed of parts over one chassis
-// holds only what its parts add. A form neither named, drawn, lingering nor chosen leaves at the next reconcile, which
+// dynamic group's geometry is its slot's frame and names materials by place: a group whose slot holds the same shapes in
+// two forms is one mesh. A creation a look composes from attachments (WorldBodyStampCensus) is one more form of this
+// kind, and each attachment shape hanging from the base owns a slot (CreationRigWriters.Attached), so a composition holds
+// only what its attachments add. A form neither named, drawn, lingering nor chosen leaves at the next reconcile, which
 // TryTakeFormsMove asks for.
 //
 // A form neither named nor drawn rests (Rests): its slots hold the rest pose on the body's root, which is all its bake
@@ -305,6 +307,9 @@ public sealed partial class WorldCreationInstances {
         choices.Clear();
         foreach (var (look, creation) in kept) {
             if (SameHash(creation: creation, other: stamp.Creation)) { continue; }
+            // A look with attachment choices wears what the body's registers compose, which no resident form can stand
+            // for; its base's groups are shared meshes whichever composition it wears.
+            if (look.Attachments is { Count: > 0 }) { continue; }
             _ = choices.TryAdd(key: creation.Hash, value: new BodyStamp(BodyIndex: stamp.BodyIndex, Creation: creation, Look: look, Scale: (unscaled * look.Scale)));
         }
         return choices;

@@ -19,7 +19,8 @@ namespace Puck.World;
 public sealed class WorldLookCommandModule(IWorldConsoleAuthority authority, WorldDeferredVerbEchoes echoes) : ICommandModule {
     private static readonly CommandForms WorldPopulationSpawnForms = CommandForms.Of(verb: "world.population.spawn", "disc <radius> <sampleCount>", "points <halfExtent> <id> [<id>…]");
     // The world.looks census: one row per look, mirroring world.population's per-kit echo. dyn= names the root
-    // dynamics row when the look authors one; partDyn= is the authored part-follower count.
+    // dynamics row when the look authors one; partDyn= is the authored part-follower count; each attach= is one
+    // attachment choice: its name, its register and each case's value>attachment row.
     private static string DescribeLooks(WorldPopulation population) {
         var rows = population.LookRows;
         var counts = population.ActiveLookCounts();
@@ -36,6 +37,10 @@ public sealed class WorldLookCommandModule(IWorldConsoleAuthority authority, Wor
 
             if (motion.PartDynamics is { Count: > 0 } partDynamics) {
                 _ = builder.Append(value: $" partDyn={partDynamics.Count}");
+            }
+
+            foreach (var choice in (rows[index].Attachments ?? [])) {
+                _ = builder.Append(value: $" attach={choice.Name}({choice.BodyState}:{string.Join(separator: "|", values: choice.Cases.Select(selector: static attachment => $"{attachment.Value}>{attachment.PrototypeId}"))})");
             }
         }
 
@@ -163,7 +168,7 @@ public sealed class WorldLookCommandModule(IWorldConsoleAuthority authority, Wor
             routing: CommandRouting.Simulation
         );
         yield return authority.CreateServerQueryCommand(
-            description: "Reports the LOOK census (Immediate; the stdin barrier makes it read the settled state after any pending mutation): one line per look row — name, resolved source, active entity count. A world with no looks section prints the single implicit 'catalog (index-derived)' row over the whole population.",
+            description: "Reports the LOOK census (Immediate; the stdin barrier makes it read the settled state after any pending mutation): one line per look row — name, resolved source, active entity count, and each attachment choice as attach=<name>(<register>:<value>><attachment>|...). A world with no looks section prints the single implicit 'catalog (index-derived)' row over the whole population.",
             describe: (server, view) => DescribeLooks(population: server.Population),
             name: "world.looks"
         );

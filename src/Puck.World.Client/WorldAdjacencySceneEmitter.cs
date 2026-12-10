@@ -343,6 +343,8 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
             WorldClientDiagnostics.Report(channel: "world.adjacency", text: $"'{projection.Name}' neighbour bodies truncated for rendering: a band draws at most {MaxEntitiesPerBand} bodies, each below body {BodyStride}");
         }
 
+        // A neighbour's delivered image carries no body registers, so a body seen across a seam wears its look's base
+        // creation, never a composition its attachment choices would pick.
         foreach (var index in emitting) {
             if (!WorldBodyStampCensus.TryResolveLook(neighbour.Definition, neighbour.Look(index), neighbour.PlacementId(index),
                 out var creation, out var scale)) { continue; }

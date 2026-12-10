@@ -35,7 +35,8 @@ public static class WorldDefinitionRows {
     /// <summary>Enumerates every declared reference to a <c>prototypes</c> (creation) row across the document: a
     /// placement's authored <c>prototypeId</c>, each of its <c>respond</c> entries, its contribution slot's
     /// <c>slotCreationId</c>, and each creation its deal's variant map deals (<c>Section</c> <c>"placements"</c>), a
-    /// look's creation source (<c>"looks"</c>), and a kit's <c>fromCreation</c> collider (<c>"kits"</c>) — the one walk
+    /// look's creation source and each case of its attachment choices (<c>"looks"</c>), a kit's <c>fromCreation</c>
+    /// collider (<c>"kits"</c>), and the base each attachment row attaches to (<c>"prototypes"</c>) — the one walk
     /// every "is this creation still named" question shares: a creation removal's refusal, a retraction deciding
     /// whether a contributed creation may go, and the decompiler deciding whether a door's copied prototype is the
     /// door's alone.</summary>
@@ -80,6 +81,24 @@ public static class WorldDefinitionRows {
         foreach (var look in definition.Looks) {
             if (look?.Source is WorldLookSource.Creation creation) {
                 yield return ("looks", $"looks.{look.Name}.source.prototypeId", creation.PrototypeId.Value);
+            }
+
+            var choices = (look?.Attachments ?? []);
+
+            for (var choice = 0; (choice < choices.Count); choice++) {
+                var cases = (choices[choice]?.Cases ?? []);
+
+                for (var index = 0; (index < cases.Count); index++) {
+                    if (cases[index] is { } attachment) {
+                        yield return ("looks", $"looks.{look!.Name}.attachments[{choice}].cases[{index}].prototypeId", attachment.PrototypeId);
+                    }
+                }
+            }
+        }
+
+        foreach (var prototype in definition.Creations) {
+            if (prototype?.AttachesTo is { } basis) {
+                yield return ("prototypes", $"prototypes.{prototype.Id}.attachesTo", basis);
             }
         }
 

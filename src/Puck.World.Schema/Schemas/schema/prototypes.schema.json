@@ -358,6 +358,14 @@
         "default": null,
         "title": "WorldPrototypeDig"
       },
+      "attachesTo": {
+        "description": "The prototype this row is an attachment of, or null, the default, for a creation of its own. An attachment\u0027s document rides its base\u0027s shapes: its shapes may parent to the base\u0027s by name and name the base\u0027s drivers, and it changes the base\u0027s palette slots only through PaletteAttach (CreationAttachments). It is validated composed onto its base, never placed or worn on its own, and worn only through a look\u0027s attachment choice (Attachments). Its Hash is its own document\u0027s, so one attachment shares its identity across every composition that carries it.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null
+      },
       "document": {
         "description": "Gets the creation document as it arrived: normalized when a mutation upserted it (the compose boundary canonicalizes), the author\u0027s own bytes when the world loaded it. Consumers read EngineDocument and Rig, which are normalized whichever way the row arrived.",
         "title": "CreationDocument",
@@ -385,514 +393,7 @@
               "null"
             ],
             "items": {
-              "description": "One palette entry on the wire (mirrors SdfMaterial with document-doctrine nullability).",
-              "type": [
-                "object",
-                "null"
-              ],
-              "properties": {
-                "color": {
-                  "description": "The base color as #RRGGBB (see HexColor).",
-                  "type": "string"
-                },
-                "emissive": {
-                  "description": "The emissive luminance, in nits, the colour tints (null = 0 \u2014 optional members are nullable and normalized at load).",
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "specular": {
-                  "description": "The specular strength (null = the material default).",
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "roughness": {
-                  "description": "The GGX roughness in [0, 1] (null = DefaultRoughness) \u2014 see SdfMaterial for the roughness-floor formula. A document still spelling shininess is an unmapped member and is refused.",
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "sheen": {
-                  "description": "The fresnel edge-lift strength in [0, 1] (null = 0 \u2014 no lift) \u2014 see SdfMaterial.",
-                  "type": [
-                    "number",
-                    "null"
-                  ],
-                  "default": null
-                },
-                "metal": {
-                  "description": "The metalness in [0, 1] (null = 0 \u2014 dielectric) \u2014 see SdfMaterial.",
-                  "type": [
-                    "number",
-                    "null"
-                  ],
-                  "default": null
-                },
-                "coat": {
-                  "description": "The clearcoat strength in [0, 1] (null = 0 \u2014 no coat) \u2014 see SdfMaterial.",
-                  "type": [
-                    "number",
-                    "null"
-                  ],
-                  "default": null
-                },
-                "weathering": {
-                  "description": "Optional generic coverage and reveal surfaces.",
-                  "type": [
-                    "object",
-                    "null"
-                  ],
-                  "properties": {
-                    "edge": {
-                      "type": "number",
-                      "default": 0
-                    },
-                    "lines": {
-                      "type": "number",
-                      "default": 0
-                    },
-                    "settle": {
-                      "type": "number",
-                      "default": 0
-                    },
-                    "reach": {
-                      "type": "number",
-                      "default": 1
-                    },
-                    "seed": {
-                      "type": "integer",
-                      "default": 0
-                    },
-                    "scale": {
-                      "type": "number",
-                      "default": 1
-                    },
-                    "floor": {
-                      "type": "number",
-                      "default": 0
-                    },
-                    "lane": {
-                      "type": [
-                        "integer",
-                        "string"
-                      ],
-                      "default": 0
-                    },
-                    "deposit": {
-                      "$ref": "./common.schema.json#/$defs/PaletteSurfaceDocument",
-                      "default": null
-                    },
-                    "noise": {
-                      "type": "number",
-                      "default": 0
-                    },
-                    "patternScale": {
-                      "$ref": "./common.schema.json#/$defs/DocumentVector3",
-                      "default": null
-                    },
-                    "softness": {
-                      "type": "number",
-                      "default": 0
-                    },
-                    "octaves": {
-                      "type": "integer",
-                      "default": 1
-                    },
-                    "octaveRatio": {
-                      "type": "number",
-                      "default": 2
-                    },
-                    "octaveGain": {
-                      "type": "number",
-                      "default": 0.5
-                    },
-                    "turn": {
-                      "$ref": "./common.schema.json#/$defs/DocumentQuaternion",
-                      "default": null
-                    },
-                    "under": {
-                      "description": "Gets the surfaces the coverage reveals, each at an ascending threshold. The list is owned.",
-                      "type": [
-                        "array",
-                        "null"
-                      ],
-                      "items": {
-                        "description": "One ascending coverage threshold and the surface it reveals.",
-                        "type": [
-                          "object",
-                          "null"
-                        ],
-                        "properties": {
-                          "threshold": {
-                            "type": "number"
-                          },
-                          "surface": {
-                            "$ref": "./common.schema.json#/$defs/PaletteSurfaceDocumentNonNullable"
-                          }
-                        },
-                        "required": [
-                          "threshold",
-                          "surface"
-                        ],
-                        "additionalProperties": false,
-                        "title": "PaletteRevealDocument"
-                      },
-                      "default": null
-                    }
-                  },
-                  "additionalProperties": false,
-                  "default": null,
-                  "title": "PaletteWeatheringDocument"
-                },
-                "wrap": {
-                  "description": "The wrap-lighting share in [0, 1] (null = 0 \u2014 the plain Lambert term) \u2014 see Wrap.",
-                  "type": [
-                    "number",
-                    "null"
-                  ],
-                  "default": null
-                },
-                "soften": {
-                  "description": "The shading-normal broadening in [0, 1] (null = 0 \u2014 no broadening) \u2014 see Soften.",
-                  "type": [
-                    "number",
-                    "null"
-                  ],
-                  "default": null
-                },
-                "fill": {
-                  "description": "The fill tint as #RRGGBB or a state binding (null = black \u2014 no fill) \u2014 see Fill.",
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "default": null
-                },
-                "inset": {
-                  "description": "Optional refractive paint layer.",
-                  "type": [
-                    "object",
-                    "null"
-                  ],
-                  "properties": {
-                    "origin": {
-                      "$ref": "./common.schema.json#/$defs/DocumentVector3"
-                    },
-                    "rotation": {
-                      "$ref": "./common.schema.json#/$defs/DocumentQuaternion"
-                    },
-                    "depth": {
-                      "type": "number"
-                    },
-                    "ior": {
-                      "type": "number"
-                    },
-                    "paint": {
-                      "type": "object",
-                      "properties": {
-                        "softness": {
-                          "type": "number",
-                          "default": 0
-                        },
-                        "modulationAmplitude": {
-                          "type": "number",
-                          "default": 0
-                        },
-                        "modulationFrequency": {
-                          "type": "number",
-                          "default": 0
-                        },
-                        "seed": {
-                          "type": "integer",
-                          "default": 0
-                        },
-                        "stops": {
-                          "description": "Gets the one to four radial stops, each an ascending radius and the colour it ramps to. The list is owned.",
-                          "type": "array",
-                          "items": {
-                            "description": "One ascending radial ramp stop.",
-                            "type": [
-                              "object",
-                              "null"
-                            ],
-                            "properties": {
-                              "radius": {
-                                "type": "number"
-                              },
-                              "color": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "radius",
-                              "color"
-                            ],
-                            "additionalProperties": false,
-                            "title": "PaletteRadialStopDocument"
-                          }
-                        }
-                      },
-                      "required": [
-                        "stops"
-                      ],
-                      "additionalProperties": false,
-                      "title": "PaletteRadialPaintDocument"
-                    }
-                  },
-                  "required": [
-                    "origin",
-                    "rotation",
-                    "depth",
-                    "ior",
-                    "paint"
-                  ],
-                  "additionalProperties": false,
-                  "default": null,
-                  "title": "PaletteInsetDocument"
-                },
-                "bleed": {
-                  "description": "The color multiplying outgoing indirect reflectance and emission, as #RRGGBB or a state binding; null means white.",
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "default": null
-                },
-                "receive": {
-                  "description": "The finite nonnegative gain on received indirect light; null means one.",
-                  "type": [
-                    "number",
-                    "null"
-                  ],
-                  "default": null
-                },
-                "emissiveLane": {
-                  "description": "The render lane whose saturated value scales Emissive at shading time: 0 to 3 an inhabited body\u0027s own look lanes (a placement without them reads zero), 4 to 7 the world\u0027s render.lanes (SdfLanes). Null keeps the emissive static.",
-                  "type": [
-                    "integer",
-                    "null",
-                    "string"
-                  ],
-                  "default": null
-                },
-                "glass": {
-                  "$ref": "./common.schema.json#/$defs/PaletteGlassDocument",
-                  "description": "The slot\u0027s glass (PaletteGlassDocument), whose tint is Color and whose frost is Roughness; null keeps the slot opaque.",
-                  "default": null
-                },
-                "styled": {
-                  "$ref": "./common.schema.json#/$defs/ShadeStyleDocument",
-                  "description": "The slot\u0027s own shade style (ShadeStyleDocument, on unless it says enabled: false, which keeps the slot continuous); null shades the slot with the world\u0027s default style (render.styled).",
-                  "default": null
-                },
-                "styleSelect": {
-                  "description": "The slot\u0027s styles chosen live by a state cell (PaletteStyleSelectDocument), whose case replaces Styled while the cell names one; null keeps Styled.",
-                  "type": [
-                    "object",
-                    "null"
-                  ],
-                  "properties": {
-                    "state": {
-                      "description": "The state.\u003Crow\u003E[.\u003Ckey\u003E] binding naming the cell.",
-                      "type": "string"
-                    },
-                    "cases": {
-                      "description": "Gets the looks, the first for the value zero (PaletteStyleCaseDocument). The list is owned.",
-                      "type": "array",
-                      "items": {
-                        "description": "One look a PaletteStyleSelectDocument chooses: the slot\u0027s shade style and its shade program while the case is selected. A case that leaves either out shades the slot without it: no style of its own (the world\u0027s default style) and no program of its own (the world\u0027s render.shade).",
-                        "type": [
-                          "object",
-                          "null"
-                        ],
-                        "properties": {
-                          "styled": {
-                            "$ref": "./common.schema.json#/$defs/ShadeStyleDocument",
-                            "description": "The case\u0027s style (ShadeStyleDocument), or null for none.",
-                            "default": null
-                          },
-                          "shade": {
-                            "$ref": "./common.schema.json#/$defs/ShadeReference",
-                            "description": "The case\u0027s program, or null for none.",
-                            "default": null
-                          }
-                        },
-                        "additionalProperties": false,
-                        "title": "PaletteStyleCaseDocument"
-                      }
-                    }
-                  },
-                  "required": [
-                    "state",
-                    "cases"
-                  ],
-                  "additionalProperties": false,
-                  "default": null,
-                  "title": "PaletteStyleSelectDocument"
-                },
-                "flow": {
-                  "$ref": "./common.schema.json#/$defs/PaletteFlowDocument",
-                  "description": "The slot\u0027s flow layer (PaletteFlowDocument): shading that moves along an authored flow over still geometry; null moves nothing.",
-                  "default": null
-                },
-                "shade": {
-                  "$ref": "./common.schema.json#/$defs/ShadeReference",
-                  "description": "The slot\u0027s shade program (ShadeReference), or null for the world\u0027s default.",
-                  "default": null
-                },
-                "castsShadow": {
-                  "description": "Whether the slot\u0027s shapes cast shadows (null = true). A shape whose every slot says false casts none (CastsNoShadow): a body that stands between the surfaces and its own light, a star\u0027s ball or a lamp\u0027s bulb, lights them instead of shadowing them.",
-                  "type": [
-                    "boolean",
-                    "null"
-                  ],
-                  "default": null
-                },
-                "emissiveAdaptation": {
-                  "description": "The share, in [0, 1], of the viewing eye\u0027s adaptation the slot\u0027s emission follows as it is seen (null = 0, a lamp\u0027s emission): one shows the colour at display white under every exposure, as a display\u0027s face reads the same by day and by night. The light the slot casts follows the same share (see EmissiveAdaptation).",
-                  "type": [
-                    "number",
-                    "null"
-                  ],
-                  "default": null
-                },
-                "paints": {
-                  "description": "Gets up to MaxPalettePaints paints, each drawn over the one before; null or empty paints none. The list is owned (a lattice field\u0027s material sits in a cached state row).",
-                  "type": [
-                    "array",
-                    "null"
-                  ],
-                  "items": {
-                    "description": "A paint over the palette slot\u0027s surface: a primitive of the shape vocabulary, placed like a shape, whose inside (or, with a Stroke, the band within that distance of its surface) takes Color. It never changes the field or the bake; the views pass draws it crisp at the pixel. A plane stroked at a half-width paints a stripe, an extruded ellipse prism stroked paints a ring projected along its axis, and a thin sweep paints a curved line where it crosses the surface.",
-                    "type": [
-                      "object",
-                      "null"
-                    ],
-                    "properties": {
-                      "type": {
-                        "$ref": "./common.schema.json#/$defs/SdfSolidPrimitive",
-                        "description": "The primitive, read as a shape\u0027s type: every primitive but a path profile."
-                      },
-                      "color": {
-                        "description": "The paint\u0027s color, #RRGGBB or a state binding.",
-                        "type": "string"
-                      },
-                      "position": {
-                        "$ref": "./common.schema.json#/$defs/DocumentVector3",
-                        "description": "The primitive\u0027s position (null = the frame\u0027s origin).",
-                        "default": null
-                      },
-                      "rotation": {
-                        "$ref": "./common.schema.json#/$defs/DocumentQuaternion",
-                        "description": "The primitive\u0027s rotation (null = identity).",
-                        "default": null
-                      },
-                      "scale": {
-                        "$ref": "./common.schema.json#/$defs/DocumentVector3",
-                        "description": "The primitive\u0027s size, as a shape\u0027s scale (null = one).",
-                        "default": null
-                      },
-                      "stroke": {
-                        "description": "The half-width of the band painted about the primitive\u0027s surface, in the frame\u0027s units; null or zero fills the primitive.",
-                        "type": [
-                          "number",
-                          "null"
-                        ],
-                        "default": null
-                      },
-                      "parent": {
-                        "description": "The shape whose frame carries the paint, in that shape\u0027s local frame as a shape-riding volume is; null paints in the frame of the slot that owns the hit, or world space on a static placement. A static placement draws no parented paint.",
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "default": null
-                      },
-                      "taper": {
-                        "description": "Prism only: the top-to-bottom width ratio.",
-                        "type": [
-                          "number",
-                          "null"
-                        ],
-                        "default": null
-                      },
-                      "profile": {
-                        "$ref": "./common.schema.json#/$defs/SdfPrismProfileNullable",
-                        "description": "Prism only: the cross-section; a path profile is refused.",
-                        "default": null
-                      },
-                      "lift": {
-                        "$ref": "./common.schema.json#/$defs/SdfLiftNullable",
-                        "description": "Prism only: extrude or revolve.",
-                        "default": null
-                      },
-                      "rounding": {
-                        "description": "The edge-rounding radius, as a shape\u0027s.",
-                        "type": [
-                          "number",
-                          "null"
-                        ],
-                        "default": null
-                      },
-                      "chamfer": {
-                        "description": "The cap chamfer radius, as a shape\u0027s.",
-                        "type": [
-                          "number",
-                          "null"
-                        ],
-                        "default": null
-                      },
-                      "exponent": {
-                        "description": "Superellipsoid only: the exponent.",
-                        "type": [
-                          "number",
-                          "null"
-                        ],
-                        "default": null
-                      },
-                      "curve": {
-                        "$ref": "./common.schema.json#/$defs/ShapeCurveDocument",
-                        "description": "Sweep only: the curve, in the frame\u0027s units.",
-                        "default": null
-                      },
-                      "text": {
-                        "$ref": "./common.schema.json#/$defs/PalettePaintTextDocument",
-                        "description": "The lettering the paint draws in place of filling its primitive, or null for a paint that covers its primitive: the surface takes Color only inside both the primitive and a glyph, the text laid out in the primitive\u0027s box. A text paint\u0027s primitive is bounded (a Box is the plain choice: its Scale is the box\u0027s half-extents, and its z half-extent bounds which side of the part the lettering reaches) and carries no Stroke.",
-                        "default": null
-                      },
-                      "repeat": {
-                        "$ref": "./common.schema.json#/$defs/PalettePaintRepeatDocument",
-                        "description": "The lattice the paint repeats on, or null for a paint drawn once; a text paint cannot repeat.",
-                        "default": null
-                      },
-                      "softness": {
-                        "description": "The width, in the frame\u0027s units (metres in world space), the paint\u0027s edge feathers over, centred on the primitive\u0027s surface (or the stroke\u0027s edge), so a path fades into the ground about it; null or zero for an edge as crisp as the pixel.",
-                        "type": [
-                          "number",
-                          "null"
-                        ],
-                        "default": null
-                      }
-                    },
-                    "required": [
-                      "type",
-                      "color"
-                    ],
-                    "additionalProperties": false,
-                    "title": "PalettePaintDocument"
-                  },
-                  "default": null
-                }
-              },
-              "required": [
-                "color"
-              ],
-              "additionalProperties": false,
-              "title": "PaletteEntryDocument"
+              "$ref": "./common.schema.json#/$defs/PaletteEntryDocument"
             }
           },
           "shapes": {
@@ -2419,6 +1920,48 @@
           "sizeAbout": {
             "$ref": "./common.schema.json#/$defs/DocumentVector3",
             "description": "The point, in the creation\u0027s own units, SizeBy scales about (null = the origin): a creation sized by state keeps this point where it stands, so an exhibit resting on a stand can grow and shrink about its own centre. A literal point; drawn and contact alike.",
+            "default": null
+          },
+          "paletteAttach": {
+            "description": "What this creation does to the palette slots of the creation it attaches to (null = nothing): each entry defines a slot its base leaves open or adds paints to one (see PaletteAttachDocument). Only an attachment carries it (CreationAttachments); an attachment carries no palette of its own, since its shapes name its base\u0027s slots.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "description": "What an attachment does to one palette slot of the creation it attaches to.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "slot": {
+                  "description": "The base\u0027s palette slot, zero-based.",
+                  "type": "integer"
+                },
+                "define": {
+                  "$ref": "./common.schema.json#/$defs/PaletteEntryDocument",
+                  "description": "The entry the slot takes while the attachment is attached, in place of the base\u0027s own; only a slot the base marks open (Open) takes one. Null leaves the slot\u0027s values to the base.",
+                  "default": null
+                },
+                "paints": {
+                  "description": "The paints drawn over the slot\u0027s own: after the base\u0027s paints, or the defining entry\u0027s, and after those every earlier attachment adds, in choice order. Null or empty adds none.",
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "$ref": "./common.schema.json#/$defs/PalettePaintDocument"
+                  },
+                  "default": null
+                }
+              },
+              "required": [
+                "slot"
+              ],
+              "additionalProperties": false,
+              "title": "PaletteAttachDocument"
+            },
             "default": null
           }
         },
