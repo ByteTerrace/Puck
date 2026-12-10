@@ -168,6 +168,10 @@ public sealed record HostLoadThresholds(double? CapacityCpuPercent, double? Pres
     /// a gallery root grew to about 8 GB resident on a 15 GB machine). Holds are not observed into a window, so this
     /// figure, held to the machine, is what such a verb is judged by.</summary>
     public const double OfflineBakePeakGb = 10;
+    /// <summary>The commit, in gigabytes, the browser engine's ahead-of-time publish is expected to reach: its process tree's
+    /// peak is <c>wasm-opt</c> holding the whole linked module (15.4 GB of commit in one sampled publish on the lead machine)
+    /// beside the build that started it.</summary>
+    public const double EnginePublishPeakGb = 17;
     /// <summary>The commit, in gigabytes, an ordinary step (a build, a verb that boots no World) is expected to reach.</summary>
     public const double StepPeakGb = 2;
 
@@ -191,6 +195,7 @@ public sealed record HostLoadThresholds(double? CapacityCpuPercent, double? Pres
             { Kind: HostStartKind.HeavySuite } => HeavySuitePeakGb,
             { Kind: HostStartKind.ReproduceReplica } => ReproduceReplicaPeakGb,
             { Kind: HostStartKind.OfflineBake } => OfflineBakePeakGb,
+            { Kind: HostStartKind.EnginePublish } => EnginePublishPeakGb,
             _ => StepPeakGb,
         };
 

@@ -15,7 +15,7 @@ const { findRepositoryRoot, puckCommand } = require('../scripts/puckCli.cjs');
 require('./support/register.cjs');
 
 const { resolveOfficial } = require('../src/official/officialBase.ts');
-const { loadOfficial, generatorCommit } = require('../src/official/officialClient.ts');
+const { loadOfficial, generatorCommit, schemaBundleIdentity } = require('../src/official/officialClient.ts');
 const { createByteStore } = require('../src/official/byteStore.ts');
 const { OfficialRefusal } = require('../src/official/verify.ts');
 const { bootEngineFromOfficial, bootEngineFromLocalBundle } = require('../src/native/engineBoot.ts');
@@ -86,7 +86,7 @@ if (!ready) {
     return resolveOfficial({ VITE_PUCK_OFFICIAL_BASE: baseUrl, VITE_PUCK_OFFICIAL_CHANNEL: CHANNEL });
   }
 
-  test('bootEngineFromOfficial (inline) reaches version() with the commit the manifest\'s schema bundle was generated at', async () => {
+  test('bootEngineFromOfficial (inline) reaches version() with the schema identity the manifest\'s schema bundle carries', async () => {
     const { baseUrl } = await startServer(officialTreeDir);
     const official = await loadOfficial(officialFor(baseUrl), fetch, createByteStore());
 
@@ -94,7 +94,8 @@ if (!ready) {
     try {
       const version = await engine.version();
       assert.equal(version.schemaVersion, official.build.worldSchema);
-      assert.equal(version.commit, generatorCommit(official));
+      assert.match(version.schemaIdentity, /^[0-9a-f]{64}$/);
+      assert.equal(version.schemaIdentity, schemaBundleIdentity(official));
       assert.equal(version.engine, 'Puck.World.Browser');
     } finally {
       await engine.dispose();
@@ -139,29 +140,49 @@ if (!ready) {
 
     const engine = await bootEngineFromOfficial(official, { mode: 'inline' });
     try {
-      assert.equal((await engine.version()).commit, generatorCommit(official));
+      assert.equal((await engine.version()).schemaIdentity, schemaBundleIdentity(official));
     } finally {
       await engine.dispose();
     }
   });
 
-  test('a schema bundle generated at another commit than the running engine is refused by name', async () => {
+  test('a schema bundle generated at another commit with the same schema boots: commits are provenance', async () => {
     const { baseUrl } = await startServer(officialTreeDir);
     const resolved = officialFor(baseUrl);
 
-    // The bundle is rewritten and re-hashed, so it verifies; the engine objects are the real ones, so the booted
-    // engine reports its own REAL commit.
+    // A generator built one documentation commit away from the engine writes the same schema.
     const official = await loadOfficial(resolved, rewritingFetch(resolved, ({ manifest, bundle }) => ({
       manifest,
       bundle: { ...bundle, 'x-puck': { ...bundle['x-puck'], commit: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' } },
     })), createByteStore());
     assert.equal(generatorCommit(official), 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef');
 
+    const engine = await bootEngineFromOfficial(official, { mode: 'inline' });
+    try {
+      assert.notEqual((await engine.version()).commit, generatorCommit(official));
+    } finally {
+      await engine.dispose();
+    }
+  });
+
+  test('a schema bundle describing another schema than the running engine was built with is refused by name', async () => {
+    const { baseUrl } = await startServer(officialTreeDir);
+    const resolved = officialFor(baseUrl);
+    const otherIdentity = 'feed'.repeat(16);
+
+    // The bundle is rewritten and re-hashed, so it verifies; the engine objects are the real ones, so the booted
+    // engine reports its own REAL schema identity.
+    const official = await loadOfficial(resolved, rewritingFetch(resolved, ({ manifest, bundle }) => ({
+      manifest,
+      bundle: { ...bundle, 'x-puck': { ...bundle['x-puck'], identity: otherIdentity } },
+    })), createByteStore());
+    assert.equal(schemaBundleIdentity(official), otherIdentity);
+
     await assert.rejects(bootEngineFromOfficial(official, { mode: 'inline' }), (error) => {
       assert.ok(error instanceof OfficialRefusal, error.stack);
-      // Names both the rewritten generator commit and the real engine's own reported commit.
-      assert.match(error.message, /deadbeefdeadbeefdeadbeefdeadbeefdeadbeef/);
-      assert.match(error.message, /schemaVersion/);
+      // Names both the rewritten bundle identity and the real engine's own reported identity.
+      assert.match(error.message, new RegExp(otherIdentity));
+      assert.match(error.message, /world schema identity '[0-9a-f]{64}'/);
       return true;
     });
   });
@@ -218,7 +239,7 @@ if (!ready) {
     const second = await bootEngineFromOfficialFiles({ engineFiles: official.engineFiles }, countingFetch, store);
     assert.equal(fetchCount, 0, 'a warm byte store must answer the second boot with zero fetchImpl calls');
     const version = await second.version();
-    assert.equal(version.commit, generatorCommit(official));
+    assert.equal(version.schemaIdentity, schemaBundleIdentity(official));
     await second.dispose();
   });
 

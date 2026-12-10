@@ -6,7 +6,7 @@
 // throws versus returns an `ok:false` arm, which export an engine build may lack) exist in exactly one place.
 import { wasmCallCounts } from "./wasmCounts";
 import { EngineCapabilityMissing, type SourceCompileResult, type SourceComposeResult, type SourceDiagnostic, type SourceSeverity } from "./engineTypes";
-import type { CellKindName, CellValue, EngineCell, EngineCore, EngineCostBound, EngineCostReport, EngineDiagnostic, EngineHostOptions, JudgeTrace, LspIdleResult, LspMessage, ParseResult, RowInfo, SourceMap, TableRow, TableWriteDecision } from "./engineTypes";
+import type { CellKindName, CellValue, EngineCell, EngineCore, EngineCostBound, EngineCostReport, EngineDiagnostic, EngineHostOptions, EngineVersion, JudgeTrace, LspIdleResult, LspMessage, ParseResult, RowInfo, SourceMap, TableRow, TableWriteDecision } from "./engineTypes";
 
 /** The raw `[JSExport]` surface `main.mjs`'s `createEngine()` resolves — every member synchronous, taking and
  * returning JSON strings (see `Puck.World.Browser.Exports.BrowserExports`). */
@@ -231,7 +231,7 @@ export function wrapRawExports(raw: RawBrowserExports, disposeCore?: () => void)
         : { ok: false, validated: false, errors: mapDiagnostics(result.errors) };
     },
     async version() {
-      return JSON.parse(raw.Version()) as { schemaVersion: string; engine: string; commit: string };
+      return JSON.parse(raw.Version()) as EngineVersion;
     },
     async parse(json) {
       return mapParseResult(raw.Parse(json));

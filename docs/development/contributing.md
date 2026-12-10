@@ -212,9 +212,11 @@ Remove `C_INCLUDE_PATH` from the shell first if a Cosmocc toolchain set it ([cau
 ```powershell
 dotnet build tests/Puck.World.Browser.Tests -c Release -nodeReuse:false
 dotnet test --project tests/Puck.World.Browser.Tests -c Release --no-build
-dotnet publish src/Puck.World.Browser -c Release -nodeReuse:false
+puck official engine
 node --test src/Puck.Dashboard/src/portal/tests/engine-wasm.test.cjs
 ```
+
+`puck official engine` publishes the AppBundle ahead of time under the heavy lease, admitted at the publish's measured peak ([the verb](../reference/cli.md#puck-officialthe-local-official-tree-producer)); never run the publish beside other heavy work without it.
 
 The test project links the engine sources and runs on the ordinary test host. The Node harness runs the published AppBundle on the system Node and skips by name when the payload is absent. [The project README](../../src/Puck.World.Browser/README.md) owns the bundle's layout, its exported surface and its scope.
 
