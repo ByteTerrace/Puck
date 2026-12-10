@@ -1,0 +1,99 @@
+// Ambertide: a real-time strategy game on a tidal shore, a world of its own. There is no character to walk: the seat is
+// the view over the shore (../standard/overhead.puck), the shore is shore.puck, and the game is the world's rules
+// (rules.puck) over its state. README.md beside this file says how it plays and the look it is built to. Boot it with
+// `--world worlds/ambertide`.
+
+schema: "puck.world.definition.v1"
+documentId: "ambertide"
+
+import "../gallery/set" defaults
+import "../standard/skin"
+import "../standard/gravity"
+import "../standard/bounds"
+import "../standard/kits"
+import "sky"
+import "shore"
+import "rules"
+
+metadata {
+  title: "Ambertide"
+  description: "A real-time strategy game: two courts fight over the amber each tide leaves on the flats."
+}
+
+host {
+  authorityNamespace: "ambertide"
+}
+
+// The court the screen's seat plays.
+let player = 1
+
+bodies {
+  capacity: tideEntities + 1
+  localSeats: 1
+  networkPlayers: 0
+  seatSpawns [view]
+}
+gravity: uniformGravity()
+
+// The rules' share of a tick, raised while `boardDistance` is priced by its heap's bound and not by the work it does
+// on a board whose costs are small whole numbers; the share returns to the standard's once that price is the kernel's.
+simulation {
+  rateHz: 30
+  rulePercent: 90
+}
+
+// The seat's view opens over its own court's headland.
+spawnPoints [
+  { id: "view", position [-24, shoreTop + 0.3, 24], yawDegrees: 0 }
+]
+
+overheadSeat(distance: 34, nearest: 12, farthest: 90, pitch: 0.95, fieldOfView: 0.55)
+bindingOverlays [overheadControls(actions: [])]
+
+state {
+  tideLattice()
+  world {
+    tideState(player: player)
+  }
+}
+
+tideRules(player: player)
+tideKits()
+tidePlay()
+
+// Stand-in bodies until the courts' looks land: one plain marker a kind.
+for kind in tideKinds {
+  markerBody($"tide-{kind.name}", tideIsUnit(kind.code) ? "#E8735A" : "#2B7A78")
+}
+floorSlab("shore-reserve", 24, 16, [0, shoreReserve, 0])
+
+prototypes {
+  shorePrototypes()
+  shoreCoverPrototypes()
+}
+
+placements {
+  shorePlacements()
+  tidePlacements(
+    looks: {
+      keep: "tide-keep"
+      mill: "tide-mill"
+      depot: "tide-depot"
+      works: "tide-works"
+      sentinel: "tide-sentinel"
+      gleaner: "tide-gleaner"
+      lancer: "tide-lancer"
+      bulwark: "tide-bulwark"
+      kite: "tide-kite"
+    }
+  )
+}
+
+render {
+  farDistance: 600
+  atmosphere {
+    fog {
+      density: 0.0012
+    }
+  }
+}

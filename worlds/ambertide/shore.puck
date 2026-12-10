@@ -1,0 +1,802 @@
+// The shore of Ambertide: the ground the game is played on, the sea that floods it, and what grows on it. A module
+// library: it hands its importers the shore's landforms, templates for its creations and placements, and emits no
+// document. README.md beside this file states the look it is built to.
+//
+// The world's frame: +X is east and -Z north, and the game's view looks north, so the open sea lies at the top of the
+// screen and to its left, and the land closes the shore to the south and east. The playable shore is the square
+// `shoreHalf` metres either way about the origin. Heights are metres about the flats' own level:
+//
+//   -1.3   the bed of a channel, which holds water at any state of the tide
+//    0     the flats: sand the ebb bares and the flood covers
+//    0.45  the saltmarsh that skirts the high ground: taken only by a king tide
+//    1.8   a headland's top: turf that never floods, where a court builds
+//
+// The sea's surface stands at `shoreLowWater` at the ebb, `shoreHighWater` over the flats and under the saltmarsh, and
+// `shoreKingWater` over the saltmarsh and under the headlands.
+
+import "../standard/styles"
+import "../standard/terrain"
+import "../standard/paths"
+import "../standard/scatter"
+import "../standard/foliage"
+import "../standard/water"
+
+let shoreHalf = 48
+let shoreLowWater = -0.5
+let shoreHighWater = 0.25
+let shoreKingWater = 0.62
+let shoreTop = 1.8
+let shoreMarsh = 0.45
+// How far a headland's apron of saltmarsh reaches past its foot.
+let shoreApron = 6
+// The height of the reserve: a floor far under the shore where the bodies the game is not fielding stand unseen.
+let shoreReserve = -40
+let shoreBed = -1.3
+
+// ---- The treatment ----
+
+// The cel style every shore material wears: the standard's band with a cool teal shade, so a scarp's foot and a rock's
+// underside read as held colour a step below the lit paint.
+let shoreStyle = celStyle with {
+  threshold: 0.3
+  softness: 0.05
+  shadowTint [0.4, 0.56, 0.62]
+  restore: 0.55
+  form: 0.2
+}
+
+// ---- The landforms ----
+
+// A headland: a mesa of turf with a rounded shoulder and a steep scarp, as a high-exponent superellipsoid (flat across
+// its middle, round at its edge). `at` is its centre on the ground, `half` its half-extents east and south, `turn` its
+// turn about up in degrees.
+let shoreHeadlands = [
+  { label: "home", at [-27, 27], half [15.5, 12.5], turn: 0, top: shoreTop }
+  { label: "home-spur", at [-37, 13], half [8.5, 9], turn: 12, top: shoreTop }
+  { label: "foe", at [27, -27], half [15.5, 12.5], turn: 0, top: shoreTop }
+  { label: "foe-spur", at [37, -13], half [8.5, 9], turn: 12, top: shoreTop }
+]
+// The bar: a low dune island in the middle of the flats, high enough to stand dry at high water.
+let shoreBar = { label: "bar", at [1, 2], half [8, 5.5], turn: -24, top: 1.25 }
+// The ways up: each a graded ramp from a point on a headland's top down to a point on the flats, `halfWidth` to each
+// side.
+let shoreRamps = [
+  { label: "home-north", from [-24, shoreTop, 15.5], to [-22, 0, 5], halfWidth: 4.5 }
+  { label: "home-east", from [-12.5, shoreTop, 29], to [-2, 0, 31], halfWidth: 4 }
+  { label: "foe-south", from [24, shoreTop, -15.5], to [22, 0, -5], halfWidth: 4.5 }
+  { label: "foe-west", from [12.5, shoreTop, -29], to [2, 0, -31], halfWidth: 4 }
+]
+// The channel: a creek that winds across the flats from the sea in the north-west to a lagoon in the south-east,
+// between the two courts. Its course is a smooth curve through these points; it is cut wherever the course does not
+// cross a ford (a stretch `shoreFords` names by the course samples it spans), so the fords are sand bars a hand under
+// the flats that the ebb bares.
+let shoreChannelPoints = [
+  [-52, shoreBed, -34]
+  [-38, shoreBed, -27]
+  [-24, shoreBed, -14]
+  [-13, shoreBed, -8]
+  [-9, shoreBed, 6]
+  [2, shoreBed, 15]
+  [16, shoreBed, 17]
+  [27, shoreBed, 27]
+  [34, shoreBed, 39]
+]
+let shoreChannelCourse = course(shoreChannelPoints, 8)
+let shoreFords = [[22, 27], [44, 49]]
+function shoreAtFord(i) = any(shoreFords, ford => i >= ford[0] and i <= ford[1])
+function shoreChannelCut(i) = let last = (length(shoreChannelCourse) - 1) in
+let ahead = (shoreChannelCourse[minimum((i + 1), last)] - shoreChannelCourse[maximum((i - 1), 0)]) in
+{
+  label: $"channel-{i}"
+  position: (shoreChannelCourse[i] + [0, 1.1, 0])
+  half [(3 + (0.7 * sine(((i * 0.9) * 1rad)))), 1.25, 4.6]
+  rotation: rotate([0, 1, 0], (arcTangent2(ahead[0], ahead[2]) * 1rad))
+}
+let shoreChannel = map(filter(range(0, length(shoreChannelCourse)), i => not shoreAtFord(i)), i => shoreChannelCut(i))
+// Pools the ebb leaves standing in the sand.
+let shorePools = [
+  { label: "pool-1", at [-6, -24], radii [3.2, 2.4] }
+  { label: "pool-2", at [14, 2], radii [2.6, 3.4] }
+  { label: "pool-3", at [-22, -2], radii [2.2, 2.2] }
+  { label: "pool-4", at [10, 33], radii [3, 2] }
+]
+
+// A ramp's slab: a rounded slab whose top runs from `from` down to `to` and on under the sand, so the way rises out of
+// the flats with no lip and its sides roll off into them.
+function shoreRampSlab(ramp) = let a = [ramp.from[0], ramp.from[1], ramp.from[2]] in
+let b = [ramp.to[0], ramp.to[1], ramp.to[2]] in
+let run = hypotenuse((b[0] - a[0]), (b[2] - a[2])) in
+let pitch = (arcTangent2((b[1] - a[1]), run) * 1rad) in
+let turn = compose(
+  rotate([0, 1, 0], (arcTangent2((b[0] - a[0]), (b[2] - a[2])) * 1rad)),
+  rotate([1, 0, 0], (0 - pitch))
+) in
+{
+  label: ramp.label
+  position: (((a + b) / 2) - rotatePoint(turn, [0, 2.2, 0]))
+  half [(ramp.halfWidth + 3), 2.2, ((run / 2) + 4)]
+  rotation: turn
+}
+let shoreRampSlabs = map(shoreRamps, ramp => shoreRampSlab(ramp))
+
+// The rock: slate that stands out of every headland's scarp, and stacks that stand alone on the flats. A headland's
+// outcrops are blocks set round its edge, each seeded by its place: some low in the scarp's face, some standing over
+// the turf as tors. None stands in a ramp's mouth.
+let shoreOutcropsEach = 18
+function shoreUnit(seed, i) = floorModulo(hash(seed, i), 1000) / 1000
+function shoreEdgePoint(land, t) = let c = cosine(t * 1rad) in
+let s = sine(t * 1rad) in
+let x = (land.half[0] * sign(c) * power(absolute(c), 0.25)) in
+let z = (land.half[1] * sign(s) * power(absolute(s), 0.25)) in
+let turn = (land.turn * pi / 180) in
+[
+  (land.at[0] + (x * cosine(turn * 1rad)) + (z * sine(turn * 1rad))),
+  (land.at[1] - (x * sine(turn * 1rad)) + (z * cosine(turn * 1rad)))
+]
+function shoreNearRamp(p) = any(
+  shoreRamps,
+  ramp => hypotenuse((p[0] - ramp.from[0]), (p[1] - ramp.from[2])) < (ramp.halfWidth + 3.5)
+)
+// Whether a rock of one headland's edge stands on another headland's top, where two headlands run together.
+function shoreInsideAnother(rock) = any(
+  shoreHeadlands,
+  other => (other.label != rock.land) and (shoreEdgeShare(other, rock.at[0], rock.at[1]) < 0.9)
+)
+function shoreEdgeShare(land, x, z) = let turn = (land.turn * pi / 180) in
+let dx = (x - land.at[0]) in
+let dz = (z - land.at[1]) in
+(power(absolute(((dx * cosine(turn * 1rad)) - (dz * sine(turn * 1rad))) / land.half[0]), 8) +
+  power(absolute(((dx * sine(turn * 1rad)) + (dz * cosine(turn * 1rad))) / land.half[1]), 8))
+function shoreOutcrop(land, k, i) = let seed = (k * 64) + i in
+let t = ((i + (0.7 * shoreUnit(seed, 1))) * 2 * pi / shoreOutcropsEach) in
+let p = shoreEdgePoint(land, t) in
+let tall = shoreUnit(seed, 2) in
+let height = (0.9 + (1.5 * tall * tall)) in
+{
+  label: $"{land.label}-rock-{i}"
+  land: land.label
+  at: p
+  position [p[0], (land.top - height + 0.35 + (1.1 * tall * tall)), p[1]]
+  half [(1.1 + (1.3 * shoreUnit(seed, 3))), height, (0.9 + (1.1 * shoreUnit(seed, 4)))]
+  rotation: compose(
+    rotate([0, 1, 0], ((t * 180 / pi) + (50 * shoreUnit(seed, 5)))),
+    rotate([0, 0, 1], ((14 * shoreUnit(seed, 6)) - 7))
+  )
+}
+let shoreOutcrops = filter(
+  flatMap(
+    range(0, length(shoreHeadlands)),
+    k => map(range(0, shoreOutcropsEach), i => shoreOutcrop(shoreHeadlands[k], k, i))
+  ),
+  rock => not (shoreNearRamp(rock.at) or shoreInsideAnother(rock))
+)
+// The stacks: where each stands on the flats, how tall and how thick.
+let shoreStacks = [
+  { label: "stack-1", at [-8, -30], height: 4.2, girth: 1.9, lean: 0.4 }
+  { label: "stack-2", at [-4, -33], height: 2.6, girth: 1.5, lean: -0.3 }
+  { label: "stack-3", at [20, 6], height: 3.4, girth: 1.7, lean: 0.3 }
+  { label: "stack-4", at [-30, -8], height: 3, girth: 1.6, lean: -0.4 }
+  { label: "stack-5", at [8, -16], height: 2.2, girth: 1.4, lean: 0.2 }
+  { label: "stack-6", at [-14, 40], height: 2.8, girth: 1.6, lean: 0.35 }
+  { label: "stack-7", at [36, 14], height: 3.6, girth: 1.8, lean: -0.25 }
+]
+// A stack: three stages of rock from the sand to its height, each narrower than the one under it and turned on it.
+function shoreStack(stack) = map(
+  range(0, 3),
+  i => {
+    label: $"{stack.label}-{i}"
+    position [
+      (stack.at[0] + (stack.lean * i)),
+      (((stack.height / 3) * (i + 0.5)) - 0.6),
+      (stack.at[1] + (0.6 * stack.lean * i))
+    ]
+    half [(stack.girth * (1 - (0.26 * i))), ((stack.height / 6) + 0.5), ((0.82 * stack.girth) * (1 - (0.26 * i)))]
+    rotation: compose(
+      rotate([0, 1, 0], ((70 * i) + (60 * stack.lean))),
+      rotate([0, 0, 1], ((7 * stack.lean) * (i + 1)))
+    )
+  }
+)
+let shoreStackStages = flatMap(shoreStacks, stack => shoreStack(stack))
+// The rock's paint: a teal slate, jointed on its faces, with turf on whatever lies flat enough to hold it.
+let shoreRockBreakup = { scale: 0.05, jitter [5, 0.4, 0.015], variation: 0.12, seed: 6211 }
+let shoreRockBase = terrainMaterial(
+  { color: "#5C777D", roughness: 0.9, specular: 0.05 },
+  [
+    terrainBand(
+      "#8C9A58",
+      amount: 0.9,
+      slope: [0 - terrainOpen, 22],
+      slopeWidth: 6,
+      altitude: [0.9, terrainOpen],
+      altitudeWidth: 0.3
+    )
+    terrainBand(
+      "#46585C",
+      amount: 0.8,
+      roughness: 0.5,
+      specular: 0.2,
+      altitude: [0 - terrainOpen, 0.3],
+      altitudeWidth: 0.2
+    )
+  ],
+  breakup: shoreRockBreakup,
+  world: 1
+)
+let shoreRockRow = celPaint(
+  shoreRockBase with {
+    shade [shoreRockBase.shade, terrainJoints(1.3, 4127, joint: 0.3, variation: 0.14, steep: 40)]
+  },
+  shoreStyle
+)
+
+// ---- The ground as the game reads it ----
+
+// The game plays on square cells `shoreCell` metres on a side over the playable square, numbered row by row from the
+// north-west corner (a cell's ordinal is its row times `shoreCells` plus its column; columns run east, rows south).
+// What a cell is comes from the landforms above, read at its centre, so the ground the game reasons about is the ground
+// that is drawn:
+//
+//   shoreCellHeights   the ground's height at each cell's centre, in centimetres about the flats
+//   shoreCellBlocks    1 where nothing walks: a channel or a pool, a scarp too steep to climb, a rock
+//
+// A cell floods when the sea stands over its height, so the same table says what each tide takes.
+let shoreCell = 2
+let shoreCells = 2 * shoreHalf / shoreCell
+function shoreCellX(c) = (floorModulo(c, shoreCells) + 0.5) * shoreCell - shoreHalf
+function shoreCellZ(c) = (floorDivide(c, shoreCells) + 0.5) * shoreCell - shoreHalf
+// A point's place in a landform's own frame, as shares of its half-extents, and the superellipse value there: under one
+// inside the landform's outline.
+function shoreShare(land, half, exponent, x, z) = let turn = (land.turn * pi / 180) in
+let dx = (x - land.at[0]) in
+let dz = (z - land.at[1]) in
+(power(absolute(((dx * cosine(turn * 1rad)) - (dz * sine(turn * 1rad))) / half[0]), exponent) +
+  power(absolute(((dx * sine(turn * 1rad)) + (dz * cosine(turn * 1rad))) / half[1]), exponent))
+// The height of a superellipsoid mass's top over a point: its crown `top`, its vertical half-extent `deep`.
+function shoreDome(share, top, deep, exponent) = (share >= 1) ? -1000 : (top -
+  deep +
+  (deep * power(1 - share, 1 / exponent)))
+function shoreHeadlandOver(land, x, z) = shoreDome(shoreShare(land, land.half, 8, x, z), land.top, 3, 8)
+function shoreApronOver(land, x, z) = shoreDome(
+  shoreShare(land, [land.half[0] + shoreApron, land.half[1] + shoreApron], 4, x, z),
+  shoreMarsh,
+  0.9,
+  4
+)
+// A ramp's top over a point: the line from its head to its foot, within its width, and nothing beside or beyond it.
+function shoreRampOver(ramp, x, z) = let ax = (ramp.to[0] - ramp.from[0]) in
+let az = (ramp.to[2] - ramp.from[2]) in
+let run = hypotenuse(ax, az) in
+let along = ((((x - ramp.from[0]) * ax) + ((z - ramp.from[2]) * az)) / (run * run)) in
+let across = absolute((((x - ramp.from[0]) * az) - ((z - ramp.from[2]) * ax)) / run) in
+((along < -0.25) or (along > 1.05) or (across > ramp.halfWidth)) ? -1000 : (ramp.from[1] * (1 - clamp(along, 0, 1)))
+// The ground's height over a point, in metres, before the channel and the pools are cut: the highest of the flats and
+// every landform that stands there.
+function shoreLandOver(x, z) = maximum(
+  maximum(
+    reduce(
+      shoreHeadlands,
+      0,
+      (h, land) => maximum(h, maximum(shoreHeadlandOver(land, x, z), shoreApronOver(land, x, z)))
+    ),
+    maximum(
+      shoreDome(shoreShare(shoreBar, shoreBar.half, 2.3, x, z), shoreBar.top, 3, 2.3),
+      shoreApronOver(shoreBar, x, z)
+    )
+  ),
+  reduce(shoreRamps, -1000, (h, ramp) => maximum(h, shoreRampOver(ramp, x, z)))
+)
+// Whether a point lies in the channel or a pool, or under the sea's fall at the shore's west and north edges.
+function shoreWetAt(x, z) = (any(
+  shoreChannel,
+  cut => hypotenuse((x - cut.position[0]), (z - cut.position[2])) < (cut.half[0] - 0.2)
+) or any(
+  shorePools,
+  pool => (power((x - pool.at[0]) / pool.radii[0], 2) + power((z - pool.at[1]) / pool.radii[1], 2)) < 0.8
+) or (x < (3 - shoreHalf)) or (z < (3 - shoreHalf)))
+function shoreRockAt(x, z) = any(
+  shoreStacks,
+  stack => hypotenuse((x - stack.at[0]), (z - stack.at[1])) < (stack.girth + 0.5)
+)
+let shoreCellLand = map(range(0, shoreCells * shoreCells), c => shoreLandOver(shoreCellX(c), shoreCellZ(c)))
+let shoreCellWet = map(range(0, shoreCells * shoreCells), c => shoreWetAt(shoreCellX(c), shoreCellZ(c)) ? 1 : 0)
+let shoreCellHeights = map(
+  range(0, shoreCells * shoreCells),
+  c => (shoreCellWet[c] == 1) ? round(shoreBed * 100) : round(shoreCellLand[c] * 100)
+)
+// A cell is a scarp's rim, and blocked, where the ground a cell away to any side lies more than `shoreSteep` metres
+// under its own: nothing steps off a headland but down a ramp, and the cells at a scarp's foot stay open.
+let shoreSteep = 0.9
+function shoreLandAt(x, z) = shoreCellLand[clamp(z, 0, shoreCells - 1) * shoreCells + clamp(x, 0, shoreCells - 1)]
+function shoreCellDrop(c) = let x = floorModulo(c, shoreCells) in
+let z = floorDivide(c, shoreCells) in
+(shoreCellLand[c] -
+  minimum(minimum(shoreLandAt(x - 1, z), shoreLandAt(x + 1, z)), minimum(shoreLandAt(x, z - 1), shoreLandAt(x, z + 1))))
+let shoreCellBlocks = map(
+  range(0, shoreCells * shoreCells),
+  c => ((shoreCellWet[c] == 1) or shoreRockAt(shoreCellX(c), shoreCellZ(c)) or (shoreCellDrop(c) > shoreSteep)) ? 1 : 0
+)
+
+// ---- The ground's paint ----
+
+// Laid by height and slope in world space. The base is the flats' wet sand. Under the flats the beds are dark silt;
+// a hand above them the sand dries pale; the saltmarsh is a grey sage; the headlands' tops are a golden-green turf; a
+// bank is warm earth and a scarp darker, damper earth.
+let shoreSand = "#CDB88A"
+let shoreTurf = "#93A257"
+// Where the sand lies low it stays wet: darker, and smooth enough to carry the sky's light, so the hollows of the
+// flats' relief and the banks of every pool and channel shine and the rises between them dry pale.
+let shoreBands = [
+  terrainBand(
+    "#6F6B58",
+    amount: 0.95,
+    roughness: 0.55,
+    specular: 0.2,
+    altitude: [0 - terrainOpen, -0.62],
+    altitudeWidth: 0.2
+  )
+  terrainBand(
+    "#B19D72",
+    amount: 0.8,
+    roughness: 0.34,
+    specular: 0.4,
+    slope: [0 - terrainOpen, 22],
+    slopeWidth: 5,
+    altitude: [-0.62, 0.02],
+    altitudeWidth: 0.06
+  )
+  terrainBand(
+    "#E6D7AE",
+    amount: 0.65,
+    slope: [0 - terrainOpen, 14],
+    slopeWidth: 4,
+    altitude: [0.1, 0.36],
+    altitudeWidth: 0.08
+  )
+  terrainBand(
+    "#8F9A62",
+    amount: 0.85,
+    slope: [0 - terrainOpen, 24],
+    slopeWidth: 5,
+    altitude: [0.34, terrainOpen],
+    altitudeWidth: 0.08
+  )
+]
+let shoreScarpBands = [
+  terrainBand(
+    shoreTurf,
+    amount: 0.92,
+    slope: [0 - terrainOpen, 24],
+    slopeWidth: 5,
+    altitude: [0.85, terrainOpen],
+    altitudeWidth: 0.2
+  )
+  terrainBand("#A58E66", amount: 0.9, slope: [26, 42], slopeWidth: 3)
+  terrainBand("#7B6A54", amount: 1, slope: [42, terrainOpen], slopeWidth: 3)
+]
+let shoreBreakup = { scale: 0.09, jitter [3, 0.07, 0.01], variation: 0.16, seed: 6203 }
+// The height bands lie under the slope bands, as two programs one over the other: a program holds four bands.
+let shoreGroundLevels = terrainMaterial(
+  { color: shoreSand, roughness: 0.92, specular: 0.05 },
+  shoreBands,
+  breakup: shoreBreakup,
+  world: 1
+)
+let shoreGroundBase = terrainMaterial(shoreGroundLevels, shoreScarpBands, breakup: shoreBreakup, world: 1)
+let shoreGroundRow = celPaint(
+  shoreGroundBase with {
+    shade [
+      shoreGroundBase.shade
+      terrainPatch("#BBA676", 0.16, 91, 0.1, 0.4, amount: 0.4)
+      terrainPatch("#DCCB9E", 0.07, 37, 0.25, 0.55, amount: 0.35)
+    ]
+  },
+  shoreStyle
+)
+
+// The ground, `shore-ground`: the flats, the sea's fall to the west and north, the headlands with their aprons of
+// saltmarsh, the bar, the ramps, the channel and the pools, under a low relief kept off the headlands' tops and the
+// ramps so both stand where their shapes put them. The land that closes the shore to the south and east is
+// `shore-backdrop`, and the sea is `shore-sea`, a sheet whose surface rides `gauge` in metres.
+template shorePrototypes(gauge = "tideWater") {
+  prototype "shore-ground" {
+    document {
+      name: "shore-ground"
+      schema: "puck.creation.v2"
+      palette [shoreGroundRow]
+      noise {
+        frequency: 0.11
+        amplitude: 0.2
+        octaves: 4
+        gain: 0.5
+        lacunarity: 2
+        seed: 4417
+        masks [
+          {
+            fade: 1.2
+            shapes: concat(
+              map(
+                shoreHeadlands,
+                land => {
+                  type: "Box"
+                  name: $"{land.label}-pad"
+                  position [land.at[0], land.top, land.at[1]]
+                  scale [(land.half[0] - 3.4), 1.2, (land.half[1] - 3.4)]
+                  rotation: rotate([0, 1, 0], land.turn)
+                }
+              ),
+              map(
+                shoreRampSlabs,
+                slab => {
+                  type: "Box"
+                  name: $"{slab.label}-way"
+                  position: (slab.position + [0, 2.2, 0])
+                  scale [(slab.half[0] - 3), 2.4, (slab.half[2] - 3)]
+                  rotation: slab.rotation
+                }
+              )
+            )
+          }
+        ]
+      }
+      shape Box "flats" {
+        material: 0
+        position [0, -3, 0]
+        scale [(shoreHalf + 60), 3, (shoreHalf + 60)]
+      }
+      // The sand falls away under the sea to the west and the north.
+      shape Superellipsoid "west-sea" {
+        blend: Subtraction
+        smooth: 0.6
+        material: 0
+        exponent: 2
+        position [(0 - shoreHalf - 44), 0.4, 0]
+        scale [48, 2.6, 160]
+      }
+      shape Superellipsoid "north-sea" {
+        blend: Subtraction
+        smooth: 0.6
+        material: 0
+        exponent: 2
+        position [0, 0.4, (0 - shoreHalf - 44)]
+        scale [160, 2.6, 48]
+      }
+      // Each headland's apron of saltmarsh, then the headland on it.
+      for land in concat(shoreHeadlands, [shoreBar]) {
+        shape Superellipsoid $"{land.label}-apron" {
+          material: 0
+          blend: SmoothUnion
+          smooth: 0.6
+          exponent: 4
+          position [land.at[0], (shoreMarsh - 0.9), land.at[1]]
+          scale [(land.half[0] + shoreApron), 0.9, (land.half[1] + shoreApron)]
+          rotation: rotate([0, 1, 0], land.turn)
+        }
+      }
+      for land in shoreHeadlands {
+        shape Superellipsoid $"{land.label}" {
+          material: 0
+          blend: SmoothUnion
+          smooth: 0.5
+          exponent: 8
+          position [land.at[0], (land.top - 3), land.at[1]]
+          scale [land.half[0], 3, land.half[1]]
+          rotation: rotate([0, 1, 0], land.turn)
+        }
+      }
+      shape Superellipsoid "bar" {
+        material: 0
+        blend: SmoothUnion
+        smooth: 0.6
+        exponent: 2.3
+        position [shoreBar.at[0], (shoreBar.top - 3), shoreBar.at[1]]
+        scale [shoreBar.half[0], 3, shoreBar.half[1]]
+        rotation: rotate([0, 1, 0], shoreBar.turn)
+      }
+      for slab in shoreRampSlabs {
+        shape Superellipsoid $"{slab.label}" {
+          material: 0
+          blend: SmoothUnion
+          smooth: 1
+          exponent: 4
+          position: slab.position
+          scale: slab.half
+          rotation: slab.rotation
+        }
+      }
+      for cut in shoreChannel {
+        shape Superellipsoid $"{cut.label}" {
+          blend: Subtraction
+          smooth: 0.5
+          material: 0
+          exponent: 2
+          position: cut.position
+          scale: cut.half
+          rotation: cut.rotation
+        }
+      }
+      for pool in shorePools {
+        shape Superellipsoid $"{pool.label}" {
+          blend: Subtraction
+          smooth: 0.4
+          material: 0
+          exponent: 2
+          position [pool.at[0], 0.15, pool.at[1]]
+          scale [pool.radii[0], 1.05, pool.radii[1]]
+        }
+      }
+    }
+  }
+  prototype "shore-rock" {
+    document {
+      name: "shore-rock"
+      schema: "puck.creation.v2"
+      palette [shoreRockRow]
+      noise {
+        frequency: 0.35
+        amplitude: 0.22
+        octaves: 3
+        gain: 0.5
+        lacunarity: 2
+        seed: 8831
+      }
+      for rock in shoreOutcrops {
+        shape Box $"{rock.label}" {
+          material: 0
+          rounding: 0.28
+          position: rock.position
+          scale: rock.half
+          rotation: rock.rotation
+        }
+      }
+      for stage in shoreStackStages {
+        shape Box $"{stage.label}" {
+          material: 0
+          rounding: 0.3
+          position: stage.position
+          scale: stage.half
+          rotation: stage.rotation
+        }
+      }
+    }
+  }
+  prototype "shore-backdrop" {
+    document {
+      name: "shore-backdrop"
+      schema: "puck.creation.v2"
+      palette [shoreGroundRow]
+      noise {
+        frequency: 0.05
+        amplitude: 1.6
+        octaves: 4
+        gain: 0.5
+        lacunarity: 2
+        seed: 5521
+      }
+      shape Superellipsoid "south-rise" {
+        material: 0
+        exponent: 3
+        position [10, -6, (shoreHalf + 38)]
+        scale [150, 14, 34]
+      }
+      shape Superellipsoid "east-rise" {
+        material: 0
+        blend: SmoothUnion
+        smooth: 2
+        exponent: 3
+        position [(shoreHalf + 38), -6, 10]
+        scale [34, 13, 150]
+      }
+    }
+  }
+  prototype "shore-sea" {
+    document {
+      name: "shore-sea"
+      schema: "puck.creation.v2"
+      palette [shoreSeaRow]
+      drivers [
+        { name: "level", signal: $"state.{gauge}", cadence: 1, blendInSeconds: 0 }
+      ]
+      shape Box "water" {
+        material: 0
+        position [-40, -2, -40]
+        scale [(shoreHalf + 130), 2, (shoreHalf + 130)]
+        slides [
+          { driver: "level", axis [0, 1, 0], amplitude: 1, phase: 0, wave: "linear" }
+        ]
+      }
+    }
+  }
+}
+
+// The sea: the standard's water, tuned for a sheet a hand deep over sand. It tints within a few centimetres, so
+// flooded flats read as water and not as wet sand, and it gathers foam only close against the land.
+let shoreSeaRow = flowed(
+  {
+    color: "#3FA9BC"
+    roughness: 0.16
+    specular: 0.5
+    coat: 0.3
+    glass: waterGlass with { depth: 0.9, scattering: 2.4, contact { reach: 0.12, coverage: 0.55 } }
+  },
+  stillFlowLayer,
+  glass: 1
+)
+
+// ---- The cover ----
+
+// The wind off the sea: gusts from the north-west, their fronts lighting the grass a dry gold as they pass.
+let shoreGusts = meadowWind with {
+  velocity [1.9, 0, 1.5]
+  coverage: 0.25
+  seed: 17
+  surface { color: "#DCD08C", roughness: 0.8, metal: 0 }
+}
+let shoreSwardGreens = ["#6C7C3A", "#A4AE58"]
+let shoreSwardGolds = ["#8A9444", "#C2BC68"]
+let shoreMarram = ["#7C8648", "#CDBF78"]
+let shoreSamphire = ["#5F7350", "#8C9A62"]
+let shoreSlate = ["#5F7379", "#8C989A", "#869C52"]
+
+template shoreCoverPrototypes() {
+  grassTuft("shore-sward", wind: shoreGusts, colors: shoreSwardGreens, height: 1.1, spread: 1.5, shadows: false)
+  grassTuft("shore-sward-gold", wind: shoreGusts, colors: shoreSwardGolds, height: 1.1, spread: 1.5, shadows: false)
+  grassTuft("shore-marram", wind: shoreGusts, bendDistance: 0.3, colors: shoreMarram, height: 1.7, spread: 1.2)
+  grassTuft(
+    "shore-samphire",
+    wind: shoreGusts,
+    colors: shoreSamphire,
+    height: 0.5,
+    spread: 1.4,
+    lean: 1.3,
+    shadows: false
+  )
+  flowerCluster("shore-thrift", head: "#E8826E", accent: "#F4C2A8", stem: "#8E9C52", wind: shoreGusts)
+  flowerCluster("shore-campion", head: "#F4EBCB", accent: "#D9A441", stem: "#8E9C52", wind: shoreGusts)
+  mossyRock("shore-stone", colors: shoreSlate, mottling: 0.2, mossFrom: 0.6, mossEdge: 0.06)
+  mossyRock("shore-slab", colors: shoreSlate, stone: [1.2, 0.36, 0.85], mottling: 0.2, mossFrom: 0.6, mossEdge: 0.06)
+}
+
+// The programs that place the cover, each a density over the ground a sample lands on. Turf grows on the headlands'
+// tops and the bar; marram stands tall where the turf rolls off into a scarp; samphire keeps to the saltmarsh; the
+// flowers drift over the turf; stones lie on the scarps' feet and along the line the high tide leaves.
+let shoreTurfBand = terrainBand(
+  shoreTurf,
+  slope: [0 - terrainOpen, 20],
+  slopeWidth: 4,
+  altitude: [0.9, terrainOpen],
+  altitudeWidth: 0.2
+)
+let shoreMarshBand = terrainBand(
+  shoreTurf,
+  slope: [0 - terrainOpen, 20],
+  slopeWidth: 4,
+  altitude: [0.36, 0.8],
+  altitudeWidth: 0.08
+)
+let shoreRimBand = terrainBand(
+  shoreTurf,
+  slope: [10, 30],
+  slopeWidth: 4,
+  altitude: [0.7, terrainOpen],
+  altitudeWidth: 0.2
+)
+let shoreWrackBand = terrainBand(
+  shoreTurf,
+  slope: [0 - terrainOpen, 26],
+  slopeWidth: 4,
+  altitude: [0.24, 0.36],
+  altitudeWidth: 0.04
+)
+let shoreFootBand = terrainBand(shoreTurf, slope: [26, 50], slopeWidth: 4)
+function shoreClumps(frequency, seed) = smoothstep(-0.2, 0.45, lattice(surface.position * frequency, seed))
+function shoreSwardProgram() = {
+  density: terrainBandScatterDensity(shoreTurfBand, breakup: shoreBreakup) * (0.35 + (0.65 * shoreClumps(0.11, 31)))
+  scale: 0.6 + (0.5 * shoreClumps(0.11, 31)) + (0.2 * scatterRandom(1))
+}
+function shoreMarramProgram() = {
+  density: terrainBandScatterDensity(shoreRimBand, breakup: shoreBreakup) * shoreClumps(0.2, 43)
+  scale: 0.7 + 0.5 * scatterRandom(1)
+}
+function shoreSamphireProgram() = {
+  density: terrainBandScatterDensity(shoreMarshBand, breakup: shoreBreakup) * (0.3 + (0.7 * shoreClumps(0.16, 47)))
+  scale: 0.7 + 0.5 * scatterRandom(1)
+}
+function shoreFlowerProgram() = {
+  density: terrainBandScatterDensity(shoreTurfBand, breakup: shoreBreakup) *
+    smoothstep(0.3, 0.55, lattice(surface.position * 0.07, 57))
+  scale: 0.8 + 0.35 * scatterRandom(1)
+}
+function shoreStoneProgram() = {
+  density: max(
+    terrainBandScatterDensity(shoreFootBand, breakup: shoreBreakup) * 0.6,
+    terrainBandScatterDensity(shoreWrackBand, breakup: shoreBreakup) * shoreClumps(0.25, 61)
+  )
+  scale: 0.25 + 0.5 * scatterRandom(1) * scatterRandom(2)
+}
+
+// One cover's placement: its spacing, cell and reach in metres, where it starts thinning, how far its copies lean with
+// the ground, its variants and its program. It projects its samples down onto the ground and streams round the viewer.
+template shoreCover(cover, program) {
+  placement $"{cover.label}" {
+    prototype: cover.variants[0].prototypeId
+    position [0, 0, 0]
+    surface {
+      targets ["shore-ground"]
+      fromOffset [0, 30, 0]
+      direction [0, -1, 0]
+      reach: 45
+      minFacing: cover.facing
+    }
+    groundScatter(
+      bounds: scatterBounds([0 - shoreHalf - 8, -3, 0 - shoreHalf - 8], [shoreHalf + 8, 12, shoreHalf + 8]),
+      minSpacing: cover.spacing,
+      cellSize: cover.cell,
+      thinFrom: cover.thinFrom,
+      thinTo: cover.radius,
+      thinShrink: 0.6,
+      alignToSurface: cover.align,
+      maxTiltDegrees: cover.tilt,
+      maxPerCell: 360,
+      variants: cover.variants,
+      program: program
+    )
+  }
+}
+let shoreSward = {
+  label: "shore-sward", spacing: 0.5, cell: 8, radius: 80, thinFrom: 55, align: 0.6, tilt: 12, facing: 0.6
+  variants [
+    scatterVariant("shore-sward", weight: 3, scaleRange: [0.85, 1.2])
+    scatterVariant("shore-sward-gold", weight: 2, scaleRange: [0.85, 1.2])
+  ]
+}
+let shoreMarramCover = {
+  label: "shore-marram", spacing: 0.7, cell: 12, radius: 90, thinFrom: 60, align: 0.4, tilt: 10, facing: 0.45
+  variants [scatterVariant("shore-marram", weight: 1, scaleRange: [0.8, 1.2])]
+}
+let shoreSamphireCover = {
+  label: "shore-samphire", spacing: 0.6, cell: 8, radius: 80, thinFrom: 55, align: 0.6, tilt: 12, facing: 0.6
+  variants [scatterVariant("shore-samphire", weight: 1, scaleRange: [0.8, 1.2])]
+}
+let shoreFlowers = {
+  label: "shore-flowers", spacing: 1.1, cell: 12, radius: 90, thinFrom: 60, align: 0.6, tilt: 10, facing: 0.6
+  variants [
+    scatterVariant("shore-thrift", weight: 3, scaleRange: [0.8, 1.1])
+    scatterVariant("shore-campion", weight: 1, scaleRange: [0.8, 1.1])
+  ]
+}
+let shoreStones = {
+  label: "shore-stones", spacing: 1.2, cell: 16, radius: 100, thinFrom: 70, align: 0.7, tilt: 18, facing: 0.4
+  variants [
+    scatterVariant("shore-stone", weight: 3, scaleRange: [0.5, 1.1])
+    scatterVariant("shore-slab", weight: 3, scaleRange: [0.5, 1.2])
+  ]
+}
+
+// The shore at the world's origin: the ground and the backdrop, solid; the sea over them; and the cover.
+template shorePlacements() {
+  placement "shore-ground" {
+    prototype: "shore-ground"
+    position [0, 0, 0]
+    solid
+  }
+  placement "shore-rock" {
+    prototype: "shore-rock"
+    position [0, 0, 0]
+    solid
+  }
+  placement "shore-backdrop" {
+    prototype: "shore-backdrop"
+    position [0, 0, 0]
+    solid
+  }
+  placement "shore-sea" {
+    prototype: "shore-sea"
+    position [0, 0, 0]
+  }
+  shoreCover(shoreSward, shoreSwardProgram())
+  shoreCover(shoreMarramCover, shoreMarramProgram())
+  shoreCover(shoreSamphireCover, shoreSamphireProgram())
+  shoreCover(shoreFlowers, shoreFlowerProgram())
+  shoreCover(shoreStones, shoreStoneProgram())
+}

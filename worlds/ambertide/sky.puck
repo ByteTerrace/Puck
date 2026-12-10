@@ -1,0 +1,13 @@
+// Ambertide's sky: the standard's day cycle (../standard/skies.puck), a day an hour long that opens in the morning, so a
+// game is played from a clear forenoon into the long light of the afternoon. A document fragment of its own, since the
+// cycle's template authors `render` and an array-form `state.world`, which a document that declares `world { }` blocks
+// cannot share.
+
+import "../standard/skies"
+
+dayCycle(daySeconds: 3600, start: 9, noonElevation: 52, heading: 215, cloudiness: 0.3)
+
+exports {
+  reads [day]
+  actions [day]
+}
