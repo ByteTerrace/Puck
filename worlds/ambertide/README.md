@@ -28,7 +28,9 @@ that floods it is brine, rose-pink as a salt works' evaporation ponds run, with 
 ground is blue-black basalt, standing in six-sided columns at every scarp and shedding lengths of column onto the
 pan, capped with rust-red glasswort where it lies flat. Nothing green grows here and the sea is never blue. Halite
 grows on the pan in tumbled cubes. The flats carry the rills the ebb drains along, and a dark strand line stands at
-the height the flood reaches, so the ground that stays dry at high water is drawn on the shore itself.
+the height the flood reaches, so the ground that stays dry at high water is drawn on the shore itself. Tide-poles
+mark each ford: two rows of tarred posts stand in the channel either side of the bar, crusted white at the high-water
+line and lamped in amber on the outer pair, so a crossing reads as the gap between them (`shore-marks`).
 
 **Amber lies in fields.** A field is a stain of honey on the white pan, deepest where the amber is thickest, under
 pointed six-sided crystals lit from within: the brightest thing on the map, as a resource should be. At its heart

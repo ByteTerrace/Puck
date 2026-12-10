@@ -189,6 +189,30 @@ let shorePools = map(
   }
 )
 
+// The ford marks: tide-poles driven into the channel's bed two samples of its course beyond each end of a ford, four
+// abreast across the water, so a crossing reads from the strategy camera as the gap between two rows of posts. Each
+// stands in water at every state of the tide; the outer pair of a row carries a lamp. `shoreMarkAcross` is a row's
+// offsets from the course, in metres, kept narrow enough that every post stands in a cell the board closes.
+let shoreMarkAcross = [-1.8, -0.6, 0.6, 1.8]
+function shoreFordMark(i, k) = let last = (length(shoreChannelCourse) - 1) in
+let ahead = (shoreChannelCourse[minimum((i + 1), last)] - shoreChannelCourse[maximum((i - 1), 0)]) in
+let run = hypotenuse(ahead[0], ahead[2]) in
+let seed = ((i * 31) + k) in
+{
+  label: $"mark-{i}-{k}"
+  at [
+    (shoreChannelCourse[i][0] + ((ahead[2] / run) * shoreMarkAcross[k])),
+    (shoreChannelCourse[i][2] - ((ahead[0] / run) * shoreMarkAcross[k]))
+  ]
+  top: (2.2 + (1.1 * shoreUnit(701, seed)))
+  turn: (60 * shoreUnit(705, seed))
+  lamp: ((k == 0) or (k == (length(shoreMarkAcross) - 1)))
+}
+let shoreFordMarks = flatMap(
+  shoreFords,
+  ford => flatMap([(ford[0] - 2), (ford[1] + 2)], i => map(range(0, length(shoreMarkAcross)), k => shoreFordMark(i, k)))
+)
+
 // A ramp's slab: a rounded slab whose top runs from `from` down to `to` and on under the sand, so the way rises out of
 // the flats with no lip and its sides roll off into them.
 function shoreRampSlab(ramp) = let a = [ramp.from[0], ramp.from[1], ramp.from[2]] in
@@ -840,6 +864,62 @@ template shorePrototypes(gauge = "tideWater") {
       }
     }
   }
+  // The ford marks, `shore-marks`: each a six-sided post of tarred timber from the channel's bed to its own height, a
+  // collar of salt where the tides have crusted it, a pale band under its head, and a cap that is a lamp on a row's
+  // outer posts. Each post is its own group, so it bakes at its own size and not at the row's.
+  prototype "shore-marks" {
+    document {
+      name: "shore-marks"
+      schema: "puck.creation.v2"
+      palette [
+        celMaterial({ color: "#3B302D", roughness: 0.85, specular: 0.03 }, shoreStyle)
+        celMaterial({ color: "#EFE7E1", roughness: 0.9, specular: 0.02 }, shoreStyle)
+        celMaterial(
+          { color: "#FF9A1A", roughness: 0.7, specular: 0.03, emissive: 2600, bleed: "#FF9A1A", wrap: 0.4 },
+          shoreStyle
+        )
+      ]
+      for n in range(0, length(shoreFordMarks)) {
+        shape Prism $"{shoreFordMarks[n].label}" {
+          material: 0
+          group: (n + 1)
+          profile {
+            kind: "Polygon"
+            sides: 6
+          }
+          rounding: 0.02
+          position [shoreFordMarks[n].at[0], ((shoreFordMarks[n].top + shoreBed) / 2), shoreFordMarks[n].at[1]]
+          scale [0.13, 0.13, ((shoreFordMarks[n].top - shoreBed) / 2)]
+          rotation: compose(rotate([0, 1, 0], shoreFordMarks[n].turn), rotate([1, 0, 0], -90))
+        }
+        shape Cylinder $"{shoreFordMarks[n].label}-salt" {
+          material: 1
+          group: (n + 1)
+          position [shoreFordMarks[n].at[0], (shoreHighWater - 0.05), shoreFordMarks[n].at[1]]
+          scale [0.24, 0.2, 0.24]
+          rounding: 0.08
+        }
+        shape Cylinder $"{shoreFordMarks[n].label}-band" {
+          material: 1
+          group: (n + 1)
+          position [shoreFordMarks[n].at[0], (shoreFordMarks[n].top - 0.5), shoreFordMarks[n].at[1]]
+          scale [0.16, 0.1, 0.16]
+        }
+        shape Prism $"{shoreFordMarks[n].label}-cap" {
+          material: shoreFordMarks[n].lamp ? 2 : 0
+          group: (n + 1)
+          profile {
+            kind: "Polygon"
+            sides: 6
+          }
+          rounding: 0.03
+          position [shoreFordMarks[n].at[0], (shoreFordMarks[n].top + 0.1), shoreFordMarks[n].at[1]]
+          scale [0.2, 0.2, 0.12]
+          rotation: compose(rotate([0, 1, 0], shoreFordMarks[n].turn), rotate([1, 0, 0], -90))
+        }
+      }
+    }
+  }
   prototype "shore-sea" {
     document {
       name: "shore-sea"
@@ -1153,6 +1233,10 @@ template shorePlacements() {
     prototype: "shore-backdrop"
     position [0, 0, 0]
     solid
+  }
+  placement "shore-marks" {
+    prototype: "shore-marks"
+    position [0, 0, 0]
   }
   placement "shore-sea" {
     prototype: "shore-sea"
