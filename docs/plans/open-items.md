@@ -3099,10 +3099,10 @@ RADV.
 
 ### Author shaders
 
-Owner: rendering · ordinary · Next: [the plan](author-shaders.md)'s step 2
-legs on the RTX 2060 and the Deck, then step 5 (the work bound calibrated and
-the device-loss quarantine), then step 6 (the engine's layers migrated to
-standard programs).
+Owner: rendering · ordinary · Next: [the plan](author-shaders.md)'s step 1
+legs on the RTX 2060 and the Deck, then step 2 (the work bound calibrated and
+the device-loss quarantine), then step 3 (the engine's fixed-function layers
+deleted).
 
 - [medium · unconfirmed] One authored program edit compiles two sets
   (`shaders.compiler.runs.dxc` rose by 4 where views and glass make 2), likely
@@ -3120,14 +3120,9 @@ standard programs).
 
 Owner: rendering, one lane a step · ordinary · Next: [the plan](ink.md)'s
 step 1, presented bursts that show whether a searched line and the hatching
-hold in motion, then step 2, deleting the style mark and curvature built-ins
-the standard no longer needs.
+hold in motion, then step 2, the edge search's cost, then step 3, deleting the
+style mark and curvature built-ins the standard no longer needs.
 
-- [high] The edge search is over [the frame budget](frame-budget.md)'s ink
-  share (about 0.9 ms at 2560 by 1440 against 0.4, scaled). The key and clip
-  bit now ride the visibility record (`SdfVisibility`). The lead's quiet window
-  reads `views-filter` and `views` with and without `SDF_VIEWS_OMIT_INK`; if
-  still over, seeds written by the surface pass are the next cut.
 - [medium] `world.shaders.reload` and `world.reload` reach the boot world
   alone: a federated world a seat has crossed into keeps its kernels and
   documents, so its look cannot be iterated without a restart.
@@ -3436,7 +3431,7 @@ many places and exhibits each blocks.
 | 13. Haze is tied to how far the world draws | Every distant view: rock used to judge materials and shadows changes when the draw distance does | Haze as a range the author sets | `valley-draw-distance`: rock 700 m out | [The terrain pass](terrain-pass.md#open-order-of-work) |
 | 8. A cutter that moves against the surface it cuts keeps its rest cut, and a creation with one takes no relief | The glacier; a door carved into rock; erosion | Relief with operands (G2), then source tiles keyed by the cutter's reach (G3) | The glacier retreating by a cut up its trough | [Water](water.md#gap-8-a-cutter-that-moves-against-the-surface-it-cuts) |
 | 15. The falls have no spray or splash | The falls and the plunge pocket | The particle pool, which is designed | The falls from below | [Water](water.md#w3-the-presentation-particle-pool) |
-| 11. A stretched ellipsoid, capsule, cone or torus gives a bound, not a distance | A stretched cutter: a smooth cut's fillet spreads to several times its radius, and a hard cut's rim frays; the lake's bowl is one | The spheroid's exact lowering, which needs no solver | A stretched cutter in a smooth blend | [Rendering](rendering.md#a-true-distance-under-a-non-uniform-scale) |
+| 11. A stretched ellipsoid, capsule, cone or torus gives a bound, not a distance | A stretched cutter: a smooth cut's fillet spreads to several times its radius, and a hard cut's rim frays | The triaxial ellipsoid's exact lowering (the design's step 3) | A stretched cutter in a smooth blend | [Rendering](rendering.md#a-true-distance-under-a-non-uniform-scale) |
 | 16. Light in the air is unshadowed | The waystation's rain lit by a lantern behind the hut and its drips by the moon under the porch, and a lamp's glow volume lit once at its centre | One function lighting a point in the air through its lights' shadows | The waystation's rain dark behind the hut, and a lantern's glow falling off from the lamp | [Rendering's P22](rendering.md#p22-light-arriving-at-a-point-in-the-air) |
 | 12. A frame's light table holds at most 128 lights | No place today | Research on many lights, when a place authors more than the table holds | None yet | [Illumination](illumination.md) |
 
