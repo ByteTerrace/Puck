@@ -87,8 +87,9 @@ conservative box. A presentation bound never feeds a contact or a grade.
 Strikes, their predicted sweep and their first contact are the engine's ([physics](../reference/physics.md#strikes),
 [state in worlds](../reference/state/worlds.md), `worlds/debug/labs/strikes.puck`). What they leave open: the
 telegraph's presentation read of the sweep (step 4's diegetic telegraphs), V2c reading the sweep's conservative box as
-its culling bound, the sweep's frontier (the leading surface a telegraph shows beside the volume), and a predicted
-sweep for a whole motion program's moving part, of which a strike's sphere is the first instance.
+its culling bound, the sweep's frontier (the leading surface a telegraph shows beside the volume), a predicted
+sweep for a whole motion program's moving part, of which a strike's sphere is the first instance, and a moving rigid
+body as a striker, so a thrown prop meeting a fighter makes a witness the way a strike does.
 
 | Step | Lands | Check |
 |---|---|---|
