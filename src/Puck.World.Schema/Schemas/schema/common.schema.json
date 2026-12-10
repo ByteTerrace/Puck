@@ -9597,6 +9597,55 @@
       "additionalProperties": false,
       "title": "WorldEffectApplyRigidImpulse"
     },
+    "WorldEffectCarryBody": {
+      "description": "Begins a carry: the body Key names picks up the body TargetKey names, by the relationship body.carry begins (WorldPopulation.TryBeginCarry). The carrier\u0027s kit authors a carry facet, the target has a collider and stands within the carrier\u0027s reach, and neither is already a party to a carry. A rigid target weighs its mass against the carrier\u0027s ceiling; a kinematic one (a walker) weighs nothing against it. While carried, the target follows the carrier\u0027s carry point and takes no step of its own. Refused by name when any of that does not hold, so the firing applies none of its effects.",
+      "properties": {
+        "$type": {
+          "const": "carryBody"
+        },
+        "key": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The carrier \u2014 an index, a $cell: indirection, or a bound key."
+        },
+        "targetKey": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The body picked up, addressed the same way."
+        }
+      },
+      "required": [
+        "key",
+        "targetKey"
+      ],
+      "additionalProperties": false,
+      "title": "WorldEffectCarryBody"
+    },
+    "WorldEffectReleaseCarried": {
+      "description": "Releases what a body carries and launches it, in one operation: the target leaves the carry point with the carrier\u0027s own velocity plus Launch, turned by the carrier\u0027s facing. A rigid target takes the sum as its rigid velocity, held to the world\u0027s rigid speed ceiling. A kinematic target takes the launch\u0027s rise along its up as its vertical velocity and its planar part as an overlay riding for LaunchSeconds (the overlay planarImpulse rides), or added to its planar velocity when that is zero. The neutral default, no launch, is the plain release body.release makes. Refused by name, with nothing released, when the body carries nothing, the released pose penetrates geometry or another body, or the launched velocity does not fit.",
+      "properties": {
+        "$type": {
+          "const": "releaseCarried"
+        },
+        "key": {
+          "$ref": "#/$defs/StateChannelRefNonNullable",
+          "description": "The carrier \u2014 an index, a $cell: indirection, or a bound key."
+        },
+        "launch": {
+          "$ref": "#/$defs/DocumentVector3",
+          "description": "The launch velocity in the carrier\u0027s frame (\u002BX right, \u002BY up, \u2212Z forward), in metres a second; null for none.",
+          "default": null
+        },
+        "launchSeconds": {
+          "description": "How long a kinematic target\u0027s planar launch rides, at least zero.",
+          "type": "number",
+          "default": 0
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": false,
+      "title": "WorldEffectReleaseCarried"
+    },
     "WorldFieldWriteOp": {
       "description": "How a transform writes a field cell.",
       "enum": [
@@ -13251,6 +13300,12 @@
         },
         {
           "$ref": "#/$defs/WorldEffectApplyRigidImpulse"
+        },
+        {
+          "$ref": "#/$defs/WorldEffectCarryBody"
+        },
+        {
+          "$ref": "#/$defs/WorldEffectReleaseCarried"
         },
         {
           "$ref": "#/$defs/WorldEffectPaintField"

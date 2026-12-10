@@ -321,6 +321,8 @@ public sealed class RecordingWorldFacts : IStateReader, IWorldFacts {
     public Fact Read(PointerOperand operand) => Unserved();
     /// <inheritdoc/>
     public Fact Read(ContactOperand operand) => Unserved();
+    public Fact Read(StrikeOperand operand) => Unserved();
+    public Fact Read(BodyFiringOperand operand) => Unserved();
     /// <inheritdoc/>
     public Fact Read(NearestOperand operand) => Unserved();
     public Fact Read(IdentityRecordOperand operand) => Unserved();

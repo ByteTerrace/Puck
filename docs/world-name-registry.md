@@ -1500,6 +1500,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress.effects[][applyRigidImpulse].headingKey` | State | Key | Read | `WorldEffect.ApplyRigidImpulse.HeadingKey` |
 | `kits.rows[].actions{*}.onPress.effects[][applyRigidImpulse].magnitudeState` | State | Names | Read | `WorldEffect.ApplyRigidImpulse.MagnitudeState` |
 | `kits.rows[].actions{*}.onPress.effects[][applyRigidImpulse].magnitudeKey` | State | Key | Read | `WorldEffect.ApplyRigidImpulse.MagnitudeKey` |
+| `kits.rows[].actions{*}.onPress.effects[][carryBody].key` | State | Key | Read | `WorldEffect.CarryBody.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][carryBody].targetKey` | State | Key | Read | `WorldEffect.CarryBody.TargetKey` |
+| `kits.rows[].actions{*}.onPress.effects[][releaseCarried].key` | State | Key | Read | `WorldEffect.ReleaseCarried.Key` |
+| `kits.rows[].actions{*}.onPress.effects[][releaseCarried].launch` | State | Binding | Binding | `WorldEffect.ReleaseCarried.Launch` |
 | `kits.rows[].actions{*}.onPress.effects[][paintField].field` | Field | Names | Action | `WorldEffect.PaintField.Field` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertHudPanel].panel.visible[all].predicates[]…` | | | | re-enters `OverlayPredicate` |
 | `kits.rows[].actions{*}.onPress.effects[][upsertHudPanel].panel.visible[any].predicates[]…` | | | | re-enters `OverlayPredicate` |
@@ -2280,6 +2284,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][applyRigidImpulse].headingKey` | State | Key | Read | `WorldEffect.ApplyRigidImpulse.HeadingKey` |
 | `kits.rows[].actions{*}.onRelease.effects[][applyRigidImpulse].magnitudeState` | State | Names | Read | `WorldEffect.ApplyRigidImpulse.MagnitudeState` |
 | `kits.rows[].actions{*}.onRelease.effects[][applyRigidImpulse].magnitudeKey` | State | Key | Read | `WorldEffect.ApplyRigidImpulse.MagnitudeKey` |
+| `kits.rows[].actions{*}.onRelease.effects[][carryBody].key` | State | Key | Read | `WorldEffect.CarryBody.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][carryBody].targetKey` | State | Key | Read | `WorldEffect.CarryBody.TargetKey` |
+| `kits.rows[].actions{*}.onRelease.effects[][releaseCarried].key` | State | Key | Read | `WorldEffect.ReleaseCarried.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][releaseCarried].launch` | State | Binding | Binding | `WorldEffect.ReleaseCarried.Launch` |
 | `kits.rows[].actions{*}.onRelease.effects[][paintField].field` | Field | Names | Action | `WorldEffect.PaintField.Field` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertHudPanel].panel.visible[all].predicates[]…` | | | | re-enters `OverlayPredicate` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertHudPanel].panel.visible[any].predicates[]…` | | | | re-enters `OverlayPredicate` |
@@ -3060,6 +3068,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][applyRigidImpulse].headingKey` | State | Key | Read | `WorldEffect.ApplyRigidImpulse.HeadingKey` |
 | `kits.rows[].actions{*}.onFact[].effects[][applyRigidImpulse].magnitudeState` | State | Names | Read | `WorldEffect.ApplyRigidImpulse.MagnitudeState` |
 | `kits.rows[].actions{*}.onFact[].effects[][applyRigidImpulse].magnitudeKey` | State | Key | Read | `WorldEffect.ApplyRigidImpulse.MagnitudeKey` |
+| `kits.rows[].actions{*}.onFact[].effects[][carryBody].key` | State | Key | Read | `WorldEffect.CarryBody.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][carryBody].targetKey` | State | Key | Read | `WorldEffect.CarryBody.TargetKey` |
+| `kits.rows[].actions{*}.onFact[].effects[][releaseCarried].key` | State | Key | Read | `WorldEffect.ReleaseCarried.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][releaseCarried].launch` | State | Binding | Binding | `WorldEffect.ReleaseCarried.Launch` |
 | `kits.rows[].actions{*}.onFact[].effects[][paintField].field` | Field | Names | Action | `WorldEffect.PaintField.Field` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertHudPanel].panel.visible[all].predicates[]…` | | | | re-enters `OverlayPredicate` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertHudPanel].panel.visible[any].predicates[]…` | | | | re-enters `OverlayPredicate` |
@@ -4603,6 +4615,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][applyRigidImpulse].headingKey` | State | Key | Read | `WorldEffect.ApplyRigidImpulse.HeadingKey` |
 | `rules[].effects[][applyRigidImpulse].magnitudeState` | State | Names | Read | `WorldEffect.ApplyRigidImpulse.MagnitudeState` |
 | `rules[].effects[][applyRigidImpulse].magnitudeKey` | State | Key | Read | `WorldEffect.ApplyRigidImpulse.MagnitudeKey` |
+| `rules[].effects[][carryBody].key` | State | Key | Read | `WorldEffect.CarryBody.Key` |
+| `rules[].effects[][carryBody].targetKey` | State | Key | Read | `WorldEffect.CarryBody.TargetKey` |
+| `rules[].effects[][releaseCarried].key` | State | Key | Read | `WorldEffect.ReleaseCarried.Key` |
+| `rules[].effects[][releaseCarried].launch` | State | Binding | Binding | `WorldEffect.ReleaseCarried.Launch` |
 | `rules[].effects[][paintField].field` | Field | Names | Action | `WorldEffect.PaintField.Field` |
 | `rules[].effects[][upsertHudPanel].panel.visible[all].predicates[]…` | | | | re-enters `OverlayPredicate` |
 | `rules[].effects[][upsertHudPanel].panel.visible[any].predicates[]…` | | | | re-enters `OverlayPredicate` |
@@ -5401,6 +5417,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][applyRigidImpulse].headingKey` | State | Key | Read | `WorldEffect.ApplyRigidImpulse.HeadingKey` |
 | `rules[].decision.options[].effects[][applyRigidImpulse].magnitudeState` | State | Names | Read | `WorldEffect.ApplyRigidImpulse.MagnitudeState` |
 | `rules[].decision.options[].effects[][applyRigidImpulse].magnitudeKey` | State | Key | Read | `WorldEffect.ApplyRigidImpulse.MagnitudeKey` |
+| `rules[].decision.options[].effects[][carryBody].key` | State | Key | Read | `WorldEffect.CarryBody.Key` |
+| `rules[].decision.options[].effects[][carryBody].targetKey` | State | Key | Read | `WorldEffect.CarryBody.TargetKey` |
+| `rules[].decision.options[].effects[][releaseCarried].key` | State | Key | Read | `WorldEffect.ReleaseCarried.Key` |
+| `rules[].decision.options[].effects[][releaseCarried].launch` | State | Binding | Binding | `WorldEffect.ReleaseCarried.Launch` |
 | `rules[].decision.options[].effects[][paintField].field` | Field | Names | Action | `WorldEffect.PaintField.Field` |
 | `rules[].decision.options[].effects[][upsertHudPanel].panel.visible[all].predicates[]…` | | | | re-enters `OverlayPredicate` |
 | `rules[].decision.options[].effects[][upsertHudPanel].panel.visible[any].predicates[]…` | | | | re-enters `OverlayPredicate` |
@@ -6222,6 +6242,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][applyRigidImpulse].headingKey` | State | Key | Read | `WorldEffect.ApplyRigidImpulse.HeadingKey` |
 | `rules[].decision.onNoChoice[][applyRigidImpulse].magnitudeState` | State | Names | Read | `WorldEffect.ApplyRigidImpulse.MagnitudeState` |
 | `rules[].decision.onNoChoice[][applyRigidImpulse].magnitudeKey` | State | Key | Read | `WorldEffect.ApplyRigidImpulse.MagnitudeKey` |
+| `rules[].decision.onNoChoice[][carryBody].key` | State | Key | Read | `WorldEffect.CarryBody.Key` |
+| `rules[].decision.onNoChoice[][carryBody].targetKey` | State | Key | Read | `WorldEffect.CarryBody.TargetKey` |
+| `rules[].decision.onNoChoice[][releaseCarried].key` | State | Key | Read | `WorldEffect.ReleaseCarried.Key` |
+| `rules[].decision.onNoChoice[][releaseCarried].launch` | State | Binding | Binding | `WorldEffect.ReleaseCarried.Launch` |
 | `rules[].decision.onNoChoice[][paintField].field` | Field | Names | Action | `WorldEffect.PaintField.Field` |
 | `rules[].decision.onNoChoice[][upsertHudPanel].panel.visible[all].predicates[]…` | | | | re-enters `OverlayPredicate` |
 | `rules[].decision.onNoChoice[][upsertHudPanel].panel.visible[any].predicates[]…` | | | | re-enters `OverlayPredicate` |
@@ -6985,6 +7009,10 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][applyRigidImpulse].headingKey` | State | Key | Read | `WorldEffect.ApplyRigidImpulse.HeadingKey` |
 | `interactions.interactions[].effects[][applyRigidImpulse].magnitudeState` | State | Names | Read | `WorldEffect.ApplyRigidImpulse.MagnitudeState` |
 | `interactions.interactions[].effects[][applyRigidImpulse].magnitudeKey` | State | Key | Read | `WorldEffect.ApplyRigidImpulse.MagnitudeKey` |
+| `interactions.interactions[].effects[][carryBody].key` | State | Key | Read | `WorldEffect.CarryBody.Key` |
+| `interactions.interactions[].effects[][carryBody].targetKey` | State | Key | Read | `WorldEffect.CarryBody.TargetKey` |
+| `interactions.interactions[].effects[][releaseCarried].key` | State | Key | Read | `WorldEffect.ReleaseCarried.Key` |
+| `interactions.interactions[].effects[][releaseCarried].launch` | State | Binding | Binding | `WorldEffect.ReleaseCarried.Launch` |
 | `interactions.interactions[].effects[][paintField].field` | Field | Names | Action | `WorldEffect.PaintField.Field` |
 | `interactions.interactions[].effects[][upsertHudPanel].panel.visible[all].predicates[]…` | | | | re-enters `OverlayPredicate` |
 | `interactions.interactions[].effects[][upsertHudPanel].panel.visible[any].predicates[]…` | | | | re-enters `OverlayPredicate` |

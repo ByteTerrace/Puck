@@ -168,6 +168,13 @@ public sealed class WorldInputCatalog {
     private WorldInputSelector[] m_selectors = [];
     private CompiledWorldInputPattern[] m_patterns = [];
 
+    /// <summary>Gets the recorded time a press is judged at (<see cref="WorldInputHistory.Judgement"/>): its capture, or
+    /// the start of the interval that admitted it.</summary>
+    public WorldInputJudgement Judgement { get; private set; }
+    /// <summary>Gets how far, in seconds, a claimed capture may stand behind the start of the interval that admits it
+    /// (<see cref="WorldInputHistory.MaximumLatenessSeconds"/>).</summary>
+    public Puck.Maths.FixedQ4816 Lateness { get; private set; }
+
     /// <summary>Compiles one document's catalog and finite selector proofs once.</summary>
     public static WorldInputCatalog For(WorldDefinition definition) => Catalogs.GetValue(definition, static row => {
         var catalog = Compile(declarations: row.Channels, modes: row.InputModes);
@@ -181,6 +188,8 @@ public sealed class WorldInputCatalog {
         }
         catalog.m_selectors = catalog.m_families.Select(selector: family => WorldInputSelector.Compile(definition: row, family: family)).ToArray();
         catalog.m_patterns = CompiledWorldInputPattern.Compile(catalog, (row.InputHistory ?? new()), (row.InputPatterns ?? []));
+        catalog.Judgement = (row.InputHistory ?? new()).Judgement;
+        catalog.Lateness = Puck.Maths.FixedQ4816.Parse(s: (row.InputHistory?.MaximumLatenessSeconds ?? 0m).ToString(provider: System.Globalization.CultureInfo.InvariantCulture), provider: System.Globalization.CultureInfo.InvariantCulture);
         var defaults = catalog.m_selectors.Select(selector: static selector => selector.Default).ToArray();
 
         if (!catalog.TryGetMapping(mapping: out var mapping, states: defaults)) { throw Invalid(message: "inputModes: the default tuple is forbidden by combinations"); }

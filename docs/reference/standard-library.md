@@ -210,6 +210,33 @@ Values: `rigidSettling`, `overlapSensing`, `bodyCollision`.
 
 Values: `colorHexDigits`.
 
+## combat/gems.puck
+
+| Declaration | What it does |
+|---|---|
+| `gemBody(pad, prototype, look)` | The stone of 'pad': the pool's body for it, wearing 'prototype' under 'look'. |
+| `combatGems(fighters, pads, prototype, base, powered, look = prototype, kit = "combatGem", need = 3, seconds = 12, bonus = 6)` | A gem economy of 'fighters' bodies over 'pads' (each '{ id, at }'), the stones wearing the creation 'prototype' under 'look'. |
+
+Values: `gemRows`, `gemReachRadius`, `gemReachHeight`, `gemSettle`.
+
+## combat/match.puck
+
+| Declaration | What it does |
+|---|---|
+| `combatHit(name, damage, push, stop = 0.1)` | One fighter's hit: the strike 'name' (a kit action's 'strike') takes 'damage' and shoves 'push' metres a second for a quarter of a second; the struck body freezes for 'stop' seconds. |
+| `combatMatch(fighters, spawns, hits, health = 100, wins = 2)` | The rows and rules of a match of 'fighters' bodies, the first body indices. |
+
+Values: `combatPause`, `combatDownSeconds`.
+
+## combat/props.puck
+
+| Declaration | What it does |
+|---|---|
+| `combatWeapon(fighters, id, at, prototype, look = prototype, kit = "combatWeapon", seconds = 10, bonus = 4, respawn = 8)` | A weapon of the creation 'prototype' (under 'look') standing at 'at' among 'fighters' fighters. |
+| `combatProp(fighters, id, kick = 8.0)` | The rigid body of the placement 'id' thrown by a strike that meets it: 'kick' newton seconds along the striker's facing. |
+
+Values: `weaponRows`, `weaponReachRadius`, `weaponReachHeight`.
+
 ## companion-roster.puck
 
 | Declaration | What it does |

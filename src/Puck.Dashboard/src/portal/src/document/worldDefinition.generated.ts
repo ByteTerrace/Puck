@@ -351,7 +351,7 @@ export type WorldDefinition = {
 /**
  * An authored effect row a rule fires when its gate holds. The arms declared here are the ones this library owns — every one addresses a state row and nothing else; a document project appends its own derived arms (a participant's kinematics, a presentation cue, a whole-row document upsert) through its own rule vocabulary (RuleVocabulary.ExtendJson) rather than by editing this list.
  */
-export type ActionEffect = ActionEffectSetState | ActionEffectAddState | ActionEffectPushState | ActionEffectTransformState | ActionEffectGenerate | ActionEffectRemoveStateCell | ActionEffectScheduleState | ActionEffectTransaction | ActionEffectIf | ActionEffectClaim | ActionEffectRelease | ActionEffectForEachPool | ActionEffectClaimPair | ActionEffectRewindGroup | WorldEffectConsumeInput | WorldEffectSetVerticalVelocity | WorldEffectScaleVerticalVelocity | WorldEffectPlanarImpulse | WorldEffectTimedMove | WorldEffectStrike | WorldEffectStartTimer | WorldEffectDesignate | WorldEffectEmitCue | WorldEffectApplyRigidImpulse | WorldEffectPaintField | WorldEffectUpsertHudPanel | WorldEffectRemoveHudPanel | WorldEffectUpsertPlacement | WorldEffectAimPlace | WorldEffectAimRemove | WorldEffectAimMove | WorldEffectEditState | WorldEffectRemovePlacement | WorldEffectSave | WorldEffectPoseCell | WorldEffectPose | WorldEffectSetIdentityFact | WorldEffectClaimIdentityRecord | WorldEffectClaimIdentityPair | WorldEffectSetIdentityRecord | WorldEffectReleaseIdentityRecord | WorldEffectSetBodyState | WorldEffectHoldProducer | WorldEffectReleaseProducer | null;
+export type ActionEffect = ActionEffectSetState | ActionEffectAddState | ActionEffectPushState | ActionEffectTransformState | ActionEffectGenerate | ActionEffectRemoveStateCell | ActionEffectScheduleState | ActionEffectTransaction | ActionEffectIf | ActionEffectClaim | ActionEffectRelease | ActionEffectForEachPool | ActionEffectClaimPair | ActionEffectRewindGroup | WorldEffectConsumeInput | WorldEffectSetVerticalVelocity | WorldEffectScaleVerticalVelocity | WorldEffectPlanarImpulse | WorldEffectTimedMove | WorldEffectStrike | WorldEffectStartTimer | WorldEffectDesignate | WorldEffectEmitCue | WorldEffectApplyRigidImpulse | WorldEffectCarryBody | WorldEffectReleaseCarried | WorldEffectPaintField | WorldEffectUpsertHudPanel | WorldEffectRemoveHudPanel | WorldEffectUpsertPlacement | WorldEffectAimPlace | WorldEffectAimRemove | WorldEffectAimMove | WorldEffectEditState | WorldEffectRemovePlacement | WorldEffectSave | WorldEffectPoseCell | WorldEffectPose | WorldEffectSetIdentityFact | WorldEffectClaimIdentityRecord | WorldEffectClaimIdentityPair | WorldEffectSetIdentityRecord | WorldEffectReleaseIdentityRecord | WorldEffectSetBodyState | WorldEffectHoldProducer | WorldEffectReleaseProducer | null;
 
 /**
  * Adds to a named state cell — the same shape as SetState, here the source is the addend rather than the replacement.
@@ -8876,6 +8876,21 @@ export type WorldEffectApplyRigidImpulse = {
 };
 
 /**
+ * Begins a carry: the body Key names picks up the body TargetKey names, by the relationship body.carry begins (WorldPopulation.TryBeginCarry). The carrier's kit authors a carry facet, the target has a collider and stands within the carrier's reach, and neither is already a party to a carry. A rigid target weighs its mass against the carrier's ceiling; a kinematic one (a walker) weighs nothing against it. While carried, the target follows the carrier's carry point and takes no step of its own. Refused by name when any of that does not hold, so the firing applies none of its effects.
+ */
+export type WorldEffectCarryBody = {
+  $type?: "carryBody";
+  /**
+   * The carrier — an index, a $cell: indirection, or a bound key.
+   */
+  key: StateChannelRefNonNullable;
+  /**
+   * The body picked up, addressed the same way.
+   */
+  targetKey: StateChannelRefNonNullable;
+};
+
+/**
  * Claims a pair joining two live instances of an identity's pools (a link between two notes, a tag on a note) and writes its fields, as ClaimIdentityRecord claims an instance.
  */
 export type WorldEffectClaimIdentityPair = {
@@ -9128,6 +9143,25 @@ export type WorldEffectPoseCell = {
    * The placement whose composed frame the topology's cells and Offset are read in, or null for the world: the cell centre plus the offset is turned by the frame's yaw, scaled by its scale and added to its position, so a topology authored beside a group of rows under one root placement moves and turns with that root. placement:$each names the placement whose id is the swept key, read when the effect fires, so one topology authored in a placement's own frame poses every swept body about the row that placed it (each station's cards about their own station).
    */
   frame?: string | null;
+};
+
+/**
+ * Releases what a body carries and launches it, in one operation: the target leaves the carry point with the carrier's own velocity plus Launch, turned by the carrier's facing. A rigid target takes the sum as its rigid velocity, held to the world's rigid speed ceiling. A kinematic target takes the launch's rise along its up as its vertical velocity and its planar part as an overlay riding for LaunchSeconds (the overlay planarImpulse rides), or added to its planar velocity when that is zero. The neutral default, no launch, is the plain release body.release makes. Refused by name, with nothing released, when the body carries nothing, the released pose penetrates geometry or another body, or the launched velocity does not fit.
+ */
+export type WorldEffectReleaseCarried = {
+  $type?: "releaseCarried";
+  /**
+   * The carrier — an index, a $cell: indirection, or a bound key.
+   */
+  key: StateChannelRefNonNullable;
+  /**
+   * The launch velocity in the carrier's frame (+X right, +Y up, −Z forward), in metres a second; null for none.
+   */
+  launch?: DocumentVector3;
+  /**
+   * How long a kinematic target's planar launch rides, at least zero.
+   */
+  launchSeconds?: number;
 };
 
 /**

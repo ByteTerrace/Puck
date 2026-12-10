@@ -1,0 +1,37 @@
+// Fighting: the keys a fighter's moves are bound to (../fighting/moves.puck), beside the on-foot page's walk, jump and
+// sprint. A library: it hands its importers one function and emits no document.
+//
+// `fightingControls()` is a binding overlay row adding the fighting channels (../fighting/fighting.puck declares them)
+// to the resting page of the default group, so a fighter walks on WASD and fights under the right hand: J the light
+// strike, K the heavy strike, L the evade, U the grab and, with a fighter held, the throw, and I the guard. A world lists
+// it in its `bindingOverlays` after the on-foot row and refines an entry by overlay id, page id and source.
+//
+//   import "../standard/contexts/fighting"
+//   bindingOverlays [fightingControls()]
+
+function fightingControls() = {
+  id: "fighting"
+  document {
+    version: "puck.input.bindings.v1"
+    modifiers []
+    chords [
+      {
+        chord []
+        group: "play"
+        page {
+          id: "base"
+          label: "Move"
+          entries [
+            { channel: "strikeLight", id: "strikeLight", label: "Light", scale: 1, sources ["keyboard.j"] }
+            { channel: "strikeHeavy", id: "strikeHeavy", label: "Heavy", scale: 1, sources ["keyboard.k"] }
+            { channel: "evade", id: "evade", label: "Evade", scale: 1, sources ["keyboard.l"] }
+            // One button grabs with empty hands and throws with full ones: each move's gate reads the holding register.
+            { channel: "grab", id: "grab", label: "Grab", scale: 1, sources ["keyboard.u"] }
+            { channel: "throw", id: "throw", label: "Throw", scale: 1, sources ["keyboard.u"] }
+            { channel: "guard", id: "guard", label: "Guard", scale: 1, sources ["keyboard.i"] }
+          ]
+        }
+      }
+    ]
+  }
+}

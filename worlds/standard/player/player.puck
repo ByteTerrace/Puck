@@ -133,7 +133,8 @@ function formFacing(form) = first(
 // The kit a form wears: its capsule standing `height` tall from the ground on spheres of `radius`, the standard walk
 // with its pace and step, every action's holds ahead of the ground and fall rows (in the order the actions list them),
 // every action's shaping ahead of the walk's own, and every action's programs. `bodyContact` is how its bodies meet
-// other bodies (`Solid` pushes two solid bodies apart, `Overlap` lets them stand inside one another).
+// other bodies (`Solid` pushes two solid bodies apart, `Overlap` lets them stand inside one another). A form that
+// carries a `carry` facet (../fighting/moves.puck's `fighterForm`) gives it to its kit, so its body can hold another.
 template playerKit(form, bodyContact = "Solid") {
   kits [
     {
@@ -141,6 +142,7 @@ template playerKit(form, bodyContact = "Solid") {
       bodyContact: bodyContact
       bodyMotionProgram: "walk"
       collider: capsule(endpoint: [0, (form.height - (2 * form.radius)), 0], radius: form.radius)
+      carry: (isAbsent(form.carry) ? null : form.carry)
       mass: 0
       motion: walkerMotion with {
         holds: concat(
