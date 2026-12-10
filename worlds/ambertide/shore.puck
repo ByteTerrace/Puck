@@ -99,22 +99,49 @@ let shoreBar = shoreTurned({ label: "bar", at [1, 2], half [8, 5.5], turn: -24, 
 // round a shoal before it covers it, so the waterline runs in curves and a shoal stands as an island for part of the
 // flood; the tallest stay dry at an ordinary high water and only the king tide takes them.
 let shoreShoalDeep = 1.2
+// The drawn landforms. The two headlands, their ramps, the bar and the channel are placed by hand, since they are the
+// match's fairness; everything else on the pan is drawn from `shoreSeed`, so another seed is another shore. A draw is a
+// point on the pan, taken in the half of the shore on one side of the line through its middle; each draw that lands on
+// open pan stands twice, at its place and at the place across the middle from it, so neither court is favoured.
+function shoreOpenPan(x, z, margin) = (absolute(x) < (shoreHalf - 7)) and
+  (absolute(z) < (shoreHalf - 7)) and
+  not any(
+    concat(shoreHeadlands, [shoreBar]),
+    land => shoreShare(land, [(land.half[0] + shoreApron + margin), (land.half[1] + shoreApron + margin)], 4, x, z) < 1
+  ) and
+  not any(shoreRamps, ramp => hypotenuse((x - ramp.to[0]), (z - ramp.to[2])) < (ramp.halfWidth + 3 + margin)) and
+  not any(shoreChannelCourse, point => hypotenuse((x - point[0]), (z - point[2])) < (5 + margin))
+function shoreDraw(stream, i) = let x = ((shoreUnit(stream, (i * 2)) * 84) - 42) in
+let z = ((shoreUnit(stream, ((i * 2) + 1)) * 84) - 42) in
+((x + z) < 0) ? [(0 - x), (0 - z)] : [x, z]
+// The first `count` of a stream's draws that land on open pan with `margin` metres to spare and stand at least
+// `apart` from every draw kept before them and from where each of those stands again across the middle.
+function shoreDraws(stream, tries, count, margin, apart) = reduce(
+  filter(map(range(0, tries), i => shoreDraw(stream, i)), p => shoreOpenPan(p[0], p[1], margin)),
+  [],
+  (kept, p) => ((length(kept) < count) and
+    not any(
+      kept,
+      q => minimum(hypotenuse((p[0] - q[0]), (p[1] - q[1])), hypotenuse((p[0] + q[0]), (p[1] + q[1]))) < apart
+    ) and
+    (hypotenuse(p[0], p[1]) > (apart / 2))) ? concat(kept, [p]) : kept
+)
+// Both places a draw stands at, as [x, z, which draw, which side].
+function shoreMirrored(draws) = flatMap(
+  range(0, length(draws)),
+  i => [[draws[i][0], draws[i][1], i, 0], [(0 - draws[i][0]), (0 - draws[i][1]), i, 1]]
+)
 let shoreShoals = map(
-  [
-    { label: "shoal-1", at [30, 36], half [9, 5], turn: 20, top: 0.42 }
-    { label: "shoal-2", at [14, 40], half [7, 4], turn: -15, top: 0.3 }
-    { label: "shoal-3", at [40, 20], half [6, 8], turn: 10, top: 0.34 }
-    { label: "shoal-4", at [20, 14], half [8, 4.5], turn: 35, top: 0.4 }
-    { label: "shoal-5", at [6, 24], half [6, 3.5], turn: 50, top: 0.28 }
-    { label: "shoal-6", at [38, 42], half [5, 3], turn: -40, top: 0.24 }
-    { label: "shoal-7", at [-30, -36], half [9, 5], turn: 20, top: 0.42 }
-    { label: "shoal-8", at [-14, -40], half [7, 4], turn: -15, top: 0.3 }
-    { label: "shoal-9", at [-40, -20], half [6, 8], turn: 10, top: 0.34 }
-    { label: "shoal-10", at [-26, -22], half [8, 4.5], turn: 35, top: 0.4 }
-    { label: "shoal-11", at [8, -14], half [6, 3.5], turn: 50, top: 0.28 }
-    { label: "shoal-12", at [-38, -42], half [5, 3], turn: -40, top: 0.24 }
-  ],
-  shoal => shoreTurned(shoal)
+  shoreMirrored(shoreDraws(301, 160, 6, 2, 11)),
+  p => shoreTurned(
+    {
+      label: $"shoal-{p[2]}-{p[3]}"
+      at [p[0], p[1]]
+      half [(5 + (4 * shoreUnit(311, p[2]))), (3 + (3 * shoreUnit(313, p[2])))]
+      turn: ((180 * shoreUnit(317, p[2])) - 90)
+      top: (0.24 + (0.2 * shoreUnit(319, p[2])))
+    }
+  )
 )
 // The ways up: each a graded ramp from a point on a headland's top down to a point on the flats, `halfWidth` to each
 // side.
@@ -153,12 +180,14 @@ let ahead = (shoreChannelCourse[minimum((i + 1), last)] - shoreChannelCourse[max
 }
 let shoreChannel = map(filter(range(0, length(shoreChannelCourse)), i => not shoreAtFord(i)), i => shoreChannelCut(i))
 // Pools the ebb leaves standing in the sand.
-let shorePools = [
-  { label: "pool-1", at [-6, -24], radii [3.2, 2.4] }
-  { label: "pool-2", at [14, 2], radii [2.6, 3.4] }
-  { label: "pool-3", at [-22, -2], radii [2.2, 2.2] }
-  { label: "pool-4", at [10, 33], radii [3, 2] }
-]
+let shorePools = map(
+  shoreMirrored(shoreDraws(401, 90, 3, 2, 12)),
+  p => {
+    label: $"pool-{p[2]}-{p[3]}"
+    at [p[0], p[1]]
+    radii [(2.1 + (1.4 * shoreUnit(411, p[2]))), (2.1 + (1.4 * shoreUnit(413, p[2])))]
+  }
+)
 
 // A ramp's slab: a rounded slab whose top runs from `from` down to `to` and on under the sand, so the way rises out of
 // the flats with no lip and its sides roll off into them.
@@ -182,7 +211,9 @@ let shoreRampSlabs = map(shoreRamps, ramp => shoreRampSlab(ramp))
 // outcrops are blocks set round its edge, each seeded by its place: some low in the scarp's face, some standing over
 // the cap as tors. None stands in a ramp's mouth.
 let shoreOutcropsEach = 9
-function shoreUnit(seed, i) = floorModulo(hash(seed, i), 1000) / 1000
+// The map's seed, and a draw from it in 0 to 1: `stream` names what is being drawn and `i` which of them.
+let shoreSeed = 11
+function shoreUnit(stream, i) = floorModulo(hash(((shoreSeed * 7919) + stream), i), 1000) / 1000
 function shoreEdgePoint(land, t) = let c = cosine(t * 1rad) in
 let s = sine(t * 1rad) in
 let x = (land.half[0] * sign(c) * power(absolute(c), 0.25)) in
@@ -287,15 +318,30 @@ let shoreColumns = filter(
 // Every mass of rock that stands on a headland's edge: the tors and the colonnade.
 let shoreRocks = concat(shoreOutcrops, shoreColumns)
 // The stacks: where each stands on the flats, how tall and how thick.
-let shoreStacks = [
-  { label: "stack-1", at [-8, -30], height: 4.2, girth: 1.9, lean: 0.4 }
-  { label: "stack-2", at [-4, -33], height: 2.6, girth: 1.5, lean: -0.3 }
-  { label: "stack-3", at [20, 6], height: 3.4, girth: 1.7, lean: 0.3 }
-  { label: "stack-4", at [-30, -8], height: 3, girth: 1.6, lean: -0.4 }
-  { label: "stack-5", at [8, -16], height: 2.2, girth: 1.4, lean: 0.2 }
-  { label: "stack-6", at [-14, 40], height: 2.8, girth: 1.6, lean: 0.35 }
-  { label: "stack-7", at [36, 14], height: 3.6, girth: 1.8, lean: -0.25 }
-]
+let shoreStacks = map(
+  shoreMirrored(shoreDraws(501, 90, 4, 2, 9)),
+  p => {
+    label: $"stack-{p[2]}-{p[3]}"
+    at [p[0], p[1]]
+    height: (2.2 + (2.2 * shoreUnit(511, p[2])))
+    girth: (1.4 + (0.5 * shoreUnit(513, p[2])))
+    lean: ((0.8 * shoreUnit(517, p[2])) - 0.4)
+  }
+)
+// The amber fields, as [x, z] on the grid: one a little way out from each court's first ramp, and two pairs drawn on the
+// open pan, each pair standing across the shore's middle from one another. A game leaves its amber round these.
+function shoreCellOfPoint(x, z) = [floor((x + shoreHalf) / shoreCell), floor((z + shoreHalf) / shoreCell)]
+let shoreAmberSites = concat(
+  map(
+    [shoreRamps[0], shoreRamps[2]],
+    ramp => let run = hypotenuse((ramp.to[0] - ramp.from[0]), (ramp.to[2] - ramp.from[2])) in
+    shoreCellOfPoint(
+      (ramp.to[0] + ((ramp.to[0] - ramp.from[0]) / run * 9)),
+      (ramp.to[2] + ((ramp.to[2] - ramp.from[2]) / run * 9))
+    )
+  ),
+  map(shoreMirrored(shoreDraws(601, 90, 2, 6, 22)), p => shoreCellOfPoint(p[0], p[1]))
+)
 // A stack: three stages of rock from the sand to its height, each narrower than the one under it and turned on it.
 function shoreStack(stack) = map(
   range(0, 3),
@@ -498,7 +544,7 @@ let shoreBands = [
     altitudeWidth: 0.08
   )
   terrainBand(
-    "#B98C82",
+    "#D9C0BA",
     amount: 0.85,
     slope: [0 - terrainOpen, 24],
     slopeWidth: 5,
@@ -986,7 +1032,8 @@ function shoreCrystalProgram() = {
   density: max(
     terrainBandScatterDensity(shoreWrackBand, breakup: shoreBreakup) * shoreClumps(0.2, 57),
     terrainBandScatterDensity(shoreFlatsBand, breakup: shoreBreakup) *
-      smoothstep(0.35, 0.6, lattice(surface.position * 0.07, 57))
+      0.45 *
+      smoothstep(0.42, 0.66, lattice(surface.position * 0.07, 57))
   )
   scale: 0.7 + 0.8 * scatterRandom(1)
 }
