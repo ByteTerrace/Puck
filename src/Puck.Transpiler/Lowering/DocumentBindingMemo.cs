@@ -13,6 +13,18 @@ internal sealed class DocumentBindingMemo {
     private DocumentBindingKey m_key;
     private DocumentBindingValue m_value;
     private Dictionary<DocumentBindingKey, DocumentBindingValue>? m_more;
+    // Each let's closing into places of a kind (DocumentWritten), by its expression: kept beside its value, under the
+    // same scope rules, so it is shared by the same readers.
+    private Dictionary<ByReference<ExpressionNode>, DocumentWritten>? m_written;
+
+    public DocumentWritten? WrittenOf(ExpressionNode expression) => ((m_written?.TryGetValue(key: expression, value: out var written) == true) ? written : null);
+    public DocumentWritten Written(ExpressionNode expression, string name, long serial, DocumentScope scope) {
+        if ((m_written ??= new()).TryGetValue(key: expression, value: out var written)) { return written; }
+        written = new DocumentWritten(expression: expression, name: name, path: string.Empty, scope: scope, serial: serial);
+        if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofInsertion(table: m_written, key: new ByReference<ExpressionNode>(value: expression)); }
+        m_written[expression] = written;
+        return written;
+    }
 
     public bool TryGetValue(DocumentBindingKey key, out DocumentBindingValue value) {
         if ((m_value.Height.Bindings != 0) && (m_key == key)) {

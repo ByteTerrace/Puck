@@ -420,6 +420,7 @@ public static partial class DocumentBuiltins {
     // running array each step: an array the lambda yields is spliced in, anything else is one item.
     private static JsonNode? FlatMap(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         if (!TryReadOperand(
+            array: out _,
             args: args,
             call: call,
             expected: 2,
@@ -502,6 +503,7 @@ public static partial class DocumentBuiltins {
     }
     private static JsonNode? Filter(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         if (!TryReadOperand(
+            array: out _,
             args: args,
             call: call,
             expected: 2,
@@ -544,6 +546,7 @@ public static partial class DocumentBuiltins {
 
     private static JsonNode? GroupBy(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         if (!TryReadOperand(
+            array: out _,
             args: args,
             call: call,
             expected: 2,
@@ -657,17 +660,29 @@ public static partial class DocumentBuiltins {
         return scalars;
     }
     private static JsonNode? Map(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
-        if (!TryReadOperand(
-            args: args,
-            call: call,
-            expected: 2,
-            fieldKey: fieldKey,
-            lambda: out var lambda,
-            owned: out var sourceOwned,
-            scope: scope,
-            source: out var source
-        )) {
-            return null;
+        // A let's own `map`, evaluated for the let's value at no position, lists the let's elements for its closing into
+        // places of a kind as it goes (DocumentWritten), as the closing would list them: each element is evaluated in the
+        // scope it is closed in, and the closing takes the leaves this evaluation found there rather than evaluating them
+        // again.
+        var listing = (((fieldKey is null) && (scope.WrittenOf(expression: call) is { Listed: false } written) &&
+            (DocumentLowering.MemberContext(scope: scope) is null) && !DocumentLowering.HasValueLocation(scope: scope)) ? written : null);
+        JsonArray? source;
+        LambdaExpressionNode? lambda;
+        bool array;
+        DocumentDepth height = default;
+
+        if (listing is null) {
+            if (!TryReadOperand(array: out array, args: args, call: call, expected: 2, fieldKey: fieldKey, lambda: out lambda, owned: out _, scope: scope, source: out source)) {
+                return null;
+            }
+        } else {
+            using var measured = scope.Budget.MeasureHeight();
+
+            if (!TryReadOperand(array: out array, args: args, call: call, expected: 2, fieldKey: fieldKey, lambda: out lambda, owned: out _, scope: scope, source: out source)) {
+                return null;
+            }
+            // The list's own evaluation as the let's closing lists it: the collection, and the list read inside it.
+            height = (measured.Height + new DocumentDepth(Evaluation: 1, Expansion: 0, Bindings: 0));
         }
 
         if (lambda!.Parameters.Count is < 1 or > 2) {
@@ -679,19 +694,36 @@ public static partial class DocumentBuiltins {
         }
 
         var items = new JsonNode?[source!.Count];
+        var elements = (((listing is not null) && array && ((lambda.Parameters.Count == 1) || (lambda.Parameters[0] != lambda.Parameters[1])))
+            ? new DocumentLowering.WrittenElement[items.Length]
+            : null);
 
         for (var index = 0; (index < items.Length); ++index) {
-            var mapped = ApplyOwnedIndexed(
-                lambda: lambda,
-                scope: scope,
-                fieldKey: fieldKey,
-                first: source[index],
-                index: index,
-                owned: out var owned
-            );
+            JsonNode? mapped;
+            bool owned;
+
+            if (elements is null) {
+                mapped = ApplyOwnedIndexed(
+                    lambda: lambda,
+                    scope: scope,
+                    fieldKey: fieldKey,
+                    first: source[index],
+                    index: index,
+                    owned: out owned
+                );
+            } else {
+                var applied = AppliedIndexed(first: source[index], index: index, lambda: lambda, scope: scope);
+                var key = index.ToString(provider: System.Globalization.CultureInfo.InvariantCulture);
+
+                applied.Written = new DocumentWritten(expression: lambda.Body, key: key, name: listing!.Name, path: DocumentWritten.Child(key: key, path: listing.Path),
+                    scope: applied, serial: listing.Serial, taps: true);
+                elements[index] = new DocumentLowering.WrittenElement(Expression: lambda.Body, Key: key, Scope: applied);
+                mapped = DocumentLowering.Evaluate(expr: lambda.Body, fieldKey: fieldKey, owned: out owned, scope: applied);
+            }
 
             items[index] = scope.Budget.Take(owned: owned, span: call.Span, value: mapped);
         }
+        if (elements is not null) { listing!.SetElements(array: true, elements: elements, height: height); }
 
         return new JsonArray(items: items);
     }
@@ -1006,11 +1038,13 @@ public static partial class DocumentBuiltins {
         string? fieldKey,
         out JsonArray? source,
         out bool owned,
-        out LambdaExpressionNode? lambda
+        out LambdaExpressionNode? lambda,
+        out bool array
     ) {
         source = null;
         owned = false;
         lambda = null;
+        array = false;
 
         if (args.Count != expected) {
             Refuse(
@@ -1049,7 +1083,8 @@ public static partial class DocumentBuiltins {
             span: call.Span
         );
         source = arr;
-        owned = read || value is not JsonArray;
+        array = (value is JsonArray);
+        owned = read || !array;
         lambda = written;
 
         return true;

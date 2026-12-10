@@ -464,7 +464,7 @@ public static partial class WorldDocumentEmitter {
                     kind: table.Kind,
                     scope: sourceScope,
                     // An element written as its own expression lands in the row's kind as the cell written there would.
-                    value: (ownExpression ? KindedValue(expr: source, kind: table.Kind, scope: sourceScope) : value)
+                    value: (ownExpression ? KindedValue(expr: source, kind: table.Kind, lowered: value, scope: sourceScope) : value)
                 )),
             });
         }
