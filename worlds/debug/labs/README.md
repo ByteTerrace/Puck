@@ -301,6 +301,26 @@ menu. Each subject is judged by `world.view.camera` while it moves: the eye move
 with what it rides, never standing at the world origin or the thing's resting
 place. Places: `start`, where the seats boot.
 
+### Group framing
+
+[group-framing.puck](group-framing.puck): the standard's shared-screen camera
+(`groupCamera`, [camera.puck](../../standard/camera.puck)) holding four bodies
+in one view, on the stage. The Moth and three fighters that stand where they are
+put are one group; `group-frame` rides its centroid at a fixed heading and its
+`fitGroup` op stands the eye back, each frame, by the exact distance at which
+every body's whole collision volume (its girth at its live scale, plus half a
+metre) lies inside the frustum at the view's own aspect. `group-frame-lens` caps
+that distance at 18 m and opens the lens up to 1.7 rad to hold what the distance
+cannot. `view.override camera group-frame` shows it and `view.override camera
+auto` returns. Move one body far from the other three with
+`body.pose <x> <y> <z> 0 0 0 <body>` and watch the frame: it opens at once, so the
+far body is never outside it, and closes slowly (0.6 of its size a second) as the
+body returns. What to read: `world.view.camera` (the eye and aim point move so
+the group's extent stays centred, the distance grows with the far body, the field
+of view stays 0.9 rad on `group-frame` and widens only past 18 m on
+`group-frame-lens`), and `world.view.pick` at the view's four edges, which names
+the far body's volume wherever it is nearest the edge. Places: `start`.
+
 ### Companion
 
 [companion.puck](companion.puck): the standard companion

@@ -415,6 +415,7 @@ public static partial class WorldDefinitionValidator {
         var seenFirstPerson = false;
         var seenClearance = false;
         var seenCut = false;
+        var seenFitGroup = false;
         var aimedAtSubject = false;
 
         for (var index = 0; (index < operations.Count); index++) {
@@ -448,11 +449,35 @@ public static partial class WorldDefinitionValidator {
                         errors.Add(item: $"{opPath}.value must contain finite coordinates.");
                     }
 
-                    RequireFinite(
-                        value: offset.SpreadPullback,
-                        name: new Subject(Member: ".spreadPullback", Path: opPath),
-                        errors: errors
-                    );
+                    break;
+                case WorldCameraProgramOp.FitGroup fitGroup:
+                    if (seenFitGroup) {
+                        errors.Add(item: $"{opPath} is a second 'fitGroup' op — at most one is admitted.");
+                    }
+
+                    seenFitGroup = true;
+                    RequireNonNegative(value: fitGroup.Margin, name: new Subject(Member: ".margin", Path: opPath), errors: errors);
+                    RequireNonNegative(value: fitGroup.MinimumDistance, name: new Subject(Member: ".minimumDistance", Path: opPath), errors: errors);
+
+                    if (fitGroup.MaximumDistance is { } maximumDistance) {
+                        RequirePositive(value: maximumDistance, name: new Subject(Member: ".maximumDistance", Path: opPath), errors: errors);
+
+                        if (maximumDistance < fitGroup.MinimumDistance) {
+                            errors.Add(item: $"{opPath}.maximumDistance must not be less than minimumDistance.");
+                        }
+                    }
+
+                    if (fitGroup.MaximumFieldOfView is { } maximumFieldOfView) {
+                        RequirePositive(value: maximumFieldOfView, name: new Subject(Member: ".maximumFieldOfView", Path: opPath), errors: errors);
+
+                        if (maximumFieldOfView >= MathF.PI) {
+                            errors.Add(item: $"{opPath}.maximumFieldOfView must be below pi radians.");
+                        }
+                    }
+
+                    if (fitGroup.CloseRate is { } closeRate) {
+                        RequirePositive(value: closeRate, name: new Subject(Member: ".closeRate", Path: opPath), errors: errors);
+                    }
 
                     break;
                 case WorldCameraProgramOp.FirstPerson firstPerson:

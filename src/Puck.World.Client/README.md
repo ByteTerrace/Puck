@@ -339,7 +339,10 @@ Rigid creation copies share one local bake and palette. Each live copy owns one 
   can evaluate against a stale binding by missing an ordering step. `Retarget`
   repoints a cached rig at a newly delivered document;
   `Look` carries the seat's live orbit delta (inert on a program compiled
-  non-interactive); `Spread` feeds an authored `spreadPullback`.
+  non-interactive); `Fit` reports an authored `fitGroup`, which
+  `WorldNamedCameraFramer` applies through `SdfCameraGroupFramer` over the
+  bounding spheres `WorldGroupAnchors` resolved for the camera's group anchor in
+  the same frame.
   `WorldCameraRigCompiler.Cache` is the one compiled-rig cache slot every
   caching call site holds: it recompiles when the authored program instance or
   any definition collection `Compile` reads (`cameras`, `curves`, `dynamics`,

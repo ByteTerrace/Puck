@@ -106,7 +106,7 @@ public static class WorldAnchorPoses {
             case WorldAnchor.Group group when (scope.Source is WorldClient client):
                 pose = new SdfAnchor(
                     Orientation: Quaternion.Identity,
-                    Position: WorldGroupAnchors.ComputeRaw(client: client, group: group, maxPopulation: client.EntityCapacity).Centroid
+                    Position: WorldGroupAnchors.ComputeRaw(client: client, group: group, maxPopulation: client.EntityCapacity)
                 );
 
                 return true;
