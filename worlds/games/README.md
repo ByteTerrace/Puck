@@ -4,9 +4,9 @@ Game rules a table imports, as libraries: each emits no document of its own,
 and a world expands its templates where the rows belong. The table, its pieces,
 looks, seats and presentation stay in the world that stands it.
 
-Chess and the patience games are the standard's: chess in
-[`../standard/games/chess/`](../standard/games/chess/), and Klondike and FreeCell
-over one shared deck in [`../standard/games/cards/`](../standard/games/cards/).
+Chess and the card games are the standard's: chess in
+[`../standard/games/chess/`](../standard/games/chess/), and Klondike, FreeCell
+and Hearts over one shared deck in [`../standard/games/cards/`](../standard/games/cards/).
 Each is a set of libraries a world composes as it needs
 ([the standard's games](../standard/README.md#games)). The games here move there
 as they become reusable modules.

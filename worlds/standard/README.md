@@ -291,17 +291,22 @@ The card games ([`games/cards/`](games/cards/)) share one deck:
 
 | Library | What it hands a world |
 |---|---|
-| [`deck.puck`](games/cards/deck.puck) | The deck every card game shares: `Suit`, each card's rank and suit (`cardDeckState`, once a world), `cardKey`, and the patterns games match runs with (`cardPatterns`, once a world). |
+| [`deck.puck`](games/cards/deck.puck) | The deck every card game shares: `Suit`, each card's rank, suit and suit filters (`cardDeckState`, once a world), `cardKey`, the patterns games match runs with (`cardPatterns`, once a world), and a deck a table for a game that hides cards (`cardTableDecks`). |
 | [`faces.puck`](games/cards/faces.puck) | The deck's art: 52 faces and a back as creations (`cardDeckPrototypes`), in a light or dark variant. No game needs it. |
 | [`klondike.puck`](games/cards/klondike.puck) | Klondike over the deck: its tables (`klondikeTable`, each playing while 1), each table's mailbox and piles, and its rules. |
 | [`freecell.puck`](games/cards/freecell.puck) | FreeCell over the deck, shaped as Klondike is (`freecellTable`). |
 | [`solitaire.puck`](games/cards/solitaire.puck) | Both games on one set of tables, each table showing one (`solitaireTable`), with the console's commands. |
 | [`station.puck`](games/cards/station.puck) | Patience on the game station: the layout on the glass, the cards a holodeck pool, and the near chair's play. It brings the collection. |
+| [`hearts.puck`](games/cards/hearts.puck) | Hearts for four seats over the deck: its tables (`heartsTable`), each seat's hidden hand read by whoever sits there (`heartsSeat<s>Of`), each seat's sealed inbox, the rules (`heartsGame`), and the computer's play at the seats it plays (`heartsComputer`, optional). |
 
 A world playing one game imports that game alone and expands the deck's state and patterns beside the game's
-([`../debug/patience-alone-tests.puck`](../debug/patience-alone-tests.puck) plays both that way, each on tables of its
-own); one showing cards with no game imports `faces`; the game station's patience imports `station`. A new card game
-builds on `deck.puck` as these two do: its own tables row, its own mailbox, and the deck's rows and patterns.
+([`../debug/patience-alone-tests.puck`](../debug/patience-alone-tests.puck) plays both patience games that way, each on
+tables of its own, and [`../debug/hearts-tests.puck`](../debug/hearts-tests.puck) plays Hearts); one showing cards with
+no game imports `faces`; the game station's patience imports `station`. A new card game builds on `deck.puck` as these
+do: its own tables row, its own requests, and the deck's rows and patterns. A game that hides cards gives each table
+its own deck (`cardTableDecks`), as Hearts does, since a card is hidden wherever any pile holding it is hidden, and
+proves what each reader learns with a disclosure fixture
+([`../debug/hearts-disclosure.puck`](../debug/hearts-disclosure.puck)).
 
 ## The documents
 

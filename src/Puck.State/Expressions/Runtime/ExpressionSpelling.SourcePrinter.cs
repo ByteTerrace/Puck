@@ -109,7 +109,7 @@ public static partial class ExpressionSpelling {
                     into.Append(value: " in "); Write(let.Body, (depth + 1));
                     if (parentLevel > 0) { into.Append(value: ')'); }
                     break;
-                default: throw new ArgumentException(message: "Only source syntax can be printed as an operand.", paramName: nameof(syntax));
+                default: throw new ArgumentException(message: $"Only source syntax can be printed as an operand, and a {node.GetType().Name} is not.", paramName: nameof(syntax));
             }
         }
     }

@@ -1877,7 +1877,14 @@ public static partial class WorldDocumentEmitter {
                 ? StateChannelRefJsonConverter.ToNode(state.Name)
                 : JsonValue.Create(state.Name.Spelling)!;
         }
-        return JsonValue.Create(ExpressionSpelling.PrintSyntax(syntax, static _ => string.Empty))!;
+        return JsonValue.Create(ExpressionSpelling.PrintSyntax(Bare(syntax), static _ => string.Empty))!;
+
+        // A computed name reaches a name position quoted (an interpolated family's `$"pile{s}Of"[$each]`), and names its
+        // row as the bare name does: it prints backquoted only where its characters need it.
+        static ExpressionSpelling.SyntaxNode Bare(ExpressionSpelling.SyntaxNode node) =>
+            ((node is ExpressionSpelling.SourceName { Quoted: true } quoted) && (ExpressionSpelling.PrintName(name: quoted.Name) == quoted.Name))
+                ? quoted with { Quoted = false }
+                : ExpressionSpelling.MapSourceChildren(node, Bare);
     }
     // A StateChannelRef member has one structural representation even when a binding or interpolation computed
     // its spelling. A dot in a name position is a dotted reference, never part of a row's name (no row name holds a

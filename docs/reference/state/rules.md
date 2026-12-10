@@ -115,7 +115,7 @@ The effect arms, with their `.puck` spellings:
 | `pushState` | `push row = rhs` | Pushes one value onto a history ring. |
 | `transformState` | `transform name(…)`, `draw`, `deal`, `shuffle` | Runs a structured [state transform](transforms.md). |
 | `generate` | `generate(row: site)` | Redraws a [draw site](generators.md). |
-| `removeStateCell` | `remove row[key]` | Removes a cell from the row. The key leaves the row's key set, and a later read of that cell answers zero. |
+| `removeStateCell` | `remove row[key]` | Removes a cell from the row. The key leaves the row's key set, and a later read of that cell answers zero. The row may be a family member the binding selects (`remove hand[$each][card]`), as a write's may. |
 | `scheduleState` | `schedule row[key] in 2s` | Writes an absolute due tick into an Int cell. |
 | `transaction` | `transaction { … } onFailure { … }` | A savepoint inside the firing. |
 | `if` | `if Gate { … } else { … }` | Chooses one of two effect lists. |

@@ -7,8 +7,10 @@
 //   cardPatterns()                          // its patterns, once a world, for a game that matches runs
 //
 // A card is keyed 0 to 51 by suit * 13 + rank - 1 (`cardKey`), a rank running 1 (ace) to 13 (king). A suit's parity is
-// its colour: Spades and Clubs even and black, Hearts and Diamonds odd and red. The deck's faces are a separate library
-// (faces.puck), so a game played as cells alone needs no art, and a world showing cards needs no game.
+// its colour: Spades and Clubs even and black, Hearts and Diamonds odd and red. Games with nothing hidden share
+// `cardDeck` across their tables; a game that hides cards gives each table a deck of its own (`cardTableDecks`, as
+// hearts.puck does). The deck's faces are a separate library (faces.puck), so a game played as cells alone needs no
+// art, and a world showing cards needs no game.
 
 enum Suit {
   Spades
@@ -21,7 +23,8 @@ enum Suit {
 function cardKey(suit, rank) = (suit * 13) + rank - 1
 
 // The deck's rows, expanded inside the world's `state.world` block once: the 52 cards (`cardDeck`, which a game's piles
-// hold), and each card's rank and suit keyed by the card.
+// hold), each card's rank and suit keyed by the card, and one filter a suit (`cardOfSuit0` to `cardOfSuit3`, 1 at that
+// suit's cards), so a game counts a pile's cards of one suit as `count(hand, where: cardOfSuit1)`.
 template cardDeckState() {
   table cardDeck capacity(52) = range(0, 52)
   table cardRank: Int domain(keysOf(row: cardDeck)) capacity(52) {
@@ -34,6 +37,23 @@ template cardDeckState() {
       $"{i}" = floor(i / 13)
     }
   }
+  for suit in range(0, 4) {
+    table $"cardOfSuit{suit}": Int domain(keysOf(row: cardDeck)) capacity(52) {
+      for i in range(0, 52) {
+        $"{i}" = (floor(i / 13) == suit) ? 1 : 0
+      }
+    }
+  }
+}
+
+// One physical deck a table, for a game that hides cards: a family whose member t holds table t's 52 cards, keyed as
+// `cardDeck`'s. A card is a token of the deck that holds it, and a token is hidden wherever any pile that holds it is
+// hidden, so tables sharing `cardDeck` would hide a card at every table once one table hides it; with a deck a table,
+// a card one table hides hides nothing at another. A table's piles hold its own member (`pile hand[n] as t of
+// $"<name>{t}"`), and the deck's rows (`cardRank`, `cardSuit`, `cardOfSuit<x>`) read and sort its cards by the same
+// keys. A game with nothing hidden can share `cardDeck` (klondike.puck).
+template cardTableDecks(name, count) {
+  table name[count] capacity(52) = range(0, 52)
 }
 
 // The deck's patterns, expanded at the world's top level once: a pile's length from a card to its end (matched with

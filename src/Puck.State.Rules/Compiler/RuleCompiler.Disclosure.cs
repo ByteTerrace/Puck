@@ -124,19 +124,22 @@ public static partial class RuleCompiler {
     public static void RequireTransformControlAudience(IRuleEffect[] effects, IReadOnlyList<CellAccess> controls, RuleCompileContext context, string ruleName) {
         foreach (var effect in effects) {
             if (effect is TransformStateEffect { Arena: not ArenaTransform.Observe } scalar) {
-                var reads = new List<int>(collection: scalar.Arena.DisclosureReads.Concat(controls.Select(static read => read.RowOrdinal)));
+                var reads = new List<int>(collection: scalar.Arena.DisclosureReads);
                 var writes = new List<int>();
-                var liveAccesses = new List<CellAccess>();
+                var readAccesses = new List<CellAccess>(collection: controls);
+                var writeAccesses = new List<CellAccess>();
 
-                // The audience refusal reads every row a live end can select; the per-firing check reads only the
-                // bound ones.
-                scalar.CollectReads(into: liveAccesses);
-                reads.AddRange(collection: liveAccesses.Select(static access => access.RowOrdinal));
+                // The audience refusal reads every row a live end can select, a member the binding's own key selects
+                // paired only with what that binding reaches; the per-firing check reads only the bound ones.
+                scalar.CollectReads(into: readAccesses);
                 ArenaTransforms.CollectAccesses(transform: scalar.Arena, catalog: context.Catalog, binding: ArenaTransformBinding.None, reads: reads, writes: writes);
-                liveAccesses.Clear();
-                scalar.CollectWrites(into: liveAccesses);
-                writes.AddRange(collection: liveAccesses.Select(static access => access.RowOrdinal));
-                RequireEnclosedAudience(reads: reads, writes: writes, context: context, ruleName: ruleName);
+                scalar.CollectWrites(into: writeAccesses);
+                RequireEnclosedAudience(
+                    context: context,
+                    reads: [.. MemberScoped(accesses: readAccesses, rows: reads)],
+                    ruleName: ruleName,
+                    writes: [.. MemberScoped(accesses: writeAccesses, rows: writes)]
+                );
                 SettleDisclosure(context: context, controls: controls, scalar: scalar);
             } else if (effect is VectorEffect and not VectorCopyEffect) {
                 var vector = (VectorEffect)effect;

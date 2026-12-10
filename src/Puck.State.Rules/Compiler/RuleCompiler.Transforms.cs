@@ -18,7 +18,7 @@ public static partial class RuleCompiler {
     /// <param name="rows">The list receiving row ordinals; reads and writes alike, possibly repeated.</param>
     /// <param name="reason">Why the transform's shape was refused, or empty on success.</param>
     /// <returns><see langword="true"/> when the transform's shape resolved; <see langword="false"/> adds nothing.</returns>
-    /// <remarks>Collects before the audience boundary (<see cref="RequireEnclosedAudience"/>) is judged, so a caller
+    /// <remarks>Collects before the audience boundary (<see cref="RequireEnclosedAudience(IReadOnlyList{int}, IReadOnlyList{int}, string, RuleCompileContext, RuleRefusal)"/>) is judged, so a caller
     /// deciding whether those rows may be inspected at all asks before anything reads their cell policies.</remarks>
     public static bool TryCollectTransformRows(StateTransform transform, RuleCompileContext context, List<int> rows, out string reason) {
         ArgumentNullException.ThrowIfNull(argument: context);
@@ -99,12 +99,42 @@ public static partial class RuleCompiler {
     /// the firing.</summary>
     public static void RequireEnclosedAudience(IReadOnlyList<int> reads, IReadOnlyList<int> writes, string ruleName, RuleCompileContext context,
         RuleRefusal code = RuleRefusal.TransformWidensAudience) {
-        foreach (var written in writes) {
+        ArgumentNullException.ThrowIfNull(argument: reads);
+        ArgumentNullException.ThrowIfNull(argument: writes);
+
+        RequireEnclosedAudience(
+            code: code,
+            context: context,
+            reads: [.. reads.Select(selector: static row => (row, -1))],
+            ruleName: ruleName,
+            writes: [.. writes.Select(selector: static row => (row, -1))]
+        );
+    }
+    /// <summary>Refuses a write whose row's audience some read row's policy does not enclose, pairing only the rows one
+    /// firing can reach together: a member a binding's own key selects (<see cref="CellAccess.OwnMember"/>) is reached by
+    /// that binding alone, so two such members of different family indexes never meet in a firing, and a sweep over
+    /// a family of per-seat private rows moves nothing between seats.</summary>
+    /// <param name="reads">The rows read, each with the family index its binding's own key selects, or -1 for any.</param>
+    /// <param name="writes">The rows written, alike.</param>
+    /// <param name="ruleName">The rule being compiled.</param>
+    /// <param name="context">The compile context.</param>
+    /// <param name="code">The refusal a widening write raises.</param>
+    /// <exception cref="RuleException">A write's audience is not enclosed by a read it can meet.</exception>
+    public static void RequireEnclosedAudience(IReadOnlyList<(int Row, int Member)> reads, IReadOnlyList<(int Row, int Member)> writes, string ruleName, RuleCompileContext context,
+        RuleRefusal code = RuleRefusal.TransformWidensAudience) {
+        ArgumentNullException.ThrowIfNull(argument: reads);
+        ArgumentNullException.ThrowIfNull(argument: writes);
+        ArgumentNullException.ThrowIfNull(argument: context);
+
+        foreach (var (written, writtenMember) in writes) {
             if (context.FindRowAt(rowOrdinal: written) is not { } target) {
                 continue;
             }
 
-            foreach (var read in reads) {
+            foreach (var (read, readMember) in reads) {
+                if ((writtenMember >= 0) && (readMember >= 0) && (writtenMember != readMember)) {
+                    continue;
+                }
                 if (context.FindRowAt(rowOrdinal: read) is not { } source) {
                     continue;
                 }
@@ -120,6 +150,12 @@ public static partial class RuleCompiler {
         }
     }
 
+    // The rows an audience check pairs: each access with the family index its binding's own key selects (-1 for a named
+    // row or any member), and each fixed row as any.
+    private static IEnumerable<(int Row, int Member)> MemberScoped(IEnumerable<CellAccess> accesses, IEnumerable<int> rows) =>
+        accesses.Select(selector: static access => (access.RowOrdinal, (access.OwnMember ? access.Member : -1)))
+            .Concat(second: rows.Select(selector: static row => (row, -1)))
+            .Distinct();
     private static string DescribeAudience(StateVisibility? visibility) {
         if (
             (visibility is null) ||
@@ -151,12 +187,16 @@ public static partial class RuleCompiler {
         effect.CollectWrites(into: writeAccesses);
         var reads = readAccesses.Select(selector: static access => access.RowOrdinal).Distinct().ToList();
         var writes = writeAccesses.Select(selector: static access => access.RowOrdinal).Distinct().ToList();
+        var fixedReads = new List<int>();
+        var fixedWrites = new List<int>();
 
         if (resolved is not null) {
             // A scalar transform's audience reads leave out the rows its live ends select, and SettleDisclosure settles
             // them below; every other transform checks each row it reads.
             if (effect is not TransformStateEffect) { resolved.DisclosureReads = reads.ToArray(); }
-            ArenaTransforms.CollectAccesses(transform: resolved, catalog: context.Catalog, binding: ArenaTransformBinding.None, reads: reads, writes: writes);
+            ArenaTransforms.CollectAccesses(transform: resolved, catalog: context.Catalog, binding: ArenaTransformBinding.None, reads: fixedReads, writes: fixedWrites);
+            reads.AddRange(collection: fixedReads);
+            writes.AddRange(collection: fixedWrites);
         }
         // A tally's or window's cells are its engine-owned table, which only its own operations write.
         foreach (var ordinal in reads.Concat(second: writes)) {
@@ -167,7 +207,12 @@ public static partial class RuleCompiler {
                 throw new RuleException(detail: $"a transform addresses window '{window.Name.Value}', whose cells are the engine's sliding aggregate", refusal: RuleRefusal.EffectKindInadmissible, ruleName: ruleName);
             }
         }
-        RequireEnclosedAudience(context: context, reads: reads, ruleName: ruleName, writes: writes);
+        RequireEnclosedAudience(
+            context: context,
+            reads: [.. MemberScoped(accesses: readAccesses, rows: fixedReads)],
+            ruleName: ruleName,
+            writes: [.. MemberScoped(accesses: writeAccesses, rows: fixedWrites)]
+        );
         if (effect is TransformStateEffect scalar) {
             SettleDisclosure(context: context, controls: [], scalar: scalar);
         }
@@ -491,10 +536,27 @@ public static partial class RuleCompiler {
                     if ((sort.By is not { Count: >= 1 }) || sort.By.Any(predicate: key => (key is null))) {
                         throw Invalid(message: "sort requires one or more numeric attribute keys, each carrying its own direction");
                     }
-                    var targetOrdinal = Ordinal(name: target);
+                    // A live zone (a family member the binding selects) is substituted per firing, as a shuffle's row
+                    // is; every zone it can select is checked here, each an ordered zone over a token domain of its own
+                    // or a shared one.
+                    var zones = new List<string>();
+
+                    if (TryResolveLiveRow(context: context, name: target, row: out fromRow, ruleName: ruleName, where: "sort")) {
+                        var candidates = new List<CellAccess>();
+
+                        fromRow!.CollectRows(into: candidates, isSet: true);
+                        zones.AddRange(collection: candidates.Select(selector: access => context.Catalog.Descriptors[access.RowOrdinal].Name).Distinct());
+                    } else {
+                        zones.Add(item: target);
+                    }
+
+                    var targetOrdinal = ((fromRow is null) ? Ordinal(name: target) : -1);
 
                     if ((sort.By.Count == 1) && (sort.By[0].Row.Spelling == target)) {
                         // A board position or ring slot is an address, not an order to permute.
+                        if (fromRow is not null) {
+                            throw Invalid(message: "sort by own values requires a named row; a family member a binding selects sorts by attributes");
+                        }
                         if (Row(name: target) is not { Shape: RowShape.Keyed or RowShape.Ordered, Kind: CellKind.Int or CellKind.Fixed }) {
                             throw Invalid(message: "sort by own values requires a keyed or ordered numeric row");
                         }
@@ -503,7 +565,7 @@ public static partial class RuleCompiler {
                         resolved = new ArenaTransform.SortKeyed(RowOrdinal: targetOrdinal, Descending: sort.By[0].Descending);
                         break;
                     }
-                    if (Row(name: target).EffectiveDomain is not StateDomain.KeysOf { Ordered: true } zone) {
+                    if ((zones.Count == 0) || zones.Exists(match: name => Row(name: name).EffectiveDomain is not StateDomain.KeysOf { Ordered: true })) {
                         throw Invalid(message: "sort by attributes requires an ordered zone over a token domain");
                     }
                     var names = new HashSet<string>(comparer: StringComparer.Ordinal);
@@ -513,17 +575,21 @@ public static partial class RuleCompiler {
                         var key = sort.By[index];
                         var name = key.Row.Spelling;
 
-                        if (!names.Add(item: name) || (name == target) ||
-                            (Row(name: name) is not { IsKeyed: true, Kind: CellKind.Int or CellKind.Fixed } attribute) ||
-                            (attribute.EffectiveDomain is not StateDomain.KeysOf domain) || (domain.Row != zone.Row)) {
-                            throw Invalid(message: "sort requires distinct numeric attribute keys over the zone's token domain; an own-value key must stand alone");
+                        // An attribute keyed over the zone's own token domain is read through the zone's word; one keyed
+                        // over another domain is read by each token's key, so one deck's attribute rows order a pile of
+                        // any deck whose cards share its keys.
+                        if (!names.Add(item: name) || (name == target) || zones.Contains(item: name) ||
+                            (Row(name: name) is not { IsKeyed: true, Kind: CellKind.Int or CellKind.Fixed, EffectiveDomain: StateDomain.KeysOf })) {
+                            throw Invalid(message: "sort requires distinct numeric attribute rows keyed over a token domain; an own-value key must stand alone");
                         }
                         var ordinal = Ordinal(name: name);
 
                         reads.Add(item: ordinal);
                         keys[index] = new ArenaSortKey(RowOrdinal: ordinal, Descending: key.Descending);
                     }
-                    writes.Add(item: targetOrdinal);
+                    if (fromRow is null) {
+                        writes.Add(item: targetOrdinal);
+                    }
                     resolved = new ArenaTransform.SortZone(By: keys, RowOrdinal: targetOrdinal);
                     break;
                 }
@@ -1148,15 +1214,15 @@ public static partial class RuleCompiler {
                 rowOrdinal: sort.RowOrdinal
             )),
             // A key column lease and read per attribute, the direction and order leases, the insertion sort, and the
-            // reorder.
-            ArenaTransform.SortZone sort => ((((((sort.By.Count * (1L + door)) + 1L) * context.RowCapacity(rowOrdinal: sort.RowOrdinal)) + sort.By.Count) + RuleWorkBudget.InsertionSortWork(
-                count: context.RowCapacity(rowOrdinal: sort.RowOrdinal),
+            // reorder, over the dearest zone the sort can order: its own, or each a live row can select.
+            ArenaTransform.SortZone sort => Ends(live: fromRow, own: sort.RowOrdinal).Aggregate(seed: RuleWork.Zero, func: (dearest, row) => RuleWork.Max(left: dearest, right: (((((sort.By.Count * (1L + door)) + 1L) * context.RowCapacity(rowOrdinal: row)) + sort.By.Count) + RuleWorkBudget.InsertionSortWork(
+                count: context.RowCapacity(rowOrdinal: row),
                 keys: sort.By.Count
             )) + TransformWork.Reorder(
                 context: context,
-                members: context.RowCapacity(rowOrdinal: sort.RowOrdinal),
-                rowOrdinal: sort.RowOrdinal
-            )),
+                members: context.RowCapacity(rowOrdinal: row),
+                rowOrdinal: row
+            ))),
             ArenaTransform.Transfer transfer => TransferWork(
                 context: context,
                 froms: Ends(

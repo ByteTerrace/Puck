@@ -777,8 +777,9 @@ single-purpose game displays retire as the owner migrates them.
 **The pieces are modules an author composes** (the owner's direction), each
 named for what it does and usable without the others: game rules independent of
 presentation (the standard's chess rules, `worlds/standard/games/chess/rules.puck`,
-the patience family in `worlds/standard/games/cards/`: Klondike and FreeCell over
-one deck, and the collection that switches a table between them);
+the card games in `worlds/standard/games/cards/`: Klondike and FreeCell over one
+deck, the collection that switches a table between them, and Hearts with each
+seat's hand hidden from the others);
 the physical reading of a game (the chess rules' physical judge, which reads each
 piece's square where its body settled, and the station's play over the bodies,
 `worlds/standard/games/chess/station.puck`); geometry (the chess set, the deck's faces,

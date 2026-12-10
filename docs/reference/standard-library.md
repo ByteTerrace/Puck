@@ -561,7 +561,8 @@ Values: `gameStationFloor`, `gameStationSurface`, `gameStationHalf`, `gameStatio
 | Declaration | What it does |
 |---|---|
 | `cardKey(suit, rank)` | A card's key from its suit (a 'Suit' ordinal) and its rank. |
-| `cardDeckState()` | The deck's rows, expanded inside the world's 'state.world' block once: the 52 cards ('cardDeck', which a game's piles hold), and each card's rank and suit keyed by the card. |
+| `cardDeckState()` | The deck's rows, expanded inside the world's 'state.world' block once: the 52 cards ('cardDeck', which a game's piles hold), each card's rank and suit keyed by the card, and one filter a suit ('cardOfSuit0' to 'cardOfSuit3', 1 at that suit's cards), so a game counts a pile's cards of one suit as 'count(hand, where: cardOfSuit1)'. |
+| `cardTableDecks(name, count)` | One physical deck a table, for a game that hides cards: a family whose member t holds table t's 52 cards, keyed as 'cardDeck''s. |
 | `cardPatterns()` | The deck's patterns, expanded at the world's top level once: a pile's length from a card to its end (matched with 'prefix'), and whether its cards from one on run down a rank at a time in alternating colours. |
 
 ## games/cards/faces.puck
@@ -616,6 +617,25 @@ Values: `cardHalfWidth`, `cardHalfHeight`, `cardHalfThickness`, `heartAspect`, `
 | `freecellGame()` | The game's rules, once in the world whatever the number of tables. |
 
 Values: `fcPowers`, `fcZones`, `fcFields`.
+
+## games/cards/hearts.puck
+
+| Declaration | What it does |
+|---|---|
+| `hrNext(s, by)` | The seat 'by' places on from seat s; hand n's pass goes 1 (left), 3 (right), 2 (across) or 0 (kept) seats on. |
+| `hrPassBy(hand)` |  |
+| `hrHigh(card)` | A card's rank with the ace high (2 to 14), and the points it costs its taker. |
+| `hrPoints(card)` |  |
+| `hrSeatToken(seats, t, s)` | The principal seat s's player at table t starts as: the table's entry in 'seats', or no one past its end. |
+| `heartsOnlyPoints(s, t, queen)` | Whether seat s's hand at table t holds no card but hearts (and the queen of spades, with 'queen' 1); and how many cards of the suit led it holds. |
+| `heartsHoldsLed(s, t)` |  |
+| `heartsMayPlay(s, card, t)` | Whether seat s may play 'card' at table t now: its turn in a trick still open, a card it holds, the two of clubs to open the hand, the suit led when it holds one, hearts led only once broken, and no points on the first trick, each unless its hand holds nothing else. |
+| `heartsState(count, seats = [], computers = [], target = 100, pace = 30, auto = 0, playing = 1)` | Hearts' state for 'count' tables, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; each table's state as one row a field; each seat's player, rows, piles and inbox; and the deck every table deals from. |
+| `heartsGame()` | The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
+| `heartsComputerActs(s, t)` | Whether the computer is to act for seat s at table t: a pick while the seat has picks to make, or a play on its turn once the table's pace has passed, with no request of the seat's waiting. |
+| `heartsComputer()` | The computer's play at the seats 'heartsComputer<s>' names, expanded at the world's top level after the game's rules. |
+
+Values: `hrFields`, `hrSeatFields`, `hrSeats`, `hrHearts`, `hrQueen`, `hrTwoOfClubs`.
 
 ## games/cards/klondike.puck
 
@@ -1310,6 +1330,7 @@ Values: `travelCurves`.
 
 | Declaration | What it does |
 |---|---|
+| `sealedInboxes(name, count, audience, fields, empty = 0)` | One seat's inbox at each of 'count' tables, a family whose member 't' is the inbox at table t: its readers are whoever the audience row '<audience><t>' names (a keyed Text row, as a chair writes the principal who holds it), so the seat's player changes with who sits there. |
 | `sealedInbox(name, seats, fields, empty = 0, texts = [])` |  |
 | `receiveSealed(inbox, field = "bid", empty = 0)` | The game's rule chooses when an offer is valid and where it goes. |
 | `collectSealed(inbox, destination, key, field = "bid", empty = 0)` |  |

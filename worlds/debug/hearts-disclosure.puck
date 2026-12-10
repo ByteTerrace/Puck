@@ -1,0 +1,71 @@
+// Hearts (../standard/games/cards/hearts.puck) as a fixture of the noninterference harness: `puck disclosure
+// worlds/debug/hearts-disclosure.puck` boots one world per variant of hearts-disclosure.disclosure.json beside it.
+// Seat 1 asks for a hand at tick 5 and the table deals the same seeded hand in every world by tick 25, every seat a
+// player's; the variants then change what only seats 1 and 3 and the world know (which cards seats 1 and 3 hold, and
+// in what order), keeping every count the policies disclose. Seat 2 picks a card to pass in every world, and seat 2, a
+// replica, a presentation session and an editor read the table the same way in each.
+
+schema: "puck.world.definition.v1"
+documentId: "hearts-disclosure"
+import "stage" defaults
+import "../standard/games/cards/hearts"
+
+bodies {
+  localSeats: 4
+  seatActivation [Eager, Eager, Eager, Eager]
+  seatSpawns [stage, stage, stage, stage]
+}
+
+state {
+  world {
+    cardDeckState()
+    heartsState(count: 1, seats: [["seat1", "seat2", "seat3", "seat4"]], pace: 0)
+  }
+}
+heartsGame()
+
+// The sessions the harness observes from: the authority's name decides the tier. The editor session may also write
+// the restricted rows it names, so its drawn writes reach the mutation path rather than stopping at a missing grant.
+admission [
+  {
+    disclosure: Replica
+    domain: "replica"
+    grants [{ budget: 64, capability: Observe, subject: "all" }]
+    mode: FederatedAuthority
+  }
+  {
+    disclosure: Presentation
+    domain: "presentation"
+    grants [{ budget: 64, capability: Observe, subject: "all" }]
+    mode: FederatedAuthority
+  }
+  {
+    disclosure: Replica
+    domain: "editor"
+    grants: concat(
+      [
+        { budget: 64, capability: Observe, subject: "all" }
+        { budget: 64, capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell,RemoveStateCell" }
+      ],
+      map(
+        ["heartsSealedOf0", "heartsHeld1Of0", "heartsHand1Of0", "heartsHeld3Of0", "heartsAct1Of0", "cardSuit"],
+        row => { budget: 64, capability: Edit, subject: $"state:{row}" }
+      )
+    )
+    mode: FederatedAuthority
+  }
+]
+
+schedule {
+  settleTicks: 4
+  rows [
+    { tick: 5, principal: "seat1", command: "world.state.cell.set heartsAsk 0 1" }
+    { tick: 45, principal: "seat2", command: "world.state heartsHand1Of0" }
+    { tick: 45, principal: "seat2", command: "world.state heartsHeld1Of0" }
+    { tick: 45, principal: "seat2", command: "world.state heartsHand3Of0" }
+    { tick: 45, principal: "seat2", command: "world.state heartsSealedOf0" }
+    { tick: 45, principal: "seat2", command: "world.state cardSuit" }
+    { tick: 45, principal: "seat2", command: "world.hud.template h={state.heartsHand1Of0.0}" }
+    { tick: 90, principal: "seat2", command: "world.state heartsHand1Of0" }
+  ]
+}

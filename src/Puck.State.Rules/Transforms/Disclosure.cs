@@ -145,7 +145,7 @@ public static partial class ArenaTransforms {
                 case ArenaTransform.SortKeyed value:
                     Write(row: value.RowOrdinal, read: true); break;
                 case ArenaTransform.SortZone value:
-                    Write(row: value.RowOrdinal, read: true);
+                    Write(row: binding.FromOr(own: value.RowOrdinal), read: true);
                     for (var index = 0; (index < value.By.Count); index++) { Read(row: value.By[index].RowOrdinal); }
                     break;
                 case ArenaTransform.Transfer value:
