@@ -98,10 +98,11 @@ public sealed partial class SdfProgramBuilder {
     /// <summary>The reserved material identifier used by the plain screen material, unbound glass, which the kernels read
     /// as <c>SDF_SCREEN_MATERIAL</c>.</summary>
     public const int ScreenMaterialId = 65535;
-    /// <summary>The most bounded emissive volumes (<see cref="SdfVolume"/>) one rendered frame may carry — matches
-    /// <c>Puck.SdfVm.SdfWorldTables.MaxVolumes</c>, which reads this rather than hand-syncing a second literal. Sized
-    /// for multi-character jets and cloud banks. Rays test the live prefix; intersecting volumes require
-    /// repeated selection scans and density integration. Capacity is not a frame-rate guarantee.</summary>
+    /// <summary>The entries of a residency's volume table: the most bounded media (<see cref="SdfVolume"/>) the views
+    /// integrate at once, chosen from a frame's any number by <c>Puck.SdfVm.SdfWorldTables</c>, whose
+    /// <c>MaxVolumes</c> reads this rather than hand-syncing a second literal, as the kernels do through
+    /// <c>SDF_MAX_VOLUMES</c>. Each group of pixels culls the table to the media its rays may meet, and a pixel orders
+    /// and integrates the ones its ray crosses, so a pixel pays for the media over it, not for the table.</summary>
     public const int MaxVolumes = 64;
 
     private readonly List<SdfInstanceRange> m_instances;

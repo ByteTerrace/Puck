@@ -415,7 +415,9 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
 
         if (renderProbe?.Residency is { } rendered) {
             render += $", {rendered.MeshIrradiance.DescribeBudget()}";
-            render += $", volumes {rendered.LiveVolumes}/{Puck.SdfVm.SdfWorldTables.MaxVolumes}";
+            // The media the volume table holds of its entries, then the idle ones (lane at zero, not there) and the live
+            // ones past the table, which the frame does not draw.
+            render += $", volumes {rendered.LiveVolumes}/{Puck.SdfVm.SdfWorldTables.MaxVolumes} ({rendered.IdleVolumes} idle, {rendered.DroppedVolumes} dropped)";
             render += string.Create(
                 CultureInfo.InvariantCulture,
                 $", segments {rendered.LiveProgramSegments} ({rendered.LiveProgramRigidSegments} rigid)"

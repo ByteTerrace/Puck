@@ -75,8 +75,7 @@ prototypes {
   shoreCoverPrototypes()
   tideMarkPrototypes()
   tideAmberPrototypes()
-  // Without their media: forty unit bodies with two volumes each pass what one frame holds.
-  tideUnitPrototypes(media: false)
+  tideUnitPrototypes()
   tideStructurePrototypes()
 }
 

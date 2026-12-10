@@ -64,7 +64,10 @@ price what the mesh pipeline costs instead:
   indices, 24-bit slot, draw and triangle indices, exact-float ranges, the
   material sentinel and region addresses. A guard is never exceeded silently;
   past it a document is refused by name.
-- **Kept as work bounds:** 64 volumes (still marched per pixel), the resident
+- **Kept as work bounds:** the volume table's 64 entries (a world authors any
+  number of bounded media; the table holds none whose lane reads zero and,
+  past its entries, the live ones the views see nearest, the rest counted
+  dropped and not drawn), the resident
   screen slots (`SdfProgramBuilder.MaxScreenSurfaces`, one `UInt128` mask; a
   world declares any number of screens) with the derived-face band following
   the authored screens, lights,

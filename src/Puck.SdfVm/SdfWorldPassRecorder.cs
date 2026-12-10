@@ -610,11 +610,11 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
 
         if (m_pick is not null) {
             // Build ports carry the storage declaration; the recording carries the version this pass reads.
-            m_pick.Prepare(slot: recording.Slot, width: width, height: height, frame: frame,
+            m_pick.Prepare(slot: recording.Slot, width: width, height: height, frame: frame, heldVolumes: tables.HeldVolumesOf(frame: frame),
                 visibility: recording.Inputs[InputIndexOf(member: SdfWorldPackage.VisibilityRecords)].Version,
                 sample: new SdfReprojectionView(Camera: frame.Views[view].Camera, Jitter: temporal.Jitter, Width: width, Height: height),
                 cut: frame.Views[view].CutRevision, rowStamp: m_owner.MeshRowsOf(instance: m_context.Instance));
-            m_diagnosticPick?.Prepare(slot: recording.Slot, width: width, height: height, frame: frame,
+            m_diagnosticPick?.Prepare(slot: recording.Slot, width: width, height: height, frame: frame, heldVolumes: tables.HeldVolumesOf(frame: frame),
                 visibility: recording.Inputs[InputIndexOf(member: SdfWorldPackage.VisibilityRecords)].Version,
                 sample: new SdfReprojectionView(Camera: frame.Views[view].Camera, Jitter: temporal.Jitter, Width: width, Height: height),
                 cut: frame.Views[view].CutRevision, rowStamp: m_owner.MeshRowsOf(instance: m_context.Instance));

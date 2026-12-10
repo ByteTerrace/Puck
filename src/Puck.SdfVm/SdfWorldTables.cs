@@ -96,9 +96,10 @@ public sealed partial class SdfWorldTables : IDisposable {
     /// Each screen samples its source through the <see cref="SdfWorldPackage.Samplers"/> element its row's filter
     /// names.</summary>
     public const int MaxScreenSurfaces = Puck.SignedDistance.SdfProgramBuilder.MaxScreenSurfaces;
-    /// <summary>The most bounded emissive volumes (<see cref="Puck.SignedDistance.SdfVolume"/>) one rendered frame
-    /// carries — the same ceiling as <see cref="Puck.SignedDistance.SdfProgramBuilder.MaxVolumes"/>, which this
-    /// reads rather than hand-syncing a second literal.</summary>
+    /// <summary>The entries of the volume table: the most bounded media (<see cref="Puck.SignedDistance.SdfVolume"/>) the
+    /// views integrate at once, selected from a frame's any number (<see cref="HeldVolumesOf"/>); the same value as
+    /// <see cref="Puck.SignedDistance.SdfProgramBuilder.MaxVolumes"/>, which this reads rather than hand-syncing a second
+    /// literal.</summary>
     public const int MaxVolumes = Puck.SignedDistance.SdfProgramBuilder.MaxVolumes;
 
     // The device's region-copy pipeline, leased from the pass-pipeline cache's GpuRegionCopyPass, which every staged

@@ -160,7 +160,8 @@ public sealed class SdfWorldPicker {
             Clear();
         }
     }
-    internal bool Take(SdfWorldPickReadback readback, uint width, uint height, SdfFrame frame, SdfReprojectionView sample, long cut, out SdfPickResult request, SdfMeshRowStamp rowStamp = default) {
+    // The held media are the frame's bounded media its residency's volume table holds (SdfWorldTables.HeldVolumesOf).
+    internal bool Take(SdfWorldPickReadback readback, uint width, uint height, SdfFrame frame, ReadOnlySpan<int> heldVolumes, SdfReprojectionView sample, long cut, out SdfPickResult request, SdfMeshRowStamp rowStamp = default) {
         if (!Pending) {
             request = default;
             return false;
@@ -169,7 +170,7 @@ public sealed class SdfWorldPicker {
         m_flight = readback;
         request = new SdfPickResult(Request: m_request,
             X: Math.Min(val1: ((uint)(m_x * width)), val2: (width - 1)), Y: Math.Min(val1: ((uint)(m_y * height)), val2: (height - 1)),
-            Width: width, Height: height, Identity: 0, Distance: 0, Material: -1, Program: frame.Program, MeshRevision: frame.DrawRowsRevision, Map: frame.PickMap) { CutRevision = cut, RowStamp = rowStamp, Sample = (m_surface ? sample : null), VolumeBoxes = (m_surface ? SdfPickVolumes.Capture(frame: frame) : null) };
+            Width: width, Height: height, Identity: 0, Distance: 0, Material: -1, Program: frame.Program, MeshRevision: frame.DrawRowsRevision, Map: frame.PickMap) { CutRevision = cut, RowStamp = rowStamp, Sample = (m_surface ? sample : null), VolumeBoxes = (m_surface ? SdfPickVolumes.Capture(frame: frame, held: heldVolumes) : null) };
         return true;
     }
     // Ends the copy in flight: an answer once its node proved the copy's slot complete, or null when its recording was

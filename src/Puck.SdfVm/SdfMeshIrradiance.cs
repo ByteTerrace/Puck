@@ -1108,7 +1108,10 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // A table the probe service retired since the last preparation stops being bound before anything stages.
         tables.SettleMeshIrradiance();
 
-        var (heldTier, heldLevels) = Reserve(frame: frame, rendered: demand.RenderedCount, hold: tables.Lighting, tier: tier);
+        // The media the tables hold are the ones whose light the camera sample reads (SdfVolumeLight). The reservation
+        // counts every medium the table could hold of the frame's, so one whose lane takes it in or out moves no layout.
+        var media = tables.HeldVolumesOf(frame: frame);
+        var (heldTier, heldLevels) = Reserve(frame: frame, origins: (demand.RenderedCount + Math.Min(val1: frame.Volumes.Count, val2: SdfWorldTables.MaxVolumes)), hold: tables.Lighting, tier: tier);
         // Before anything of the frame reads the volume: light made from an opening the frame's latch refuses is withdrawn.
         using (EnterStaging()) { SettleLight(latch: tables.SettledLatch); }
         m_openingTables = tables;
@@ -1117,7 +1120,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         var skyReading = tables.SkyReading(owed: out var skyOwed);
 
         try {
-            parameters = Stage(bakePending: bakePending, frame: frame, demand: demand, levels: heldLevels, lights: tables.Lights, tier: heldTier, write: m_write, sky: new SkyInput(Owed: skyOwed, Reading: skyReading));
+            parameters = Stage(bakePending: bakePending, frame: frame, demand: demand, media: media, levels: heldLevels, lights: tables.Lights, tier: heldTier, write: m_write, sky: new SkyInput(Owed: skyOwed, Reading: skyReading));
         } finally {
             m_openingTables = null;
         }
@@ -1150,7 +1153,8 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     }
 
     /// <summary>Advances the volume for a frame as <see cref="Stage(SdfFrame, SdfDisplayDemand, SdfWorldTables, SdfIndirectTier, bool)"/>
-    /// does, writing the volume table through a delegate rather than a residency's tables.</summary>
+    /// does, writing the volume table through a delegate rather than a residency's tables. With no tables to hold the
+    /// frame's bounded media, its camera sample reads the light about none of them.</summary>
     /// <param name="frame">The frame, its baked draws dressed in.</param>
     /// <param name="tier">The indirect tier the views asked for: High measures the fine volume, Medium and Off the coarse
     /// one (Off applies none of its light, <see cref="SdfIndirectTier.Off"/>).</param>
@@ -1171,15 +1175,16 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         ArgumentNullException.ThrowIfNull(argument: write);
 
         return Stage(bakePending: bakePending, frame: frame, demand: frame.CaptureDemandIfNeeded(height: 1, previous: m_demand),
-            levels: frame.IndirectLevels, lights: lights, tier: tier, write: write, sky: new SkyInput(Owed: false, Reading: sky));
+            media: default, levels: frame.IndirectLevels, lights: lights, tier: tier, write: write, sky: new SkyInput(Owed: false, Reading: sky));
     }
     // The sky a staging lights the open rays by: the reading, null for none, and whether a newer one is owed
     // (SdfWorldTables.SkyReading).
     private readonly record struct SkyInput(SdfSkyReading? Reading, bool Owed);
 
     // Stages at the levels the residency's lighting reservation holds (Reserve), which may be fewer than the frame's views
-    // read where the pool had no room for them; a direct caller reads the frame's own.
-    private SdfMeshIrradianceParameters Stage(SdfFrame frame, SdfDisplayDemand demand, SdfIndirectTier tier, int levels, bool bakePending, Action<ReadOnlyMemory<uint>> write, SdfLights? lights, SkyInput sky) {
+    // read where the pool had no room for them; a direct caller reads the frame's own. The media are the indices of the
+    // frame's bounded media whose centres the camera sample reads beside the views' cameras.
+    private SdfMeshIrradianceParameters Stage(SdfFrame frame, SdfDisplayDemand demand, ReadOnlySpan<int> media, SdfIndirectTier tier, int levels, bool bakePending, Action<ReadOnlyMemory<uint>> write, SdfLights? lights, SkyInput sky) {
 
         RayQueries = frame.RayQueries;
         using (EnterStaging()) {
@@ -1373,7 +1378,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if (m_arriving && ConvergedTerms) { m_arriving = false; }
             Volatile.Write(location: ref m_owesFirstLight, value: OwesFirstLightOf(layout: layout, seen: (demand.RenderedCount > 0 && frame.DisplayShare > 0f && tier != SdfIndirectTier.Off)));
         }
-        ScheduleGpuCameraSamples(frame: frame, demand: demand);
+        ScheduleGpuCameraSamples(frame: frame, demand: demand, media: media);
         // A frame that does not converge lighting ends any convergence one left behind.
         return Converging(stage: stage);
     }

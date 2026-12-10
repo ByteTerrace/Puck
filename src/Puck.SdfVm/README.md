@@ -174,14 +174,20 @@ also records the last uploaded program's word/instance count and Lipschitz
 step scale (`LiveProgramWords`/`LiveProgramInstances`/`LiveProgramStepScale`,
 against the current `ProgramWordCapacity`, including live growth)—the live half of `Puck.World`'s
 `world.budget` cost sheet.
-`LiveVolumes` reports the submitted bounded-media count against the shared
-64-volume ceiling. Flow and cloud media use eleven `float4` rows per entry:
-family in row 5.z, density ramp in rows 6–9, cloud coverage/softness in row 10.xy.
-Keep `SdfVolume.VectorsPerEntry`, `PackVolumes`, and `shade-volumes.hlsli` aligned.
-The shader scans the live prefix, selects each intersecting volume from far to
-near, and composites it immediately. This avoids capacity-sized per-pixel arrays
-and duplicated unrolled integrators; intersecting volumes still require repeated
-selection scans. The [authoring contract](../Puck.World.Authoring/README.md#bounded-volumes-volumes)
+A frame carries any number of bounded media; the volume table holds
+`SdfWorldTables.MaxVolumes` of them (`SdfWorldTables.HeldVolumesOf`): none whose
+lane reads zero, and past its entries the live ones the views see nearest by the
+residency's demand, a holder ranked as though nearer
+(`SdfMeshDemand.HeldShare`). `LiveVolumes`, `IdleVolumes` and `DroppedVolumes`
+report the held, idle and dropped counts. Flow and cloud media use
+`SdfVolume.VectorsPerEntry` `float4` rows per entry: family in row 5.z, density
+ramp in rows 6–9, cloud coverage/softness in row 10.xy. Keep
+`SdfVolume.VectorsPerEntry`, `PackVolumes`, and `shade-volumes.hlsli` aligned.
+Each 8×8 group of the composite pass culls the table to the media whose bounding
+sphere meets the cone of its rays; a pixel then selects each volume its ray
+crosses from far to near and composites it immediately. This avoids
+capacity-sized per-pixel arrays and duplicated unrolled integrators; a pixel's
+ordering is quadratic in the volumes its ray crosses. The [authoring contract](../Puck.World.Authoring/README.md#bounded-volumes-volumes)
 describes density controls and lighting limits.
 What is drawn over a view's output belongs to the render graph: the host names
 the residency and view each `sdf.world` instance renders (`SdfWorldView`,
