@@ -187,9 +187,9 @@ Decisions: [UI](../decisions/ui.md),
   constructs awaiting owner review.
 - [Editor](editor.md): in-world editing, live `.puck` console expressions and
   debugger tools.
-- [The change record](change-record.md): one answer to "what changed since my
-  endpoint", rows and boxes each written at one door, and what each system
-  that kept its own answer became.
+- [The change record](change-record.md): the indirect light reading the box
+  door, an edit's reach as one function, and the authority's install narrowed
+  to what an edit changed.
 - [Construction](construction.md): building on grids and sockets, digging and
   filling terrain in play, and what an edit costs the bake, renderer and
   contact.
