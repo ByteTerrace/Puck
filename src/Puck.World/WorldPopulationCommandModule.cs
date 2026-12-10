@@ -366,7 +366,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         if (composition is null) { return string.Empty; }
         var segments = composition.Segments;
 
-        return $", {composition.Emissions} emission(s) ({composition.WholeEmissions} whole, {composition.StandingEmissions} standing; {composition.AppearanceBuilds} appearance build(s)), {segments.Count} segment(s) ({segments.SegmentsEmitted} emitted, {segments.SegmentsKept} kept, {segments.SegmentsDropped} dropped), seats {segments.InstanceTop} instance(s) with {segments.InstanceFreeRuns} free run(s) and {segments.MaterialTop} material(s) with {segments.MaterialFreeRuns} free run(s)";
+        return $", {composition.Emissions} emission(s) ({composition.WholeEmissions} whole, {composition.StandingEmissions} standing; {composition.AppearanceBuilds} appearance build(s)), {segments.Count} segment(s) ({segments.SegmentsEmitted} emitted, {segments.SegmentsKept} kept, {segments.SegmentsDropped} dropped, {segments.SegmentsSettled} settled), seats {segments.InstanceTop} instance(s) with {segments.InstanceFreeRuns} free run(s) and {segments.MaterialTop} material(s) with {segments.MaterialFreeRuns} free run(s)";
     }
     private string DescribeBudget(CommandContext context) {
         if (context.Principal.Kind != PrincipalKind.Console) {
