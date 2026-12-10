@@ -341,9 +341,9 @@ template player(avatar, rig = "player-camera", wall = wallFraming(), focus = nul
   }
 }
 
-// The player's companion: the standard companion (../companion.puck) for the seat `owner`, its body in the world's
-// slot `slot`, arriving at the avatar's companion offset. The world supplies the slot, since it owns its population,
-// and its interests and senses through `companionDesign`; `roster` dresses it as the owner's active roster kind.
-template playerCompanion(avatar, owner, slot, attention = 4, lead = 3, roster = false) {
-  companion(owner: owner, slot: slot, position: avatar.companion, attention: attention, lead: lead, roster: roster)
+// The player's companion: the standard companion (../companion.puck) for the seat `owner`, arriving at the avatar's
+// companion offset; its body is its placement's inhabitant, wherever the world's census seats it. The world supplies its
+// interests and senses through `companionDesign`; `roster` dresses it as the owner's active roster kind.
+template playerCompanion(avatar, owner, attention = 4, lead = 3, roster = false) {
+  companion(owner: owner, position: avatar.companion, attention: attention, lead: lead, roster: roster)
 }

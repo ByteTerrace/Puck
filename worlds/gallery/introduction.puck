@@ -87,8 +87,8 @@ function netCrossing(opening, along, reach = 1.2) = [
 // A share of a ramp eased in and out, sinusoidally: 0 at the ramp's start, 1 at its end, level at both.
 function easedShare(x) = ((1 - cosine((pi * clamp(x, 0, 1)))) / 2)
 
-// The tour for seat `owner` (0-based) and its companion, whose body inhabits population slot `slot` in a world of
-// `population` bodies. `keys` are the tour's (`tourKey`), `start` the spawn `gallery.intro` poses the seat at. `cruise`
+// The tour for seat `owner` (0-based) and its companion, whose body is its placement's inhabitant (`companion<owner>`,
+// companion.puck) in a world of `population` bodies. `keys` are the tour's (`tourKey`), `start` the spawn `gallery.intro` poses the seat at. `cruise`
 // is the flight's pace in metres a second. The flight's speed changes as a flier's does, gaining at most `accel` metres a
 // second each second and shedding at most `brake`, whatever its pace asks, so a change of pace, a companion waited for or
 // a start never jolts the view. It sets off at `launch` metres a second and comes in to land at `land` at the end (its
@@ -120,7 +120,6 @@ function easedShare(x) = ((1 - cosine((pi * clamp(x, 0, 1)))) / 2)
 // never holds the view. A press of the seat's `skip` channel ends it at once.
 template galleryIntroduction(
   owner,
-  slot,
   population,
   keys,
   start,
@@ -216,7 +215,7 @@ template galleryIntroduction(
   curves [{ name: path, closed: false, points: map(keys, k => k.at), alpha: 0.5 }]
 
   companionDesign(population: population)
-  companion(owner: owner, slot: slot, position: (start.position + [0.8, 1.5, 0.8]), roster: true)
+  companion(owner: owner, position: (start.position + [0.8, 1.5, 0.8]), roster: true)
 
   spawnPoints [
     { id: start.id, position: start.position, yawDegrees: start.yawDegrees }
@@ -259,7 +258,7 @@ template galleryIntroduction(
     mode: Level
     $"intro{owner}Start" = 0
     pose(key: owner, spawnPoint: start.id)
-    pose(key: slot, spawnPoint: $"{start.id}-companion")
+    pose(key: bodyIndex(placement, $"companion{owner}"), spawnPoint: $"{start.id}-companion")
     $"intro{owner}Distance" = 0
     $"intro{owner}Speed" = launch
     $"intro{owner}Ending" = 0
@@ -295,9 +294,9 @@ template galleryIntroduction(
     local px = (shoulderAt[0] + (lead * (cx - shoulderAt[0])))
     local py = (shoulderAt[1] + (lead * (cy - shoulderAt[1])))
     local pz = (shoulderAt[2] + (lead * (cz - shoulderAt[2])))
-    local ex = (bodyPosition(body, slot, x) - px)
-    local ey = (bodyPosition(body, slot, y) - py)
-    local ez = (bodyPosition(body, slot, z) - pz)
+    local ex = (bodyPosition(placement, $"companion{owner}", x) - px)
+    local ey = (bodyPosition(placement, $"companion{owner}", y) - py)
+    local ez = (bodyPosition(placement, $"companion{owner}", z) - pz)
     local behind = squareRoot(((ex * ex) + (ey * ey)) + (ez * ez))
     local calm = (
       1 - minimum(1, sum(steadies, k => easedShare((1 - (absolute((s - curveStation(path, k))) / steady)))))
@@ -365,9 +364,9 @@ template galleryIntroduction(
     $"intro{owner}GazeX" = gx
     $"intro{owner}GazeY" = (hy + ((wander * 0.6) * sin((((wanderRate * 1.37) * $tick) + 2))))
     $"intro{owner}GazeZ" = gz
-    setBodyState(key: slot, state: "faceAt", expression: 1)
-    setBodyState(key: slot, state: "faceAtX", expression: gx)
-    setBodyState(key: slot, state: "faceAtZ", expression: gz)
+    setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "faceAt", expression: 1)
+    setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "faceAtX", expression: gx)
+    setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "faceAtZ", expression: gz)
   }
 
   // A cut ends the tour now, through the end below: the seat's skip press, or a companion held behind its guide past
@@ -399,8 +398,8 @@ template galleryIntroduction(
     $"intro{owner}FrameAt" = 0
     introSeat[owner] = 0
     $"companionGuiding{owner}"["mode"] = 0
-    setBodyState(key: slot, state: "faceAt", expression: 0)
-    pose(key: slot, spawnPoint: $"{start.id}-companion")
+    setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "faceAt", expression: 0)
+    pose(key: bodyIndex(placement, $"companion{owner}"), spawnPoint: $"{start.id}-companion")
   }
 
   // While a tour holds, the seat sees through the companion's eye: standing at its root, looking at its gaze, the
@@ -421,7 +420,7 @@ template galleryIntroduction(
         name: $"intro{owner}-eye"
         version: "puck.camera.program.v1"
         operations [
-          anchor(subject: entity(index: slot))
+          anchor(subject: placement(placementId: $"companion{owner}"))
           offset(value: eyeOffset, worldAxes: true)
           lookAt(
             subject: boundPoint(

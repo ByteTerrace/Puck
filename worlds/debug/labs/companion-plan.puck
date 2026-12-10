@@ -2,10 +2,9 @@
 // its guide fragment (companion-guides.puck). Every place is a body's root in metres, on a floor whose top is y 0, with
 // north -Z. A module library: it hands its importers lets and emits no document.
 
-// The population: two seats (bodies 0 and 1) and a companion for each, numbered from the top down in the order the lab
-// expands them, so seat 1's companion inhabits slot 11 and seat 2's slot 10.
+// The population: two seats (bodies 0 and 1) and a companion for each, whose bodies the census seats in the slots above
+// them; the lab names each by its placement (`companion0`, `companion1`).
 let companionLabCapacity = 12
-let companionLabBodies = [11, 10]
 
 // Where each seat stands at boot: seat 1 at the course's south end facing north along it, seat 2 east of it facing seat 1's
 // lock-on mark.

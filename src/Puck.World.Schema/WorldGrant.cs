@@ -310,6 +310,15 @@ public enum GrantSubjectKind : byte {
     /// and the scrubber's seek) are checked against at dispatch, since moving the timeline moves every seat's world.
     /// Not a body, a screen, or a section; legitimate for the local trust boundary (console and seats) only.</summary>
     History,
+
+    /// <summary>The body a placement's inhabit facet stands now, by the placement's stable <see cref="WorldPlacement.Id"/>
+    /// (<see cref="GrantSubject.Id"/>): whichever population slot the census seats it at. A
+    /// <see cref="WorldCapability.Drive"/> or <see cref="WorldCapability.Observe"/> subject. A check over a body
+    /// (<see cref="Body"/>) reaches a row of this kind exactly while that body is the placement's inhabitant, the one
+    /// the population's inhabitant table names for it; while the placement has no inhabitant (its count is 0, its body
+    /// is away or retired) the row reaches no body. It is never projected into a handle table as itself: a projection
+    /// resolves it to the <see cref="Body"/> it names now.</summary>
+    Inhabitant,
 }
 /// <summary>The typed target a <see cref="WorldGrant"/> scopes to — a wildcard, a body, a screen, a document section,
 /// or one named row of a section. A zero-alloc value key into the grant table's per-capability subject sets: row names
@@ -362,7 +371,7 @@ public readonly record struct GrantSubject(GrantSubjectKind Kind, int Value, str
     /// <c>screen:&lt;n&gt;</c> or <c>screen:&lt;name&gt;</c>,
     /// <c>section:&lt;name&gt;</c>, <c>state:&lt;name&gt;</c>, <c>composition</c>, <c>history</c>, <c>region:&lt;name&gt;</c>,
     /// <c>seat:&lt;n&gt;</c>, <c>creation:&lt;id&gt;</c>, <c>placement:&lt;id&gt;</c>,
-    /// <c>adjacency:&lt;name&gt;</c>, <c>machine:&lt;name&gt;</c>.</summary>
+    /// <c>adjacency:&lt;name&gt;</c>, <c>machine:&lt;name&gt;</c>, <c>inhabitant:&lt;placement&gt;</c>.</summary>
     /// <returns>The label.</returns>
     public string Describe() => Kind switch {
         GrantSubjectKind.All => "all",
@@ -378,8 +387,16 @@ public readonly record struct GrantSubject(GrantSubjectKind Kind, int Value, str
         GrantSubjectKind.Adjacency => $"adjacency:{Id}",
         GrantSubjectKind.Machine => $"machine:{Id}",
         GrantSubjectKind.History => "history",
+        GrantSubjectKind.Inhabitant => $"inhabitant:{Id}",
         _ => "?",
     };
+    /// <summary>Creates the subject of the body a placement's inhabit facet stands now, by the placement's stable id.</summary>
+    /// <param name="placementId">The inhabited placement's id (<see cref="WorldPlacement.Id"/>).</param>
+    public static GrantSubject Inhabitant(string placementId) => new(
+        Id: placementId,
+        Kind: GrantSubjectKind.Inhabitant,
+        Value: 0
+    );
     /// <summary>Creates a named machine instance subject for live operation control.</summary>
     /// <param name="name">The authored machine instance name.</param>
     public static GrantSubject Machine(string name) => new(
@@ -441,7 +458,8 @@ public readonly record struct GrantSubject(GrantSubjectKind Kind, int Value, str
     /// <summary>Parses a subject token (<c>all</c> | <c>composition</c> | <c>history</c> | <c>body:&lt;n&gt;</c> |
     /// <c>screen:&lt;n&gt;</c> | <c>screen:&lt;name&gt;</c> |
     /// <c>section:&lt;name&gt;</c> | <c>state:&lt;name&gt;</c> | <c>region:&lt;name&gt;</c> | <c>seat:&lt;n&gt;</c> |
-    /// <c>creation:&lt;id&gt;</c> | <c>placement:&lt;id&gt;</c> | <c>adjacency:&lt;name&gt;</c> | <c>machine:&lt;name&gt;</c>) — shared by
+    /// <c>creation:&lt;id&gt;</c> | <c>placement:&lt;id&gt;</c> | <c>adjacency:&lt;name&gt;</c> | <c>machine:&lt;name&gt;</c> |
+    /// <c>inhabitant:&lt;placement&gt;</c>) — shared by
     /// <c>Puck.World.GrantSubjectJsonConverter</c>
     /// and <c>Puck.World.WorldGrantCommandModule</c>'s <c>world.grant</c>/<c>world.revoke</c> console verbs, so a
     /// document-sourced subject (a <c>WorldCapabilityRequest.Subject</c>, a <see cref="WorldGrant.Subject"/> row)
@@ -630,6 +648,18 @@ public readonly record struct GrantSubject(GrantSubjectKind Kind, int Value, str
             (token.Length > 8)
         ) {
             subject = Machine(name: token[8..].ToString());
+
+            return true;
+        }
+
+        if (
+            token.StartsWith(
+            comparisonType: StringComparison.OrdinalIgnoreCase,
+            value: "inhabitant:"
+        ) &&
+            (token.Length > 11)
+        ) {
+            subject = Inhabitant(placementId: token[11..].ToString());
 
             return true;
         }

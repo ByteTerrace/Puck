@@ -194,6 +194,8 @@ public sealed partial class WorldGrants {
             }
         }
         m_revision = checkpoint.Revision;
+        // The restored revision may equal one the inhabitant scan was taken at over other rows.
+        m_inhabitantScanRevision = -1;
     }
 
     private static IReadOnlyList<(string Channel, long Ceiling)> CaptureCeilings(Dictionary<string, long> ceilings) =>

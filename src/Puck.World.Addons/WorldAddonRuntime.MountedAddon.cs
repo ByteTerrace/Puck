@@ -105,6 +105,10 @@ public sealed partial class WorldAddonRuntime {
         public GrantSubject[] DisclosedObserve { get; set; }
         // -1 so the very first resolve always projects, even against a fresh table whose own Revision starts at 0.
         public int DisclosedRevision { get; set; } = -1;
+        // The inhabitant table version the disclosure projected at (WorldGrants.InhabitantVersion), so a census that
+        // seats an inhabitant row's placement at another body re-projects. Not checkpointed: a restored guest projects
+        // once and re-emits only a set that differs from the one it holds.
+        public ulong DisclosedInhabitants { get; set; } = ulong.MaxValue;
         public bool DisclosureOverflowReported { get; set; }
         public bool DiscrepancyReported { get; set; }
         /// <summary>Gets this tick's per-body Observe query dispatch count, indexed by body index — the meter
@@ -176,9 +180,10 @@ public sealed partial class WorldAddonRuntime {
         private WorldMutation?[]? m_decodedMutations;
 
         public WorldMutation?[] DecodedMutations => m_decodedMutations ??= new WorldMutation?[AddonAbi.MaxOutCells];
-        // The revision an oversized disclosure set overflowed at — re-projection waits for the next grant-table
-        // write, the only event that can shrink the set (-1 = never overflowed).
+        // The revision and inhabitant table version an oversized disclosure set overflowed at — re-projection waits for
+        // the next grant-table write or census move, the only events that can shrink the set (-1 = never overflowed).
         public int OverflowedAtRevision { get; set; } = -1;
+        public ulong OverflowedAtInhabitants { get; set; } = ulong.MaxValue;
         /// <summary>Gets the cells staged for the next tick's batch (disclosures, then answers).</summary>
         public AddonInCell[] Pending { get; }
         public int PendingCount { get; set; }

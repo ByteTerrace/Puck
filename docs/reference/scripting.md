@@ -664,7 +664,11 @@ to each delivered act or event.
 
 The host writes one `GrantedBody` cell per `(capability, body)` the addon's principal holds, in
 projection order, in the first batch after mount and in the first batch after any grant change that
-moved the addon's projection. It is always a **full re-push**; the newest set is authoritative.
+moved the addon's projection. A grant over `inhabitant:<placement>` projects to the body the
+census seats that placement's inhabitant at now, so a census that moves it (a reconcile, a
+retirement, a companion going away and coming home) also moves the projection: the guest is told
+the new body, or none while the placement has no inhabitant. It is always a **full re-push**; the
+newest set is authoritative.
 
 **A batch containing any `GrantedBody` cell carries the COMPLETE authoritative set.** Replace every
 previously held handle with exactly this set; a handle absent from it is gone. Sets never split

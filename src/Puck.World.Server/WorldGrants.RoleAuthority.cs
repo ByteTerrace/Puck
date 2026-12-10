@@ -88,9 +88,13 @@ public sealed partial class WorldGrants {
         out Grantee grantHolder,
         out GrantSubject grantSubject
     ) {
+        // A principal's verdict names the row it was decided by: a body held as its placement's inhabitant, or a screen
+        // by its name, reads that row's payload.
+        var decided = subject;
         var verdict = (grantee.TryGetPrincipal(principal: out var principal)
-            ? Allows(
+            ? Decide(
                 capability: capability,
+                decided: out decided,
                 principal: principal,
                 subject: subject
             )
@@ -100,6 +104,8 @@ public sealed partial class WorldGrants {
                 subject: subject
             )
         );
+
+        subject = decided;
 
         if (!verdict.IsAllowed) {
             grantHolder = default;

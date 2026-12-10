@@ -1254,6 +1254,7 @@ public static partial class WorldDefinitionValidator {
             addons: definition.Addons,
             populationCapacity: definition.Population.Capacity,
             screens: definition.Screens,
+            placements: definition.Placements,
             errors: errors
         );
 
@@ -1731,6 +1732,7 @@ public static partial class WorldDefinitionValidator {
             groupIds: groupIds,
             populationCapacity: definition.Population.Capacity,
             screens: definition.Screens,
+            placements: definition.Placements,
             localSeats: localSeats,
             errors: errors
         );

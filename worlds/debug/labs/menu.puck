@@ -44,11 +44,9 @@ bodies {
   seatSpawns [menu]
 }
 
-// The companion inhabits the population's top slot, the only inhabitant here.
-let menuLabCompanionBody = 7
-
+// The companion, the only inhabitant here.
 companionDesign(population: 8)
-companion(owner: 0, slot: menuLabCompanionBody, position: [-1.2, 1.52, 1], roster: true)
+companion(owner: 0, position: [-1.2, 1.52, 1], roster: true)
 
 render {
   farDistance: 200

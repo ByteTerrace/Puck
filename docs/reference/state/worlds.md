@@ -221,7 +221,15 @@ Puck.World extends the rule compiler the way any host does (see
   0, state: "suit", expression: 1 - bodyState(body, 0, suit))` writes a
   `state.body` Counter of the body it names, the register a kit's own
   `setState` writes; the register crosses to another world with the body, and
-  a kit's action refuses the effect by name. The body-motion effects —
+  a kit's action refuses the effect by name. An inhabited placement's body is
+  named by the placement, since the census decides its slot: a read spells
+  `bodyState(placement, lamp, suit)` and an effect's key
+  `bodyIndex(placement, lamp)` (any body reference read through `bodyIndex`,
+  compiled as the expression key of that one read in
+  `WorldFactsCompileContext.ResolveBodyAddress`), which reads -1 while the
+  placement has no inhabitant, so a rule gates its write on
+  `bodyIndex(placement, lamp) >= 0`.
+  The body-motion effects —
   `setVerticalVelocity`, `scaleVerticalVelocity`, `planarImpulse`, `timedMove` and
   `designate` — are one operation in a kit's action and in a rule: a kit's
   action acts on its own body, and a rule names the body with `key`

@@ -303,19 +303,25 @@ template companionDesign(population, interests = [], threatSeconds = 0.6s) {
   ]
 }
 
-// One owner's companion. `owner` is the local seat it belongs to (and so the body it follows); `slot` is the population
-// slot its placement inhabits, which only its driver's grants name; `position` is where it waits at boot. `attention`
-// is how far, in metres, its curiosity reaches from its owner's head; `lead` how far ahead of its owner it flies while
-// leading; `ping` how long a short-lived mark lasts. A world expands `companionDesign` once before any `companion`.
-// `roster` makes it wear its owner's active companion (companion-roster.puck): its body's `companionKind` register follows
-// its owner's `companionActive`, which the look assignment's `companion` selector reads.
-template companion(owner, slot, position, attention = 4, lead = 3, ping = 6s, roster = false) {
+// One owner's companion. `owner` is the local seat it belongs to (and so the body it follows); `position` is where it
+// waits at boot. `attention` is how far, in metres, its curiosity reaches from its owner's head; `lead` how far ahead of
+// its owner it flies while leading; `ping` how long a short-lived mark lasts. A world expands `companionDesign` once
+// before any `companion`. `roster` makes it wear its owner's active companion (companion-roster.puck): its body's
+// `companionKind` register follows its owner's `companionActive`, which the look assignment's `companion` selector reads.
+//
+// Its body is its placement's inhabitant, `companion<owner>`, whichever population slot the census seats it at: its rules
+// read and write it as `placement, companion<owner>`, its driver's grants name it `inhabitant:companion<owner>`, and a
+// camera rides it as `placement(placementId: "companion<owner>")`, so no world names its slot. While the placement has no
+// inhabitant (its companion is away with its owner, or retired) `bodyIndex(placement, companion<owner>)` reads -1, which
+// every rule here that writes the body gates on, and the grants reach no body.
+template companion(owner, position, attention = 4, lead = 3, ping = 6s, roster = false) {
   if roster {
     rule $"companion{owner}-kind" {
+      local self = bodyIndex(placement, $"companion{owner}")
       local active = bodyState(body, owner, companionActive)
-      when bodyState(body, slot, companionKind) != active
+      when self >= 0 and bodyState(placement, $"companion{owner}", companionKind) != active
       mode: Level
-      setBodyState(key: slot, state: "companionKind", expression: active)
+      setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "companionKind", expression: active)
     }
   }
 
@@ -518,24 +524,24 @@ template companion(owner, slot, position, attention = 4, lead = 3, ping = 6s, ro
   }
 
   // The driver: one pinned module for every companion, mounted once per owner so each has its own memory. Drive
-  // stays confined to its body, with Observe over its own pose, its owner's and its sense row. It has no pose, edit,
-  // teleport or document mutation authority.
+  // stays confined to its body, its placement's inhabitant wherever the census seats it, with Observe over its own pose,
+  // its owner's and its sense row. It has no pose, edit, teleport or document mutation authority.
   addon $"companion{owner}" {
     modulePath: "addons/companion.wat"
     hash: auto
     fuel: 0
     enabled: true
     requests [
-      { capability: Drive, subject: $"body:{slot}" }
-      { capability: Observe, subject: $"body:{slot}" }
+      { capability: Drive, subject: $"inhabitant:companion{owner}" }
+      { capability: Observe, subject: $"inhabitant:companion{owner}" }
       { capability: Observe, subject: $"body:{owner}" }
       { capability: Observe, subject: $"state:companionSense{owner}" }
     ]
   }
 
   grants [
-    { grantee: $"addon:companion{owner}", capability: Drive, subject: $"body:{slot}", budget: 6 }
-    { grantee: $"addon:companion{owner}", capability: Observe, subject: $"body:{slot}", budget: 1 }
+    { grantee: $"addon:companion{owner}", capability: Drive, subject: $"inhabitant:companion{owner}", budget: 6 }
+    { grantee: $"addon:companion{owner}", capability: Observe, subject: $"inhabitant:companion{owner}", budget: 1 }
     { grantee: $"addon:companion{owner}", capability: Observe, subject: $"body:{owner}", budget: 1 }
     { grantee: $"addon:companion{owner}", capability: Observe, subject: $"state:companionSense{owner}", budget: 28 }
   ]
@@ -585,9 +591,8 @@ template companionGadgets() {
 // `flashlight-lit`, so a world calling this expands flashlight.puck's `flashlight`) under its body at `carry`, in its
 // own frame, and faces the point `ahead` metres before its owner, so the beam falls on the ground its owner is about to
 // cross. Facing is the walk program's (motion.puck's `faceAt`), which outranks the driver's own facing along its flight:
-// its flight goes on in world axes wherever it faces, and its driver never learns of the torch. `slot` is the
-// companion's population slot, as `companion` names it.
-template companionTorch(owner, slot, carry = [0, -0.05, -0.1], ahead = 4) {
+// its flight goes on in world axes wherever it faces, and its driver never learns of the torch.
+template companionTorch(owner, carry = [0, -0.05, -0.1], ahead = 4) {
   state {
     world {
       slot $"companionTorch{owner}" = 0 bounds(0..1)
@@ -612,19 +617,27 @@ template companionTorch(owner, slot, carry = [0, -0.05, -0.1], ahead = 4) {
   // The facing point moves with its owner; it is written again only once it has moved a quarter metre, so a still owner
   // costs no write a tick.
   rule $"companion{owner}-torch-aim" {
+    local self = bodyIndex(placement, $"companion{owner}")
     local fx = bodyPosition(body, owner, x) + bodyForward(body, owner, x) * ahead
     local fz = bodyPosition(body, owner, z) + bodyForward(body, owner, z) * ahead
-    local moved = absolute(bodyState(body, slot, faceAtX) - fx) + absolute(bodyState(body, slot, faceAtZ) - fz)
-    when $"companionTorch{owner}" == 1 and (bodyState(body, slot, faceAt) == 0 or moved > 0.25)
+    local moved = (
+      absolute(bodyState(placement, $"companion{owner}", faceAtX) - fx) +
+        absolute(bodyState(placement, $"companion{owner}", faceAtZ) - fz)
+    )
+    when (
+      self >= 0 and $"companionTorch{owner}" == 1 and
+        (bodyState(placement, $"companion{owner}", faceAt) == 0 or moved > 0.25)
+    )
     mode: Level
-    setBodyState(key: slot, state: "faceAt", expression: 1)
-    setBodyState(key: slot, state: "faceAtX", expression: fx)
-    setBodyState(key: slot, state: "faceAtZ", expression: fz)
+    setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "faceAt", expression: 1)
+    setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "faceAtX", expression: fx)
+    setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "faceAtZ", expression: fz)
   }
   rule $"companion{owner}-torch-rest" {
-    when $"companionTorch{owner}" == 0 and bodyState(body, slot, faceAt) == 1
+    local self = bodyIndex(placement, $"companion{owner}")
+    when self >= 0 and $"companionTorch{owner}" == 0 and bodyState(placement, $"companion{owner}", faceAt) == 1
     mode: Level
-    setBodyState(key: slot, state: "faceAt", expression: 0)
+    setBodyState(key: bodyIndex(placement, $"companion{owner}"), state: "faceAt", expression: 0)
   }
 }
 
@@ -634,11 +647,10 @@ template companionTorch(owner, slot, carry = [0, -0.05, -0.1], ahead = 4) {
 // of the companion's face, so its own body stays behind the lens. The camera is `companion<owner>-eye` unless `name`
 // names another; `eyeOffset` is the eye in the companion's frame (forward is -Z), `fov` its vertical field of view in
 // radians, `focusDistance` how far ahead it looks, and `response` the `dynamics` row it eases on (camera.puck's
-// `cameraOperatorResponse` authors `camera-operator`; null holds it rigid to the body's every turn). `slot` is the
-// companion's population slot, as `companion` names it.
+// `cameraOperatorResponse` authors `camera-operator`; null holds it rigid to the body's every turn). It rides the
+// companion's placement, so it follows whichever body inhabits it.
 template companionEye(
   owner,
-  slot,
   name = null,
   eyeOffset = [0, 0.13, -0.1],
   fov = 1.0,
@@ -648,7 +660,7 @@ template companionEye(
   cameras [
     ridingCamera(
       name: ((name == null) ? $"companion{owner}-eye" : name),
-      rides: entity(index: slot),
+      rides: placement(placementId: $"companion{owner}"),
       eyeOffset: eyeOffset,
       fov: fov,
       focusDistance: focusDistance,

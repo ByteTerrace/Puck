@@ -1173,7 +1173,7 @@ internal sealed class GrantSubjectJsonConverter : TryParseStringJsonConverter<Gr
         }
 
         value = default;
-        reason = "must be 'all', 'composition', 'history', 'body:<n>', 'screen:<n>', 'screen:<name>', 'section:<name>', 'state:<name>', 'region:<name>', 'seat:<n>', 'creation:<id>', 'placement:<id>', 'adjacency:<name>', or 'machine:<name>'";
+        reason = "must be 'all', 'composition', 'history', 'body:<n>', 'screen:<n>', 'screen:<name>', 'section:<name>', 'state:<name>', 'region:<name>', 'seat:<n>', 'creation:<id>', 'placement:<id>', 'adjacency:<name>', 'machine:<name>', or 'inhabitant:<placement>'";
 
         return false;
     }

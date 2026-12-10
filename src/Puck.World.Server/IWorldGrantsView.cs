@@ -180,6 +180,20 @@ public interface IWorldGrantsView {
     /// answering. Bumped by every mutator that changes a principal's held subject sets. Monotonic for the life of the
     /// table; wrapping is not a concern at human grant/revoke cadence.</summary>
     int Revision { get; }
+    /// <summary>Gets the census counter a projection's other input moves with: an <c>inhabitant:&lt;placement&gt;</c> row
+    /// projects to whichever body inhabits its placement now, so a <see cref="WorldHandleTable"/> or a disclosure built at
+    /// one value projects again when it moves, as it does when <see cref="Revision"/> moves.</summary>
+    ulong InhabitantVersion { get; }
+    /// <summary>Determines whether a capability manifest asks for <paramref name="capability"/> over
+    /// <paramref name="subject"/>: a request naming the subject itself, its stable name (a body's
+    /// <c>inhabitant:&lt;placement&gt;</c> while it inhabits that placement, a positional screen's
+    /// <c>screen:&lt;name&gt;</c>), or the wildcard. The one matcher every addon door that checks a manifest reads, so a
+    /// manifest and the grant door agree on which body a placement names.</summary>
+    /// <param name="requests">The manifest; null and empty request nothing.</param>
+    /// <param name="capability">The capability being exercised.</param>
+    /// <param name="subject">The concrete subject.</param>
+    /// <returns><see langword="true"/> when a request reaches the subject.</returns>
+    bool Requests(IReadOnlyList<WorldCapabilityRequest>? requests, WorldCapability capability, GrantSubject subject);
 
     /// <summary>Projects every concrete subject <paramref name="principal"/> holds <paramref name="capability"/> over
     /// into a deterministically ordered array — the read half of a <see cref="WorldHandleTable"/> rebuild, and the

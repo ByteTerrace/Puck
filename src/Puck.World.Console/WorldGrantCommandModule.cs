@@ -42,9 +42,10 @@ namespace Puck.World;
 /// cross-document durable-state write-back channel). Every
 /// capability rejects any subject shape it does not
 /// legitimately admit (see <see cref="Puck.World.Server.WorldGrants"/>'s own remarks for the full table and why):
-/// <c>drive</c> accepts <c>body:&lt;n&gt;</c> naming a body that actually exists for any principal (an addon/peer
-/// must carry <c>budget:&lt;n&gt;</c>) or <c>all</c> (console/seat only — an <c>addon:</c> principal is restricted to
-/// <c>body:&lt;n&gt;</c> alone); <c>control</c>
+/// <c>drive</c> accepts <c>body:&lt;n&gt;</c> naming a body that actually exists, or <c>inhabitant:&lt;placement&gt;</c>
+/// naming whichever body inhabits that placement now (never exclusive), for any principal (an addon/peer must carry
+/// <c>budget:&lt;n&gt;</c>), or <c>all</c> (console/seat only — an <c>addon:</c> principal is restricted to a concrete
+/// body); <c>control</c>
 /// accepts <c>screen:&lt;n&gt;</c> or <c>screen:&lt;name&gt;</c> (any principal) or <c>all</c> (console/seat/peer); <c>mutate</c> accepts
 /// <c>section:&lt;name&gt;</c> (any principal; an addon/peer must carry <c>budget:&lt;n&gt;</c>),
 /// <c>creation:&lt;id&gt;</c>/<c>placement:&lt;id&gt;</c> (the row-scoped slot — any principal but <c>addon:</c>,
@@ -53,8 +54,8 @@ namespace Puck.World;
 /// <c>state:&lt;name&gt;</c> (any principal, whether the row is a scalar slot or a keyed table — a slot is a table
 /// with one key; a concrete row may additionally carry <c>verbs:&lt;name,...&gt;</c>, the mutation-kind mask that
 /// separates the per-cell writes from the whole-row re-authoring) or <c>all</c> (console/seat); <c>observe</c>
-/// additionally accepts <c>body:&lt;n&gt;</c> naming a body that exists for any principal (an addon/peer must carry
-/// <c>budget:&lt;n&gt;</c>) or <c>all</c> (console/seat).</remarks>
+/// additionally accepts <c>body:&lt;n&gt;</c> naming a body that exists, or <c>inhabitant:&lt;placement&gt;</c>, for any
+/// principal (an addon/peer must carry <c>budget:&lt;n&gt;</c>) or <c>all</c> (console/seat).</remarks>
 public sealed class WorldGrantCommandModule(IWorldConsoleAuthority authority, WorldDeferredVerbEchoes? echoes = null) : ICommandModule {
     /// <summary>The form <c>world.grant</c> and <c>world.grant.set</c> take: the whole token grammar, masks included.</summary>
     public const string GrantForm = "<grantee> <capability> <subject> [exclusive] [budget:<n>] [events:<n>] [channels:<name,...>] [registers:<name,...>] [ceiling:<f>] [hold:<seconds>] [verbs:<name,...>] [writes:<name,...>]";
@@ -631,7 +632,7 @@ public sealed class WorldGrantCommandModule(IWorldConsoleAuthority authority, Wo
             token: args[2],
             subject: out var subject
         )) {
-            error = CommandResult.Error(output: $"[{verb}: unknown subject '{args[2].ToString()}' — body:<n>|screen:<n>|screen:<name>|section:<name>|state:<name>|region:<name>|seat:<n>|creation:<id>|placement:<id>|adjacency:<name>|all]");
+            error = CommandResult.Error(output: $"[{verb}: unknown subject '{args[2].ToString()}' — body:<n>|inhabitant:<placement>|screen:<n>|screen:<name>|section:<name>|state:<name>|region:<name>|seat:<n>|creation:<id>|placement:<id>|adjacency:<name>|machine:<name>|composition|history|all]");
 
             return false;
         }

@@ -17,6 +17,8 @@ namespace Puck.World;
 /// resolution only a world can answer.</summary>
 public sealed class WorldFactsCompileContext : RuleCompileContext {
     private const string PlacementOrdinalsScope = "placements";
+    // The reserved channel WorldRuleFacts.BodyIndexPrefix spells, as a call names it.
+    private const string BodyIndexChannel = "bodyIndex";
 
     /// <summary>The spelling a refusal quotes for one body reference.</summary>
     public static readonly string BodyRefVocabulary =
@@ -533,7 +535,9 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
             ruleName: ruleName
         );
     }
-    /// <summary>Resolves an effect's body key: a dynamic key indirection, or a literal index inside capacity.</summary>
+    /// <summary>Resolves an effect's body key: a body reference read through <c>bodyIndex</c>
+    /// (<c>key: bodyIndex(placement, lamp)</c>, the body a placement's inhabit facet stands now), a dynamic key
+    /// indirection, or a literal index inside capacity.</summary>
     /// <param name="reference">The authored key: a body index, or a reserved channel as a call.</param>
     /// <param name="verb">The authored verb, for refusal text.</param>
     /// <param name="ruleName">The rule being compiled.</param>
@@ -542,6 +546,18 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
         ArgumentNullException.ThrowIfNull(argument: reference);
 
         var key = reference.Spelling;
+
+        // A body reference names the body as the key: the `bodyIndex` read compiled as the expression key of that one
+        // read (the `$expr:` spelling's program), resolved at every firing, so a placement's inhabitant is the body
+        // the census seats now and -1 (no body) while it has none.
+        if (reference.Call is { Channel: BodyIndexChannel }) {
+            return (-1, default, RuleCompiler.CompileKeyExpression(
+                context: this,
+                expression: new Puck.State.ExpressionProgram([Puck.State.Instruction.Operand(name: reference)]),
+                ruleName: ruleName,
+                where: $"'{verb}' key"
+            ));
+        }
 
         if (RuleCompiler.TryResolveDynamicKey(
             cell: out var dynamicKey,

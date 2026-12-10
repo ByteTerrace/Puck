@@ -26,10 +26,12 @@ namespace Puck.World.Server;
 /// it.</para>
 /// <para><b>A pure projection — no independent write path.</b> This type never mutates <see cref="WorldGrants"/> and
 /// carries no state <see cref="WorldGrants"/> does not already have; it only re-derives its slots from
-/// <see cref="WorldGrants.ProjectSubjects"/> whenever <see cref="WorldGrants.Revision"/> has moved since its last
-/// rebuild. <c>world.grant</c>/<c>world.revoke</c> (and the engagement-route helpers that touch the same per-principal
-/// storage) are the only way the projection changes; a cleared slot is what this table becomes on the next resolve
-/// after one, never an edit made here.</para>
+/// <see cref="WorldGrants.ProjectSubjects"/> whenever <see cref="WorldGrants.Revision"/> or
+/// <see cref="WorldGrants.InhabitantVersion"/> has moved since its last rebuild. <c>world.grant</c>/<c>world.revoke</c>
+/// (and the engagement-route helpers that touch the same per-principal storage) change what is held, and a census that
+/// seats a placement's inhabitant at another body changes which body an <c>inhabitant:&lt;placement&gt;</c> row
+/// designates; a cleared or moved slot is what this table becomes on the next resolve after one, never an edit made
+/// here.</para>
 /// <para><b>Slots carry a generation.</b> A rebuild re-projects in a deterministic order (see
 /// <see cref="WorldGrants.ProjectSubjects"/>) — never <see cref="HashSet{T}"/> enumeration order, which is a
 /// free-list/insertion-history artifact not stable across a rebuild that ends at an identical subject set — so the
@@ -64,6 +66,10 @@ public sealed class WorldHandleTable {
     // at 0 — an untouched table must never answer as though it already reflects a grant that has not been projected
     // yet.
     private int m_builtAtRevision = -1;
+    // The inhabitant table version the slots were projected at (WorldGrants.InhabitantVersion): an inhabitant row
+    // resolves to whichever body inhabits its placement now, so a census move re-projects as a grant write does. Not
+    // checkpointed: a restored table re-projects once, keeping every generation whose subject is unchanged.
+    private ulong m_builtAtInhabitants = ulong.MaxValue;
     private int m_nextGeneration;
     private Slot[] m_slots = [];
 
@@ -92,7 +98,7 @@ public sealed class WorldHandleTable {
     }
 
     private void EnsureFresh() {
-        if (m_builtAtRevision == m_grants.Revision) {
+        if ((m_builtAtRevision == m_grants.Revision) && (m_builtAtInhabitants == m_grants.InhabitantVersion)) {
             return;
         }
 
@@ -126,6 +132,7 @@ public sealed class WorldHandleTable {
 
         m_slots = next;
         m_builtAtRevision = m_grants.Revision;
+        m_builtAtInhabitants = m_grants.InhabitantVersion;
     }
 
     /// <summary>Captures this table as it stands, its slots, generation counter and the grant revision it was built
