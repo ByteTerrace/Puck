@@ -454,10 +454,7 @@ render {
 // and a still look back at the frame from outside it.
 // A point is `height` metres over the ball `distance` metres along the surface from the pole on the compass `bearing`;
 // craters and pocks lift and sink the ground under it, so a point is reached within a few metres.
-function moonPoint(distance, bearing, height = 0) = map(
-  moonNearPole(distance, bearing),
-  c => (c * (moonRadius + height))
-)
+function moonPoint(distance, bearing, height = 0) = moonNearPole(distance, bearing) * (moonRadius + height)
 function moonRun(distance, bearing) = goTo(moonPoint(distance, bearing), "run", 3, true)
 
 routes [

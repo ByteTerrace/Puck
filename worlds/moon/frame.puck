@@ -16,7 +16,7 @@ import "../standard/stars"
 // The moon's centre in the planet's coordinates: about 5.5 km from the valley floor, 48 degrees up toward the north-east.
 let moonCentre = [1840, 4100, 2200]
 // The same point seen from the moon: the planet world's origin in the moon's coordinates.
-let planetOrigin = [(0 - moonCentre[0]), (0 - moonCentre[1]), (0 - moonCentre[2])]
+let planetOrigin = -moonCentre
 
 // The moon's radius, the distance from its centre inside which it pulls, and that pull.
 let moonRadius = 600
