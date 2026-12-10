@@ -69,7 +69,7 @@ A brief gives the outcome and the constraints, never the method or the order of 
 
 **Research rounds.** Before briefing a step that decides how a pipeline works, check that a research round covered that design. If none did, run one: researchers from several families, one focus each, then one synthesis weighing Puck-native combinations beside borrowed techniques. A synthesis that shapes much later work gets one findings-only review by another family, run beside the first build lane.
 
-**Bases.** Verify a base with `git merge-base --is-ancestor <base> <integration-head>` (check the exit status) and count commits behind with `git rev-list --count <base>..<integration-head>`.
+**Bases.** Verify a base with `git merge-base --is-ancestor <base> <integration-head>` (check the exit status) and count commits behind with `git rev-list --count <base>..<integration-head>`. Launch a worktree-isolated agent only while the lead's shell stands in the main checkout: the harness bases the new worktree on the shell's current checkout, so a launch made from inside another lane's worktree carries that lane's unmerged branch.
 
 **Where plans live.** The lead's scratch notes live under `<worktree>/.claude/scratch/` and hold only the next hour. Anything another session needs goes into `docs/plans/` and is pushed. A lane branch is merged, pushed as `lane/<id>` while it waits, or deleted once superseded; before deleting a branch, search `docs/` and `.claude/` for its name and retarget the citations. A delegate deletes the plan items its change closes and files what it found into the owning packet.
 
