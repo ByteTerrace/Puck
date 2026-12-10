@@ -787,6 +787,7 @@ template tideState(player = 1) {
   slot tideBegan = 0 bounds(0..1000000000)
   slot tideStandAt = 0 bounds(0..1000000000)
   slot tideBoardsCleared = -1 bounds(-1..1000000000)
+  slot tideGoalsCleared = -1 bounds(-1..1000000000)
   slot tideClock = 0 bounds(0..1000000)
   // Who plays each court, keyed by court: 0 the seat, or a plan's level (`tideLevels`). A new match takes `tideAskPilot`.
   table tidePilot capacity(3) bounds(0..3) = [0, 0, 2]
@@ -1181,6 +1182,7 @@ template tideState(player = 1) {
     make12 = 0
     make13 = 0
     make14 = 0
+    make15 = 0
   }
   // What the seat's screen reads: the tide in words, the seconds until it changes, and how many units are picked.
   slot tideCall: Text = "The ebb"
@@ -1422,10 +1424,14 @@ template tideRules(player = 1) {
     transform boardCombine(row: tideUnitAt, operation: Clear)
     transform boardCombine(row: tideAirAt, operation: Clear)
     transform boardCombine(row: tideBuilt, operation: Clear)
-    // Only field cells are written, each to a richness of one or more, so no other cell is keyed in the row.
+    // Only field cells are written, each to a richness of one or more.
     for c in tideFieldCells {
       tideAmber[c] = tideAmberCapOfCells[c]
     }
+  }
+  rule "tide-reset-goals" {
+    when tidePhase == 1 and tideGoalsCleared != tideBegan
+    tideGoalsCleared = tideBegan
     for k in range(1, tideFieldCount) {
       transform boardCombine(row: tideGoals[k], operation: Clear)
       tideFieldUsed[k] = 0
