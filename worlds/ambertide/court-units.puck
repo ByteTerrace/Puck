@@ -129,8 +129,15 @@ function tideUnitWear(seed) = {
   ]
 }
 // The units wear the world's one treatment and ink, the shore's (shore.puck's `shoreStyle`).
-function tideUnitPanel(color, seed, roughness = 0.7, specular = 0.06) = celMaterial(
-  { color: color, roughness: roughness, specular: specular, wrap: 0.35, weathering: tideUnitWear(seed) },
+function tideUnitPanel(color, seed, roughness = 0.7, specular = 0.06, paints = []) = celMaterial(
+  {
+    color: color
+    roughness: roughness
+    specular: specular
+    wrap: 0.35
+    weathering: tideUnitWear(seed)
+    paints: paints
+  },
   shoreStyle
 )
 function tideUnitPlain(color, roughness = 0.6, specular = 0.08, metal = 0) = celMaterial(
@@ -140,13 +147,53 @@ function tideUnitPlain(color, roughness = 0.6, specular = 0.08, metal = 0) = cel
 // A lit lens: bright enough to read as lit beside a sunlit shell, without bleeding its colour onto it.
 function tideUnitLit(color, nits) = { color: color, roughness: 0.2, specular: 0.4, emissive: nits, bleed: "#000000" }
 
-// The palette, in slot order, in a court's scheme.
-function tideUnitRows(scheme) = [
-  tideUnitPanel(scheme.hull, 7101, roughness: scheme.hullRoughness, specular: scheme.hullSpecular)
-  tideUnitPanel(scheme.armour, 7103, roughness: 0.75)
+// The marks painted on a unit's shells: colour the surface takes where it passes through a painted solid, drawn at the
+// pixel, so a stripe costs no geometry and no bake. A unit's marks are lists by the shell row they colour, placed in
+// the creation frame; each rides whichever moving part it falls on.
+let tideUnitNoMarks = { hull [], armour [], accent [] }
+// Hazard stripes across the plate `parent`: `count` leaning bars of `color`, `pitch` apart along the plate's X about
+// `at`, each reaching `reach` along its lean and `depth` through the plate. They lean across the plate's front face,
+// or across its top face with `top`.
+function tideUnitStripes(parent, at, count, pitch, reach, depth, color, top = false) = map(
+  range(0, count),
+  i => {
+    parent: parent
+    type: "Box"
+    position: (at + [(i - (count - 1) / 2) * pitch, 0, 0])
+    rotation: top ? rotate([0, 1, 0], 40) : rotate([0, 0, 1], 40)
+    scale: top ? [pitch * 0.24, depth, reach] : [pitch * 0.24, reach, depth]
+    color: color
+  }
+)
+// A bar of `color` on the plate `parent`: whatever of the row lies within `half` of `at`.
+function tideUnitBar(parent, at, half, color) = {
+  parent: parent
+  type: "Box"
+  position: at
+  scale: half
+  color: color
+}
+// The second court's seal on the six-sided plate `parent`: a six-sided outline `radius` out, drawn along the plate's
+// own axis onto its face.
+function tideUnitSeal(parent, radius, color) = {
+  parent: parent
+  type: "Prism"
+  profile {
+    kind: "Polygon"
+    sides: 6
+  }
+  scale [radius, radius, 0.1]
+  stroke: 0.014
+  color: color
+}
+
+// The palette, in slot order, in a court's scheme, with a unit's marks painted on its shells.
+function tideUnitRows(scheme, marks = tideUnitNoMarks) = [
+  tideUnitPanel(scheme.hull, 7101, roughness: scheme.hullRoughness, specular: scheme.hullSpecular, paints: marks.hull)
+  tideUnitPanel(scheme.armour, 7103, roughness: 0.75, paints: marks.armour)
   tideUnitPlain(scheme.frame, roughness: 0.8, specular: 0.04)
   tideUnitPlain(scheme.fitting, roughness: 0.4, specular: 0.2, metal: scheme.fittingMetal)
-  tideUnitPanel(scheme.accent, 7107, roughness: 0.6)
+  tideUnitPanel(scheme.accent, 7107, roughness: 0.6, paints: marks.accent)
   tideUnitPlain(scheme.gunmetal, roughness: 0.7, specular: 0.06)
   tideUnitPlain(scheme.steel, roughness: 0.3, specular: 0.4, metal: 1)
   tideUnitLit(scheme.visor, 900)
@@ -1726,6 +1773,53 @@ let tideUnitWreckVolumes = [
   tideUnitSmoke([0.02, 0.2, -0.02], 7163, width: 0.14)
 ]
 
+// ---- The marks each unit wears ----
+//
+// The Survey marks its machines as a works marks its plant: two dark bars on a top plate, read from above, and hazard
+// stripes where a part works or bears. The second court seals its plates with its six-sided outline.
+let tideUnitSurveyInk = tideUnitPalette.frame
+let tideUnitFoeInk = tideUnitFoePalette.hull
+let tideUnitLancerMarks = tideUnitNoMarks with {
+  accent [
+    tideUnitBar("brow", [-0.09, 0, 0], [0.02, 0.06, 0.1], tideUnitSurveyInk)
+    tideUnitBar("brow", [0.09, 0, 0], [0.02, 0.06, 0.1], tideUnitSurveyInk)
+    tideUnitBar("shield", [0, -0.08, 0], [0.06, 0.016, 0.13], tideUnitSurveyInk)
+    tideUnitBar("shield", [0, -0.125, 0], [0.06, 0.016, 0.13], tideUnitSurveyInk)
+  ]
+}
+let tideUnitBulwarkMarks = tideUnitNoMarks with {
+  accent: concat(
+    tideUnitStripes("glacis-band", [0, 0, 0], 7, 0.1, 0.06, 0.06, tideUnitSurveyInk),
+    [
+      tideUnitBar("turret-top", [0, 0, 0.06], [0.17, 0.06, 0.02], tideUnitSurveyInk)
+      tideUnitBar("turret-top", [0, 0, 0.13], [0.17, 0.06, 0.02], tideUnitSurveyInk)
+    ]
+  )
+}
+let tideUnitGleanerMarks = tideUnitNoMarks with {
+  armour: tideUnitStripes("scoop", [0, 0, 0], 9, 0.12, 0.2, 0.08, tideUnitPalette.hull, top: true)
+  accent [
+    tideUnitBar("brow", [-0.22, 0, 0], [0.03, 0.07, 0.13], tideUnitSurveyInk)
+    tideUnitBar("brow", [0.22, 0, 0], [0.03, 0.07, 0.13], tideUnitSurveyInk)
+  ]
+}
+let tideUnitKiteMarks = tideUnitNoMarks with {
+  accent [
+    tideUnitBar("spine", [0, 0, -0.12], [0.12, 0.05, 0.022], tideUnitSurveyInk)
+    tideUnitBar("spine", [0, 0, -0.04], [0.12, 0.05, 0.022], tideUnitSurveyInk)
+  ]
+}
+let tideUnitFoeLancerMarks = tideUnitNoMarks with { accent [tideUnitSeal("cap", 0.2, tideUnitFoeInk)] }
+let tideUnitFoeBulwarkMarks = tideUnitNoMarks with {
+  accent [
+    tideUnitSeal("deck", 0.44, tideUnitFoeInk)
+    tideUnitSeal("turret-cap", 0.17, tideUnitFoeInk)
+  ]
+}
+let tideUnitFoeGleanerMarks = tideUnitNoMarks with {
+  accent: tideUnitStripes("jaw", [0, 0, 0], 8, 0.11, 0.22, 0.07, tideUnitFoeInk, top: true)
+}
+
 // ---- The library's doors ----
 
 // Every court's four units (`tide-<kind>` and `tide-foe-<kind>`) and the wreck both courts leave: each a court's scheme
@@ -1735,7 +1829,7 @@ template tideUnitPrototypes() {
     document {
       name: "tide-gleaner"
       schema: "puck.creation.v2"
-      palette: tideUnitRows(tideUnitPalette)
+      palette: tideUnitRows(tideUnitPalette, tideUnitGleanerMarks)
       drivers: tideUnitGleanerDrivers
       volumes: tideUnitGleanerVolumes
       tideUnitGleanerShapes()
@@ -1745,7 +1839,7 @@ template tideUnitPrototypes() {
     document {
       name: "tide-lancer"
       schema: "puck.creation.v2"
-      palette: tideUnitRows(tideUnitPalette)
+      palette: tideUnitRows(tideUnitPalette, tideUnitLancerMarks)
       drivers: tideUnitLancerDrivers
       volumes: tideUnitLancerVolumes
       tideUnitLancerShapes()
@@ -1755,7 +1849,7 @@ template tideUnitPrototypes() {
     document {
       name: "tide-bulwark"
       schema: "puck.creation.v2"
-      palette: tideUnitRows(tideUnitPalette)
+      palette: tideUnitRows(tideUnitPalette, tideUnitBulwarkMarks)
       drivers: tideUnitBulwarkDrivers
       volumes: tideUnitBulwarkVolumes
       tideUnitBulwarkShapes()
@@ -1765,7 +1859,7 @@ template tideUnitPrototypes() {
     document {
       name: "tide-kite"
       schema: "puck.creation.v2"
-      palette: tideUnitRows(tideUnitPalette)
+      palette: tideUnitRows(tideUnitPalette, tideUnitKiteMarks)
       drivers: tideUnitKiteDrivers
       volumes: tideUnitKiteVolumes
       tideUnitKiteShapes()
@@ -1775,7 +1869,7 @@ template tideUnitPrototypes() {
     document {
       name: "tide-foe-gleaner"
       schema: "puck.creation.v2"
-      palette: tideUnitRows(tideUnitFoePalette)
+      palette: tideUnitRows(tideUnitFoePalette, tideUnitFoeGleanerMarks)
       drivers: tideUnitFoeGleanerDrivers
       volumes: tideUnitGleanerVolumes
       tideUnitFoeGleanerShapes()
@@ -1785,7 +1879,7 @@ template tideUnitPrototypes() {
     document {
       name: "tide-foe-lancer"
       schema: "puck.creation.v2"
-      palette: tideUnitRows(tideUnitFoePalette)
+      palette: tideUnitRows(tideUnitFoePalette, tideUnitFoeLancerMarks)
       drivers: tideUnitLancerDrivers
       volumes: tideUnitFoeLancerVolumes
       tideUnitFoeLancerShapes()
@@ -1795,7 +1889,7 @@ template tideUnitPrototypes() {
     document {
       name: "tide-foe-bulwark"
       schema: "puck.creation.v2"
-      palette: tideUnitRows(tideUnitFoePalette)
+      palette: tideUnitRows(tideUnitFoePalette, tideUnitFoeBulwarkMarks)
       drivers: tideUnitFoeBulwarkDrivers
       volumes: tideUnitFoeBulwarkVolumes
       tideUnitFoeBulwarkShapes()

@@ -20,6 +20,7 @@ A creation's frame is up +Y, forward −Z and right +X. Follow `CreationDocument
 | Stripe, lettering or animated surface wear | Palette paints and weathering. Use a render lane for live wear. Geometric erosion reads its lane at bake time. |
 
 - A strong `flare` with `bulge` near one end can punch holes in the bake: `bulge: 0.8` holed where `0.6` baked whole. The validator accepts it, so look at a capture after raising either value.
+- A palette paint with a `parent` is placed from that shape's middle, in its frame. One with none sits in the frame of the moving part it falls on, so a paint placed in the creation's frame on a rigged creation draws nothing: name the plate it rides.
 - A symmetry plane satisfies `dot(p, normal) = -offset`. For a +Y normal and a plane at y = 0.99, use `offset: -0.99`.
 - A sweep's quadratic curve passes `(a + 2*b + c)/4` at its middle: to sag by d from the endpoint midpoint, move `b` by 2d.
 
