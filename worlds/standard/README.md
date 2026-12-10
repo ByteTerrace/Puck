@@ -333,7 +333,8 @@ Crazy Eights do, since a card is hidden wherever any pile holding it is hidden (
 A card table also stands as a world of its own, with no place and no bodies, which a browser tab or a hosted
 authority runs so the website, a phone and the engine play one game alike
 ([`games/table-world.puck`](games/table-world.puck)): `crazyEightsTableWorld` expands one Crazy Eights table and the
-grants each seated principal needs over its own inbox and the deal and match requests (`cardTableWorldGrants`). The
+grants each seated principal needs over its own inbox and the deal and match requests (`table.puck`'s
+`cardTableGrants`). The
 website's table ([`../official/tables/crazy-eights.puck`](../official/tables/crazy-eights.puck)) and the card table lab
 ([`../debug/labs/card-table.puck`](../debug/labs/card-table.puck)) both expand it.
 

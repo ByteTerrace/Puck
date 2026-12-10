@@ -11,21 +11,9 @@
 // (cards/table.puck's rows): its own hand, a back for each card of another's, the public piles and the counts.
 import "cards/crazy-eights"
 
-// The grants a table world gives its players: each seated principal (`players[s]`, "" for a seat no one holds) writes
-// cells in its own seat's inbox at table 0 and the table's deal and match requests, and nothing else. `game` is the
-// card game's names (`{ rows, rules }`, cards/table.puck).
-function cardTableWorldGrants(game, players, budget = 1024) = flatMap(
-  filter(range(0, length(players)), s => (players[s] != "")),
-  s => [
-    { budget: budget, capability: Mutate, grantee: players[s], subject: "section:State", kindMask: "UpsertStateCell" }
-    { budget: budget, capability: Edit, grantee: players[s], subject: $"state:{game.rows}Act{s + 1}Of0" }
-    { budget: budget, capability: Edit, grantee: players[s], subject: $"state:{game.rows}Ask" }
-    { budget: budget, capability: Edit, grantee: players[s], subject: $"state:{game.rows}MatchAsk" }
-  ]
-)
-
-// One Crazy Eights table of four seats as a world: `players` names the principal at each seat ("" for none) and
-// `computers` the seats the computer plays. The table deals itself once its pace has passed between hands.
+// One Crazy Eights table of four seats as a world: `players` names the principal at each seat ("" for none), each
+// granted its own inbox and the table's requests (cards/table.puck's `cardTableGrants`), and `computers` the seats the
+// computer plays. The table deals itself once its pace has passed between hands.
 template crazyEightsTableWorld(players = ["seat1", "", "", ""], computers = [2, 3, 4]) {
   state {
     world {
@@ -35,5 +23,5 @@ template crazyEightsTableWorld(players = ["seat1", "", "", ""], computers = [2, 
   }
   crazyEightsGame(seats: 4)
   crazyEightsComputer(seats: 4)
-  grants: cardTableWorldGrants(game: crazyEightsNames, players: players)
+  grants: cardTableGrants(game: crazyEightsNames, players: players)
 }

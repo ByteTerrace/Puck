@@ -1021,6 +1021,7 @@ Values: `solitaireFan`, `solitaireCentreX`, `solitaireTopRowZ`, `solitaireTablea
 | Declaration | What it does |
 |---|---|
 | `cardSeatPlayer(players, t, s)` | The principal seat s's player at table t starts as: the table's entry in 'players', or no one past its end. |
+| `cardTableGrants(game, players, t = 0, budget = 1024)` | The grants the players of table t need to act at it, for a world whose players act through the console's cell writes (a table standing as a world of its own, ../table-world.puck): each principal in 'players' (the table's principals by seat, "" for a seat no one holds) writes cells in its own seat's inbox and the deal and match requests, and nothing else. |
 | `cardTableUnchanged(t, seats)` | A hook that adds nothing, the default of every hook. |
 | `cardTableState(game, count, seats = 1, fields = [], seatFields = [], inbox = [], stock = "public", hand = 52, players = [], computer = true, computers = [], playing = 1, pace = 30, auto = 0, target = 100)` | A game's state for 'count' tables of 'seats' seats, inside the world's 'state.world' block beside the deck's (cardDeckState): the tables, each playing from the start unless 'playing' is 0; the shared fields and the game's own ('fields', each '{ name, value }'); the pace ('pace', the ticks a computer or a finished trick waits), whether each hand deals itself ('auto') and the score that ends a match ('target'); each table's deck and stock ('stock': "public", "sealed" or "counted"); and each seat's player ('players', each table's principals, "" for none), rows ('seatFields' beside the shared ones), computer ('computers', the seats it plays at every table, and the rows it works in, none when 'computer' is false), hand of up to 'hand' cards (none when 0, which leaves out the rows that sort one) and inbox ('inbox', its fields beside 'result', none when empty). |
 | `cardTablePlaying(game, t)` | Whether table t is playing. |
@@ -1178,6 +1179,12 @@ Values: `sudokuActions`, `sudokuStatuses`, `sudokuFields`, `sudokuGrids`, `sudok
 | `sudokuCommands(stations)` | The console's commands over every station: 'sudoku.deal' deals a level's puzzle, 'sudoku.move' writes a digit (0 clears), 'sudoku.mark' toggles a pencil mark, each through the station's mailbox as a chair's pick does. |
 
 Values: `sudokuStationCell`, `sudokuStationBoard`, `sudokuStationPad`, `sudokuStationPadWide`, `sudokuStationPadRow`, `sudokuStationSkin`, `sudokuStationLift`, `sudokuStationTop`, `sudokuStationButtons`, `sudokuStationGap`, `sudokuStationLook`, `sudokuStationFills`, `sudokuStationDigitInks`, `sudokuStationButtonInks`, `sudokuStationBits`, `sudokuStationLineTexts`.
+
+## games/table-world.puck
+
+| Declaration | What it does |
+|---|---|
+| `crazyEightsTableWorld(players = ["seat1", "", "", ""], computers = [2, 3, 4])` | One Crazy Eights table of four seats as a world: 'players' names the principal at each seat ("" for none), each granted its own inbox and the table's requests (cards/table.puck's 'cardTableGrants'), and 'computers' the seats the computer plays. |
 
 ## games/tic-tac-toe/rules.puck
 
