@@ -29,7 +29,7 @@ metadata {
 }
 
 bodies {
-  capacity: sheetBodies + 1
+  capacity: sheetBodies + sheetArks + 1
   seatSpawns [view]
 }
 
@@ -48,6 +48,8 @@ floorSlab("floor", 30, 30, material: { color: "#E9E6DF", roughness: 0.9, specula
 // corner ahead of the next. The kite hovers 2.2 m up, where the game flies it, and patrols at that height.
 let sheetKinds = tideUnitKinds
 let sheetBodies = 3 * length(sheetKinds)
+// The two courts' arks stand at the row's end, the bodies after the rest.
+let sheetArks = 2
 let sheetLift = map(sheetKinds, kind => (kind == "kite") ? 2.2 : 0)
 let sheetStand = map(range(0, length(sheetKinds)), i => [4 * i - 6, sheetLift[i], 0])
 let sheetLoop = [[-6, 0, 7], [6, 0, 7], [6, 0, 13], [-6, 0, 13]]
@@ -132,6 +134,17 @@ prototypes {
 // The standing units are bodies 1 to 4, the walking copies bodies 5 to 8 and the second court's row, standing before
 // the first, bodies 9 to 12, each in the order of `tideUnitKinds`.
 placements {
+  // Body 14 is the second court's ark and body 13 the Survey's, each at the right of its court's row.
+  placement "unit-14-foe-ark" {
+    prototype: "tide-foe-ark"
+    position [10, 0, -4]
+    inhabit: pointInhabit(kit: "tide-unit", look: "tide-foe-ark", source: producer(name: "patrol"))
+  }
+  placement "unit-13-ark" {
+    prototype: "tide-ark"
+    position [10, 0, 0]
+    inhabit: pointInhabit(kit: "tide-unit", look: "tide-ark", source: producer(name: "patrol"))
+  }
   for n in range(0, sheetBodies) {
     let body = sheetBodies - n
     let i = (body - 1) % 4
@@ -186,6 +199,12 @@ state {
       "11" = 0.5
       "12" = 0
     }
+    // The standing bulwarks brace for half the loop.
+    table tideBrace: Fixed {
+      "3" = 0
+      "7" = 0
+      "11" = 0
+    }
     table tideAim: Fixed {
       "2" = 0
       "3" = 0
@@ -226,6 +245,14 @@ for step in range(0, 4) {
     tideWork[11] = 1
     tideWork[12] = 1
     // The standing kite, the most damaged unit, is wrecked for half the loop and rebuilt for the other half.
+    if step == 1 {
+      tideBrace[3] = 1
+      tideBrace[11] = 1
+    }
+    if step == 3 {
+      tideBrace[3] = 0
+      tideBrace[11] = 0
+    }
     if step == 2 {
       setBodyState(key: 4, state: "tideUnitWrecked", expression: 1)
     }
