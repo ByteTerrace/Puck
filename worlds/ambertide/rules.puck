@@ -363,14 +363,14 @@ template tideState(player = 1) {
   tideEntityRow("tideCourt", 0, 2, tideOfEach(e => tideCourtOf(e)))
   tideEntityRow("tideIs", 0, 20, tideOfEach(e => tideKindOf(e)))
   tideEntityRow("tideNumber", 0, tideEntities, range(0, tideEntities + 1))
-  tideEntityRow("tideHealthMax", 0, 2000, tideOfEach(e => tideOf(e).health))
+  tideEntityRow("tideHealthMax", 0, 10000, tideOfEach(e => tideOf(e).health))
   tideEntityRow("tideDamage", 0, 1000, tideOfEach(e => tideOf(e).damage))
   tideEntityRow("tideReload", 0, 1000, tideOfEach(e => tideOf(e).reload))
   // What each is doing: whether it stands on the shore, its strength, the cell it holds (a structure's north-west
   // cell; -1 for none), the field it follows (0 for none), how long it has waited for a step, the cell it last stepped
   // from (-1 for none), and how many steps in a row brought it no nearer.
   tideEntityRow("tideAlive", 0, 1, tideEach(0))
-  tideEntityRow("tideHealth", 0, 2000, tideEach(0))
+  tideEntityRow("tideHealth", 0, 10000, tideEach(0))
   tideEntityRow("tideAt", -1, tideCells - 1, tideEach(-1))
   tideEntityRow("tideGoal", 0, tideFieldCount - 1, tideEach(0))
   tideEntityRow("tideWait", 0, 100000, tideEach(0))
