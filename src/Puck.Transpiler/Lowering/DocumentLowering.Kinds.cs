@@ -57,8 +57,58 @@ public static partial class DocumentLowering {
         ((expression is BinaryExpressionNode or ChainExpressionNode or UnaryExpressionNode or PrefixChainExpressionNode or ConditionalExpressionNode or IdentifierExpressionNode) ||
         ((expression is CallExpressionNode call) && ExpressionOperators.Calls.ContainsKey(key: ExpressionVocabulary.Canonical(name: call.Name))));
     // `open` holds the let and element expressions being closed, so one that reads itself is left to the evaluator to
-    // refuse.
-    private static Syntax.SyntaxNode? Close(ExpressionNode expr, DocumentScope scope, HashSet<ExpressionNode> open) {
+    // refuse. An element of a let's kept closing, closed in its own scope, is the program kept for it.
+    private static Syntax.SyntaxNode? Close(ExpressionNode expr, DocumentScope scope, HashSet<ExpressionNode> open) =>
+        (((scope.Written is { } written) && ReferenceEquals(objA: written.Expression, objB: expr))
+            ? CloseWritten(name: written.Name, open: open, written: written)
+            : CloseCore(expr: expr, open: open, scope: scope));
+    // Whether `node` can be closed now, adding it to `open`: false when it is already being closed, which is counted, since
+    // what is closed while it is open depends on what encloses it, and so is never kept (CloseWritten).
+    private static bool Opens(HashSet<ExpressionNode> open, ExpressionNode node) {
+        if (open.Add(item: node)) { return true; }
+        Reopened++;
+        return false;
+    }
+    [ThreadStatic]
+    private static int Reopened;
+    // The program a let or an element of one closes into, closed once and kept (DocumentWritten), and noted as a read of
+    // `name` by every evaluation being recorded, which a later compile proves by closing it again. It is closed as the
+    // let's value is evaluated, at no position, inside a binding's door: what it reads and charges is its own, never the
+    // reader's. A program kept from a closing nested deeper than a read here can reach is closed again, so the limit is
+    // reported where a fresh closing would report it.
+    private static Syntax.SyntaxNode? CloseWritten(DocumentWritten written, string name, HashSet<ExpressionNode> open) {
+        var budget = written.Scope.Budget;
+
+        if (!written.TryGetProgram(program: out var program, height: out var height) || !budget.ReadHeight(height: height)) {
+            var reopened = Reopened;
+
+            program = AsWritten(height: out height, open: open, read: CloseCore, written: written);
+            if (Reopened == reopened) { written.SetProgram(height: height, program: program); }
+        }
+        if (DocumentKeptEvaluations.Recording) {
+            DocumentKeptEvaluations.NoteProgram(digest: DocumentWritten.Digest(program: program), name: name, path: written.Path, serial: written.Serial);
+        }
+        return program;
+    }
+    // Reads a kept closing's expression (its program, or the elements it is written as) as the let's value is evaluated:
+    // at no position, with no value location, inside a binding's door, so what the read reads and charges is the
+    // closing's own, never the reader's; `height` is the nesting it reached, which a read of what it kept contributes.
+    private static T AsWritten<T>(DocumentWritten written, HashSet<ExpressionNode> open, Func<ExpressionNode, DocumentScope, HashSet<ExpressionNode>, T> read, out DocumentDepth height) {
+        var budget = written.Scope.Budget;
+
+        using (DocumentKeptEvaluations.Bind(budget: budget)) {
+            using var measured = budget.MeasureHeight();
+            var value = At(context: null, scope: written.Scope, state: (Written: written, Open: open, Read: read), lower: static state => {
+                using var cleared = ClearValueLocation(scope: state.Written.Scope);
+
+                return state.Read(arg1: state.Written.Expression, arg2: state.Written.Scope, arg3: state.Open);
+            });
+
+            height = measured.Height;
+            return value;
+        }
+    }
+    private static Syntax.SyntaxNode? CloseCore(ExpressionNode expr, DocumentScope scope, HashSet<ExpressionNode> open) {
         using var depth = scope.Budget.EnterEvaluation(span: expr.Span, charge: false);
         scope.Budget.Step(span: expr.Span);
 
@@ -115,16 +165,19 @@ public static partial class DocumentLowering {
             // no arithmetic (`length(xs)`) is the number it
             // evaluates to.
             case IdentifierExpressionNode ident when (!scope.Locals.ContainsKey(key: ident.Name) && !scope.TryGetRefusedBinding(name: ident.Name, refusal: out _) &&
-                scope.TryGetExpression(expression: out var bound, lexical: out var lexical, name: ident.Name) && (bound is not null) && open.Add(item: bound)): {
-                    // Anything but arithmetic is read through the binding, whose value the scope keeps.
-                    var closed = (CarriesArithmetic(expression: bound) ? Close(expr: bound, open: open, scope: lexical) : Leaf(value: EvaluateValue(expr: ident, scope: scope)));
+                scope.TryGetExpression(expression: out var bound, lexical: out var lexical, name: ident.Name) && (bound is not null) && Opens(node: bound, open: open)): {
+                    // Anything but arithmetic is read through the binding, whose value the scope keeps; arithmetic is closed
+                    // once for every reader the binding's value is kept for.
+                    var closed = (!CarriesArithmetic(expression: bound) ? Leaf(value: EvaluateValue(expr: ident, scope: scope))
+                        : (scope.WrittenBinding(name: ident.Name) is { } kept) ? CloseWritten(name: ident.Name, open: open, written: kept)
+                        : CloseCore(expr: bound, open: open, scope: lexical));
 
                     open.Remove(item: bound);
                     return closed;
                 }
             // A read through a compile-time array or record is the element's own expression, closed where it was
             // written: `xs[0]` with `let xs = [7 / 2]` is `7 / 2`.
-            case IndexExpressionNode or MemberAccessExpressionNode or IdentifierExpressionNode when ((Selected(expr: expr, open: open, scope: scope) is { } element) && open.Add(item: element.Expression)): {
+            case IndexExpressionNode or MemberAccessExpressionNode or IdentifierExpressionNode when ((Selected(expr: expr, open: open, scope: scope) is { } element) && Opens(node: element.Expression, open: open)): {
                     var closed = Close(expr: element.Expression, open: open, scope: element.Scope);
 
                     open.Remove(item: element.Expression);
@@ -141,8 +194,12 @@ public static partial class DocumentLowering {
                     }
                     return new Syntax.SourceCall(Arguments: arguments, Name: function.Name!);
                 }
+            // A leaf an element's value evaluation found (DocumentWritten.Tap) is that number, taken inside the element's
+            // closing, whose reads are its own.
             default:
-                return Leaf(value: EvaluateValue(expr: expr, scope: scope));
+                return (((scope.Written is { } written) && written.TryGetLeaf(leaf: expr, program: out var tapped) && !DocumentKeptEvaluations.Recording)
+                    ? tapped
+                    : Leaf(value: EvaluateValue(expr: expr, scope: scope)));
         }
     }
     // Whether a closed condition has one truth in every kind: a whole literal, or arithmetic that reads nothing and
@@ -212,16 +269,25 @@ public static partial class DocumentLowering {
 
         return WrittenElements(expr: expr, open: new HashSet<ExpressionNode>(comparer: ReferenceEqualityComparer.Instance), scope: scope)?.Elements;
     }
-    private static (bool Array, List<WrittenElement> Elements)? WrittenElements(ExpressionNode expr, DocumentScope scope, HashSet<ExpressionNode> open) {
+    // A collection's elements as written. `OwnScopes` says each element's scope was made for it alone (a `map`'s), so a
+    // kept listing may mark it as the element's (ListWritten); otherwise the elements share their collection's scope.
+    // The elements of a let, or of an element of one, are listed once and kept with its closing (DocumentWritten).
+    private static (bool Array, IReadOnlyList<WrittenElement> Elements, bool OwnScopes)? WrittenElements(ExpressionNode expr, DocumentScope scope, HashSet<ExpressionNode> open) =>
+        (((scope.Written is { } written) && ReferenceEquals(objA: written.Expression, objB: expr))
+            ? ListWritten(open: open, written: written)
+            : ListCore(expr: expr, open: open, scope: scope));
+    private static (bool Array, IReadOnlyList<WrittenElement> Elements, bool OwnScopes)? ListCore(ExpressionNode expr, DocumentScope scope, HashSet<ExpressionNode> open) {
         using var depth = scope.Budget.EnterEvaluation(span: expr.Span, charge: false);
         switch (expr) {
             case ArrayExpressionNode array when !array.Elements.Any(predicate: static element => (element is ForExpressionNode)):
-                return (true, [.. array.Elements.Select(selector: (element, index) => new WrittenElement(Expression: element, Key: index.ToString(provider: CultureInfo.InvariantCulture), Scope: scope))]);
+                return (true, [.. array.Elements.Select(selector: (element, index) => new WrittenElement(Expression: element, Key: index.ToString(provider: CultureInfo.InvariantCulture), Scope: scope))], false);
             case ObjectExpressionNode record when !record.Properties.Any(predicate: static property => (property.Name == "$type")):
-                return (false, [.. ObjectMembers(record: record, scope: scope).Select(selector: property => new WrittenElement(Expression: property.Value, Key: property.Name, Scope: scope))]);
+                return (false, [.. ObjectMembers(record: record, scope: scope).Select(selector: property => new WrittenElement(Expression: property.Value, Key: property.Name, Scope: scope))], false);
             case IdentifierExpressionNode ident when (!scope.Locals.ContainsKey(key: ident.Name) && !scope.TryGetRefusedBinding(name: ident.Name, refusal: out _) &&
-                scope.TryGetExpression(expression: out var bound, lexical: out var lexical, name: ident.Name) && (bound is not null) && open.Add(item: bound)): {
-                    var elements = WrittenElements(expr: bound, open: open, scope: lexical);
+                scope.TryGetExpression(expression: out var bound, lexical: out var lexical, name: ident.Name) && (bound is not null) && Opens(node: bound, open: open)): {
+                    var elements = ((scope.WrittenBinding(name: ident.Name) is { } written)
+                        ? ListWritten(open: open, written: written)
+                        : WrittenElements(expr: bound, open: open, scope: lexical));
 
                     open.Remove(item: bound);
                     return elements;
@@ -229,16 +295,86 @@ public static partial class DocumentLowering {
             case CallExpressionNode { Name: "map", Arguments: [{ Name: null } list, { Name: null, Value: LambdaExpressionNode { Parameters.Count: 1 or 2 } lambda }] } when
                 (!scope.Constants.ContainsKey(key: "map") && ((lambda.Parameters.Count == 1) || (lambda.Parameters[0] != lambda.Parameters[1])) &&
                 (EvaluateValue(expr: list.Value, scope: scope) is JsonArray items)): {
-                    var elements = new List<WrittenElement>(capacity: items.Count);
+                    var elements = new WrittenElement[items.Count];
 
                     for (var index = 0; (index < items.Count); index++) {
-                        elements.Add(item: new WrittenElement(Expression: lambda.Body, Key: index.ToString(provider: CultureInfo.InvariantCulture),
-                            Scope: DocumentBuiltins.AppliedIndexed(first: items[index], index: index, lambda: lambda, scope: scope)));
+                        elements[index] = new WrittenElement(Expression: lambda.Body, Key: index.ToString(provider: CultureInfo.InvariantCulture),
+                            Scope: DocumentBuiltins.AppliedIndexed(first: items[index], index: index, lambda: lambda, scope: scope));
                     }
-                    return (true, elements);
+                    return (true, elements, true);
                 }
             default:
                 return null;
+        }
+    }
+    // The elements a let or an element of one is written as, listed once and kept (DocumentWritten): each in a scope of
+    // its own marked with its kept record, so wherever it is closed (an element read, a table's cell) it is closed once.
+    // An element another kept listing already marked (a let bound to another let) keeps that record. Listed as the let's
+    // value is evaluated, inside a binding's door, as CloseWritten closes; what a reader does with the list it reads
+    // through the elements' programs and the let's value, which note their own reads.
+    private static (bool Array, IReadOnlyList<WrittenElement> Elements, bool OwnScopes)? ListWritten(DocumentWritten written, HashSet<ExpressionNode> open) {
+        var budget = written.Scope.Budget;
+
+        if (written.TryGetElements(array: out var array, elements: out var kept, height: out var height) && budget.ReadHeight(height: height)) {
+            return ((kept is null) ? null : (array, kept, false));
+        }
+        var reopened = Reopened;
+        var listed = AsWritten(height: out height, open: open, read: ListCore, written: written);
+
+        if (listed is { } found) {
+            var elements = new WrittenElement[found.Elements.Count];
+
+            for (var index = 0; (index < elements.Length); index++) {
+                var element = found.Elements[index];
+
+                if ((element.Scope.Written is not { } held) || !ReferenceEquals(objA: held.Expression, objB: element.Expression)) {
+                    var own = ((found.OwnScopes && (element.Scope.Written is null)) ? element.Scope : element.Scope.WithLocals(lambdaLocals: element.Scope.Locals));
+
+                    own.Written = new DocumentWritten(expression: element.Expression, key: element.Key, name: written.Name, path: DocumentWritten.Child(key: element.Key, path: written.Path),
+                        scope: own, serial: written.Serial);
+                    element = element with { Scope = own };
+                }
+                elements[index] = element;
+            }
+            kept = elements;
+        } else {
+            kept = null;
+        }
+        if (Reopened == reopened) { written.SetElements(array: (listed?.Array ?? false), elements: kept, height: height); }
+        return ((kept is null) ? null : ((listed?.Array ?? false), kept, false));
+    }
+    // The program an element of a let closes into, the let read as `name` in `scope` and the element found by its keys
+    // in order (DocumentWritten.Path): what a kept evaluation's read of the program is proved by
+    // (DocumentKeptEvaluations.NoteProgram). False when the name is no let kept so, or a key selects nothing.
+    internal static bool TryWrittenProgram(DocumentScope scope, string name, string path, out Syntax.SyntaxNode? program) {
+        program = null;
+        if ((scope.WrittenBinding(name: name) is not { } written) || (DocumentWritten.Keys(path: path) is not { } keys)) { return false; }
+        var open = new HashSet<ExpressionNode>(comparer: ReferenceEqualityComparer.Instance);
+
+        if (keys.Count == 0) {
+            if (!CarriesArithmetic(expression: written.Expression)) { return false; }
+            program = CloseWritten(name: name, open: open, written: written);
+            return true;
+        }
+        foreach (var key in keys) {
+            if ((ListWritten(open: open, written: written) is not { } listed) || !TryFind(elements: listed.Elements, key: key, found: out var element) ||
+                (element.Scope.Written is not { } next)) {
+                return false;
+            }
+            written = next;
+        }
+        program = CloseWritten(name: written.Name, open: open, written: written);
+        return true;
+
+        static bool TryFind(IReadOnlyList<WrittenElement> elements, string key, out WrittenElement found) {
+            foreach (var element in elements) {
+                if (element.Key == key) {
+                    found = element;
+                    return true;
+                }
+            }
+            found = default;
+            return false;
         }
     }
     // The element a compile-time read selects (`xs[0]`, `look.speed`, `rows[1].y`), as it is written; null when the
@@ -273,11 +409,16 @@ public static partial class DocumentLowering {
         }
     }
     // An array is read by a whole index or a component name (`.x` is `[0]`), a record by a member name.
-    private static WrittenElement? Select((bool Array, List<WrittenElement> Elements) collection, JsonNode? key) {
+    private static WrittenElement? Select((bool Array, IReadOnlyList<WrittenElement> Elements, bool OwnScopes) collection, JsonNode? key) {
         int index;
 
         if ((key is JsonValue text) && text.TryGetValue<string>(value: out var name)) {
-            if (!collection.Array) { return collection.Elements.FindIndex(match: element => (element.Key == name)) is >= 0 and var at ? collection.Elements[at] : null; }
+            if (!collection.Array) {
+                foreach (var element in collection.Elements) {
+                    if (element.Key == name) { return element; }
+                }
+                return null;
+            }
             if (!TryComponentIndex(index: out index, member: name)) { return null; }
         } else if (collection.Array && DocumentNumbers.TryInteger(node: key, number: out var whole) && (whole >= 0) && (whole < collection.Elements.Count)) {
             index = (int)whole;
@@ -306,17 +447,21 @@ public static partial class DocumentLowering {
     /// <param name="scope">The scope the expression is written in.</param>
     /// <param name="kind">The place's kind, Int or Fixed.</param>
     /// <param name="fieldKey">The key a unit on the value is classified by.</param>
-    /// <returns>The owned value: an Int as a whole number, a Fixed value as the exact decimal its Q48.16 bits
-    /// encode. After a refusal reported into the scope, a zero placeholder whose source is marked
+    /// <param name="lowered">The value the expression already lowered to where it is written, for <paramref name="fieldKey"/>,
+    /// when the caller holds it (a table's cell written as an element of its initializer); <see langword="null"/> to lower
+    /// it here when it has no arithmetic to fold. It is read, never placed.</param>
+    /// <returns>The value: an Int as a whole number, a Fixed value as the exact decimal its Q48.16 bits encode, or one
+    /// with no arithmetic to fold as it lowers, which is <paramref name="lowered"/> when given and owned otherwise.
+    /// After a refusal reported into the scope, a zero placeholder whose source is marked
     /// (<see cref="DiagnosticBag.MarkRefused"/>), so the place writes its kind's zero without refusing the value a
     /// second time.</returns>
-    public static JsonNode? LowerInKind(ExpressionNode expr, DocumentScope scope, CellKind kind, string? fieldKey = null) {
+    public static JsonNode? LowerInKind(ExpressionNode expr, DocumentScope scope, CellKind kind, string? fieldKey = null, JsonNode? lowered = null) {
         ArgumentNullException.ThrowIfNull(argument: expr);
         ArgumentNullException.ThrowIfNull(argument: scope);
 
         // A lone number has no arithmetic to fold, and its place refuses it in its own words when it does not fit.
         if (expr is LiteralExpressionNode or UnitAnnotationNode || (ClosedArithmetic(expr: expr, scope: scope) is not { } closed) || (Syntax.Ungrouped(node: closed) is Syntax.Literal)) {
-            return LowerValue(expr: expr, fieldKey: fieldKey, scope: scope);
+            return (lowered ?? LowerValue(expr: expr, fieldKey: fieldKey, scope: scope));
         }
         if (FoldInKind(kind: kind, program: closed, scope: scope, span: expr.Span) is { } folded) { return folded; }
         scope.Diagnostics.MarkRefused(span: expr.Span);

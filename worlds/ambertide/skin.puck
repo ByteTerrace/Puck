@@ -1,0 +1,113 @@
+// Ambertide's skin: the look its panels, bar, toasts, console and drawn cursor take. An instrument panel for a salt
+// works: plates of wine-black lacquer that sit over a white pan without glare, bone lettering, saffron for whatever the
+// seat can act on, and hard small corners. Green is yes, since nothing on this coast is green; the amber warns and red
+// refuses.
+
+theme {
+  color {
+    surfaceBase: "#15090F"
+    surfaceRaised: "#26121B"
+    surfaceInset: "#0E0509"
+    scrimPanel {
+      color: "#1B0C14"
+      alpha: 0.88
+    }
+    scrimStrip {
+      color: "#1B0C14"
+      alpha: 0.82
+    }
+    scrimChip {
+      color: "#24111A"
+      alpha: 0.94
+    }
+    lineHair: "#F2E7D81F"
+    lineSoft: "#F2E7D8B8"
+    textPrimary: "#F4EADB"
+    textDim: "#B79FA6"
+    textMute: "#6E535C"
+    accent: "#F2A81C"
+    accentQuiet: "#F2A81C2B"
+    accentInk: "#1C0E03"
+    positive: "#2FBF71"
+    warning: "#FFBE4A"
+    danger: "#E5383B"
+  }
+  space {
+    space2: 6
+    space3: 10
+    space8: 28
+  }
+  radius {
+    radius1: 1
+    radius2: 2
+    radius3: 4
+  }
+  type {
+    microSize: 11
+    monoSize: 13
+  }
+  stroke {
+    hairline: 1
+  }
+  motion {
+    durMed: 140
+  }
+  icon {
+    strokeHalfWidth: 0.09
+  }
+  styles {
+    glow {
+      haloBlur: 12
+      ringAlpha: 0.7
+      haloAlpha: 0.3
+      neutralRingAlpha: 0.36
+      neutralHaloAlpha: 0.16
+    }
+    keycap {
+      referenceSize: 38
+      restOpacity: 0.7
+      badge {
+        color: "#15090F"
+      }
+      badgeInk {
+        color: "#F4EADB"
+      }
+      toggleMarch: 1.2
+    }
+    bar {
+      labelAlpha: 0.95
+      hintAlpha: 0.62
+      quietAlpha: 0.72
+    }
+    console {
+      echo {
+        color: "#F2A81C"
+      }
+      headHeight: 34
+      selectionAlpha: 0.7
+    }
+    cursor {
+      alpha: 0.95
+      dotRatio: 0.18
+      dotMaxHalf: 3
+      labelGap: 6
+    }
+    wheel {
+      ringAlpha: 0.6
+      activeRingAlpha: 1
+      labelAlpha: 1
+      hubLabelGap: 2
+    }
+    toast {
+      minHeight: 36
+      iconSize: 20
+      railWidth: 3
+      holdMs: 2600
+      okLabel: "OK"
+      errorLabel: "NO"
+    }
+    hud {
+      trackAlpha: 0.75
+    }
+  }
+}

@@ -458,6 +458,12 @@ public sealed partial class DocumentScope {
             var announced = ((byNeed is not null) ? DocumentKeptEvaluations.Announce(binding: byNeed) : null);
             DocumentDepth height = default;
 
+            // A let written as a `map` begins its kept closing (WrittenBinding) as its value is evaluated, so the value's
+            // evaluation lists the elements a place of a kind closes (DocumentBuiltins.Map).
+            if ((fieldKey is null) && (byNeed is null) && (argument.TemplateBinding is null) && lexical.Locals.IsEmpty && (expression is CallExpressionNode { Name: "map" }) &&
+                !DocumentKeptEvaluations.RecordsMadeSince(serial: serial)) {
+                _ = lexical.m_values.Written(expression: expression, name: name, scope: lexical, serial: serial);
+            }
             HoldsNoValue = arithmetic;
             try {
                 value = EvaluateBinding(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name, templateBinding: argument.TemplateBinding, height: out height);
@@ -572,6 +578,29 @@ public sealed partial class DocumentScope {
         }
         return true;
     }
+    // The element of a kept closing whose own scope this is (DocumentWritten.Scope), or null for any other scope. Set once,
+    // by the closing that made the scope for that element; a scope derived from this one is not the element's.
+    internal DocumentWritten? Written { get; set; }
+
+    // The kept closing of the `let` a name reads (DocumentWritten), from the memo its value is kept in (MemoFor), or null
+    // when a local hides the name or it is no such let. A binding bound by need (a template's argument, a let a template
+    // body declares) is null: its reads are judged at its own door (DocumentKeptEvaluations.ReadByNeed), which a kept
+    // program does not pass, so it is closed where it is read; so is a binding an evaluation being recorded made itself.
+    internal DocumentWritten? WrittenBinding(string name) {
+        if (Locals.ContainsKey(key: name) || !Constants.TryGetValue(key: name, serial: out var serial, value: out var expression)) {
+            return null;
+        }
+        var hasArgument = m_arguments.TryGetValue(key: name, value: out var argument);
+        var lexical = (hasArgument ? argument.Scope : ForConstant());
+
+        return (((argument.TemplateBinding is null) && (DocumentLowering.ByNeedOf(expression: expression) is null) && lexical.Locals.IsEmpty &&
+            !DocumentKeptEvaluations.RecordsMadeSince(serial: serial))
+            ? lexical.m_values.Written(expression: expression, name: name, scope: lexical, serial: serial)
+            : null);
+    }
+    // The kept closing of the let `expression` is the expression of, when this scope is one that let evaluates in and the
+    // closing has begun (WrittenBinding), or null.
+    internal DocumentWritten? WrittenOf(ExpressionNode expression) => (Locals.IsEmpty ? m_values.WrittenOf(expression: expression) : null);
     // The scope a binding evaluates in: the caller's for a template argument, the declaring scope for a `let`, and a
     // locals-free view of this one for any other constant.
     private DocumentScope LexicalScopeOf(string name) => (m_arguments.TryGetValue(key: name, value: out var binding) ? binding.Scope : ForConstant());

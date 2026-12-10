@@ -8,7 +8,7 @@
 schema: "puck.world.definition.v1"
 documentId: "ambertide-sheet-structures"
 
-import "../gallery/set" defaults
+import "set" defaults
 import "../standard/kits"
 import "../standard/overhead"
 import "../standard/bounds"

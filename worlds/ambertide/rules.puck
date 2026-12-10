@@ -12,6 +12,7 @@
 import "shore"
 import "../standard/overhead"
 import "../standard/kits"
+import "../standard/maps"
 
 // ---- the grid --------------------------------------------------------------------------------------------------------
 
@@ -1992,9 +1993,10 @@ template tideShotPrototype() {
 
 // The marks the seat draws: its cursors, its shots, the ring under a picked unit, and the nothing it shows otherwise.
 template tideMarkPrototypes() {
-  tideCursorPrototype("tide-cursor", "#F4EBCB", 60)
-  tideCursorPrototype("tide-cursor-yes", "#7CF0A0", 260)
-  tideCursorPrototype("tide-cursor-no", "#FF6B5A", 260)
+  // Saffron reads on the white pan and on dark basalt alike; nothing green stands on this coast, so green is yes.
+  tideCursorPrototype("tide-cursor", "#E8960C", 160)
+  tideCursorPrototype("tide-cursor-yes", "#2FBF71", 320)
+  tideCursorPrototype("tide-cursor-no", "#E5383B", 320)
   tideShotPrototype()
   prototype "tide-none" {
     document {
@@ -2097,6 +2099,9 @@ template tidePlay() {
       }
     }
     panels [
+      // The shore from above in the window's corner: the standard's minimap over the engine's world map, wide enough
+      // to hold the whole shore round the seat's view.
+      minimapPanel(id: "tide-minimap", span: 110, size: 0.3)
       {
         id: "tide-status"
         rect { x: 0.012, y: 0.02, width: 0.29, height: 0.235 }

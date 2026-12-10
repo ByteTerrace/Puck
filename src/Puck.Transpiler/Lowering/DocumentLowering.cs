@@ -160,7 +160,12 @@ public static partial class DocumentLowering {
 
             // Every vocabulary read passes here, so whatever judges this value later is known to judge a refusal's
             // placeholder (DiagnosticBag.MarkRefused) without any vocabulary checking for one.
-            if (IsRefusedRead(value: value)) { scope.Diagnostics.MarkRefused(span: expr.Span); }
+            if (IsRefusedRead(value: value)) {
+                scope.Diagnostics.MarkRefused(span: expr.Span);
+            } else if ((fieldKey is null) && (selection is null) && (expr is CallExpressionNode) && (scope.Written is { Taps: true } written) && (Leaf(value: value) is { } leaf)) {
+                // A call a let's element evaluates for its value, which the element's closing reads as this number.
+                written.Tap(leaf: expr, program: leaf);
+            }
             return value;
         } finally {
             (EvaluatingField, EvaluatedField, EvaluatedDestination) = (outerInField, outerField, outerDestination);
