@@ -126,7 +126,7 @@ public static class BrowserJudgeLimits {
 /// <summary>One compiled-and-installed world document: a <see cref="StateArena"/> over its state section, the rules
 /// <see cref="WorldFactsCompiler"/> compiles against that arena's catalog, and the
 /// <see cref="BrowserRuleReader"/> host they evaluate through — held live behind an opaque handle in
-/// <see cref="BrowserSessionRegistry"/> across the JS boundary's otherwise-stateless calls. Pure C# — no
+/// <see cref="BrowserRegistry{T}"/> across the JS boundary's otherwise-stateless calls. Pure C# — no
 /// <c>[JSExport]</c>/marshalling concern lives here; <c>Puck.World.Browser.Exports.BrowserExports</c> is the
 /// only caller.</summary>
 public sealed class BrowserSession {

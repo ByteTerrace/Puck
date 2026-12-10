@@ -92,6 +92,12 @@
              source's basis/imports graph, and the language server, run unchanged over the workspace mounted in the
              runtime's in-memory file system (Engine/BrowserWorkspace.cs). -->
         <ProjectReference Include="../Puck.World.Transpiler/Puck.World.Transpiler.csproj" />
+        <!-- A world's authority, run in the tab for a table world (Engine/BrowserTable.cs): the server's own tick,
+             admission, grants and disclosure, with the machine host standing no engines. -->
+        <ProjectReference Include="../Puck.World.Machines/Puck.World.Machines.csproj" />
+        <ProjectReference Include="../Puck.World.Server/Puck.World.Server.csproj" />
+        <!-- The one wiring of every Schema vocabulary hook (Engine/BrowserExtensionVocabulary.cs), as every root installs it. -->
+        <ProjectReference Include="../Puck.World.Vocabulary/Puck.World.Vocabulary.csproj" />
     </ItemGroup>
     <ItemGroup>
         <Using Include="Puck.State" />

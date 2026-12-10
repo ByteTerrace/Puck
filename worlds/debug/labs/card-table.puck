@@ -1,0 +1,45 @@
+// The card table lab: one Crazy Eights table as a world of its own, with no place and no bodies: only the standard
+// game's rows, its rules and the grants that let a player act at it. It is what the website's table runs in a browser
+// tab (src/Puck.World.Browser's table host) and what a hosted table runs on an authority, so it boots anywhere a
+// world's authority does. ../../../docs/plans/web-and-phone.md is its plan.
+//
+// Seat 1 (SOUTH) is played by the local seat `seat1`, which reads its own hand and writes its own inbox; the computer
+// plays seats 2 to 4 (WEST, NORTH and EAST). The table deals itself once its pace has passed between hands, so a hand
+// starts on its own and the next follows. The player acts through the inbox, as a seated player's chair does:
+//
+//   seat1: world.state.cell.set crazyEightsAct1Of0 play 38     (card suit * 13 + rank - 1)
+//   seat1: world.state.cell.set crazyEightsAct1Of0 suit 2      (after an eight: 0 spades, 1 hearts, 2 clubs, 3 diamonds)
+//   seat1: world.state.cell.set crazyEightsAct1Of0 draw 1
+//   seat1: world.state.cell.set crazyEightsAct1Of0 pass 1
+//   seat1: world.state.cell.set crazyEightsMatchAsk 0 1        (a new match)
+//
+// and reads the table as it may: `crazyEightsHeld1Of0` (its hand), `crazyEightsHand2Of0` to `4` (backs for the others'
+// hands until they are shown), `crazyEightsDiscardOf0`, `crazyEightsStockShownOf0`, `crazyEightsTurn`, `crazyEightsSuit`
+// and the scores.
+
+schema: "puck.world.definition.v1"
+documentId: "card-table"
+
+import "../../standard/games/cards/crazy-eights"
+
+metadata {
+  title: "Card table lab"
+  description: "One Crazy Eights table as a world of its own: a player at seat 1 against three computers."
+}
+
+state {
+  world {
+    cardDeckState()
+    crazyEightsState(count: 1, seats: 4, players: [["seat1", "", "", ""]], computers: [2, 3, 4], auto: 1)
+  }
+}
+crazyEightsGame(seats: 4)
+crazyEightsComputer(seats: 4)
+
+// The player at seat 1 writes cells in its own inbox and the table's deal and match requests, and nothing else.
+grants [
+  { budget: 1024, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 1024, capability: Edit, grantee: "seat1", subject: "state:crazyEightsAct1Of0" }
+  { budget: 1024, capability: Edit, grantee: "seat1", subject: "state:crazyEightsAsk" }
+  { budget: 1024, capability: Edit, grantee: "seat1", subject: "state:crazyEightsMatchAsk" }
+]
