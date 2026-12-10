@@ -1390,9 +1390,9 @@ measures the corners of its sub-cells, each two of its fine cells a side. The
 second measures the sub-cells the surface can enter, judged from the first
 round's values and their second differences, and, in a cell a gap region holds
 (an air gap narrower than a cell between two flat faces), every sub-cell the
-gap's support meets. Every other sub-cell interpolates its corners. [The sparse
-final lattice](../../../plans/field-programs.md#the-sparse-final-lattice) holds
-the test and the invariants it keeps.
+gap's support meets. Every other sub-cell interpolates its corners.
+[A region cell in two rounds](#a-region-cell-in-two-rounds) holds the test and
+the invariants it keeps.
 
 A 1.5 cm cell cannot hold what the Moth's armour is made of: shells that thin to
 a knife edge (the top of a shin, the helmet's rim), paint layers a millimetre
@@ -1802,6 +1802,119 @@ it for instanced programs too, while Vulkan on the same hardware does not, so
 every group samples the whole program. A group lying under a
 larger neighbour (an axis line on the floor, a wall of the test room) then bakes
 empty, and quads take their neighbours' materials.
+
+### A region cell in two rounds
+
+A region cell is one the final lattice refines only because a region asks for
+detail there (a member's declared detail, a union member finer than the
+lattice, or a gap narrower than a cell between two members' flat faces), with
+no thin sheet or second patch the coarse samples caught in it. The surface
+crosses only a few of its fine cells, and many region cells it never enters at
+all, so a region cell measures in two rounds (`SdfSampledLattice.RefineNear`):
+
+1. **The first round** halves each axis with an even split of at least four
+   and keeps the whole split on the other axes. Its samples are the corners of
+   the resulting sub-cells.
+2. **The second round** measures, at the full split, the sub-cells the surface
+   can enter. Every other sub-cell interpolates its corners, as a cell of a
+   coarser stride interpolates its stride cells.
+
+**The sub-cell test.** Inside a sub-cell with sides hₐ, the bound on trilinear
+interpolation error is one eighth of the sum of hₐ² times the field's largest
+second derivative on each axis. The first round's second differences estimate
+these terms. A sub-cell stays interpolated only when every value measured in
+its closed box lies on one side of the surface (each below `SureInside`, or
+each above zero), and the smallest magnitude among them exceeds half the sum
+over the axes of the largest second difference about the sub-cell's corners.
+Those values are its eight corners and any finer sample a neighbouring cell
+measured on its faces.
+
+That bound is four times the smooth field's error estimate. The factor is what
+a sheet thinner than a fine cell needs. Its field kinks between two
+first-round samples at distances d₁ and d₂ from it, which gives second
+differences of 2d₁ and 2d₂ about them. Half the larger, max(d₁, d₂), is never
+less than the nearer sample's value, min(d₁, d₂) − t/2, so the sub-cell
+refines wherever such a sheet passes, as the full split's sample between the
+two samples would catch it. A plane refines only the sub-cells it crosses, and
+the test is free of the field's scale, so a scoped or flared field that is no
+true distance reads the same.
+
+**A gap region's cells.** A gap of width w between two solids' faces is the
+sheet's mirror image: between two inside samples its field rises to w/2 at the
+gap's middle plane. Alone, that kink bounds the sub-cell as a sheet's does. In
+a stack (planks, slats, panes), each solid's field kinks the other way at its
+own middle plane, and over the first round's spacing the two kinks can cancel
+in a second difference, so the sub-cell reads as flat and far from the surface
+while the gap's air crosses it. A gap region carries its support, the box
+between the two faces widened by half the gap's width on each side
+(`SdfLatticeRegion.Gap`), so a gap region's cell measures every sub-cell that
+support may meet (`GapSupport.Meets`, the same test `Plan` uses for a whole
+cell), and the second-difference test decides the rest of the cell, where only
+ordinary surfaces lie.
+
+**Invariants.**
+
+1. **`CloseSheets` never reads or closes an interpolated sample of a two-round
+   cell.** Its first pass closes measured samples only in cells `Refine` saw a
+   thin sheet cross (`m_thin`), and every such cell is essential and keeps its
+   dense grid. Its slit pass visits the measured samples of both rounds that a
+   cell of `MarkCells`' mixed plane holds (a sample no such cell holds has
+   neighbours of its own sign only), and it reads a face only when every corner
+   of the face is a coarse or measured sample, so it passes every face with a
+   corner in an interpolated sub-cell. Both passes read the values beside a
+   sample through `FineValue`, which interpolates an unmeasured place from the
+   stride cell its finest holder names: in a two-round cell, the sub-cell
+   itself where the second round left it interpolated.
+2. **Bound regions never take the two-round path** (a glyph's, whose samples
+   prove nothing between them). Neither do essential cells (a thin sheet or gap
+   the coarse samples caught, or two patches), the thin split's reach, a cell
+   sharing a face or edge with a thin cell, nor a cell whose split leaves every
+   axis in one round. One predicate in `RefinePlanned` decides it from the
+   plan's per-cell masks, and the plan marks every cell a bound region holds. A
+   gap region's cells take two rounds, and their samples are counted apart
+   (`FineCauses.Gap`).
+3. **Every fine cell the surface can enter has all its corners measured, to
+   the sub-cell test's bound, and `MarkCells`' superset stays a superset
+   whatever the test decides.** A fine cell lies in exactly one sub-cell, which
+   stays interpolated only where its measured values put the surface farther
+   away than the bound. Every fine sample's value is still a measured one, or a
+   sum of measured values in its coarse cell's closed box by weights of one
+   sign summing to one: an interpolated sub-cell's corners are first-round
+   samples of that cell. `MarkSignBlocks`' argument holds because a two-round
+   cell's sign blocks are a whole number of its first-round stride, so each
+   holds whole sub-cells.
+
+**What enforces them.** One test decides every sub-cell
+(`SdfSampledLattice.RefineNear`), and a gap region's support adds the
+sub-cells it meets. One door interpolates an unmeasured place: `StrideHolder`
+reads each holder's sub-cell mask. One shape (`NearShape`) gives a two-round
+cell's sub-cells along each axis and its mask's layout, a bit each in a run of
+words (a gap cell's split of 32 holds 4096 sub-cells), and every reader of a
+mask takes its sizes from the shape. One accessor gives the widest stride a
+cell interpolates at, and `SignBlockSide` and `ForgetSigns` both read it.
+`SurfaceRows` and `Contour` refuse a lattice whose second round is still to
+choose, so no region cell contours undecided. `MarkSignBlocks` reads every
+measured value into each interpolated sub-cell holding it as it reads the sign
+blocks, and counts a sub-cell whose closed box holds both signs as one the test
+passed over (the missed count of `SdfSampledLattice.NearCells`), whatever the
+sign blocks' size.
+
+**Admission.** `SplitOf` bounds the plan with a common-stride grid on each
+axis. The cell's local strides and both sampling rounds use subsets of that
+grid, so the reservation can narrow to the measured samples once the second
+round is chosen.
+
+**Shared faces.** Curvature sets a member region's split on its reference
+axis. `Needs` converts every request to per-axis minimum splits for both
+admission and local stride selection. `NarrowFaceGrids` decreases strides
+until the grids on each shared face are nested, including each round's grid.
+`StrideHolder` then chooses the finest available interpolation grid on the
+shared axes. `NumberPlace` assigns samples in cell and sub-cell order, and
+`FineSlot` finds them in the sparse grid of any holder that measured them.
+
+What still measures in proportion to volume (thin and patch cells, the coarse
+level, the split a plan buys, the transition ring) is open work in
+[field programs](../../../plans/field-programs.md#the-sparse-final-lattice).
 
 ### Floors, eviction and one placement per world
 
