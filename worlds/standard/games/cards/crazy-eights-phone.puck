@@ -8,50 +8,53 @@
 //   import "../standard/games/cards/crazy-eights-phone"
 //   crazyEightsPhone(seat: 1)
 //
-// The surface `phone` is a column: the title and the seat's score, the other three seats with their card counts and a
-// fan of their cards, the stock (a tap draws, or passes once nothing is left to draw) beside the discard pile, the suit
-// to follow, the seat's hand (a tap plays the card), and the actions, with a suit picker while an eight the seat played
-// waits for its suit.
+// The surface `phone` is a column that fills the screen: the title and the seat's score, the other three seats with
+// their card counts and a fan of their cards, then the play area centred in the room left over (the stock, where a tap
+// draws or passes once nothing is left to draw, beside the discard pile's top card, and the suit to follow), the seat's
+// hand spread across the width (a tap plays the card), a suit picker while an eight the seat played waits for its
+// suit, and the actions. A screen reader reads each card by name, from the deck's spoken names.
 import "../../game-station"
 import "crazy-eights"
 import "faces"
 
 // The phone's design width in CSS pixels: the Pixel line's portrait viewport (docs/decisions/play.md, Tabletop).
 let crazyEightsPhoneWidth = 412
-// The images a card node draws from: the deck's 52 faces by card, then the back.
-let crazyEightsPhoneImages = concat(cardFaces, ["card-back"])
-let crazyEightsPhoneBack = "52"
+// The creation a card's back draws.
+let crazyEightsPhoneBack = "card-back"
 // The four seats round the table, the phone's own first among them by `seat`.
 let crazyEightsPhoneSeatNames = ["SOUTH", "WEST", "NORTH", "EAST"]
 let crazyEightsPhoneSuitNames = ["SPADES", "HEARTS", "CLUBS", "DIAMONDS"]
 
 // A card `width` across at the deck's proportion, face up where the reader may read its card and a back otherwise: a back
-// under the face, so a card the reader is shown only as a back draws the back.
+// under the face (the surface list `faces` by the card's key), so a card the reader is shown only as a back draws the
+// back.
 function crazyEightsPhoneCard(id, width) = {
   id: id
   kind: Stack
   width { sizing: Fixed, value: width }
   height { sizing: Fixed, value: (width * 1.41) }
   children [
-    { id: "back", kind: Image, images: crazyEightsPhoneImages, index: crazyEightsPhoneBack }
-    { id: "face", kind: Image, images: crazyEightsPhoneImages, index: "{$key}" }
+    { id: "back", kind: Image, image: crazyEightsPhoneBack }
+    { id: "face", kind: Image, image: "{faces[$key]}" }
   ]
 }
 // A line of text at `em` in `ink`.
 function crazyEightsPhoneText(id, template, em, ink) = { id: id, kind: Text, template: template, fontSize: em, ink: ink }
-// A button `width` across that writes `key` with `value` into the seat's inbox, lettered `label`.
+// A button that fills its row's share, writing `key` with `value` into the seat's inbox, lettered `label`.
 function crazyEightsPhoneButton(id, seat, key, value, label, ink, look) = {
   id: id
   kind: Button
   width { sizing: Fill }
-  height { sizing: Fixed, value: 44 }
+  height { sizing: Fixed, value: 52 }
   ink: ink
-  radius: 10
+  radius: 12
   justify: Center
   align: Center
   write { row: $"crazyEightsAct{seat}Of0", key: key, value: value }
-  children [crazyEightsPhoneText(id: "label", template: label, em: 16, ink: look.label)]
+  children [crazyEightsPhoneText(id: "label", template: label, em: 18, ink: look.label)]
 }
+// A room-filling spring: equal springs above and below the play area centre it in what the rest leaves.
+function crazyEightsPhoneSpring(id) = { id: id, kind: Box, height { sizing: Fill } }
 
 // The phone surface for the seat `seat` (1 SOUTH to 4 EAST) at table 0, in `look` (the station's).
 template crazyEightsPhone(seat = 1, look = gameStationLook) {
@@ -60,20 +63,24 @@ template crazyEightsPhone(seat = 1, look = gameStationLook) {
       {
         id: "phone"
         width: crazyEightsPhoneWidth
+        lists [
+          { id: "faces", items: cardFaces }
+          { id: "names", items: cardNames }
+        ]
         root {
           id: "root"
           kind: Box
           ink: look.panel
           width { sizing: Fill }
           height { sizing: Fill }
-          padding: 14
+          padding: 16
           children [
             {
               id: "layout"
               kind: Column
               width { sizing: Fill }
               height { sizing: Fill }
-              gap: 14
+              gap: 12
               children [
                 {
                   id: "header"
@@ -81,12 +88,12 @@ template crazyEightsPhone(seat = 1, look = gameStationLook) {
                   width { sizing: Fill }
                   align: Center
                   children [
-                    crazyEightsPhoneText(id: "title", template: "CRAZY EIGHTS", em: 20, ink: look.title)
+                    crazyEightsPhoneText(id: "title", template: "CRAZY EIGHTS", em: 22, ink: look.title)
                     { id: "spring", kind: Box, width { sizing: Fill } }
                     crazyEightsPhoneText(
                       id: "score",
                       template: $"{crazyEightsPhoneSeatNames[seat - 1]}  {{state.crazyEightsScore{seat}.0}}",
-                      em: 15,
+                      em: 16,
                       ink: look.quiet
                     )
                   ]
@@ -103,12 +110,12 @@ template crazyEightsPhone(seat = 1, look = gameStationLook) {
                       kind: Column
                       width { sizing: Fill }
                       align: Center
-                      gap: 4
+                      gap: 6
                       children [
                         crazyEightsPhoneText(
                           id: "name",
                           template: $"{crazyEightsPhoneSeatNames[s - 1]}  {{count.crazyEightsHand{s}Of0}}",
-                          em: 13,
+                          em: 14,
                           ink: look.description
                         )
                         {
@@ -116,13 +123,14 @@ template crazyEightsPhone(seat = 1, look = gameStationLook) {
                           kind: Collection
                           row: $"crazyEightsHand{s}Of0"
                           across: true
-                          gap: -16
-                          children [crazyEightsPhoneCard(id: "card", width: 24)]
+                          gap: -22
+                          children [crazyEightsPhoneCard(id: "card", width: 32)]
                         }
                       ]
                     }
                   )
                 }
+                crazyEightsPhoneSpring(id: "above")
                 {
                   id: "middle"
                   kind: Row
@@ -135,20 +143,20 @@ template crazyEightsPhone(seat = 1, look = gameStationLook) {
                       kind: Button
                       label: "Draw from the stock, {count.crazyEightsStockShownOf0} cards"
                       write { row: $"crazyEightsAct{seat}Of0", key: "draw", value: "1" }
-                      children [
-                        crazyEightsPhoneCard(id: "back", width: 84)
-                        crazyEightsPhoneText(id: "count", template: "{count.crazyEightsStockShownOf0}", em: 16, ink: look.label)
-                      ]
                       justify: Center
                       align: End
+                      children [
+                        crazyEightsPhoneCard(id: "back", width: 108)
+                        crazyEightsPhoneText(id: "count", template: "{count.crazyEightsStockShownOf0}", em: 20, ink: look.light) with { padding: 10 }
+                      ]
                     }
                     {
                       id: "discard"
                       kind: Collection
                       row: crazyEightsDiscardOf0
                       across: true
-                      gap: -84
-                      children [crazyEightsPhoneCard(id: "card", width: 84)]
+                      last: 1
+                      children [crazyEightsPhoneCard(id: "card", width: 108) with { label: "Discard pile, {names[$key]} on top" }]
                     }
                   ]
                 }
@@ -159,45 +167,56 @@ template crazyEightsPhone(seat = 1, look = gameStationLook) {
                   justify: Center
                   children: map(
                     range(0, 4),
-                    suit => crazyEightsPhoneText(id: $"suit{suit}", template: $"FOLLOW {crazyEightsPhoneSuitNames[suit]}", em: 16, ink: look.status) with {
+                    suit => crazyEightsPhoneText(id: $"suit{suit}", template: $"FOLLOW {crazyEightsPhoneSuitNames[suit]}", em: 18, ink: look.status) with {
                       when: state(state: crazyEightsSuit, key: 0, comparison: Equal, value: suit)
                     }
                   )
                 }
-                { id: "gap", kind: Box, height { sizing: Fill } }
+                crazyEightsPhoneSpring(id: "below")
                 {
                   id: "hand"
                   kind: Collection
                   row: $"crazyEightsHeld{seat}Of0"
                   across: true
-                  gap: -30
+                  width { sizing: Fill }
+                  justify: Spread
+                  gap: 8
                   children [
                     {
                       id: "play"
                       kind: Button
-                      label: "Play card {$key}"
+                      label: "Play {names[$key]}"
                       write { row: $"crazyEightsAct{seat}Of0", key: "play", value: "{$key}" }
-                      children [crazyEightsPhoneCard(id: "card", width: 64)]
+                      children [crazyEightsPhoneCard(id: "card", width: 92)]
                     }
                   ]
                 }
                 {
                   id: "naming"
-                  kind: Row
+                  kind: Column
                   width { sizing: Fill }
                   gap: 8
                   when: state(state: crazyEightsNaming, key: 0, comparison: Equal, value: seat)
                   children: map(
-                    range(0, 4),
-                    suit => crazyEightsPhoneButton(
-                      id: $"name{suit}",
-                      seat: seat,
-                      key: "suit",
-                      value: $"{suit}",
-                      label: crazyEightsPhoneSuitNames[suit],
-                      ink: look.play,
-                      look: look
-                    )
+                    range(0, 2),
+                    pair => {
+                      id: $"pair{pair}"
+                      kind: Row
+                      width { sizing: Fill }
+                      gap: 8
+                      children: map(
+                        range(pair * 2, pair * 2 + 2),
+                        suit => crazyEightsPhoneButton(
+                          id: $"name{suit}",
+                          seat: seat,
+                          key: "suit",
+                          value: $"{suit}",
+                          label: crazyEightsPhoneSuitNames[suit],
+                          ink: look.play,
+                          look: look
+                        )
+                      )
+                    }
                   )
                 }
                 {

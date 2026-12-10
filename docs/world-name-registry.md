@@ -4108,7 +4108,6 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `hud.panels[].elements[].sources[].when[state].binding` | State | Binding | Binding | `OverlayPredicate.State.Binding` |
 | `interface.surfaces[].root.row` | State | Names | Read | `WorldInterfaceNode.Row` |
 | `interface.surfaces[].root.template` | State | Template | Binding | `WorldInterfaceNode.Template` |
-| `interface.surfaces[].root.images` | Prototype | Names | Read | `WorldInterfaceNode.Images` |
 | `interface.surfaces[].root.write.row` | State | Template | Read | `WorldInterfaceWrite.Row` |
 | `interface.surfaces[].root.when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `interface.surfaces[].root.when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
@@ -10005,11 +10004,13 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interface.surfaces[].id` | `WorldInterfaceSurface.Id` | an interface surface id |
 | `interface.surfaces[].root.id` | `WorldInterfaceNode.Id` | an interface node id |
 | `interface.surfaces[].root.ink` | `WorldInterfaceNode.Ink` | a colour or a state.row.key reference |
-| `interface.surfaces[].root.index` | `WorldInterfaceNode.Index` | an image index template |
+| `interface.surfaces[].root.image` | `WorldInterfaceNode.Image` | an image name template |
 | `interface.surfaces[].root.stroke` | `WorldInterfaceNode.Stroke` | a colour |
 | `interface.surfaces[].root.write.key` | `WorldInterfaceWrite.Key` | a cell key template |
 | `interface.surfaces[].root.write.value` | `WorldInterfaceWrite.Value` | a cell value template |
 | `interface.surfaces[].root.label` | `WorldInterfaceNode.Label` | a screen reader label template |
+| `interface.surfaces[].lists[].id` | `WorldInterfaceList.Id` | an interface list id |
+| `interface.surfaces[].lists[].items` | `WorldInterfaceList.Items` | an interface list item |
 | `state.world[].field.color` | `WorldStateFieldTrait.Color` | a color literal |
 | `state.world[].field.material.color` | `PaletteEntryDocument.Color` | a color literal |
 | `state.world[].field.material.weathering.deposit.color` | `PaletteSurfaceDocument.Color` | a color literal |

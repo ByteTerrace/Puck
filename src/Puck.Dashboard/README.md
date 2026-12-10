@@ -546,8 +546,10 @@ placed it, in the table's own font, which the official build publishes as a
 button of the frame is a native HTML button at its rectangle, invisible over
 the canvas and in the frame's focus order, so a tap, a key and a screen reader
 all press the same control, and each press activates the engine's node: the one
-activation path the authority judges as the seat's move. A card is drawn as a
-stand-in until the build publishes the deck's images.
+activation path the authority judges as the seat's move. Every other node the
+frame labels (a line of text, the discard pile's top card by name) is a
+screen reader's readout in frame order, drawn by the canvas instead. A card is
+drawn as a stand-in until the build publishes the deck's images.
 
 ## Limitations
 

@@ -802,12 +802,13 @@ Values: `cardStationScale`, `cardStationHalfWide`, `cardStationHalfTall`, `cardS
 
 | Declaration | What it does |
 |---|---|
-| `crazyEightsPhoneCard(id, width)` | A card 'width' across at the deck's proportion, face up where the reader may read its card and a back otherwise: a back under the face, so a card the reader is shown only as a back draws the back. |
+| `crazyEightsPhoneCard(id, width)` | A card 'width' across at the deck's proportion, face up where the reader may read its card and a back otherwise: a back under the face (the surface list 'faces' by the card's key), so a card the reader is shown only as a back draws the back. |
 | `crazyEightsPhoneText(id, template, em, ink)` | A line of text at 'em' in 'ink'. |
-| `crazyEightsPhoneButton(id, seat, key, value, label, ink, look)` | A button 'width' across that writes 'key' with 'value' into the seat's inbox, lettered 'label'. |
+| `crazyEightsPhoneButton(id, seat, key, value, label, ink, look)` | A button that fills its row's share, writing 'key' with 'value' into the seat's inbox, lettered 'label'. |
+| `crazyEightsPhoneSpring(id)` | A room-filling spring: equal springs above and below the play area centre it in what the rest leaves. |
 | `crazyEightsPhone(seat = 1, look = gameStationLook)` | The phone surface for the seat 'seat' (1 SOUTH to 4 EAST) at table 0, in 'look' (the station's). |
 
-Values: `crazyEightsPhoneWidth`, `crazyEightsPhoneImages`, `crazyEightsPhoneBack`, `crazyEightsPhoneSeatNames`, `crazyEightsPhoneSuitNames`.
+Values: `crazyEightsPhoneWidth`, `crazyEightsPhoneBack`, `crazyEightsPhoneSeatNames`, `crazyEightsPhoneSuitNames`.
 
 ## games/cards/crazy-eights-station.puck
 
@@ -898,7 +899,7 @@ Values: `crazyEightsNames`, `crazyEightsFields`, `crazyEightsSeatFields`, `crazy
 | `makeBack(id, pal, backMat)` |  |
 | `cardDeckPrototypes(variant, prefix = "card")` | Expands the 52 faces and the back of one variant ("light" or "dark") as prototypes named '<prefix>-<suit>-<rank>' and '<prefix>-back'. |
 
-Values: `cardFaceSuits`, `cardFaceRanks`, `cardFaces`, `cardHalfWidth`, `cardHalfHeight`, `cardHalfThickness`, `heartAspect`, `courtZ`, `courtRelief`, `courtStep`, `courtFigureScale`, `courtBarCornerRadius`, `lightTheme`, `darkTheme`, `backSlot`, `cardVariants`, `suitDiamonds`, `heartBow`, `heartLobeRadius`, `heartArcSteps`, `heartOutline`, `heartPoints`, `suitHearts`, `glyphA`, `glyph2`, `glyph3`, `glyph4`, `glyph5`, `glyph6`, `glyph7`, `glyph8`, `glyph9`, `glyph10`, `glyphJ`, `glyphQ`, `glyphK`, `cardPipColumn`, `pips2`, `pips3`, `pips4`, `pips5`, `pips6`, `pips7`, `pips8`, `pips9`, `pips10`, `suits`, `pipRanks`, `frameScale`, `goldBandOuter`, `goldBandInner`, `hairlineOuter`, `hairlineInner`, `pinstripeOuter`, `pinstripeInner`, `courtMouldingOuter`, `courtMouldingInner`, `courtLipOuter`, `courtLipInner`, `ornamentBead`, `suitRimWidth`, `clubBend`, `clubLobes`, `clubStemFrame`, `clubStemSpecs`, `clubStemBows`, `clubStems`, `clubStemContour`, `spadeTipLean`, `spadeBodyContour`, `spadeStemContour`, `courtEllipse`, `courtRoundFraction`, `courtJackLayers0`, `courtJackLayers1`, `courtQueenLayers0`, `courtQueenLayers1`, `courtQueenLayers2`, `courtQueenLayers3`, `courtQueenLayers4`, `courtQueenLayers5`, `courtKingLayers0`, `courtKingLayers1`.
+Values: `cardFaceSuits`, `cardFaceRanks`, `cardFaces`, `cardFaceSuitNames`, `cardFaceRankNames`, `cardNames`, `cardHalfWidth`, `cardHalfHeight`, `cardHalfThickness`, `heartAspect`, `courtZ`, `courtRelief`, `courtStep`, `courtFigureScale`, `courtBarCornerRadius`, `lightTheme`, `darkTheme`, `backSlot`, `cardVariants`, `suitDiamonds`, `heartBow`, `heartLobeRadius`, `heartArcSteps`, `heartOutline`, `heartPoints`, `suitHearts`, `glyphA`, `glyph2`, `glyph3`, `glyph4`, `glyph5`, `glyph6`, `glyph7`, `glyph8`, `glyph9`, `glyph10`, `glyphJ`, `glyphQ`, `glyphK`, `cardPipColumn`, `pips2`, `pips3`, `pips4`, `pips5`, `pips6`, `pips7`, `pips8`, `pips9`, `pips10`, `suits`, `pipRanks`, `frameScale`, `goldBandOuter`, `goldBandInner`, `hairlineOuter`, `hairlineInner`, `pinstripeOuter`, `pinstripeInner`, `courtMouldingOuter`, `courtMouldingInner`, `courtLipOuter`, `courtLipInner`, `ornamentBead`, `suitRimWidth`, `clubBend`, `clubLobes`, `clubStemFrame`, `clubStemSpecs`, `clubStemBows`, `clubStems`, `clubStemContour`, `spadeTipLean`, `spadeBodyContour`, `spadeStemContour`, `courtEllipse`, `courtRoundFraction`, `courtJackLayers0`, `courtJackLayers1`, `courtQueenLayers0`, `courtQueenLayers1`, `courtQueenLayers2`, `courtQueenLayers3`, `courtQueenLayers4`, `courtQueenLayers5`, `courtKingLayers0`, `courtKingLayers1`.
 
 ## games/cards/freecell-station.puck
 

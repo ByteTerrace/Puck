@@ -143,7 +143,7 @@ export function TablePlay({ official, table }: { official: ResolvedOfficial; tab
       <div className={classes.table} style={{ width: frame.width, height: frame.height }}>
         <canvas aria-hidden className={classes.canvas} ref={canvas} style={{ width: frame.width, height: frame.height }} />
         <div className={classes.readout}>
-          {frame.nodes.filter((node) => node.role === "text" && node.label).map((node) => <p key={node.id}>{node.label}</p>)}
+          {frame.nodes.filter((node) => node.role !== "button" && node.label).map((node) => <p key={node.id}>{node.label}</p>)}
         </div>
         {buttons.map((node) => (
           <button

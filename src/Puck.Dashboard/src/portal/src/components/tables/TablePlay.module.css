@@ -37,7 +37,7 @@
   border-radius: 8px;
 }
 
-/* The frame's lines of text for a screen reader, in reading order, drawn by the canvas instead. */
+/* The frame's labelled nodes other than its buttons, for a screen reader in reading order, drawn by the canvas instead. */
 .readout {
   position: absolute;
   width: 1px;

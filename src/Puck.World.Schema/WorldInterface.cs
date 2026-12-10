@@ -42,6 +42,10 @@ public enum WorldInterfaceAlignment {
     Center,
     /// <summary>At the axis's end (the right or the bottom).</summary>
     End,
+    /// <summary>Along a layout node's main axis only: centred at the node's gap while the children fit, and once they do
+    /// not, the gap narrowed (into an overlap) so the children span the room exactly, as a hand of cards fans to the
+    /// width it has.</summary>
+    Spread,
 }
 /// <summary>One axis's size of a node: how it is sized, and its length or weight.</summary>
 /// <param name="Sizing">How the node takes up the axis.</param>
@@ -84,20 +88,20 @@ public sealed record WorldInterfaceWrite(
 /// <param name="Across">Whether a collection lays its instances out left to right (<see langword="true"/>) or top to
 /// bottom.</param>
 /// <param name="Row">The row a collection repeats its child over, as its reader reads it.</param>
-/// <param name="Template">A text node's template: literal text with <c>{state.row.key}</c> (a cell its reader may read),
-/// <c>{count.row}</c> (the cells its reader is shown in a row, backs included) and <c>{$name}</c> (a collection's
-/// <c>$key</c>, <c>$value</c>, <c>$index</c>, <c>$count</c> and <c>$hidden</c>) placeholders.</param>
+/// <param name="Last">How many of a collection's cells it shows, counted back from the row's last (a pile's top cards),
+/// or 0 for every cell.</param>
+/// <param name="Template">A text node's template, read as <see cref="WorldInterfaceTemplate"/> reads every template.</param>
 /// <param name="FontSize">A text node's em, in logical units.</param>
 /// <param name="Ink">A text node's colour, or a box's fill: a literal colour or a <c>state.row.key</c> reference to a
 /// text cell holding one.</param>
-/// <param name="Images">An image node's table of creation names, indexed by <see cref="Index"/>.</param>
-/// <param name="Index">An image node's index into <see cref="Images"/>, a template its bindings fill.</param>
+/// <param name="Image">An image node's creation name, a template (<c>{faces[$key]}</c> picks a card's face from a
+/// surface list); a node whose name fills empty draws nothing.</param>
 /// <param name="Stroke">A box's outline colour, or <see langword="null"/> for none.</param>
 /// <param name="StrokeWidth">A box's outline width, in logical units.</param>
 /// <param name="Radius">A box's corner radius, in logical units.</param>
 /// <param name="Write">A button's cell write.</param>
 /// <param name="Label">The name a screen reader reads for the node, a template; a button without one reads its text
-/// children.</param>
+/// children, and a label that fills empty reads nothing.</param>
 /// <param name="When">The condition the node shows under, or <see langword="null"/> for always.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldInterfaceNode(
@@ -113,15 +117,14 @@ public sealed record WorldInterfaceNode(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Across = false,
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Row = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int Last = 0,
     [property: DocumentName(WorldNameKind.State, WorldNameRole.Template, WorldExportFacet.Binding)]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Template = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float FontSize = 0f,
     [property: DocumentText("a colour or a state.row.key reference")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Ink = null,
-    [property: DocumentName(WorldNameKind.Prototype, WorldNameRole.Names)]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Images = null,
-    [property: DocumentText("an image index template")]
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Index = null,
+    [property: DocumentText("an image name template")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Image = null,
     [property: DocumentText("a colour")]
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Stroke = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float StrokeWidth = 0f,
@@ -140,17 +143,124 @@ public sealed record WorldInterfaceNode(
         init => m_children = (value ?? []);
     }
 }
+/// <summary>A named list of words a surface's templates index (<c>{names[$key]}</c>): a card's spoken name or its face's
+/// creation name by the card's key.</summary>
+/// <param name="Id">The list's name, unique within its surface.</param>
+/// <param name="Items">The words, indexed from 0.</param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorldInterfaceList(
+    [property: DocumentText(purpose: "an interface list id")] string Id,
+    [property: DocumentText(purpose: "an interface list item")] IReadOnlyList<string> Items
+);
 /// <summary>One interface surface: a tree a reader is shown, laid out for that reader's viewport.</summary>
 /// <param name="Id">The surface's id, unique within the section; a host asks for a surface by it.</param>
 /// <param name="Root">The tree's root node.</param>
 /// <param name="Width">The surface's design width in logical units: a host scales the tree so this many units span its
 /// viewport's width, and lays it out to the viewport's height at that scale.</param>
+/// <param name="Lists">The lists the surface's templates index (default none).</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldInterfaceSurface(
     [property: DocumentText(purpose: "an interface surface id")] string Id,
     WorldInterfaceNode Root,
-    float Width = 360f
-);
+    float Width = 360f,
+    IReadOnlyList<WorldInterfaceList>? Lists = null
+) {
+    private readonly IReadOnlyList<WorldInterfaceList> m_lists = (Lists ?? []);
+
+    /// <summary>Gets the surface's lists, coalesced in the accessor as <see cref="WorldHudPanel.Elements"/> is.</summary>
+    public IReadOnlyList<WorldInterfaceList> Lists {
+        get => m_lists;
+        init => m_lists = (value ?? []);
+    }
+}
+/// <summary>How an interface template reads. A template is literal text with placeholders in braces, <c>{{</c> and
+/// <c>}}</c> standing for a brace. A placeholder is <c>{state.row.key}</c> (a cell its reader may read, empty where it
+/// may not), <c>{count.row}</c> (the cells its reader is shown in a row, backs included), a collection's binding
+/// (<c>{$key}</c>, <c>{$value}</c>, <c>{$index}</c>, <c>{$count}</c> or <c>{$hidden}</c>, from the nearest collection),
+/// or <c>{list[index]}</c>, a surface list's word at an index that is a binding or a whole number, empty past its end.
+/// The validator and every runtime read placeholders through this one parser.</summary>
+public static class WorldInterfaceTemplate {
+    /// <summary>The prefix of a cell placeholder.</summary>
+    public const string StatePrefix = "state.";
+    /// <summary>The prefix of a count placeholder.</summary>
+    public const string CountPrefix = "count.";
+
+    /// <summary>The bindings a collection gives its instances.</summary>
+    public static IReadOnlySet<string> Bindings { get; } = new HashSet<string>(collection: ["$key", "$value", "$index", "$count", "$hidden"], comparer: StringComparer.Ordinal);
+
+    /// <summary>Splits a template into its parts in order: each a run of literal text, or a placeholder's name.</summary>
+    /// <param name="template">The template.</param>
+    /// <returns>The parts; an unclosed brace and the text after it read as literal.</returns>
+    public static IEnumerable<(bool Placeholder, string Text)> Parts(string template) {
+        ArgumentNullException.ThrowIfNull(argument: template);
+
+        var literal = new System.Text.StringBuilder();
+
+        for (var index = 0; (index < template.Length); index++) {
+            var character = template[index];
+
+            if ((character is '{' or '}') && ((index + 1) < template.Length) && (template[index + 1] == character)) {
+                literal.Append(value: character);
+                index++;
+
+                continue;
+            }
+
+            var end = ((character == '{') ? template.IndexOf(value: '}', startIndex: index) : -1);
+
+            if (end < 0) {
+                literal.Append(value: character);
+
+                continue;
+            }
+            if (literal.Length > 0) {
+                yield return (false, literal.ToString());
+
+                literal.Clear();
+            }
+
+            yield return (true, template[(index + 1)..end]);
+
+            index = end;
+        }
+
+        if (literal.Length > 0) {
+            yield return (false, literal.ToString());
+        }
+    }
+    /// <summary>Reads a placeholder as a list lookup, <c>list[index]</c>.</summary>
+    /// <param name="placeholder">The placeholder's name.</param>
+    /// <param name="list">The list's name.</param>
+    /// <param name="index">The index: a binding or a whole number's spelling.</param>
+    /// <returns>Whether the placeholder is a list lookup.</returns>
+    public static bool TryList(string placeholder, out string list, out string index) {
+        ArgumentNullException.ThrowIfNull(argument: placeholder);
+
+        var open = placeholder.IndexOf(value: '[');
+
+        if ((open > 0) && placeholder.EndsWith(value: ']')) {
+            list = placeholder[..open];
+            index = placeholder[(open + 1)..^1];
+
+            return true;
+        }
+
+        list = string.Empty;
+        index = string.Empty;
+
+        return false;
+    }
+    /// <summary>Splits a cell reference (<c>row.key</c>, or a bare <c>row</c>) into its row and key.</summary>
+    /// <param name="reference">The reference, without its prefix.</param>
+    /// <returns>The row, and the key or <see langword="null"/>.</returns>
+    public static (string Row, string? Key) SplitReference(string reference) {
+        ArgumentNullException.ThrowIfNull(argument: reference);
+
+        var dot = reference.IndexOf(value: '.');
+
+        return ((dot < 0) ? (reference, null) : (reference[..dot], reference[(dot + 1)..]));
+    }
+}
 /// <summary>The <c>interface</c> document section: the surfaces a world shows its readers as retained UI trees, each laid
 /// out by the host that shows it (a page in a browser tab, a phone, the engine's own window). A document that authors
 /// none has no surfaces.</summary>
@@ -175,4 +285,8 @@ public static class WorldInterfaceCapacity {
     public const int MaxNodesPerSurface = 512;
     /// <summary>The deepest a surface's tree nests.</summary>
     public const int MaxDepth = 24;
+    /// <summary>The most lists one surface holds.</summary>
+    public const int MaxLists = 16;
+    /// <summary>The most words one list holds.</summary>
+    public const int MaxListItems = 1024;
 }

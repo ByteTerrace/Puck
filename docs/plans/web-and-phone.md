@@ -91,14 +91,16 @@ presentation and built where the desktop later shares it.
   authority's door as the seat; the authority records the accepted write at its tick. No host submits a button's write
   itself.
 - **Nodes.** `column`, `row` and `stack` lay children out; `collection` repeats its one child over the cells of a row as
-  the reader reads them, binding `$key`, `$value`, `$index`, `$count` and `$hidden` (a back the reader may not read);
-  `text` draws a template whose `{state.<row>.<key>}` and `{$…}` placeholders the bindings fill; `image` names a
-  creation from a table indexed by a bound value (the deck's faces by card); `box` fills, rounds and outlines, the
-  station's paints in the tree's terms; `button` holds a child tree and the cell write it dispatches, row, key and value
-  each a template. A node shows while its `when` holds, in the placements' `state(...)` condition vocabulary.
+  the reader reads them (or only its last few, a pile's top), binding `$key`, `$value`, `$index`, `$count` and `$hidden`
+  (a back the reader may not read); `text` draws a template; `image` draws the creation its template names; `box`
+  fills, rounds and outlines, the station's paints in the tree's terms; `button` holds a child tree and the cell write
+  it dispatches, row, key and value each a template. Every template reads one way (`WorldInterfaceTemplate`): a cell
+  `{state.<row>.<key>}`, a count `{count.<row>}`, a binding `{$…}`, or a word of one of the surface's named lists
+  `{<list>[$key]}`, which is how a card's face and its spoken name both follow from its key. A node shows while its
+  `when` holds, in the placements' `state(...)` condition vocabulary.
 - **Layout.** Logical units scaled per surface, each child sized `fixed`, `fit` or `fill` (with a weight), with padding,
-  gap (negative to overlap a fanned hand), alignment and clipping; text measured with `Puck.Text` in the standard's
-  font.
+  gap (negative to overlap a fanned hand), alignment (`spread` fans a run to the room it has, overlapping only once it
+  must) and clipping; text measured with `Puck.Text` in the standard's font.
 - **Output.** A laid-out frame for the host: each visible node's id, rectangle, clip and paint commands (a box, a run
   of glyphs each placed by `Puck.Text`, an image), its role, label, enabled state and focus order, and the buttons' hit
   regions. The host draws the paint, projects the semantics by the same ids, and sends activations back.

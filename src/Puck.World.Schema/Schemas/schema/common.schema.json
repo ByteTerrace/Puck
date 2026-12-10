@@ -16398,13 +16398,15 @@
       "enum": [
         "Start",
         "Center",
-        "End"
+        "End",
+        "Spread"
       ],
       "title": "WorldInterfaceAlignment",
       "x-enumDescriptions": {
         "Start": "At the axis\u0027s start (the left or the top).",
         "Center": "Centred.",
-        "End": "At the axis\u0027s end (the right or the bottom)."
+        "End": "At the axis\u0027s end (the right or the bottom).",
+        "Spread": "Along a layout node\u0027s main axis only: centred at the node\u0027s gap while the children fit, and once they do not, the gap narrowed (into an overlap) so the children span the room exactly, as a hand of cards fans to the width it has."
       }
     },
     "WorldInterfaceWrite": {
@@ -16493,8 +16495,13 @@
           ],
           "default": null
         },
+        "last": {
+          "description": "How many of a collection\u0027s cells it shows, counted back from the row\u0027s last (a pile\u0027s top cards), or 0 for every cell.",
+          "type": "integer",
+          "default": 0
+        },
         "template": {
-          "description": "A text node\u0027s template: literal text with {state.row.key} (a cell its reader may read), {count.row} (the cells its reader is shown in a row, backs included) and {$name} (a collection\u0027s $key, $value, $index, $count and $hidden) placeholders.",
+          "description": "A text node\u0027s template, read as WorldInterfaceTemplate reads every template.",
           "type": [
             "string",
             "null"
@@ -16514,13 +16521,8 @@
           ],
           "default": null
         },
-        "images": {
-          "$ref": "#/$defs/StringListNullable",
-          "description": "An image node\u0027s table of creation names, indexed by Index.",
-          "default": null
-        },
-        "index": {
-          "description": "An image node\u0027s index into Images, a template its bindings fill.",
+        "image": {
+          "description": "An image node\u0027s creation name, a template ({faces[$key]} picks a card\u0027s face from a surface list); a node whose name fills empty draws nothing.",
           "type": [
             "string",
             "null"
@@ -16551,7 +16553,7 @@
           "default": null
         },
         "label": {
-          "description": "The name a screen reader reads for the node, a template; a button without one reads its text children.",
+          "description": "The name a screen reader reads for the node, a template; a button without one reads its text children, and a label that fills empty reads nothing.",
           "type": [
             "string",
             "null"

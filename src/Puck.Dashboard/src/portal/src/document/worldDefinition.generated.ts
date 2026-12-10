@@ -11344,7 +11344,18 @@ export type WorldInteractionsSection = {
 /**
  * Where a parent places its children along an axis when they leave room over.
  */
-export type WorldInterfaceAlignment = "Start" | "Center" | "End";
+export type WorldInterfaceAlignment = "Start" | "Center" | "End" | "Spread";
+
+export type WorldInterfaceList = {
+  /**
+   * The list's name, unique within its surface.
+   */
+  id: string;
+  /**
+   * The words, indexed from 0.
+   */
+  items: (string | null)[];
+};
 
 /**
  * One node of an interface surface's tree. Which members a node reads follows its Kind, and a member its kind does not read is refused, so one record carries every kind.
@@ -11391,7 +11402,11 @@ export type WorldInterfaceNode = {
    */
   row?: string | null;
   /**
-   * A text node's template: literal text with {state.row.key} (a cell its reader may read), {count.row} (the cells its reader is shown in a row, backs included) and {$name} (a collection's $key, $value, $index, $count and $hidden) placeholders.
+   * How many of a collection's cells it shows, counted back from the row's last (a pile's top cards), or 0 for every cell.
+   */
+  last?: number;
+  /**
+   * A text node's template, read as WorldInterfaceTemplate reads every template.
    */
   template?: string | null;
   /**
@@ -11403,13 +11418,9 @@ export type WorldInterfaceNode = {
    */
   ink?: string | null;
   /**
-   * An image node's table of creation names, indexed by Index.
+   * An image node's creation name, a template ({faces[$key]} picks a card's face from a surface list); a node whose name fills empty draws nothing.
    */
-  images?: StringListNullable | null;
-  /**
-   * An image node's index into Images, a template its bindings fill.
-   */
-  index?: string | null;
+  image?: string | null;
   /**
    * A box's outline colour, or null for none.
    */
@@ -11427,7 +11438,7 @@ export type WorldInterfaceNode = {
    */
   write?: WorldInterfaceWrite | null;
   /**
-   * The name a screen reader reads for the node, a template; a button without one reads its text children.
+   * The name a screen reader reads for the node, a template; a button without one reads its text children, and a label that fills empty reads nothing.
    */
   label?: string | null;
   /**
@@ -11480,6 +11491,10 @@ export type WorldInterfaceSurface = {
    * The surface's design width in logical units: a host scales the tree so this many units span its viewport's width, and lays it out to the viewport's height at that scale.
    */
   width?: number;
+  /**
+   * Gets the surface's lists, coalesced in the accessor as Elements is.
+   */
+  lists?: (WorldInterfaceList | null)[] | null;
 };
 
 /**

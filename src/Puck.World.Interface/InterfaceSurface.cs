@@ -10,11 +10,12 @@ namespace Puck.World.Interface;
 /// frame and every activation reads the view it is handed, and an activation of a node the current view no longer
 /// stands, or no longer enables, does nothing.</summary>
 public sealed class InterfaceSurface {
-    private const string StatePrefix = "state.";
-    private const string CountPrefix = "count.";
+    private const string StatePrefix = WorldInterfaceTemplate.StatePrefix;
+    private const string CountPrefix = WorldInterfaceTemplate.CountPrefix;
 
     private readonly InterfaceFont m_font;
     private readonly WorldInterfaceSurface m_surface;
+    private readonly Dictionary<string, IReadOnlyList<string>> m_lists;
 
     /// <summary>Initializes a new instance of the <see cref="InterfaceSurface"/> class.</summary>
     /// <param name="surface">The authored surface.</param>
@@ -26,6 +27,12 @@ public sealed class InterfaceSurface {
 
         m_surface = surface;
         m_font = font;
+        m_lists = new Dictionary<string, IReadOnlyList<string>>(comparer: StringComparer.Ordinal);
+
+        foreach (var list in surface.Lists) {
+            m_lists[list.Id] = (list.Items ?? []);
+        }
+
         Rows = RowsOf(root: surface.Root);
     }
 
@@ -142,7 +149,7 @@ public sealed class InterfaceSurface {
                 }
             }
 
-            foreach (var template in (ReadOnlySpan<string?>)[node.Template, node.Ink, node.Index, node.Label, node.Write?.Key, node.Write?.Value]) {
+            foreach (var template in (ReadOnlySpan<string?>)[node.Template, node.Ink, node.Image, node.Label, node.Write?.Row, node.Write?.Key, node.Write?.Value]) {
                 foreach (var reference in StateReferences(template: template)) {
                     rows.Add(item: reference.Row);
                 }
@@ -158,79 +165,49 @@ public sealed class InterfaceSurface {
             yield break;
         }
         if (template.StartsWith(value: StatePrefix, comparisonType: StringComparison.Ordinal)) {
-            yield return SplitReference(reference: template[StatePrefix.Length..]);
+            yield return WorldInterfaceTemplate.SplitReference(reference: template[StatePrefix.Length..]);
 
             yield break;
         }
 
-        var start = 0;
-
-        while ((start = template.IndexOf(value: '{', startIndex: start)) >= 0) {
-            var end = template.IndexOf(value: '}', startIndex: start);
-
-            if (end < 0) {
-                yield break;
+        foreach (var (placeholder, name) in WorldInterfaceTemplate.Parts(template: template)) {
+            if (!placeholder) {
+                continue;
             }
-
-            var name = template[(start + 1)..end];
-
             if (name.StartsWith(value: StatePrefix, comparisonType: StringComparison.Ordinal)) {
-                yield return SplitReference(reference: name[StatePrefix.Length..]);
+                yield return WorldInterfaceTemplate.SplitReference(reference: name[StatePrefix.Length..]);
             } else if (name.StartsWith(value: CountPrefix, comparisonType: StringComparison.Ordinal)) {
                 yield return (name[CountPrefix.Length..], null);
             }
-
-            start = (end + 1);
         }
-    }
-    private static (string Row, string? Key) SplitReference(string reference) {
-        var dot = reference.IndexOf(value: '.');
-
-        return ((dot < 0) ? (reference, null) : (reference[..dot], reference[(dot + 1)..]));
     }
     private static string CellText(WorldObservedCell cell, CellKind kind) => kind switch {
         CellKind.Text => (cell.Text ?? string.Empty),
         CellKind.Fixed => FixedQ4816.FromRawBits(value: cell.Value).ToString(),
         _ => cell.Value.ToString(provider: CultureInfo.InvariantCulture),
     };
-    // Fills a template: `{state.row.key}` from the reader's view (empty where the reader may not read it), `{count.row}`
-    // as the cells the reader is shown in the row (backs included), `{$key}`,
-    // `{$value}`, `{$index}`, `{$count}` and `{$hidden}` from the nearest collection scope, and `{{` and `}}` as braces.
-    private static string Fill(string template, Scope? scope, InterfaceView view) {
+    // Fills a template as WorldInterfaceTemplate reads it, from the reader's view and the nearest collection scope.
+    private string Fill(string template, Scope? scope, InterfaceView view) {
         var text = new StringBuilder(capacity: template.Length);
 
-        for (var index = 0; (index < template.Length); index++) {
-            var character = template[index];
-
-            if ((character is '{' or '}') && ((index + 1) < template.Length) && (template[index + 1] == character)) {
-                text.Append(value: character);
-                index++;
-
-                continue;
-            }
-            if (character != '{') {
-                text.Append(value: character);
-
-                continue;
-            }
-
-            var end = template.IndexOf(value: '}', startIndex: index);
-
-            if (end < 0) {
-                text.Append(value: template, startIndex: index, count: (template.Length - index));
-
-                break;
-            }
-
-            text.Append(value: Resolve(name: template[(index + 1)..end], scope: scope, view: view));
-            index = end;
+        foreach (var (placeholder, part) in WorldInterfaceTemplate.Parts(template: template)) {
+            text.Append(value: (placeholder ? Resolve(name: part, scope: scope, view: view) : part));
         }
 
         return text.ToString();
     }
-    private static string Resolve(string name, Scope? scope, InterfaceView view) {
+    private string Resolve(string name, Scope? scope, InterfaceView view) {
+        if (WorldInterfaceTemplate.TryList(index: out var at, list: out var listName, placeholder: name)) {
+            var spelled = (at.StartsWith(value: '$') ? Resolve(name: at, scope: scope, view: view) : at);
+
+            return (m_lists.TryGetValue(key: listName, value: out var list)
+                && int.TryParse(provider: CultureInfo.InvariantCulture, result: out var entry, s: spelled, style: NumberStyles.None)
+                && (entry < list.Count))
+                ? list[entry]
+                : string.Empty;
+        }
         if (name.StartsWith(value: StatePrefix, comparisonType: StringComparison.Ordinal)) {
-            var (row, key) = SplitReference(reference: name[StatePrefix.Length..]);
+            var (row, key) = WorldInterfaceTemplate.SplitReference(reference: name[StatePrefix.Length..]);
 
             return (view.TryCell(cell: out var cell, key: key, kind: out var kind, name: row) ? CellText(cell: cell!, kind: kind) : string.Empty);
         }
@@ -290,8 +267,9 @@ public sealed class InterfaceSurface {
             case WorldInterfaceNodeKind.Collection:
                 if ((node.Children.Count == 1) && view.TryRow(name: node.Row!, row: out var row)) {
                     var cells = row!.Cells;
+                    var first = ((node.Last > 0) ? Math.Max(0, (cells.Count - node.Last)) : 0);
 
-                    for (var place = 0; (place < cells.Count); place++) {
+                    for (var place = first; (place < cells.Count); place++) {
                         var cell = cells[place];
                         // A back's identity is its place, never a card: its key is withheld from the reader.
                         var item = new Scope(
@@ -332,13 +310,8 @@ public sealed class InterfaceSurface {
                 ? Fill(scope: scope, template: $"{{{ink}}}", view: view)
                 : ink);
         }
-        if ((node.Images is { Count: > 0 } images) && (node.Index is { } index) && int.TryParse(
-            provider: CultureInfo.InvariantCulture,
-            result: out var entry,
-            s: Fill(scope: scope, template: index, view: view),
-            style: NumberStyles.Integer
-        ) && (entry >= 0) && (entry < images.Count)) {
-            instance.Image = images[entry];
+        if ((node.Image is { } image) && (Fill(scope: scope, template: image, view: view) is { Length: > 0 } named)) {
+            instance.Image = named;
         }
         if (node.Write is { } write) {
             var filled = new WorldInterfaceWrite(
@@ -350,7 +323,7 @@ public sealed class InterfaceSurface {
             instance.Write = (((filled.Row.Length > 0) && (filled.Key.Length > 0)) ? filled : null);
         }
 
-        instance.Label = ((node.Label is { } label) ? Fill(scope: scope, template: label, view: view) : null);
+        instance.Label = (((node.Label is { } label) && (Fill(scope: scope, template: label, view: view) is { Length: > 0 } filledLabel)) ? filledLabel : null);
 
         return instance;
     }
@@ -403,7 +376,7 @@ public sealed class InterfaceSurface {
         instance.MeasuredHeight = Wanted(content: (contentHeight + (2f * node.Padding)), size: node.Height);
     }
     private static float Place(WorldInterfaceAlignment alignment, float room, float length) => alignment switch {
-        WorldInterfaceAlignment.Center => ((room - length) / 2f),
+        WorldInterfaceAlignment.Center or WorldInterfaceAlignment.Spread => ((room - length) / 2f),
         WorldInterfaceAlignment.End => (room - length),
         _ => 0f,
     };
@@ -456,6 +429,13 @@ public sealed class InterfaceSurface {
 
         var spare = Math.Max(0f, (main - taken));
         var pen = ((weights > 0f) ? 0f : Place(alignment: node.Justify, length: taken, room: main));
+        var gap = node.Gap;
+
+        // A spread run that overflows its room narrows its gap so its children span the room exactly.
+        if ((node.Justify == WorldInterfaceAlignment.Spread) && (weights == 0f) && (taken > main) && (instance.Children.Count > 1)) {
+            gap = ((main - (taken - gaps)) / (instance.Children.Count - 1));
+            pen = 0f;
+        }
 
         foreach (var child in instance.Children) {
             var mainSize = (across ? child.Node.Width : child.Node.Height);
@@ -470,10 +450,11 @@ public sealed class InterfaceSurface {
                 Arrange(height: length, instance: child, width: crossLength, x: (innerX + crossAt), y: (innerY + pen));
             }
 
-            pen += (length + node.Gap);
+            pen += (length + gap);
         }
     }
-    private void Emit(Instance instance, List<InterfaceDrawnNode> nodes, float scale, ref int focus) {
+    // A node inside a button paints but reads nothing of its own: the button reads it (its label, or its text).
+    private void Emit(Instance instance, List<InterfaceDrawnNode> nodes, float scale, ref int focus, bool insideButton = false) {
         var node = instance.Node;
         var paint = new List<InterfacePaint>(capacity: 1);
         var role = "group";
@@ -520,7 +501,7 @@ public sealed class InterfaceSurface {
                 FocusOrder: (isButton ? focus++ : -1),
                 Height: (instance.Height * scale),
                 Id: instance.Id,
-                Label: (instance.Label ?? (isButton ? ButtonText(instance: instance) : instance.Text)),
+                Label: (insideButton ? null : (instance.Label ?? (isButton ? ButtonText(instance: instance) : instance.Text))),
                 Paint: paint,
                 Role: role,
                 Width: (instance.Width * scale),
@@ -530,7 +511,7 @@ public sealed class InterfaceSurface {
         }
 
         foreach (var child in instance.Children) {
-            Emit(focus: ref focus, instance: child, nodes: nodes, scale: scale);
+            Emit(focus: ref focus, insideButton: (insideButton || isButton), instance: child, nodes: nodes, scale: scale);
         }
     }
     // A button with no label reads its text descendants, in order.

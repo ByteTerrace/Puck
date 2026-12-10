@@ -30,6 +30,24 @@ public static partial class WorldDefinitionValidator {
 
                 continue;
             }
+            if (surface.Lists.Count > WorldInterfaceCapacity.MaxLists) {
+                errors.Add(item: $"{path}.lists holds {surface.Lists.Count} lists; at most {WorldInterfaceCapacity.MaxLists}.");
+            }
+
+            var lists = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+            for (var listIndex = 0; (listIndex < surface.Lists.Count); listIndex++) {
+                var list = surface.Lists[listIndex];
+
+                if (string.IsNullOrWhiteSpace(value: list.Id) || (list.Id.IndexOfAny(anyOf: ['[', ']', '{', '}']) >= 0)) {
+                    errors.Add(item: $"{path}.lists[{listIndex}].id must be a name without brackets or braces.");
+                } else if (!lists.Add(item: list.Id)) {
+                    errors.Add(item: $"{path}.lists[{listIndex}].id '{list.Id}' names another list too.");
+                }
+                if ((list.Items?.Count ?? 0) > WorldInterfaceCapacity.MaxListItems) {
+                    errors.Add(item: $"{path}.lists[{listIndex}] holds {list.Items!.Count} items; at most {WorldInterfaceCapacity.MaxListItems}.");
+                }
+            }
 
             var nodeIds = new HashSet<string>(comparer: StringComparer.Ordinal);
             var count = 0;
@@ -38,6 +56,7 @@ public static partial class WorldDefinitionValidator {
                 count: ref count,
                 depth: 1,
                 errors: errors,
+                lists: lists,
                 node: surface.Root,
                 nodeIds: nodeIds,
                 path: $"{path}.root",
@@ -49,7 +68,7 @@ public static partial class WorldDefinitionValidator {
             }
         }
     }
-    private static void ValidateInterfaceNode(WorldInterfaceNode node, string path, int depth, ref int count, HashSet<string> nodeIds, IReadOnlyDictionary<string, WorldStateRow> stateRows, List<string> errors) {
+    private static void ValidateInterfaceNode(WorldInterfaceNode node, string path, int depth, ref int count, HashSet<string> nodeIds, IReadOnlySet<string> lists, IReadOnlyDictionary<string, WorldStateRow> stateRows, List<string> errors) {
         count++;
 
         if (depth > WorldInterfaceCapacity.MaxDepth) {
@@ -80,6 +99,9 @@ public static partial class WorldDefinitionValidator {
             } else if (!stateRows.ContainsKey(key: node.Row)) {
                 errors.Add(item: $"{path}.row '{node.Row}' names no declared state row.");
             }
+            if (node.Last < 0) {
+                errors.Add(item: $"{path}.last must not be negative (got {node.Last}).");
+            }
         } else {
             if ((node.Children.Count > 0) && !lays) {
                 errors.Add(item: $"{path}: a {kind} node holds no children.");
@@ -90,12 +112,31 @@ public static partial class WorldDefinitionValidator {
             if (node.Across) {
                 errors.Add(item: $"{path}.across is read only by a collection.");
             }
+            if (node.Last != 0) {
+                errors.Add(item: $"{path}.last is read only by a collection.");
+            }
+        }
+        if ((node.Justify == WorldInterfaceAlignment.Spread) && (kind is not (WorldInterfaceNodeKind.Row or WorldInterfaceNodeKind.Column or WorldInterfaceNodeKind.Collection))) {
+            errors.Add(item: $"{path}.justify Spread is read only by a row, a column or a collection, which lay their children along an axis.");
+        }
+        if (node.Align == WorldInterfaceAlignment.Spread) {
+            errors.Add(item: $"{path}.align Spread spreads nothing: it is read only along a main axis (justify).");
         }
 
         RequireOnly(present: (node.Template is not null), reads: (kind == WorldInterfaceNodeKind.Text), member: "template");
-        RequireOnly(present: (node.Images is not null), reads: (kind == WorldInterfaceNodeKind.Image), member: "images");
-        RequireOnly(present: (node.Index is not null), reads: (kind == WorldInterfaceNodeKind.Image), member: "index");
+        RequireOnly(present: (node.Image is not null), reads: (kind == WorldInterfaceNodeKind.Image), member: "image");
         RequireOnly(present: (node.Write is not null), reads: (kind == WorldInterfaceNodeKind.Button), member: "write");
+        ValidateInterfaceTemplate(errors: errors, lists: lists, path: $"{path}.template", stateRows: stateRows, template: node.Template);
+        ValidateInterfaceTemplate(errors: errors, lists: lists, path: $"{path}.image", stateRows: stateRows, template: node.Image);
+        ValidateInterfaceTemplate(errors: errors, lists: lists, path: $"{path}.label", stateRows: stateRows, template: node.Label);
+        ValidateInterfaceTemplate(errors: errors, lists: lists, path: $"{path}.write.row", stateRows: stateRows, template: node.Write?.Row);
+        ValidateInterfaceTemplate(errors: errors, lists: lists, path: $"{path}.write.key", stateRows: stateRows, template: node.Write?.Key);
+        ValidateInterfaceTemplate(errors: errors, lists: lists, path: $"{path}.write.value", stateRows: stateRows, template: node.Write?.Value);
+
+        if ((node.Ink is { } ink) && ink.StartsWith(value: WorldInterfaceTemplate.StatePrefix, comparisonType: StringComparison.Ordinal)
+            && !stateRows.ContainsKey(key: WorldInterfaceTemplate.SplitReference(reference: ink[WorldInterfaceTemplate.StatePrefix.Length..]).Row)) {
+            errors.Add(item: $"{path}.ink '{ink}' names no declared state row.");
+        }
 
         if ((node.FontSize != 0f) && (kind != WorldInterfaceNodeKind.Text)) {
             errors.Add(item: $"{path}.fontSize is read only by a text node.");
@@ -131,6 +172,7 @@ public static partial class WorldDefinitionValidator {
                 count: ref count,
                 depth: (depth + 1),
                 errors: errors,
+                lists: lists,
                 node: node.Children[index],
                 nodeIds: siblingIds,
                 path: $"{path}.children[{index}]",
@@ -143,6 +185,40 @@ public static partial class WorldDefinitionValidator {
                 errors.Add(item: $"{path}.{member} is not read by a {kind} node.");
             } else if (!present && reads) {
                 errors.Add(item: $"{path}.{member} is required for a {kind} node.");
+            }
+        }
+    }
+    // Every placeholder a template holds is one WorldInterfaceTemplate reads: a declared row's cell or count, a
+    // collection binding, or a declared list at a binding or a whole number.
+    private static void ValidateInterfaceTemplate(List<string> errors, string path, string? template, IReadOnlySet<string> lists, IReadOnlyDictionary<string, WorldStateRow> stateRows) {
+        if (template is null) {
+            return;
+        }
+
+        foreach (var (placeholder, name) in WorldInterfaceTemplate.Parts(template: template)) {
+            if (!placeholder) {
+                continue;
+            }
+
+            var row = (name.StartsWith(value: WorldInterfaceTemplate.StatePrefix, comparisonType: StringComparison.Ordinal)
+                ? WorldInterfaceTemplate.SplitReference(reference: name[WorldInterfaceTemplate.StatePrefix.Length..]).Row
+                : name.StartsWith(value: WorldInterfaceTemplate.CountPrefix, comparisonType: StringComparison.Ordinal)
+                    ? name[WorldInterfaceTemplate.CountPrefix.Length..]
+                    : null);
+
+            if (row is not null) {
+                if (!stateRows.ContainsKey(key: row)) {
+                    errors.Add(item: $"{path}: {{{name}}} names '{row}', which is no declared state row.");
+                }
+            } else if (WorldInterfaceTemplate.TryList(index: out var index, list: out var list, placeholder: name)) {
+                if (!lists.Contains(item: list)) {
+                    errors.Add(item: $"{path}: {{{name}}} names '{list}', which is no list of its surface.");
+                }
+                if (!WorldInterfaceTemplate.Bindings.Contains(item: index) && !uint.TryParse(s: index, style: System.Globalization.NumberStyles.None, provider: System.Globalization.CultureInfo.InvariantCulture, result: out _)) {
+                    errors.Add(item: $"{path}: {{{name}}} indexes its list by '{index}', which is neither a collection binding nor a whole number.");
+                }
+            } else if (!WorldInterfaceTemplate.Bindings.Contains(item: name)) {
+                errors.Add(item: $"{path}: {{{name}}} is no placeholder (a state.row.key cell, a count.row count, a collection binding or a list[index] word).");
             }
         }
     }
