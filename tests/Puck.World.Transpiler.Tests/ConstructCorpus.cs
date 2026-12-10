@@ -56,6 +56,33 @@ internal static class ConstructCorpus {
         ["transform/observe"] = Transform(call: "observe(row: deck)"),
         ["transform/transfer"] = Transform(call: "transfer(from: deck, to: bag)"),
         ["transform/copyRow"] = Transform(call: "copyRow(row: bag, from: deck)"),
+        ["transform/components"] = Document(body: """
+            state {
+                world {
+                    table ports capacity(2) {
+                        "1" = 1
+                        "2" = 1
+                    }
+                    table from: Int capacity(1) {
+                        link = 1
+                    }
+                    table to: Int capacity(1) {
+                        link = 2
+                    }
+                    table supply: Int capacity(2) bounds(0..100) {
+                        "1" = 5
+                    }
+                    table group: Int capacity(2) ruleOwned
+                    table total: Int capacity(2) ruleOwned
+                    table held: Int capacity(2) ruleOwned
+                }
+            }
+
+            rule "r" {
+                mode: Level
+                transform components(members: ports, from: from, to: to, labels: group, sums: [{ of: supply, into: total, held: held }])
+            }
+            """),
         ["transform/solveFinite"] = Transform(call: "solveFinite(variables: [{ into: hp, domain: 3 }], relations: [])"),
         ["transform/setRay"] = Transform(call: "setRay(row: deck, from: a, direction: north, pattern: p, value: 1)"),
         ["transform/pushRay"] = Transform(call: "pushRay(pool: tokens, cell: cell, value: kind, from: mover.cell, topology: board, direction: east, pattern: pushable, pushPattern: push, stopPattern: stop, empty: 0)"),
