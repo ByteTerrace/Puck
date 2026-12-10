@@ -17,7 +17,7 @@ public static partial class DocumentLowering {
     public static ExpressionNode InlineFunctions(ExpressionNode expression, DocumentScope scope, bool bindsOnce = false) {
         ArgumentNullException.ThrowIfNull(argument: expression);
         ArgumentNullException.ThrowIfNull(argument: scope);
-        return new FunctionInliner(scope, bindsOnce: bindsOnce).Apply(expression: expression);
+        return new FunctionInliner(scope, bindsOnce: bindsOnce, outer: scope).Apply(expression: expression);
     }
     /// <summary>Runs one function body under its declaration's source and the shared recursion guard.</summary>
     /// <param name="call">The invocation.</param>
@@ -44,7 +44,8 @@ public static partial class DocumentLowering {
 
     private sealed record OperandArgument(ExpressionNode Source, DocumentScope Scope, SyntaxNode[] Expanding, bool InBody, bool CaptureConstants, IReadOnlySet<string>? Shadowed)
         : DocumentBoundExpression(Source, Scope);
-    private sealed class FunctionInliner(DocumentScope scope, bool inBody = false, IReadOnlySet<string>? shadowed = null, bool captureConstants = false, bool bindsOnce = false) : PuckSyntaxRewriter {
+    // `outer` is the scope the inlined operand is lowered in afterwards, where every name the inliner leaves is read.
+    private sealed class FunctionInliner(DocumentScope scope, bool inBody = false, IReadOnlySet<string>? shadowed = null, bool captureConstants = false, bool bindsOnce = false, DocumentScope? outer = null) : PuckSyntaxRewriter {
         // Internal parameter names use reserved syntax that source binders cannot declare.
         [ThreadStatic]
         private static int Fresh;
@@ -58,7 +59,7 @@ public static partial class DocumentLowering {
             var inner = new HashSet<string>(collection: (((IEnumerable<string>?)shadowed) ?? []), comparer: StringComparer.Ordinal);
 
             foreach (var binder in binders) { inner.Add(item: binder.Name); }
-            return new FunctionInliner(inBody: inBody, scope: scope, shadowed: inner, captureConstants: captureConstants, bindsOnce: bindsOnce);
+            return new FunctionInliner(inBody: inBody, scope: scope, shadowed: inner, captureConstants: captureConstants, bindsOnce: bindsOnce, outer: outer);
         }
         protected override ExpressionNode RewriteExpression(ExpressionNode expression) {
             using var evaluation = scope.Budget.Enter(span: expression.Span);
@@ -66,9 +67,9 @@ public static partial class DocumentLowering {
             switch (expression) {
                 case OperandArgument argument:
                     return ExpandAsBound(argument.Scope, argument.Expanding,
-                        () => new FunctionInliner(argument.Scope, argument.InBody, argument.Shadowed, argument.CaptureConstants, bindsOnce).Apply(expression: argument.Source));
+                        () => new FunctionInliner(argument.Scope, argument.InBody, argument.Shadowed, argument.CaptureConstants, bindsOnce, outer).Apply(expression: argument.Source));
                 case DocumentBoundExpression argument:
-                    return new FunctionInliner(argument.Scope, inBody: true, captureConstants: (argument is LazyArgument { IsDefault: true }), bindsOnce: bindsOnce).Apply(expression: argument.Source);
+                    return new FunctionInliner(argument.Scope, inBody: true, captureConstants: (argument is LazyArgument { IsDefault: true }), bindsOnce: bindsOnce, outer: outer).Apply(expression: argument.Source);
                 case IndexExpressionNode { Target: IdentifierExpressionNode target, Index: LiteralExpressionNode } index when
                     (captureConstants && (shadowed?.Contains(item: target.Name) != true) &&
                      scope.TryReadBinding(name: target.Name, value: out var indexed) && (indexed is System.Text.Json.Nodes.JsonArray or System.Text.Json.Nodes.JsonObject)):
@@ -117,12 +118,18 @@ public static partial class DocumentLowering {
                             return PuckPrinter.ValueSyntax(value: EvaluateValue(expr: id, scope: scope));
                         }
                     }
+                    // A name the scope it was written in leaves free (a row, a vocabulary word) is read where the operand
+                    // lowers: kept as written, so a binder of the same name there cannot capture it.
+                    if ((outer is not null) && !id.Name.StartsWith(value: '`') && !id.Name.StartsWith(value: '$') &&
+                        !QualifiedName.Parse(text: id.Name).IsQualified && !Binds(scope: scope, name: id.Name) && Binds(scope: outer, name: id.Name)) {
+                        return id with { Name = $"`{id.Name}`" };
+                    }
                     break;
                 case LetExpressionNode let when ((shadowed?.Contains(item: ((let.Value as IdentifierExpressionNode)?.Name ?? "")) != true) && IsCallable(let.Value, scope)): {
                         var body = scope.WithConstants(scope.Constants.Derive()).WithLocals(lambdaLocals: scope.Locals);
 
                         body.BindArgument(let.Name, let.Value, scope);
-                        return new FunctionInliner(inBody: inBody, scope: body, shadowed: shadowed, captureConstants: captureConstants, bindsOnce: bindsOnce).Apply(expression: let.Body);
+                        return new FunctionInliner(inBody: inBody, scope: body, shadowed: shadowed, captureConstants: captureConstants, bindsOnce: bindsOnce, outer: outer).Apply(expression: let.Body);
                     }
                 case CallExpressionNode { IsBuiltin: false } call when
                     ((shadowed?.Contains(item: call.Name) != true) && (CallableNamed(call.Name, scope) is { } callee)):
@@ -195,13 +202,18 @@ public static partial class DocumentLowering {
             });
 
             if (bodyScope is null) { return refused; }
-            var result = InlineCall(call, callee, scope, () => new FunctionInliner(bodyScope, inBody: true, bindsOnce: bindsOnce).Apply(expression: callee.Body), ((ExpressionNode)refused));
+            // The body reads its constants where it was declared, as a default does: a name left for the operand to
+            // resolve would be read where the call stands, so a caller's binder of the same name would capture it.
+            var result = InlineCall(call, callee, scope, () => new FunctionInliner(bodyScope, inBody: true, captureConstants: true, bindsOnce: bindsOnce, outer: outer).Apply(expression: callee.Body), ((ExpressionNode)refused));
 
             for (var at = ((once?.Count ?? 0) - 1); (at >= 0); at--) {
                 result = new LetExpressionNode(Name: once![at].Name, Value: once[at].Value, Body: result, Offset: call.Offset, Length: call.Length, Line: call.Line, Column: call.Column) { Parenthesized = true };
             }
             return result with { Parenthesized = (call.Parenthesized || result.Parenthesized) };
         }
+        // Whether a scope gives a name a meaning of its own: a local, a bound argument or a constant.
+        private static bool Binds(DocumentScope scope, string name) => (scope.Locals.ContainsKey(key: name) ||
+            scope.Constants.ContainsKey(key: name) || (scope.TryGetExpression(name, out var bound, out _) && (bound is not null)));
         // How many times an expression reads a name, as itself or as the head of a dotted name, where nothing it binds
         // hides the name.
         private static int Reads(string name, SyntaxNode node) {

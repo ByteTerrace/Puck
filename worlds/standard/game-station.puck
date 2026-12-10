@@ -392,6 +392,19 @@ function gameStationPanels(station, index, catalog, look, boardPanels) = concat(
   )
 )
 
+// The board area's panels for every game a station shows: the board area split along +Z at `edges` (its near edge
+// first, its far edge last), each band a panel across the glass's whole width holding the paints whose centre lies in
+// it. Every game's paints share the bands, so each game keeps its paints inside them and each band under the paints a
+// palette slot draws.
+function gameStationBoardPanels(edges, paints) = map(
+  range(0, length(edges) - 1),
+  band => {
+    z0: edges[band]
+    z1: edges[band + 1]
+    paints: filter(paints, paint => (paint.position[2] >= edges[band]) and (paint.position[2] < edges[band + 1]))
+  }
+)
+
 // The station's prototype, `<id>-table`: the table with its glass. `boardPanels` is the board area's split and the
 // paints each panel carries (the games' boards); a station with none draws a bare board area. Its paints read the
 // world's rows at the station's place in the list, `index`.

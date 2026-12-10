@@ -1,49 +1,39 @@
 // Patience on a game station's glass (../../game-station.puck): Klondike (klondike.puck) and FreeCell (freecell.puck),
 // the collection solitaire.puck switches between, laid out centred on the station's board area with the deck's faces
-// (faces.puck) and played from the station's near chair. Importing it brings the collection, both games and the deck. A
-// module library: what the
-// world holds once or per station (the deck's faces, looks and kit; each station's card bodies, its cursor and held
-// outlines and its piles' outlines) and the one set of rules every station plays:
+// (faces.puck) and played from the station's near chair. Importing it brings the collection, both games and the
+// station's deck (station-deck.puck), whose card bodies it poses. A module library: what the world holds per station
+// (the cursor and held outlines, the piles' outlines) and the one set of rules every station plays:
 //
 //   import "../standard/games/cards/station"
-//   patienceDeck()                                     // the deck's faces, looks and kit, once a world
-//   patienceStationCards(station: s, index: i)         // one station's bodies, where the world's body order wants them
+//   cardStationDeck()  cardStationCards(station: s, index: i)   // the station's deck (station-deck.puck)
+//   patienceStationMarkers(station: s)                 // one station's outlines, where the world's body order wants them
 //   prototypes { patienceStationPrototypes() }
 //   placements { patienceStationSpots(station: s, index: i) }
-//   state { patienceSlotsGraph()  world { patienceDisplayState(stations)  solitaireState(count: n) } }
-//   solitaireGame()  patienceSetRules()                // one set of patience rules over every station's table
+//   state { patienceSlotsGraph()  world { cardStationState(stations)  patienceDisplayState(stations)
+//     solitaireState(count: n) } }
+//   cardStationRules(games: [1, 2])  solitaireGame()  patienceSetRules()   // the deck's showing, then patience's rules
 //   patienceStationRules(klondike: 1, freecell: 2)     // and over every station's chair and status line
 //
 // The rules are the truth: the station's piles (`klondikePile2Of<index>`, `freecellPile8Of<index>`: each its member of a
 // family the one set of patience rules sweeps, `index` the station's place in the world's list) decide what a deal, a
 // move and a draw do, and `solitaireTable[index]` follows the station (1 while it shows Klondike, 2 FreeCell, 0
 // otherwise, which pauses both and keeps their piles). The glass follows the piles: whenever they change
-// (`patienceSyncLeft`), every card is read for its pile and its depth in its column, and a card whose slot or face moved
-// is posed at that slot of the `patienceSlots` graph, read in the frame of the placement that put its body down, lying
-// flat on the glass, face up or face down. The cards are a holodeck's pool (../../holodeck.puck): a station's 52
-// card bodies stand while it shows a patience game and are released while it shows another, so a station showing chess
-// holds no card. A world whose body order cannot spare the deck's slots to a pool (the debug world, whose bodies below
-// the deck are numbered from it) passes `holodeck: false` to `patienceStationCards`, `patienceDisplayState` and
-// `patienceSetRules`, and its cards stand always, lying inside the table's cap while no patience game is shown. A card
-// is a body of the `cardSlab` kit, posed exactly, so a move is judged by the door over the piles. Every station holds its
-// own deck, and each family of the layout (`patienceSlotOf`, `patienceCardNoOf`) holds one member a station.
+// (`patienceSyncLeft`), every card is read for its pile and its depth in its column, and while a patience game is shown
+// a card whose slot or face moved is posed at that slot of the `patienceSlots` graph, read in the frame of the placement
+// that put its body down, lying flat on the glass, face up or face down. The cards are the station's deck, a holodeck
+// pool standing while the station shows a card game, so a station showing chess holds no card; a card is a body of the
+// `cardSlab` kit, posed exactly, so a move is judged by the door over the piles. Each family of the layout
+// (`patienceSlotOf`, `patienceCardAtOf`) holds one member a station.
 //
 // Both games are laid out for the near chair: the top row runs along the far side from that player's left (Klondike's
 // stock, waste, a gap and four foundations; FreeCell's four cells and four foundations), and the columns fan toward the
 // player. The pointer puts the cursor on a card (inside a fan by where it points; the keys stand on a column's last
 // card), the pick lifts the run from there and plays it on another pile, and on Klondike's stock draws. The menu's NEW
 // GAME deals the game shown again, as a pick on a won game does. Patience is one player's: the far chair takes no part.
-import "../../game-station"
-import "../../holodeck"
-import "../../kits"
-import "faces"
+import "station-deck"
 import "solitaire"
 
-// A card is the deck's 1.76 by 2.48 creation at `patienceCardScale`, and lies a layer above the one under it.
-let patienceCardScale = 0.092
-let patienceCardHalfWide = (0.88 * patienceCardScale)
-let patienceCardHalfTall = (1.24 * patienceCardScale)
-let patienceCardLayer = 0.0038
+// A column fans its cards this far toward the player, card after card.
 let patienceFan = 0.044
 // The columns' pitch across: Klondike's seven and FreeCell's eight each centred on the board area.
 let patiencePitch = 0.2
@@ -51,10 +41,8 @@ let patienceFreePitch = 0.195
 // The layout in the station's frame: the board area's centre across, the top row's centre line and the first tableau
 // card's centre.
 let patienceCentreX = gameStationBoardMid[0]
-let patienceTopRowZ = ((gameStationBoard.z1 - patienceCardHalfTall) - 0.012)
-let patienceTableauZ = ((patienceTopRowZ - (2 * patienceCardHalfTall)) - 0.03)
-// A card lifted off the glass by this much lies on it.
-let patienceSurface = 0.002
+let patienceTopRowZ = ((gameStationBoard.z1 - cardStationHalfTall) - 0.012)
+let patienceTableauZ = ((patienceTopRowZ - (2 * cardStationHalfTall)) - 0.03)
 
 // Klondike's piles: zone 0 the stock (52 before a deal), 1 the waste, 2 to 8 the tableau, 10 to 13 the foundations (zone 9
 // unused); pile z holds up to kCaps[z] cards, its slots numbered from kBase[z] on, and kBase ends with the slot count. A
@@ -91,120 +79,22 @@ let fSlotCount = (fDeckBase + 24)
 let fSlotX = map(range(0, 16), z => patienceCentreX + (3.5 - (z < 8 ? z : z - 8)) * patienceFreePitch)
 let patienceAwaySlot = fSlotCount
 
-let patienceFaceUp = -90
-let patienceFaceDown = 90
-
 let patienceLineTexts = ["KLONDIKE", "FREECELL", "SOLVED  -  TAP NEW GAME", "DEALING"]
 
-// A station's bodies, in order: the cursor outline, the 52 cards and the held-run outline.
-function patienceBodies(station) = concat(
-  [{ id: $"{station.id}-cursor", look: "patienceCursor" }],
-  map(range(0, 52), k => { id: $"{station.id}-card{k}", look: cardFaces[k] }),
-  [{ id: $"{station.id}-held", look: "patienceHeld" }]
-)
-
-// The deck, once a world: its faces and the two outlines as prototypes and looks, and the kit every card body wears.
-template patienceDeck() {
-  prototypes {
-    cardDeckPrototypes(variant: "light")
-    patienceOutline(name: "patienceCursor", color: "#9FE6F0")
-    patienceOutline(name: "patienceHeld", color: "#FFC46A")
-  }
-
-  looks: concat(
-    map(stillLooks(cardFaces, patienceCardScale), look => look with { transition: holodeckTransition }),
-    stillLooks(["patienceCursor", "patienceHeld"])
-  )
-
-  // A card keeps the attitude it is posed at, pitch included: the drive frame carries the pose's pitch within the kit's
-  // `turn.maxPitch`, just short of a right angle.
-  bodyMotionPrograms [
-    {
-      kind: Motion
-      name: "cardSlab"
-      operations [
-        ResolveDriveFrame
-        CommitPose
-      ]
-      version: "puck.body.program.v1"
-    }
-  ]
-
-  kits [
-    {
-      bodyContact: Overlap
-      bodyMotionProgram: "cardSlab"
-      motion: stillMotion with { facing {}, turn: stillTurn with { maxPitch: 1.5707 } }
-      name: "cardSlab"
-    }
-  ]
-}
-
-// One station's cards as a holodeck pool, each spawning inside its table's cap and posed onto the glass once it stands.
-function patienceStationPool(station) = map(
-  range(0, 52),
-  k => {
-    id: $"{station.id}-card{k}"
-    prototype: cardFaces[k]
-    look: cardFaces[k]
-    at: patienceHome(station)
-    yaw: gameStationYaw(station)
-  }
-)
-// Where every body of a station is placed: at the station's centre, just under its glass, turned with it.
-function patienceHome(station) = gameStationPoint(station, [0, (gameStationSurface - 0.03), 0])
-
-// One station's bodies: its cursor and held outlines, which stand always and lie inside its table's cap while no patience
-// game is shown there, and its cards, a holodeck pool keyed by the station's place in the list, `index` (or, with
-// `holodeck: false`, standing always as the outlines do). The outlines are inhabitants at a fixed count, so a world
-// expands this where its body order wants them.
-template patienceStationCards(station, index = 0, holodeck = true) {
-  if holodeck {
-    placements {
-      holodeckPool(
-        bodies: patienceStationPool(station),
-        kit: "cardSlab",
-        pool: $"{index}",
-        parent: (station.parent ?? null)
-      )
-    }
-  }
+// One station's outlines, the cursor's and the held run's: inhabitants at a fixed count that stand always, at the
+// station's centre under its glass like its cards (cardStationHome), lying inside its table's cap while no patience game
+// is shown there, so a world expands this where its body order wants them.
+template patienceStationMarkers(station) {
   placements {
-    for body in filter(
-      patienceBodies(station),
-      body => (holodeck == false) or (body.look == "patienceCursor") or (body.look == "patienceHeld")
-    ) {
-      placement $"{body.id}" {
-        prototype: body.look
-        inhabit: pointInhabit(kit: "cardSlab", look: body.look, source: "Idle")
+    for marker in [{ id: "cursor", look: "cardStationCursor" }, { id: "held", look: "cardStationHeld" }] {
+      placement $"{station.id}-{marker.id}" {
+        prototype: marker.look
+        inhabit: pointInhabit(kit: "cardSlab", look: marker.look, source: "Idle")
         if not isAbsent(station.parent) {
           parent: station.parent
         }
-        position: patienceHome(station)
+        position: cardStationHome(station)
         yawDegrees: gameStationYaw(station)
-      }
-    }
-  }
-}
-
-// A card's outline, four flat bars round a card.
-template patienceOutline(name, color) {
-  prototype name {
-    document {
-      name: name
-      palette [{ color: color, roughness: 0.4, specular: 0.3, emissive: 300 }]
-      schema: "puck.creation.v2"
-      for (bar, k) in [
-        { at [0, 0, (patienceCardHalfTall + 0.006)], half [(patienceCardHalfWide + 0.006), 0.002, 0.003] }
-        { at [0, 0, (0 - (patienceCardHalfTall + 0.006))], half [(patienceCardHalfWide + 0.006), 0.002, 0.003] }
-        { at [(patienceCardHalfWide + 0.006), 0, 0], half [0.003, 0.002, (patienceCardHalfTall + 0.009)] }
-        { at [(0 - (patienceCardHalfWide + 0.006)), 0, 0], half [0.003, 0.002, (patienceCardHalfTall + 0.009)] }
-      ] {
-        shape Box $"bar-{k}" {
-          material: 0
-          position: bar.at
-          scale: bar.half
-        }
       }
     }
   }
@@ -220,7 +110,7 @@ template patienceSpot(name, depth) {
       shape Box "spot" {
         material: 0
         position [0, depth, 0]
-        scale [(patienceCardHalfWide + 0.003), 0.0004, (patienceCardHalfTall + 0.003)]
+        scale [(cardStationHalfWide + 0.003), 0.0004, (cardStationHalfTall + 0.003)]
       }
     }
   }
@@ -268,10 +158,6 @@ template patienceStationSpots(station, index) {
   }
 }
 
-// A point of the glass in a card body's home frame: every body of a station is placed at the station's centre, just
-// under the glass (patienceStationCards), so `x` across and `z` away on the glass lie here.
-function patienceLocal(x, z) = [x, 0.03, z]
-
 // Every slot a card can lie in, in the frame of the placement that put the card's body down, inside the world's `state`
 // block: one graph serves every station, since a pose reads it in the posed body's own placement's frame (poseCell's
 // `frame: `placement:$each``). The graph is only a table of centres, with no adjacency.
@@ -288,8 +174,8 @@ template patienceSlotsGraph() {
             range(0, kCaps[z]),
             j => {
               id: $"z{z}-{j}",
-              centre: patienceLocal(kSlotX[z], (kTopRow[z] == 1 ? patienceTopRowZ : patienceTableauZ - patienceFan * j)) +
-                [0, patienceSurface + patienceCardLayer * j, 0]
+              centre: cardStationLocal(kSlotX[z], (kTopRow[z] == 1 ? patienceTopRowZ : patienceTableauZ - patienceFan * j)) +
+                [0, cardStationSurface + cardStationLayer * j, 0]
             }
           )
         ),
@@ -299,8 +185,8 @@ template patienceSlotsGraph() {
             range(0, fCaps[z]),
             j => {
               id: $"f{z}-{j}",
-              centre: patienceLocal(fSlotX[z], (z < 8 ? patienceTopRowZ : patienceTableauZ - patienceFan * j)) +
-                [0, patienceSurface + patienceCardLayer * j, 0]
+              centre: cardStationLocal(fSlotX[z], (z < 8 ? patienceTopRowZ : patienceTableauZ - patienceFan * j)) +
+                [0, cardStationSurface + cardStationLayer * j, 0]
             }
           )
         ),
@@ -308,10 +194,10 @@ template patienceSlotsGraph() {
           range(0, 24),
           j => {
             id: $"fd-{j}",
-            centre: patienceLocal(fSlotX[0], patienceTopRowZ) + [0, patienceSurface + patienceCardLayer * j, 0]
+            centre: cardStationLocal(fSlotX[0], patienceTopRowZ) + [0, cardStationSurface + cardStationLayer * j, 0]
           }
         ),
-        [{ id: "away", centre: patienceLocal(0, 0) + [0, -0.03, 0] }]
+        [{ id: "away", centre: cardStationLocal(0, 0) + [0, -0.03, 0] }]
       ),
       directions: [{ name: "none", opposite: "none" }],
       edges: []
@@ -354,10 +240,10 @@ let patienceFields = [
 // The layout's state, once a world inside its `state.world` block: the tables every station's rules read (each pile's
 // first slot, Klondike's and FreeCell's; the deepest slot a Klondike pile's cursor reaches, its last or for the stock the
 // 24th layer the glass draws; the top row's piles by column; the status lines), each station's fields, and each
-// station's member of the families: its cards' numbers and its outlines' bodies keyed by placement (the poses sweep
-// them and name each body by its key), the slot each card lies in as the glass last read it and the card each slot
-// holds; and the cards' holodeck pool, whose `holodeckAt` holds the slot and face each card was last posed at.
-template patienceDisplayState(stations, holodeck = true) {
+// station's member of the families: its outlines' bodies keyed by placement (the poses sweep them and name each body by
+// its key), the slot each card lies in as the glass last read it and the card each slot holds. The cards' own rows are
+// the station's deck's (cardStationState).
+template patienceDisplayState(stations) {
   let count = length(stations)
 
   table patienceSlotBase capacity(14) = slice(kBase, 0, 14)
@@ -371,25 +257,12 @@ template patienceDisplayState(stations, holodeck = true) {
   }
 
   // The families the layout's rules sweep and select by a station's place in the list: member `s` is station `s`'s row.
-  table patienceCardNoOf[count] as s capacity(52) {
-    for k in range(0, 52) {
-      $"{stations[s].id}-card{k}" = k
-    }
-  }
   table patienceMarkerOf[count] as s capacity(2) {
     $"{stations[s].id}-cursor" = 0
     $"{stations[s].id}-held" = 1
   }
   table patienceSlotOf[count] capacity(52) bounds(0..fSlotCount) = map(range(0, 52), k => patienceAwaySlot)
   table patienceCardAtOf[count] capacity(fSlotCount + 1) = map(range(0, fSlotCount + 1), slot => -1)
-
-  // The cards' holodeck pools, one a station keyed by its place in the list: each standing from the start when the cards
-  // are no pool. A card's `holodeckAt` is the mark of its last pose: its slot twice over, plus one face down.
-  holodeckState(
-    bodies: flatMap(stations, station => patienceStationPool(station)),
-    pools: map(range(0, count), s => $"{s}"),
-    shown: (holodeck ? 0 : 1)
-  )
 }
 
 // Each pile's cards read their depth: how many cards of the pile stand before them, and of the pile `under` it in the
@@ -422,7 +295,7 @@ template patienceRead(game, turn, base, pile, under) {
 // rule about a station sweeps the stations' tables (`forEach: solitaireTable`, `$each` the station's place in the list)
 // and a rule about a station's cards sweeps a family (`$member` the station's place, `$each` the card), so a change at
 // one station wakes and costs that station's bindings alone.
-template patienceSetRules(holodeck = true) {
+template patienceSetRules() {
   // ---- The cards follow the piles ----------------------------------------------------------------------------------
   // Any change in the game (a deal in progress, a move, a draw, a reveal) keeps the glass reading for a pass over the
   // piles and three ticks more.
@@ -484,46 +357,30 @@ template patienceSetRules(holodeck = true) {
     patienceRead(game: 2, turn: z, base: fBase[z], pile: $"freecellPile{z}Of", under: "")
   }
 
-  // A holodeck's cards stand while their station shows a patience game, one write a station, and each is posed afresh
-  // once it stands again.
-  if holodeck {
-    rule "patience-holodeck" {
-      local shown = solitaireTable[$each] != 0
-      when holodeckShown[$each] != shown
-      mode: Level
-      forEach: solitaireTable
-      holodeckShow(pool: $each, shown: shown)
-    }
-  }
-
-  // Then each card lies at its slot, face up or face down, or inside the cap while no patience game is shown: posed
-  // whenever the slot or face it should show is not the one it was last posed at, and a holodeck's card only while it
-  // stands.
+  // Then, while a patience game is shown, each of the station's cards (station-deck.puck) lies at its slot, face up or
+  // face down: posed once it stands, and again whenever the slot or face it should show is not the one it was last
+  // posed at.
   rule "patience-pose" {
-    local card = patienceCardNoOf[$member][$each]
+    local card = cardStationCardOf[$member][$each]
     local klondikeSlot = (klondikeStockOf[$member][card] == 1) ? (card % 24) : patienceSlotOf[$member][card]
     local down = (
-      (solitaireTable[$member] == 1) ? klondikeFaceDownOf[$member][card] :
-      ((solitaireTable[$member] == 2) ? (freecellDeckOf[$member][card] ?? 0) : 0)
+      (solitaireTable[$member] == 1) ? klondikeFaceDownOf[$member][card] : (freecellDeckOf[$member][card] ?? 0)
     )
     local slot = (
       (solitaireTable[$member] == 1) ? klondikeSlot :
-      (
-        (solitaireTable[$member] == 2) ? (down ? (fDeckBase + card % 24) : patienceSlotOf[$member][card]) :
-        patienceAwaySlot
-      )
+      (down ? (fDeckBase + card % 24) : patienceSlotOf[$member][card])
     )
-    local posed = holodeckMark($member, slot * 2 + down)
-    when holodeckAt[$each] != posed and holodeckStands($member)
+    local posed = cardStationMark($member, slot * 2 + down)
+    when solitaireTable[$member] != 0 and holodeckAt[$each] != posed and holodeckStands($member)
     mode: Level
-    forEach: patienceCardNoOf
+    forEach: cardStationCardOf
     if down {
       poseCell(
         key: `placement:$each`,
         topology: patienceSlots,
         expression: slot,
         offset: [0, 0, 0],
-        pitchDegrees: patienceFaceDown,
+        pitchDegrees: cardStationFaceDown,
         frame: `placement:$each`
       )
     } else {
@@ -532,7 +389,7 @@ template patienceSetRules(holodeck = true) {
         topology: patienceSlots,
         expression: slot,
         offset: [0, 0, 0],
-        pitchDegrees: patienceFaceUp,
+        pitchDegrees: cardStationFaceUp,
         frame: `placement:$each`
       )
     }
@@ -684,8 +541,8 @@ template patienceStationRules(klondike, freecell) {
     local pitch = (solitaireTable[$each] == 2) ? patienceFreePitch : patiencePitch
     local wide = (solitaireTable[$each] == 2) ? 4 : 3.5
     local col = toInt((patienceCentreX + wide * pitch - x) / pitch + 1) - 1
-    local top = z >= (patienceTopRowZ - patienceCardHalfTall - 0.01)
-    local fanned = toInt(maximum((patienceTableauZ + patienceCardHalfTall - z) / patienceFan, 0))
+    local top = z >= (patienceTopRowZ - cardStationHalfTall - 0.01)
+    local fanned = toInt(maximum((patienceTableauZ + cardStationHalfTall - z) / patienceFan, 0))
     local columns = (solitaireTable[$each] == 2) ? 8 : 7
     local zone = (solitaireTable[$each] == 2) ? (top ? col : 8 + col) : (top ? patienceTopZone[col] : 2 + col)
     local onBoard = (pointed >= 0) and (z >= gameStationBoard.z0) and (z <= gameStationBoard.z1)

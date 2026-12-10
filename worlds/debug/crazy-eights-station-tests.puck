@@ -1,0 +1,251 @@
+// Crazy Eights on a game station of its own (game-stations.puck's gameStationRoom, the standard's Crazy Eights station
+// over its game, ../standard/games/cards/crazy-eights-station.puck): `puck test worlds/debug/crazy-eights-station-tests.puck
+// --reproduce`. The station shows Crazy Eights (catalog row 3) from boot and deals by itself; seat 1 boots at the near
+// chair (SOUTH's) and seat 2 at the far chair (NORTH's), each sitting down with the context button, and plays with the
+// pointer straight down onto the glass at y = 0.95. SOUTH's rack runs along z = -0.52 from x = 0.446 (its first place)
+// toward -x, 0.0175 a place; a hand of five stands four places apart from place 17, so its cards stand at x = 0.149,
+// 0.079, 0.009, -0.061 and -0.131, and the pointer picks one anywhere from z = -0.56 to -0.37 above it. The stock lies
+// at x = 0.13, z = 0.04.
+
+schema: "puck.world.definition.v1"
+documentId: "crazy-eights-station-tests"
+
+import "stage" defaults
+import "../gallery/game-stations"
+
+gameStationRoom(stations: [rootStation], activation: [Eager, Eager, OnDemand, OnDemand])
+
+// Shown, the station deals five cards a seat and every rack stands its hand, a back at each place to every reader but
+// the hand's holder; the discard pile's card lies face up and the stock's back beside it.
+test "the station deals and every rack stands its hand" {
+  given {
+    gameStationGame[0] = 3
+  }
+  when {
+    ticks 120
+  }
+  expect {
+    crazyEightsTable[0] == 1
+    crazyEightsStage[0] == 3
+    count(eightsRack1Of0) == 5
+    count(eightsRack2Of0) == count(crazyEightsHand2Of0)
+    count(eightsRack3Of0) == count(crazyEightsHand3Of0)
+    count(eightsRack4Of0) == count(crazyEightsHand4Of0)
+    eightsRack1Of0[17] == 1
+    eightsRack1Of0[33] == 1
+    eightsFace1Of0[17] == cardDeck[zone(crazyEightsHeld1Of0, first)]
+    eightsFace1Of0[33] == cardDeck[zone(crazyEightsHeld1Of0, last)]
+    eightsFace1Of0[37] == -1
+    count(eightsShown1Of0) == 0
+    count(eightsLift1Of0) == 0
+    holodeckShown["0"] == 1
+    eightsMarkerShown["0"] == 1
+    crazyEightsComputer1[0] == 1
+    crazyEightsComputer3[0] == 1
+  }
+}
+
+// The seeded deal gives SOUTH, in order, the eight of spades (7), the ace and ten of hearts (13, 22), the queen of clubs
+// (38) and the four of diamonds (42), and by tick 120 the computers have played to the jack of clubs, so it is SOUTH's
+// turn to follow clubs; the claims below play from that position.
+
+// Seated at the near chair, seat 1 holds SOUTH's hand: the seat's audience names it, the computer stops playing there,
+// and the card under the cursor stands in the raised rack.
+test "a seated player holds SOUTH's hand" {
+  given {
+    gameStationGame[0] = 3
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 10
+  }
+  expect {
+    gameStationChairOf0.near == 1
+    crazyEightsSeat1Of0.principal == "seat1"
+    crazyEightsSeat3Of0.principal == ""
+    crazyEightsComputer1[0] == 0
+    count(eightsLift1Of0) == 1
+    count(eightsRack1Of0) == 4
+    eightsLift1Of0[17] == 1
+    gameStationStatus[0] == "SOUTH TO PLAY  -  CLUBS"
+  }
+}
+
+// The pointer over the queen of clubs (the fourth card, x = -0.061) puts the cursor there, raising it, and the pick plays
+// it: the turn passes to WEST and the four cards left stand centred from place 19, the cursor raising the four of
+// diamonds, now the fourth.
+test "a pick plays the card under the pointer" {
+  given {
+    gameStationGame[0] = 3
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin -0.061 3 -0.47
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    eightsCursorOf0.near == 3
+    crazyEightsAct1Of0.result == 1
+    crazyEightsDiscardOf0[38] == 1
+    count(crazyEightsHeld1Of0) == 4
+    crazyEightsTurn[0] == 2
+    count(eightsRack1Of0) == 3
+    eightsRack1Of0[19] == 1
+    eightsLift1Of0[31] == 1
+    eightsFace1Of0[19] == 7
+    eightsFace1Of0[31] == 42
+    eightsFace1Of0[33] == -1
+  }
+}
+
+// The eight of spades (the first card, x = 0.149) leaves SOUTH naming a suit, offered spades first; a step right offers
+// hearts, which the pick names, and the turn passes to WEST to follow hearts.
+test "an eight played from the rack names the suit on offer" {
+  given {
+    gameStationGame[0] = 3
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.149 3 -0.47
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+    seat1: body.press strafe 1 0.1 0
+    ticks 10
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    crazyEightsDiscardOf0[7] == 1
+    crazyEightsNaming[0] == 0
+    crazyEightsSuit[0] == 1
+    crazyEightsRank[0] == 8
+    crazyEightsTurn[0] == 2
+    eightsNameOf0.near == 1
+  }
+}
+
+// While SOUTH names a suit, the status line says so and shows the suit on offer.
+test "the status line shows the suit on offer" {
+  given {
+    gameStationGame[0] = 3
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.149 3 -0.47
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    crazyEightsNaming[0] == 1
+    crazyEightsTurn[0] == 1
+    gameStationStatus[0] == "SOUTH NAMES A SUIT  <  SPADES  >"
+  }
+}
+
+// The pointer over the stock puts the cursor there, its outline over the stock, and the pick draws a card into SOUTH's
+// hand, which stays sorted and keeps its turn.
+test "a pick on the stock draws" {
+  given {
+    gameStationGame[0] = 3
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.13 3 0.04
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 5
+  }
+  expect {
+    eightsAtStockOf0.near == 1
+    crazyEightsAct1Of0.result == 1
+    count(crazyEightsHeld1Of0) == 6
+    count(eightsRack1Of0) == 6
+    count(eightsLift1Of0) == 0
+    crazyEightsTurn[0] == 1
+    cardDeck[zone(crazyEightsHeld1Of0, first)] < cardDeck[zone(crazyEightsHeld1Of0, last)]
+  }
+}
+
+// Seat 2 at the far chair holds NORTH's hand, and the computer stops playing there.
+test "the far chair plays NORTH" {
+  given {
+    gameStationGame[0] = 3
+  }
+  when {
+    ticks 60
+    seat2: body.press interact 1 0.2 1
+    ticks 10
+  }
+  expect {
+    gameStationChairOf0.far == 1
+    crazyEightsSeat3Of0.principal == "seat2"
+    crazyEightsComputer3[0] == 0
+  }
+}
+
+// The menu's NEW GAME (x = -0.706, z = -0.74) starts a new match mid-hand: every card is gathered and a fresh hand dealt.
+test "NEW GAME starts a new match" {
+  given {
+    gameStationGame[0] = 3
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin -0.706 3 -0.74
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 80
+  }
+  expect {
+    crazyEightsMatchAnswered[0] == 1
+    crazyEightsHandNo[0] == 1
+    crazyEightsDealer[0] == 2
+    crazyEightsStage[0] == 3
+    count(crazyEightsHeld1Of0) == 5
+  }
+}
+
+// Shown another game (the menu's CHESS, x = 0.446), the racks deal nothing and the markers and cards are released; the
+// hands are kept.
+test "another game shown puts the cards away" {
+  given {
+    gameStationGame[0] = 3
+  }
+  when {
+    ticks 120
+    seat1: body.press interact
+    ticks 5
+    seat1: source.pointer.origin 0.446 3 -0.74
+    seat1: source.pointer.direction 0 -1 0
+    ticks 3
+    seat1: body.press confirm
+    ticks 10
+  }
+  expect {
+    crazyEightsTable[0] == 0
+    count(eightsRack1Of0) == 0
+    count(eightsRack2Of0) == 0
+    eightsMarkerShown["0"] == 0
+    holodeckShown["0"] == 0
+    count(crazyEightsHeld1Of0) == 5
+  }
+}

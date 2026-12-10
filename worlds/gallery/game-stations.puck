@@ -25,41 +25,47 @@ import "../standard/game-station"
 import "../standard/inter"
 import "../standard/games/chess/station"
 import "../standard/games/cards/station"
+import "../standard/games/cards/crazy-eights-station"
 
-// The catalog, in the order the menu lists it: chess, then the two patience games, each a game of its own as the shape
-// catalog lists each exhibit as its own row.
+// The catalog, in the order the menu lists it: chess, the two patience games, each a game of its own as the shape
+// catalog lists each exhibit as its own row, and Crazy Eights.
 let gameStationCatalog = [
   { id: "chess", title: "CHESS" }
   { id: "klondike", title: "KLONDIKE" }
   { id: "freecell", title: "FREECELL" }
+  { id: "crazy-eights", title: "CRAZY EIGHTS" }
 ]
 
 // The ticks the pieces must stay at rest after a move before the board is judged.
 let chessGameSettleTicks = 9
 
-// A station's bodies at most: its cursor and held outlines, and its largest token game's tokens, the patience deck's 52
-// cards (../standard/games/cards/station.puck), since its holodeck stands one game's tokens at a time (chess's 32 pieces,
-// ../standard/games/chess/station.puck, are fewer). A world whose cards stand always (`holodeck: false`) adds the chess pieces' 32.
-let gameStationBodies = 54
+// A station's bodies at most: patience's cursor and held outlines, which stand always, and its largest token game's
+// bodies, Crazy Eights' 52 cards (the station's deck, ../standard/games/cards/station-deck.puck) with its stock and
+// cursor markers (../standard/games/cards/crazy-eights-station.puck), since its holodeck stands one game's tokens at a
+// time (patience's 52 cards and chess's 32 pieces, ../standard/games/chess/station.puck, are fewer).
+let gameStationBodies = 56
 let gameStationChessBodies = 32
 
 // The station the isolated root stands: at the origin, its creation's floor on the root's floor.
 let rootStation = { id: "station", at [0, -0.5, 0] }
 
 // The world's part of every station it stands, in one call at the world's top level: the stations' commands, the deck
-// and each station's cards (`holodeck`: whether the cards are a holodeck pool or stand always, the cards' station),
-// the chess pieces' looks and kit, each station's table, chess board and piles' outlines, its prototype and its grids,
-// every row the stations' paints and rules read, each station's computer search, and the rules one set plays for every
-// station: the patience games' and the patience layout's, then the chairs' presses first, then chess (the judge reads the
-// settled pieces, the doors and the play write the cells, and the holodeck stands the bodies where the cells say), then
-// patience's chair and status line. Size the world's population for `gameStationBodies` per station.
-template gameStationSet(stations, holodeck = true, autoplay = null) {
+// and each station's cards and patience outlines, Crazy Eights' racks and markers, the chess pieces' looks and kit, each
+// station's table, chess board and piles' outlines, its prototype (its board panels holding chess's paints and Crazy
+// Eights' score lines) and its grids, every row the stations' paints and rules read, each station's computer search,
+// and the rules one set plays for every station: the cards' showing, the patience games' and the patience layout's and
+// Crazy Eights', then the chairs' presses first, then chess (the judge reads the settled pieces, the doors and the play
+// write the cells, and the holodeck stands the bodies where the cells say), then patience's chair and status line and
+// Crazy Eights' seats, racks and status line. Size the world's population for `gameStationBodies` per station.
+template gameStationSet(stations, autoplay = null) {
   commands: gameStationSetCommands(stations)
 
-  patienceDeck()
+  cardStationDeck()
   for (station, index) in stations {
-    patienceStationCards(station: station, index: index, holodeck: holodeck)
+    cardStationCards(station: station, index: index)
+    patienceStationMarkers(station: station)
   }
+  crazyEightsStationSet(stations: stations)
   chessStationSet(stations: stations)
 
   placements {
@@ -77,7 +83,10 @@ template gameStationSet(stations, holodeck = true, autoplay = null) {
         station: surface,
         index: index,
         catalog: gameStationCatalog,
-        boardPanels: chessStationPanels(surface, index)
+        boardPanels: gameStationBoardPanels(
+          chessStationBands,
+          concat(chessStationPaints(surface, index), crazyEightsStationPaints(surface, index))
+        )
       )
     }
     chessStationPrototypes()
@@ -87,6 +96,7 @@ template gameStationSet(stations, holodeck = true, autoplay = null) {
   state {
     chessStationGrids(count: length(stations))
     patienceSlotsGraph()
+    crazyEightsSlotsGraph()
     world {
       gameStationState(stations: stations, catalog: gameStationCatalog)
       chessGameState(
@@ -96,8 +106,10 @@ template gameStationSet(stations, holodeck = true, autoplay = null) {
       )
       chessStationState(stations: stations, autoplay: autoplay)
       chessStationDisplayState(stations: stations)
-      patienceDisplayState(stations: stations, holodeck: holodeck)
+      cardStationState(stations: stations)
+      patienceDisplayState(stations: stations)
       solitaireState(count: length(stations))
+      crazyEightsStationState(stations: stations)
     }
   }
 
@@ -105,8 +117,11 @@ template gameStationSet(stations, holodeck = true, autoplay = null) {
     chessSearch(name: $"chessAI-{station.id}", index: index)
   }
 
+  cardStationRules(games: [1, 2, 3])
   solitaireGame()
-  patienceSetRules(holodeck: holodeck)
+  patienceSetRules()
+  crazyEightsGame(players: 4)
+  crazyEightsComputer(players: 4)
 
   gameStationRules(catalog: gameStationCatalog)
 
@@ -123,19 +138,24 @@ template gameStationSet(stations, holodeck = true, autoplay = null) {
   chessStationGlass(game: 0)
 
   patienceStationRules(klondike: 1, freecell: 2)
+  crazyEightsStationRules(game: 3)
 }
 
 // A small room holding `stations` on their own: a floor, `seats` local seats and visitors with room above them for every
 // station's bodies, a spawn at the first station's near chair (`hero`) and at its far chair (`rival`), the glass's font,
 // and the world's part of every station (`gameStationSet`, `autoplay` its). game-station-root.puck, the board games labs
-// and the stations' test worlds stand on it. Each imports the chess types. A
-// world standing more bodies beside the stations names their count in `extraBodies`.
-template gameStationRoom(stations, seats = gameStationSeats, extraBodies = 0, autoplay = null) {
+// and the stations' test worlds stand on it. Each imports the chess types. A world standing more bodies beside the
+// stations names their count in `extraBodies`, and one whose later seats must stand from boot (a test seating seat 2 at
+// the far chair) names each seat's `activation`.
+template gameStationRoom(stations, seats = gameStationSeats, extraBodies = 0, autoplay = null, activation = null) {
   bodies {
     capacity: (12 + (gameStationBodies * length(stations)) + extraBodies)
     localSeats: seats
     networkPlayers: 8
     seatSpawns [hero, rival]
+    if activation != null {
+      seatActivation: activation
+    }
   }
 
   spawnPoints [
@@ -198,5 +218,6 @@ function gameStationSetCommands(stations) = concat(
       ]
     }
   ],
-  patienceCommands(stations)
+  patienceCommands(stations),
+  crazyEightsStationCommands(stations)
 )

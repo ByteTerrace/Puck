@@ -1,0 +1,153 @@
+// A game station's deck (../../game-station.puck): 52 card bodies a station stands on its glass while it shows a card
+// game, which that game poses, and the faces, outlines and kit they share. A module library over the deck's faces
+// (faces.puck) and the holodeck (../../holodeck.puck). Patience (station.puck) and Crazy Eights
+// (crazy-eights-station.puck) pose the same bodies while their game is shown, so a station holds one deck whichever
+// card game it shows:
+//
+//   import "../standard/games/cards/station-deck"
+//   cardStationDeck()                              // the faces, the outlines, their looks and the cards' kit, once a world
+//   cardStationCards(station: s, index: i)         // one station's cards, a holodeck pool keyed by its place in the list
+//   state { world { cardStationState(stations) } }
+//   cardStationRules(games: [1, 2, 3])             // the cards stand while a station shows one of these catalog rows
+//
+// Card k of a station is the body `<station>-card<k>` wearing its face (cardFaces[k]) at `cardStationScale`: a body of the
+// `cardSlab` kit, posed exactly where a game puts it, spawning at the station's centre just under its glass
+// (`cardStationHome`), so the slots a game poses it at are points of that frame (`cardStationLocal`). The cards are a
+// holodeck pool in the holodeck's own rows, keyed by the station's place in the list, and `cardStationCardOf<index>`
+// keys each card's body by its placement and holds its card number: the family a game's pose sweeps. A game marks each
+// pose with `cardStationMark`, which folds in the catalog row the station shows, so a game shown after another poses
+// every card afresh while the cards stay standing.
+//
+// Each body is public: its face is its card's. A game that hides a card never stands its body where the card lies
+// hidden, but keeps every body it does not show inside the cap, whichever pile the card is in.
+import "../../game-station"
+import "../../holodeck"
+import "../../kits"
+import "faces"
+
+// A card is the deck's 1.76 by 2.48 creation at `cardStationScale`, lies a layer above the one under it, and lies on the
+// glass when lifted off it by `cardStationSurface`. A pose's pitch lays it face up or face down.
+let cardStationScale = 0.092
+let cardStationHalfWide = (0.88 * cardStationScale)
+let cardStationHalfTall = (1.24 * cardStationScale)
+let cardStationLayer = 0.0038
+let cardStationSurface = 0.002
+let cardStationFaceUp = -90
+let cardStationFaceDown = 90
+
+// One station's cards as a holodeck pool, each spawning inside its table's cap and posed onto the glass once it stands.
+function cardStationPool(station) = map(
+  range(0, 52),
+  k => {
+    id: $"{station.id}-card{k}"
+    prototype: cardFaces[k]
+    look: cardFaces[k]
+    at: cardStationHome(station)
+    yaw: gameStationYaw(station)
+  }
+)
+// Where every card body of a station is placed: at the station's centre, just under its glass, turned with it.
+function cardStationHome(station) = gameStationPoint(station, [0, (gameStationSurface - 0.03), 0])
+// A point of the glass in a card body's home frame: `x` across and `z` away on the glass.
+function cardStationLocal(x, z) = [x, 0.03, z]
+// The mark a game's pose of the card under `$each` at station `index` leaves in `holodeckAt`: the game's own code (under
+// 65536) with the catalog row the station shows folded in, which a catalog of at most 16 games keeps apart.
+function cardStationMark(index, code) = holodeckMark(index, code + 65536 * gameStationGame[index])
+
+// The deck, once a world: its faces, its back and the two outlines as prototypes and looks, and the kit every card body
+// wears.
+template cardStationDeck() {
+  prototypes {
+    cardDeckPrototypes(variant: "light")
+    cardStationOutline(name: "cardStationCursor", color: "#9FE6F0")
+    cardStationOutline(name: "cardStationHeld", color: "#FFC46A")
+  }
+
+  looks: concat(
+    map(stillLooks(concat(cardFaces, ["card-back"]), cardStationScale), look => look with { transition: holodeckTransition }),
+    stillLooks(["cardStationCursor", "cardStationHeld"])
+  )
+
+  // A card keeps the attitude it is posed at, pitch included: the drive frame carries the pose's pitch within the kit's
+  // `turn.maxPitch`, just short of a right angle.
+  bodyMotionPrograms [
+    {
+      kind: Motion
+      name: "cardSlab"
+      operations [
+        ResolveDriveFrame
+        CommitPose
+      ]
+      version: "puck.body.program.v1"
+    }
+  ]
+
+  kits [
+    {
+      bodyContact: Overlap
+      bodyMotionProgram: "cardSlab"
+      motion: stillMotion with { facing {}, turn: stillTurn with { maxPitch: 1.5707 } }
+      name: "cardSlab"
+    }
+  ]
+}
+
+// A card's outline, four flat bars round a card lying on the glass.
+template cardStationOutline(name, color) {
+  prototype name {
+    document {
+      name: name
+      palette [{ color: color, roughness: 0.4, specular: 0.3, emissive: 300 }]
+      schema: "puck.creation.v2"
+      for (bar, k) in [
+        { at [0, 0, (cardStationHalfTall + 0.006)], half [(cardStationHalfWide + 0.006), 0.002, 0.003] }
+        { at [0, 0, (0 - (cardStationHalfTall + 0.006))], half [(cardStationHalfWide + 0.006), 0.002, 0.003] }
+        { at [(cardStationHalfWide + 0.006), 0, 0], half [0.003, 0.002, (cardStationHalfTall + 0.009)] }
+        { at [(0 - (cardStationHalfWide + 0.006)), 0, 0], half [0.003, 0.002, (cardStationHalfTall + 0.009)] }
+      ] {
+        shape Box $"bar-{k}" {
+          material: 0
+          position: bar.at
+          scale: bar.half
+        }
+      }
+    }
+  }
+}
+
+// One station's cards, a holodeck pool keyed by the station's place in the list, `index`.
+template cardStationCards(station, index) {
+  placements {
+    holodeckPool(
+      bodies: cardStationPool(station),
+      kit: "cardSlab",
+      pool: $"{index}",
+      parent: (station.parent ?? null)
+    )
+  }
+}
+
+// The cards' state, inside the world's `state.world` block: each station's member of the family keying its card bodies
+// by placement with their card numbers, and the holodeck pool rows, a pool a station keyed by its place in the list.
+template cardStationState(stations) {
+  let count = length(stations)
+
+  table cardStationCardOf[count] as s capacity(52) {
+    for k in range(0, 52) {
+      $"{stations[s].id}-card{k}" = k
+    }
+  }
+  holodeckState(bodies: flatMap(stations, station => cardStationPool(station)), pools: map(range(0, count), s => $"{s}"))
+}
+
+// The cards' showing, at the world's top level before any card game's rules: a station's cards stand while it shows one
+// of `games` (rows of its catalog), one write a station, and are released while it shows anything else.
+template cardStationRules(games) {
+  rule "card-station-shown" {
+    local shown = sum(games, game -> (gameStationGame[$member] == game)) > 0
+    when holodeckShown[$member] != shown
+    mode: Level
+    forEach: gameStationOf
+    holodeckShow(pool: $member, shown: shown)
+  }
+}

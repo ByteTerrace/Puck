@@ -182,12 +182,13 @@ public sealed record WorldPlacementDeal(
     // may carry, by JSON name: what the re-deal already discloses (the identity and parent, the prototype the disclosed
     // face selects, the child's own displacement, yaw and scale, which the re-deal carries to the re-dealt slot) and
     // presentation that composes over that transform. Every other member, a member added to WorldPlacement later included, is refused.
-    private static readonly HashSet<string> Disclosing = new(collection: ["id", "prototypeId", "position", "yawDegrees", "scale", "parent", "dealSlot", "distribution", "mirror", "surface"], comparer: StringComparer.Ordinal);
+    private static readonly HashSet<string> Disclosing = new(collection: ["id", "prototypeId", "position", "yawDegrees", "scale", "parent", "dealSlot", "distribution", "mirror", "surface", "presentationFrame"], comparer: StringComparer.Ordinal);
 
     /// <summary>Returns, by JSON name, every member <paramref name="placement"/> carries beyond what a re-deal discloses,
     /// the members a placement under a template whose dealt or variant row can withhold may not carry. Only the
     /// identity, parent and slot, the prototype, the transform, a distribution, a mirror and a surface projection
-    /// compose over the transform a recipient's re-deal shows; anything else (a collider, a hold, a census volume, a
+    /// compose over the transform a recipient's re-deal shows, and the presentation frame names the placement whose
+    /// presentation includes the row, one placement for the template and every child whatever its slot; anything else (a collider, a hold, a census volume, a
     /// region, a voice, a body, an attachment, a face source, a response, a board, a contribution, and any member the
     /// placement model gains later) acts or shows at the authority's own slot, which hidden arrivals shape, so it is an
     /// oracle no view can close. The members are read from the generated model shape

@@ -24,6 +24,7 @@ grants [
   { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
   { budget: 64, capability: Edit, grantee: "seat1", subject: "state:crazyEightsAct1Of0" }
   { budget: 64, capability: Edit, grantee: "seat1", subject: "state:crazyEightsAsk" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:crazyEightsMatchAsk" }
 ]
 
 // Five cards a seat, one turned up, the rest left to draw; play opens at the dealer's left, and the other table stays
@@ -201,6 +202,38 @@ test "an eight is wild and names the suit" {
   }
 }
 
+// An eight played without a suit keeps the turn at its seat, which may neither play nor draw until it names one; then
+// the named suit is the one to follow and the turn passes.
+test "an eight played without a suit waits for its seat to name one" {
+  given {
+    crazyEightsStage[0] = 3
+    crazyEightsTurn[0] = 1
+    crazyEightsSuit[0] = 1
+    crazyEightsRank[0] = 5
+    crazyEightsHeld1Of0[7] = true
+    crazyEightsHand1Of0[7] = true
+    crazyEightsHeld1Of0[30] = true
+    crazyEightsHand1Of0[30] = true
+  }
+  when {
+    seat1: world.state.cell.set crazyEightsAct1Of0 play 7
+    ticks 2
+    seat1: world.state.cell.set crazyEightsAct1Of0 draw 1
+    ticks 2
+    seat1: world.state.cell.set crazyEightsAct1Of0 suit 2
+    ticks 2
+  }
+  expect {
+    crazyEightsAct1Of0.result == 1
+    crazyEightsNaming[0] == 0
+    crazyEightsSuit[0] == 2
+    crazyEightsRank[0] == 8
+    crazyEightsTurn[0] == 2
+    count(crazyEightsHeld1Of0) == 1
+    crazyEightsDrawn[0] == 0
+  }
+}
+
 // A draw takes the top of the stock into the seat's hand.
 test "a draw takes the stock's top card" {
   given {
@@ -308,5 +341,50 @@ test "a score reaching the target ends the match" {
     crazyEightsStage[0] == 6
     crazyEightsMatchWinner[0] == 1
     crazyEightsScore1[0] == 100
+  }
+}
+
+// A hand in play is kept in suit and rank order in its holder's pile, which is ascending card order: sorted once dealt,
+// and again once seat 1 draws on its turn, after the computers at the other seats have played.
+test "a hand in play is kept in suit and rank order" {
+  given {
+    crazyEightsComputer2[0] = 1
+    crazyEightsComputer3[0] = 1
+    crazyEightsComputer4[0] = 1
+    crazyEightsAsk[0] = 1
+  }
+  when {
+    ticks 60
+    seat1: world.state.cell.set crazyEightsAct1Of0 draw 1
+    ticks 3
+  }
+  expect {
+    crazyEightsAct1Of0.result == 1
+    count(crazyEightsHeld1Of0) == 6
+    crazyEightsSorted1[0] == 6
+    cardDeck[zone(crazyEightsHeld1Of0, first)] < cardDeck[zone(crazyEightsHeld1Of0, last)]
+    cardDeck[zone(crazyEightsHeld4Of0, first)] < cardDeck[zone(crazyEightsHeld4Of0, last)]
+  }
+}
+
+// A new match asked for mid-hand gathers every card, the private ones included, clears the scores and deals afresh.
+test "a new match asked for mid-hand deals afresh" {
+  given {
+    crazyEightsAsk[0] = 1
+    crazyEightsScore2[0] = 40
+  }
+  when {
+    ticks 40
+    seat1: world.state.cell.set crazyEightsMatchAsk 0 1
+    ticks 80
+  }
+  expect {
+    crazyEightsStage[0] == 3
+    crazyEightsHandNo[0] == 1
+    crazyEightsDealer[0] == 2
+    crazyEightsScore2[0] == 0
+    count(crazyEightsHeld1Of0) == 5
+    count(crazyEightsHand1Of0) == 5
+    count(crazyEightsSealedOf0) == 31
   }
 }

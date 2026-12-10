@@ -168,15 +168,14 @@ function chessStationSquarePaints(station, index, cell) = [
   )
 ]
 
-// The board area's panels for a station's prototype: two ranks a panel, from the board area's near edge to its far
-// edge, so each carries 32 paints.
-function chessStationPanels(station, index) = map(
-  [0, 2, 4, 6],
-  first => {
-    z0: ((first == 0) ? gameStationBoard.z0 : (chessStationZ0 + (chessStationSquare * first)))
-    z1: ((first == 6) ? gameStationBoard.z1 : (chessStationZ0 + (chessStationSquare * (first + 2))))
-    paints: flatMap(range((8 * first), (8 * (first + 2))), cell => chessStationSquarePaints(station, index, cell))
-  }
+// The board's paints on station `index`'s glass, and the bands of the board area its panels split at
+// (gameStationBoardPanels): one rank a band, from the board area's near edge to its far edge, so each carries chess's
+// 16 paints and leaves room for another game's.
+function chessStationPaints(station, index) = flatMap(range(0, 64), cell => chessStationSquarePaints(station, index, cell))
+let chessStationBands = concat(
+  [gameStationBoard.z0],
+  map(range(1, 8), rank => (chessStationZ0 + (chessStationSquare * rank))),
+  [gameStationBoard.z1]
 )
 
 template chessStationPrototypes() {
