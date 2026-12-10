@@ -59,10 +59,9 @@ public static partial class WorldDocumentEmitter {
     }
     // Whether rule syntax written in `scope` reads what only the rule knows as it runs: one of its locals or a reserved
     // binding (`$each`, `$member`, `$tick`), itself or through a parameter whose argument does.
-    private static bool ReadsLocal(Syntax.SyntaxNode node, DocumentScope scope) =>
-        (((node is Syntax.SourceName { Quoted: false } name) &&
-            (name.Name.StartsWith(value: '$') || IsRuleLocal(name: name.Name, scope: scope) || IsLocalParameter(name: name.Name, scope: scope))) ||
-        Syntax.SourceChildren(node: node).Any(predicate: child => ReadsLocal(node: child, scope: scope)));
+    private static bool ReadsLocal(Syntax.SyntaxNode node, DocumentScope scope) => Syntax.SourceAny(node: node, match: current =>
+        ((current is Syntax.SourceName { Quoted: false } name) &&
+            (name.Name.StartsWith(value: '$') || IsRuleLocal(name: name.Name, scope: scope) || IsLocalParameter(name: name.Name, scope: scope))));
     // The one answer to which names a rule operand reads as it runs and which the compiler knows, which the binder and
     // the compile-time `if` fold both read. A rule's local is read at run time unless a spliced template's parameter or
     // a compile-time loop's variable of the same name (DocumentScope.RuleBinders) is inner to it.
@@ -147,7 +146,12 @@ public static partial class WorldDocumentEmitter {
             (ListFolds.Shaped(arguments: call.Arguments.Count, name: call.Name, secondIsLambda: true) &&
                 ((call.Arguments[1].Value is Syntax.SourceName or Syntax.SourceAccess or Syntax.SourceCall) ||
                  ((call.Arguments[0].Value is Syntax.SourceCall list) && IsAuthoredCallable(name: list.Name)) ||
-                 ((call.Name == "first") && (call.Arguments.Count == 4) && (call.Arguments[2].Value is not Syntax.SourceLambda)))));
+                 ((call.Name == "first") && (call.Arguments.Count == 4) && (call.Arguments[2].Value is not Syntax.SourceLambda)) ||
+                 // A fold over a bare name whose body indexes its element, which the inliner refuses at the name when
+                 // nothing binds it.
+                 ((call.Arguments[0].Value is Syntax.SourceName { Quoted: false } folded) && !folded.Name.StartsWith(value: '$') &&
+                  (call.Arguments[1].Value is Syntax.SourceLambda lambda) &&
+                  Syntax.SourceAny(node: lambda.Body, match: node => ((node is Syntax.SourceIndex { Target: Syntax.SourceName { Quoted: false } target }) && (target.Name == lambda.Binder)))))));
         private bool IsAuthoredCallable(string name) => (!IsRuntimeName(name: name) && scope.Constants.ContainsKey(key: name) &&
             DocumentLowering.IsCallable(new IdentifierExpressionNode(name), scope));
         // A let the shared inliner expands: one binding a function, which a body calls. A let of a bare name no binding

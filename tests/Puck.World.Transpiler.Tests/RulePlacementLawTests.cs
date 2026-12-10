@@ -1148,6 +1148,7 @@ public class RulePlacementLawTests {
         public Fact Read(UprightOperand operand) => throw new NotSupportedException();
         public Fact Read(BodyFactOperand operand) => throw new NotSupportedException();
         public Fact Read(BodyPositionOperand operand) => throw new NotSupportedException();
+        public Fact Read(StrikeOperand operand) => throw new NotSupportedException();
         public Fact Read(BodyKinematicsOperand operand) => throw new NotSupportedException();
         public Fact Read(IdentityRecordOperand operand) => throw new NotSupportedException();
         public Fact Read(GroupMemberOperand operand) => throw new NotSupportedException();
