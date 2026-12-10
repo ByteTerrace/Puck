@@ -143,7 +143,7 @@ template zoneScenery() {
   sceneryPiece("lane", "drift-roost", "rock-drift", 144.9, -16, 1.5, 180, 0.45)
 
   // Night-blooms (flora.puck) grow where water once stood: small lights along the back of the lane, and in front of
-  // it tufts twice the size with dimmer heads, dark stalks against the picture's foot.
+  // it larger tufts with dimmer heads, dark stalks against the picture's foot.
   sceneryPiece("lane", "bloom-start", "night-bloom", 8.6, 0, -1.6)
   sceneryPiece("lane", "bloom-step", "night-bloom", 17.6, -2.2, -1.5, 180, 0.8)
   sceneryPiece("lane", "bloom-chimney", "night-bloom", 30.6, -14, -1.7, 0, 1.2)
@@ -154,18 +154,18 @@ template zoneScenery() {
   sceneryPiece("lane", "bloom-rim", "night-bloom", 120.4, 8, -1.6, 0, 0.9)
   sceneryPiece("lane", "bloom-roost-a", "night-bloom", 125.6, -16, -1.6)
   sceneryPiece("lane", "bloom-roost-b", "night-bloom", 141.6, -16, -1.5, 180, 1.2)
-  sceneryPiece("front", "bloom-front-start", "night-bloom-near", 7.4, -3.4, 0, 0, 1.9)
-  sceneryPiece("front", "bloom-front-slot", "night-bloom-near", 38, -17.4, 0.3, 180, 1.9)
-  sceneryPiece("front", "bloom-front-hall", "night-bloom-near", 62.5, -17.4, 0, 0, 1.9)
-  sceneryPiece("front", "bloom-front-east", "night-bloom-near", 84, -17.4, 0.2, 180, 1.9)
-  sceneryPiece("front", "bloom-front-roost", "night-bloom-near", 131, -18.4, 0, 0, 1.9)
+  sceneryPiece("front", "bloom-front-start", "night-bloom-near", 7.4, -2.7, 0, 0, 1.4)
+  sceneryPiece("front", "bloom-front-slot", "night-bloom-near", 38, -16.7, 0.3, 180, 1.4)
+  sceneryPiece("front", "bloom-front-hall", "night-bloom-near", 62.5, -16.7, 0, 0, 1.4)
+  sceneryPiece("front", "bloom-front-east", "night-bloom-near", 84, -16.7, 0.2, 180, 1.4)
+  sceneryPiece("front", "bloom-front-roost", "night-bloom-near", 131, -17.7, 0, 0, 1.4)
   // A broken dark shape stands along the foot of every picture of the hall and the floors beyond it.
   sceneryPiece("front", "works-lip-c", "rock-lip", 74, -19.9, 0.3, 180, 1.05)
-  sceneryPiece("front", "bloom-front-dial", "night-bloom-near", 79.5, -17.5, 0.1, 0, 1.7)
+  sceneryPiece("front", "bloom-front-dial", "night-bloom-near", 79.5, -16.8, 0.1, 0, 1.3)
   sceneryPiece("front", "east-lip", "rock-lip", 107, -19.8, 0, 0, 1.1)
   sceneryPiece("front", "roost-lip-b", "rock-lip", 140, -21.6, 0.2, 0, 1.15)
   sceneryPiece("front", "rim-lip", "rock-lip", 109, 2.2, 0, 180)
-  sceneryPiece("front", "bloom-front-rim", "night-bloom-near", 115.5, 4.4, 0, 0, 1.8)
+  sceneryPiece("front", "bloom-front-rim", "night-bloom-near", 115.5, 5.1, 0, 0, 1.4)
 
   sceneryPiece("front", "slot-lip-a", "rock-lip", -5, -5.2)
   sceneryPiece("front", "slot-lip-b", "rock-lip", 17, -9, 0.5, 180, 1.2)

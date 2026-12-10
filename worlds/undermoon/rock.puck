@@ -58,12 +58,12 @@ shade template bedding(pale, dark, dust, thickness, wander, seed, grain = 0.18, 
 }
 
 // The stone as a palette row: the bedding over a base response, under the rock's cel band.
-function sandstone(pale, dark, dust, thickness = 0.5, wander = 3, seed = 41) = celPaint(
+function sandstone(pale, dark, dust, thickness = 0.5, wander = 3, seed = 41, grain = 0.18) = celPaint(
   {
     color: pale
     roughness: 0.92
     specular: 0.02
-    shade [bedding(pale, dark, dust, thickness, wander, seed)]
+    shade [bedding(pale, dark, dust, thickness, wander, seed, grain)]
   },
   rockStyle
 )
@@ -73,7 +73,8 @@ function sandstone(pale, dark, dust, thickness = 0.5, wander = 3, seed = 41) = c
 let stonePale = "#EDB78A"
 let stoneDark = "#733639"
 let stoneDust = "#EBD2B4"
-let laneStone = sandstone(stonePale, stoneDark, stoneDust)
+// The lane's stone is seen nearest, where the fine grain along a bed would streak a broad face: it wears little.
+let laneStone = sandstone(stonePale, stoneDark, stoneDust, grain: 0.06)
 let backStone = sandstone("#D0A08E", "#74434E", "#D8BEA8", thickness: 0.7, wander: 4, seed: 57)
 let midStone = sandstone("#BFA2A6", "#77587A", "#C6B4B4", thickness: 1.6, wander: 7, seed: 91)
 // What stands in front of the lane is seen against the light: near black, with a little of the stone's warmth.

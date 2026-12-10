@@ -75,13 +75,34 @@ render {
         seed: 23,
         twinkle: { share: 0.35, depth: 0.5, rate: 0.7 }
       )
+      // The dark moon as it is seen: a wide faint glow, a bright disc with a clean rim, and over that a disc of
+      // near-black a little smaller, so what hangs in the sky is a dark body inside a thin ring of light.
       skyDisc(
-        name: "dark-moon-disc",
+        name: "dark-moon-halo",
         luminance: seenLuminance,
         follows: "dark-moon",
-        radius: 3.2deg,
-        intensity: 7,
-        color: "#B9A8F0"
+        radius: 7deg,
+        intensity: 2.2,
+        color: "#8F7FE0"
+      )
+      skyDisc(
+        name: "dark-moon-rim",
+        luminance: seenLuminance,
+        follows: "dark-moon",
+        radius: 3.4deg,
+        edge: 0.05,
+        intensity: 14,
+        color: "#D9CCFF"
+      )
+      skyDisc(
+        name: "dark-moon-face",
+        luminance: seenLuminance,
+        follows: "dark-moon",
+        radius: 3.06deg,
+        edge: 0.07,
+        intensity: 0.1,
+        color: "#14122E",
+        blend: over
       )
       clouds(
         name: "wisps",
